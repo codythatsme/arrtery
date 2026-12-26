@@ -195,7 +195,7 @@ fn many_tongues() -> String {
         .collect();
     all.push(track(320, "", false, false));
     file["tracks"] = all.into();
-    file["lacks"] = serde_json::json!([{"language": "nl", "foreign_only": false, "said": "Nothing is connected that has subtitles. Add something in Settings.", "next_try": null}]);
+    file["lacks"] = serde_json::json!([{"language": "nl", "foreign_only": false, "said": "No subtitle source", "next_try": null}]);
     t.to_string()
 }
 /// A show with a second folder, which may well be another one's.
@@ -219,7 +219,7 @@ fn no_subtitle_site() -> String {
 fn nothing_of_ours(name: &str) -> String {
     let mut all = example(name);
     let plex = &mut all["connections"][0];
-    plex["snag"] = serde_json::json!({"cause": "setup", "until": null, "said": "Plex has 1596 videos, and arrtery finds none of them in your folders: its films are in /data/movies, and its shows in /data/series. If that is what Plex calls your folders, say so here. Until then it does not hear of new files."});
+    plex["snag"] = serde_json::json!({"cause": "setup", "until": null, "said": "Plex uses other folder names: films in /data/movies, shows in /data/series. Enter them here."});
     if plex["found"].is_object() {
         plex["found"] = serde_json::json!({});
     }
@@ -260,7 +260,7 @@ fn setup(name: &'static str, step: Step) -> Scene {
 pub fn full_disk() -> String {
     let mut orders: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("orders.json")).unwrap()).unwrap();
     orders["now"][0]["snag"] =
-        serde_json::json!({"cause": "storage", "said": "The disk for shows is full. Nothing is lost.", "until": null});
+        serde_json::json!({"cause": "storage", "said": "Disk for shows is full. Make room to resume.", "until": null});
     orders.to_string()
 }
 
@@ -272,7 +272,7 @@ fn example(name: &str) -> serde_json::Value {
 /// The first day, with somebody outside not answering.
 fn stuck() -> String {
     let mut known = example("recognition.first.json");
-    known["snag"] = serde_json::json!({"cause": "offline", "said": "TMDB is not answering.", "until": NOW + 900});
+    known["snag"] = serde_json::json!({"cause": "offline", "said": "TMDB is not responding", "until": NOW + 900});
     known["left_s"] = serde_json::Value::Null;
     known.to_string()
 }
@@ -336,16 +336,15 @@ fn keyless_parts() -> String {
         if part["id"] == "tmdb" {
             part["settings"][0]["needed"] = true.into();
             part["settings"][0]["label"] = "Your key".into();
-            part["settings"][0]["help"] = "arrtery does not bring one yet, so films need yours. It is free: make an account at themoviedb.org, then Settings, API. Either of the two keys it shows will do.".into();
+            part["settings"][0]["help"] = "Free at themoviedb.org: Settings, API".into();
         }
         if part["id"] == "opensubtitles" {
-            part["not_yet"] =
-                "Not yet: OpenSubtitles gives every program a key, and arrtery does not have its own so far. A newer version will.".into();
+            part["not_yet"] = "Not available yet".into();
         }
     }
     all.to_string()
 }
-const NO_KEY: &str = r#"{"cause":"setup","said":"arrtery cannot look up films without a key for TMDB, and does not bring one yet. themoviedb.org gives you one for free, under Settings, API. Put it into the settings of TMDB here.","until":null}"#;
+const NO_KEY: &str = r#"{"cause":"setup","said":"Needed for films. Free at themoviedb.org: Settings, API.","until":null}"#;
 fn only_tmdb() -> String {
     format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{{}},"snag":{NO_KEY}}}]}}"#)
 }
@@ -389,19 +388,19 @@ fn between_seasons() -> String {
     (next["number"], next["here"]) = (number.into(), 0.into());
     for u in next["units"].as_array_mut().unwrap() {
         let id = u["id"].as_u64().unwrap() + 5000;
-        (u["id"], u["status"], u["said"]) = (id.into(), "not_out".into(), "Comes out on 23 May 2027.".into());
+        (u["id"], u["status"], u["said"]) = (id.into(), "not_out".into(), "Out on 23 May 2027".into());
         (u["airs"], u["file"], u["next_try"], u["got"]) =
             ("2027-05-23".into(), serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null);
     }
     show["seasons"].as_array_mut().unwrap().insert(0, next);
     (show["status"], show["want"]) = ("here".into(), "new".into());
-    show["said"] = format!("Everything that is out is here. Season {number} begins on 23 May 2027.").into();
+    show["said"] = format!("Up to date · season {number} from 23 May 2027").into();
     show.to_string()
 }
 /// A film that may be in a folder nobody can look into.
 fn unread_title() -> Says {
     let mut film = example("title.wanted.json");
-    let said = "It may be in “Kids” in your folder, which arrtery cannot read. Only you can say whether to fetch it all the same.";
+    let said = "Folder “Kids” is unreadable, needs your answer";
     (film["said"], film["unit"]["said"]) = (said.into(), said.into());
     film["unit"]["next_try"] = serde_json::Value::Null;
     Says::Body(200, film.to_string())
@@ -446,7 +445,7 @@ fn locked_order() -> String {
     order["label"] = serde_json::Value::Null;
     order["name"] = q["name"].clone();
     order["snag"] = serde_json::Value::Null;
-    order["said"] = "It needs a password.".into();
+    order["said"] = "Password needed".into();
     orders["now"].as_array_mut().unwrap().push(order);
     orders["next"].as_array_mut().unwrap().pop();
     orders.to_string()
@@ -513,9 +512,9 @@ fn two_grabbers() -> String {
     all["connections"].as_array_mut().unwrap().push(second);
     all.to_string()
 }
-const NOT_THIS_PASSWORD: &str = r#"{"ok":false,"said":"news.example.com does not know this name, or the password is wrong. It says: “Authentication failed”.","hints":["The password is in the mail you got when you took out the account, or on the page of your account there."],"field":"password","list":null,"waits":null,"name":null}"#;
+const NOT_THIS_PASSWORD: &str = r#"{"ok":false,"said":"news.example.com: wrong name or password. Reason: “Authentication failed”.","hints":["In the provider's welcome email or account page"],"field":"password","list":null,"waits":null,"name":null}"#;
 const THERE_IT_IS: &str =
-    r#"{"ok":true,"said":"arrtery can fetch from there.","hints":[],"field":null,"list":null,"waits":null,"name":null}"#;
+    r#"{"ok":true,"said":"Connected","hints":[],"field":null,"list":null,"waits":null,"name":null}"#;
 fn news_server(m: &mut Model, _: &mut Tx) {
     let form = m.form.as_mut().unwrap();
     for (key, words) in [("address", "news.example.com"), ("name", "robin"), ("password", "tide 42")] {
@@ -561,7 +560,7 @@ fn would_have() -> String {
     let mut all = example("news.json");
     let first = &mut all["news"][0];
     first["kind"] = "would".into();
-    first["said"] = "arrtery would have asked SABnzbd for this copy: “Salt.and.Satellites.2024.1080p.WEB.H264-EXAMPLE”, 6.4 GB.".into(); // check: invented
+    first["said"] = "Would download with SABnzbd: “Salt.and.Satellites.2024.1080p.WEB.H264-EXAMPLE”, 6.4 GB.".into(); // check: invented
     all.to_string()
 }
 fn search_for(m: &mut Model, words: &str) {
@@ -587,7 +586,7 @@ pub fn scenes() -> Vec<Scene> {
         typed(m, "key", "3f9c2a71d0");
     };
     let plex_there = r#"{"passed":true,"settings":{"address":"http://192.0.2.10:32400","token":{"set":true}},"choices":[]}"#;
-    let plex_works = r#"{"ok":true,"said":"arrtery can talk to Plex on 192.0.2.10.","hints":[],"field":null}"#;
+    let plex_works = r#"{"ok":true,"said":"Connected","hints":[],"field":null}"#;
     vec![
         Scene::new("away", Route::Home).with("GET /api/state", Says::Nothing),
         Scene::new("sign-in", Route::Home).with("GET /api/state", Says::File("state.signed_out.json")),
@@ -606,12 +605,12 @@ pub fn scenes() -> Vec<Scene> {
             .with("GET /api/browse", Says::Body(200, r#"{"path":"/srv/media","up":"/srv","folders":[]}"#.into()))
             .act(|m, _| m.pick(Kind::Show, None)),
         setup("setup-2-folders-pick-new", Step::Folders)
-            .with("POST /api/browse", Says::Body(422, r#"{"error":{"code":"bad_name","said":"A folder cannot be called “new/shows”. Take letters and numbers.","field":"names"}}"#.into()))
+            .with("POST /api/browse", Says::Body(422, r#"{"error":{"code":"bad_name","said":"“new/shows” is no folder name. Use letters and numbers.","field":"names"}}"#.into()))
             .act(|m, _| m.pick(Kind::Show, None))
             .act(|m, _| m.draft.new_folder = Some(TextEdit::new("new/shows")))
             .act(|m, tx| m.make_folder(tx)),
         setup("setup-2-folders-taken", Step::Folders)
-            .with("PUT /api/folders", Says::Body(422, r#"{"error":{"code":"same_folder","said":"Shows and films need a folder each. That is how arrtery knows which is which.","field":"films"}}"#.into()))
+            .with("PUT /api/folders", Says::Body(422, r#"{"error":{"code":"same_folder","said":"Choose separate folders for shows and films","field":"films"}}"#.into()))
             .act(|m, _| m.set_folder(Kind::Film, m.folder(Kind::Show).map(|f| f.path.clone()))),
         setup("setup-2-naming", Step::Folders)
             .with("GET /api/parts", Says::Body(200, keyless_parts()))
@@ -637,7 +636,7 @@ pub fn scenes() -> Vec<Scene> {
             .act(|m, _| typed(m, "token", "example-token"))
             .act(form::connect),
         setup("setup-5-grabber-waits", Step::Grabber)
-            .with("POST /api/connections/try", Says::Body(200, r#"{"ok":true,"said":"","hints":[],"field":null,"list":null,"waits":"3 films and 124 episodes wait for a downloader, about 210 GB in all. arrtery begins to fetch them as soon as this one is connected.","name":null}"#.into()))
+            .with("POST /api/connections/try", Says::Body(200, r#"{"ok":true,"said":"","hints":[],"field":null,"list":null,"waits":"3 films and 124 episodes, about 210 GB","name":null}"#.into()))
             .act(choose("sabnzbd"))
             .act(|m, _| typed(m, "address", "http://sab.example:8080"))
             .act(|m, _| typed(m, "key", "example-key"))
@@ -752,7 +751,7 @@ pub fn scenes() -> Vec<Scene> {
         }),
         videos("videos-alike", |t| {
             let d = &mut t["unsure"][0];
-            (d["alike"], d["said"]) = (true.into(), "The ways this show is counted disagree about which episode it is.".into());
+            (d["alike"], d["said"]) = (true.into(), "Episode number is ambiguous".into());
             for v in d["videos"].as_array_mut().unwrap() {
                 v["likely"] = serde_json::json!([]);
             }
@@ -826,7 +825,7 @@ pub fn scenes() -> Vec<Scene> {
             .tall(1500.0, 1000.0),
         Scene::new("requests-full", Route::Requests).with("GET /api/folders", Says::Body(200, tight_disk())).tall(1100.0, 800.0),
         Scene::new("requests-refused", Route::Requests)
-            .with("POST /api/wants/70", Says::Body(422, r#"{"error":{"code":"full","said":"There is no room for this one.","field":null}}"#.into()))
+            .with("POST /api/wants/70", Says::Body(422, r#"{"error":{"code":"full","said":"Not enough room","field":null}}"#.into()))
             .act(|m, tx| m.answer(70, true, tx))
             .tall(1100.0, 800.0),
         Scene::new("requests-long", Route::Requests)
@@ -848,7 +847,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("activity-asks", Route::Activity).with("GET /api/questions", Says::File("questions.json")).with("GET /api/orders", Says::Body(200, locked_order())).tall(1200.0, 900.0),
         Scene::new("activity-strays", Route::Activity).with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())).with("GET /api/strays", Says::Body(200, many_strays())).tall(1500.0, 1100.0),
         Scene::new("activity-refused", Route::Activity)
-            .with("DELETE /api/orders/o7f39", Says::Body(409, r#"{"error":{"code":"filing","said":"It is being put in its place already.","field":null}}"#.into()))
+            .with("DELETE /api/orders/o7f39", Says::Body(409, r#"{"error":{"code":"filing","said":"Already filing","field":null}}"#.into()))
             .act(|m, tx| m.drop_order("o7f39", false, tx)),
         Scene::new("activity-nothing", Route::Activity)
             .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
@@ -867,7 +866,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("title-unread-waits", Route::Title(31)).with("GET /api/questions", Says::File("questions.none.json")).with("GET /api/folders", Says::File("folders.unread.json")).with("GET /api/titles/31", waiting_title()),
         Scene::new("questions-refused", Route::Questions)
             .with("GET /api/questions", one_question(2))
-            .with("POST /api/questions/d3", Says::Body(503, r#"{"error":{"code":"away","said":"SABnzbd is not answering. Try again in a moment.","field":null}}"#.into()))
+            .with("POST /api/questions/d3", Says::Body(503, r#"{"error":{"code":"away","said":"SABnzbd is not responding. Try again.","field":null}}"#.into()))
             .act(|m, tx| m.answer_question("d3", crate::api::asks::Answer::Removed(false), tx)),
         Scene::new("questions-later", Route::Questions).with("GET /api/questions", one_question(2)).act(|m, _| m.hand.put_off.push("question-d3".into())),
         Scene::new("questions-away", Route::Questions).with("GET /api/recognition", Says::Nothing).with("GET /api/questions", Says::Nothing),

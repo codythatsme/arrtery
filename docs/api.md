@@ -16,7 +16,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 | | | |
 |---|---|---|
-| `GET` | `/api/state` | `{version, setup, signed_in, only_look, build}`. `only_look` says whether arrtery [only looks](architecture.md#only-looking), and is null for strangers. Open to anyone, but for `build`: what this arrtery was made from (`commit`, `made`), what it runs on and which libraries it uses, for a report when something is wrong. It is null for strangers and for keys that may only look, and its `commit` and `made` are when somebody built it by hand. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"grabber"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
+| `GET` | `/api/state` | `{version, setup, signed_in, only_look, build}`. `only_look` says whether arrtery only looks and changes nothing (see `/api/looking`), and is null for strangers. Open to anyone, but for `build`: what this arrtery was made from (`commit`, `made`), what it runs on and which libraries it uses, for a report when something is wrong. It is null for strangers and for keys that may only look, and its `commit` and `made` are when somebody built it by hand. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"grabber"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
 | `POST` | `/api/setup/owner` | `{name, password}`. Only before there is an owner, and only in the first hour after a start: later it is a 403 `too_late` that says to restart arrtery. Signs in. |
 | `POST` | `/api/setup/step` | `{at}`. Remembers how far setup got. `"done"` ends it, and nothing begins it again. |
 | `POST` | `/api/session` | `{name, password}`. After a few wrong tries it is a 429 `slow_down`, for a minute at most. |

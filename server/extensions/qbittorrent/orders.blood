@@ -2,9 +2,9 @@
 namespace qbittorrent
 
 fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.Order) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
-    let .Some(t) = torrents.in_parcel(o.parcel) else { fail arrtery.Fault { flaw: .Damaged, said: "This is no torrent, so qBittorrent can make nothing of it." } }
+    let .Some(t) = torrents.in_parcel(o.parcel) else { fail arrtery.Fault { flaw: .Damaged, said: "Not a torrent" } }
     let (all, s) = survey(c, kit, memory)?
-    if memory.with({ mut m => m.notes.misses(o.id) }) { fail snag(.Turn, "qBittorrent does not list this one just now. It may still be starting.") }
+    if memory.with({ mut m => m.notes.misses(o.id) }) { fail snag(.Turn, "Not listed in qBittorrent, which may be starting") }
     let hash = t.id()
     let there = all.find({ h => h.hash == hash })
     for x in torrents.to_put(there, o.id, kit.me) {
@@ -13,7 +13,7 @@ fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.O
             .Tag { hash } => {
                 // A person has it already, and it may not be fetching what we need. What they chose is theirs.
                 if there is .Some(h) && h.rights(o.id, kit.me) == .Nothing && torrents.is_cut_down(parts_of(c, memory, hash)?, o.skip) {
-                    fail arrtery.Fault { flaw: .Unclear, said: "Somebody added this to qBittorrent and switched some of its files off. arrtery leaves that as it is." }
+                    fail arrtery.Fault { flaw: .Unclear, said: "Added by someone else with files switched off" }
                 }
                 tag(c, memory, hash, o.id)?
             }
@@ -64,8 +64,8 @@ fn add(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, s: Setup, o:
     if a.status == 415 || a.status == 409 || a.status == 400 || words.starts_with("Fail") {
         // Somebody may have added the very same in this moment. Then the next look finds it, and the order is made true there.
         listen(c, memory)?
-        if memory.with({ mut m => m.all.contains(t.id()) }) { fail snag(.Turn, "Somebody added the same torrent to qBittorrent just now.") }
-        fail arrtery.Fault { flaw: .Damaged, said: "qBittorrent does not take this torrent." }
+        if memory.with({ mut m => m.all.contains(t.id()) }) { fail snag(.Turn, "Already in qBittorrent") }
+        fail arrtery.Fault { flaw: .Damaged, said: "qBittorrent rejected this torrent" }
     }
     if s.api < 2_008_001 {
         limits.push(say("hashes", t.id()))

@@ -245,14 +245,14 @@ test "a post that failed is set aside; missing at one grabber, it may still be t
     let b = a_board(1)
     let c = a_post("one", [u(101)])
     b.tried = [a_try(.Bad { flaw: .Missing }, "one", 1, JAN - 27 * DAY)]
-    assert only_no(b, c) == .SetAside { said: "Parts of it are gone for good." }
+    assert only_no(b, c) == .SetAside { said: "Incomplete" }
     // Four weeks later they may be there after all.
     b.now += DAY
     assert decide(b, [c.clone()])[0].good()
     b.now -= DAY
     // When not everybody could be asked for them, nobody knows, and the next day is soon enough.
     b.tried = [a_try(.Bad { flaw: .Unasked }, "one", 1, JAN - DAY + 60)]
-    assert only_no(b, c) == .SetAside { said: "Parts of it did not come, and not everybody who may have them could be asked." }
+    assert only_no(b, c) == .SetAside { said: "Incomplete, some servers were unreachable" }
     b.now += 60
     assert decide(b, [c.clone()])[0].good()
     b.now -= 60
@@ -477,9 +477,9 @@ test "another copy is never a lesser one, and that is said" {
     b.advanced.replace_by_itself = false
     b.again = [u(1)]
     let small = with_bytes(a_film_post("small", .Sd), 1_600_000_000)
-    assert only_no(b, small) == .Softer { look: .Some(.Sd), than: .P1080 } && No.Softer { look: .Some(.Sd), than: .P1080 }.said() == "It is only SD, and yours is 1080p."
+    assert only_no(b, small) == .Softer { look: .Some(.Sd), than: .P1080 } && No.Softer { look: .Some(.Sd), than: .P1080 }.said() == "SD, yours is 1080p"
     let f = finding(b, [small.clone()], decide(b, [small]), u(1))
-    assert f.said == "It is only SD, and yours is 1080p." && !f.good
+    assert f.said == "SD, yours is 1080p" && !f.good
     assert decide(b, [a_film_post("as sharp", .P1080)])[0].good()
 }
 
@@ -497,14 +497,14 @@ test "what will not do is told by the nearest one, with what was wanted, and one
     let v = decide(b, all)
     assert v.map({ x => all[x.at].offer.title.clone() }) == ["near", "near", "pack", "rough"]
     let f = finding(b, all, v, u(101))
-    assert (f.found, f.said.clone()) == (3, "The smallest is 800 MB, and you want at most 787 MB. With the size “Standard” it would do.")
+    assert (f.found, f.said.clone()) == (3, "smallest 800 MB, maximum 787 MB · fits size “Standard”")
     let one: Vec<Candidate> = [near.clone(), twin]
-    assert finding(b, one, decide(b, one), u(101)).said == "It is 800 MB, and you want at most 787 MB. With the size “Standard” it would do."
+    assert finding(b, one, decide(b, one), u(101)).said == "800 MB, maximum 787 MB · fits size “Standard”"
     // Of a pack each episode counts, and no size there is would do.
     let only: Vec<Candidate> = [pack.clone()]
-    assert finding(b, only, decide(b, only), u(101)).said == "It is 18.5 GB an episode, and you want at most 787 MB."
+    assert finding(b, only, decide(b, only), u(101)).said == "18.5 GB an episode, maximum 787 MB"
     let small: Vec<Candidate> = [with_bytes(near, 200_000_000), with_bytes(rough, 100_000_000)]
-    assert finding(b, small, decide(b, small), u(101)).said == "The largest is 200 MB, and you want at least 350 MB."
+    assert finding(b, small, decide(b, small), u(101)).said == "largest 200 MB, minimum 350 MB"
 }
 test "what was tried before is said first, and then how near the others are" {
     let b = a_board(1)
@@ -513,9 +513,9 @@ test "what was tried before is said first, and then how near the others are" {
     b.tried = [a_try(.Bad { flaw: .Missing }, "dead", 1, JAN - DAY)]
     let all: Vec<Candidate> = [big.clone(), dead.clone()]
     let v = decide(b, all)
-    assert v[0].at == 1 && finding(b, all, v, u(101)).said == "One of them was tried and came to nothing. Of the others the smallest is 15 GB, and you want at most 3.3 GB. With the size “Best” it would do."
+    assert v[0].at == 1 && finding(b, all, v, u(101)).said == "1 tried, failed · Others: smallest 15 GB, maximum 3.3 GB · fits size “Best”"
     let one: Vec<Candidate> = [dead]
-    assert finding(b, one, decide(b, one), u(101)).said == "It was tried, and came to nothing."
+    assert finding(b, one, decide(b, one), u(101)).said == "Tried, failed"
 }
 
 // ---- how large it really is ------------------------------------------------------------------------
@@ -550,5 +550,5 @@ test "nor does it go to a disk that has no room for what it comes to, and nobody
     b.space = .Some(Space { free: 60 * GIG, total: 1_000 * GIG })
     let p = Pages {}
     let done = order_real(mut b, [with_bytes(a_post("one", [u(101)]), 9 * GIG)], [70 * GIG], mut p)
-    assert done.orders.is_empty() && p.notes.is_empty() && done.snags[0].cause == .Storage && done.snags[0].said.contains("This one takes 70 GB.")
+    assert done.orders.is_empty() && p.notes.is_empty() && done.snags[0].cause == .Storage && done.snags[0].said.contains("70 GB needed")
 }

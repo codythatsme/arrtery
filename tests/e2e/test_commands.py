@@ -198,7 +198,7 @@ class Reset(Commands):
         script.key = key
         self.assertEqual(script("GET", "/api/owner"), {"name": "rowan"})
         self.assertNotIn(password, self.server.tail(500))
-        self.assertIn("Somebody made a new password", self.api("GET", "/api/news")["news"][0]["said"])
+        self.assertIn("Your password was reset on the server", self.api("GET", "/api/news")["news"][0]["said"])
 
     def test_a_page_that_was_open_hears_nothing_more(self):
         self.owner()

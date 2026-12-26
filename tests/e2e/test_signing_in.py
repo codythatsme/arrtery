@@ -93,7 +93,7 @@ class FirstHour(E2E):
         self.world("clock", advance="2m")
         a = self.api.ask("POST", "/api/setup/owner", OWNER)
         self.assertEqual((a.status, a.json["error"]["code"]), (403, "too_late"))
-        self.assertIn("Restart arrtery", a.json["error"]["said"])
+        self.assertIn("Restart it", a.json["error"]["said"])
         self.assertEqual(self.api("GET", "/api/state")["setup"], "owner")
         self.server.restart(gently=True)
         self.owner()

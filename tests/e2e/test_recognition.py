@@ -116,7 +116,7 @@ class Recognising(Library):
         asked = {u["name"]: u for u in r["unclear"]}
         self.assertEqual(set(asked), {"Harbour Nine", "holiday", "The Glass Parish"})
         nine = asked["Harbour Nine"]
-        self.assertEqual((nine["kind"], nine["path"], nine["videos"], nine["said"]), ("film", os.path.join(self.films, "Harbour Nine"), 1, "There are 2 films called “Harbour Nine”."))
+        self.assertEqual((nine["kind"], nine["path"], nine["videos"], nine["said"]), ("film", os.path.join(self.films, "Harbour Nine"), 1, "2 films have this name"))
         self.assertEqual([(g["title"], g["year"], g["id"]) for g in nine["guesses"]], [("Harbour Nine", 2025, None), ("Harbour Nine", 2017, None)] if nine["guesses"][0]["year"] == 2025 else [("Harbour Nine", 2017, None), ("Harbour Nine", 2025, None)])
         self.eventually(lambda: all(g["poster"] for u in self.recognition()["unclear"] if u["name"] == "Harbour Nine" for g in u["guesses"]), what="the pictures of both")
         picture = next(g["poster"] for u in self.recognition()["unclear"] if u["name"] == "Harbour Nine" for g in u["guesses"])
@@ -509,7 +509,7 @@ class Keeping(Library):
         self.eventually_swept(since)
         after = self.title("Kettle & Co.")
         self.assertEqual((after["id"], {u["id"]: u["status"] for s in after["seasons"] for u in s["units"]}), (k["id"], units))
-        self.assertEqual(self.eventually(lambda: self.title("Copperwing")["status"] == "suspect" and self.title("Copperwing"))["said"], "It could not be seen last time. It is not treated as deleted.")
+        self.assertEqual(self.eventually(lambda: self.title("Copperwing")["status"] == "suspect" and self.title("Copperwing"))["said"], "File not seen last time")
         for _ in range(3):
             self.eventually_swept(self.later("1d"))
         self.assertEqual(self.eventually(lambda: self.title("Copperwing")["status"] == "unwanted" and self.title("Copperwing"))["here"], 0)
@@ -533,7 +533,7 @@ class Keeping(Library):
         os.rename(self.films, away)
         os.makedirs(self.films)
         self.later("1d")
-        self.assertEqual(self.eventually(lambda: self.title("Copperwing")["status"] == "suspect" and self.title("Copperwing"))["said"], "The folder it is in is away. Nothing is lost.")
+        self.assertEqual(self.eventually(lambda: self.title("Copperwing")["status"] == "suspect" and self.title("Copperwing"))["said"], "Folder missing")
         for _ in range(4):
             self.later("1d")
         self.never(lambda: len(self.titles("?kind=film")) != 3, wait=1)

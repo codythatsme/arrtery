@@ -539,9 +539,9 @@ impl Model {
     /// Whether what is on screen is older than it should be, and since when.
     pub fn stale(&self) -> Option<(String, Option<i64>)> {
         if self.away.is_some() {
-            return Some(("arrtery is not answering.".into(), self.away));
+            return Some(("Not connected".into(), self.away));
         }
-        self.failing().then(|| ("Not everything here could be fetched just now.".into(), None))
+        self.failing().then(|| ("Some of this could not be loaded".into(), None))
     }
     /// Something on this screen is shown, and the newer answer to it did not come.
     fn failing(&self) -> bool {
@@ -1251,7 +1251,7 @@ impl Model {
         }
         self.naming = Default::default();
         self.say(
-            if all.iter().all(|(_, units)| units.is_empty()) { "Then arrtery leaves it alone." } else { "Good. arrtery remembers that." },
+            if all.iter().all(|(_, units)| units.is_empty()) { "Ignored" } else { "Saved" },
             tx,
         );
         let key = season.map(|s| crate::screens::videos::key(id, s));
@@ -1289,7 +1289,7 @@ impl Model {
         if form.name.text.trim().is_empty() || form.password.text.is_empty() {
             let field = if form.name.text.trim().is_empty() { "name" } else { "password" };
             form.wrong =
-                Some(Failure::No { code: "empty".into(), said: format!("Fill in your {field} first."), field: Some(field.into()) });
+                Some(Failure::No { code: "empty".into(), said: format!("Enter your {field}."), field: Some(field.into()) });
             to_field(field, tx);
             return;
         }
@@ -1319,7 +1319,7 @@ impl Model {
                 && why != Failure::SignedOut
             {
                 // Somebody at a shared computer must not walk away believing otherwise.
-                m.say(format!("You are still signed in. {}", why.said()), tx);
+                m.say(format!("Still signed in. {}", why.said()), tx);
                 return;
             }
             m.ask_server();

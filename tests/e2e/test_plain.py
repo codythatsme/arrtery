@@ -25,7 +25,7 @@ class Plain(E2E):
         return a
 
     def test_signing_in_by_a_form_and_out_again(self):
-        self.assertIn("Nobody lives here yet", self.ask().text)
+        self.assertIn("Not set up", self.ask().text)
         self.owner(**GOOD)
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         self.api.cookies.clear()
@@ -35,13 +35,13 @@ class Plain(E2E):
         self.assertNotIn(self.films, a.text)
         wrong = self.ask("POST", dict(GOOD, name='<b>"rowan', password="wrong"))
         self.assertEqual(wrong.status, 401)
-        self.assertIn("That name and password do not go together.", wrong.text)
+        self.assertIn("Wrong name or password", wrong.text)
         self.assertIn("&lt;b&gt;&quot;rowan", wrong.text)
         self.assertNotIn("<b>\"rowan", wrong.text)
         a = self.ask("POST", GOOD)
         self.assertEqual((a.status, a.headers["Location"], a.body), (303, "plain", b""))
         a = self.ask()
-        self.assertIn("Everything works.", a.text)
+        self.assertIn("All working", a.text)
         self.assertIn(self.films, a.text)
         self.assertRegex(a.text, r"arrtery \d+\.\d+\.\d+\. (macOS|Linux)")
         self.assertTrue(self.api("GET", "/api/state")["signed_in"])
@@ -77,7 +77,7 @@ class Plain(E2E):
         k = self.world.key("sabnzbd")
         self.api("POST", "/api/connections", {"part": "sabnzbd", "settings": {"address": k["address"], "key": k["key"]}})
         self.world("trouble", service="sabnzbd", how="refuse")
-        self.eventually(lambda: "One thing needs a look." in self.ask().text)
+        self.eventually(lambda: "1 problem" in self.ask().text)
         self.assertRegex(self.ask().text, r"<b>SABnzbd</b><div class=\"wrong\">[^<]+</div>")
         self.assertNotIn(k["key"], self.ask().text)
 

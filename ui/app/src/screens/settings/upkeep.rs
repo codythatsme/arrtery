@@ -36,15 +36,15 @@ impl Plan {
 /// The line in Settings that leads there.
 pub fn in_short(health: &BackupHealth, m: &Model, now: i64) -> String {
     match health.last {
-        Some(at) => format!("One a day. The last: {}", words::ago(at, m.clock, now)),
-        None => "One a day".into(),
+        Some(at) => words::capital(&words::ago(at, m.clock, now)),
+        None => "None yet".into(),
     }
 }
 
 fn keep(m: &mut Model, tx: &mut Tx) {
     let Some(plan) = &m.desk.backups else { return };
     let Some(days) = plan.keep.text.trim().parse::<u64>().ok().filter(|n| (1..=365).contains(n)) else {
-        let said = "A number of days between 1 and 365.".to_owned();
+        let said = "1 to 365 days".to_owned();
         m.draft.wrong = Some(Failure::No { code: "number".into(), said, field: Some("keep".into()) });
         to_field("keep", tx);
         return;
@@ -82,7 +82,7 @@ fn make_one(m: &mut Model, _: &mut Tx) {
         match reply {
             Ok(new) => {
                 m.backups.value = Some(new);
-                m.say("There is a new backup.", tx);
+                m.say("Backed up", tx);
             }
             Err(why) => m.draft.wrong = Some(why),
         }
@@ -100,33 +100,32 @@ pub fn backups(m: &Model, l: &Look, now: i64) -> Page {
             col()
                 .w_full()
                 .gap(28.0)
-                .child_if(all.snag.as_ref().map(|s| notice(l, "snag", Some("There is no new backup"), &s.said)))
+                .child_if(all.snag.as_ref().map(|s| notice(l, "snag", Some("Backup failed"), &s.said)))
                 .child(there(m, l, all, now))
                 .child(hair(l))
                 .child(
-                    Field::new("folder", "Where they go", &plan.folder)
+                    Field::new("folder", "Folder", &plan.folder)
                         .placeholder(own)
-                        .help("Leave it empty for arrtery's own folder. One on another disk is better: when a disk breaks, everything on it is gone. Each backup has your keys and passwords in it, so take a folder that only you can read.")
+                        .help("Holds your keys and passwords: keep it private")
                         .wrong(wrong("folder"))
                         .address()
                         .build(l, |m| m.desk.backups.as_mut().map(|p| &mut p.folder), keep, None),
                 )
-                .child(
-                    Field::new("keep", "How many days they stay", &plan.keep)
-                        .help("Older ones are deleted. What you make yourself stays.")
-                        .wrong(wrong("keep"))
-                        .address()
-                        .build(l, |m| m.desk.backups.as_mut().map(|p| &mut p.keep), keep, None),
-                )
-                .child(l.small("To put one back, somebody has to be at the machine arrtery runs on: arrtery restore, and the name of the file."))
+                .child(Field::new("keep", "Days to keep", &plan.keep).wrong(wrong("keep")).address().build(
+                    l,
+                    |m| m.desk.backups.as_mut().map(|p| &mut p.keep),
+                    keep,
+                    None,
+                ))
+                .child(l.small("To restore, run on the server: arrtery restore FILE"))
         }
         _ => missing(l, m.backups.failed.as_ref()),
     };
     let changed = m.desk.backups.as_ref().is_some_and(|p| m.backups.value.as_ref().is_some_and(|was| p.changed(was)));
     Page {
         key: "backups".into(),
-        ask: "A copy every day.".into(),
-        why: "Should this machine break, one file brings back everything arrtery knows: what you asked for, who watched what, and how it is all connected. Your films and shows are not in it.".into(),
+        ask: "Backups".into(),
+        why: "Daily, without films and shows".into(),
         body,
         main: Some(save(l, m, changed, keep)),
         skip: None,
@@ -135,24 +134,20 @@ pub fn backups(m: &Model, l: &Look, now: i64) -> Page {
 
 /// The last few, and a way to one more.
 fn there(m: &Model, l: &Look, all: &Backups, now: i64) -> El {
-    let mut list = col().key("there").w_full().gap(6.0).child(l.heading("What there is"));
+    let mut list = col().key("there").w_full().gap(6.0).child(l.heading("Latest"));
     for b in all.backups.iter().take(SHOWN) {
         let when = words::capital(&words::ago(b.at, m.clock, now));
         list = list.child(col().key(b.name.clone()).w_full().py(4.0).gap(1.0).child(l.strong(when)).child(l.small(format!(
-            "{}, {}",
+            "{} · {}",
             b.name,
             words::space(b.bytes)
         ))));
     }
     match all.backups.len().saturating_sub(SHOWN) {
         0 => {}
-        1 => list = list.child(l.small("And an older one.")),
-        n => list = list.child(l.small(format!("And {} older ones.", words::number(n)))),
+        n => list = list.child(l.small(format!("{n} older"))),
     }
-    if all.backups.is_empty() {
-        list = list.child(l.soft("None yet. The first one is made by itself in a moment."));
-    }
-    list.child(row().w_full().pt(8.0).child(Button::new("now", "Make one now", Loud::Soft).small().busy(m.desk.copying).go(l, make_one)))
+    list.child(row().w_full().pt(8.0).child(Button::new("now", "Back up now", Loud::Soft).small().busy(m.desk.copying).go(l, make_one)))
 }
 
 // ---- newer versions
@@ -169,8 +164,8 @@ pub fn updates(m: &Model, l: &Look) -> El {
     let Some(u) = &m.updates.value else { return missing(l, m.updates.failed.as_ref()) };
     let newer = u.newest.as_ref().map(|n| {
         let link = n.link.clone();
-        col().key("newer").w_full().gap(8.0).child(l.heading(format!("arrtery {} is out", n.version))).child(l.soft(u.how.clone())).child(
-            row().w_full().pt(4.0).child(Button::new("news", "What is new", Loud::Soft).small().go(
+        col().key("newer").w_full().gap(8.0).child(l.heading(format!("arrtery {} available", n.version))).child(l.soft(u.how.clone())).child(
+            row().w_full().pt(4.0).child(Button::new("news", "Release notes", Loud::Soft).small().go(
                 l,
                 move |_: &mut Model, tx: &mut Tx| {
                     let _ = tx.open_url(&link);
@@ -178,13 +173,13 @@ pub fn updates(m: &Model, l: &Look) -> El {
             )),
         )
     });
-    let help = "arrtery then asks GitHub once a day. GitHub sees that somebody at your address runs arrtery, and nothing else. Nothing is installed by itself.";
+    let help = "Asks GitHub daily, which sees your address";
     col()
         .key("updates")
         .w_full()
         .gap(20.0)
         .child_if(newer)
-        .child(switch(l, "tell", "Tell me when there is a newer version", help, u.tell, hear_of_them))
+        .child(switch(l, "tell", "Check for updates", help, u.tell, hear_of_them))
         .child_if(u.snag.as_ref().map(|s| l.small(s.said.clone())))
 }
 
@@ -193,11 +188,11 @@ pub fn build(m: &Model, l: &Look) -> Option<El> {
     let state = m.server.value.as_ref()?;
     let b = state.build.as_ref()?;
     let from = b.commit.as_ref().map_or_else(|| "built by hand".to_owned(), |c| format!("made from {}", c.get(..12).unwrap_or(c)));
-    let said = format!("arrtery {}, {from}. {}. {}.", state.version, b.system, b.parts);
+    let said = format!("arrtery {}, {from}\n{}\n{}", state.version, b.system, b.parts);
     let copied = said.clone();
     let copy = move |_: &mut Model, tx: &mut Tx| {
         tx.copy_then(copied.clone(), |m: &mut Model, went, tx| {
-            m.say(if went.is_ok() { "Copied." } else { "This page may not copy. Select the words and copy them yourself." }, tx);
+            m.say(if went.is_ok() { "Copied" } else { "Select and copy it yourself" }, tx);
         });
     };
     Some(
@@ -205,9 +200,8 @@ pub fn build(m: &Model, l: &Look) -> Option<El> {
             .key("build")
             .w_full()
             .gap(10.0)
-            .child(l.heading("When something is wrong"))
-            .child(l.soft("Say this along with what happened. There is nothing about you in it."))
+            .child(l.heading("Build"))
             .child(l.small(said).key("which").selectable(true))
-            .child(row().w_full().child(Button::new("copy", "Copy it", Loud::Soft).small().go(l, copy))),
+            .child(row().w_full().child(Button::new("copy", "Copy", Loud::Soft).small().go(l, copy))),
     )
 }

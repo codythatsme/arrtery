@@ -338,7 +338,7 @@ class Forms(Ours):
 
     def test_what_works_and_what_does_not(self):
         t = self.tried()
-        self.assertEqual((t["ok"], t["said"], t["field"]), (True, "arrtery can fetch from there.", None))
+        self.assertEqual((t["ok"], t["said"], t["field"]), (True, "Connected", None))
         self.assertTrue(self.tried(("news2", {}))["ok"])
         for change, field in ((dict(password="wrong"), "password"), (dict(port="9"), "address"), (dict(folder="/nowhere/at/all"), "folder"), (dict(folder=self.films), "folder"), (dict(plain="false"), "address")):
             t = self.tried(**change)
@@ -358,7 +358,7 @@ class Forms(Ours):
         self.world("news", server="news", limit=0)
         t = self.tried()
         self.assertTrue(t["ok"], t)
-        self.assertIn("in use just now", " ".join(t["hints"]))
+        self.assertIn("are in use by other programs", " ".join(t["hints"]))
 
     def test_a_site_or_a_web_page_is_no_news_server(self):
         t = self.tried(port=str(self.world.port))

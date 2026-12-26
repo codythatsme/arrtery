@@ -29,7 +29,7 @@ fn copy_checked(to: str) needs { native.Db, native.C, native.Disk, std.sys.Fs } 
     try {
         native.backup(fresh)?
         let wrong = provide { native.Db.Open(fresh, .{ read_only: true, readers: 1 }) } { store.wrong_with_it()? }
-        if wrong != "" { fail Hitch { said: "The copy was no good, so there is no backup: $wrong. The disk may be failing." } }
+        if wrong != "" { fail Hitch { said: "The backup is damaged: $wrong. Check the disk." } }
         native.Disk.rename(fresh, to, true)?
         native.Disk.settle(std.path.parent(to) ?? "/")?
     } catch {
@@ -51,10 +51,10 @@ fn copy_checked(to: str) needs { native.Db, native.C, native.Disk, std.sys.Fs } 
 /// belongs is no backup.
 fn ready_folder(home: str, named: str) -> str needs { std.sys.Fs, native.Disk } fails { Hitch } {
     let folder = if named == "" { own_backups(home) } else { named.clone() }
-    if named == "" && !(std.sys.Fs.exists(folder) ?? false) { std.sys.Fs.create_dir_mode(folder, 0o700) catch { std.sys.IoError { kind, .. } => fail Hitch { said: "arrtery cannot make the folder $folder: $kind." } } }
+    if named == "" && !(std.sys.Fs.exists(folder) ?? false) { std.sys.Fs.create_dir_mode(folder, 0o700) catch { std.sys.IoError { kind, .. } => fail Hitch { said: "Cannot create $folder: $kind" } } }
     let g = look_at(folder, "backups")
-    if !g.there { fail Hitch { said: "The folder for backups, $folder, is not there. If it is on another disk or machine, that may be off." } }
-    if !g.writable { fail Hitch { said: "arrtery may not write in $folder, where its backups go." } }
+    if !g.there { fail Hitch { said: "Folder $folder not found. Is its disk connected?" } }
+    if !g.writable { fail Hitch { said: "No permission to write in $folder" } }
     if g.doubt != "" && named != "" { fail Hitch { said: g.doubt } }
     folder
 }
@@ -83,7 +83,7 @@ fn back_up(home: str, p: store.BackupPlan) needs { native.Db, Looking, native.C,
         ""
     } catch { Hitch { said } => said }
     if snag != "" && snag != p.snag { problem("Making a backup: $snag") }
-    if snag == "" && p.snag != "" { note("There are backups again.") }
+    if snag == "" && p.snag != "" { note("Backups work again") }
     store.backed_up(now, snag)?
     Bell.changed(["backups", "health"])
 }
@@ -130,8 +130,8 @@ fn set_backups(req: http.Request, home: str) -> http.Response needs { native.Db,
     let folder = (b.folder ?? "").trim()
     while folder.len() > 1 && folder.ends_with("/") { folder = arrtery.cut(folder, 0, folder.len() - 1) }
     if folder != "" {
-        if !folder.starts_with("/") || !one_line(folder) { fail bad("folder", "A folder is written from the top, such as /mnt/backups.") }
-        for r in store.roots()? { if is_within(folder, r.path) { fail No { status: 422, code: "in_the_library", said: "That is inside your ${what_is_in(r.id)}, where others may look. Take a folder of its own.", field: "folder" } } }
+        if !folder.starts_with("/") || !one_line(folder) { fail bad("folder", "Enter a full path, such as /mnt/backups") }
+        for r in store.roots()? { if is_within(folder, r.path) { fail No { status: 422, code: "in_the_library", said: "That is inside your ${what_is_in(r.id)} folder. Choose another.", field: "folder" } } }
         let _ = ready_folder(home, folder) catch { Hitch { said } => fail No { status: 422, code: "no_folder", said, field: "folder" } }
         if folder == own_backups(home) { folder = "" }
     }

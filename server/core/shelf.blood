@@ -169,7 +169,7 @@ fn take_in(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_m
     let lost = carry_out(mut begun, mut h)?
     let more = plan_filing(o, name, job, at, may_move, begun, mut h, now)?
     if carry_out(mut more, mut h)? { lost = true }
-    if h.units.is_empty() && h.unsure.is_empty() && lost { fail arrtery.Fault { flaw: .Missing, said: "It was finished, and vanished before it could be filed." } }
+    if h.units.is_empty() && h.unsure.is_empty() && lost { fail arrtery.Fault { flaw: .Missing, said: "Vanished after downloading" } }
     h
 }
 
@@ -193,7 +193,7 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
     let seen = Disk.list(at)? ?? []
     if seen.is_empty() {
         if begun.len() > 0 { return [] }
-        fail arrtery.Snag { cause: .Supply, said: "the downloader says that it is done, and nothing is in the folder where it should be. If your downloads are on a disk of their own, check that the disk is there." }
+        fail arrtery.Snag { cause: .Supply, said: "download folder is empty. Is its disk connected?" }
     }
     let room = Library.room(o.title)?
     stay_at_home(room)?
@@ -296,7 +296,7 @@ fn stay_at_home(room: Room) needs { Disk, Library } fails { arrtery.Snag } {
     if !room.files.any({ f => f.place.root == home.root && !f.suspect() && f.place.path.starts_with("${home.path}/") }) { return }
     if Disk.stat(home)? is .Some(_) { return }
     Library.look_again(home.root)?
-    fail arrtery.Snag { cause: .Storage, said: "The folder “${home.path}” is not where it was. Somebody may have given it another name, so arrtery looks where it went first." }
+    fail arrtery.Snag { cause: .Storage, said: "Folder “${home.path}” not found, searching for it" }
 }
 /// And another program may have put the very same thing there while ours was on its way, into the folder of the title or into one
 /// that it calls something else: "Paper Lanterns (2024) {tmdb-5}". What is there and on no book is found out before ours goes
@@ -334,7 +334,7 @@ fn beside_nobody(o: Order, room: Room, units: Vec<UnitId>) needs { Disk, Library
             let k = known.find({ x => same_text(x.path, path) })
             if (k is .Some(x) && x.go_on) || !may_hide(title, room.units, halls, path).any({ u => units.contains(u) }) { continue }
             if k is .None { Library.look_again(root)? }
-            fail arrtery.Snag { cause: .Storage, said: "It may be in “$path” in your folder already, which arrtery cannot read. arrtery waits until it can." }
+            fail arrtery.Snag { cause: .Storage, said: "May already be in “$path”, which is unreadable. Waiting." }
         }
     }
 }
@@ -382,7 +382,7 @@ fn free_place(room: Room, others: Vec<Filing>, units: Vec<Unit>, look: Option<Lo
         let .Some(there) = Disk.stat(to)? else { return (to, false) }
         if replaces.any({ f => is_that(f, to, there) }) { return (to, true) }
     }
-    fail arrtery.Snag { cause: .Storage, said: "There are a hundred files of the same name in the library." }
+    fail arrtery.Snag { cause: .Storage, said: "Too many files with the same name" }
 }
 /// The same for subtitles. The number goes before the language: players read a name from its end.
 fn free_beside(video: arrtery.Place, tail: str, others: Vec<Filing>) -> arrtery.Place needs { Disk } fails { arrtery.Snag } {
@@ -392,7 +392,7 @@ fn free_beside(video: arrtery.Place, tail: str, others: Vec<Filing>) -> arrtery.
         if others.any({ f => same_place(f.to, to) }) { continue }
         if Disk.stat(to)? is .None { return to }
     }
-    fail arrtery.Snag { cause: .Storage, said: "There are a hundred subtitles of the same name in the library." }
+    fail arrtery.Snag { cause: .Storage, said: "Too many subtitles with the same name" }
 }
 /// Whether what is there now is still the file we know. The owner may have put another in its place.
 fn is_that(f: File, at: arrtery.Place, there: Entry) -> bool { same_place(f.place, at) && f.bytes == there.bytes }
@@ -426,7 +426,7 @@ fn settle_in(mut all: Vec<Filing>, i: u64, mut gone: Vec<str>) -> bool needs { D
             .Taken => elsewhere(mut all, i)?
         }
     }
-    fail arrtery.Snag { cause: .Storage, said: "Something else keeps putting files in the same place of the library." }
+    fail arrtery.Snag { cause: .Storage, said: "Another program keeps writing to the same place" }
 }
 /// Another place for one filing, and for the subtitles that go with it.
 fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails { arrtery.Snag } {
@@ -486,7 +486,7 @@ fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails
         let moved = if f.may_move { Disk.relocate(f.from, f.to, over)? } else { Disk.duplicate(f.from, f.to, over)? }
         if !moved { return .Taken }
         let after = Disk.stat(f.to)?
-        if !(after is .Some(e) && e.bytes == f.bytes) { fail arrtery.Snag { cause: .Storage, said: "The copy in the library is not the size it should be." } }
+        if !(after is .Some(e) && e.bytes == f.bytes) { fail arrtery.Snag { cause: .Storage, said: "Copy has the wrong size" } }
     }
     let done = f.clone()
     if Library.is_welcome(f.order)? {

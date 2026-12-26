@@ -75,7 +75,7 @@ pub fn days(l: &Look, all: &[Day], at: Option<usize>, wide: f32) -> Option<El> {
     }
     let highest = all.iter().rfind(|d| d.minutes == most)?;
     let now = at.and_then(|i| all.get(i));
-    let words = now.map_or_else(|| format!("The most was {}, on {}", words::length(most), words::dated_with_weekday(&highest.day)), said);
+    let words = now.map_or_else(|| format!("Most: {} on {}", words::length(most), words::dated_with_weekday(&highest.day)), said);
     let days = all.len();
     let point = move |x: f32| ((x / each).max(0.0) as usize).min(days - 1);
     let face = el()

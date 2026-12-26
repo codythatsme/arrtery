@@ -1,5 +1,4 @@
-/// Which title the names on a disk mean, when a name alone may mean several, or the wrong one. What there is to go by is
-/// weighed here, and docs/architecture.md, "Which title it is", says how.
+/// Which title the names on a disk mean, when a name alone may mean several, or the wrong one.
 ///
 /// Pure. Whoever calls it has asked the catalogue, and says what it answered.
 namespace core
@@ -431,7 +430,7 @@ fn is_outnamed(found: Vec<Hopeful>, g: Guess, at: u64, among: Vec<u64>) -> bool 
     if found[at].called_there == "" || kinship(Hopeful { called_there: "", ..found[at].clone() }, g) is .Exactly | .Article { return false }
     among.any({ i => i != at && kinship(Hopeful { called_there: "", ..found[i].clone() }, g) == .Exactly })
 }
-fn two_names(kind: str, g: Guess) -> str { "There is a $kind called “${g.title}” in the list, and your media server calls another one so." }
+fn two_names(kind: str, g: Guess) -> str { "Your media server means another $kind" }
 /// Those nobody would be surprised by first.
 fn ask(said: str, found: Vec<Hopeful>, first: Vec<u64>, g: Guess) -> Pick {
     let all: Vec<u64> = []
@@ -466,39 +465,39 @@ fn pick_film(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
         let known: Vec<u64> = []
         for i in 0..found.len() { if found[i].vouched && !(found[i].lasts is .Short | .Long) && says_as_much(found[i], g) && year_of(found[i], g) is .Exact | .Near { known.push(i) } }
         if known.len() == 1 { return .Sure { at: known[0] } }
-        return ask(if found.is_empty() { "No film called “${g.title}” is known." } else { "No film is called exactly “${g.title}”." }, found, [], g)
+        return ask(if found.is_empty() { "No film “${g.title}” found" } else { "No exact match" }, found, [], g)
     }
     let known = called.filter({ i => found[i].vouched && found[i].lasts != .Short && year_of(found[i], g) != .No })
     let .Some(y) = g.year else {
         if known.len() == 1 && is_outnamed(found, g, known[0], called) { return ask(two_names("film", g), found, called, g) }
         if known.len() == 1 { return .Sure { at: known[0] } }
-        if called.len() > 1 { return ask("There are ${called.len()} films called “${g.title}”.", found, called, g) }
+        if called.len() > 1 { return ask("${called.len()} films have this name", found, called, g) }
         // One more of the same name may be on no list yet.
-        return ask("There is a film called “${g.title}”, and the name here does not say from which year.", found, called, g)
+        return ask("No year in the name", found, called, g)
     }
     let set = called.filter({ i => year_of(found[i], g) is .Exact | .Unsaid })
     // Lists and labels are a year apart as often as not: a film opens in December and is sold in spring.
     let near = set.is_empty()
     if near { set = called.filter({ i => year_of(found[i], g) == .Near }) }
     if set.is_empty() {
-        if called.len() > 1 { return ask("There are ${called.len()} films called “${g.title}”, and none is from $y.", found, called, g) }
-        return ask("The film called “${g.title}” is from ${found[called[0]].name.year ?? 0}, and the name here says $y.", found, called, g)
+        if called.len() > 1 { return ask("${called.len()} films have this name, none from $y", found, called, g) }
+        return ask("Known from ${found[called[0]].name.year ?? 0}, yours says $y", found, called, g)
     }
     let all = set.len()
     // Ten minutes do not fill eight gigabytes, whoever knows them.
     set.retain({ i => found[i].lasts != .Short })
-    if set.is_empty() { return ask(if all == 1 { "The film called “${g.title}” is far too short for so large a video." } else { "The $all films called “${g.title}” are far too short for so large a video." }, found, called, g) }
+    if set.is_empty() { return ask(if all == 1 { "Too short for a video this large" } else { "Too short for a video this large" }, found, called, g) }
     if set.any({ i => found[i].lasts == .Fits }) && set.all({ i => found[i].looked }) { narrow(mut set, { i => found[i].lasts != .Long }) }
     // Whoever knows this very file knows more than how often people have seen the other one.
     if known.len() == 1 && set.contains(known[0]) { return if is_outnamed(found, g, known[0], set) { ask(two_names("film", g), found, set, g) } else { .Sure { at: known[0] } } }
-    if near && found.any({ h => h.vouched }) { return ask("The film called “${g.title}” is from ${found[set[0]].name.year ?? 0}, and your media server, or a file beside the video, says that it is another.", found, set, g) }
+    if near && found.any({ h => h.vouched }) { return ask("Your media server means another film", found, set, g) }
     if !strict && known_to_all(found, set) is .Some(i) { return .Sure { at: i } }
     // "The Lamp" is hardly meant by "Lamp" when there is a film called just that, unless more people know it.
     let others: u64 = 0
     for i in set { if kinship(found[i], g) != .Exactly { others = std.num.max(others, found[i].votes ?? 0) } }
     narrow(mut set, { i => kinship(found[i], g) == .Exactly && (found[i].votes ?? 0) >= others })
     if set.len() == 1 && !(strict && near) { return .Sure { at: set[0] } }
-    ask(if near { "There are $all films called “${g.title}”, and none is from $y." } else { "There are $all films called “${g.title}” from $y." }, found, set, g)
+    ask(if near { "$all films have this name, none from $y" } else { "$all films have this name and year" }, found, set, g)
 }
 /// Whether the film that a name seems to mean is from the year before or after.
 pub fn is_a_year_off(h: Hopeful, g: Guess) -> bool { year_of(h, g) == .Near }
@@ -533,15 +532,15 @@ fn pick_show(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
     // have a word too.
     let proven = called.filter({ i => found[i].like is .Some(h) && h.proves() && (h.same >= 3 || (year_of(found[i], g) != .No && !is_from_elsewhere(found[i], g))) })
     if best_proven(g, found, proven) is .Some(i) { return .Sure { at: i } }
-    if !proven.is_empty() { return ask("There are ${proven.len()} shows with episodes like these.", found, proven, g) }
+    if !proven.is_empty() { return ask("${proven.len()} shows have these episodes", found, proven, g) }
     // One with another name takes more. As long as one is called just that and does not say otherwise, much more.
     let others = alike.filter({ i => found[i].like is .Some(h) && h.proves() && h.same >= 3 })
     let quiet = called.filter({ i => !(found[i].like is .Some(h) && h.denies() && h.against() >= 2) })
     if !others.is_empty() {
         let clear = others.filter({ i => quiet.all({ q => found[q].like is .Some(own) && found[i].like is .Some(h) && h.displaces(own) }) })
         if best_proven(g, found, clear) is .Some(i) { return .Sure { at: i } }
-        if quiet.is_empty() { return ask("There are ${others.len()} shows with episodes like these.", found, others, g) }
-        return ask("The episodes here are called as those of another show than “${g.title}”.", found, others, g)
+        if quiet.is_empty() { return ask("${others.len()} shows have these episodes", found, others, g) }
+        return ask("Episode names fit another show", found, others, g)
     }
     let standing = called.filter({ i => !(found[i].like is .Some(h) && h.denies()) })
     let all = standing.len()
@@ -550,8 +549,8 @@ fn pick_show(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
     for i in 0..found.len() { if found[i].vouched && is_plausible(found[i], g) { known.push(i) } }
     if standing.is_empty() {
         if known.len() == 1 { return .Sure { at: known[0] } }
-        if !called.is_empty() { return ask("${if called.len() == 1 { "The show called “${g.title}” has" } else { "The shows called “${g.title}” have" }} episodes with other names than the ones here.", found, alike, g) }
-        return ask(if found.is_empty() { "No show called “${g.title}” is known." } else { "No show is called exactly “${g.title}”." }, found, alike, g)
+        if !called.is_empty() { return ask("Episode names do not match", found, alike, g) }
+        return ask(if found.is_empty() { "No show “${g.title}” found" } else { "No exact match" }, found, alike, g)
     }
     if g.country != "" && edition.is_empty() {
         let there = standing.filter({ i => found[i].country == g.country })
@@ -560,7 +559,7 @@ fn pick_show(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
             // Of two, of which one is from elsewhere, it is the other. Of a single one nobody knows.
             if known.len() != 1 && (strict || there.len() == all) { there = [] }
         }
-        if there.is_empty() && known.len() != 1 { return ask(if standing.any({ i => found[i].country == "" }) { "The list has a show called “${g.title}”, and does not say whether it is the one from there (${g.country})." } else { "No show called “${g.title}” is from there (${g.country})." }, found, standing, g) }
+        if there.is_empty() && known.len() != 1 { return ask(if standing.any({ i => found[i].country == "" }) { "Country unclear, yours says ${g.country}" } else { "None from ${g.country}" }, found, standing, g) }
         standing = there
     }
     if g.year is .Some(y) {
@@ -568,8 +567,8 @@ fn pick_show(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
         for how in [Fits.Exact, .Unsaid, .Season, .Near] { if dated.is_empty() { dated = standing.filter({ i => year_of(found[i], g) == how }) } }
         if dated.is_empty() {
             if known.len() == 1 { return .Sure { at: known[0] } }
-            if all > 1 || standing.is_empty() { return ask("There are $all shows called “${g.title}”, and none is from $y.", found, standing, g) }
-            return ask("The show called “${g.title}” is from ${found[standing[0]].name.year ?? 0}, and the name here says $y.", found, standing, g)
+            if all > 1 || standing.is_empty() { return ask("$all shows have this name, none from $y", found, standing, g) }
+            return ask("Known from ${found[standing[0]].name.year ?? 0}, yours says $y", found, standing, g)
         }
         standing = dated
     }
@@ -586,13 +585,13 @@ fn pick_show(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
         // A name alone, against somebody who knows the files.
         let another = false
         for i in 0..found.len() { another = another || (i != standing[0] && found[i].vouched && is_thinkable(found[i], g)) }
-        if another { return ask(if all == 1 { "There is one show called “${g.title}”, and your media server, or a file beside the videos, says that it is another." } else { "There are $all shows called “${g.title}”. Going by the numbers it is one of them, and your media server, or a file beside the videos, says that it is another." }, found, standing, g) }
-        if h.missing >= 5 && h.missing > h.there && h.same * 2 <= h.there { return ask("The show called “${g.title}” does not have most of the episodes that are here.", found, standing, g) }
+        if another { return ask(if all == 1 { "Your media server means another show" } else { "Your media server means another show" }, found, standing, g) }
+        if h.missing >= 5 && h.missing > h.there && h.same * 2 <= h.there { return ask("Most episodes here are not in its list", found, standing, g) }
         // Of a new show the list has the names later. Of one that is over it never will, and whoever named these had another list.
-        if h.silent > 2 && h.same == 0 && (one.over || strict) { return ask("The list has no names for the episodes of the show called “${g.title}”, and the ones here have.", found, standing, g) }
+        if h.silent > 2 && h.same == 0 && (one.over || strict) { return ask("Episode names cannot be checked", found, standing, g) }
         return .Sure { at: standing[0] }
     }
-    ask("There are $all shows called “${g.title}”.", found, standing, g)
+    ask("$all shows have this name", found, standing, g)
 }
 /// The folder says a country, and it is another one's.
 fn is_from_elsewhere(h: Hopeful, g: Guess) -> bool { g.country != "" && h.country != g.country && !is_edition(h.name.title, g) }

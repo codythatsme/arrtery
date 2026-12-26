@@ -9,7 +9,7 @@ pub layer Door(kit: arrtery.Kit, servers: bool): arrtery.SignIn needs { arrtery.
         if a.status != 201 && a.status != 200 { fail refusal(a.status, "plex.tv") }
         let doc = document(a, "plex.tv")?
         let (id, code) = (arrtery.text(doc.root(), "id"), arrtery.text(doc.root(), "code"))
-        if id.is_empty() || code.is_empty() { fail snag(.Unclear, "plex.tv did not begin a sign-in.") }
+        if id.is_empty() || code.is_empty() { fail snag(.Unclear, "plex.tv did not start a sign-in") }
         let about = arrtery.query([
             arrtery.Pair { key: "clientID", value: headers(kit, "")[3].value.clone() }
             arrtery.Pair { key: "code", value: code }
@@ -18,9 +18,9 @@ pub layer Door(kit: arrtery.Kit, servers: bool): arrtery.SignIn needs { arrtery.
         arrtery.Door { url: "https://app.plex.tv/auth#$about", ticket: id }
     }
     fn passed(ticket: str) -> Option<Vec<arrtery.Earned>> fails { arrtery.Snag } {
-        let _ = std.num.parse_u64(ticket) ?? fail snag(.Login, "That is not a sign-in that arrtery began.")
+        let _ = std.num.parse_u64(ticket) ?? fail snag(.Login, "Unknown sign-in. Start again.")
         let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/pins/$ticket", headers: headers(kit, ""), changes: false })?
-        if a.status == 404 { fail snag(.Login, "That took too long, and Plex has forgotten about it. Begin again.") }
+        if a.status == 404 { fail snag(.Login, "Sign-in expired. Start again.") }
         if a.status != 200 { fail refusal(a.status, "plex.tv") }
         let token = arrtery.text(document(a, "plex.tv")?.root(), "authToken")
         if token.is_empty() { return .None }
@@ -57,7 +57,7 @@ fn servers_of(kit: arrtery.Kit, token: str) -> Vec<arrtery.Earned> needs { arrte
         }
     }
     answering.append_cloned(silent)
-    if answering.is_empty() { fail snag(.Setup, "This Plex account has no server of its own. Sign in with the account that owns the server.") }
+    if answering.is_empty() { fail snag(.Setup, "This account owns no server. Sign in with the one that does.") }
     answering
 }
 

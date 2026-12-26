@@ -49,7 +49,7 @@ namespace media
 pub fn look() -> Video needs { Bytes } fails { NoVideo, Unread } {
     let w = Window { size: Bytes.size()? }
     let head = w.take(0, 65_536)?
-    if w.size == 0 { fail NoVideo { said: "It is empty." } }
+    if w.size == 0 { fail NoVideo { said: "Empty" } }
     let v = if be(head, 0, 4) == 0x1A45DFA3 { look_matroska(mut w)? }
         else if is_mp4(head) { look_mp4(mut w)? }
         else if is_at(head, 0, "RIFF") && is_at(head, 8, "AVI ") { look_avi(mut w)? }
@@ -64,16 +64,16 @@ pub fn look() -> Video needs { Bytes } fails { NoVideo, Unread } {
 
 /// What it is instead, as far as its first bytes say.
 fn other(head: [u8]) -> NoVideo {
-    if be(head, 0, 4) == 0x3026B275 { return NoVideo { said: "It is a Windows Media video, and arrtery cannot look into those.", strange: true } }
-    if is_at(head, 0, "FLV") { return NoVideo { said: "It is a Flash video, and arrtery cannot look into those.", strange: true } }
-    if is_at(head, 0, "OggS") { return NoVideo { said: "It is an Ogg video, and arrtery cannot look into those.", strange: true } }
-    if is_at(head, 0, ".RMF") { return NoVideo { said: "It is a RealMedia video, and arrtery cannot look into those.", strange: true } }
-    if is_at(head, 0, "Rar!") || is_at(head, 0, "PK") || is_at(head, 0, "7z") { return NoVideo { said: "It is a packed file with the name of a video." } }
-    if is_at(head, 0, "MZ") || is_at(head, 1, "ELF") { return NoVideo { said: "It is a program with the name of a video." } }
+    if be(head, 0, 4) == 0x3026B275 { return NoVideo { said: "Windows Media is not supported", strange: true } }
+    if is_at(head, 0, "FLV") { return NoVideo { said: "Flash video is not supported", strange: true } }
+    if is_at(head, 0, "OggS") { return NoVideo { said: "Ogg video is not supported", strange: true } }
+    if is_at(head, 0, ".RMF") { return NoVideo { said: "RealMedia is not supported", strange: true } }
+    if is_at(head, 0, "Rar!") || is_at(head, 0, "PK") || is_at(head, 0, "7z") { return NoVideo { said: "Archive named as a video" } }
+    if is_at(head, 0, "MZ") || is_at(head, 1, "ELF") { return NoVideo { said: "Program named as a video" } }
     let blank = true
     for i in 0..head.len { if head[i] != 0 { blank = false } }
-    if blank { return NoVideo { said: "There is nothing where it should begin, so it did not arrive whole." } }
-    NoVideo { said: "It does not begin as a video does." }
+    if blank { return NoVideo { said: "Incomplete, start missing" } }
+    NoVideo { said: "Not a video" }
 }
 
 /// Many files say in a track's name what they should say in its flags.

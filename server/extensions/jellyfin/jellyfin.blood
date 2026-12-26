@@ -3,11 +3,10 @@ namespace jellyfin
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "jellyfin", name: "Jellyfin", role: .MediaServer
-        about: "Free and entirely yours. Needs a key from its dashboard."
         settings: [
-            arrtery.Setting { key: "address", leads: true, label: "Address", help: "Where Jellyfin answers, such as http://192.0.2.10:8096. You can copy it from your browser.", needed: true }
-            arrtery.Setting { key: "key", label: "API key", help: "In Jellyfin: Dashboard, then API Keys. Make a new one and call it arrtery.", input: .Secret, needed: true }
-            arrtery.Setting { key: "trust", leads: true, label: "Trust this certificate", help: "Only for an address of your own with https, when testing says that nobody vouches for it. The test names what to put here." }
+            arrtery.Setting { key: "address", leads: true, label: "Address", help: "Such as http://192.0.2.10:8096", needed: true }
+            arrtery.Setting { key: "key", label: "API key", help: "Jellyfin: Dashboard, API Keys", input: .Secret, needed: true }
+            arrtery.Setting { key: "trust", leads: true, label: "Trust this certificate", help: "Only if the test asks for it" }
         ]
     }]
 }
@@ -117,7 +116,7 @@ priv fn close_book(move book: std.sync.Mutex<Book>) { let _ = std.sync.Mutex.int
 // ---- asking -------------------------------------------------------------------------------------------------------
 
 fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
-fn not_jellyfin() -> arrtery.Snag { snag(.Setup, "Something answers at that address, but it is not Jellyfin. If Jellyfin has a path behind its address, such as /jellyfin, that belongs to it.") }
+fn not_jellyfin() -> arrtery.Snag { snag(.Setup, "That is not Jellyfin. Include its path, such as /jellyfin, if it has one.") }
 
 fn trust(kit: arrtery.Kit) -> arrtery.Trust {
     let print = kit.setting("trust").trim()
@@ -131,20 +130,20 @@ fn send(kit: arrtery.Kit, method: str, path: str, body: str) -> Option<arrtery.A
     let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Authorization", value: "MediaBrowser Token=\"$key\"" }, arrtery.Pair { key: "Accept", value: "application/json" }, arrtery.Pair { key: "Content-Type", value: "application/json" }]
     let ask = arrtery.Ask { method: method.clone(), url: "${arrtery.address(kit.setting("address"), "/web")}$path", headers, body: std.bytes.of_str(body), most: 67_108_864, trust: trust(kit), changes: method != "GET" }
     let a = arrtery.Web.send(ask) catch {
-        arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said Is Jellyfin running, and is that its address?", until }
+        arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said. Is Jellyfin running?", until }
         s => fail s
     }
     match a.status {
         404 => .None
         401 | 403 => {
             if !is_jellyfin(kit) { fail not_jellyfin() }
-            fail snag(.Login, if a.status == 401 { "Jellyfin does not accept this key. Make a new one in its dashboard, under API Keys, and copy it here." } else { "Jellyfin does not let this key do that. It takes one from its dashboard, under API Keys." })
+            fail snag(.Login, if a.status == 401 { "Jellyfin rejects this key. Create one under Dashboard, API Keys." } else { "This key lacks permission. Create one under Dashboard, API Keys." })
         }
-        429 => fail snag(.Offline, "Something in front of Jellyfin asks arrtery to be slower.")
-        503 => fail snag(.Offline, "Jellyfin is starting. That can take some minutes after an update.")
+        429 => fail snag(.Offline, "Jellyfin's proxy is limiting requests, retrying")
+        503 => fail snag(.Offline, "Jellyfin is starting")
         _ => {
-            if a.status >= 500 { fail snag(.Offline, "Jellyfin had trouble of its own (error ${a.status}).") }
-            if a.status > 299 { fail snag(.Unclear, "Jellyfin gave an answer that arrtery does not understand (${a.status}).") }
+            if a.status >= 500 { fail snag(.Offline, "Jellyfin has a problem (error ${a.status})") }
+            if a.status > 299 { fail snag(.Unclear, "Jellyfin sent an unknown answer (${a.status})") }
             .Some(a)
         }
     }
@@ -287,18 +286,18 @@ fn why(all: Vec<str>) -> str {
     let said: Vec<str> = []
     for r in all {
         let words = match r {
-            "ContainerNotSupported" | "StreamCountExceedsLimit" => "The player cannot open this kind of file, so it is packed anew on the way."
-            "VideoCodecNotSupported" | "VideoProfileNotSupported" | "VideoLevelNotSupported" | "VideoBitDepthNotSupported" | "RefFramesNotSupported" | "VideoCodecTagNotSupported" | "AnamorphicVideoNotSupported" | "InterlacedVideoNotSupported" | "VideoRotationNotSupported" => "The player cannot show this kind of picture."
-            "VideoRangeTypeNotSupported" => "The player cannot show this kind of HDR."
-            "VideoResolutionNotSupported" | "VideoFramerateNotSupported" => "The picture is more than the player can show."
-            "ContainerBitrateExceedsLimit" | "VideoBitrateNotSupported" | "AudioBitrateNotSupported" => "The connection is too slow for the original, or the player was set that way."
-            "AudioCodecNotSupported" | "AudioProfileNotSupported" | "AudioChannelsNotSupported" | "AudioSampleRateNotSupported" | "AudioBitDepthNotSupported" | "SecondaryAudioNotSupported" | "AudioIsExternal" => "The player cannot play this kind of sound."
-            "SubtitleCodecNotSupported" => "The player cannot show these subtitles, so they are drawn into the picture."
-            _ => "The player could not play it as it is."
+            "ContainerNotSupported" | "StreamCountExceedsLimit" => "unsupported container"
+            "VideoCodecNotSupported" | "VideoProfileNotSupported" | "VideoLevelNotSupported" | "VideoBitDepthNotSupported" | "RefFramesNotSupported" | "VideoCodecTagNotSupported" | "AnamorphicVideoNotSupported" | "InterlacedVideoNotSupported" | "VideoRotationNotSupported" => "unsupported video format"
+            "VideoRangeTypeNotSupported" => "unsupported HDR"
+            "VideoResolutionNotSupported" | "VideoFramerateNotSupported" => "resolution or bitrate too high for the player"
+            "ContainerBitrateExceedsLimit" | "VideoBitrateNotSupported" | "AudioBitrateNotSupported" => "limited by connection or player setting"
+            "AudioCodecNotSupported" | "AudioProfileNotSupported" | "AudioChannelsNotSupported" | "AudioSampleRateNotSupported" | "AudioBitDepthNotSupported" | "SecondaryAudioNotSupported" | "AudioIsExternal" => "unsupported audio format"
+            "SubtitleCodecNotSupported" => "burning in subtitles"
+            _ => "unsupported by the player"
         }
         if !said.contains(words) { said.push(words.clone()) }
     }
-    std.text.join(said, " ")
+    std.text.join(said, ", ")
 }
 
 // ---- what was watched before --------------------------------------------------------------------------------------
@@ -370,9 +369,9 @@ fn look_again(kit: arrtery.Kit, places: Vec<arrtery.Place>) needs { arrtery.Web 
     let trouble: Option<arrtery.Snag> = .None
     let told: Vec<str> = []
     for p in places {
-        let .Some(path) = kit.theirs(p) else { trouble = .Some(snag(.Setup, "arrtery does not know what Jellyfin calls one of your folders.")); continue }
+        let .Some(path) = kit.theirs(p) else { trouble = .Some(snag(.Setup, "A folder's name in Jellyfin is unknown")); continue }
         // It says yes to anything, also to what it will never look at.
-        if !all.any({ f => arrtery.below(f.path, path) }) { trouble = .Some(snag(.Setup, "No library in Jellyfin looks into ${arrtery.above(path)}. Add its folder to one, in the dashboard under Libraries. If Jellyfin has another name for it, as in a container, say so here.")); continue }
+        if !all.any({ f => arrtery.below(f.path, path) }) { trouble = .Some(snag(.Setup, "No Jellyfin library has ${arrtery.above(path)}. Add it in Jellyfin, or enter its name there.")); continue }
         if !told.contains(path) { told.push(path) }
     }
     if !told.is_empty() {
@@ -384,7 +383,7 @@ fn look_again(kit: arrtery.Kit, places: Vec<arrtery.Place>) needs { arrtery.Web 
 
 /// Looks where a new file must be, then under its title. Never through the whole library.
 fn is_there(kit: arrtery.Kit, place: arrtery.Place) -> bool needs { arrtery.Web } fails { arrtery.Snag } {
-    let path = kit.theirs(place) ?? fail snag(.Setup, "arrtery does not know what Jellyfin calls one of your folders.")
+    let path = kit.theirs(place) ?? fail snag(.Setup, "A folder's name in Jellyfin is unknown")
     let kinds = (folders(kit)?.find({ f => arrtery.below(f.path, path) }) ?? return false).kinds
     if holds(kit, [arrtery.Pair { key: "includeItemTypes", value: kinds.clone() }, arrtery.Pair { key: "sortBy", value: "DateCreated" }, arrtery.Pair { key: "sortOrder", value: "Descending" }], path)? { return true }
     let word = arrtery.longest_word(arrtery.title_in(path))

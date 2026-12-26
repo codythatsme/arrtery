@@ -44,7 +44,7 @@ html,body{margin:0;height:100%;background:var(--bg);overscroll-behavior:none}
 <div id="first"></div>
 <div id="bar" role="progressbar" aria-label="arrtery is starting" aria-valuemin="0" aria-valuemax="100"><i></i></div>
 <p id="why" role="status"></p>
-<noscript><p>The app needs JavaScript. Without it there is <a href="plain">a plain page</a> to sign in and see how everything is.</p></noscript>
+<noscript><p>JavaScript is off. <a href="plain">Plain page</a></p></noscript>
 </div>
 <script>
 // Over plain http a browser hides getCoalescedEvents. Rune asks once whether events have it, and remembers.
@@ -61,15 +61,16 @@ if (window.PointerEvent && !PointerEvent.prototype.getCoalescedEvents) {
   const front = /^(#\/?)?$/.test(location.hash);
   // Both at once: far away it is the way there that takes long.
   const [state, home] = await Promise.all([get('api/state'), front && get('api/overview')]);
-  let words = '', facts = '', poster;
-  if (state.setup === 'owner') words = 'Welcome. Let\u2019s make this yours.';
-  else if (!state.signed_in) words = 'Good to see you.';
+  let words = '', condition = '', facts = '', poster;
+  if (state.setup === 'owner') words = 'Create sign-in';
+  else if (!state.signed_in) words = 'Sign in';
   else if (state.setup === 'done' && home) {
     const { fresh: [f], films, shows } = home;
     if (f && Date.now() / 1000 - f.at < 3 * 86400) {
-      words = f.found ? 'Your library is here.' : f.label && f.recent ? `A new episode of ${f.title.title} is ready.` : `${f.title.title} is ready to watch.`;
+      words = f.found ? 'Library' : f.title.title;
+      if (!f.found) condition = f.label && f.recent ? 'New episode' : 'Ready to watch';
       poster = f.title.poster;
-    } else if (films.count + shows.count) words = 'Your library';
+    } else if (films.count + shows.count) words = 'Library';
     if (words) facts = [[films.count, 'film'], [shows.count, 'show']].filter(([n]) => n).map(([n, one]) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`).join(' \u00b7 ');
   }
   const first = document.getElementById('first');
@@ -77,6 +78,7 @@ if (window.PointerEvent && !PointerEvent.prototype.getCoalescedEvents) {
   const add = (kind, text) => first.appendChild(Object.assign(document.createElement(kind), { textContent: text }));
   if (poster) Object.assign(add('img', ''), { src: poster.replace(/^\//, ''), alt: '' });
   add('h1', words);
+  if (condition) add('p', condition);
   if (facts) add('p', facts);
   document.getElementById('wait').classList.add('said');
 })().catch(() => {});
@@ -96,13 +98,13 @@ function stop(words) {
   bar.remove();
   why.remove();
   // Whatever keeps the app from starting does not keep the server from saying how it is.
-  const plain = Object.assign(document.createElement('a'), { href: 'plain', textContent: 'Use the plain page' });
+  const plain = Object.assign(document.createElement('a'), { href: 'plain', textContent: 'Plain page' });
   wait.append(say, again, plain);
   wait.style.background = 'var(--bg)';
   wait.style.zIndex = 9;
   document.body.append(wait);
 }
-addEventListener('runepanic', (e) => { console.error(e.detail); stop('Something went wrong on this page. Nothing on your server is affected.'); });
+addEventListener('runepanic', (e) => { console.error(e.detail); stop('App crashed'); });
 
 // The wasm is nearly all there is to fetch, and how large it is unpacked is known.
 async function wasm(again) {
@@ -120,7 +122,7 @@ async function wasm(again) {
   }));
   return new Response(counted, { headers: { 'Content-Type': 'application/wasm' } });
 }
-const slow = setTimeout(() => { why.textContent = 'Fetching the app, about {mb} MB. Only the first time.'; }, 5000);
+const slow = setTimeout(() => { why.textContent = 'Downloading app, {mb} MB'; }, 5000);
 for (let again = 0; ; again++) {
   try {
     const app = await import(again ? `./{js}?again=${again}` : './{js}');
@@ -137,7 +139,7 @@ for (let again = 0; ; again++) {
       continue;
     }
     console.error(e);
-    stop(old ? 'This browser is too old for arrtery. Any browser from the last few years works.' : 'arrtery could not start. Check your connection and reload.');
+    stop(old ? 'Browser too old. Update it or use another.' : 'Could not load. Check your connection.');
     break;
   }
 }

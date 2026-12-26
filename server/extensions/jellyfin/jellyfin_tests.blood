@@ -45,7 +45,7 @@ test "who is watching what, how it gets there and why" {
             arrtery.Sitting {
                 id: "s2", who: arrtery.Person { id: "u2", name: "imke" }
                 showing: arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "e1" }
-                at_ms: 0, length_ms: 2_700_000, video: .Converted, sound: .Remuxed, why: "The connection is too slow for the original, or the player was set that way.", kbps: 2_000, player: "Phone", address: "203.0.113.9", away: true
+                at_ms: 0, length_ms: 2_700_000, video: .Converted, sound: .Remuxed, why: "limited by connection or player setting", kbps: 2_000, player: "Phone", address: "203.0.113.9", away: true
             }
         ]
         assert arrtery.MediaServer.sittings()? == on
@@ -61,8 +61,8 @@ test "a server whose certificate nobody vouches for is known by its key" {
     }
 }
 test "every reason they have is a sentence, and home is home" {
-    assert why(["VideoCodecNotSupported", "VideoProfileNotSupported", "AudioCodecNotSupported"]) == "The player cannot show this kind of picture. The player cannot play this kind of sound."
-    assert why(["SomethingNew"]) == "The player could not play it as it is." && why([]) == ""
+    assert why(["VideoCodecNotSupported", "VideoProfileNotSupported", "AudioCodecNotSupported"]) == "unsupported video format, unsupported audio format"
+    assert why(["SomethingNew"]) == "unsupported by the player" && why([]) == ""
     let line = std.json.Doc.parse("{\"TranscodeReasons\": \"ContainerNotSupported, SubtitleCodecNotSupported\"}")?
     assert reasons(line.root()) == ["ContainerNotSupported", "SubtitleCodecNotSupported"]
     for a in ["10.0.0.0", "192.168.0.0", "172.16.0.0", "169.254.0.0", "::ffff:192.168.0.0", "::1", "fd12::1", "FE80::1", "127.0.0.1"] { assert at_home(a) }
@@ -70,12 +70,12 @@ test "every reason they have is a sentence, and home is home" {
 }
 test "what goes wrong is said so that somebody can do something about it, without the key" {
     let cases: Vec<(arrtery.Exchange, arrtery.Cause, str)> = [
-        (arrtery.Exchange { url: "$HOST/Sessions", status: 401 }, .Login, "Make a new one")
+        (arrtery.Exchange { url: "$HOST/Sessions", status: 401 }, .Login, "Create one under Dashboard")
         (arrtery.Exchange { url: "$HOST/Sessions", status: 403 }, .Login, "API Keys")
-        (arrtery.Exchange { url: "$HOST/Sessions", status: 404 }, .Setup, "belongs to it")
+        (arrtery.Exchange { url: "$HOST/Sessions", status: 404 }, .Setup, "Include its path")
         (arrtery.Exchange { url: "$HOST/Sessions", status: 503 }, .Offline, "is starting")
         (arrtery.Exchange { url: "$HOST/Sessions", answer: b"<html>" }, .Setup, "not Jellyfin")
-        (arrtery.Exchange { url: "$HOST/Sessions", snag: .Some(snag(.Offline, "192.0.2.10:8096 does not answer.")) }, .Offline, "does not answer. Is Jellyfin running")
+        (arrtery.Exchange { url: "$HOST/Sessions", snag: .Some(snag(.Offline, "192.0.2.10:8096 is not responding")) }, .Offline, "is not responding. Is Jellyfin running")
     ]
     for c in cases {
         provide { arrtery.Web.Canned([c.0.clone()]), Server(kit()) } {

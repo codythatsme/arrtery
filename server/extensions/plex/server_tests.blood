@@ -39,7 +39,7 @@ test "who is watching what, how it gets there and why, with the names others kno
         assert on[1] == arrtery.Sitting {
             id: "8", who: arrtery.Person { id: "40", name: "imke" }
             showing: arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "2002" }
-            at_ms: 0, length_ms: 2_700_000, video: .Converted, sound: .Remuxed, why: "The picture is turned from HEVC into H.264, because the player cannot show it as it is.", kbps: 2_000, player: "Phone", address: "203.0.113.9", away: true
+            at_ms: 0, length_ms: 2_700_000, video: .Converted, sound: .Remuxed, why: "video HEVC → H.264, unsupported by the player", kbps: 2_000, player: "Phone", address: "203.0.113.9", away: true
         }
         // The second time nothing is looked up again.
         assert arrtery.MediaServer.sittings()? == on
@@ -73,25 +73,25 @@ fn why_of(tail: str) -> str {
     why(tone(doc.root()))
 }
 test "what is done to picture and sound is said in words" {
-    assert why_of("\"videoDecision\": \"copy\", \"audioDecision\": \"copy\"") == "The player cannot open this kind of file, so it is packed anew on the way. Nothing is lost."
-    assert why_of("\"videoDecision\": \"copy\", \"audioDecision\": \"transcode\", \"sourceAudioCodec\": \"truehd\", \"audioCodec\": \"aac\"") == "The sound is turned from Dolby TrueHD into AAC, because the player cannot play it as it is."
-    assert why_of("\"videoDecision\": \"transcode\", \"audioDecision\": \"copy\", \"sourceVideoCodec\": \"h264\", \"videoCodec\": \"h264\"").starts_with("The picture is made smaller.")
+    assert why_of("\"videoDecision\": \"copy\", \"audioDecision\": \"copy\"") == "unsupported container"
+    assert why_of("\"videoDecision\": \"copy\", \"audioDecision\": \"transcode\", \"sourceAudioCodec\": \"truehd\", \"audioCodec\": \"aac\"") == "audio Dolby TrueHD → AAC, unsupported by the player"
+    assert why_of("\"videoDecision\": \"transcode\", \"audioDecision\": \"copy\", \"sourceVideoCodec\": \"h264\", \"videoCodec\": \"h264\"").contains("limited by connection or player setting")
     let burned = std.json.Doc.parse("{\"Media\": [{\"Part\": [{\"decision\": \"transcode\", \"Stream\": [{\"streamType\": 1, \"decision\": \"transcode\"}, {\"streamType\": 3, \"selected\": true, \"decision\": \"burn\"}]}]}]}")?
-    assert why(tone(burned.root())) == "The subtitles have to be drawn into the picture."
+    assert why(tone(burned.root())) == "burning in subtitles"
     let plain = std.json.Doc.parse("{\"Media\": [{\"Part\": [{\"decision\": \"directplay\", \"Stream\": [{\"streamType\": 1, \"decision\": \"copy\"}]}]}]}")?
     assert why(tone(plain.root())) == "" && tone(plain.root()).video == .Direct
 }
 
 test "what goes wrong is said so that somebody can do something about it, without the token" {
     let cases: Vec<(arrtery.Exchange, arrtery.Cause, str)> = [
-        (arrtery.Exchange { url: "$HOST/status/sessions", status: 401 }, .Login, "gives you a new one")
-        (arrtery.Exchange { url: "$HOST/status/sessions", status: 403 }, .Login, "owns the server")
-        (arrtery.Exchange { url: "$HOST/status/sessions", status: 503 }, .Offline, "by itself")
-        (arrtery.Exchange { url: "$HOST/status/sessions", status: 500 }, .Offline, "trouble of its own")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 401 }, .Login, "Sign in again")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 403 }, .Login, "owner's account")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 503 }, .Offline, "retrying")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 500 }, .Offline, "has a problem")
         (arrtery.Exchange { url: "$HOST/status/sessions", status: 404 }, .Unclear, "404")
         (arrtery.Exchange { url: "$HOST/status/sessions", answer: json("<html>") }, .Setup, "not Plex")
         (arrtery.Exchange { url: "$HOST/status/sessions", answer: json("{}") }, .Setup, "not Plex")
-        (arrtery.Exchange { url: "$HOST/status/sessions", snag: .Some(snag(.Offline, "192.0.2.10:32400 does not answer.")) }, .Offline, "does not answer. Is Plex running")
+        (arrtery.Exchange { url: "$HOST/status/sessions", snag: .Some(snag(.Offline, "192.0.2.10:32400 is not responding")) }, .Offline, "is not responding. Is Plex running")
     ]
     for c in cases {
         provide { arrtery.Web.Canned([c.0.clone()]), Server(set()) } {

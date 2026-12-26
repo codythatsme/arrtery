@@ -14,13 +14,13 @@ pub fn parts(ours: str) -> Vec<arrtery.Part> { [part(ours)] }
 fn part(ours: str) -> arrtery.Part {
     arrtery.Part {
         id: "tmdb", name: "TMDB", role: .Catalogue,
-        about: "Names, dates and posters for films, and a second opinion on how the episodes of shows are counted.",
+        about: "Films",
         settings: [arrtery.Setting {
             key: "key", label: if ours.is_empty() { "Your key" } else { "Your own key" }, input: .Secret, needed: ours.is_empty(),
             help: if ours.is_empty() {
-                "arrtery does not bring one yet, so films need yours. It is free: make an account at themoviedb.org, then Settings, API. Either of the two keys it shows will do."
+                "Free at themoviedb.org: Settings, API"
             } else {
-                "arrtery brings one. Fill this in only to use yours."
+                "Replaces arrtery's key"
             }
         }],
         // The words and the place, "About" or "Credits", are in TMDB's terms. They ask for one of their logos beside it.
@@ -54,7 +54,7 @@ fn key_in(kit: arrtery.Kit, ours: str) -> Key fails { arrtery.Snag } {
     let own = (kit.settings.get("key") ?? "").trim()
     if !own.is_empty() { return Key { text: own, theirs: true } }
     if !ours.is_empty() { return Key { text: ours.clone(), theirs: false } }
-    fail arrtery.Snag { cause: .Setup, said: "arrtery cannot look up films without a key for TMDB, and does not bring one yet. themoviedb.org gives you one for free, under Settings, API. Put it into the settings of TMDB here." }
+    fail arrtery.Snag { cause: .Setup, said: "Needed for films. Free at themoviedb.org: Settings, API." }
 }
 /// TMDB shows people two keys: a short one that goes into the address, and a long "read access token" with dots in it.
 fn Key.is_token(k: Key) -> bool { k.text.contains(".") }
@@ -75,11 +75,11 @@ fn read<T: std.Json>(key: Key, path: str) -> Option<T> needs { arrtery.Web, std.
         let a = arrtery.Web.send(ask)?
         match a.status {
             200 => {
-                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TMDB answered something that cannot be read." } }
+                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TMDB sent an unreadable answer" } }
                 return .Some(v)
             }
             404 => { return .None }
-            401 | 403 => fail arrtery.Snag { cause: .Login, said: if key.theirs { "TMDB does not accept your key. Look at it again at themoviedb.org, under Settings, API." } else { "TMDB no longer accepts the key that arrtery brings. Put one of your own into the settings of TMDB. It is free." } }
+            401 | 403 => fail arrtery.Snag { cause: .Login, said: if key.theirs { "TMDB rejects your key. Check it at themoviedb.org: Settings, API." } else { "TMDB rejects arrtery's key. Add your own, free." } }
             429 => {
                 // Too fast. It says for how long, and doubling is for when it does not. For longer than a moment nobody
                 // is kept waiting: whoever asked comes back.
@@ -88,12 +88,12 @@ fn read<T: std.Json>(key: Key, path: str) -> Option<T> needs { arrtery.Web, std.
                 if i + 1 < TRIES { std.sys.Clock.sleep(std.time.seconds(pause.to_i64())) }
                 wait *= 2
             }
-            _ => fail arrtery.Snag { cause: .Offline, said: "TMDB has trouble of its own just now (error ${a.status})." }
+            _ => fail arrtery.Snag { cause: .Offline, said: "TMDB has a problem (error ${a.status}), retrying" }
         }
     }
     fail arrtery.Snag { cause: .Offline, said: BUSY }
 }
-const BUSY: str = "TMDB is getting more questions from arrtery than it takes. arrtery asks again later."
+const BUSY: str = "TMDB's request limit is reached, retrying"
 /// The longest pause between two tries of one question, in seconds.
 const PAUSE: u64 = 4
 fn seconds_in(a: arrtery.Answer, otherwise: u64) -> u64 { std.num.clamp(std.num.parse_u64(a.header("Retry-After") ?? "") ?? otherwise, 1, 3_600) }

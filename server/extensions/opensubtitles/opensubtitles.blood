@@ -14,10 +14,10 @@ pub fn parts(ours: str) -> Vec<arrtery.Part> { [part(ours)] }
 fn part(ours: str) -> arrtery.Part {
     arrtery.Part {
         id: "opensubtitles", name: "OpenSubtitles", role: .Subtitles
-        about: "Subtitles in most languages. A free account is enough."
-        not_yet: if ours.is_empty() { "Not yet: OpenSubtitles gives every program a key, and arrtery does not have its own so far. A newer version will." } else { "" }
+        about: "Free account"
+        not_yet: if ours.is_empty() { "Not available yet" } else { "" }
         settings: [
-            arrtery.Setting { key: "name", label: "Name", help: "The one you sign in with at opensubtitles.com. An account at opensubtitles.org is another one.", needed: true }
+            arrtery.Setting { key: "name", label: "Name", help: "From opensubtitles.com, not .org", needed: true }
             arrtery.Setting { key: "password", label: "Password", input: .Secret, needed: true }
         ]
         credit: .Some(arrtery.Credit { said: "Subtitles provided by OpenSubtitles.com", link: "https://opensubtitles.com" })
@@ -63,20 +63,20 @@ pub layer Opensubtitles(kit: arrtery.Kit): arrtery.Subtitles needs { arrtery.Web
 }
 
 fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
-fn gone() -> arrtery.Fault { arrtery.Fault { flaw: .Missing, said: "OpenSubtitles does not have these subtitles any more." } }
+fn gone() -> arrtery.Fault { arrtery.Fault { flaw: .Missing, said: "OpenSubtitles no longer has these" } }
 
 // ---- signing in ---------------------------------------------------------------------------------------------------
 
 @derive(std.Json) struct Person { username: str, password: str }
 
-fn wrong_password() -> arrtery.Snag { snag(.Login, "OpenSubtitles does not know this name and password. They are those of opensubtitles.com, not of the older opensubtitles.org.") }
+fn wrong_password() -> arrtery.Snag { snag(.Login, "Wrong name or password. Use those of opensubtitles.com, not .org.") }
 
 /// Whose pass it is. Another password is another account: it has not been tried yet.
 fn account(kit: arrtery.Kit) -> str { "${kit.setting("name").trim()}\n${kit.setting("password")}" }
 
 fn enter(kit: arrtery.Kit) -> Pass needs { arrtery.Web, Desk } fails { arrtery.Snag } {
     let ours = Desk.ours()
-    if ours.is_empty() { fail snag(.Setup, "arrtery cannot ask OpenSubtitles yet: this version was made without the key they give to each application. A newer one will have it.") }
+    if ours.is_empty() { fail snag(.Setup, "OpenSubtitles is not available in this version") }
     if Desk.pass(account(kit)) is .Some(p) { return p }
     if Desk.is_refused(account(kit)) { fail wrong_password() }
     let body = std.json.encode(Person { username: kit.setting("name").trim(), password: kit.setting("password") })
@@ -104,16 +104,16 @@ fn ask(pass: Pass, method: str, path: str, body: str) -> arrtery.Answer needs { 
     if !pass.token.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer ${pass.token}" }) }
     arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "https://${pass.host}/api/v1$path", headers, body: std.bytes.of_str(body), changes: path == "/download" })?
 }
-fn unreadable() -> arrtery.Snag { snag(.Unclear, "OpenSubtitles sent something that arrtery cannot read.") }
+fn unreadable() -> arrtery.Snag { snag(.Unclear, "OpenSubtitles sent an unreadable answer") }
 
 /// What a status other than 200 means, wherever it comes from.
 fn refusal(a: arrtery.Answer) -> arrtery.Snag {
     match a.status {
         // Before it reaches anything of theirs, so it is about the application and not about the person.
-        403 => snag(.Login, "OpenSubtitles does not take the key that comes with arrtery any more. A newer arrtery may have another.")
-        401 => snag(.Login, "OpenSubtitles does not accept this sign-in any more.")
-        429 => snag(.Offline, "OpenSubtitles asks arrtery to be slower.")
-        _ => if a.status >= 500 { snag(.Offline, "OpenSubtitles had trouble of its own (error ${a.status}).") } else { snag(.Unclear, "OpenSubtitles gave an answer that arrtery does not understand (${a.status}).") }
+        403 => snag(.Login, "OpenSubtitles rejects this version of arrtery. Update it.")
+        401 => snag(.Login, "OpenSubtitles rejects this sign-in. Sign in again.")
+        429 => snag(.Offline, "OpenSubtitles is limiting requests, retrying")
+        _ => if a.status >= 500 { snag(.Offline, "OpenSubtitles has a problem (error ${a.status}), retrying") } else { snag(.Unclear, "OpenSubtitles sent an unknown answer (${a.status})") }
     }
 }
 
@@ -253,12 +253,12 @@ fn is_stale(a: arrtery.Answer) -> bool { a.status == 401 || (a.status is 406 | 5
 
 fn link_in(a: arrtery.Answer) -> str fails { arrtery.Fault, arrtery.Snag } {
     if a.status is 400 | 404 | 406 && message(a).contains("file_id") { fail gone() }
-    if is_stale(a) { fail snag(.Login, "OpenSubtitles does not accept this sign-in any more.") }
+    if is_stale(a) { fail snag(.Login, "OpenSubtitles rejects this sign-in. Sign in again.") }
     let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail if a.status == 200 { unreadable() } else { refusal(a) } }
     let root = doc.root()
     if a.status == 406 {
         let until = std.time.parse_rfc3339(arrtery.text(root, "reset_time_utc")) ?? fail refusal(a)
-        fail arrtery.Snag { cause: .Offline, said: "Your account at OpenSubtitles may fetch no more today.", until: std.num.max(until.ns / 1_000_000_000, 0).to_u64() }
+        fail arrtery.Snag { cause: .Offline, said: "Daily limit reached", until: std.num.max(until.ns / 1_000_000_000, 0).to_u64() }
     }
     if a.status != 200 { fail refusal(a) }
     let link = arrtery.text(root, "link")
@@ -272,7 +272,7 @@ fn collect(link: str) -> Vec<u8> needs { arrtery.Web } fails { arrtery.Fault, ar
     if a.status is 404 | 410 { fail gone() }
     if a.status != 200 { fail refusal(a) }
     let text = std.text.from_utf8_lossy(a.body)
-    if !text.contains(" --> ") || text.trim().starts_with("<") { fail arrtery.Fault { flaw: .Damaged, said: "What OpenSubtitles sent is not subtitles." } }
+    if !text.contains(" --> ") || text.trim().starts_with("<") { fail arrtery.Fault { flaw: .Damaged, said: "OpenSubtitles did not send subtitles" } }
     a.body.clone()
 }
 

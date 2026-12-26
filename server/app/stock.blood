@@ -1,5 +1,4 @@
-/// Going through each root again and again, and keeping the books in step with it. docs/architecture.md, "What is in
-/// the folders".
+/// Going through each root again and again, and keeping the books in step with it.
 namespace app
 
 /// Gone through this often when nobody asks for it. More often would keep a disk from ever going to sleep, and what
@@ -28,7 +27,7 @@ pub fn keep_stock(id: str) needs { Stocking } {
             let .Some(r) = store.root(id)? else { continue }
             let .Some(s) = Roots.seen(id, r.path) else { continue }
             if !s.there {
-                let why = if s.snag is .Some(x) { x.said.clone() } else { "The folder is not there." }
+                let why = if s.snag is .Some(x) { x.said.clone() } else { "Folder not found" }
                 if store.note_away(id, why, Now.seconds())? { Bell.changed(["titles", "overview", "recognition"]) }
                 last = .None
                 continue
@@ -120,7 +119,7 @@ fn go_through(r: store.Root, meanwhile: || -> str from {}) -> bool needs { nativ
     // A disk may have gone away while somebody was looking. Then it took our file at its top along.
     let mark: core.Mark = if r.mark == "" { .Never } else if read_mark(r.path) == r.mark { .There } else { .Gone }
     let now = Now.seconds()
-    let snag: Option<arrtery.Snag> = if w.blind.contains("") { .Some(arrtery.Snag { cause: .Storage, said: "The disk with your ${what_is_in(id)} does not answer. $WAITS" }) } else { .None }
+    let snag: Option<arrtery.Snag> = if w.blind.contains("") { .Some(arrtery.Snag { cause: .Storage, said: "Disk for ${what_is_in(id)} is not responding. $WAITS" }) } else { .None }
     if !w.videos.is_empty() { look_twice(r, w.videos)? }
     let s = store.take_stock(core.Sweep { root: id.clone(), at: now, seen: w.videos.clone(), blind: w.blind.clone(), mark, snag }, w.captions, believed)?
     if s.away != "" { return false }
@@ -136,7 +135,7 @@ fn go_through(r: store.Root, meanwhile: || -> str from {}) -> bool needs { nativ
     if s.fresh + s.renamed > 0 || never { Errands.wake(.Reader) }
     if s.left_behind > 0 { note("${s.left_behind} videos were in the folder that you had before ${r.path}, and are forgotten.") }
     if s.moved + s.gone + s.missed + s.back + s.traded > 0 { note("In ${r.path}: ${s.moved} moved, ${s.missed} not seen, ${s.back} back, ${s.gone} gone, ${s.traded} replaced by others.") }
-    if !w.blind.is_empty() && s.blind { problem(blind_said(id, w.blind, store.unread(id)?.any({ u => u.answer == .Some(true) }))) }
+    if !w.blind.is_empty() && s.blind { problem(blind_said(w.blind, store.unread(id)?.any({ u => u.answer == .Some(true) }))) }
     true
 }
 fn stock_some(r: store.Root, some: Vec<core.Entry>) needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble } {

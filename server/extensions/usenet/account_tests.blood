@@ -38,7 +38,7 @@ fn after_a_bad_evening(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Ve
         try {
             std.sync.Shared.with_mutex(room) { mut r => { r.down = ["one.example"] } }
             arrtery.Grabber.put(order_for("k1-1", body))?
-            out.push(until_settled("k1-1", 400, "waiting Cause.Offline: one.example does not answer.")?)
+            out.push(until_settled("k1-1", 400, "waiting Cause.Offline: one.example is not responding")?)
             arrtery.Grabber.drop("k1-1", .Now)?
             std.sync.Shared.with_mutex(room) { mut r => { r.down = [] } }
             // The core hands over nothing as long as the engine says that nothing can move.
@@ -61,7 +61,7 @@ test "trouble that is over does not keep the next order away for ever" {
         let said = provide { News(room), arrtery.Bench.Pretend(disk) } { after_a_bad_evening(room, body) }
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
-        assert said == ["waiting Cause.Offline: one.example does not answer.", "true", "done"]
+        assert said == ["waiting Cause.Offline: one.example is not responding", "true", "done"]
     } }
 }
 /// Two servers, the second only for what the first lacks, and something that happens to them after so many articles.
@@ -100,7 +100,7 @@ test "one refused sign-in of the second server costs a quarter of an hour, and n
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" && o.by.count({ h => h == "two.example" }) == 3
         // One that stays locked is not waited for all day. Nobody says that the upload is bad because of it.
         let p = with_an_event(bytes, held_back([]), 400_000, { mut r => { r.locked = ["two.example"]; r.full = "481 Authentication failed\r\n"; r.lacks = lacks.clone() } }, 30, 1, { mut _r => {} }, { mut _r => {} })
-        assert p.said.starts_with("failed Flaw.Unasked: 3 of its 40 pieces are gone") && p.said.contains("two.example does not know this name") && p.refused <= 4
+        assert p.said.starts_with("failed Flaw.Unasked: 3 of 40 articles missing from the news server") && p.said.contains("two.example: wrong name or password") && p.refused <= 4
     } }
 }
 test "a server that is held back is not asked for what the first one has, even when that one dies in the middle" {

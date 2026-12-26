@@ -1,4 +1,4 @@
-//! People who ask, and whether they get what they ask for without a yes.
+//! People who ask, and whether they get what they ask for without being approved.
 
 use super::super::page::{Page, missing};
 use crate::api::asks;
@@ -15,10 +15,10 @@ pub fn in_short(all: &[Requester]) -> String {
     let names = |approve| all.iter().filter(|r| r.approve == approve).map(|r| r.name.clone()).collect::<Vec<_>>();
     let (always, ask) = (names(Approve::Always), names(Approve::Ask));
     match (always.is_empty(), ask.is_empty()) {
-        (true, _) => "You say yes or no to everything".into(),
-        (_, true) => "Everybody gets what they ask for".into(),
-        _ if always.len() > 3 => format!("Always yes to {} of them", always.len()),
-        _ => format!("Always yes to {}", words::listed(&always)),
+        (true, _) => "Ask me first".into(),
+        (_, true) => "Always approved".into(),
+        _ if always.len() > 3 => format!("{} always approved", always.len()),
+        _ => format!("Always approved: {}", words::listed(&always)),
     }
 }
 
@@ -29,7 +29,7 @@ impl Model {
         let Some(all) = &mut self.requesters.value else { return };
         let Some(at) = all.requesters.iter().position(|r| r.id == id) else { return };
         let was = all.requesters.remove(at);
-        self.say("Good. They are one person from now on.", tx);
+        self.say("Merged", tx);
         self.tell(
             asks::same_person(id, other),
             |m, _, _| {
@@ -50,12 +50,7 @@ impl Model {
         if was == approve {
             return;
         }
-        let words = if approve == Approve::Always {
-            format!("What {} asks for is on the list at once.", it.name)
-        } else {
-            format!("What {} asks for waits for your yes.", it.name)
-        };
-        self.say(words, tx);
+        self.say("Saved", tx);
         self.tell(
             asks::set_approve(id, approve),
             |_, _, _| {},
@@ -74,14 +69,10 @@ pub fn view(m: &Model, l: &Look) -> Page {
     match &m.requesters.value {
         None => body = body.child(missing(l, m.requesters.failed.as_ref())),
         Some(all) if all.requesters.is_empty() => {
-            body = body.child(empty(
-                l,
-                "Nobody has asked yet",
-                "Whoever adds something to a watchlist that arrtery is connected to shows up here.",
-            ));
+            body = body.child(empty(l, "No requests yet"));
             if !m.parts_for(Role::Requests).is_empty() && m.connected(Role::Requests).is_none() {
                 skip = Some(
-                    Button::new("add", "Let people ask", Loud::Soft)
+                    Button::new("add", "Connect watchlists", Loud::Soft)
                         .full(true)
                         .glyph(&icons::PLUS)
                         .go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Connect(Role::Requests)), tx)),
@@ -90,26 +81,18 @@ pub fn view(m: &Model, l: &Look) -> Page {
         }
         Some(all) => body = body.child(rows(l, all, &|person| same(m, l, person))),
     }
-    Page {
-        key: "people".into(),
-        ask: "Who may ask.".into(),
-        why: "What somebody asks for waits under Requests for your yes. For people you trust, arrtery can take it as said.".into(),
-        body,
-        main: None,
-        skip,
-    }
+    Page { key: "people".into(), ask: "People".into(), why: String::new(), body, main: None, skip }
 }
 
-/// Everybody who asks, how often they did, and whether they get it without a yes.
+/// Everybody who asks, how often they did, and whether they get it without being approved.
 /// `more`: what else can be done about one of them.
 pub fn rows(l: &Look, all: &Requesters, more: &dyn Fn(&Requester) -> Option<El>) -> El {
-    let mut body = col().role("list").label("People who ask").w_full();
+    let mut body = col().role("list").label("People").w_full();
     for person in &all.requesters {
         let id = person.id;
         let often = match person.asked {
-            0 => "has not asked yet".to_owned(),
-            1 => "asked once".into(),
-            n => format!("asked {} times", words::thousands(n as i64)),
+            0 => "no requests".to_owned(),
+            n => words::count(n as i64, "request"),
         };
         let answer = |approve: Approve, words: &str| {
             chip(l, format!("{approve:?}"), words, person.approve == approve, move |m: &mut Model, tx: &mut Tx| m.approve(id, approve, tx))
@@ -130,12 +113,12 @@ pub fn rows(l: &Look, all: &Requesters, more: &dyn Fn(&Requester) -> Option<El>)
                         .min_w(150.0)
                         .gap(2.0)
                         .child(l.strong(person.name.clone()))
-                        .child(l.small(format!("{}, {often}", person.through))),
+                        .child(l.small(format!("{} · {often}", person.through))),
                 )
                 .child(
                     chips(
-                        &format!("What {} asks for", person.name),
-                        [answer(Approve::Always, "Always yes"), answer(Approve::Ask, "Ask me")],
+                        &format!("Requests from {}", person.name),
+                        [answer(Approve::Always, "Always approve"), answer(Approve::Ask, "Ask me")],
                     )
                     .w_fit(),
                 )
@@ -160,9 +143,7 @@ fn same(m: &Model, l: &Look, person: &Requester) -> Option<El> {
     }
     let key = format!("same-{id}");
     if m.desk.sure.as_ref() != Some(&key) {
-        let ask = Button::new("same", "The same person as\u{2026}", Loud::Plain)
-            .small()
-            .label(format!("The same person as\u{2026} {}", person.name));
+        let ask = Button::new("same", "Merge", Loud::Plain).small().label(format!("Merge {}", person.name));
         return Some(row().w_full().child(ask.go(l, move |m: &mut Model, tx: &mut Tx| {
             m.desk.sure = Some(key.clone());
             tx.scroll_into_view("same");
@@ -172,22 +153,17 @@ fn same(m: &Model, l: &Look, person: &Requester) -> Option<El> {
         let other = o.id;
         Button::new(format!("is-{other}"), o.name.clone(), Loud::Soft)
             .small()
-            .label(format!("{} is {}", person.name, o.name))
+            .label(format!("{} and {}", o.name, person.name))
             .go(l, move |m: &mut Model, tx: &mut Tx| m.same_person(id, other, tx))
     };
     Some(
-        col()
-            .key("same")
-            .w_full()
-            .gap(12.0)
-            .child(l.soft(format!("Who is {} as well? What both asked for and watched goes together, for good.", person.name)))
-            .child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(8.0)
-                    .children(others.iter().map(name).collect::<Vec<_>>())
-                    .child(Button::new("no", "Nobody else", Loud::Plain).small().go(l, |m: &mut Model| m.desk.sure = None)),
-            ),
+        col().key("same").w_full().gap(12.0).child(l.soft(format!("Merge {} with (cannot be undone):", person.name))).child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .children(others.iter().map(name).collect::<Vec<_>>())
+                .child(Button::new("no", "Cancel", Loud::Plain).small().go(l, |m: &mut Model| m.desk.sure = None)),
+        ),
     )
 }

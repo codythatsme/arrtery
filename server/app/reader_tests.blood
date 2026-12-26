@@ -82,7 +82,7 @@ test "sure, or ask, with whatever helps" {
         assert known(.Show)? == ["The Glass Parish 2021: The Glass Parish/S01E02 - The Distant Signal.mkv > 1x2", "Tin Orchard 2020: Tin Orchard/Season 1/03.mkv > 1x3"]
         let q = asked()?
         q.sort()
-        assert q == ["Harbour Nine: There are 2 films called “Harbour Nine”. [2017, 2025]", "Nobody Knows This (1999): No film called “Nobody Knows This” is known. []", "Something {tmdb-4}: No film called “Something” is known. []"]
+        assert q == ["Harbour Nine: 2 films have this name [2017, 2025]", "Nobody Knows This (1999): No film “Nobody Knows This” found []", "Something {tmdb-4}: No film “Something” found []"]
         // The film that has a namesake knows it, and its folder is where its next copy goes.
         let .Some(f) = store.folio(core.TitleId { n: store.cards(.Some(.Film), "harbour", .Name)?[0].id })? else { return }
         assert f.title.namesake && f.title.home == .Some(arrtery.Place { root: "films", path: "Harbour Nine (2025)" })
@@ -108,7 +108,7 @@ test "the owner's word is taken, and what comes later to the same folder needs n
     } }
 }
 test "a catalogue that has trouble is left in peace, and nothing is asked of the owner for it" {
-    let off = arrtery.Snag { cause: .Offline, said: "The list does not answer." }
+    let off = arrtery.Snag { cause: .Offline, said: "The list is not responding" }
     provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Ember (2017)/a.mkv", "Harbour Nine (2025)/b.mkv"])?
@@ -134,7 +134,7 @@ test "only what fails again and again waits by itself, and stopping is no failur
             let _ = read_all()?
             assert store.get_newcomer(first.id)? is .Some(n) && n.tries == 0 && Doings.now().snag(.Film) is .None
         }
-        provide { PretendList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "The list does not answer." })), Catalogues.Only("list") } {
+        provide { PretendList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "The list is not responding" })), Catalogues.Only("list") } {
             let r = Reading {}
             assert read_one(mut r)? && store.next_newcomer("films", 1_798_134_000)? is .Some(n) && n.id != first.id
             for _ in 0u64..5 {
@@ -160,7 +160,7 @@ test "the first day ends when everything was looked at, once" {
         let r = read_all()?
         for _ in 0u64..2 { finish_first(mut r)? }
         let news = store.news(0, 5)?
-        assert news.len() == 1 && news[0].said == "arrtery went through your folders and knows 2 videos. 2 titles need a word from you."
+        assert news.len() == 1 && news[0].said == "Library read: 2 videos · 2 unclear"
     } }
 }
 /// The same list, and about one of them it never gets any further.
@@ -254,12 +254,12 @@ test "a show that a media server calls as the folder is called is that one, and 
         let (paths, numbers) = two_seasons("Quill Marsh", 4)
         stock("tv", paths)?
         let _ = read_all()?
-        assert asked()?.map({ q => q.split(" [")[0].clone() }) == ["Quill Marsh: No show is called exactly “Quill Marsh”."]
+        assert asked()?.map({ q => q.split(" [")[0].clone() }) == ["Quill Marsh: No exact match"]
         let _ = attic_says("Quill Marsh", "Quill Marsh", "30", numbers)?
         let _ = read_all()?
         // The first season is known. Of the second one the likeliest is the one with that number, and the last guess is that it is of the first show all the same.
         assert known(.Show)?.len() == 4 && known(.Show)?.all({ k => k.starts_with("Quill Marsh: Pier 1 2022: Quill Marsh/Quill Marsh - S01E0") })
-        assert asked()? == ["Quill Marsh: The list has no season 2 of “Quill Marsh: Pier 1 (2022)”. It may be a show of its own there. Attic says that it is Quill Marsh: Pier 1 (2022). [2025, 2022]"]
+        assert asked()? == ["Quill Marsh: No season 2 in the episode list · Quill Marsh: Pier 1 (2022), says Attic [2025, 2022]"]
         // Looked at once more, it is the same question.
         let q = store.asked_newcomers(0, 5)?[0]
         native.run(sql"UPDATE newcomer SET tries = 1, next = 0")?
@@ -325,7 +325,7 @@ test "a season that nobody has is no question, and what the owner said of all of
         let (paths, _) = two_seasons("Tin Orchard", 4)
         stock("tv", paths)?
         let _ = read_all()?
-        assert asked()? == ["Tin Orchard: The list has no season 2 of “Tin Orchard (2020)”. It may be a show of its own there. [2020]"] && known(.Show)?.len() == 4
+        assert asked()? == ["Tin Orchard: No season 2 in the episode list [2020]"] && known(.Show)?.len() == 4
         let q = store.asked_newcomers(0, 5)?[0]
         assert store.tell_newcomer(q.id, q.guesses[0])?
         let _ = read_all()?

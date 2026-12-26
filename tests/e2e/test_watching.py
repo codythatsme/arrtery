@@ -82,7 +82,7 @@ class Watching(Sofa):
         self.assertEqual((b["title"]["title"], b["label"], b["unit_title"], b["paused"], b["away"], b["video"], b["sound"], b["kbps"], b["address"]), ("Copperwing", None, None, True, True, "converted", "converted", 3000, "198.51.100.20"))
         self.assertTrue(b["why"])
         c = on["Bedroom"]
-        self.assertEqual((c["server"], c["video"], c["why"]), (jellyfin, "converted", "The player cannot show this kind of HDR."))
+        self.assertEqual((c["server"], c["video"], c["why"]), (jellyfin, "converted", "unsupported HDR"))
         d = next(s for s in on.values() if s["title"]["title"] == "Sable Junction")
         self.assertEqual((d["title"]["id"], d["title"]["poster"], d["label"]), (0, None, "Season 1, episode 1"))
         # Somebody who is called the same on both servers is one person.
@@ -347,7 +347,7 @@ class OtherNames(Sofa):
         settings = {"address": s["address"], "token": s["token"], "films_there": "/data/film"}
         id = self.api("POST", "/api/connections", {"part": "plex", "settings": settings})["id"]
         self.found(id, None, "/data/series")
-        said = "Nothing that Plex has is in /data/film, which was filled in here as its name for your folder with films. It has them in /data/movies."
+        said = "Plex has no films in /data/film. It has them in /data/movies."
         self.eventually(lambda: self.connection(id)["snag"], what="the slip to be said")
         self.assertEqual((self.connection(id)["snag"]["said"], self.connection(id)["settings"]["films_there"]), (said, "/data/film"))
         # Put right, and then taken out again: what arrtery knows is as good.
@@ -449,7 +449,7 @@ class Telling(Sofa):
         self.world("shelve", folder=self.films, titles=["marrow-and-tin"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
         snag = lambda: next(c["snag"] for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)
-        self.assertIn("another name for it", self.eventually(snag, what="Plex not to know the folder")["said"])
+        self.assertIn("enter its name there", self.eventually(snag, what="Plex not to know the folder")["said"])
         # What it says is asked on the page of this connection, and nobody has to say it for a server on the same machine.
         optional = [s["key"] for p in self.api("GET", "/api/parts")["parts"] if p["id"] == "plex" for s in p["settings"] if not s["needed"]]
         self.assertEqual(optional, ["trust", "films_there", "tv_there"])

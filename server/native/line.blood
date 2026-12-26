@@ -23,23 +23,23 @@ fn let_go(move e: Ear) needs { C, std.sys.Poll } {
 fn close_ear(move p: std.sys.Poller) needs { std.sys.Poll } { std.sys.Poll.close(mut p) ?? () }
 
 fn open_line(ears: std.sync.Mutex<Vec<Ear>>, reach: Reach, trust: str, to: arrtery.Dial) -> arrtery.Wire needs { C, std.sys.Clock } fails { arrtery.Snag } {
-    if !is_host(to.host) || to.port == 0 || to.port > 65_535 { fail unusable("That is not the name of a server. It should look like news.example.com, and the port like 563.") }
+    if !is_host(to.host) || to.port == 0 || to.port > 65_535 { fail unusable("Enter a server name such as news.example.com, and a port such as 563") }
     let (pin, ask_who) = match to.trust {
         .Usual => ("", false)
         .Own => ("", true)
         .Key { print } => (print.clone(), true)
     }
-    if to.trust is .Key { .. } && !is_print(pin) { fail unusable("That is not a fingerprint. It should begin with sha256// and end with =.") }
+    if to.trust is .Key { .. } && !is_print(pin) { fail unusable("Enter a fingerprint, from sha256// to =") }
     let wait_ms = std.num.clamp(to.wait_ms, 1, 600_000)
     let n = provide { std.mem.Arena } {
         // An address in the newer way of writing goes in brackets.
         let name = if to.host.contains(":") && !to.host.starts_with("[") { "[${to.host}]" } else { to.host.clone() }
-        let host = std.ffi.CStr.from_str(name) catch { _ => fail unusable("That is not the name of a server.") }
-        let file = std.ffi.CStr.from_str(trust) catch { _ => fail unusable("That is not a file of certificates.") }
-        let key = std.ffi.CStr.from_str(pin) catch { _ => fail unusable("That is not a fingerprint.") }
+        let host = std.ffi.CStr.from_str(name) catch { _ => fail unusable("Not a server name") }
+        let file = std.ffi.CStr.from_str(trust) catch { _ => fail unusable("Not a certificate file") }
+        let key = std.ffi.CStr.from_str(pin) catch { _ => fail unusable("Not a fingerprint") }
         C.line_open(host, to.port.to_i32(), if to.guarded { 1 } else { 0 }, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, wait_ms.to_i64())
     }
-    if n == 0 { fail arrtery.Snag { cause: .Unclear, said: "This machine is out of memory, or arrtery has too many connections open." } }
+    if n == 0 { fail arrtery.Snag { cause: .Unclear, said: "Out of memory, or too many open connections" } }
     let done = false
     defer { if !done { C.line_close(n) } }
     let end = std.sys.Clock.now() + wait_ms * 1_000_000
@@ -50,7 +50,7 @@ fn open_line(ears: std.sync.Mutex<Vec<Ear>>, reach: Reach, trust: str, to: arrte
         if why > 0 {
             if ask_who && why is 9 | 10 | 11 | 17 { C.line_ask_who(n) }
             let s = trouble_with(why, C.line_code(n), line_text(n), wait_ms)
-            if print_of(line_part(n, 3)) is .Some(print) { s.said.push(" Its fingerprint is $print") }
+            if print_of(line_part(n, 3)) is .Some(print) { s.said.push(" · Fingerprint $print") }
             fail s
         }
         if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
@@ -77,7 +77,7 @@ fn line_part(n: u64, which: i32) -> Vec<u8> needs { C } {
 fn line_text(n: u64) -> str needs { C } { std.text.from_utf8_lossy(line_part(n, 2)) }
 fn hung_up(n: u64, why: i64) -> arrtery.Snag needs { C } {
     let at = line_text(n)
-    if why == 15 { trouble_with(15, 0, at, 0) } else { arrtery.Snag { cause: .Offline, said: if at == "" { "That connection is closed." } else { "$at hung up." } } }
+    if why == 15 { trouble_with(15, 0, at, 0) } else { arrtery.Snag { cause: .Offline, said: if at == "" { "Connection closed" } else { "$at closed the connection" } } }
 }
 
 fn send_on(ears: std.sync.Mutex<Vec<Ear>>, w: arrtery.Wire, bytes: [u8], wait_ms: u64) needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Snag } {
@@ -126,7 +126,7 @@ fn wait_for_line(ears: std.sync.Mutex<Vec<Ear>>, n: u64, want: std.sys.InterestF
     if move spare is .Some(p) { close_ear(move p) }
     true
 }
-fn no_poll(e: std.sys.IoError) -> arrtery.Snag { arrtery.Snag { cause: .Unclear, said: "This machine does not let arrtery wait for a connection: ${e.kind}." } }
+fn no_poll(e: std.sys.IoError) -> arrtery.Snag { arrtery.Snag { cause: .Unclear, said: "Cannot wait for a connection: ${e.kind}" } }
 
 fn close_line(ears: std.sync.Mutex<Vec<Ear>>, w: arrtery.Wire) needs { C, std.sys.Poll } {
     let mine: Option<Ear> = ears.with { mut all => if all.find_index({ e => e.n == w.n }) is .Some(i) { all.try_remove(i) } else { .None } }

@@ -61,7 +61,7 @@ class Wishing(Wishes):
         self.assertEqual([p["name"] for p in self.api("GET", "/api/requesters")["requesters"]], ["imke.osei", "teodorv"])
         self.assertEqual({k: v for k, v in self.asked_by("teodorv").items() if k != "id"}, {"name": "teodorv", "through": "Plex watchlists", "approve": "ask", "asked": 1})
         said = [n["said"] for n in self.api("GET", "/api/news")["news"]]
-        for line in ("You asked for Marrow & Tin.", "imke.osei asked for The Moth Department.", "You said yes to Grandmother Versus the Moon."):
+        for line in ("You requested Marrow & Tin", "imke.osei requested The Moth Department", "You approved Grandmother Versus the Moon"):
             self.assertIn(line, said)
         self.no_strangers()
 
@@ -82,7 +82,7 @@ class Wishing(Wishes):
         def mine():
             return next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)["list"]
         self.eventually(lambda: mine() == {"begin": "usual", "passed": 18})
-        self.assertIn("18 titles were on the list already, and arrtery leaves them alone. It goes by what is added from now on. You can change that in Settings, where the list is.", [n["said"] for n in self.api("GET", "/api/news")["news"]])
+        self.assertIn("Watchlist: 18 older titles skipped", [n["said"] for n in self.api("GET", "/api/news")["news"]])
         self.world("watchlist", who="rowan", title=later["key"])
         self.eventually(lambda: self.title(later["title"]))
         self.assertEqual((len(self.titles()), self.wants()), (len(had) + 1, []))
@@ -117,7 +117,7 @@ class Wishing(Wishes):
         self.looked()
         self.world("watchlist", who="rowan", title="sable-junction")
         self.eventually(lambda: self.title("Sable Junction")["want"] == "new", wait=40)
-        self.assertIn("You asked for Sable Junction. Some of it is here, so arrtery fetches what comes out from now on. For the rest, ask on the page of the show.", [n["said"] for n in self.api("GET", "/api/news")["news"]])
+        self.assertIn("You requested Sable Junction · new episodes only", [n["said"] for n in self.api("GET", "/api/news")["news"]])
         self.assertEqual({u["status"] for s in self.title("Sable Junction")["seasons"] if s["number"] in (1, 2) for u in s["units"]}, {"unwanted"})
         # And whoever wants all of it says so.
         self.api("PUT", "/api/connections/{}".format(id), {"part": "plex.watchlist", "settings": {}, "begin": "all"})
@@ -163,7 +163,7 @@ class Wishing(Wishes):
         self.eventually(lambda: self.asked_by("imke.osei")["asked"] == 2)
         self.assertEqual((self.names(), self.names("approved")), ([], [("imke.osei", "Copperwing")]))
         self.assertEqual(self.title("The Tidewater Office")["want"], "none", "new episodes are for the owner to say")
-        self.assertIn("imke.osei asked for The Tidewater Office. It is here already.", [n["said"] for n in self.api("GET", "/api/news")["news"]])
+        self.assertIn("imke.osei requested The Tidewater Office · already in library", [n["said"] for n in self.api("GET", "/api/news")["news"]])
 
     def test_a_wish_taken_back(self):
         self.world("watchlist", who="imke", title="moth-department")
@@ -181,7 +181,7 @@ class Wishing(Wishes):
         self.waiting()
         self.assertEqual(self.api.ask("GET", "/api/titles/{}".format(id)).status, 404)
         self.eventually(lambda: self.title("Marrow & Tin") is None)
-        self.assertIn("You took Marrow & Tin off the list, so arrtery does not look for it any more.", [n["said"] for n in self.api("GET", "/api/news")["news"]])
+        self.assertIn("You withdrew Marrow & Tin", [n["said"] for n in self.api("GET", "/api/news")["news"]])
 
     def test_what_the_owner_took_out_stays_out(self):
         self.world("watchlist", who="rowan", title="marrow-and-tin")
@@ -193,7 +193,7 @@ class Wishing(Wishes):
         self.looked()
         self.assertIsNone(self.title("Marrow & Tin"))
         said = [n["said"] for n in self.api("GET", "/api/news")["news"] if "still on" in n["said"]]
-        self.assertEqual(said, ["Marrow & Tin is still on your own list. You took it out, so it does not come back by itself. To have it again, ask for it in arrtery, or take it off the list and put it on again some hours later."])
+        self.assertEqual(said, ["Marrow & Tin: not downloaded, still on your watchlist"])
         # Off the list and on again is asking for it.
         self.world("watchlist?who=rowan&title=marrow-and-tin", method="DELETE")
         self.looked()
@@ -339,7 +339,7 @@ class Messages(Wishes):
         self.quiet_for()
         m = self.eventually(lambda: self.heard("all"))[0]
         self.assertEqual(m["weight"], "quiet")
-        self.assertRegex(m["subject"], r"^imke\.osei would like .*, .* and .*\.$")
+        self.assertRegex(m["subject"], r"^imke\.osei requests .*, .* and .*$")
         self.server.restart()
         self.quiet_for("1h")
         self.never(lambda: len(self.heard("all")) > 1 or self.heard("needs"), wait=3)
@@ -359,7 +359,7 @@ class Messages(Wishes):
         self.eventually(lambda: self.title("Harbour Nine") and self.noted("ready"))
         self.quiet_for()
         m = self.eventually(lambda: self.heard("ready"))
-        self.assertEqual([(x["subject"], x["words"]) for x in m], [("Marrow & Tin is ready to watch.", "imke.osei asked for it.")])
+        self.assertEqual([(x["subject"], x["words"]) for x in m], [("Marrow & Tin: ready to watch", "Requested by imke.osei")])
         self.assertEqual(m[0]["link"], "http://192.0.2.10:4747/#/title/{}".format(self.title("Marrow & Tin")["id"]))
 
     def test_arrtery_needs_somebody_and_the_messenger_was_away(self):
@@ -377,7 +377,7 @@ class Messages(Wishes):
         self.world("trouble?service=hook", method="DELETE")
         m = self.eventually(lambda: self.heard("needs"), wait=30)
         self.assertEqual((m[0]["subject"], m[0]["weight"]), ("arrtery needs you", "normal"))
-        self.assertIn("Plex does not accept this token", m[0]["words"])
+        self.assertIn("Plex rejects this token", m[0]["words"])
         self.quiet_for("3h")
         self.never(lambda: len(self.heard("needs")) > 1, wait=2)
 

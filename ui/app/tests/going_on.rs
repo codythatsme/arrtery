@@ -39,26 +39,26 @@ fn body(stage: &Stage, method: Method) -> (String, Value) {
 
 #[test]
 fn stopping_a_download_answers_at_once_and_comes_back_with_the_reason() {
-    let stage = Stage::new(&[("DELETE /api/orders/o7f39", no(409, "filing", "It is being put in its place already."))]);
+    let stage = Stage::new(&[("DELETE /api/orders/o7f39", no(409, "filing", "Already filing"))]);
     let mut rt = open(&stage, Route::Activity);
-    see(&rt, "Three things are on their way.");
+    see(&rt, "3 on the way");
     assert!(!sees(&rt, "Try another copy"), "what can be done is behind a press");
     press_starting(&mut rt, "button", "Tin Orchard Season 1, episode 3");
     see(&rt, "Tin.Orchard.S01E03.1080p.WEB.H264-EXAMPLE");
     let before = rt.state.moving().count();
     between(&mut rt, "button", "Stop: Tin Orchard, season 1, episode 3");
     assert_eq!(rt.state.moving().count(), before - 1, "gone before anybody answered");
-    assert!(rt.state.toast.as_deref().is_some_and(|t| t.starts_with("Stopped.")));
+    assert!(rt.state.toast.as_deref().is_some_and(|t| t.starts_with("Stopped")));
     settle(&mut rt);
     assert_eq!(rt.state.moving().count(), before, "and here again");
     // Beside it, and not only in a word that goes by itself.
     rt.update(|m, _| m.toast = None);
     settle(&mut rt);
-    see(&rt, "It is being put in its place already.");
+    see(&rt, "Already filing");
     // Somewhere else and back, it is old news.
     press(&mut rt, "link", "Library");
     press(&mut rt, "link", "Activity");
-    assert!(!sees(&rt, "in its place already"));
+    assert!(!sees(&rt, "Already filing"));
 }
 
 #[test]
@@ -68,8 +68,8 @@ fn another_copy_is_asked_for_and_the_row_stays_away() {
     press_starting(&mut rt, "button", "The Lantern Keepers Season 2, episode 5");
     press(&mut rt, "button", "Try another copy: The Lantern Keepers, season 2, episode 5");
     assert_eq!(body(&stage, Method::Delete).0, "/api/orders/o7f3a?then=next");
-    see(&rt, "Two things are on their way.");
-    see(&rt, "Trying another one.");
+    see(&rt, "2 on the way");
+    see(&rt, "Trying another");
 }
 
 #[test]
@@ -89,10 +89,10 @@ fn a_film_that_is_looked_for_can_be_given_up_and_an_episode_leads_to_its_show() 
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Activity);
     press_starting(&mut rt, "button", "Tin Orchard Season 1, episode 4");
-    assert!(!sees(&rt, "Stop looking"), "that would stop all of the show");
-    see(&rt, "Choose one myself");
+    assert!(!sees(&rt, "Stop"), "that would stop all of the show");
+    see(&rt, "Choose copy");
     press_starting(&mut rt, "button", "Everything Maud Buried");
-    press(&mut rt, "button", "Stop looking: Everything Maud Buried");
+    press(&mut rt, "button", "Stop: Everything Maud Buried");
     assert_eq!(body(&stage, Method::Post), ("/api/titles/18/want".into(), json!({"want": "none"})));
     assert!(!sees(&rt, "Everything Maud Buried"));
 }
@@ -112,11 +112,11 @@ fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Waiting for you");
     // The other three are one line, and the one that stands here is not told twice.
-    press(&mut rt, "link", "Six things need a word from you. Everything Maud Buried needs a password.");
-    see(&rt, "What is the password?");
+    press_starting(&mut rt, "link", "6 questions. Password needed");
+    see(&rt, "Password needed");
     press(&mut rt, "link", "Activity");
-    press_starting(&mut rt, "button", "Say which episode it is");
-    see(&rt, "Which episode is this?");
+    press_starting(&mut rt, "button", "Choose episode");
+    see(&rt, "Episode unclear");
     assert_eq!(rt.state.route, Route::Questions);
 }
 
@@ -130,16 +130,16 @@ fn a_server_without_questions_or_strays_is_no_trouble() {
         ("GET /api/plays/totals", old()),
     ]);
     let mut rt = open(&stage, Route::Activity);
-    see(&rt, "Three things are on their way.");
-    assert!(!sees(&rt, "not built yet") && !sees(&rt, "could be fetched"));
+    see(&rt, "3 on the way");
+    assert!(!sees(&rt, "not built yet") && !sees(&rt, "could not be loaded"));
     press(&mut rt, "link", "Home");
-    assert!(!sees(&rt, "not built yet") && !sees(&rt, "could be fetched"));
+    assert!(!sees(&rt, "not built yet") && !sees(&rt, "could not be loaded"));
     rt.update(|m, _| m.turn_to(Route::Questions));
     settle(&mut rt);
-    see(&rt, "Nothing left to ask.");
+    see(&rt, "All answered");
     rt.update(|m, _| m.turn_to(Route::Watching(Whose::All)));
     settle(&mut rt);
-    see(&rt, "This comes later.");
+    see(&rt, "Nothing watched yet");
 }
 
 /// Ten downloads that vanished together are one question, not ten.
@@ -149,18 +149,18 @@ fn what_vanished_is_said_once() {
         for it in o["now"].as_array_mut().unwrap() {
             it["question"] = "d3".into();
             it["status"] = "ordered".into();
-            it["said"] = "Everything in SABnzbd vanished at once. Did you remove it?".into();
+            it["said"] = "Vanished from SABnzbd".into();
             it["snag"] = Value::Null;
             it["left_s"] = Value::Null;
         }
     });
     let stage = Stage::new(&[("GET /api/questions", question(2)), ("GET /api/orders", orders)]);
     let mut rt = open(&stage, Route::Activity);
-    see(&rt, "Three things wait for a word from you.");
+    see(&rt, "3 waiting for you");
     let ways = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.role == "button" && e.key.as_deref() == Some("answer")).count();
     assert_eq!(ways(&rt), 0);
-    press_starting(&mut rt, "link", "Did you remove everything from SABnzbd?");
-    see(&rt, "Did you remove these?");
+    press_starting(&mut rt, "link", "Downloads gone. SABnzbd");
+    see(&rt, "Downloads gone");
 }
 
 #[test]
@@ -173,8 +173,8 @@ fn the_page_of_a_title_asks_for_its_password_as_well() {
     let stage = Stage::new(&[("GET /api/questions", question(0)), ("GET /api/orders", orders), ("GET /api/titles/12", title)]);
     let mut rt = open(&stage, Route::Title(12));
     press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
-    press(&mut rt, "button", "Give the password: episode 5");
-    see(&rt, "What is the password?");
+    press(&mut rt, "button", "Enter password: episode 5");
+    see(&rt, "Password needed");
 }
 
 /// What they said about folders that cannot be read is not for ever. The page of a film that waits for one leads to where the
@@ -182,7 +182,7 @@ fn the_page_of_a_title_asks_for_its_password_as_well() {
 #[test]
 fn whoever_said_to_wait_for_a_folder_may_think_otherwise() {
     let waits = |f: &mut serde_json::Value| {
-        f["said"] = "It may be in “Kids” in your folder, which arrtery cannot read. arrtery waits until it can.".into()
+        f["said"] = "Folder “Kids” is unreadable".into()
     };
     let stage = Stage::new(&[
         ("GET /api/titles/31", with("title.wanted.json", waits)),
@@ -191,21 +191,21 @@ fn whoever_said_to_wait_for_a_folder_may_think_otherwise() {
         ("POST /api/questions/bfilms", Says::File("done.json")),
     ]);
     let mut rt = open(&stage, Route::Title(31));
-    press(&mut rt, "button", "Look at the folders");
+    press(&mut rt, "button", "Check folders");
     assert_eq!(rt.state.route, Route::Setting(Corner::Folders));
-    see(&rt, "Nothing that may be in it is fetched, and arrtery tries again by itself.");
+    see(&rt, "Titles that may be there wait.");
     stage.say("GET /api/folders", with("folders.unread.json", |f| f["films"]["unread"]["go_on"] = true.into()));
-    press(&mut rt, "button", "Fetch it all the same: Films");
+    press(&mut rt, "button", "Get anyway: Films");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": true})));
     // And back again.
-    press(&mut rt, "button", "Wait until it can be read: Films");
+    press(&mut rt, "button", "Wait until readable: Films");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": false})));
 }
 
 /// A film may lie in a folder that nobody can look into, and its page leads to the question about that.
 #[test]
 fn the_page_of_a_title_asks_whether_to_fetch_what_may_be_there_already() {
-    let said = "It may be in “Kids” in your folder, which arrtery cannot read. Only you can say whether to fetch it all the same.";
+    let said = "Folder “Kids” is unreadable, needs your answer";
     let film = with("title.wanted.json", |t| (t["said"], t["unit"]["said"]) = (said.into(), said.into()));
     let stage = Stage::new(&[
         ("GET /api/questions", question(6)),
@@ -214,32 +214,32 @@ fn the_page_of_a_title_asks_whether_to_fetch_what_may_be_there_already() {
     ]);
     let mut rt = open(&stage, Route::Title(31));
     see(&rt, said);
-    press(&mut rt, "button", "Say whether to fetch it: Moth Season");
-    press_starting(&mut rt, "button", "No, wait");
+    press(&mut rt, "button", "Answer: Moth Season");
+    press_starting(&mut rt, "button", "Wait until readable");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": false})));
-    see(&rt, "Then arrtery waits until it can look.");
+    see(&rt, "Waiting");
 }
 
 // ---- what nobody ordered
 
 #[test]
 fn what_nobody_ordered_goes_into_the_library_or_is_forgotten() {
-    let stage = Stage::new(&[("POST /api/strays/3-SABnzbd_nzo_j1k2l3", no(503, "away", "SABnzbd is not answering."))]);
+    let stage = Stage::new(&[("POST /api/strays/3-SABnzbd_nzo_j1k2l3", no(503, "away", "SABnzbd is not responding."))]);
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Found in SABnzbd");
-    press(&mut rt, "button", "Put it in the library: Low Tide Radio, season 3, episode 1");
+    press(&mut rt, "button", "Add to library: Low Tide Radio, season 3, episode 1");
     assert_eq!(body(&stage, Method::Post), ("/api/strays/3-SABnzbd_nzo_d4e5f6".into(), json!({"do": "file"})));
-    see(&rt, "Low Tide Radio, season 3, episode 1 goes into your library.");
-    assert!(!sees(&rt, "Nobody ordered this here."));
+    see(&rt, "Added");
+    assert!(!sees(&rt, "Not in library"));
     // What we have, and what is no film, has no place in the library.
     let names: Vec<String> = rt.elements().iter().filter_map(|e| e.accessible_name.clone()).collect();
-    assert!(!names.iter().any(|n| n.starts_with("Put it in the library")));
-    press(&mut rt, "button", "Forget it: Nine Quiet Miles");
-    see(&rt, "SABnzbd is not answering.");
-    see(&rt, "You have this already.");
-    press(&mut rt, "button", "Forget it: backup-photos-2019");
+    assert!(!names.iter().any(|n| n.starts_with("Add to library")));
+    press(&mut rt, "button", "Ignore: Nine Quiet Miles");
+    see(&rt, "SABnzbd is not responding.");
+    see(&rt, "Already in library");
+    press(&mut rt, "button", "Ignore: backup-photos-2019");
     assert_eq!(body(&stage, Method::Post).1, json!({"do": "forget"}));
-    see(&rt, "Its files stay where they are.");
+    see(&rt, "Ignored");
 }
 
 /// Its name says nothing, so somebody says which show it is and which episode.
@@ -247,8 +247,8 @@ fn what_nobody_ordered_goes_into_the_library_or_is_forgotten() {
 fn a_download_nobody_can_name_is_given_a_title_and_an_episode() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Activity);
-    press(&mut rt, "button", "Say what it is: backup-photos-2019");
-    see(&rt, "What is this?");
+    press(&mut rt, "button", "Identify: backup-photos-2019");
+    see(&rt, "Not recognised");
     assert!(asked(&stage, "/api/find?words=backup%20photos%202019") > 0, "what the name looks like is looked for at once");
     rt.update(|m, _| {
         m.look_up = TextEdit::new("tide");
@@ -258,9 +258,9 @@ fn a_download_nobody_can_name_is_given_a_title_and_an_episode() {
     // One that is in the library already, and has a page.
     rt.click("guess-tvmaze:900012");
     settle(&mut rt);
-    see(&rt, "Which episode is it?");
+    see(&rt, "Choose episode");
     press(&mut rt, "radio", "Season 2");
-    press_starting(&mut rt, "button", "Undertow. Episode 4");
+    press_starting(&mut rt, "button", "Undertow. Episode 4 · In library");
     assert_eq!(body(&stage, Method::Post), ("/api/strays/3-SABnzbd_nzo_g7h8i9".into(), json!({"do": "file", "units": [1213]})));
     assert_eq!(rt.state.route, Route::Activity);
     assert!(!sees(&rt, "backup-photos-2019"));
@@ -271,7 +271,7 @@ fn a_download_nobody_can_name_is_given_a_title_and_an_episode() {
 fn a_download_can_be_a_film_that_nobody_asked_for() {
     let stage = Stage::new(&[
         ("GET /api/titles/31", Says::File("title.film.json")),
-        ("POST /api/strays/3-SABnzbd_nzo_g7h8i9", no(409, "here", "You have this already.")),
+        ("POST /api/strays/3-SABnzbd_nzo_g7h8i9", no(409, "here", "Already in library")),
     ]);
     let mut rt = open(&stage, Route::Stray("3-SABnzbd_nzo_g7h8i9".into()));
     rt.click("guess-tmdb:9000041");
@@ -280,7 +280,7 @@ fn a_download_can_be_a_film_that_nobody_asked_for() {
     assert_eq!((posts[0].path.as_str(), &posts[0].body.as_ref().unwrap()["want"]), ("/api/titles", &json!("none")));
     assert_eq!(posts[1].path, "/api/strays/3-SABnzbd_nzo_g7h8i9");
     // It comes back with the reason.
-    see(&rt, "You have this already.");
+    see(&rt, "Already in library");
     see(&rt, "backup-photos-2019");
 }
 
@@ -288,10 +288,10 @@ fn a_download_can_be_a_film_that_nobody_asked_for() {
 fn a_question_about_an_episode_leads_to_all_of_them() {
     let stage = Stage::new(&[("GET /api/questions", question(1)), ("GET /api/titles/24", Says::File("title.json"))]);
     let mut rt = open(&stage, Route::Questions);
-    see(&rt, "Which episode is this?");
+    see(&rt, "Episode unclear");
     press_starting(&mut rt, "button", "Another episode");
     press(&mut rt, "radio", "Season 2");
-    press_starting(&mut rt, "button", "Undertow. Episode 4");
+    press_starting(&mut rt, "button", "Undertow. Episode 4 · In library");
     assert_eq!(body(&stage, Method::Post).1, json!({"units": [1213]}));
 }
 
@@ -310,7 +310,7 @@ fn years_of_other_downloads_are_no_wall() {
     let stage = Stage::new(&[("GET /api/strays", many)]);
     let mut rt = open(&stage, Route::Activity);
     let shown = |rt: &Runtime<Model>| {
-        rt.elements().iter().filter(|e| e.accessible_name.as_deref().is_some_and(|n| n.starts_with("Forget it:")) && !e.exiting).count()
+        rt.elements().iter().filter(|e| e.accessible_name.as_deref().is_some_and(|n| n.starts_with("Ignore:")) && !e.exiting).count()
     };
     assert_eq!(shown(&rt), 3);
     press(&mut rt, "button", "All 212");
@@ -321,13 +321,14 @@ fn years_of_other_downloads_are_no_wall() {
 fn a_better_copy_is_a_yes_or_no_and_no_alarm() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Home);
-    assert!(!sees(&rt, "need a word from you") && !sees(&rt, "needs a word from you"));
+    assert!(!sees(&rt, " question") && !sees(&rt, "Better copies"));
     press(&mut rt, "link", "Activity");
-    see(&rt, "720p, 2.1 GB now. 1080p, 4.7 GB instead.");
-    press(&mut rt, "button", "Replace it: Nine Quiet Miles");
+    see(&rt, "2.1 GB");
+    see(&rt, "4.7 GB");
+    press(&mut rt, "button", "Replace: Nine Quiet Miles");
     assert_eq!(body(&stage, Method::Post), ("/api/suggestions/4".into(), json!({"do": "yes"})));
-    see(&rt, "The one you have stays until it is here.");
-    assert!(!sees(&rt, "Could be better"));
+    see(&rt, "Replacing");
+    assert!(!sees(&rt, "Better copies"));
 }
 
 // ---- the news
@@ -344,16 +345,16 @@ fn the_news_goes_back_as_far_as_there_is_any() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Yesterday");
-    press_starting(&mut rt, "link", "16:25 A copy of Tin Orchard");
+    press_starting(&mut rt, "link", "16:25 Tin Orchard, season 1, episode 4: copy failed");
     assert_eq!(rt.state.route, Route::Title(17));
     press(&mut rt, "link", "Activity");
     stage.say("GET /api/news", page(12, Value::Null));
-    press(&mut rt, "button", "Further back");
+    press(&mut rt, "button", "Older");
     assert_eq!(asked(&stage, "/api/news?after=894"), 1);
     see(&rt, "Old and good.");
-    see(&rt, "Salt and Satellites is ready to watch.");
+    see(&rt, "Salt and Satellites: ready to watch");
     see(&rt, "14 November");
-    assert!(!sees(&rt, "Further back"));
+    assert!(!sees(&rt, "Older"));
 }
 
 // ---- questions
@@ -365,28 +366,28 @@ fn a_password_is_tried_and_kept_when_it_did_not_get_there() {
     press(
         &mut rt,
         "link",
-        "Everything Maud Buried needs a password. It is locked, and nobody says how to open it. Sometimes the site it came from does. If there is another copy, arrtery tries that one meanwhile.",
+        "Password needed. Everything Maud Buried",
     );
-    press(&mut rt, "button", "Try it");
+    press(&mut rt, "button", "Try");
     assert!(sent(&stage, Method::Post).is_empty(), "nothing is no password");
     assert_eq!(focus(&rt), "Password");
     type_into(&mut rt, "password", "tide 42");
-    press(&mut rt, "button", "Try it");
+    press(&mut rt, "button", "Try");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/p41".into(), json!({"password": "tide 42"})));
-    see(&rt, "arrtery is not answering.");
+    see(&rt, "arrtery is not responding");
     assert_eq!(rt.state.hand.word.text, "tide 42", "nobody types it twice");
     stage.say("POST /api/questions/p41", Says::File("done.json"));
-    press(&mut rt, "button", "Try it");
-    see(&rt, "Nothing left to ask.");
+    press(&mut rt, "button", "Try");
+    see(&rt, "All answered");
 }
 
 #[test]
 fn whoever_does_not_know_the_password_gets_another_copy() {
     let stage = Stage::new(&[("GET /api/questions", question(0))]);
     let mut rt = open(&stage, Route::Questions);
-    press(&mut rt, "button", "Take another copy");
+    press(&mut rt, "button", "Try another copy");
     assert_eq!(body(&stage, Method::Delete).0, "/api/orders/o41?then=next");
-    see(&rt, "Trying another copy.");
+    see(&rt, "Trying another");
 }
 
 #[test]
@@ -394,41 +395,41 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     let stage =
         Stage::new(&[("GET /api/questions", Says::File("questions.json")), ("POST /api/questions/ffilms", Says::File("done.json"))]);
     let mut rt = open(&stage, Route::Questions);
-    see(&rt, "7 to go");
-    press(&mut rt, "button", "Ask me later");
-    see(&rt, "Which episode is this?");
-    see(&rt, "6 to go");
-    press(&mut rt, "button", "The Long Table. Season 1, episode 7. Not here yet");
+    see(&rt, "7 left");
+    press(&mut rt, "button", "Later");
+    see(&rt, "Episode unclear");
+    see(&rt, "6 left");
+    press(&mut rt, "button", "The Long Table. Season 1, episode 7");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/e38-f5120".into(), json!({"units": [2705]})));
-    see(&rt, "Did you remove these?");
-    assert_eq!(focus(&rt), "Did you remove these?", "the next question has the keyboard");
+    see(&rt, "Downloads gone");
+    assert_eq!(focus(&rt), "Downloads gone", "the next question has the keyboard");
     see(&rt, "Glasshouse.Nine.S01E06.1080p.WEB.H264-EXAMPLE");
-    see(&rt, "and 2 more");
-    press_starting(&mut rt, "button", "Yes, I removed them");
+    see(&rt, "2 more");
+    press_starting(&mut rt, "button", "I removed them");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/d3".into(), json!({"removed": true})));
-    see(&rt, "Did you remove these files?");
-    see(&rt, "Nothing is deleted, and nothing is fetched again. arrtery waits until it sees them.");
-    press_starting(&mut rt, "button", "No, they should be there");
+    see(&rt, "Files gone");
+    see(&rt, "Saved");
+    press_starting(&mut rt, "button", "Wait for them");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/ffilms".into(), json!({"removed": false})));
-    see(&rt, "Is this Moth Season (2026)?");
-    press_starting(&mut rt, "button", "No, it is something else");
+    see(&rt, "Moth Season (2026)");
+    press_starting(&mut rt, "button", "Something else");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/n7".into(), json!({"never": true})));
     // So many copies were no good that only the owner can say whether to go on.
-    see(&rt, "Go on trying?");
+    see(&rt, "Keeps failing");
     see(&rt, "Little.Giants.of.Ferrow.2025.1080p.WEB.H264-NOBODY");
-    press_starting(&mut rt, "button", "Stop looking for it");
+    press_starting(&mut rt, "button", "Stop");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/w22".into(), json!({"go_on": false})));
     // What was asked for may be in folders that nobody can look into.
-    see(&rt, "Fetch it all the same?");
+    see(&rt, "Folders unreadable");
     see(&rt, "Drama/4K");
-    press_starting(&mut rt, "button", "Yes, fetch it");
+    press_starting(&mut rt, "button", "Get anyway");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": true})));
     // The one that was put off is still there for another time.
-    see(&rt, "The rest can wait.");
+    see(&rt, "Rest postponed");
     stage.say("GET /api/questions", question(0));
-    press(&mut rt, "button", "To the front page");
-    press_starting(&mut rt, "link", "Everything Maud Buried needs a password");
-    see(&rt, "What is the password?");
+    press(&mut rt, "button", "Done");
+    press_starting(&mut rt, "link", "Password needed. Everything Maud Buried");
+    see(&rt, "Password needed");
 }
 
 /// A video in the folders, a folder and a download are asked about in one place, however many addresses they come from.
@@ -448,14 +449,14 @@ fn everything_that_is_asked_is_in_one_place() {
     ]);
     let mut rt = open(&stage, Route::Home);
     assert_eq!(asked(&stage, "/api/titles/12"), 0, "the front page does not need to know that");
-    press(&mut rt, "link", "Three titles need a word from you. Everything Maud Buried needs a password.");
-    press(&mut rt, "button", "Take another copy");
-    see(&rt, "Which film is this?");
+    press(&mut rt, "link", "3 questions. Password needed: Everything Maud Buried");
+    press(&mut rt, "button", "Try another copy");
+    see(&rt, "Not recognised");
     let mut fewer = recognition.clone();
     fewer["unclear"] = json!([]);
     stage.say("GET /api/recognition", Says::Body(200, fewer.to_string()));
-    press_starting(&mut rt, "button", "Leave Harbour Nine alone");
-    see(&rt, "Which episode is this?");
+    press_starting(&mut rt, "button", "Ignore Harbour Nine");
+    see(&rt, "Episode unclear");
     see(&rt, "The Lantern Keepers (2024)/extra night.mkv");
     press_starting(&mut rt, "button", "Wick and Wire");
     assert_eq!(
@@ -476,18 +477,18 @@ fn a_season_of_videos_is_one_answer() {
     ]);
     let mut rt = open(&stage, Route::Home);
     // Eleven videos, two titles.
-    press_starting(&mut rt, "link", "Two titles need a word from you. Kitchen for Strangers needs a word from you.");
-    see(&rt, "Is this what they are?");
+    press_starting(&mut rt, "link", "2 questions. Episodes unclear: Season 2 of Kitchen for Strangers");
+    see(&rt, "Episodes unclear");
     see(&rt, "Season 2 of Kitchen for Strangers");
-    see(&rt, "3 to go");
+    see(&rt, "3 left");
     // The one that nobody can tell stands first, and is the only thing there is to do.
-    press(&mut rt, "button", "S02E01 - A Word Before Dinner: Nobody can tell. Press to say which one it is");
+    press(&mut rt, "button", "S02E01 - A Word Before Dinner: Unknown");
     press_starting(&mut rt, "button", "Last Orders. Season 2, episode 8");
     see(&rt, "Last Orders");
     // Another one is something else than arrtery thinks.
     press_starting(&mut rt, "button", "S02E05 - Rain Soup: A Pot of Rain");
     press_starting(&mut rt, "button", "None of these");
-    see(&rt, "Left alone");
+    see(&rt, "Ignored");
     assert_eq!(asked(&stage, "/api/titles/24/match"), 0, "nothing is sent before they say yes");
     stage.say(
         "GET /api/recognition",
@@ -497,17 +498,17 @@ fn a_season_of_videos_is_one_answer() {
         }),
     );
     stage.say("GET /api/titles/24", with("title.unsure.json", |t| _ = t["unsure"].as_array_mut().unwrap().remove(0)));
-    press(&mut rt, "button", "Yes, all 8");
+    press(&mut rt, "button", "Confirm all");
     let (path, said) = body(&stage, Method::Post);
     assert_eq!((path.as_str(), said["all"].as_array().unwrap().len()), ("/api/titles/24/match", 8));
     let of = |name: &str| said["all"].as_array().unwrap().iter().find(|a| a["name"].as_str().unwrap().contains(name)).unwrap().clone();
     assert_eq!((&of("S02E01")["units"], &of("S02E02")["units"], &of("S02E05")["never"]), (&json!([2427]), &json!([2420]), &json!(true)));
     // The next season, of which nobody can say anything: one press at a time.
-    see(&rt, "Which episodes are these?");
-    see(&rt, "2 to go");
-    press_starting(&mut rt, "button", "dinner final cut 2: Nobody can tell");
+    see(&rt, "Season 1 of Kitchen for Strangers");
+    see(&rt, "2 left");
+    press_starting(&mut rt, "button", "dinner final cut 2: Unknown");
     press_starting(&mut rt, "button", "The Broken Oven");
-    press(&mut rt, "button", "Take this one");
+    press(&mut rt, "button", "Confirm 1");
     assert_eq!(body(&stage, Method::Post).1, json!({"name": "Kitchen for Strangers/Season 01/dinner final cut 2.mkv", "units": [2412]}));
 }
 
@@ -519,19 +520,18 @@ fn some_of_a_season_can_wait_and_a_no_brings_it_back() {
             "GET /api/recognition",
             with("recognition.first.json", |r| (r["unclear"], r["more"], r["first"]) = (json!([]), 0.into(), false.into())),
         ),
-        ("POST /api/titles/24/match", no(400, "bad_input", "Those are not episodes of this title.")),
+        ("POST /api/titles/24/match", no(400, "bad_input", "Not episodes of this title")),
     ]);
     let mut rt = open(&stage, Route::Questions);
-    see(&rt, "The other one stays in question.");
-    press(&mut rt, "button", "Take these 7");
-    see(&rt, "Is this what they are?");
-    see(&rt, "Those are not episodes of this title.");
-    press(&mut rt, "button", "Ask me later");
-    see(&rt, "Which episodes are these?");
+    press(&mut rt, "button", "Confirm 7");
+    see(&rt, "Season 2 of Kitchen for Strangers");
+    see(&rt, "Not episodes of this title");
+    press(&mut rt, "button", "Later");
+    see(&rt, "Season 1 of Kitchen for Strangers");
     // How a season is counted is one question, whichever of its videos it is asked about.
     let alike = with("title.unsure.json", |t| {
         t["unsure"][0]["alike"] = true.into();
-        t["unsure"][0]["said"] = "The ways this show is counted disagree about which episode it is.".into();
+        t["unsure"][0]["said"] = "Episode number is ambiguous".into();
         for v in t["unsure"][0]["videos"].as_array_mut().unwrap() {
             v["likely"] = json!([]);
         }
@@ -544,8 +544,8 @@ fn some_of_a_season_can_wait_and_a_no_brings_it_back() {
         ),
     ]);
     let rt = open(&stage, Route::Questions);
-    see(&rt, "Which episode is this?");
-    see(&rt, "The same is true of 7 more videos beside it, and what you say here is for all of them.");
+    see(&rt, "Episode unclear");
+    see(&rt, "Applies to 7 more videos too");
 }
 
 /// What no list has is there, says so, and nobody can ask for another copy of it.
@@ -555,14 +555,14 @@ fn a_video_that_no_list_has_is_shown_under_its_season() {
     let mut rt = open(&stage, Route::Title(12));
     press(&mut rt, "radio", "Season 1");
     see(&rt, "The Reunion");
-    see(&rt, "No list of episodes has this one. arrtery keeps it as it is.");
+    see(&rt, "Not in the episode list");
     press_starting(&mut rt, "button", "Episode 9, The Reunion");
-    assert!(!sees(&rt, "Try another copy") && !sees(&rt, "Choose a copy myself"));
-    press(&mut rt, "button", "It is another episode: episode 9");
-    assert!(!sees(&rt, "Episode 9. You have this one already"), "it is nothing that another could be");
+    assert!(!sees(&rt, "Try another copy") && !sees(&rt, "Choose copy"));
+    press(&mut rt, "button", "Wrong episode: episode 9");
+    assert!(!sees(&rt, "Episode 9 · In library"), "it is nothing that another could be");
     press_in(&mut rt, "which-other", "radio", "Season 2");
     let name = "/media/tv/The Lantern Keepers (2024)/Season 01/The Lantern Keepers (2024) - S01E09 - The Reunion.mkv";
-    press_starting(&mut rt, "button", "Undertow. Episode 4");
+    press_starting(&mut rt, "button", "Undertow. Episode 4 · In library");
     assert_eq!(body(&stage, Method::Post), ("/api/titles/12/match".into(), json!({"name": name, "units": [1213]})));
 }
 
@@ -573,16 +573,16 @@ fn a_yes_can_be_smaller_or_sharper_than_usual() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Requests);
     see(&rt, "About 6.2 GB · 2.1 TB free");
-    press(&mut rt, "button", "Smaller or sharper: Moth Season");
-    press_in(&mut rt, "Just for this one", "radio", "Small");
+    press(&mut rt, "button", "Quality: Moth Season");
+    press_in(&mut rt, "Quality", "radio", "Small");
     // Usual is the best 1080p, 14 GB an hour. Small takes 1.3.
     see(&rt, "About 576 MB · 2.1 TB free");
-    press(&mut rt, "button", "Yes, in 1080p, small to Moth Season");
+    press(&mut rt, "button", "Approve Moth Season");
     assert_eq!(body(&stage, Method::Post), ("/api/wants/71".into(), json!({"do": "approve", "look": "1080p", "size": "small"})));
-    see(&rt, "Moth Season is on the list, in 1080p, small.");
-    press(&mut rt, "button", "No to The Night Gardeners, season 1");
+    see(&rt, "Approved");
+    press(&mut rt, "button", "Decline The Night Gardeners, season 1");
     assert_eq!(body(&stage, Method::Post).1, json!({"do": "decline"}));
-    see(&rt, "Nobody is waiting for an answer.");
+    see(&rt, "No requests");
 }
 
 #[test]
@@ -590,21 +590,21 @@ fn a_yes_to_a_show_of_years_says_how_long_it_is_and_can_be_to_less_of_it() {
     let stage = Stage::new(&[("GET /api/wants", Says::File("wants.long.json"))]);
     let mut rt = open(&stage, Route::Requests);
     see(&rt, "19 seasons, 456 episodes");
-    press(&mut rt, "button", "Less of it, smaller or sharper: The Night Gardeners");
+    press(&mut rt, "button", "Episodes and quality: The Night Gardeners");
     see(&rt, "About 932 GB");
-    press_in(&mut rt, "much", "radio", "Only the latest season");
+    press_in(&mut rt, "much", "radio", "Latest season");
     assert!(!sees(&rt, "About 932 GB"), "that is what all of it takes");
-    press(&mut rt, "button", "Yes, the latest season to The Night Gardeners");
+    press(&mut rt, "button", "Approve The Night Gardeners");
     assert_eq!(body(&stage, Method::Post), ("/api/wants/69".into(), json!({"do": "approve", "only": "latest"})));
-    see(&rt, "The Night Gardeners is on the list: the latest season.");
+    see(&rt, "Approved");
 }
 
 #[test]
 fn what_does_not_fit_is_said_and_still_the_owners_to_decide() {
     let stage = Stage::new(&[("GET /api/folders", with("folders.json", |f| f["tv"]["free_bytes"] = 17_000_000_000_u64.into()))]);
     let mut rt = open(&stage, Route::Requests);
-    see(&rt, "About 19 GB, and only 17 GB free");
-    press(&mut rt, "button", "Yes to The Night Gardeners, season 1");
+    see(&rt, "About 19 GB · only 17 GB free");
+    press(&mut rt, "button", "Approve The Night Gardeners, season 1");
     assert_eq!(body(&stage, Method::Post).1, json!({"do": "approve"}));
 }
 
@@ -612,9 +612,9 @@ fn what_does_not_fit_is_said_and_still_the_owners_to_decide() {
 fn a_person_can_be_trusted_right_where_they_ask() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Requests);
-    press_in(&mut rt, "person-3", "radio", "Always yes");
+    press_in(&mut rt, "person-3", "radio", "Always approve");
     assert_eq!(body(&stage, Method::Put), ("/api/requesters/3".into(), json!({"approve": "always"})));
-    see(&rt, "What Noor asks for is on the list at once.");
+    see(&rt, "Saved");
 }
 
 // ---- who is watching, and what was watched
@@ -624,19 +624,18 @@ fn who_is_watching_says_how_far_where_and_how_and_keeps_addresses_behind_a_press
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Home);
     see(&rt, "21 min left · Living room");
-    see(&rt, "Played as it is.");
-    see(&rt, "Paused, 44 min left · Tablet, away from home");
-    see(&rt, "The picture is converted. The tablet cannot play this kind of video.");
+    see(&rt, "Paused · 44 min left · Tablet · away from home");
+    see(&rt, "Converting picture · unsupported video format");
     assert!(!sees(&rt, "192.0.2.14") && !sees(&rt, "198.51.100.7"));
     press_starting(&mut rt, "button", "Noor A Field Guide to Thunder");
-    see(&rt, "From 198.51.100.7");
+    see(&rt, "198.51.100.7");
     see(&rt, "Tablet (Safari)");
     assert!(!sees(&rt, "192.0.2.14"));
     // Ten minutes after the server's last word they are ten minutes further, and whoever paused is not.
     rt.update(|m, _| m.now_at = NOW - 600);
     settle(&mut rt);
     see(&rt, "11 min left · Living room");
-    see(&rt, "Paused, 44 min left · Tablet, away from home");
+    see(&rt, "Paused · 44 min left · Tablet · away from home");
 }
 
 #[test]
@@ -648,8 +647,7 @@ fn nothing_going_on_is_said_as_a_good_thing() {
         ("GET /api/overview", with("overview.json", |o| o["fresh"] = json!([]))),
     ]);
     let rt = open(&stage, Route::Home);
-    see(&rt, "All is quiet.");
-    see(&rt, "Nobody is watching, nothing is on its way, and nobody waits for an answer.");
+    see(&rt, "221 films · 97 shows");
     assert!(!sees(&rt, "Watching now") && !sees(&rt, "On its way"));
 }
 
@@ -657,9 +655,9 @@ fn nothing_going_on_is_said_as_a_good_thing() {
 fn the_days_of_a_chart_are_walked_through_with_the_arrow_keys() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Who watched what");
-    see(&rt, "50 hours watched in four weeks.");
-    see(&rt, "The most was 4 h 6 min, on Saturday 5 December");
+    press(&mut rt, "button", "History");
+    see(&rt, "50 hours in four weeks");
+    see(&rt, "Most: 4 h 6 min on Saturday 5 December");
     while focus(&rt) != "Hours watched each day" {
         key(&mut rt, Key::Tab);
         settle(&mut rt);
@@ -693,15 +691,15 @@ fn a_finger_on_the_chart_says_what_it_points_at() {
 fn history_is_kept_by_person_and_by_title() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Watching(Whose::All));
-    see(&rt, "Sam · 18:05 · to the end · Living room");
-    see(&rt, "Noor · 17:10 · 63% of it · Tablet");
+    see(&rt, "Sam · 18:05 · finished · Living room");
+    see(&rt, "Noor · 17:10 · 63% · Tablet");
     see(&rt, "The Long Way to the Pier");
     press(&mut rt, "radio", "Sam");
     assert_eq!((asked(&stage, "/api/plays?who=2"), asked(&stage, "/api/plays/totals?days=28&who=2")), (1, 1));
-    see(&rt, "Sam watched 50 hours in four weeks.");
+    see(&rt, "50 hours in four weeks");
     assert!(!sees(&rt, "By person"));
     see(&rt, "Robin");
-    press(&mut rt, "button", "Further back");
+    press(&mut rt, "button", "Older");
     assert_eq!(asked(&stage, "/api/plays?who=2&after=1797969600-5507"), 1);
     press_starting(&mut rt, "link", "Paper Harbour: 10 h 12 min");
     assert_eq!(rt.state.route, Route::Watching(Whose::Title(13)));
@@ -717,21 +715,21 @@ fn the_page_of_a_title_says_what_is_in_the_file_and_where_it_is() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Title(14));
     for words in [
-        "1080p, 25 GB",
-        "In the file. They are pictures, and some players have to convert the video to show them.",
-        "Beside it, from arrtery",
+        "1080p · 25 GB",
+        "In the video · pictures",
+        "From arrtery",
         "/media/films/Salt and Satellites (2025)/Salt and Satellites (2025) - 1080p.mkv",
         "Robin",
     ] {
         see(&rt, words);
     }
-    press_starting(&mut rt, "link", "Who watched it");
+    press_starting(&mut rt, "link", "History");
     assert_eq!(rt.state.route, Route::Watching(Whose::Title(14)));
     // Nobody has looked into this one yet, which is not the same as nothing being in it.
     stage.say("GET /api/titles/14", with("title.film.json", |t| t["unit"]["file"]["tracks"] = json!([])));
     press(&mut rt, "button", "Back to the title");
-    see(&rt, "1080p, 25 GB");
-    see(&rt, "Nobody has looked into this file yet");
+    see(&rt, "1080p · 25 GB");
+    see(&rt, "Not checked yet");
     assert!(!sees(&rt, "Sound"));
 }
 
@@ -748,22 +746,22 @@ fn an_episode_that_is_stopped_says_so_at_once_and_goes_on_if_it_could_not_be() {
     assert_eq!(status(&rt), Status::Unwanted);
     settle(&mut rt);
     assert_eq!(status(&rt), Status::Fetching);
-    see(&rt, "arrtery is not answering.");
+    see(&rt, "arrtery is not responding");
 }
 
 #[test]
 fn a_copy_that_is_chosen_is_on_its_way_at_once() {
-    let stage = Stage::new(&[("POST /api/orders", no(409, "gone", "That one is not offered any more."))]);
+    let stage = Stage::new(&[("POST /api/orders", no(409, "gone", "No longer available"))]);
     let mut rt = open(&stage, Route::Copies(31, 3100));
-    see(&rt, "The best one");
-    between(&mut rt, "button", "Take this one: 1080p, 2.9 GB from Lantern Index");
+    see(&rt, "Best");
+    between(&mut rt, "button", "Take: 1080p · 2.9 GB from Lantern Index");
     let verdict = |rt: &Runtime<Model>| rt.state.offers.value.as_ref().unwrap().offers.iter().find(|o| o.id == "f1b").unwrap().verdict;
     assert_eq!(verdict(&rt), Verdict::Coming);
     settle(&mut rt);
     assert_eq!(verdict(&rt), Verdict::Fine);
-    see(&rt, "That one is not offered any more.");
+    see(&rt, "No longer available");
     stage.say("POST /api/orders", Says::File("done.json"));
-    press(&mut rt, "button", "Take it anyway: 4K, 18 GB from Example Index");
+    press(&mut rt, "button", "Take anyway: 4K · 18 GB from Example Index");
     assert_eq!(body(&stage, Method::Post), ("/api/orders".into(), json!({"unit": 3100, "offer": "f1d"})));
     assert_eq!(rt.state.route, Route::Title(31));
 }
@@ -780,7 +778,7 @@ fn a_hundred_copies_that_will_not_do_are_folded() {
     });
     let stage = Stage::new(&[("GET /api/units/3100/offers", many)]);
     let mut rt = open(&stage, Route::Copies(31, 3100));
-    let anyway = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.text.as_deref() == Some("Take it anyway")).count();
+    let anyway = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.text.as_deref() == Some("Take anyway")).count();
     assert_eq!(anyway(&rt), 6);
     press(&mut rt, "button", "All 103");
     assert_eq!(anyway(&rt), 103);
@@ -796,8 +794,8 @@ fn a_film_that_is_not_out_can_be_looked_for_already() {
     });
     let stage = Stage::new(&[("GET /api/titles/31", later)]);
     let mut rt = open(&stage, Route::Title(31));
-    see(&rt, "Comes out on 8 January.");
-    press(&mut rt, "button", "Look for it already: Moth Season");
+    see(&rt, "Out on 8 January");
+    press(&mut rt, "button", "Search now: Moth Season");
     assert_eq!(body(&stage, Method::Post), ("/api/titles/31/want".into(), json!({"want": "all", "early": true})));
 }
 
@@ -838,7 +836,7 @@ fn what_was_answered_does_not_come_back_with_an_older_answer() {
 fn by_keyboard_the_next_one_is_at_hand_when_one_is_answered() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Requests);
-    while focus(&rt) != "Yes to Moth Season" {
+    while focus(&rt) != "Approve Moth Season" {
         key(&mut rt, Key::Tab);
         settle(&mut rt);
     }
@@ -857,11 +855,11 @@ fn nobody_is_said_to_wait_only_when_nobody_does() {
             ("GET /api/questions", questions),
         ])
     };
-    let sentence = "Nobody is watching, nothing is on its way, and nobody waits for an answer.";
-    see(&open(&quiet(Says::File("questions.none.json")), Route::Home), sentence);
+    let rt = open(&quiet(Says::File("questions.none.json")), Route::Home);
+    assert!(!sees(&rt, "Password needed") && !sees(&rt, "question"));
     let rt = open(&quiet(question(0)), Route::Home);
-    see(&rt, "Everything Maud Buried needs a password");
-    assert!(!sees(&rt, sentence));
+    see(&rt, "Password needed");
+    see(&rt, "Everything Maud Buried");
 }
 
 #[test]
@@ -880,23 +878,24 @@ fn what_comes_out_soon_is_on_the_readers_own_day() {
 fn a_folder_without_a_name_is_asked_about_on_activity_and_goes_when_it_is_answered() {
     let stage = Stage::new(&[("GET /api/recognition", with("recognition.first.json", |r| r["first"] = false.into()))]);
     let mut rt = open(&stage, Route::Activity);
-    see(&rt, "need a word from you");
+    see(&rt, "9 questions");
     stage.say("GET /api/recognition", Says::File("recognition.json"));
     rt.update(|m, _| m.heard(changed(r#""recognition""#)));
     settle(&mut rt);
-    assert!(!sees(&rt, "need a word from you"));
+    assert!(!sees(&rt, " question"));
 }
 
 #[test]
 fn what_would_be_deleted_for_a_better_copy_is_said_before_anybody_presses() {
     let rt = open(&Stage::new(&[]), Route::Activity);
-    see(&rt, "Then \u{201c}Nine Quiet Miles (2023) - 720p.mkv\u{201d} is deleted.");
+    see(&rt, "Deletes");
+    see(&rt, "Nine Quiet Miles (2023) - 720p.mkv");
 }
 
 #[test]
 fn more_that_is_looked_for_is_said() {
     let rt = open(&Stage::new(&[]), Route::Activity);
-    see(&rt, "And 3 more titles.");
+    see(&rt, "3 more titles");
 }
 
 // ---- the library
@@ -922,14 +921,14 @@ fn a_folder_that_waits_for_a_word_says_nothing_about_other_words() {
         rt
     };
     let rt = look(&Stage::new(&[("GET /api/titles", none(json!([])))]));
-    see(&rt, "\u{201c}tidewater\u{201d} is not in your library.");
-    assert!(!sees(&rt, "has not found out yet"));
+    see(&rt, "Not in your library");
+    assert!(!sees(&rt, "Not recognised yet"));
     // One that the words fit may be it.
     let rt = look(&Stage::new(&[("GET /api/titles", none(json!(["Tidewater something"])))]));
-    see(&rt, "arrtery does not know all your films and shows yet.");
+    see(&rt, "Not recognised yet");
     // And on the first day anything may be anywhere.
     let first = ("GET /api/recognition", Says::File("recognition.first.json"));
-    see(&look(&Stage::new(&[("GET /api/titles", none(json!([]))), first])), "arrtery does not know all your films and shows yet.");
+    see(&look(&Stage::new(&[("GET /api/titles", none(json!([]))), first])), "Not recognised yet");
 }
 #[test]
 fn two_titles_of_one_name_have_their_years() {
@@ -977,7 +976,7 @@ fn several_loose_videos_are_one_thing_to_press() {
     });
     let stage = Stage::new(&[("GET /api/titles/12", loose)]);
     let mut rt = open(&stage, Route::TitleNotIt(12));
-    see(&rt, "This and 3 videos that go with it.");
+    see(&rt, "With 3 more videos");
     press_starting(&mut rt, "button", "The Lantern Keepers (2024) - S02E01");
     assert!(body(&stage, Method::Post).1["path"].as_str().unwrap().ends_with("S02E01 - Return Passage.mkv"));
 }

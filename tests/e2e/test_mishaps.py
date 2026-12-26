@@ -163,7 +163,7 @@ class Theirs(Fetching):
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
         self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
         self.eventually(lambda: self.orders()["now"] == [])
-        self.assertIn("Connect a downloader", self.eventually(lambda: self.units(id)[""]["status"] == "wanted" and self.units(id)[""]["said"]))
+        self.assertIn("No downloader", self.eventually(lambda: self.units(id)[""]["status"] == "wanted" and self.units(id)[""]["said"]))
         self.usenet.set(seconds=1)
         self.connect("sabnzbd", "sabnzbd")
         self.ready(id)
@@ -198,7 +198,7 @@ class Contract(Theirs):
         strays = self.eventually(lambda: self.api("GET", "/api/strays")["strays"])
         suggested = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"])
         # Every upload of one of them is dead, and each has its turn.
-        self.eventually(lambda: "Looking for it now" not in self.units(lost)[""]["said"] and self.units(lost)[""]["status"] == "wanted", wait=90, every=0.3)
+        self.eventually(lambda: "Searching" not in self.units(lost)[""]["said"] and self.units(lost)[""]["status"] == "wanted", wait=90, every=0.3)
         self.usenet.set(seconds=600)
         coming = self.ask_for("button-museum")
         orders = self.eventually(lambda: any(o["title"]["id"] == coming for o in self.orders()["now"]) and any(o["got"] for o in self.orders()["now"]) and self.orders()["next"] and self.orders(), wait=60)

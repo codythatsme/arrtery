@@ -144,7 +144,7 @@ class Choosing(Folders):
 
 class ComingAndGoing(Folders):
     def test_an_empty_folder_where_the_disk_was_is_not_the_disk(self):
-        """Not seen is not gone, ADR 5."""
+        """A file that cannot be seen is not taken as deleted."""
         self.fill(self.films, 4)
         self.put()
         aside = self.films + "-unplugged"

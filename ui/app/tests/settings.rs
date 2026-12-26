@@ -20,12 +20,12 @@ fn every_notice_leads_to_the_thing_it_is_about() {
     for start in [Route::Home, Route::Activity, Route::Settings] {
         let stage = Stage::new(&[("GET /api/health", Says::File("health.trouble.json"))]);
         let mut rt = open(&stage, start.clone());
-        press_starting(&mut rt, "link", "SABnzbd. SABnzbd no longer accepts the key");
+        press_starting(&mut rt, "link", "SABnzbd. SABnzbd rejects this API key");
         assert_eq!(rt.state.route, Route::Setting(Corner::Connection(3)), "from {start:?}");
-        see(&rt, "SABnzbd no longer accepts the key it was given.");
+        see(&rt, "SABnzbd rejects this API key. Find it under Config, General.");
         rt.update(move |m, _| m.turn_to(start.clone()));
         settle(&mut rt);
-        press_starting(&mut rt, "link", "Shows. The disk with your shows is not there.");
+        press_starting(&mut rt, "link", "Shows. Disk for shows not found.");
         assert_eq!(rt.state.route, Route::Setting(Corner::Folders));
     }
 }
@@ -34,12 +34,12 @@ fn every_notice_leads_to_the_thing_it_is_about() {
 fn a_connection_is_changed_with_the_form_of_setup() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Settings);
-    press_starting(&mut rt, "link", "SABnzbd. Fetches");
-    see(&rt, "SABnzbd does the downloading.");
+    press_starting(&mut rt, "link", "SABnzbd");
+    assert_eq!(focus(&rt), "SABnzbd");
     assert!(!sees(&rt, "Save"), "there is nothing to save yet");
 
-    press(&mut rt, "button", "Try it now");
-    see(&rt, "arrtery can talk to SABnzbd 4.5.");
+    press(&mut rt, "button", "Test");
+    see(&rt, "Connected");
     let tried = sent(&stage, Method::Post).remove(0);
     assert_eq!((tried.path.as_str(), &tried.body.as_ref().unwrap()["id"]), ("/api/connections/try", &3.into()));
     assert!(sent(&stage, Method::Put).is_empty(), "trying keeps nothing");
@@ -48,14 +48,14 @@ fn a_connection_is_changed_with_the_form_of_setup() {
     rt.update(|m, _| *m.form.as_mut().unwrap().text.get_mut("key").unwrap() = TextEdit::new("wrong"));
     settle(&mut rt);
     press(&mut rt, "button", "Save");
-    see(&rt, "it does not accept this key. Copy the API Key");
+    see(&rt, "SABnzbd rejects this API key");
     assert!(sent(&stage, Method::Put).is_empty(), "what does not work is not kept");
 
     stage.say("POST /api/connections/try", Says::File("try.json"));
     press(&mut rt, "button", "Save");
     let put = sent(&stage, Method::Put).remove(0);
     assert_eq!((put.path.as_str(), &put.body.as_ref().unwrap()["settings"]["key"]), ("/api/connections/3", &"wrong".into()));
-    see(&rt, "arrtery can talk to SABnzbd 4.5.");
+    see(&rt, "Connected");
     assert!(!sees(&rt, "Save"), "it is saved");
 }
 
@@ -64,12 +64,12 @@ fn another_one_is_added_and_leads_back() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Settings);
     press(&mut rt, "link", "Add a media server");
-    see(&rt, "What do you watch with?");
+    see(&rt, "Media servers");
     rt.click("jellyfin");
     settle(&mut rt);
-    see(&rt, "Connect your Jellyfin.");
+    see(&rt, "Jellyfin");
     press(&mut rt, "button", "Back");
-    see(&rt, "What do you watch with?");
+    see(&rt, "Media servers");
     rt.click("jellyfin");
     settle(&mut rt);
     rt.update(|m, _| {
@@ -78,10 +78,10 @@ fn another_one_is_added_and_leads_back() {
         *form.text.get_mut("key").unwrap() = TextEdit::new("example");
     });
     press(&mut rt, "button", "Connect");
-    see(&rt, "Your Jellyfin is connected.");
+    see(&rt, "Connected");
     assert_eq!(sent(&stage, Method::Post).last().unwrap().path, "/api/connections");
     press(&mut rt, "button", "Done");
-    see(&rt, "Everything works.");
+    see(&rt, "All working");
 }
 
 /// Two hundred films at once are rarely what somebody means who connects their watchlist.
@@ -97,14 +97,14 @@ fn a_list_of_years_is_asked_about_before_anything_is_kept() {
     });
     settle(&mut rt);
     press(&mut rt, "button", "Connect");
-    see(&rt, "214 titles are on the list already.");
-    see(&rt, "180 of them are yours");
-    see(&rt, "What is not here yet is 2,310 episodes and 52 films, about 5.5 TB.");
+    see(&rt, "214 titles on the list");
+    see(&rt, "180 yours");
+    see(&rt, "2,310 episodes and 52 films, about 5.5 TB");
     assert!(sent(&stage, Method::Post).iter().all(|a| a.path == "/api/connections/try"), "nothing is kept before they say so");
-    press_starting(&mut rt, "button", "Only what is added from now on");
+    press_starting(&mut rt, "button", "New additions only");
     let kept = sent(&stage, Method::Post).pop().unwrap();
     assert_eq!((kept.path.as_str(), &kept.body.as_ref().unwrap()["begin"]), ("/api/connections", &"new".into()));
-    see(&rt, "arrtery hears what people would like.");
+    see(&rt, "Connected");
 }
 
 /// A list of three may be all the seasons of three shows, and one of three films is nothing to ask about.
@@ -126,8 +126,8 @@ fn a_short_list_is_asked_about_when_it_takes_much_room() {
         settle(&mut rt);
         press(&mut rt, "button", "Connect");
         if ask {
-            see(&rt, "What is not here yet is 124 episodes, about 210 GB. arrtery looks for all of it at once.");
-            press_starting(&mut rt, "button", "Only what is added from now on");
+            see(&rt, "124 episodes, about 210 GB");
+            press_starting(&mut rt, "button", "New additions only");
         }
         assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap()["begin"], begin);
     }
@@ -137,7 +137,7 @@ fn a_short_list_is_asked_about_when_it_takes_much_room() {
 #[test]
 fn what_has_waited_for_a_downloader_is_said_before_it_begins() {
     let stage = Stage::new(&[]);
-    let waits = "3 films and 124 episodes wait for a downloader, about 210 GB in all.";
+    let waits = "3 films and 124 episodes, about 210 GB";
     stage.say(
         "POST /api/connections/try",
         Says::Body(200, format!(r#"{{"ok":true,"said":"","hints":[],"field":null,"list":null,"waits":"{waits}","name":null}}"#)),
@@ -155,7 +155,7 @@ fn what_has_waited_for_a_downloader_is_said_before_it_begins() {
     press_starting(&mut rt, "button", "Not yet");
     assert!(sent(&stage, Method::Post).iter().all(|a| a.path == "/api/connections/try"));
     press(&mut rt, "button", "Connect");
-    press_starting(&mut rt, "button", "Connect it, and begin");
+    press_starting(&mut rt, "button", "Connect and download");
     assert_eq!(sent(&stage, Method::Post).last().unwrap().path, "/api/connections");
 }
 
@@ -164,12 +164,17 @@ fn what_has_waited_for_a_downloader_is_said_before_it_begins() {
 fn what_was_left_alone_on_a_list_can_be_taken_later() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(4)));
-    see(&rt, "arrtery leaves 214 titles alone");
+    see(&rt, "214 older titles skipped");
     assert!(!sees(&rt, "Save"), "there is nothing to save yet");
-    press(&mut rt, "radio", "Everything on it");
+    press(&mut rt, "radio", "Everything");
     press(&mut rt, "button", "Save");
     let put = sent(&stage, Method::Put).remove(0);
     assert_eq!((put.path.as_str(), &put.body.as_ref().unwrap()["begin"]), ("/api/connections/4", &"all".into()));
+}
+
+/// Whether an empty field shows this.
+fn stands_in_a_field(rt: &rune::Runtime<arrtery_app::model::Model>, words: &str) -> bool {
+    rt.accessibility_tree().nodes.iter().any(|(_, n)| n.placeholder() == Some(words))
 }
 
 /// What a media server calls the folders is found out by arrtery. The form shows it, and does not take it for something they typed.
@@ -177,12 +182,14 @@ fn what_was_left_alone_on_a_list_can_be_taken_later() {
 fn what_arrtery_found_out_about_folders_is_shown_and_not_sent_back() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(1)));
-    see(&rt, "It is /data/movies. arrtery found that out by itself.");
-    see(&rt, "It is /data/series.");
+    let by_itself = |rt: &rune::Runtime<arrtery_app::model::Model>| rt.elements().iter().filter(|e| e.text.as_deref() == Some("Found automatically")).count();
+    assert!(stands_in_a_field(&rt, "/data/movies") && stands_in_a_field(&rt, "/data/series"));
+    assert_eq!(by_itself(&rt), 2);
     assert!(!sees(&rt, "Save"), "there is nothing to save yet");
     rt.update(|m, _| *m.form.as_mut().unwrap().text.get_mut("tv_there").unwrap() = TextEdit::new("/mnt/tv"));
     settle(&mut rt);
-    assert!(!sees(&rt, "It is /data/series."), "what they typed goes first");
+    assert!(!stands_in_a_field(&rt, "/data/series"), "what they typed goes first");
+    assert_eq!(by_itself(&rt), 1);
     press(&mut rt, "button", "Save");
     let put = sent(&stage, Method::Put).remove(0).body.unwrap()["settings"].clone();
     assert_eq!((put.get("films_there"), &put["tv_there"]), (None, &"/mnt/tv".into()));
@@ -192,12 +199,12 @@ fn what_arrtery_found_out_about_folders_is_shown_and_not_sent_back() {
     all["connections"][0]["found"] = json!({});
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, all.to_string()))]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(1)));
-    press(&mut rt, "button", "More choices");
-    see(&rt, "Fill it in only when it could not, or has it wrong.");
+    press(&mut rt, "button", "More");
+    see(&rt, "Example: /data/films");
     stage.say("GET /api/connections", Says::File("connections.json"));
     rt.update(|m, _| m.heard(Some(arrtery_app::api::events::Event { name: "changed".into(), data: r#"{"what":["connections"]}"#.into() })));
     settle(&mut rt);
-    see(&rt, "It is /data/movies.");
+    assert!(stands_in_a_field(&rt, "/data/movies"));
 }
 
 /// arrtery knows by itself where it is reached, and somebody may know better.
@@ -205,13 +212,13 @@ fn what_arrtery_found_out_about_folders_is_shown_and_not_sent_back() {
 fn links_lead_where_they_say() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Address));
-    see(&rt, "This is the one you came by");
+    assert!(!sees(&rt, "Example:"), "the one they came by stands in the field");
     rt.update(|m, _| m.desk.links.as_mut().unwrap().address = TextEdit::new("http://nas:4747"));
     settle(&mut rt);
     press(&mut rt, "button", "Save");
     let put = sent(&stage, Method::Put).remove(0);
     assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/address", json!({"address": "http://nas:4747", "links": true})));
-    see(&rt, "Saved.");
+    see(&rt, "Saved");
 }
 
 /// Where there is one way to do it, that is no question.
@@ -219,9 +226,9 @@ fn links_lead_where_they_say() {
 fn an_account_is_added_without_choosing_where() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Subtitles)));
-    see(&rt, "Your account at OpenSubtitles.");
+    see(&rt, "OpenSubtitles");
     press(&mut rt, "button", "Back");
-    see(&rt, "Everything works.");
+    see(&rt, "All working");
 }
 
 /// Two kinds of site and three programs, each with a line that says what it is for.
@@ -229,19 +236,19 @@ fn an_account_is_added_without_choosing_where() {
 fn a_site_and_a_program_are_chosen_by_what_they_are_for() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Source)));
-    see(&rt, "Any Usenet search site.");
+    see(&rt, "Usenet search sites");
     rt.click("torznab");
     settle(&mut rt);
-    see(&rt, "Connect your Torznab site.");
+    see(&rt, "Torznab site");
     let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Grabber)));
-    see(&rt, "Downloads from Usenet.");
+    see(&rt, "Built in, needs a news server account");
     rt.click("qbittorrent");
     settle(&mut rt);
-    see(&rt, "Connect your qBittorrent.");
-    assert!(!sees(&rt, "Sharing with others"), "a good default needs no question");
-    press(&mut rt, "button", "More choices");
+    see(&rt, "qBittorrent");
+    assert!(!sees(&rt, "Seeding"), "a good default needs no question");
+    press(&mut rt, "button", "More");
     // What an answer means stands beside it.
-    see(&rt, "Whoever downloads a torrent gives others some of it back.");
+    see(&rt, "At most 2 weeks");
     see(&rt, "Twice as much");
 }
 
@@ -249,31 +256,31 @@ fn a_site_and_a_program_are_chosen_by_what_they_are_for() {
 fn removing_a_connection_says_what_is_lost_and_asks_once_more() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(2)));
-    press(&mut rt, "button", "Remove Example Index");
-    see(&rt, "It is the only place arrtery looks, so nothing new turns up until you add another.");
-    assert_eq!(focus(&rt), "Keep it", "the harmless answer has the keyboard");
-    press(&mut rt, "button", "Keep it");
-    assert!(!sees(&rt, "It is the only place"));
+    press(&mut rt, "button", "Remove");
+    see(&rt, "Your only search site");
+    assert_eq!(focus(&rt), "Cancel", "the harmless answer has the keyboard");
+    press(&mut rt, "button", "Cancel");
+    assert!(!sees(&rt, "Your only search site"));
     assert!(sent(&stage, Method::Delete).is_empty());
 
     stage.say("DELETE /api/connections/2", no(503, "busy", "Not right now."));
-    press(&mut rt, "button", "Remove Example Index");
-    press_in(&mut rt, "sure", "button", "Remove Example Index");
+    press(&mut rt, "button", "Remove");
+    press_in(&mut rt, "sure", "button", "Remove");
     see(&rt, "Not right now.");
     assert_eq!(rt.state.route, Route::Setting(Corner::Connection(2)));
 
     stage.say("DELETE /api/connections/2", Says::File("done.json"));
     stage.say("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into()));
-    press_in(&mut rt, "sure", "button", "Remove Example Index");
-    see(&rt, "Example Index is removed.");
-    see(&rt, "arrtery cannot find anything new yet.");
+    press_in(&mut rt, "sure", "button", "Remove");
+    see(&rt, "Removed");
+    see(&rt, "No search site");
 }
 
 #[test]
 fn which_site_goes_first_can_be_changed_and_changes_back_when_refused() {
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, TWO.into()))]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(6)));
-    see(&rt, "Which one goes first");
+    see(&rt, "Priority");
     press(&mut rt, "button", "Earlier: Lantern Index");
     assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap()["ids"], serde_json::json!([6, 2]), "only the ones of its kind");
     let names = |rt: &rune::Runtime<arrtery_app::model::Model>| {
@@ -292,13 +299,13 @@ fn folders_quality_and_languages_are_changed_with_the_questions_of_setup() {
     let mut rt = open(&stage, Route::Settings);
     press_starting(&mut rt, "link", "Shows. /media/tv");
     press(&mut rt, "button", "Change the folder for films");
-    see(&rt, "Which folder holds your films?");
+    see(&rt, "Films folder");
     press(&mut rt, "button", "Use /media");
     let put = sent(&stage, Method::Put).remove(0).body.unwrap();
     assert_eq!(put, serde_json::json!({"tv": "/media/tv", "films": "/media"}), "the other one stays");
-    press(&mut rt, "button", "Stop looking after shows");
-    see(&rt, "The files stay where they are.");
-    press_in(&mut rt, "sure", "button", "Stop looking after shows");
+    press(&mut rt, "button", "Remove shows folder");
+    see(&rt, "files stay");
+    press_in(&mut rt, "sure", "button", "Remove");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"tv": null, "films": "/media/films"}));
     press(&mut rt, "button", "Back");
 
@@ -308,7 +315,7 @@ fn folders_quality_and_languages_are_changed_with_the_questions_of_setup() {
     settle(&mut rt);
     press(&mut rt, "button", "Save");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap()["films"], serde_json::json!({"look": "4k", "size": "best"}));
-    see(&rt, "Saved.");
+    see(&rt, "Saved");
     assert_eq!(rt.state.route, Route::Settings);
 
     press_starting(&mut rt, "link", "Languages. English and Dutch");
@@ -330,11 +337,11 @@ fn what_else_matters_is_read_as_it_was_typed() {
     type_into(&mut rt, "avoid", ", screener");
     type_into(&mut rt, "most_gb_per_hour", "a lot");
     press(&mut rt, "button", "Save");
-    see(&rt, "That is not a number.");
+    see(&rt, "Enter a number, such as 12 or 4.5");
     assert!(sent(&stage, Method::Put).is_empty());
     clear(&mut rt, "most_gb_per_hour");
     type_into(&mut rt, "most_gb_per_hour", "4,5");
-    press_starting(&mut rt, "switch", "Replace a copy when a better one turns up");
+    press_starting(&mut rt, "switch", "Upgrade copies without asking");
     press(&mut rt, "button", "Save");
     assert_eq!(
         sent(&stage, Method::Put).remove(0).body.unwrap(),
@@ -346,10 +353,10 @@ fn what_else_matters_is_read_as_it_was_typed() {
 fn people_can_be_trusted_and_it_is_taken_back_when_refused() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Settings);
-    press_starting(&mut rt, "link", "Who may ask. Always yes to Sam");
-    rt.click_by_role_in("person-3", "radio", "Always yes");
+    press_starting(&mut rt, "link", "People. Always approved: Sam");
+    rt.click_by_role_in("person-3", "radio", "Always approve");
     settle(&mut rt);
-    see(&rt, "What Noor asks for is on the list at once.");
+    see(&rt, "Saved");
     let put = &sent(&stage, Method::Put)[0];
     assert_eq!((put.path.as_str(), &put.body.as_ref().unwrap()["approve"]), ("/api/requesters/3", &"always".into()));
     stage.say("PUT /api/requesters/2", no(503, "busy", "Not right now."));
@@ -367,20 +374,20 @@ fn the_password_is_changed_and_a_wrong_one_is_said_under_its_field() {
         Says::Body(422, std::fs::read_to_string(arrtery_app::proof::contract().join("error.json")).unwrap()),
     )]);
     let mut rt = open(&stage, Route::Setting(Corner::Password));
-    see(&rt, "You sign in as Robin.");
-    press(&mut rt, "button", "Change it");
-    see(&rt, "Fill in the password you have now.");
+    see(&rt, "Robin · signs out other devices");
+    press(&mut rt, "button", "Change");
+    see(&rt, "Enter your current password");
     type_into(&mut rt, "password", "correct horse");
     type_into(&mut rt, "new", "short");
-    press(&mut rt, "button", "Change it");
-    see(&rt, "Make it at least 8 characters.");
+    press(&mut rt, "button", "Change");
+    see(&rt, "At least 8 characters");
     assert!(sent(&stage, Method::Put).is_empty());
     type_into(&mut rt, "new", " but long enough");
-    press(&mut rt, "button", "Change it");
-    see(&rt, "That name and password do not go together.");
+    press(&mut rt, "button", "Change");
+    see(&rt, "Wrong name or password");
     stage.say("PUT /api/owner", Says::File("owner.changed.json"));
-    press(&mut rt, "button", "Change it");
-    see(&rt, "Your password is changed. Every other browser is signed out. Two keys for other programs still work.");
+    press(&mut rt, "button", "Change");
+    see(&rt, "Password changed · 2 API keys still valid");
     assert_eq!(
         sent(&stage, Method::Put).pop().unwrap().body.unwrap(),
         serde_json::json!({"password": "correct horse", "new": "short but long enough"})
@@ -392,18 +399,18 @@ fn the_password_is_changed_and_a_wrong_one_is_said_under_its_field() {
 fn a_key_is_shown_once_and_can_be_ended() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Keys));
-    press(&mut rt, "button", "Make a key");
-    see(&rt, "Give it a name");
+    press(&mut rt, "button", "Create");
+    see(&rt, "Enter a name");
     type_into(&mut rt, "name", "Doorbell");
-    press(&mut rt, "button", "Make a key");
+    press(&mut rt, "button", "Create");
     see(&rt, "arrtery-example-7Qm2xV9tKc4LhR8w");
-    press(&mut rt, "button", "I have it");
+    press(&mut rt, "button", "Done");
     assert!(!sees(&rt, "arrtery-example-7Qm2xV9tKc4LhR8w"));
-    press(&mut rt, "button", "End it: the key for Backup script");
-    see(&rt, "Whatever uses it can no longer talk to arrtery");
-    press_in(&mut rt, "sure", "button", "End it");
+    press(&mut rt, "button", "Revoke Backup script");
+    see(&rt, "Revoke Backup script?");
+    press_in(&mut rt, "sure", "button", "Revoke");
     assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/keys/2");
-    see(&rt, "Backup script can no longer talk to arrtery.");
+    see(&rt, "Revoked");
     assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("key-2") && !e.exiting));
 }
 
@@ -422,10 +429,10 @@ fn news_from_the_server_leaves_what_is_being_typed_alone() {
 fn back_in_settings_the_keyboard_is_where_it_was() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Settings);
-    press_starting(&mut rt, "link", "SABnzbd. Fetches");
-    assert_eq!(focus(&rt), "SABnzbd does the downloading.");
+    press_starting(&mut rt, "link", "SABnzbd");
+    assert_eq!((focus(&rt).as_str(), &rt.state.route), ("SABnzbd", &Route::Setting(Corner::Connection(3))));
     press(&mut rt, "button", "Back");
-    assert!(focus(&rt).starts_with("SABnzbd. Fetches"), "{}", focus(&rt));
+    assert_eq!((focus(&rt).as_str(), &rt.state.route), ("SABnzbd", &Route::Settings));
 }
 
 #[test]
@@ -436,7 +443,7 @@ fn who_has_several_servers_says_which() {
     press(&mut rt, "button", "Sign in with Plex");
     rt.update(|m, _| arrtery_app::form::look_through(m, "t-5d0c2f".into()));
     settle(&mut rt);
-    see(&rt, "Which one should arrtery work with?");
+    see(&rt, "Choose server");
     assert!(!sent(&stage, Method::Post).iter().any(|p| p.path == "/api/connections/try"), "nothing is tried before they chose");
     press_starting(&mut rt, "button", "Holiday house");
     let put = sent(&stage, Method::Put).remove(0);
@@ -451,14 +458,14 @@ fn who_has_several_servers_says_which() {
 fn a_new_disk_is_told_apart_from_one_that_is_only_away() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Folders));
-    assert!(!sees(&rt, "I replaced the disk"), "nobody is asked while all is well");
+    assert!(!sees(&rt, "Disk with"), "nobody is asked while all is well");
     stage.say("GET /api/health", Says::File("health.trouble.json"));
     rt.update(|m, _| m.heard(changed(r#""health""#)));
     settle(&mut rt);
-    press(&mut rt, "button", "I replaced the disk with my shows");
-    see(&rt, "If the disk is only unplugged or still starting, wait");
+    press(&mut rt, "button", "Disk with shows replaced");
+    see(&rt, "Missing shows count as gone");
     assert!(sent(&stage, Method::Put).is_empty());
-    press(&mut rt, "button", "Yes, the disk is new");
+    press(&mut rt, "button", "Replace");
     assert_eq!(
         sent(&stage, Method::Put)[0].body.as_ref().unwrap(),
         &serde_json::json!({"tv": "/media/tv", "films": "/media/films", "anew": ["tv"]})
@@ -472,9 +479,9 @@ fn what_a_notice_is_about_is_never_folded_away() {
     let ill = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{"cause":"setup","said":"Films cannot be looked up without a key.","until":null}}],"roots":[],"backups":{"last":null,"snag":null}}"#;
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one.into())), ("GET /api/health", Says::Body(200, ill.into()))]);
     let mut rt = open(&stage, Route::Home);
-    press_starting(&mut rt, "link", "Films need a key. Films cannot be looked up");
+    press_starting(&mut rt, "link", "TMDB key missing");
     see(&rt, "Your own key");
-    assert!(!sees(&rt, "More choices"));
+    assert!(!sees(&rt, "More"));
 }
 
 #[test]
@@ -484,16 +491,16 @@ fn a_catalogue_stays_and_forgets_only_what_was_filled_in() {
     };
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one("{}")))]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(8)));
-    see(&rt, "TMDB knows names, dates and posters.");
-    assert!(!sees(&rt, "Remove") && !sees(&rt, "Forget"), "there is nothing to forget");
+    see(&rt, "TMDB");
+    assert!(!sees(&rt, "Remove") && !sees(&rt, "Clear settings"), "there is nothing to forget");
     stage.say("GET /api/connections", Says::Body(200, one(r#"{"key":{"set":true}}"#)));
     rt.update(|m, _| m.heard(changed(r#""connections""#)));
     settle(&mut rt);
-    press(&mut rt, "button", "Forget what I filled in");
-    see(&rt, "Nothing you have changes.");
-    press_in(&mut rt, "sure", "button", "Forget what I filled in");
+    press(&mut rt, "button", "Clear settings");
+    see(&rt, "Clear settings?");
+    press_in(&mut rt, "sure", "button", "Clear settings");
     assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/connections/8");
-    see(&rt, "TMDB forgets it.");
+    see(&rt, "Removed");
 }
 
 /// Somebody who watches on one server and asks through another is one person, and only the owner knows it.
@@ -501,11 +508,11 @@ fn a_catalogue_stays_and_forgets_only_what_was_filled_in() {
 fn two_names_can_be_one_person() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::People));
-    press(&mut rt, "button", "The same person as\u{2026} Imke");
-    see(&rt, "goes together, for good.");
+    press(&mut rt, "button", "Merge Imke");
+    see(&rt, "Merge Imke with (cannot be undone):");
     assert!(sent(&stage, Method::Put).is_empty(), "nothing yet");
     stage.say("PUT /api/requesters/5", no(409, "both_ask", "They are two people on one server."));
-    press(&mut rt, "button", "Imke is Sam");
+    press(&mut rt, "button", "Sam and Imke");
     see(&rt, "They are two people on one server.");
     see(&rt, "Imke");
     let put = sent(&stage, Method::Put).pop().unwrap();
@@ -514,33 +521,33 @@ fn two_names_can_be_one_person() {
 
 #[test]
 fn backups_go_where_the_owner_says_and_what_will_not_do_is_said_there() {
-    let away = r#"{"error":{"code":"no_folder","said":"The folder for backups, /mnt/usb, is not there.","field":"folder"}}"#;
+    let away = r#"{"error":{"code":"no_folder","said":"The folder for backups, /mnt/usb, does not exist","field":"folder"}}"#;
     let stage = Stage::new(&[("PUT /api/backups", Says::Body(422, away.into()))]);
     let mut rt = open(&stage, Route::Settings);
-    press_starting(&mut rt, "link", "Backups. One a day. The last: ");
+    press_starting(&mut rt, "link", "Backups. ");
     assert_eq!(rt.state.route, Route::Setting(Corner::Backups));
     see(&rt, "arrtery-2026-12-24.db");
-    see(&rt, "And an older one.");
+    see(&rt, "1 older");
     type_into(&mut rt, "folder", "/mnt/usb");
     press(&mut rt, "button", "Save");
-    see(&rt, "The folder for backups, /mnt/usb, is not there.");
+    see(&rt, "The folder for backups, /mnt/usb, does not exist");
     stage.say("PUT /api/backups", Says::File("backups.json"));
     press(&mut rt, "button", "Save");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"folder": "/mnt/usb", "keep": 7}));
     assert_eq!(rt.state.route, Route::Settings);
-    see(&rt, "Saved.");
+    see(&rt, "Saved");
 }
 
 #[test]
 fn one_more_backup_is_a_press_and_a_number_that_is_none_is_said_at_once() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Backups));
-    press(&mut rt, "button", "Make one now");
-    see(&rt, "There is a new backup.");
+    press(&mut rt, "button", "Back up now");
+    see(&rt, "Backed up");
     assert_eq!(sent(&stage, Method::Post)[0].path, "/api/backups");
     type_into(&mut rt, "keep", "x");
     press(&mut rt, "button", "Save");
-    see(&rt, "A number of days between 1 and 365.");
+    see(&rt, "1 to 365 days");
     assert!(sent(&stage, Method::Put).is_empty());
 }
 
@@ -548,8 +555,8 @@ fn one_more_backup_is_a_press_and_a_number_that_is_none_is_said_at_once() {
 fn a_backup_that_did_not_come_is_said_where_everything_else_is() {
     let stage = Stage::new(&[("GET /api/health", Says::File("health.trouble.json"))]);
     let mut rt = open(&stage, Route::Settings);
-    see(&rt, "There is no new backup");
-    press_starting(&mut rt, "link", "There is no new backup");
+    see(&rt, "Backup failed");
+    press_starting(&mut rt, "link", "Backup failed");
     assert_eq!(rt.state.route, Route::Setting(Corner::Backups));
 }
 
@@ -560,9 +567,9 @@ fn a_newer_version_is_told_only_to_whoever_wants_to_hear_of_it() {
     let mut rt = open(&stage, Route::Setting(Corner::About));
     assert!(!sees(&rt, "0.2.0"));
     see(&rt, "Linux 6.12.0 on x86_64");
-    press_starting(&mut rt, "switch", "Tell me when there is a newer version");
+    press_starting(&mut rt, "switch", "Check for updates");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"tell": true}));
-    see(&rt, "arrtery 0.2.0 is out");
+    see(&rt, "arrtery 0.2.0 available");
     see(&rt, "docker compose pull");
 }
 
@@ -573,19 +580,19 @@ fn usenet() -> Stage {
         ("GET /api/connections", Says::Body(200, arrtery_app::proof::two_ways_to_usenet())),
     ])
 }
-const WORKS: &str = r#"{"ok":true,"said":"arrtery can fetch from there.","hints":[],"field":null,"list":null,"name":null}"#;
+const WORKS: &str = r#"{"ok":true,"said":"Connected","hints":[],"field":null,"list":null,"name":null}"#;
 
 #[test]
 fn news_servers_change_places_and_leave_with_all_that_is_theirs() {
     let stage = usenet();
     stage.say("POST /api/connections/try", Says::Body(200, WORKS.into()));
     let mut rt = open(&stage, Route::Setting(Corner::Connection(32)));
-    see(&rt, "arrtery fetches from Usenet by itself.");
+    see(&rt, "arrtery (Usenet)");
     see(&rt, "news.example.com");
-    see(&rt, "Only for what the others lack");
+    see(&rt, "Backup server");
     assert!(!sees(&rt, "User name"), "each is folded until somebody presses it");
-    press(&mut rt, "button", "block.example.net. Only for what the others lack");
-    press(&mut rt, "button", "Ask it earlier");
+    press(&mut rt, "button", "block.example.net. Backup server");
+    press(&mut rt, "button", "Move up");
     press(&mut rt, "button", "Save");
     let settings = &sent(&stage, Method::Put)[0].body.clone().unwrap()["settings"];
     let said = |key: &str| settings.get(key).and_then(|v| v.as_str()).unwrap_or("nothing").to_owned();
@@ -597,8 +604,8 @@ fn news_servers_change_places_and_leave_with_all_that_is_theirs() {
     assert!(settings.get("password").is_none() && settings.get("password.2").is_none(), "the server knows whose each is");
 
     let mut rt = open(&stage, Route::Setting(Corner::Connection(32)));
-    press(&mut rt, "button", "news.example.com. The first choice");
-    press(&mut rt, "button", "Take this news server out");
+    press(&mut rt, "button", "news.example.com. Priority 1");
+    press(&mut rt, "button", "Remove news server");
     see(&rt, "User name");
     press(&mut rt, "button", "Save");
     let settings = sent(&stage, Method::Put).pop().unwrap().body.unwrap()["settings"].clone();
@@ -610,10 +617,10 @@ fn news_servers_change_places_and_leave_with_all_that_is_theirs() {
 fn what_is_wrong_with_the_second_news_server_is_said_there() {
     let stage = usenet();
     let mut rt = open(&stage, Route::Setting(Corner::Connection(32)));
-    press(&mut rt, "button", "Add another news server");
-    see(&rt, "A new news server");
+    press(&mut rt, "button", "Add news server");
+    see(&rt, "New news server");
     press(&mut rt, "button", "Save");
-    see(&rt, "Address of the news server is still empty.");
+    see(&rt, "Enter server address");
     assert!(sent(&stage, Method::Post).is_empty());
     rt.update(|m, _| {
         let form = m.form.as_mut().unwrap();
@@ -639,18 +646,18 @@ fn whoever_moves_from_one_downloader_to_another_is_told_what_to_wait_for() {
     let stage = usenet();
     stage.say("POST /api/connections/try", Says::Body(200, WORKS.into()));
     let rt = open(&stage, Route::Setting(Corner::Connect(Role::Grabber)));
-    see(&rt, "arrtery, from Usenet");
+    see(&rt, "arrtery (Usenet)");
     let all = rt.elements();
     let place = |words: &str| all.iter().position(|e| e.text.as_deref() == Some(words)).unwrap();
-    assert!(place("arrtery, from Usenet") < place("SABnzbd"), "what needs no other program is offered first");
+    assert!(place("arrtery (Usenet)") < place("SABnzbd"), "what needs no other program is offered first");
     // Three things of theirs are at SABnzbd still.
     let mut rt = open(&stage, Route::Setting(Corner::Connection(3)));
-    see(&rt, "Which one goes first");
-    press(&mut rt, "button", "Remove SABnzbd");
-    see(&rt, "Three things are still on their way there. Wait until they are here, and nothing has to be fetched twice.");
+    see(&rt, "Priority");
+    press(&mut rt, "button", "Remove");
+    see(&rt, "Abandons 3 downloads");
     let mut rt = open(&stage, Route::Setting(Corner::Connection(32)));
-    press(&mut rt, "button", "Remove Usenet");
-    see(&rt, "arrtery forgets your news servers and their passwords");
+    press(&mut rt, "button", "Remove");
+    see(&rt, "Its downloads move to your other downloader");
 }
 
 /// One switch, with what it starts said before it is turned back, and a word on every page while it is on.
@@ -665,33 +672,32 @@ fn only_looking_is_one_switch_and_is_said_everywhere() {
     for route in [Route::Home, Route::Requests, Route::Activity, Route::Settings, Route::Library] {
         rt.update(move |m, _| m.turn_to(route.clone()));
         settle(&mut rt);
-        see(&rt, "arrtery only looks, and changes nothing.");
+        see(&rt, "Only looking, changes nothing");
     }
-    press_starting(&mut rt, "link", "arrtery only looks, and changes nothing");
+    press_starting(&mut rt, "link", "Only looking, changes nothing");
     assert_eq!(rt.state.route, Route::Setting(Corner::Looking));
-    see(&rt, "arrtery only looks.");
-    assert!(!sees(&rt, "not put anything there"), "that matters to nobody while it only looks");
-    press_starting(&mut rt, "switch", "Only look for now");
-    see(&rt, "arrtery may look in the folder with your films (/media/films), and not put anything there.");
-    see(&rt, "arrtery begins to fetch 3 films and 41 episodes, about 96 GB in all.");
+    see(&rt, "Changes, downloads and sends nothing");
+    assert!(!sees(&rt, "No permission to write"), "that matters to nobody while it only looks");
+    press_starting(&mut rt, "switch", "Only looking");
+    see(&rt, "No permission to write");
+    see(&rt, "3 films and 41 episodes, about 96 GB");
     assert!(sent(&stage, Method::Put).is_empty(), "nothing begins before somebody has read what");
-    press(&mut rt, "button", "Not yet");
-    assert!(!sees(&rt, "Let it begin"));
-    press_starting(&mut rt, "switch", "Only look for now");
+    press(&mut rt, "button", "Cancel");
+    assert!(!sees(&rt, "Start"));
+    press_starting(&mut rt, "switch", "Only looking");
     // A large library that was there before need not get subtitles for years.
-    see(&rt, "It also begins to put subtitles beside 212 videos that are here already");
-    press_starting(&mut rt, "switch", "Subtitles only for what is new");
-    press(&mut rt, "button", "Let it begin");
+    see(&rt, "388 subtitle files, takes about 3 weeks at 20 a day");
+    press_starting(&mut rt, "switch", "Subtitles for new files only");
+    press(&mut rt, "button", "Start");
     let put = sent(&stage, Method::Put).remove(0);
     assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/looking", json!({"only": false, "only_new": true})));
-    see(&rt, "arrtery does its work.");
-    assert!(!sees(&rt, "changes nothing."));
+    assert!(!sees(&rt, "changes nothing"));
 
     // The other way there is nothing to be afraid of.
     stage.say("PUT /api/looking", Says::File("looking.only.json"));
-    press_starting(&mut rt, "switch", "Only look for now");
+    press_starting(&mut rt, "switch", "Only looking");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"only": true}));
-    see(&rt, "arrtery only looks, and changes nothing.");
+    see(&rt, "Only looking, changes nothing");
 }
 
 /// Whoever wants nothing changed can say so before arrtery is shown a folder.
@@ -709,7 +715,7 @@ fn setup_asks_first_whether_to_only_look() {
         ("PUT /api/looking", Says::File("looking.only.json")),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press_starting(&mut rt, "switch", "Only look for now");
+    press_starting(&mut rt, "switch", "Only looking");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"only": true}));
     assert!(rt.state.only_looks());
 }

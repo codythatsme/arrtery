@@ -29,9 +29,9 @@ impl Links {
 /// In a line, for the page that leads here.
 pub fn in_short(a: &Address) -> String {
     match (a.links, a.address.as_ref().or(a.seen.as_ref())) {
-        (false, _) => "Messages have no links".into(),
+        (false, _) => "No links".into(),
         (true, Some(at)) => at.clone(),
-        (true, None) => "Not known yet, so messages have no links".into(),
+        (true, None) => "Unknown".into(),
     }
 }
 
@@ -65,10 +65,8 @@ pub fn view(m: &Model, l: &Look) -> Page {
     let was = m.address.value.as_ref();
     let body = match (&m.desk.links, was) {
         (Some(links), Some(was)) => {
-            let help: String = match &was.seen {
-                Some(_) => "This is the one you came by, and arrtery goes by it as long as you fill in no other.".into(),
-                None => "Such as https://arrtery.example. You have only opened arrtery on the machine it runs on so far, and that leads nowhere from a phone.".into(),
-            };
+            // Else the one they came by stands in the field already.
+            let help = if was.seen.is_none() { "Example: https://arrtery.example" } else { "" };
             let mut body = col().w_full().gap(24.0);
             if !links.none {
                 let field = Field::new("address", "Address", &links.address)
@@ -90,8 +88,8 @@ pub fn view(m: &Model, l: &Look) -> Page {
     let changed = m.desk.links.as_ref().is_some_and(|links| was.is_some_and(|was| links.changed(was)));
     Page {
         key: "address".into(),
-        ask: "Where you reach arrtery.".into(),
-        why: "A message that a film is ready can lead to its page. For that arrtery has to know what you type to open it.".into(),
+        ask: "Address".into(),
+        why: "For links in messages".into(),
         body,
         main: Some(save(l, m, changed, keep)),
         skip: None,

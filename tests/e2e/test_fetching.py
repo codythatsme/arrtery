@@ -312,7 +312,7 @@ class Shows(Fetching):
         def unsettled():
             all = self.units(show)
             last = max(k for k, u in all.items() if u["status"] != "not_out")
-            may_wait = lambda k, u: u["status"] == "wanted" and (k == last or "Something better may still come" in u["said"])
+            may_wait = lambda k, u: u["status"] == "wanted" and (k == last or "waiting for better" in u["said"])
             return [k for k, u in all.items() if u["status"] in ("wanted", "ordered", "fetching", "filing") and not may_wait(k, u)]
         self.eventually(lambda: not unsettled(), wait=120, every=0.5)
 
@@ -324,7 +324,7 @@ class Shows(Fetching):
         self.eventually(lambda: self.units(id).get("1x03"))
         unit = lambda e: self.units(id)["1x{:02d}".format(e)]
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "none", "unit": unit(3)["id"]})
-        self.assertEqual((unit(3)["status"], unit(3)["said"]) if unit(3)["status"] == "unwanted" else None, ("unwanted", "You let it go."))
+        self.assertEqual((unit(3)["status"], unit(3)["said"]) if unit(3)["status"] == "unwanted" else None, ("unwanted", "Removed"))
         self.assertEqual([unit(e)["status"] for e in (1, 2, 4, 5, 6)].count("unwanted"), 0)
         self.assertEqual(self.one(id)["want"], "all")
         # And all of a season, and then that one again after all.

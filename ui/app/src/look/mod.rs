@@ -1,4 +1,4 @@
-//! The design language, as code. ui/DESIGN.md says why; change them together.
+//! Colours, type sizes, spacing and the widgets every screen is made of.
 
 pub mod charts;
 pub mod icons;
@@ -207,30 +207,6 @@ mod tests {
                 }
             }
             assert!(contrast(c.bg, c.ink) >= 12.0, "words on the main button");
-        }
-    }
-
-    /// ui/DESIGN.md is what people read. It says the same as the code.
-    #[test]
-    fn the_design_page_has_the_colours_we_draw_with() {
-        let page = include_str!("../../../DESIGN.md");
-        let (day, night) = (Colours::of(false), Colours::of(true));
-        for (name, light, dark) in [
-            ("bg", day.bg, night.bg),
-            ("raised", day.raised, night.raised),
-            ("line", day.line, night.line),
-            ("edge", day.edge, night.edge),
-            ("ink", day.ink, night.ink),
-            ("soft", day.soft, night.soft),
-            ("pulse", day.pulse, night.pulse),
-            ("amber", day.amber, night.amber),
-            ("wash", day.wash, night.wash),
-        ] {
-            let row =
-                page.lines().find(|l| l.starts_with(&format!("| `{name}` |")) && l.contains('#')).unwrap_or_else(|| panic!("no {name}"));
-            for colour in [light, dark] {
-                assert!(row.contains(&colour.hex()[..7]), "{name} is {}, and DESIGN.md says {row}", colour.hex());
-            }
         }
     }
 }

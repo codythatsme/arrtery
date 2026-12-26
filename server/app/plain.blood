@@ -1,6 +1,6 @@
 /// A page of plain HTML at /plain, for when the app cannot load: an old browser, a line too thin for five megabytes, or an
 /// arrtery whose app is not installed. It lets the owner sign in and says how everything is, and that is all it does. It is
-/// part of the program and needs no script, no picture and no other file (docs/adr/0006).
+/// part of the program and needs no script, no picture and no other file.
 namespace app
 
 const PLAIN: u32 = 19
@@ -16,7 +16,7 @@ fn is_from_our_page(req: http.Request) -> bool {
     origin is .Some(_) && !from_elsewhere(.None, origin, req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "")
 }
 
-/// Its colours are those of ui/DESIGN.md.
+/// The same colours as ui/app/src/look/mod.rs.
 const PLAIN_STYLE: str = ":root{--bg:#f9f4f7;--raised:#fffdfe;--ink:#27151f;--soft:#695660;--line:#dfd6db;--edge:#8a7b83;--amber:#8a560c;--wash:#f8ebd7}
 @media (prefers-color-scheme:dark){:root{--bg:#140b10;--raised:#21151c;--ink:#f5eef2;--soft:#b9abb2;--line:#362930;--edge:#796a72;--amber:#f2be62;--wash:#2a1e0c}}
 *{box-sizing:border-box}
@@ -52,12 +52,11 @@ fn page(status: u16, move inside: http.SafeHtml) -> http.Response {
 fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
     let b = http.HtmlBuf.new()
     if setup == "owner" {
-        b.elem("h1", [], "Nobody lives here yet.")
-        b.raw("<p>arrtery is running, and has no owner. Setting it up needs <a href=\"./\">the app</a>, in a browser of the last few years.</p>")
+        b.elem("h1", [], "Not set up")
+        b.raw("<p><a href=\"./\">Set up in the app</a></p>")
         return page(status, (move b).finish())
     }
-    b.elem("h1", [], "arrtery is running.")
-    b.raw("<p class=\"soft\">This page works without <a href=\"./\">the app</a>. Sign in to see how everything is.</p>")
+    b.elem("h1", [], "Sign in")
     b.raw("<form method=\"post\" action=\"plain\">")
     if wrong != "" {
         b.open("p", [("class", "wrong"), ("role", "alert")])
@@ -68,7 +67,7 @@ fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
     b.void_elem("input", [("id", "name"), ("name", "name"), ("value", name.clone()), ("autocomplete", "username"), ("autocapitalize", "none"), ("required", "")])
     b.raw("<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>")
     b.raw("<button>Sign in</button></form>")
-    b.raw("<p class=\"soft\" style=\"margin-top:28px\"><small>Forgotten? On the machine that arrtery runs on: arrtery owner reset. With Docker: docker exec arrtery arrtery owner reset</small></p>")
+    b.raw("<p class=\"soft\" style=\"margin-top:28px\"><small>To reset the password, run on the server: arrtery owner reset. With Docker: docker exec arrtery arrtery owner reset</small></p>")
     page(status, (move b).finish())
 }
 
@@ -83,19 +82,19 @@ fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
     let b = http.HtmlBuf.new()
     let broken = h.connections.filter({ c => c.snag is .Some(_) }).len() + h.roots.filter({ r => r.snag is .Some(_) }).len() + (if h.backups.snag is .Some(_) { 1 } else { 0 })
     b.elem("h1", [], match broken {
-        0 => "Everything works."
-        1 => "One thing needs a look."
-        n => "$n things need a look."
+        0 => "All working"
+        1 => "1 problem"
+        n => "$n problems"
     })
     if only { b.elem("p", [("class", "wrong")], ONLY_LOOKS) }
-    b.raw("<p class=\"soft\">This page works without <a href=\"./\">the app</a>, and changes nothing.</p>")
+    b.raw("<p class=\"soft\"><a href=\"./\">Open the app</a></p>")
     b.raw("<h2>Folders</h2><ul>")
     for r in h.roots { line_of(mut b, if r.id == "tv" { "Shows" } else { "Films" }, if r.free_bytes is .Some(n) { "${r.path}, ${n / 1_000_000_000} GB free" } else { r.path.clone() }, r.snag) }
-    if h.roots.is_empty() { b.raw("<li>None chosen yet.</li>") }
-    line_of(mut b, "Backups", if h.backups.last is .Some(at) { "The last one is of ${day_text(at / 86_400)}" } else { "None yet" }, h.backups.snag)
+    if h.roots.is_empty() { b.raw("<li>None</li>") }
+    line_of(mut b, "Backups", if h.backups.last is .Some(at) { day_text(at / 86_400) } else { "None yet" }, h.backups.snag)
     b.raw("</ul><h2>Connected</h2><ul>")
     for c in h.connections { line_of(mut b, c.name, "", c.snag) }
-    b.raw("</ul><h2>This arrtery</h2>")
+    b.raw("</ul><h2>About</h2>")
     b.elem("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
     b.raw("<form method=\"post\" action=\"plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
     page(200, (move b).finish())
@@ -116,7 +115,7 @@ fn plain_sent(req: http.Request, caller: Option<Caller>, cost: Cost) -> http.Res
         No { status, said, .. } => return door_page(status, store.setup()?, said, name)
         native.DbTrouble { why, said } => fail native.DbTrouble { why, said }
     }
-    if r.status == 200 { back_to_it(move r) } else { door_page(r.status, store.setup()?, "That was wrong too often. Wait a minute, and try again.", name) }
+    if r.status == 200 { back_to_it(move r) } else { door_page(r.status, store.setup()?, "Too many attempts. Try again in a minute.", name) }
 }
 /// Keeps the cookies. Every way out of this page is written from where it is, because arrtery may live below a path.
 fn back_to_it(move r: http.Response) -> http.Response {

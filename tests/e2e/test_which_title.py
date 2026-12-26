@@ -127,8 +127,8 @@ class ByWhatThereIs(Names):
         self.choose()
         r = self.settled()
         self.assertEqual(self.known(), {})
-        self.assertEqual(self.asked(), {"The Quiet Ferry (2011)": "There are 2 films called “The Quiet Ferry” from 2011.", "Lamp Street": "There are 2 shows called “Lamp Street”.",
-                                        "The Ward (1994)": "The show called “The Ward” has episodes with other names than the ones here."})
+        self.assertEqual(self.asked(), {"The Quiet Ferry (2011)": "2 films have this name",
+                                        "The Ward (1994)": "Episode names do not match"})
         self.assertEqual({(g["title"], g["year"]) for u in r["unclear"] if u["name"] == "Lamp Street" for g in u["guesses"]}, {("Lamp Street", 2019), ("Lamp Street", 2012)})
 
 
@@ -187,7 +187,7 @@ class BesideEachOther(Names):
             self.put(self.tv, "The Bake Marquee/Season 02/The Bake Marquee - S02E{:02d} - {}.mkv".format(e, name), 70000)
         self.choose()
         r = self.settled()
-        self.assertEqual(self.asked(), {"Harrow": "No show is called exactly “Harrow”.", "Love Pier": "There are 2 shows called “Love Pier”."})
+        self.assertEqual(self.asked(), {"Harrow": "No exact match", "Love Pier": "2 shows have this name"})
         self.assertEqual((self.known(), r["episodes"]), ({"Harrow Lane": {("Harrow Lane", 2025): 2}, "The Bake Marquee": {("The Bake Marquee", 2023): 7}}, []))
         self.assertEqual(self.here("The Bake Marquee"), ["1x01", "1x02", "1x03", "1x04", "2x01", "2x02", "2x03"])
 
@@ -197,14 +197,14 @@ class BesideEachOther(Names):
             os.truncate(self.put(self.films, "{0}/{0}.mkv".format(name), 0), 8_000_000_000)
         self.choose()
         self.settled()
-        self.assertEqual((self.asked(), self.known()), ({"Gannet Bay (2016)": "The film called “Gannet Bay” is far too short for so large a video."}, {"The Pebble Road (2015)": {("The Pebble Road", 2015): 1}}))
+        self.assertEqual((self.asked(), self.known()), ({"Gannet Bay (2016)": "Too short for a video this large"}, {"The Pebble Road (2015)": {("The Pebble Road", 2015): 1}}))
         self.assertEqual(self.title("The Pebble Road")["minutes"], 101)
 
     def test_two_shows_of_one_length_that_the_list_cuts_in_two_ways(self):
         self.lay(self.tv, "captain-gull-2019", "Captain Gull/Captain Gull - S01E{e:02d}.mkv")
         self.choose()
         self.settled()
-        self.assertEqual((self.asked(), self.known()), ({"Captain Gull": "There are 2 shows called “Captain Gull”."}, {}))
+        self.assertEqual((self.asked(), self.known()), ({"Captain Gull": "2 shows have this name"}, {}))
 
 
 class SomethingElse(Names):
@@ -225,7 +225,7 @@ class SomethingElse(Names):
         q = self.not_it(wrong, os.path.dirname(path))["id"]
         # A question at once, and the other one is offered as soon as the list has said something. It is never decided without them.
         first = next(u for u in self.recognition()["unclear"] if u["id"] == q)
-        self.assertEqual((first["path"], first["said"]), (os.path.dirname(path), "You said that “The Lodge Keeper (2014)” is not The Lodge Keeper (2014)."))
+        self.assertEqual((first["path"], first["said"]), (os.path.dirname(path), "“The Lodge Keeper (2014)” is not The Lodge Keeper (2014), you said"))
         lesser = self.ids("lodge-keeper-lesser", "tmdb")
         self.eventually(lambda: [g["ids"][0] for u in self.recognition()["unclear"] for g in u["guesses"]] == lesser, what="the other film to be offered")
         self.assertIsNone(self.title("The Lodge Keeper"))
@@ -329,7 +329,7 @@ class SomethingElse(Names):
         q = self.not_it(moor, moor["folders"][0]["path"])["id"]
         k = self.not_it(keeper, film)["id"]
         self.assertEqual({u["id"]: u["videos"] for u in self.recognition()["unclear"]}, {q: len(shows), k: 1})
-        self.assertEqual(self.asked()["The Lodge Keeper (2014).mkv"], "You said that “The Lodge Keeper (2014).mkv” is not The Lodge Keeper (2014).")
+        self.assertEqual(self.asked()["The Lodge Keeper (2014).mkv"], "“The Lodge Keeper (2014).mkv” is not The Lodge Keeper (2014), you said")
         self.assertEqual(self.title("Copperwing")["here"], 1)
 
     def test_what_was_taken_out_and_is_wanted_again_is_one_question(self):
@@ -387,8 +387,8 @@ class ByOthers(Names):
         # Of two films with one name and one year it knows which file this is. And where both say the same nothing happens.
         self.assertEqual((self.title("The Glass Orchard")["minutes"], self.known()["Moor"]), (9, {("Moor", 2017): len(moor)}))
         # Three came to something, and each is said with what it came to.
-        said = sorted(n["said"] for n in self.api("GET", "/api/news")["news"] if "because that was the likeliest, and Plex says that it is something else" in n["said"])
-        self.assertEqual([s.split("something else. ")[1] for s in said], ["Only you can say what it is.", "Only you can say what it is.", "arrtery takes it for The Glass Orchard (2016) now."])
+        said = sorted(n["said"] for n in self.api("GET", "/api/news")["news"] if ", says Plex" in n["said"])
+        self.assertEqual(sorted(s.partition(", says Plex")[2] for s in said), ["", "", ", now The Glass Orchard (2016)"])
 
     def test_one_that_is_wrong_about_a_film_changes_nothing_and_nothing_is_said(self):
         """It takes a film of two hours for the nine minutes of the same name. arrtery weighs that, and stays with what it had."""
@@ -440,8 +440,8 @@ class ByOthers(Names):
         # One that it calls otherwise than the folder stays a guess, and the question says whose. What is left of the other is one question.
         by = {u["name"]: u for u in self.recognition()["unclear"]}
         self.assertEqual({n: (u["said"], u["videos"], [g["title"] for g in u["guesses"]][:2]) for n, u in by.items()}, {
-            "Whistles": ("No show is called exactly “Whistles”. Plex says that it is The Tin Whistles (2009).", len(whistles), ["The Tin Whistles"]),
-            "Quiet Boxer": ("The list has no season 2 of “Quiet Boxer: Round 1 (2019)”. It may be a show of its own there.", len(second), ["Quiet Boxer: Round 2", "Quiet Boxer: Round 1"])})
+            "Whistles": ("No exact match · The Tin Whistles (2009), says Plex", len(whistles), ["The Tin Whistles"]),
+            "Quiet Boxer": ("No season 2 in the episode list", len(second), ["Quiet Boxer: Round 2", "Quiet Boxer: Round 1"])})
         self.assertEqual(by["Quiet Boxer"]["path"], os.path.join(self.tv, "Quiet Boxer"))
         self.api("POST", "/api/recognition/{}".format(by["Quiet Boxer"]["id"]), {"kind": "show", "ids": by["Quiet Boxer"]["guesses"][0]["ids"]})
         self.eventually(lambda: self.known().get("Quiet Boxer") == {("Quiet Boxer: Round 1", 2019): len(first), ("Quiet Boxer: Round 2", 2023): len(second)}, what="the second season to be what they said")

@@ -21,9 +21,7 @@ fn keyless() -> Vec<(&'static str, Says)> {
     for part in parts["parts"].as_array_mut().unwrap() {
         match part["id"].as_str().unwrap() {
             "tmdb" => part["settings"][0]["needed"] = true.into(),
-            "opensubtitles" => {
-                part["not_yet"] = "Not yet: OpenSubtitles gives every program a key, and arrtery does not have its own so far.".into()
-            }
+            "opensubtitles" => part["not_yet"] = "Not available yet".into(),
             _ => {}
         }
     }
@@ -47,7 +45,7 @@ fn show_shows_what_was_typed() {
         let mut rt = open(&stage, Route::Home);
         type_into(&mut rt, "password", "ii");
         if shown {
-            press(&mut rt, "button", "Show a password");
+            press(&mut rt, "button", "Show password");
             see(&rt, "Hide");
         }
         // Also what is typed after that.
@@ -65,22 +63,22 @@ fn a_refused_password_keeps_the_keyboard() {
     let mut rt = open(&stage, Route::Home);
     type_into(&mut rt, "name", "Robin");
     type_into(&mut rt, "password", "password1");
-    press(&mut rt, "button", "Start");
+    press(&mut rt, "button", "Continue");
     see(&rt, "Everybody tries that one first.");
     assert!(rt.elements().iter().any(|e| e.focused && e.path.contains("/password/box/")), "{}", focus(&rt));
 }
 
 #[test]
 fn whoever_comes_second_can_sign_in() {
-    let taken = no(409, "taken", "This arrtery has an owner already. Sign in instead.");
+    let taken = no(409, "taken", "Already set up. Sign in instead.");
     let stage = Stage::new(&[("GET /api/state", state(Step::Owner, false)), ("POST /api/setup/owner", taken)]);
     let mut rt = open(&stage, Route::Home);
     type_into(&mut rt, "name", "Robin");
     type_into(&mut rt, "password", "a sentence nobody knows");
     stage.say("GET /api/state", state(Step::Folders, false));
-    press(&mut rt, "button", "Start");
-    see(&rt, "Good to see you.");
-    see(&rt, "This arrtery has an owner already. Sign in instead.");
+    press(&mut rt, "button", "Continue");
+    see(&rt, "Sign in");
+    see(&rt, "Already set up. Sign in instead.");
     assert_eq!((rt.state.sign_in.name.text.as_str(), rt.state.sign_in.password.text.as_str()), ("Robin", ""));
 }
 
@@ -95,7 +93,7 @@ fn what_went_wrong_is_said_above_the_button_that_was_pressed() {
     settle(&mut rt);
     rt.click("sabnzbd");
     settle(&mut rt);
-    press(&mut rt, "button", "More choices");
+    press(&mut rt, "button", "More");
     rt.update(|m, _| {
         for (key, words) in [("address", "http://192.0.2.10:8080"), ("key", "k")] {
             *m.form.as_mut().unwrap().text.get_mut(key).unwrap() = TextEdit::new(words);
@@ -105,7 +103,7 @@ fn what_went_wrong_is_said_above_the_button_that_was_pressed() {
     press(&mut rt, "button", "Connect");
     let at =
         |fits: &dyn Fn(&str) -> bool| rt.elements().into_iter().rfind(|e| e.text.as_deref().is_some_and(fits)).expect("on screen").rect;
-    let (said, button) = (at(&|t| t.contains("arrtery is not answering")), at(&|t| t == "Connect"));
+    let (said, button) = (at(&|t| t.contains("arrtery is not responding")), at(&|t| t == "Connect"));
     assert!(said[1] > 0.0 && said[1] + said[3] <= button[1] && button[1] < PHONE.1, "{said:?} above {button:?}, both on screen");
 }
 
@@ -117,7 +115,7 @@ fn what_is_wrong_with_a_folder_is_not_hidden_behind_the_button() {
     for which in ["tv", "films"] {
         folders[which]["path"] = format!("{long}{which}").into();
     }
-    let said = format!("{long}films is inside {long}tv, so every film would be taken for a show. Choose two folders side by side.");
+    let said = format!("{long}films is inside {long}tv. Choose separate folders.");
     let wrong = json!({"error": {"code": "inside", "said": said, "field": "films"}}).to_string();
     for (route, setup) in [(Route::Home, Step::Folders), (Route::Setting(Corner::Folders), Step::Done)] {
         let stage = Stage::new(&[
@@ -130,7 +128,7 @@ fn what_is_wrong_with_a_folder_is_not_hidden_behind_the_button() {
         rt.update(|m, _| m.set_folder(Kind::Film, Some("/srv/films".into())));
         settle(&mut rt);
         let all = rt.elements();
-        let e = all.iter().find(|e| e.text.as_deref().is_some_and(|t| t.contains("Choose two folders side by side"))).unwrap();
+        let e = all.iter().find(|e| e.text.as_deref().is_some_and(|t| t.contains("Choose separate folders"))).unwrap();
         // All of it, or as much as there is room for: its end is what says what to do.
         let (end, seen) = (e.rect[1] + e.rect[3], e.visible[1] + e.visible[3]);
         assert!(seen >= end - 1.0, "{setup:?}: ends at {end} and is seen up to {seen}");
@@ -149,9 +147,9 @@ fn two_folders_can_change_places_in_one_go() {
     settle(&mut rt);
     see(&rt, "Shows and films need a folder each.");
     stage.say("PUT /api/folders", Says::File("folders.json"));
-    press(&mut rt, "button", "Swap the two");
+    press(&mut rt, "button", "Swap folders");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"tv": films, "films": tv}));
-    assert!(!sees(&rt, "Swap the two"));
+    assert!(!sees(&rt, "Swap folders"));
 }
 
 #[test]
@@ -167,14 +165,13 @@ fn whoever_begins_with_nothing_makes_both_folders_with_one_press() {
     ]);
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "button", "Choose the folder for shows");
-    see(&rt, "No folders in here yet.");
-    press(&mut rt, "button", "Make \u{201c}films\u{201d} and \u{201c}tv\u{201d} here");
+    press(&mut rt, "button", "Create \u{201c}films\u{201d} and \u{201c}tv\u{201d}");
     see(&rt, "arrtery may not put anything into /srv/media.");
     stage.say("POST /api/browse", Says::Body(200, made.into()));
-    press(&mut rt, "button", "Make \u{201c}films\u{201d} and \u{201c}tv\u{201d} here");
+    press(&mut rt, "button", "Create \u{201c}films\u{201d} and \u{201c}tv\u{201d}");
     assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap(), json!({"path": "/srv/media", "names": ["films", "tv"]}));
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"tv": "/srv/media/tv", "films": "/srv/media/films"}));
-    see(&rt, "Where do your shows and films live?");
+    see(&rt, "Folders");
 }
 
 #[test]
@@ -186,12 +183,12 @@ fn a_folder_is_made_where_somebody_looks_and_they_are_in_it_then() {
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "button", "Change the folder for shows");
     // They have folders already, so nobody offers to make both.
-    assert!(!sees(&rt, "Starting with nothing?"));
-    press(&mut rt, "button", "Make a folder here");
-    press(&mut rt, "button", "Make it");
+    assert!(!sees(&rt, "Create \u{201c}films\u{201d} and \u{201c}tv\u{201d}"));
+    press(&mut rt, "button", "New folder");
+    press(&mut rt, "button", "Create");
     assert!(sent(&stage, Method::Post).is_empty(), "one without a name is not made");
     type_into(&mut rt, "new-folder", " series ");
-    press(&mut rt, "button", "Make it");
+    press(&mut rt, "button", "Create");
     assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap(), json!({"path": "/media", "names": ["series"]}));
     assert_eq!(asked(&stage, "/api/browse?path=%2Fmedia%2Fseries"), 1);
 }
@@ -220,15 +217,15 @@ fn a_second_site_goes_beside_the_first_one_in_setup_and_is_called_what_it_calls_
     let kept = |stage: &Stage| sent(stage, Method::Post).into_iter().rfind(|a| a.path == "/api/connections").unwrap().body.unwrap();
     assert_eq!(kept(&stage)["name"], "Harbour Index");
     press(&mut rt, "button", "Add another site");
-    see(&rt, "Where should arrtery look?");
-    see(&rt, "That is all of them");
+    see(&rt, "Search sites");
+    see(&rt, "Skip");
     fill(&mut rt, "torznab");
     assert_eq!(sent(&stage, Method::Post).iter().filter(|a| a.path == "/api/connections").count(), 2);
     // The way back leads to the first one and then to the step before.
     press(&mut rt, "button", "Back");
-    see(&rt, "Where should arrtery look?");
+    see(&rt, "Search sites");
     press(&mut rt, "button", "Back");
-    see(&rt, "What do you watch with?");
+    see(&rt, "Media server");
 }
 
 #[test]
@@ -240,9 +237,9 @@ fn a_name_of_their_own_is_behind_more_choices_and_goes_before_any_other() {
     let mut rt = open(&stage, Route::Home);
     rt.click("sabnzbd");
     settle(&mut rt);
-    assert!(!sees(&rt, "What to call it here"));
-    press(&mut rt, "button", "More choices");
-    see(&rt, "What to call it here");
+    assert!(!sees(&rt, "Display name"));
+    press(&mut rt, "button", "More");
+    see(&rt, "Display name");
     for (key, words) in [("address", "http://192.0.2.10:8080"), ("key", "example")] {
         rt.update(|m, _| *m.form.as_mut().unwrap().text.get_mut(key).unwrap() = TextEdit::new(words));
     }
@@ -259,27 +256,27 @@ fn every_question_of_setup_begins_at_its_first_words() {
     let top = |rt: &Runtime<Model>, words: &str| {
         rt.elements().iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words}")).rect[1]
     };
-    let before = top(&rt, "How good should it look?");
+    let before = top(&rt, "Quality");
     rt.wheel(195.0, 300.0, -600.0);
     settle(&mut rt);
-    assert!(top(&rt, "How good should it look?") < before - 100.0, "it was scrolled");
+    assert!(top(&rt, "Quality") < before - 100.0, "it was scrolled");
     press(&mut rt, "button", "Continue");
-    assert_eq!(top(&rt, "Which subtitles do you like to have?"), before);
+    assert_eq!(top(&rt, "Subtitles"), before);
 }
 
 #[test]
 fn folders_that_look_swapped_are_asked_about_in_place_of_what_is_in_them() {
     let stage = Stage::new(&[("GET /api/recognition", known(|r| r["odd"] = json!(["films"])))]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "Did you swap the folders?");
-    see(&rt, "looks like shows");
-    press(&mut rt, "button", "No, they are films");
+    see(&rt, "Folders swapped?");
+    see(&rt, "holds shows");
+    press(&mut rt, "button", "Keep");
     let said = sent(&stage, Method::Put).pop().unwrap().body.unwrap();
     assert_eq!(said["sure"], json!(["films"]));
     stage.say("GET /api/recognition", Says::File("recognition.json"));
     rt.update(|m, _| m.heard(changed(r#""recognition""#)));
     settle(&mut rt);
-    assert!(!sees(&rt, "Did you swap"));
+    assert!(!sees(&rt, "Folders swapped"));
 }
 
 #[test]
@@ -289,23 +286,23 @@ fn films_are_given_a_key_in_setup_as_long_as_arrtery_has_none() {
     let stage = Stage::new(&say);
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "button", "Continue");
-    see(&rt, "What are your films called?");
-    see(&rt, "Get a key at themoviedb.org");
+    see(&rt, "TMDB key");
+    see(&rt, "Get a free key");
     press(&mut rt, "button", "Back");
-    see(&rt, "Where do your shows and films live?");
+    see(&rt, "Folders");
     press(&mut rt, "button", "Continue");
     press(&mut rt, "button", "Connect");
-    see(&rt, "is still empty.");
-    press(&mut rt, "button", "Do this later");
-    see(&rt, "What do you watch with?");
+    see(&rt, "Enter your own key");
+    press(&mut rt, "button", "Skip");
+    see(&rt, "Media server");
     // What was left out is said at the end, and what nobody can have is not offered.
     rt.update(|m, _| m.setup_open(Step::Subtitles));
     settle(&mut rt);
-    press_starting(&mut rt, "button", "Continue with");
-    see(&rt, "Almost everything.");
-    see(&rt, "Your films stay without names until you give arrtery a key for TMDB.");
-    see(&rt, "Subtitles are not looked for yet.");
-    assert!(!sees(&rt, "Where do subtitles come from?"));
+    press(&mut rt, "button", "Continue");
+    see(&rt, "Almost ready");
+    see(&rt, "TMDB key missing");
+    see(&rt, "Not available yet");
+    assert!(!sees(&rt, "Subtitle source"));
 }
 
 /// The browser's Back does what the arrow does, and only at the first question it leaves.
@@ -318,11 +315,11 @@ fn back_in_the_browser_goes_one_question_back() {
     let mut rt = open(&stage, Route::Home);
     let urls = |rt: &mut Runtime<Model>| rt.take_history_requests().iter().map(|r| format!("{r:?}")).collect::<Vec<_>>();
     assert!(urls(&mut rt).is_empty(), "the page somebody came to is there already");
-    press(&mut rt, "button", "Do this later");
-    see(&rt, "What does the downloading?");
+    press(&mut rt, "button", "Skip");
+    see(&rt, "Downloader");
     rt.click("sabnzbd");
     settle(&mut rt);
-    see(&rt, "Connect your SABnzbd.");
+    see(&rt, "SABnzbd");
     let pushed = urls(&mut rt);
     assert!(pushed.len() == 2 && pushed[0].contains("#/setup/1") && pushed[1].contains("#/setup/2"), "{pushed:?}");
     let back = |rt: &mut Runtime<Model>, to: &'static str| {
@@ -330,19 +327,19 @@ fn back_in_the_browser_goes_one_question_back() {
         settle(rt);
     };
     back(&mut rt, "http://nas:4747/#/setup/1");
-    see(&rt, "What does the downloading?");
+    see(&rt, "Downloader");
     back(&mut rt, "http://nas:4747/");
-    see(&rt, "Where should arrtery look?");
+    see(&rt, "Search sites");
     assert!(urls(&mut rt).is_empty(), "going back writes nothing down");
     // The arrow leaves an entry over, and the next question takes it.
-    press(&mut rt, "button", "Do this later");
+    press(&mut rt, "button", "Skip");
     assert_eq!(urls(&mut rt).len(), 1);
     press(&mut rt, "button", "Back");
-    see(&rt, "Where should arrtery look?");
-    press(&mut rt, "button", "Do this later");
+    see(&rt, "Search sites");
+    press(&mut rt, "button", "Skip");
     assert!(urls(&mut rt).is_empty());
     back(&mut rt, "http://nas:4747/");
-    see(&rt, "Where should arrtery look?");
+    see(&rt, "Search sites");
 }
 
 /// The same in Settings: out of the folder or the form, and only then out of the page.
@@ -359,10 +356,10 @@ fn back_in_the_browser_leaves_one_thing_at_a_time_in_settings() {
     assert!(urls(&mut rt).contains("#/settings/connect/media-server"));
     rt.click("jellyfin");
     settle(&mut rt);
-    see(&rt, "Connect your Jellyfin.");
+    see(&rt, "Jellyfin");
     assert!(urls(&mut rt).contains("#/settings/connect/media-server/+1"));
     back(&mut rt, "http://nas:4747/#/settings/connect/media-server");
-    see(&rt, "What do you watch with?");
+    see(&rt, "Media servers");
     assert_eq!(urls(&mut rt), "", "the browser knows already");
     back(&mut rt, "http://nas:4747/#/settings");
     see(&rt, "Add a media server");
@@ -371,19 +368,19 @@ fn back_in_the_browser_leaves_one_thing_at_a_time_in_settings() {
     rt.click("jellyfin");
     settle(&mut rt);
     press(&mut rt, "button", "Back");
-    see(&rt, "What do you watch with?");
+    see(&rt, "Media server");
     back(&mut rt, "http://nas:4747/#/settings/connect/media-server");
     see(&rt, "Add a media server");
     // Forward leads to the page. What was filled in is not kept.
     back(&mut rt, "http://nas:4747/#/settings/connect/media-server/+1");
-    see(&rt, "What do you watch with?");
+    see(&rt, "Media servers");
     // A folder that is being picked.
     rt.update(|m, tx| m.go(Route::Setting(Corner::Folders), tx));
     rt.update(|m, _| m.pick(Kind::Film, None));
     settle(&mut rt);
     see(&rt, "Use /media");
     back(&mut rt, "http://nas:4747/#/settings/folders");
-    see(&rt, "Where your shows and films live.");
+    see(&rt, "Folders");
 }
 
 #[test]
@@ -404,10 +401,10 @@ fn what_is_there_without_a_name_is_not_said_to_be_missing() {
         m.find();
     });
     settle(&mut rt);
-    see(&rt, "arrtery does not know all your films and shows yet.");
-    assert!(!sees(&rt, "is not in your library"));
+    see(&rt, "Not recognised yet");
+    assert!(!sees(&rt, "Not in your library"));
     // Both notices lead to where it can be mended.
-    press_starting(&mut rt, "link", "\u{201c}Slow Thunder (2013)\u{201d} is in your folders. Films need a key before");
+    press_starting(&mut rt, "link", "\u{201c}Slow Thunder (2013)\u{201d}. TMDB key missing");
     assert_eq!(rt.state.route, Route::Setting(Corner::Connection(8)));
 }
 
@@ -435,8 +432,8 @@ fn a_question_says_what_the_videos_are_called_and_knows_a_show_from_a_film() {
     });
     settle(&mut rt);
     see(&rt, &title);
-    see(&rt, "Shows live in the other folder");
-    assert!(!sees(&rt, "Nothing is called"));
+    see(&rt, "Move it to the shows folder.");
+    assert!(!sees(&rt, "No matches"));
 }
 
 /// Tab goes to the answer that is chosen, or it reads as if the first one were.
@@ -468,7 +465,7 @@ fn what_does_not_fit_is_said_before_it_is_asked_for() {
     folders["tv"]["free_bytes"] = 17_000_000_000_u64.into();
     let stage = Stage::new(&[("GET /api/folders", Says::Body(200, folders.to_string()))]);
     let rt = open(&stage, Route::Found(Kind::Show, "tvmaze:900044".into()));
-    see(&rt, "That does not fit");
+    see(&rt, "Does not fit");
     see(&rt, "17 GB free");
 }
 
@@ -481,7 +478,7 @@ fn a_film_that_is_not_out_says_when_it_comes() {
     film["unit"]["said"] = Value::Null;
     film["unit"]["airs"] = "2027-01-01".into();
     let stage = Stage::new(&[("GET /api/titles/31", Says::Body(200, film.to_string()))]);
-    see(&open(&stage, Route::Title(31)), "Comes out on 1 January. arrtery gets it as soon as it is there");
+    see(&open(&stage, Route::Title(31)), "Out on 1 January");
 }
 
 #[test]
@@ -511,8 +508,8 @@ fn a_part_that_is_not_built_yet_is_no_trouble() {
     let unbuilt = || no(404, "not_built", "This part of arrtery is not built yet.");
     let stage = Stage::new(&[("GET /api/wants", unbuilt()), ("GET /api/orders", unbuilt())]);
     let rt = open(&stage, Route::Requests);
-    see(&rt, "Requests come later.");
-    see(&open(&stage, Route::Activity), "Downloading is not built yet");
+    see(&rt, "No requests");
+    see(&open(&stage, Route::Activity), "Nothing on its way");
 }
 
 #[test]
@@ -521,7 +518,7 @@ fn keys_for_programs_can_end_with_the_password() {
     let mut rt = open(&stage, Route::Setting(Corner::Password));
     type_into(&mut rt, "password", "correct horse");
     type_into(&mut rt, "new", "battery staple");
-    press_starting(&mut rt, "switch", "End the ");
-    press(&mut rt, "button", "Change it");
+    press_starting(&mut rt, "switch", "Revoke 2 API keys too");
+    press(&mut rt, "button", "Change");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap()["end_keys"], json!(true));
 }

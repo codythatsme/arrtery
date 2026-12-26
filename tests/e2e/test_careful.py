@@ -79,7 +79,7 @@ class Keeping(Careful):
         self.shelf(self.films, old)
         self.new_copy()
         s = self.eventually(self.suggestions, wait=30)
-        self.assertEqual((s[0]["goes"], s[0]["said"]), ([os.path.basename(old)], "Yours is 720p, and this one is 1080p."))
+        self.assertEqual((s[0]["goes"], s[0]["said"]), ([os.path.basename(old)], "1080p, yours 720p"))
         self.api("POST", "/api/suggestions/{}".format(s[0]["id"]), {"do": "yes"})
         self.eventually(lambda: self.on_disk(self.films) == ["Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"], wait=40)
         self.eventually(lambda: [n for n in self.news() if "“Slow Thunder (2013) - 720p.mkv”, which was deleted" in n])
@@ -91,7 +91,7 @@ class Keeping(Careful):
         self.assertEqual(u["file"]["look"], "1080p")
         self.api("POST", "/api/units/{}/another".format(u["id"]))
         said = self.eventually(lambda: "No other copy" in (self.units(id)[""]["said"] or "") and self.units(id)[""]["said"], wait=30)
-        self.assertIn("It is only SD, and yours is 1080p.", said)
+        self.assertIn("SD, yours is 1080p", said)
         self.never(lambda: self.orders()["now"], wait=3)
         offers = self.eventually(lambda: [o for o in self.api("GET", "/api/units/{}/offers".format(u["id"]))["offers"] if "OLD" in o["name"]])
         self.assertEqual(offers[0]["verdict"], "no")
@@ -109,8 +109,8 @@ class Sparing(Careful):
         self.assertIn("3 copies of it came, and none of them was any good", self.units(id)[""]["said"])
         self.never(lambda: self.orders()["now"], wait=4)
         self.assertEqual(len(self.added()), 3)
-        self.assertEqual(len([n for n in self.news() if "Is arrtery to go on trying?" in n]), 1)
-        self.assertTrue([n for n in self.news() if "It runs for 1 minute and should run for about 126." in n], self.news())
+        self.assertEqual(len([n for n in self.news() if "bad copies" in n]), 1)
+        self.assertTrue([n for n in self.news() if "Runs 1 minute, expected about 126" in n], self.news())
         # Half a day later it tries one more by itself, and then waits for longer.
         self.world("clock", advance="13h")
         self.eventually(lambda: len(self.added()) == 4, wait=30)
@@ -168,7 +168,7 @@ class Sparing(Careful):
         ids = {k: self.ask_for(k) for k in keys}
         health = lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids["sabnzbd"])["snag"]
         s = self.eventually(health, wait=60)
-        self.assertIn("downloads there failed because parts of them were missing", s["said"])
+        self.assertIn("downloads were incomplete", s["said"])
         self.assertGreater(s["until"], 0)
         n = len(self.added())
         self.assertLessEqual(n, 12)
@@ -180,7 +180,7 @@ class Sparing(Careful):
         for k in keys:
             self.ready(ids[k], wait=90)
         self.assertIsNone(health())
-        self.assertTrue([n for n in self.news() if "probably not to blame" in n], self.news())
+        self.assertTrue([n for n in self.news() if "Downloads work again" in n], self.news())
 
     def test_three_that_wait_for_a_password_are_in_nobodys_way(self):
         self.posts("slow-thunder", *[dict(trouble="locked", password="tide") for _ in range(5)])
@@ -212,7 +212,7 @@ class Waiting(Careful):
         self.server.restart()
         self.world("clock", advance="3h")
         self.never(lambda: self.orders()["now"], wait=3)
-        self.assertEqual(len([n for n in self.news() if "cannot be fetched" in n]), 1, self.news())
+        self.assertEqual(len([n for n in self.news() if " dropped · " in n]), 1, self.news())
         self.world("trouble", method="DELETE")
         self.world("clock", advance="7h")
         self.eventually(lambda: self.on_disk(self.films) == ["Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"], wait=60)
