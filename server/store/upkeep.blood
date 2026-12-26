@@ -1,5 +1,5 @@
 /// What keeps arrtery itself in good order: whether a database is whole and one of ours, the copies that are made of it,
-/// who used it last, and whether there is a newer arrtery.
+/// and whether there is a newer arrtery.
 namespace store
 
 // ---- is it one of ours, and whole
@@ -12,26 +12,6 @@ pub fn is_arrterys() -> bool needs { native.Db } fails { native.DbTrouble } {
 pub fn wrong_with_it() -> str needs { native.Db } fails { native.DbTrouble } {
     let said = native.column<str>(sql"PRAGMA quick_check(3)")?
     if said == ["ok"] { "" } else { std.text.join(said, "; ") }
-}
-
-/// Who changed the shape of this database, when that was an arrtery that knows more than this one. `.Some("")`: it did not
-/// leave its name.
-pub fn from_newer() -> Option<str> needs { native.Db } fails { native.DbTrouble } {
-    if native.version()?.to_u64() <= STEPS.len { return .None }
-    // A newer one may keep its settings in another way, and that is no reason not to say what is wrong.
-    let nameless = ""
-    .Some(try { setting("version")? ?? nameless } catch { native.DbTrouble { .. } => nameless })
-}
-/// The shape that this arrtery gives a database, as a number.
-pub fn todays_version() -> u64 { STEPS.len }
-
-/// Writes down which arrtery uses it, so that an older one can say who was here. Answers who was before, when that was
-/// another one.
-pub fn used_by(version: str) -> Option<str> needs { native.Db } fails { native.DbTrouble } {
-    let was = setting("version")?
-    if was == .Some(version.clone()) { return .None }
-    set("version", version)?
-    was
 }
 
 // ---- after a backup was put back

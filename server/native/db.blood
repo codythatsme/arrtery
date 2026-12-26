@@ -38,7 +38,7 @@ pub fn DbTrouble.snag(t: DbTrouble) -> arrtery.Snag {
 
 priv struct Answered { rows: sql.Rows, done: Done }
 @derive(Copy, Eq) priv enum On { Reader, Writer, Within { h: u64 } }
-@derive(Copy, Eq) priv enum How { Read, Write, Reshape }
+@derive(Copy, Eq) priv enum How { Read, Write }
 
 pub shareable service Db {
     priv fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbTrouble }
@@ -63,9 +63,6 @@ pub fn value<T: sql.FromVal>(q: sql.Query) -> T needs { Db } fails { DbTrouble }
 pub fn column<T: sql.FromVal>(q: sql.Query) -> Vec<T> needs { Db } fails { DbTrouble } { read_column<T>(ask(.Reader, q)?.rows, q)? }
 /// One change, on its own.
 pub fn run(q: sql.Query) -> Done needs { Db } fails { DbTrouble } { ask(.Writer, q)?.done }
-
-/// The number a schema carries, for migrations.
-pub fn version() -> u32 needs { Db } fails { DbTrouble } { value<u32>(sql"PRAGMA user_version")? }
 
 /// The whole database as it is now, in a new file at `to`. Work goes on meanwhile. An older file there is replaced,
 /// and only once the copy is whole.
@@ -94,16 +91,6 @@ pub fn read<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fail
     out
 }
 
-/// A `write` that may rebuild tables. Dropping a table with foreign keys on deletes what points at it, so they are
-/// off here and checked at the end instead.
-pub fn reshape<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fails { DbTrouble, E } {
-    let tx = open_tx(.Reshape)?
-    defer drop_tx(move tx)
-    let out = body(mut tx)?
-    commit_tx(mut tx)?
-    out
-}
-
 priv fn open_tx(how: How) -> Tx needs { Db } fails { DbTrouble } { Tx { h: Db.begin(how)?, how, open: true } }
 priv fn commit_tx(mut tx: Tx) needs { Db } fails { DbTrouble } {
     tx.open = false
@@ -120,9 +107,8 @@ pub fn Tx.first<T: sql.Row>(mut tx: Tx, q: sql.Query) -> Option<T> needs { Db } 
 pub fn Tx.value<T: sql.FromVal>(mut tx: Tx, q: sql.Query) -> T needs { Db } fails { DbTrouble } { read_value<T>(ask(tx.on(), q)?.rows, q)? }
 pub fn Tx.column<T: sql.FromVal>(mut tx: Tx, q: sql.Query) -> Vec<T> needs { Db } fails { DbTrouble } { read_column<T>(ask(tx.on(), q)?.rows, q)? }
 pub fn Tx.run(mut tx: Tx, q: sql.Query) -> Done needs { Db } fails { DbTrouble } { ask(tx.on(), q)?.done }
-/// Several statements at once, with nothing bound: a migration.
+/// Several statements at once, with nothing bound, such as the schema.
 pub fn Tx.script(mut tx: Tx, text: str) needs { Db } fails { DbTrouble } { Db.script(tx.h, text)? }
-pub fn Tx.set_version(mut tx: Tx, n: u32) needs { Db } fails { DbTrouble } { Db.script(tx.h, "PRAGMA user_version = $n")? }
 
 priv fn Tx.on(tx: Tx) -> On { .Within { h: tx.h } }
 

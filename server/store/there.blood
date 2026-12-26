@@ -2,24 +2,6 @@
 /// settings of the connection. It goes first, and nothing here ever writes there.
 namespace store
 
-const THERE: str = "
-    -- `ours`: where the folder was when that was found out. Of any other place it says nothing.
-    CREATE TABLE folder_there(
-        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
-        root TEXT NOT NULL,
-        ours TEXT NOT NULL,
-        theirs TEXT NOT NULL,
-        PRIMARY KEY (server, root)
-    ) STRICT, WITHOUT ROWID;
-    -- For which folders and which typed names all its files were looked through last, when that was, and how often in a row it told
-    -- nothing new. 1 in `doubted`: what was found may not hold any more.
-    ALTER TABLE server_state ADD COLUMN sought TEXT NOT NULL DEFAULT '';
-    ALTER TABLE server_state ADD COLUMN sought_at INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE server_state ADD COLUMN sought_times INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE server_state ADD COLUMN doubted INTEGER NOT NULL DEFAULT 0;
-    -- What the owner is told as long as none of its files is one of ours. '': nothing.
-    ALTER TABLE server_state ADD COLUMN lost TEXT NOT NULL DEFAULT '';
-"
 /// As a piece of a question about `connection`: by the ids of our folders as they are now, those that have another name there.
 fn names_found() -> sql.Query { sql"(SELECT json_group_object(n.root, n.theirs) FROM folder_there n JOIN root r ON r.id = n.root AND r.path = n.ours WHERE n.server = connection.id AND n.theirs <> n.ours)" }
 

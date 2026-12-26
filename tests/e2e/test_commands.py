@@ -120,6 +120,29 @@ class Checking(Commands):
             f.write(b"\xaa" * 4096 * 6)
         self.assertRegex(self.told("check", ends=1), r"WRONG  .*(damaged|cannot)")
 
+    def test_a_database_that_is_laid_out_otherwise_is_left_alone(self):
+        self.owner()
+        self.server.stop()
+        db = os.path.join(self.server.home, "arrtery.db")
+
+        def held():
+            c = sqlite3.connect(db)
+            try:
+                return c.execute("SELECT name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name").fetchall(), c.execute("SELECT name, password FROM owner").fetchall()
+            finally:
+                c.close()
+        c = sqlite3.connect(db)
+        c.execute("ALTER TABLE doubt ADD COLUMN said TEXT")
+        c.commit()
+        c.close()
+        before = held()
+        with self.assertRaises(AssertionError) as no:
+            self.server.start()
+        self.assertIn("is not a database that this arrtery can use, and nothing in it was changed.", str(no.exception))
+        self.assertIn("WRONG  Its database is not one that this arrtery can use.", self.told("check", ends=1))
+        self.assertIn("is not a database that this arrtery can use.", self.told("owner", "reset", ends=1))
+        self.assertEqual(held(), before)
+
     def test_a_database_that_is_rubbish_names_the_backup_that_is_there(self):
         self.owner()
         self.eventually(lambda: self.api("GET", "/api/backups")["backups"], what="the backup of the day")
@@ -352,7 +375,7 @@ class Backups(Commands):
         db = os.path.join(self.server.home, "arrtery.db")
         with open(db, "rb") as f:
             before = f.read()
-        rubbish, other, torn, newer = (os.path.join(self.folder, n) for n in ("rubbish", "other.db", "torn.db", "newer.db"))
+        rubbish, other, torn, unlike = (os.path.join(self.folder, n) for n in ("rubbish", "other.db", "torn.db", "unlike.db"))
         with open(rubbish, "wb") as f:
             f.write(b"hello" * 5000)
         c = sqlite3.connect(other)
@@ -360,16 +383,16 @@ class Backups(Commands):
         c.commit()
         c.close()
         self.told("backup", torn)
-        shutil.copy(torn, newer)
+        shutil.copy(torn, unlike)
         with open(torn, "r+b") as f:
             f.seek(4096 * 3)
             f.write(b"\xaa" * 4096 * 6)
-        c = sqlite3.connect(newer)
-        c.execute("PRAGMA user_version = 99")
-        c.execute("UPDATE setting SET value = '7.1.0' WHERE name = 'version'")
+        # An arrtery database, and laid out otherwise than this arrtery lays one out.
+        c = sqlite3.connect(unlike)
+        c.execute("ALTER TABLE doubt ADD COLUMN said TEXT")
         c.commit()
         c.close()
-        for file, why in ((rubbish, "database"), (other, "no backup of arrtery"), (torn, "damaged"), (newer, "made by arrtery 7.1.0"), (os.path.join(self.folder, "nowhere"), "There is no"), (db, "uses already")):
+        for file, why in ((rubbish, "database"), (other, "not a backup that this arrtery can use"), (torn, "damaged"), (unlike, "not a backup that this arrtery can use"), (os.path.join(self.folder, "nowhere"), "There is no"), (db, "uses already")):
             with self.subTest(os.path.basename(file)):
                 self.assertIn(why, self.told("restore", file, ends=1))
                 with open(db, "rb") as f:

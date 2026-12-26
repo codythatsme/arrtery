@@ -178,37 +178,7 @@ test "when SQLite undid a transaction by itself, nothing after it slips in on it
     } }
 }
 
-test "a schema number is part of its transaction" {
-    provide { C } { provide { Db.Memory } {
-        assert version()? == 0
-        write { mut tx => tx.set_version(3)? }?
-        let undone = try write { mut tx =>
-            tx.set_version(4)?
-            tx.script("CREATE TABLE a(x) STRICT")?
-        }
-        assert undone is .Err(_) && version()? == 3
-    } }
-}
 
-test "a table can be rebuilt without losing what points at it" {
-    provide { C } { provide { Db.Memory } {
-        films()?
-        run(sql"INSERT INTO films(name) VALUES ('one')")?
-        run(sql"INSERT INTO files(film, path) VALUES (1, 'one.mkv')")?
-        reshape { mut tx => tx.script("
-            CREATE TABLE films2(id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
-            INSERT INTO films2 SELECT id, name FROM films;
-            DROP TABLE films;
-            ALTER TABLE films2 RENAME TO films;
-        ")? }?
-        assert value<u64>(sql"SELECT count(*) FROM files")? == 1
-        // Left pointing at nothing, it is not kept.
-        assert (try reshape { mut tx => tx.run(sql"DELETE FROM films")? }) is .Err(DbTrouble { why: .Refused, .. })
-        assert count()? == 1
-        // And the rule is on again afterwards.
-        assert (try run(sql"INSERT INTO files(film, path) VALUES (99, 'x')")) is .Err(DbTrouble { why: .Refused, .. })
-    } }
-}
 
 test "more statements than are kept, and a table that changes under them" {
     provide { C } { provide { Db.Memory } {
