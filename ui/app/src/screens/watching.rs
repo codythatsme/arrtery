@@ -228,6 +228,10 @@ pub fn view(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
                 .child_if(by_title(m, l, t)),
         };
     }
+    // When neither could be read, once is enough.
+    if m.totals.value.is_none() && m.totals.failed.is_some() && m.plays.value.is_none() && !matches!(whose, Whose::Title(_)) {
+        return page(out);
+    }
     page(out.child(history(m, l, now, whose)))
 }
 

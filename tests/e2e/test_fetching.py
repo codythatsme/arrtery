@@ -113,7 +113,7 @@ class Films(Fetching):
         self.mock("posts", title="copperwing", group="HARBR", trouble="dead")
         id = self.ask_for("copperwing")
         self.ready(id)
-        self.assertTrue([n for n in self.news() if "gone for good" in n], self.news())
+        self.assertTrue([n for n in self.news() if "Incomplete" in n], self.news())
 
     def test_so_are_a_broken_one_and_one_that_is_not_what_it_says(self):
         """The first is broken, the second a clip of a minute and a half. What is left is good."""
@@ -128,7 +128,7 @@ class Films(Fetching):
         self.ready(id, wait=90)
         self.assertTrue(good)
         news = "\n".join(self.news())
-        for words in ("does not open", "not what it says"):
+        for words in ("Damaged", "Not what it claims"):
             self.assertIn(words, news)
 
     def test_one_that_is_out_in_cinemas_only_is_not_looked_for(self):
@@ -251,8 +251,8 @@ class Films(Fetching):
         other = self.ask_for("slow-thunder")
         show = self.ask_for("eleven-doors-down", want="season", season=1)
         self.eventually(lambda: len([u for u in self.units(show).values() if u["status"] == "here"]) == 6, wait=60)
-        self.assertIn("not the disk with your films", self.eventually(lambda: self.units(film)[""]["status"] == "filing" and self.units(film)[""]["said"]))
-        self.assertIn("not there", self.units(other)[""]["said"])
+        self.assertIn("different disk", self.eventually(lambda: self.units(film)[""]["status"] == "filing" and self.units(film)[""]["said"]))
+        self.assertIn("not found", self.units(other)[""]["said"])
         self.assertFalse([o for o in self.orders()["now"] if o["title"]["id"] == other])
         self.assertEqual(self.on_disk(self.films), [])
         os.rmdir(self.films)
@@ -270,7 +270,7 @@ class Shows(Fetching):
         files = self.on_disk(self.tv)
         self.assertEqual(len(files), 8)
         self.assertTrue(files[0].startswith("The Moth Department (2025)/Season 02/The Moth Department (2025) - S02E01"), files[0])
-        self.assertEqual(len([n for n in self.news() if "were found" in n]), 1, self.news())
+        self.assertEqual(len([n for n in self.news() if "found, on its way" in n]), 1, self.news())
 
     def test_an_episode_on_the_day_it_airs(self):
         id = self.ask_for("tidewater-office", want="new")
@@ -282,7 +282,7 @@ class Shows(Fetching):
         self.mock("clock", advance="70m")
         self.eventually(lambda: self.units(id)[coming]["status"] == "wanted")
         u = self.eventually(lambda: "720p" in (self.units(id)[coming]["said"] or "") and self.units(id)[coming])
-        self.assertIn("if nothing better comes", u["said"])
+        self.assertIn("waiting for better", u["said"])
         self.mock("clock", advance="25m")
         u = self.ready(id, coming)
         self.assertEqual(u["file"]["look"], "1080p")
@@ -343,7 +343,7 @@ class Counted(Fetching):
         a = self.ask_for("copperwing")
         self.ready(a)
         b = self.ask_for("slow-thunder")
-        self.eventually(lambda: self.units(b)[""]["status"] == "wanted" and "Nobody can be asked" in (self.units(b)[""]["said"] or ""))
+        self.eventually(lambda: self.units(b)[""]["status"] == "wanted" and "daily limit reached" in (self.units(b)[""]["said"] or ""))
         asked = len(self.mock.asked("newznab"))
         self.never(lambda: len(self.mock.asked("newznab")) > asked + 2, wait=4)
         self.mock("limits", service="newznab", grabs=100)

@@ -93,7 +93,7 @@ fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding,
     let due = if s is .Some(x) && x.looked > 0 { x.looked + every } else { 0 }
     // Somebody may have set the clock back.
     if now < due && due <= now + every { return .Some(std.num.min(due - now, 60)) }
-    if too_dangerous(id, c.connection.name)? is .Some(x) {
+    if too_dangerous(id)? is .Some(x) {
         hear(c, .Some(x), [])?
         return .Some(60)
     }
@@ -120,7 +120,7 @@ fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding,
 /// Puts one question to it, for whoever stands in the line.
 fn put_to(c: store.Linked, hidden: Vec<str>, q: ToSource) -> FromSource needs { Holding, arrtery.Source } fails { native.DbTrouble } {
     let id = c.connection.id.n
-    if too_dangerous(id, c.connection.name)? is .Some(s) { return .Snag { snag: s } }
+    if too_dangerous(id)? is .Some(s) { return .Snag { snag: s } }
     Stopwatch.start(QUESTION_S)
     store.asking(id, VERSION, Now.seconds())?
     let spent: Option<arrtery.Spent> = .None
@@ -302,7 +302,7 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
     let id = c.connection.id.n
     // The switch was turned: whatever is at work here ends, and it begins anew the other way.
     if still_there(c)? is .None || Looking.only() != w.only { return .None }
-    if too_dangerous(id, c.connection.name)? is .Some(s) {
+    if too_dangerous(id)? is .Some(s) {
         hear(c, .Some(s.clone()), [])?
         w.t.looked = true
         w.t.snag = .Some(s)

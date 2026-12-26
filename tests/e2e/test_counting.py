@@ -94,7 +94,7 @@ class TwoLists(Counting):
         q = self.eventually(self.questions, wait=60)
         self.never(lambda: len(self.questions()) > 1 or self.orders()["now"], wait=3)
         self.assertEqual((q[0]["kind"], len(q[0]["could_be"])), ("name", 2))
-        self.assertIn("counted", q[0]["said"])
+        self.assertEqual(q[0]["said"], "Episode number is ambiguous")
         # It is the one of TMDB: S01E02 is what TVmaze calls the third.
         at = int(re.search(r"E(\d+)", q[0]["name"]).group(1))
         self.api("POST", "/api/questions/" + q[0]["id"], {"units": [self.units(id)["1x{:02d}".format(at + 1)]["id"]]})
@@ -142,7 +142,7 @@ class OneList(Counting):
         id = self.ask_for("captain-umbrella", want="season", season=2)
         q = self.eventually(self.questions, wait=60)
         self.assertEqual(len(q), 1)
-        self.assertIn("more than one way", q[0]["said"])
+        self.assertIn("Episode number is ambiguous", q[0]["said"])
         self.never(lambda: self.orders()["now"], wait=3)
         self.assertEqual([r for r in self.mock.asked("tmdb")], [])
 

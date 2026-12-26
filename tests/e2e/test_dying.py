@@ -129,7 +129,7 @@ class Dying(Fetching):
     def let_an_hour_pass(self):
         """Killed three times in a row while it asked somebody, arrtery leaves them alone for an hour, and says so. That is
         right, and here it can happen: the first to be killed are those who ask."""
-        if any("alone for a while" in ((c["snag"] or {}).get("said") or "") for c in self.api("GET", "/api/health")["connections"]):
+        if any("Crashed arrtery repeatedly" in ((c["snag"] or {}).get("said") or "") for c in self.api("GET", "/api/health")["connections"]):
             # What the others have on its way comes first. Those that wait for whom is left alone would wait for ever.
             try:
                 self.eventually(lambda: self.orders()["now"] == [], wait=5, every=0.3)
@@ -180,10 +180,10 @@ class Dying(Fetching):
         news = self.news()
         # What was just being opened when arrtery ended, three times in a row, is left alone. That is right, and here it is luck.
         with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
-            spared = [what for what, in db.execute("SELECT json_extract(rest, '$.what') FROM orders WHERE rest LIKE '%arrtery ended several times%'")]
+            spared = [what for what, in db.execute("SELECT json_extract(rest, '$.what') FROM orders WHERE rest LIKE '%Skipped, caused crashes%'")]
         db.close()
-        blamed = [n for n in news if ("came to nothing" in n or "vanished" in n) and "arrtery ended several times" not in n and not any(what in n for what in spared)]
-        self.assertEqual([n for n in blamed if "gone for good" not in n or not any(t in n for t in self.dead)], [], "no upload is to blame")
+        blamed = [n for n in news if ("copy failed" in n or "Vanished" in n or "vanished" in n) and "Skipped, caused crashes" not in n and not any(what in n for what in spared)]
+        self.assertEqual([n for n in blamed if "Incomplete" not in n or not any(t in n for t in self.dead)], [], "no upload is to blame")
         ready = [n for n in news if "ready to watch" in n]
         self.assertEqual(sorted(ready), sorted(set(ready)), "said twice")
         with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:

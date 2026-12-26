@@ -191,7 +191,7 @@ fn whoever_said_to_wait_for_a_folder_may_think_otherwise() {
     let mut rt = open(&stage, Route::Title(31));
     press(&mut rt, "button", "Check folders");
     assert_eq!(rt.state.route, Route::Setting(Corner::Folders));
-    see(&rt, "Titles that may be there wait.");
+    see(&rt, "Cannot read “Kids”");
     stage.say("GET /api/folders", with("folders.unread.json", |f| f["films"]["unread"]["go_on"] = true.into()));
     press(&mut rt, "button", "Get anyway: Films");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": true})));
@@ -539,7 +539,7 @@ fn some_of_a_season_can_wait_and_a_no_brings_it_back() {
     ]);
     let rt = open(&stage, Route::Questions);
     see(&rt, "Episode unclear");
-    see(&rt, "Applies to 7 more videos too");
+    see(&rt, "Applies to 7 more videos");
 }
 
 /// What no list has is there, says so, and nobody can ask for another copy of it.

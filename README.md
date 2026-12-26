@@ -18,7 +18,7 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 **One program for all of it.** People often run five or six that each know a part and disagree about the rest. arrtery even does the downloading from Usenet, and keeps one account of what was asked for, what is on its way, what is on the disk and what was watched.
 
-**It can only look, for a start.** Other programs look after your library already? One switch, and arrtery changes nothing, orders nothing, and says what it would have done.
+**Dry run.** One switch, and arrtery changes nothing, downloads nothing, and shows what it would have done. For trying it beside the programs you already use.
 
 **Two questions about quality.** How sharp, and how big. It says what each costs in gigabytes an hour.
 

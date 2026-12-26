@@ -73,12 +73,12 @@ class Trying(Connecting):
             t = self.tried(b)
             self.assertEqual((t["ok"], t["field"], t["hints"]), (True, None, []), t)
         for b, field, words in (
-                (dict(site, settings=dict(site["settings"], key="wrong")), "key", "does not accept the key"),
+                (dict(site, settings=dict(site["settings"], key="wrong")), "key", "rejects this API key"),
                 (body("torznab", "key", address=base + "/torznab"), "address", "end the address with an indexer's number"),
-                (dict(qbit, settings=dict(qbit["settings"], password="wrong")), "password", "wrong name or password"),
+                (dict(qbit, settings=dict(qbit["settings"], password="nope")), "password", "wrong name or password"),
                 (dict(qbit, settings=dict(qbit["settings"], address=base + "/sabnzbd")), "address", "is not qBittorrent"),
                 # Most need neither name nor password, so nobody was asked for one. Now that is the thing to fill in.
-                (body("transmission", "address"), "password", "wants a name and a password")):
+                (body("transmission", "address"), "password", "needs a name and password")):
             t = self.tried(b)
             self.assertEqual((t["ok"], t["field"]), (False, field), t)
             self.assertIn(words, t["said"])
@@ -435,7 +435,7 @@ class Hostile(Secrets):
         self.mock("trouble", method="DELETE")
         self.server.start()
         s = self.eventually(lambda: self.snag(bad), what="it to be left alone")
-        self.assertIn("leaves", s["said"])
+        self.assertIn("Crashed arrtery repeatedly", s["said"])
         self.assertIsNone(self.snag(good))
         asked = len(self.mock.asked("newznab"))
         self.mock("clock", advance="40m")
@@ -541,7 +541,7 @@ class Health(Connecting):
         self.mock("trouble", method="DELETE")
         self.mock("clock", advance=61)
         self.eventually(lambda: self.snag(plex) is None, what="Plex to be well again")
-        self.assertIn("Plex is well again", self.server.tail())
+        self.assertIn("Plex: fixed", self.server.tail())
 
     def test_a_site_is_not_asked_again_and_again(self):
         """Many allow a hundred questions a day."""

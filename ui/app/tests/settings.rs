@@ -251,7 +251,7 @@ fn a_site_and_a_program_are_chosen_by_what_they_are_for() {
     press(&mut rt, "button", "More");
     // What an answer means stands beside it.
     see(&rt, "At most 2 weeks");
-    see(&rt, "Twice as much");
+    see(&rt, "Ratio 2:1");
 }
 
 #[test]
@@ -465,7 +465,7 @@ fn a_new_disk_is_told_apart_from_one_that_is_only_away() {
     rt.update(|m, _| m.heard(changed(r#""health""#)));
     settle(&mut rt);
     press(&mut rt, "button", "Disk with shows replaced");
-    see(&rt, "Missing shows count as gone");
+    see(&rt, "Missing shows you requested are downloaded again");
     assert!(sent(&stage, Method::Put).is_empty());
     press(&mut rt, "button", "Replace");
     assert_eq!(
@@ -666,40 +666,40 @@ fn whoever_moves_from_one_downloader_to_another_is_told_what_to_wait_for() {
 #[test]
 fn only_looking_is_one_switch_and_is_said_everywhere() {
     let stage = Stage::new(&[
-        ("GET /api/state", Says::File("state.looking.json")),
-        ("GET /api/looking", Says::File("looking.only.json")),
-        ("PUT /api/looking", Says::File("looking.json")),
+        ("GET /api/state", Says::File("state.dry-run.json")),
+        ("GET /api/dry-run", Says::File("dry-run.on.json")),
+        ("PUT /api/dry-run", Says::File("dry-run.json")),
     ]);
     let mut rt = open(&stage, Route::Library);
     for route in [Route::Home, Route::Requests, Route::Activity, Route::Settings, Route::Library] {
         rt.update(move |m, _| m.turn_to(route.clone()));
         settle(&mut rt);
-        see(&rt, "Only looking, changes nothing");
+        see(&rt, "Dry run");
     }
-    press_starting(&mut rt, "link", "Only looking, changes nothing");
+    press_starting(&mut rt, "link", "Dry run");
     assert_eq!(rt.state.route, Route::Setting(Corner::Looking));
     see(&rt, "Changes, downloads and sends nothing");
     assert!(!sees(&rt, "No permission to write"), "that matters to nobody while it only looks");
-    press_starting(&mut rt, "switch", "Only looking");
+    press_starting(&mut rt, "switch", "Dry run");
     see(&rt, "No permission to write");
     see(&rt, "3 films and 41 episodes, about 96 GB");
     assert!(sent(&stage, Method::Put).is_empty(), "nothing begins before somebody has read what");
     press(&mut rt, "button", "Cancel");
     assert!(!sees(&rt, "Start"));
-    press_starting(&mut rt, "switch", "Only looking");
+    press_starting(&mut rt, "switch", "Dry run");
     // A large library that was there before need not get subtitles for years.
-    see(&rt, "388 subtitle files, takes about 3 weeks at 20 a day");
+    see(&rt, "388 subtitle files, about 3 weeks at 20 a day");
     press_starting(&mut rt, "switch", "Subtitles for new files only");
     press(&mut rt, "button", "Start");
     let put = sent(&stage, Method::Put).remove(0);
-    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/looking", json!({"only": false, "only_new": true})));
+    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/dry-run", json!({"only": false, "only_new": true})));
     assert!(!sees(&rt, "changes nothing"));
 
     // The other way there is nothing to be afraid of.
-    stage.say("PUT /api/looking", Says::File("looking.only.json"));
-    press_starting(&mut rt, "switch", "Only looking");
+    stage.say("PUT /api/dry-run", Says::File("dry-run.on.json"));
+    press_starting(&mut rt, "switch", "Dry run");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"only": true}));
-    see(&rt, "Only looking, changes nothing");
+    see(&rt, "Dry run");
 }
 
 /// Whoever wants nothing changed can say so before arrtery is shown a folder.
@@ -710,14 +710,14 @@ fn setup_asks_first_whether_to_only_look() {
             "GET /api/state",
             Says::Body(
                 200,
-                json!({"version": "0.1.0", "setup": "folders", "signed_in": true, "only_look": false, "build": null}).to_string(),
+                json!({"version": "0.1.0", "setup": "folders", "signed_in": true, "dry_run": false, "build": null}).to_string(),
             ),
         ),
         ("GET /api/folders", Says::File("folders.empty.json")),
-        ("PUT /api/looking", Says::File("looking.only.json")),
+        ("PUT /api/dry-run", Says::File("dry-run.on.json")),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press_starting(&mut rt, "switch", "Only looking");
+    press_starting(&mut rt, "switch", "Dry run");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"only": true}));
-    assert!(rt.state.only_looks());
+    assert!(rt.state.dry_run_on());
 }

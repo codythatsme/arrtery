@@ -321,7 +321,7 @@ pub struct Model {
     pub address: Slot<Address>,
     pub backups: Slot<Backups>,
     pub updates: Slot<Updates>,
-    pub looking: Slot<OnlyLook>,
+    pub looking: Slot<DryRun>,
     pub recognition: Slot<Recognition>,
     /// Everything there is by the words in the search, and one of those.
     pub finds: Slot<Finds>,

@@ -104,7 +104,7 @@ class Shipped(E2E):
         # Nobody has connected anything, so these two are all it ever wants to talk to by itself.
         said = self.told("check", ends=1)
         self.assertIn("is running, and answers", said)
-        self.assertIn("WRONG  TVmaze: There is no api.tvmaze.com, or this machine cannot look up names", said)
+        self.assertIn("WRONG  TVmaze: Cannot find api.tvmaze.com. Check the address and your DNS.", said)
         # 192.0.2.1 is nobody: it only finds out which way a packet to somewhere would leave, and sends none.
         self.assertEqual(set(self.server.wanted()) - {"api.themoviedb.org", "192.0.2.1"}, {"api.tvmaze.com"})
         self.told("backup")

@@ -105,13 +105,13 @@ fn make(m: &mut Model, tx: &mut Tx) {
     }
     m.draft.busy = true;
     m.draft.wrong = None;
-    m.api.send(asks::make_key(&name, m.desk.only_looks), |m, reply, _| {
+    m.api.send(asks::make_key(&name, m.desk.read_only), |m, reply, _| {
         m.draft.busy = false;
         match reply {
             Ok(made) => {
                 m.desk.made = Some(made);
                 m.desk.key = TextEdit::default();
-                m.desk.only_looks = false;
+                m.desk.read_only = false;
                 m.load(asks::keys(), |m| &mut m.keys);
             }
             Err(why) => m.draft.wrong = Some(why),
@@ -214,8 +214,7 @@ fn new_key(m: &Model, l: &Look) -> El {
     let wrong = m.draft.wrong.as_ref().filter(|w| w.field() == Some("name")).map(Failure::said);
     let name =
         Field::new("name", "New key", &m.desk.key).placeholder("Hall display").wrong(wrong).build(l, |m| Some(&mut m.desk.key), make, None);
-    let only = switch(l, "only-looks", "Read-only", "Otherwise it can do all you can", m.desk.only_looks, |m: &mut Model| {
-        m.desk.only_looks = !m.desk.only_looks
-    });
+    let only =
+        switch(l, "only-looks", "Read-only", "Off: full access", m.desk.read_only, |m: &mut Model| m.desk.read_only = !m.desk.read_only);
     col().w_full().gap(20.0).child(name).child(only)
 }

@@ -22,8 +22,8 @@ pub fn replaced(m: &Model, l: &Look) -> Option<El> {
     if m.desk.sure.as_ref() == Some(&this) {
         return Some(sure(
             l,
-            &format!("Replace the disk at {}?", root.path),
-            &format!("Missing {what} count as gone, and requested ones are downloaded again"),
+            &format!("Replace disk at {}?", root.path),
+            &format!("Missing {what} you requested are downloaded again"),
             "Replace",
             "Cancel",
             move |m, _| {

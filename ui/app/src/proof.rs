@@ -259,8 +259,7 @@ fn setup(name: &'static str, step: Step) -> Scene {
 /// The orders of the examples, with the disk full under the first.
 pub fn full_disk() -> String {
     let mut orders: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("orders.json")).unwrap()).unwrap();
-    orders["now"][0]["snag"] =
-        serde_json::json!({"cause": "storage", "said": "Disk for shows is full. Make room to resume.", "until": null});
+    orders["now"][0]["snag"] = serde_json::json!({"cause": "storage", "said": "Disk for shows is full", "until": null});
     orders.to_string()
 }
 
@@ -336,7 +335,7 @@ fn keyless_parts() -> String {
         if part["id"] == "tmdb" {
             part["settings"][0]["needed"] = true.into();
             part["settings"][0]["label"] = "Your key".into();
-            part["settings"][0]["help"] = "Free at themoviedb.org: Settings, API".into();
+            part["settings"][0]["help"] = "themoviedb.org: Settings, API".into();
         }
         if part["id"] == "opensubtitles" {
             part["not_yet"] = "Not available yet".into();
@@ -344,7 +343,7 @@ fn keyless_parts() -> String {
     }
     all.to_string()
 }
-const NO_KEY: &str = r#"{"cause":"setup","said":"Needed for films. Free at themoviedb.org: Settings, API.","until":null}"#;
+const NO_KEY: &str = r#"{"cause":"setup","said":"Needed for films","until":null}"#;
 fn only_tmdb() -> String {
     format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{{}},"snag":{NO_KEY}}}]}}"#)
 }
@@ -559,7 +558,7 @@ fn would_have() -> String {
     let mut all = example("news.json");
     let first = &mut all["news"][0];
     first["kind"] = "would".into();
-    first["said"] = "Would download with SABnzbd: “Salt.and.Satellites.2024.1080p.WEB.H264-EXAMPLE”, 6.4 GB.".into(); // check: invented
+    first["said"] = "Would download with SABnzbd: “Salt.and.Satellites.2024.1080p.WEB.H264-EXAMPLE”, 6.4 GB".into(); // check: invented
     all.to_string()
 }
 fn search_for(m: &mut Model, words: &str) {
@@ -597,14 +596,14 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-1-owner", Step::Owner),
         setup("setup-2-folders-none", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")),
         setup("setup-2-folders", Step::Folders),
-        setup("setup-2-folders-looking", Step::Folders).act(|m, _| m.server.value.as_mut().unwrap().only_look = Some(true)),
+        setup("setup-2-folders-looking", Step::Folders).act(|m, _| m.server.value.as_mut().unwrap().dry_run = Some(true)),
         setup("setup-2-folders-pick", Step::Folders).act(|m, _| m.pick(Kind::Show, None)),
         setup("setup-2-folders-pick-nothing", Step::Folders)
             .with("GET /api/folders", Says::File("folders.empty.json"))
             .with("GET /api/browse", Says::Body(200, r#"{"path":"/srv/media","up":"/srv","folders":[]}"#.into()))
             .act(|m, _| m.pick(Kind::Show, None)),
         setup("setup-2-folders-pick-new", Step::Folders)
-            .with("POST /api/browse", Says::Body(422, r#"{"error":{"code":"bad_name","said":"“new/shows” is no folder name. Use letters and numbers.","field":"names"}}"#.into()))
+            .with("POST /api/browse", Says::Body(422, r#"{"error":{"code":"bad_name","said":"“new/shows” is not a valid folder name","field":"names"}}"#.into()))
             .act(|m, _| m.pick(Kind::Show, None))
             .act(|m, _| m.draft.new_folder = Some(TextEdit::new("new/shows")))
             .act(|m, tx| m.make_folder(tx)),
@@ -929,9 +928,9 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-languages-more", Route::Setting(Corner::Languages)).act(|m, _| m.hand.turn("finer")).tall(1900.0, 1500.0),
         Scene::new("settings-advanced", Route::Setting(Corner::Advanced)),
         Scene::new("settings-looking", Route::Setting(Corner::Looking)),
-        Scene::new("settings-looking-only", Route::Setting(Corner::Looking)).with("GET /api/state", Says::File("state.looking.json")).with("GET /api/looking", Says::File("looking.only.json")).act(|m, _| m.desk.sure = Some("looking".into())),
-        Scene::new("settings-looking-fixed", Route::Setting(Corner::Looking)).with("GET /api/state", Says::File("state.looking.json")).with("GET /api/looking", Says::File("looking.fixed.json")),
-        Scene::new("only-looks", Route::Activity).with("GET /api/state", Says::File("state.looking.json")).with("GET /api/news", Says::Body(200, would_have())),
+        Scene::new("settings-looking-only", Route::Setting(Corner::Looking)).with("GET /api/state", Says::File("state.dry-run.json")).with("GET /api/dry-run", Says::File("dry-run.on.json")).act(|m, _| m.desk.sure = Some("looking".into())),
+        Scene::new("settings-looking-fixed", Route::Setting(Corner::Looking)).with("GET /api/state", Says::File("state.dry-run.json")).with("GET /api/dry-run", Says::File("dry-run.fixed.json")),
+        Scene::new("only-looks", Route::Activity).with("GET /api/state", Says::File("state.dry-run.json")).with("GET /api/news", Says::Body(200, would_have())),
         Scene::new("settings-people", Route::Setting(Corner::People)),
         Scene::new("settings-people-same", Route::Setting(Corner::People)).act(|m, _| m.desk.sure = Some("same-5".into())).tall(1000.0, 800.0),
         Scene::new("settings-people-none", Route::Setting(Corner::People)).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())),

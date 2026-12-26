@@ -71,7 +71,7 @@ fn Shortcomings.why(s: Shortcomings, f: core.File, n: core.Need, now: u64) -> La
     }
     if well.is_empty() && s.sites[0].snag is .Some(x) { return lack(n, x.said, if x.until > now { .Some(x.until) } else { .None }) }
     if word is .None && s.only_from > 0 && f.added <= s.only_from { return lack(n, "Not searched, older file", .None) }
-    if s.only { return lack(n, "Only looking", .None) }
+    if s.only { return lack(n, "Dry run", .None) }
     let tried = s.quests.filter({ q => q.file == f.id.n && q.language == n.language && q.foreign_only == n.foreign_only && s.sites.any({ c => c.id.n == q.connection }) })
     if tried.is_empty() { return lack(n, "Queued", .None) }
     let next: u64 = 0
@@ -211,7 +211,7 @@ fn say_of_texts(req: http.Request) -> http.Response needs { native.Db, Looking, 
         }
         "take" => {
             let need = need_in(a.language, a.foreign_only ?? false, s)?
-            let id = a.id ?? { fail bad("id", "Say which one.") }
+            let id = a.id ?? { fail bad("id", "\"id\" is required") }
             let l = Texts.look(s.file.id, need) ?? TextLook { file: 0, need: need.clone() }
             let .Some(o) = l.found.find({ o => offer_id(o.source, o.caption.key) == id }) else { fail No { status: 409, code: "gone", said: "No longer available. Search again.", field: "id" } }
             store.say_of_text(store.Said { file: s.file.id, need, word: .Take, connection: o.source.n, caption: .Some(o.caption.clone()), at: now })?
@@ -227,7 +227,7 @@ fn say_of_texts(req: http.Request) -> http.Response needs { native.Db, Looking, 
 /// They are wrong: gone, remembered, and the next ones are tried at once.
 fn say_of_track(req: http.Request) -> http.Response needs { native.Db, native.Disk, Looking, Texts, Roots, Bell, Now, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
     may_act()?
-    if body_of<TrackAsked>(req)?.what != "wrong" { fail bad("do", "It is wrong.") }
+    if body_of<TrackAsked>(req)?.what != "wrong" { fail bad("do", "Unknown action") }
     let id = number_from(req.param(0) ?? "") ?? 0
     let p = store.placed_track(id)? ?? { fail if store.is_track(id)? { No { status: 422, code: "not_ours", said: "Not added by arrtery. Remove the file yourself." } } else { No { status: 404, code: "nothing", said: "Already gone" } } }
     let now = Now.seconds()

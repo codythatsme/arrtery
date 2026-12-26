@@ -21,14 +21,14 @@ pub layer Looking.Said(fixed: bool): Looking {
     fn set(only: bool) { on.store(only, .SeqCst) }
 }
 /// Where the owner's word is kept.
-const ONLY_LOOK: str = "only look"
-const ONLY_LOOKS: str = "Only looking, changes nothing"
+const ONLY_LOOK: str = "dry run"
+const ONLY_LOOKS: str = "Dry run"
 fn read_looking() needs { native.Db, Looking } fails { native.DbTrouble } {
     Looking.set(store.setting(ONLY_LOOK)? is .Some(_))
     looked_before()?
 }
 /// Whatever arrtery said it would do is to be looked for at once when it may do more, also when it was started another way.
-const ONLY_LOOKED: str = "only looked"
+const ONLY_LOOKED: str = "dry run seen"
 fn looked_before() needs { native.Db, Looking } fails { native.DbTrouble } {
     if Looking.only() { return store.set(ONLY_LOOKED, "yes")? }
     if store.setting(ONLY_LOOKED)? is .None { return }
@@ -39,7 +39,7 @@ fn looked_before() needs { native.Db, Looking } fails { native.DbTrouble } {
 /// For requests that ask for something to be done which arrtery does not do while it only looks.
 fn may_act() needs { Looking } fails { No } {
     if !Looking.only() { return }
-    fail No { status: 409, code: "only_look", said: "arrtery only looks for now, so it does not do this. ${if Looking.fixed() { "It was started that way, with --only-look." } else { "You can change that in Settings." }}" }
+    fail No { status: 409, code: "dry_run", said: if Looking.fixed() { "Dry run, started with --dry-run" } else { "Dry run. Turn it off in Settings." } }
 }
 
 // ---- in Settings
@@ -94,7 +94,7 @@ fn what_begins() -> Begins needs { native.Db, Roots, Now } fails { native.DbTrou
 fn set_looking(req: http.Request) -> http.Response needs { native.Db, Looking, Calls, Roots, Errands, Texts, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble, No } {
     let typed = body_of<LookingTyped>(req)?
     let only = typed.only
-    if Looking.fixed() && !only { fail No { status: 409, code: "fixed", said: "Started with --only-look. Restart without it." } }
+    if Looking.fixed() && !only { fail No { status: 409, code: "fixed", said: "Set by --dry-run" } }
     if only == Looking.only() { return looking()? }
     if !only && typed.only_new == .Some(true) {
         let r = store.reading()?
@@ -105,7 +105,7 @@ fn set_looking(req: http.Request) -> http.Response needs { native.Db, Looking, C
     // First written down: after a power cut it is what the owner said last.
     if only { store.set(ONLY_LOOK, "yes")? } else { store.unset(ONLY_LOOK)? }
     Looking.set(only)
-    note(if only { ONLY_LOOKS } else { "arrtery does its work again, and no longer only looks." })
+    note(if only { "Dry run on" } else { "Dry run off" })
     looked_before()?
     Calls.wake_all()
     // They get the file by which arrtery knows them.

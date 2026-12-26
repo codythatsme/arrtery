@@ -115,7 +115,7 @@ fn Spot.stands(s: Spot) needs { native.Disk, Roots, std.sys.Fs } fails { arrtery
         fail arrtery.Snag { cause: .Storage, said: "Disk for ${s.whose} not found. $WAITS" }
     }
     let there = std.sys.Fs.list(r.path) catch { std.sys.IoError { kind, .. } => fail gone(kind, r.path, s.whose) }
-    if r.videos > 0 && !there.any({ e => !is_noise(e.name) }) { fail arrtery.Snag { cause: .Storage, said: "Folder for ${s.whose} is suddenly empty. Is its disk connected?" } }
+    if r.videos > 0 && !there.any({ e => !is_noise(e.name) }) { fail arrtery.Snag { cause: .Storage, said: "Folder for ${s.whose} is unexpectedly empty." } }
 }
 /// Fails when a link on the way leads out of a grabber's folder: nobody knows what is behind it. In our own folders links
 /// are the owner's, who has several disks, and they are followed as everywhere.
@@ -337,12 +337,12 @@ fn make_folders(top: str, below: str, whose: str) needs { native.Disk } fails { 
 /// What the disk said, for people. Its own words name paths that nobody knows.
 fn in_words(t: native.DiskTrouble, whose: str) -> arrtery.Snag {
     let said = match t.why {
-        .Full => "Disk for $whose is full. Make room to resume."
-        .Refused => if whose == "downloads" { "No permission to move downloads. (${t.said})" } else { "No permission to write in the $whose folder. (${t.said})" }
+        .Full => "Disk for $whose is full"
+        .Refused => if whose == "downloads" { "No permission to move downloads." } else { "No permission to write in the $whose folder." }
         .Away => "Disk for $whose is not responding. $WAITS"
         .TooLarge => "Disk for $whose is FAT32 and holds no file over 4 GB. Reformat it."
         .Busy => "A file in the $whose folder is in use, retrying"
-        .Stopped => "arrtery was stopping."
+        .Stopped => native.STOPPING.clone()
         .Changed => "The file is still changing, retrying"
         .Missing | .Taken | .Apart | .Unfit | .Unclear => t.said.clone()
     }

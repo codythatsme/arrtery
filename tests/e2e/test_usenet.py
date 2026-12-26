@@ -72,7 +72,7 @@ class Ours(Fetching):
         return self.units(id)[""]["said"] or ""
 
     def blamed(self):
-        return [n for n in self.news() if "came to nothing" in n]
+        return [n for n in self.news() if "copy failed" in n]
 
     def news_of(self, server="news"):
         return self.mock("news")[server]
@@ -119,7 +119,7 @@ class Articles(Ours):
         self.mock("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-NEXT", group="NEXT", bytes=5_800_000_000, posted="2026-06-01", sites=["newznab"])
         self.ready(self.ask_for("copperwing"))
         self.assertEqual(len(self.blamed()), 1, self.news())
-        self.assertIn("gone", self.blamed()[0])
+        self.assertIn("Incomplete", self.blamed()[0])
 
     def test_one_that_is_minutes_old_is_waited_for(self):
         self.mock("posts", title="copperwing", sites=[])
@@ -267,8 +267,8 @@ class Servers(Ours):
         for again, others in ((False, ("slow-thunder", "marrow-and-tin")), (True, ("two-moons",))):
             if again:
                 self.server.restart()
-            self.eventually(lambda: "hands out nothing" in (self.snag() or {"said": ""})["said"], wait=60, what="it to be refused")
-            self.assertIn("hands out nothing", self.eventually(lambda: self.said(id)))
+            self.eventually(lambda: "accepts the sign-in but refuses downloads" in (self.snag() or {"said": ""})["said"], wait=60, what="it to be refused")
+            self.assertIn("accepts the sign-in but refuses downloads", self.eventually(lambda: self.said(id)))
             self.mock("clock", advance="1m")
             for title in others:
                 self.ready(self.ask_for(title), wait=60)
@@ -358,7 +358,7 @@ class Forms(Ours):
         self.mock("news", server="news", limit=0)
         t = self.tried()
         self.assertTrue(t["ok"], t)
-        self.assertIn("are in use by other programs", " ".join(t["hints"]))
+        self.assertIn("are in use", " ".join(t["hints"]))
 
     def test_a_site_or_a_web_page_is_no_news_server(self):
         t = self.tried(port=str(self.mock.port))

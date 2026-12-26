@@ -75,7 +75,7 @@ class Recognising(Library):
         o = self.api("GET", "/api/overview")
         self.assertEqual((o["films"]["count"], o["shows"]["count"], o["films"]["count"] + o["shows"]["episodes"]), (sum(m.startswith(self.films) for m in made), 18, len(made)))
         self.assertIn("The Tidewater Office", [s["title"]["title"] for s in o["soon"]])
-        self.assertIn("knows {} videos".format(len(made)), self.api("GET", "/api/news")["news"][0]["said"])
+        self.assertIn("Library read: {} videos".format(len(made)), self.api("GET", "/api/news")["news"][0]["said"])
         # Nothing was touched, and nobody else was asked.
         self.assertEqual(self.on_disk(), before)
         self.no_strangers()
@@ -168,7 +168,7 @@ class Recognising(Library):
             return not r["first"] and r["unclear"] and r
         r = self.eventually(aside, wait=60, every=0.5, what="it to be set aside")
         self.assertEqual([u["name"] for u in r["unclear"]], ["The Moth Department (2025)"])
-        self.assertIn("every day", r["unclear"][0]["said"])
+        self.assertIn("Lookup keeps failing", r["unclear"][0]["said"])
         self.assertIsNone(r["snag"])
         self.assertIsNone(self.snag_of("tvmaze"))
         self.mock("trouble", service="tvmaze", how="fine")
@@ -296,7 +296,7 @@ class Folders(Library):
         self.assertFalse(any("removed from its folder" in n["said"] for n in self.api("GET", "/api/news")["news"]))
         # And the owner is told which link it is.
         snag = next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")["snag"]
-        self.assertIn("leads nowhere", snag["said"])
+        self.assertIn("Cannot read", snag["said"])
         self.assertTrue("disk2" in snag["said"] or "Marrow" in snag["said"], snag)
         os.rename(there + "-unplugged", there)
         self.sweep()
@@ -360,7 +360,7 @@ class Folders(Library):
         self.assertEqual((self.title("Copperwing")["id"], self.title("Copperwing")["status"]), (id, "here"))
         os.rename(moved, self.films)
 
-    def test_a_folder_that_somebody_only_looked_into_during_setup_leaves_nothing(self):
+    def test_a_folder_that_somebody_dry_ran_into_during_setup_leaves_nothing(self):
         self.mock("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
         self.mock("shelve", folder=self.films, titles=["copperwing"], kind="film")
         self.api("PUT", "/api/folders", {"tv": os.path.dirname(self.films), "films": None})
@@ -417,7 +417,7 @@ class Unnamed(Library):
         # It is asked for in setup, so the form says that it is needed.
         parts = {p["id"]: p for p in self.api("GET", "/api/parts")["parts"]}
         self.assertTrue(parts["tmdb"]["settings"][0]["needed"])
-        self.assertIn("Not yet", parts["opensubtitles"]["not_yet"])
+        self.assertIn("Not available yet", parts["opensubtitles"]["not_yet"])
         self.films_known_now()
         self.settled()
         t = self.api("GET", "/api/titles?words=thunder")

@@ -132,7 +132,7 @@ class Theirs(Fetching):
         # They are missed one after the other, and asked about as one.
         q = self.eventually(lambda: [x for x in self.api("GET", "/api/questions")["questions"] if x["count"] == 2], wait=60)
         self.assertEqual([(x["kind"], x["count"], x["name"]) for x in q], [("downloads", 2, "SABnzbd")])
-        self.assertIn("vanished", self.units(a)[""]["said"])
+        self.assertIn("Vanished", self.units(a)[""]["said"])
         self.assertEqual(self.usenet.queue(), [], "nothing is fetched in their place before somebody says so")
         self.usenet.set(seconds=1)
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})

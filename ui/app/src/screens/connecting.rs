@@ -97,6 +97,8 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
     }
     // Whoever has a site to search easily takes that account for this one.
     let why = match (done, form.part.id == OWN) {
+        // The form says so itself after a test.
+        (true, _) if form.tried.is_some() => "",
         (true, _) => "Connected",
         (false, true) => "News server account, not a search site",
         (false, false) => "",

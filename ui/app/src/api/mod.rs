@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(read::<Done>(None), Err(Failure::Away));
         assert_eq!(read::<Done>(reply(502, "<html>Bad gateway</html>")), Err(Failure::Away));
         assert_eq!(
-            read::<Done>(reply(401, r#"{"error":{"code":"signed_out","said":"Sign in first.","field":null}}"#)),
+            read::<Done>(reply(401, r#"{"error":{"code":"signed_out","said":"Not signed in","field":null}}"#)),
             Err(Failure::SignedOut)
         );
         assert_eq!(read::<Done>(reply(401, "")), Err(Failure::SignedOut));

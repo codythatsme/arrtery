@@ -341,7 +341,7 @@ fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
         .min_w(260.0)
         .gap(3.0)
         .child(row().w_full().gap(8.0).items_center().child_if(mark).child(head.role("text").shrink()))
-        .child(l.body(o.said.clone()))
+        .child_if((!o.said.is_empty()).then(|| l.body(o.said.clone())))
         .child(l.small(from))
         .child(l.small(o.name.clone()))
         .child_if(refused(m, l, &format!("offer-{}", o.id)).map(|r| r.pt(6.0)));

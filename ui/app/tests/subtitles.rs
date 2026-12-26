@@ -104,7 +104,7 @@ fn one_title_in_languages_of_its_own() {
 fn another_language_says_what_it_means_before_anybody_saves_it() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Languages));
-    see(&rt, "2,310 subtitle files missing in 1,240 videos · takes about 5 months at 20 a day");
+    see(&rt, "2,310 subtitle files missing in 1,240 videos · about 5 months at 20 a day");
     press(&mut rt, "button", "More");
     press(&mut rt, "radio", "Prefer");
     press_starting(&mut rt, "switch", "New files only");

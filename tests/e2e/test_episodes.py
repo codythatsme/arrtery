@@ -66,7 +66,7 @@ class Episodes(Library):
         self.assertEqual((odd["title"], odd["episode"], odd["status"], odd["file"]["lacks"]), ("The Reunion", top + 1, "here", []))
         said = [n["said"] for n in self.api("GET", "/api/news")["news"] if "The Reunion" in n["said"]]
         self.assertEqual(len(said), 1, said)
-        self.assertIn("No list of the episodes of The Tidewater Office has", said[0])
+        self.assertRegex(said[0], r"^The Tidewater Office: .* not in the episode list$")
         # Said once, whatever is looked at again.
         self.server.restart(gently=True)
         self.look()

@@ -64,7 +64,7 @@ class TheDisk(Ours):
         if ends:
             self.server.restart()
         self.assertEqual(self.eventually(lambda: self.snag(), wait=20)["cause"], "storage")
-        self.assertIn("disk", self.eventually(lambda: "disk" in self.said(id) and self.said(id)))
+        self.assertIn("disk", self.eventually(lambda: "disk" in self.said(id).lower() and self.said(id).lower()))
         self.server.pull()
         for _ in range(3):
             self.mock("clock", advance="2h")
@@ -90,7 +90,7 @@ class TheDisk(Ours):
                 self.pulled(FILMS[n], leaves, ends, self.halfway)
 
     def test_while_it_is_repaired_and_unpacked(self):
-        for n, (words, leaves, ends) in enumerate([("Repairing it", True, False), ("Unpacking it", True, False), ("Unpacking it", False, True)]):
+        for n, (words, leaves, ends) in enumerate([("Repairing", True, False), ("Unpacking", True, False), ("Unpacking", False, True)]):
             with self.subTest(words, leaves=leaves, ends=ends):
                 self.pulled(FILMS[n], leaves, ends, lambda id: lambda: words in str(self.orders()["now"]), drag="drag 100")
 
@@ -124,7 +124,7 @@ class TheDisk(Ours):
 
 class Ending(Ours):
     """Somebody stops arrtery, or it is killed, whatever it is just at."""
-    MOMENTS = ["Downloading", "Checking what came", "Repairing it", "Unpacking it"]
+    MOMENTS = ["Downloading", "Checking files", "Repairing", "Unpacking"]
 
     def stop(self):
         began = time.monotonic()
@@ -153,7 +153,7 @@ class Ending(Ours):
         p = self.show("copperwing")
         self.mock("trouble", service="news", how="hang", only="STAT")
         id = self.ask_for("copperwing")
-        self.eventually(lambda: "Looking whether" in str(self.orders()["now"]), wait=40, every=0.05)
+        self.eventually(lambda: "Checking availability" in str(self.orders()["now"]), wait=40, every=0.05)
         self.stop()
         self.mock("trouble", method="DELETE")
         self.server.start()

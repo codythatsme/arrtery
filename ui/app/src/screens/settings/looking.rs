@@ -8,37 +8,37 @@ use crate::look::{Look, icons, motion, type_};
 use crate::model::{Corner, Model, Route};
 use rune::{El, Tx, col, row, text};
 
-const WHAT: &str = "Only looking";
+const WHAT: &str = "Dry run";
 const MEANS: &str = "Changes, downloads and sends nothing";
 /// What asks whether they mean it.
 const SURE: &str = "looking";
 
 impl Model {
-    pub fn only_looks(&self) -> bool {
-        self.server.value.as_ref().is_some_and(|s| s.only_look == Some(true))
+    pub fn dry_run_on(&self) -> bool {
+        self.server.value.as_ref().is_some_and(|s| s.dry_run == Some(true))
     }
 }
 
 /// Turns it, whatever that starts.
 fn turn(m: &mut Model) {
-    let only = !m.only_looks();
+    let only = !m.dry_run_on();
     m.desk.sure = None;
     let only_new = std::mem::take(&mut m.desk.only_new) && !only;
     let Some(server) = &mut m.server.value else { return };
-    let was = server.only_look.replace(only);
+    let was = server.dry_run.replace(only);
     m.tell(
-        asks::only_look(only, only_new),
+        asks::dry_run(only, only_new),
         |m, new, _| m.looking.value = Some(new),
         move |m| {
             if let Some(s) = &mut m.server.value {
-                s.only_look = was;
+                s.dry_run = was;
             }
         },
     );
 }
 /// The same, but whoever lets it begin with a lot is told first what that is.
 fn turn_with_care(m: &mut Model) {
-    if m.only_looks() && m.looking.value.as_ref().is_some_and(|s| s.begins.is_some() || s.shut.is_some()) {
+    if m.dry_run_on() && m.looking.value.as_ref().is_some_and(|s| s.begins.is_some() || s.shut.is_some()) {
         m.desk.sure = if m.desk.sure.is_some() { None } else { Some(SURE.into()) };
     } else {
         turn(m);
@@ -47,20 +47,20 @@ fn turn_with_care(m: &mut Model) {
 
 /// In setup, before the folders: afterwards would be too late for whoever wants nothing in them.
 pub fn first(m: &Model, l: &Look) -> El {
-    switch(l, "only-look", WHAT, MEANS, m.only_looks(), turn)
+    switch(l, "only-look", WHAT, MEANS, m.dry_run_on(), turn)
 }
 
 pub fn view(m: &Model, l: &Look) -> Page {
     let body = match &m.looking.value {
         None => missing(l, m.looking.failed.as_ref()),
         Some(s) if s.fixed => {
-            let how = "Started with --only-look. Restart without it to turn this off.";
+            let how = "Set by --dry-run";
             let begins = s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then downloads"), begins));
             col().w_full().gap(20.0).child(notice(l, "fixed", None, how)).child_if(shut(l, s)).child_if(begins)
         }
         Some(s) => {
             let asked = m.desk.sure.as_deref() == Some(SURE);
-            let sure = (m.only_looks() && asked && (s.begins.is_some() || s.shut.is_some())).then(|| {
+            let sure = (m.dry_run_on() && asked && (s.begins.is_some() || s.shut.is_some())).then(|| {
                 let only_new = m.desk.only_new;
                 let texts = s.subtitles.then(|| {
                     let turn = move |m: &mut Model| m.desk.only_new = !only_new;
@@ -82,22 +82,22 @@ pub fn view(m: &Model, l: &Look) -> Page {
                             .child(Button::new("not-yet", "Cancel", Loud::Soft).small().go(l, |m: &mut Model| m.desk.sure = None)),
                     )
             });
-            col().w_full().gap(20.0).child(switch(l, "only-look", WHAT, MEANS, m.only_looks(), turn_with_care)).child_if(sure)
+            col().w_full().gap(20.0).child(switch(l, "only-look", WHAT, MEANS, m.dry_run_on(), turn_with_care)).child_if(sure)
         }
     };
     Page { key: "looking".into(), ask: WHAT.into(), why: String::new(), body, main: None, skip: None }
 }
 
 /// While it only looks nobody has to allow it to write. Whoever lets it do more hears of it before.
-fn shut(l: &Look, s: &crate::api::types::OnlyLook) -> Option<El> {
+fn shut(l: &Look, s: &crate::api::types::DryRun) -> Option<El> {
     s.shut.as_ref().map(|said| notice(l, "shut", Some("No permission to write"), said))
 }
 
-pub const SAID: &str = "Only looking, changes nothing";
+pub const SAID: &str = "Dry run";
 
 /// Among the links at the top of a wide window.
 pub fn mark(m: &Model, l: &Look) -> Option<El> {
-    m.only_looks().then(|| {
+    m.dry_run_on().then(|| {
         leads()
             .h(34.0)
             .px(12.0)
@@ -111,7 +111,7 @@ pub fn mark(m: &Model, l: &Look) -> Option<El> {
 }
 /// A line above the page on a phone.
 pub fn line(m: &Model, l: &Look) -> Option<El> {
-    m.only_looks().then(|| {
+    m.dry_run_on().then(|| {
         let words = l.small_strong(SAID).grow(1.0).shrink();
         leads()
             .w(l.width)

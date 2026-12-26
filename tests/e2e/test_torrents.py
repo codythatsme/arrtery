@@ -77,15 +77,15 @@ class Alone(Torrents):
         self.eventually(lambda: self.orders()["now"] == [])
         there = lambda: len(self.torrents()) + len(self.mock("transmission")["torrents"])
         self.assertEqual(there(), 2)
-        self.api("PUT", "/api/looking", {"only": True})
+        self.api("PUT", "/api/dry-run", {"only": True})
         troubled = lambda: [c["snag"] for c in self.api("GET", "/api/health")["connections"] if c["snag"]]
         for _ in range(4):
             self.mock("clock", advance="8d")
             self.never(troubled, wait=2)
         self.assertEqual(there(), 2)
-        self.assertNotIn("Only looking", self.server.tail(400))
+        self.assertEqual([line for line in self.server.tail(400).splitlines() if line.endswith("Dry run")], [])
         self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem:" in line or "Transmission" in line or "qBittorrent" in line], [])
-        self.api("PUT", "/api/looking", {"only": False})
+        self.api("PUT", "/api/dry-run", {"only": False})
         self.eventually(lambda: there() == 0, what="both to be cleared away")
 
     def test_on_another_disk_it_is_copied_and_shared_all_the_same(self):
@@ -110,7 +110,7 @@ class Alone(Torrents):
     def test_somebody_who_shares_nothing_has_it_moved(self):
         """And one whose site has rules shares it for as long as those say."""
         c = self.mock.key("qbittorrent")
-        self.api("PUT", "/api/connections/{}".format(self.ids["qbittorrent"]), {"part": "qbittorrent", "settings": {"address": c["address"], "name": c["name"], "share": "Not at all"}})
+        self.api("PUT", "/api/connections/{}".format(self.ids["qbittorrent"]), {"part": "qbittorrent", "settings": {"address": c["address"], "name": c["name"], "share": "None"}})
         self.connect("torznab", "torznab2")
         self.only("copperwing", {"sites": ["quay"], "group": "KITE"})
         self.mock("posts", title="slow-thunder", sites="tide")
@@ -261,7 +261,7 @@ class Beside(Torrents):
             return self.units(id)[""]["status"] == "here"
         self.eventually(look, wait=60, every=0.05)
         self.assertEqual(seen, ["SABnzbd", "qBittorrent"])
-        self.assertEqual(len([n for n in self.news() if "came to nothing" in n]), 2, self.news())
+        self.assertEqual(len([n for n in self.news() if "copy failed" in n]), 2, self.news())
 
     def test_the_owner_says_which_goes_first(self):
         self.only("copperwing", {"sites": ["newznab"]}, {"sites": ["tide"]})

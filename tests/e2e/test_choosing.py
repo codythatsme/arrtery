@@ -97,7 +97,7 @@ class Two(Fetching):
         added = self.usenet.given()
         self.assertEqual([times for post, times in added.items() if "TWICE" in post], [1], added)
         # Both had it, and both were asked for it: only opened does it show that they are the same.
-        self.assertEqual(len([o for o in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if "TWICE" in o["name"] and "tried before" in o["said"]]), 2)
+        self.assertEqual(len([o for o in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if "TWICE" in o["name"] and "Tried before" in o["said"]]), 2)
 
     def test_one_site_that_is_down_keeps_nobody_waiting(self):
         self.mock("trouble", service="newznab", how="slow", seconds=25)
@@ -121,7 +121,7 @@ class Choosing(Fetching):
         o = self.offers(unit)
         self.assertEqual([x["verdict"] for x in o["offers"]].count("best"), 1)
         self.assertEqual(o["offers"][0]["verdict"], "best")
-        self.assertTrue(all(x["said"] and x["source"] == "newznab" or x["said"] for x in o["offers"]))
+        self.assertTrue(all(x["said"] for x in o["offers"] if x["verdict"] == "no"))
         sharp = next(x for x in o["offers"] if x["look"] == "4k")
         self.assertEqual(sharp["verdict"], "no")
         self.assertIn("4K", sharp["said"])
@@ -201,7 +201,7 @@ class Better(Fetching):
         self.mock("clock", advance="4h")
         s = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"], wait=30)
         self.assertEqual((len(s), s[0]["title"]["id"], s[0]["now"]["look"], s[0]["then"]["look"]), (1, id, "1080p", "1080p"))
-        self.assertIn("repaired", s[0]["said"])
+        self.assertEqual(s[0]["said"], "Repaired version")
         self.never(lambda: self.orders()["now"], wait=2)
         self.api("POST", "/api/suggestions/{}".format(s[0]["id"]), {"do": "yes"})
         self.eventually(lambda: self.on_disk(self.films) == had and os.stat(os.path.join(self.films, had[0])).st_ino != old, wait=40)
@@ -224,7 +224,7 @@ class Better(Fetching):
         # A repair of the very same thing is one as well, and once it is here it is no better than itself.
         self.mock("posts/new", name="Slow.Thunder.2013.REPACK.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
         self.mock("clock", advance="4h")
-        found = lambda: len([n for n in self.news() if "Slow Thunder was found" in n])
+        found = lambda: len([n for n in self.news() if "Slow Thunder: found" in n])
         self.eventually(lambda: found() == 3, wait=60)
         self.eventually(lambda: self.orders()["now"] == [], wait=30)
         for _ in range(2):

@@ -127,7 +127,8 @@ class ByWhatThereIs(Names):
         self.choose()
         r = self.settled()
         self.assertEqual(self.known(), {})
-        self.assertEqual(self.asked(), {"The Quiet Ferry (2011)": "2 films have this name",
+        self.assertEqual(self.asked(), {"The Quiet Ferry (2011)": "2 films have this name and year",
+                                        "Lamp Street": "2 shows have this name",
                                         "The Ward (1994)": "Episode names do not match"})
         self.assertEqual({(g["title"], g["year"]) for u in r["unclear"] if u["name"] == "Lamp Street" for g in u["guesses"]}, {("Lamp Street", 2019), ("Lamp Street", 2012)})
 
@@ -225,7 +226,7 @@ class SomethingElse(Names):
         q = self.not_it(wrong, os.path.dirname(path))["id"]
         # A question at once, and the other one is offered as soon as the list has said something. It is never decided without them.
         first = next(u for u in self.recognition()["unclear"] if u["id"] == q)
-        self.assertEqual((first["path"], first["said"]), (os.path.dirname(path), "“The Lodge Keeper (2014)” is not The Lodge Keeper (2014), you said"))
+        self.assertEqual((first["path"], first["said"]), (os.path.dirname(path), "Marked as not The Lodge Keeper (2014)"))
         lesser = self.ids("lodge-keeper-lesser", "tmdb")
         self.eventually(lambda: [g["ids"][0] for u in self.recognition()["unclear"] for g in u["guesses"]] == lesser, what="the other film to be offered")
         self.assertIsNone(self.title("The Lodge Keeper"))
@@ -266,7 +267,7 @@ class SomethingElse(Names):
         os.rename(os.path.join(self.films, "The Lodge Keeper (2014)"), os.path.join(self.films, "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.mock("titles/lodge-keeper-lesser")["tmdb"])))
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the number to count")
-        self.assertTrue(any("has the number of something else than The Lodge Keeper (2014) in its name now" in n["said"] for n in self.api("GET", "/api/news")["news"]))
+        self.assertTrue(any("is no longer The Lodge Keeper (2014), checking again" in n["said"] for n in self.api("GET", "/api/news")["news"]))
 
     def test_a_number_counts_more_than_a_film_of_that_name_that_is_here(self):
         """However well known the other one is. Whoever deletes that keeps this one."""
@@ -329,7 +330,7 @@ class SomethingElse(Names):
         q = self.not_it(moor, moor["folders"][0]["path"])["id"]
         k = self.not_it(keeper, film)["id"]
         self.assertEqual({u["id"]: u["videos"] for u in self.recognition()["unclear"]}, {q: len(shows), k: 1})
-        self.assertEqual(self.asked()["The Lodge Keeper (2014).mkv"], "“The Lodge Keeper (2014).mkv” is not The Lodge Keeper (2014), you said")
+        self.assertEqual(self.asked()["The Lodge Keeper (2014).mkv"], "Marked as not The Lodge Keeper (2014)")
         self.assertEqual(self.title("Copperwing")["here"], 1)
 
     def test_what_was_taken_out_and_is_wanted_again_is_one_question(self):
@@ -388,7 +389,7 @@ class ByOthers(Names):
         self.assertEqual((self.title("The Glass Orchard")["minutes"], self.known()["Moor"]), (9, {("Moor", 2017): len(moor)}))
         # Three came to something, and each is said with what it came to.
         said = sorted(n["said"] for n in self.api("GET", "/api/news")["news"] if ", says Plex" in n["said"])
-        self.assertEqual(sorted(s.partition(", says Plex")[2] for s in said), ["", "", ", now The Glass Orchard (2016)"])
+        self.assertEqual(sorted(s.partition(", says Plex")[2] for s in said), [", needs your answer", ", needs your answer", ", now The Glass Orchard (2016)"])
 
     def test_one_that_is_wrong_about_a_film_changes_nothing_and_nothing_is_said(self):
         """It takes a film of two hours for the nine minutes of the same name. arrtery weighs that, and stays with what it had."""

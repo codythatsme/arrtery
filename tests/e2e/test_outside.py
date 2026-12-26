@@ -89,7 +89,7 @@ class NamesTakeForEver(E2E):
         self.api("POST", "/dev/ask", {"url": "http://slow-name.example/", "wait_ms": 1000})
         a = self.eventually(lambda: self.api("GET", "/dev/asked"), wait=30)
         self.assertLess(time.monotonic() - began, 6)
-        self.assertEqual((a["status"], a["said"]), (0, "slow-name.example took longer than a second."))
+        self.assertEqual((a["status"], a["said"]), (0, "slow-name.example took longer than a second"))
 
 
 class BehindAProxy(E2E):
