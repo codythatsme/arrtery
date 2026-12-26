@@ -437,7 +437,7 @@ const plays = {
     await p.see('301 titles are in your library');
     await p.run(`location.hash = '#/title/31'`);
     await p.press('Choose a copy myself: Moth Season', 'button');
-    await p.see('Filmed in a cinema. You asked arrtery to avoid those.');
+    await p.see('It was filmed off a screen.');
     await p.picture('copies');
     await p.press('Take this one: 1080p, 4.6 GB from Example Index', 'button');
     await p.see('Good. That one it is.');
