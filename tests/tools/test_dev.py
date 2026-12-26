@@ -54,7 +54,7 @@ class Dev(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("#!/bin/sh\n" + text + "\n")
             path.chmod(0o755)
-        for f in ("tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "ui/build.py", "ui/shots.py", "tools/pack.py"):
+        for f in ("tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "ui/build.py", "ui/shots.py", "tools/pack.py", "tools/next_release.py"):
             self.write(f, "")
         self.write("tools/rules.py", "import sys\nprint('pins' if '--list' in sys.argv else 'ok   pins')\n")
         for f in ("mock", "e2e"):

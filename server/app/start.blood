@@ -24,12 +24,32 @@ fn without_globals(page: str) -> str {
     "${arrtery.cut(page, 0, from)}${arrtery.cut(rest, std.num.min(end + 1, rest.len()), rest.len())}"
 }
 
-fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
+/// Answers the program to go on as, when there is one.
+fn run(s: Settings) -> Option<str> needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     // First of all: on Linux a signal ends the process if it reaches a thread begun before this.
     let signals = std.sys.Signals.open([.Int, .Term]) catch { e => fail StartupError { said: "Cannot handle stop signals: $e" } }
     defer std.sys.Signals.close(move signals) ?? ()
     let lock = take_home(s.home)?
     defer std.sys.Fs.close_quiet(move lock)
+    // Whether this start is the first after an update, or the return from one.
+    let after = after_update(read_record(s.home), VERSION)
+    match after {
+        .Nothing => forget_record(s.home)
+        .New { record } => write_record(s.home, record)?
+        .GoBack { record } => return .Some(go_back(s.home, record)?)
+        .Failed { .. } => {}
+    }
+    let next = serve_until_told(s, signals, after) catch { StartupError { said } => {
+        // Whatever keeps the new version from running, the one before did run.
+        if after is .New { .. } && read_record(s.home) is .Some(u) { return .Some(go_back(s.home, UpdateRecord { failed: said, ..u })?) }
+        fail StartupError { said }
+    } }
+    // Stopping it is no fault of the new version.
+    if next is .None && after is .New { .. } && read_record(s.home) is .Some(u) { write_record(s.home, UpdateRecord { starts: 0, ..u })? }
+    next
+}
+
+fn serve_until_told(s: Settings, signals: std.sys.SignalWatcher, after: AfterUpdate) -> Option<str> needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     let site = Site.open(s.web) catch { StartupError { said } => {
         log_error(said)
         Site.of(s.web, Listing { scripts: [], files: [] }, "")
@@ -39,8 +59,11 @@ fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { St
         provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate), native.Disk.Real, http.SseHub.Memory(.{}), LoginLimits.Remembered } {
             // The inner ones stand before everything else: whatever is to be changed anywhere comes by them. (Blood 0.0.19 loses its
             // way when there are more than so many in one list.)
-            provide { SmallBuffers, FaultInjection.In(s.faults), MockServerDisk(s.room), DryRun.Said(s.dry_run) } {
-                provide { ReadOnlyFs(s.home), ReadOnlyDisk(s.home), ReadOnlyWeb, ReadOnlyTcp } { serve(s, site, signals)? }
+            provide { SmallBuffers, FaultInjection.In(s.faults), MockServerDisk(s.room), DryRun.Said(s.dry_run), ProgramFiles.Real, FileMoves.Counted, UpdateJob.Kept } {
+                provide { ReadOnlyFs(s.home), ReadOnlyDisk(s.home), ReadOnlyWeb, ReadOnlyTcp } {
+                    serve(s, site, signals, after)?
+                    UpdateJob.next_program()
+                }
             }
         }
     } catch {
@@ -103,7 +126,7 @@ fn workers(n: u64, waiting: u64) -> http.WorkerPool needs { std.tasks.Tasks } fa
     http.WorkerPool.new(config) catch { _ => fail StartupError { said: "Cannot start enough threads." } }
 }
 
-fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Db, native.Disk, FaultInjection, arrtery.Web, arrtery.Tcp, http.SseHub, LoginLimits, DryRun } fails { StartupError, native.DbError } {
+fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher, after: AfterUpdate) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Db, native.Disk, FaultInjection, arrtery.Web, arrtery.Tcp, http.SseHub, LoginLimits, DryRun, ProgramFiles, FileMoves, UpdateJob } fails { StartupError, native.DbError } {
     let pool = workers(4, 64)?
     defer pool.release()
     // Somebody trying a connection waits up to twenty seconds, and a disk that went away can keep a worker for longer.
@@ -119,6 +142,11 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     store.begin_run(began)?
     connect_catalogues(began)?
     read_looking()?
+    if after is .Failed { to, said } {
+        store.update_failed(to, said, began)?
+        store.tell([core.News { at: began, what: .Trouble, said: "Update to $to failed: $said" }])?
+        forget_record(s.home)
+    }
     let ownerless = store.owner()? is .None
     let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: s.address, port: s.port, max_conns: CONNECTIONS, drain_ms: DRAIN_MS, config }) catch { e =>
         fail StartupError { said: "Cannot listen on port ${s.port}: ${e.kind}. Set another with --port or ARRTERY_PORT." }
@@ -128,7 +156,9 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     if DryRun.only() { log_info("$DRY_RUN_TEXT${if DryRun.fixed() { ", set by --dry-run" } else { "" }}") }
     if ownerless { log_info("No owner yet. Open that address in a browser within an hour. After that, restart arrtery first.") }
     let keys = keys_for(s.mock, s.keyless)
-    provide { ToMock(s.mock), BundledKeys.These(keys), Now.Of(s.clock_file), ChangeFeed.At(handle), Pages.Listening, Roots.Watched, PendingSignIns.Kept, CrashGuard.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), LibrarySignals.Handed, FolderChecks.Kept, Searches.Remembered, LibraryProgressStore.Remembered, TaskSignals.Kept, DownloaderStates.Kept, SourceQueues.Kept, OfferCache.Kept, SubtitleOffers.Kept, ActiveStreams.Kept, store.TitleSummaries.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), ApiHandler(site, ServerContext { home: s.home.clone(), mock: s.mock.clone(), media: s.media.clone(), build: build_said(details(myself()), native.about()), how_to_update: how_to_update(std.sys.Env.snapshot()) }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), LaneWorkers(.Slow, slow_pool), LaneWorkers(.Secret, secret_pool), PublicPages(site, s.development), http.Ticker.None, http.PipeLane.None } {
+    let env = std.sys.Env.snapshot()
+    let here = ServerContext { home: s.home.clone(), mock: s.mock.clone(), media: s.media.clone(), build: build_said(details(myself()), native.about()), installation: installation(env), how_to_update: how_to_update(env), release_key: s.release_key.clone() }
+    provide { ToMock(s.mock), BundledKeys.These(keys), Now.Of(s.clock_file), ChangeFeed.At(handle), Pages.Listening, Roots.Watched, PendingSignIns.Kept, CrashGuard.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), LibrarySignals.Handed, FolderChecks.Kept, Searches.Remembered, LibraryProgressStore.Remembered, TaskSignals.Kept, DownloaderStates.Kept, SourceQueues.Kept, OfferCache.Kept, SubtitleOffers.Kept, ActiveStreams.Kept, store.TitleSummaries.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), ApiHandler(site, here, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), LaneWorkers(.Slow, slow_pool), LaneWorkers(.Secret, secret_pool), PublicPages(site, s.development), http.Ticker.None, http.PipeLane.None } {
     // By itself, because what stands beside it would have its time shifted twice.
     provide { MockClock(s.clock_file) } {
         let stopping: std.sync.Channel<bool> = std.sync.Channel.new(1)
@@ -148,6 +178,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             let fetching = fork { fetch_things(s.home, s.development) }
             let company = fork { keep_company(s.development, s.home) }
             let upkeep = fork { look_after_itself(s.home, s.development) }
+            let updater = fork { update_when_asked(here, if after is .New { record } { .Some(record.clone()) } else { .None }, s.development) }
             let trouble: str = try {
                 server.run_on_signals(signals)?
                 ""
@@ -178,6 +209,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             fetching.join_ok()
             company.join_ok()
             upkeep.join_ok()
+            updater.join_ok()
             stopped.close()
             insisting.join_ok()
             store.end_run()?

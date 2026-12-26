@@ -37,6 +37,8 @@ words! {
     Approve { Always, Ask }
     /// What the owner is asked about.
     Doubt { Downloads, Files, Password, Episode, Name, Spoilt, Unread }
+    /// How far an update of arrtery is.
+    UpdateStep { Downloading, Checking, Waiting, Restarting }
     /// How much of a title somebody asked for.
     Extent { All, New, Season, Unit }
 }
@@ -154,8 +156,14 @@ answers! {
         folder: String, named: bool, keep: u64, last: Option<i64>, next: Option<i64>, problem: Option<Problem>, backups: Vec<BackupFile>,
     }
     BackupFile { name: String, at: i64, bytes: u64 }
-    /// `newest` is there when it is newer than this one, and `how` is what to do about it where this one runs.
-    Updates { tell: bool, version: String, newest: Option<Newest>, looked: Option<i64>, problem: Option<Problem>, how: String }
+    /// `newest` is there when it is newer than this one. `how` is what to do about it where arrtery cannot update itself.
+    Updates {
+        tell: bool, version: String, newest: Option<Newest>, looked: Option<i64>, problem: Option<Problem>, can_update: bool, how: String,
+        progress: Option<UpdateProgress>, failed: Option<UpdateFailed>,
+    }
+    /// `percent` of the download, and `files` that are still being moved.
+    UpdateProgress { step: UpdateStep, percent: Option<u64>, files: Option<u64> }
+    UpdateFailed { said: String, at: i64 }
     Newest { version: String, link: String, at: Option<i64> }
 
     /// A title as every list shows it.

@@ -154,6 +154,14 @@ impl<S: 'static> Api<S> {
         }
     }
 
+    /// Loads the page again. The Mac app has none.
+    pub fn reload(&self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Line::Server(_) = self.line {
+            web::reload();
+        }
+    }
+
     /// Tries the line for news again at once. The Mac app looks again by itself, within half a minute.
     pub fn listen_now(&self) {
         #[cfg(target_arch = "wasm32")]

@@ -1,0 +1,82 @@
+/// What arrtery writes down between two versions, in a folder of its own beside the database: so that the new one knows that it
+/// has to prove itself, and how to go back when it cannot.
+///
+/// The version before writes it and the next one reads it, and the other way round after going back. So a name in it keeps its
+/// meaning in every later version, and one that is missing or new is no error.
+namespace app
+
+/// `previous` is the folder of the version before, and `link` what leads to a version. `backup` is the database as it was before the
+/// new version upgraded it, or empty. `starts` counts how often the new one was started without lasting. `failed` is why it did not
+/// work out, once that is certain.
+@derive(std.Json, Eq, Show) struct UpdateRecord { from: str, to: str, previous: str, link: str, backup: str = "", starts: u64 = 0, failed: str = "" }
+
+/// By itself, so that what a power cut leaves half written goes with it.
+const RECORD_PLACE: str = ".arrtery-update"
+fn record_file(home: str) -> str { "$home/$RECORD_PLACE/record.json" }
+fn read_record(home: str) -> Option<UpdateRecord> needs { std.sys.Fs } {
+    let doc = std.json.Doc.parse_bytes(std.sys.Fs.read(record_file(home)) ?? return .None) ?? return .None
+    let r = doc.root()
+    let u = UpdateRecord { from: arrtery.text(r, "from"), to: arrtery.text(r, "to"), previous: arrtery.text(r, "previous"), link: arrtery.text(r, "link"), backup: arrtery.text(r, "backup"), starts: number_from(arrtery.text(r, "starts")) ?? 0, failed: arrtery.text(r, "failed") }
+    if u.from == "" || u.to == "" { .None } else { .Some(u) }
+}
+fn write_record(home: str, u: UpdateRecord) needs { std.sys.Fs } fails { StartupError } {
+    try {
+        std.sys.Fs.make_dir_all("$home/$RECORD_PLACE")?
+        std.sys.Fs.write_durable(record_file(home), std.bytes.of_str(std.json.encode(u)), .Stable)?
+    } catch { std.sys.IoError { kind, .. } => fail StartupError { said: "Cannot write ${record_file(home)}: $kind" } }
+}
+fn forget_record(home: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree("$home/$RECORD_PLACE") ?? () }
+
+/// So often the new version may end without having lasted, and then the one before comes back.
+const STARTS: u64 = 3
+/// And so long it has to last.
+const LASTS_MS: u64 = 60_000
+
+@derive(Eq, Show) enum AfterUpdate {
+    /// Nobody updated, or that is over.
+    Nothing
+    /// This is the new version, and it has not lasted yet.
+    New { record: UpdateRecord }
+    /// This is the new version, and it has to make way.
+    GoBack { record: UpdateRecord }
+    /// This is the version before, again or still.
+    Failed { to: str, said: str }
+}
+fn after_update(record: Option<UpdateRecord>, version: str) -> AfterUpdate {
+    let .Some(u) = record else { return .Nothing }
+    if u.from == version { return .Failed { to: u.to.clone(), said: if u.failed == "" { "Interrupted" } else { u.failed.clone() } } }
+    if u.to != version { return .Nothing }
+    if u.failed != "" { return .GoBack { record: u.clone() } }
+    if u.starts >= STARTS { return .GoBack { record: UpdateRecord { failed: "arrtery $version stopped unexpectedly $STARTS times", ..u.clone() } } }
+    .New { record: UpdateRecord { starts: u.starts + 1, ..u.clone() } }
+}
+
+/// Puts everything back as it was before the update, and answers the program to go on as. Each step can be done again: `failed` is
+/// written down first, and whoever is started in the middle goes on here.
+fn go_back(home: str, u: UpdateRecord) -> str needs { std.sys.Host, native.C } fails { StartupError } {
+    log_error("Update to ${u.to} failed: ${u.failed}")
+    let program = "${u.previous}/arrtery"
+    if !(std.sys.Fs.exists(program) ?? false) { fail StartupError { said: "${u.failed}. Cannot return to ${u.from}: $program is gone." } }
+    write_record(home, u)?
+    provide { native.Disk.Real, Now.Of("") } {
+        if u.backup != "" { put_database_back(home, u.backup)? }
+        point_link(u.link, u.previous)?
+    } catch {
+        native.DbError { said, .. } => fail StartupError { said: "${u.failed}. Cannot return to ${u.from}: $said" }
+        StartupError { said } => fail StartupError { said: "${u.failed}. Cannot return to ${u.from}: $said" }
+    }
+    log_info("Returning to ${u.from}")
+    u.link.clone()
+}
+
+/// Goes on as another version, in this process. Whoever started it, such as systemd, launchd or somebody at a terminal, still
+/// has it. When that fails nothing of the new version has run yet, and the one before comes back.
+fn go_on_as(home: str, program: str) needs { std.sys.Host, native.C } fails { StartupError } {
+    let why = native.become(program, std.os.args())
+    let said = "Cannot start $program: $why"
+    if read_record(home) is .Some(u) && u.from == VERSION && u.failed == "" {
+        let back = go_back(home, UpdateRecord { failed: said, ..u })?
+        fail StartupError { said: "Cannot start $back: ${native.become(back, std.os.args())}" }
+    }
+    fail StartupError { said }
+}

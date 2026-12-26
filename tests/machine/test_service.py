@@ -9,6 +9,7 @@ import unittest
 from case import FOLDER, ROOT, Machine, run, soon
 
 from harness import E2E, call
+from test_updates_installed import NEW, AsInstalled
 
 UNIT = "/etc/systemd/system/arrtery.service"
 PORT = 4747
@@ -41,7 +42,7 @@ class Service(Machine):
         self.assertEqual(int(re.search(r"(?m)^Uid:\s*(\d+)", status).group(1)), os.getuid())       # whoever used sudo
         self.assertEqual(re.search(r"(?m)^CapEff:\s*(\w+)", status).group(1).strip("0"), "")
         self.assertEqual(re.search(r"(?m)^NoNewPrivs:\s*(\d)", status).group(1), "1")
-        self.assertIn("It is running.", run(self.program, "service", "status"))
+        self.assertIn("\nRunning\n", run(self.program, "service", "status"))
         run("sudo", "kill", "-{}".format(signal.SIGKILL.value), pid)
         soon(lambda: int(run("systemctl", "show", "-p", "MainPID", "--value", "arrtery")) not in (0, pid) and answers(), what="it to come back")
         self.assertRegex(run("systemctl", "show", "-p", "UnitFileState", "--value", "arrtery"), "enabled")
@@ -50,7 +51,7 @@ class Service(Machine):
         run("sudo", self.program, "service", "remove", "--yes")
         self.assertFalse(os.path.exists(UNIT))
         self.assertTrue(os.path.exists(self.home + "/home/arrtery.db"))
-        self.assertIn("not installed", run(self.program, "service", "status", ends=1))
+        self.assertIn("Not installed", run(self.program, "service", "status", ends=1))
 
     def test_what_it_may_do_is_little(self):
         self.install()
@@ -102,7 +103,42 @@ class Inside(E2E, Machine):
         self.assertNotRegex(log, r"(?i)not permitted|bad system call|SIGSYS")
 
 
-del Machine, E2E
+class Updated(AsInstalled, E2E, Machine):
+    """The button in Settings, under the unit that people get."""
+    starts = False
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if not (ROOT / "out" / "arrtery").exists():
+            raise unittest.SkipTest("the server is not built")
+
+    def test_the_service_goes_on_as_the_next_version(self):
+        self.addCleanup(run, "sudo", "rm", "-rf", UNIT + ".d")
+        self.addCleanup(run, "sudo", self.link, "service", "remove", "--yes", ends=None)
+        extra = "[Service]\n" + "".join('Environment="{}={}"\n'.format(k, self.server.env[k]) for k in ("ARRTERY_MOCK", "ARRTERY_CLOCK_FILE", "HOME"))
+        run("sudo", "mkdir", "-p", UNIT + ".d")
+        run("sudo", "tee", UNIT + ".d/mock.conf", input=extra)
+        run("sudo", "env", "HOME=" + self.server.env["HOME"], self.link, "service", "install", "--yes", "--user", getpass.getuser(), "--home", self.server.home, "--port", self.server.port)
+        soon(lambda: call(self.server.port, "GET", "/api/state", wait=5).json, what="an answer")
+        self.owner()
+        shown = lambda name: run("systemctl", "show", "-p", name, "--value", "arrtery").strip()
+        pid = shown("MainPID")
+        self.release()
+        self.is_offered()
+        self.update()
+        self.becomes(NEW)
+        self.lasts()
+        self.assertEqual((shown("MainPID"), shown("NRestarts"), shown("ActiveState")), (pid, "0", "active"))
+        # And whoever starts it from now on gets the new one.
+        run("sudo", "systemctl", "restart", "arrtery")
+        self.becomes(NEW)
+        self.assertNotEqual(shown("MainPID"), pid)
+        log = run("sudo", "journalctl", "-u", "arrtery", "-n", "200", "--no-pager")
+        self.assertNotRegex(log, r"(?i)not permitted|bad system call|SIGSYS")
+
+
+del Machine, E2E, AsInstalled
 
 
 if __name__ == "__main__":
