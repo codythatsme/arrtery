@@ -184,10 +184,15 @@ class ByOthers(Names):
             f.write("░░▒▒ A FERRY ▒▒░░\r\n https://www.imdb.com/title/{}/ \r\n".format(imdb))
         with open(os.path.join(self.tv, "The Ward (1994)/tvshow.nfo"), "w") as f:
             f.write('<?xml version="1.0"?><tvshow><title>Riksby</title><uniqueid type="tvdb" default="true">{}</uniqueid></tvshow>'.format(tvdb))
+        # Folder and file have half of the name, which is said in the small file.
+        half = self.put(self.films, "Cameras in Fernside (2009)/Cameras in Fernside (2009).mkv", 0)
+        os.truncate(half, 200_000_000)
+        with open(os.path.join(os.path.dirname(half), "movie.nfo"), "w") as f:
+            f.write("<movie><id>{}</id></movie>".format(self.world("titles/cameras-in-fernside")["imdb"]))
         self.choose()
         self.settled()
-        self.assertEqual(self.known(), {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}})
-        self.assertEqual(list(self.asked()), ["Lamp Street"])
+        self.assertEqual(self.known(), {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}, "Cameras in Fernside (2009)": {("Lamps and Cameras in Fernside", 2009): 1}})
+        self.assertEqual((list(self.asked()), self.title("Lamps and Cameras in Fernside")["unsure"]), (["Lamp Street"], []))
 
 
 class AfterAnUpdate(Names):
