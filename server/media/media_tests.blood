@@ -83,6 +83,9 @@ test "a file that was cut off says how much is missing" {
     // With the facts at the end, they are what is missing.
     let late = cat([part("ftyp", txt("isom0000")), part("mdat", nothing(100_000)), a_moov()])
     assert read(late)?.width == 1_920 && no(late.slice(0, 50_000)).contains("ends too early") && no(late.slice(0, late.len() - 2_000)).contains("ends too early")
+    // A film cut within what follows the facts is still cut, and a few bytes that are no box do not make it so.
+    assert read(cat([late.clone(), part("mdat", nothing(9_000)).slice(0, 2_000)]))?.missing == 7_008
+    for junk in [cat([txt("\n0000000000\n"), nothing(520)]), Vec.filled(40, 0x41)] { assert read(cat([late.clone(), junk.clone()]))?.missing == 0 }
     let avi = an_avi(0)
     assert read(avi)?.missing == 0 && read(avi.slice(0, avi.len() - 300))?.missing == 300
 }

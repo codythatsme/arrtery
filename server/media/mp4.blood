@@ -38,6 +38,11 @@ fn is_mp4(head: [u8]) -> bool {
     k == "ftyp" || k == "moov" || ((k == "mdat" || k == "wide" || k == "free" || k == "skip" || k == "pnot") && be(head, 0, 4) != 0)
 }
 
+/// The boxes that a file is made of, as opposed to those within them.
+fn at_the_top(kind: str) -> bool {
+    kind is "ftyp" | "moov" | "mdat" | "moof" | "mfra" | "sidx" | "ssix" | "styp" | "meta" | "udta" | "uuid" | "free" | "skip" | "wide" | "pdin" | "prft" | "emsg"
+}
+
 /// The box with the facts is fetched whole up to this size, and beyond it piece by piece.
 const WHOLE: u64 = 1_048_576
 
@@ -48,7 +53,11 @@ fn look_mp4(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
     let at: u64 = 0
     while at < w.size {
         let .Some(p) = part_at(mut w, at, w.size)? else { break }
-        if p.end > w.size { v.missing = p.end - w.size }
+        if p.end > w.size {
+            // Some programs leave a few bytes behind the last box. Read as one more, they seem to go on for hundreds of megabytes.
+            if facts && !at_the_top(p.kind) { break }
+            v.missing = p.end - w.size
+        }
         match p.kind {
             "moov" => if !facts && p.end <= w.size {
                 facts = true
