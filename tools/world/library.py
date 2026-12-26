@@ -99,7 +99,7 @@ class Library:
         """By folder and file name, as media servers do: "Name (2021)/…", "Name (2021)/Season 01/… S01E02 …"."""
         said = next((t for p, t in self.set_right.items() if path == p or path.startswith(p.rstrip("/") + "/")), None)
         if said:
-            return self.unit_in(said, path)
+            return self.unit_in(said, path) if hasattr(said, "units") else said
         below = os.path.relpath(path, section.folder)
         top = below.split("/")[0] if "/" in below else os.path.splitext(below)[0]
         # A folder that only sorts others, such as "Kids", says nothing: the next one does.
