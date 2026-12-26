@@ -49,13 +49,6 @@ fn folder_of_title(kind: arrtery.Kind, path: str) -> str {
     out
 }
 
-/// Folders inside a title's own that hold what goes with it. Media servers know them by these names.
-const COMPANIONS: [str; 18] = ["sample", "samples", "extras", "extra", "featurettes", "featurette", "bonus", "trailers", "trailer", "proof", "interviews", "deleted scenes", "behind the scenes", "shorts", "scenes", "other", "clips", "specials extras"]
-fn is_companion(folder: str) -> bool {
-    let low = std.text.lower(folder)
-    for c in COMPANIONS { if c == low { return true } }
-    false
-}
 /// Whether a folder only divides up what is in the one around it.
 fn is_part_of(kind: arrtery.Kind, folder: str, around: str) -> bool {
     let low = std.text.lower(folder)
@@ -91,7 +84,7 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
     for v in pile.videos { biggest = std.num.max(biggest, v.bytes) }
     let (mains, beside): (Vec<Entry>, Vec<Entry>) = ([], [])
     for v in pile.videos {
-        if goes_beside(below(pile.folder, v.path), v.bytes, biggest, own.title) { beside.push(v.clone()) } else { mains.push(v.clone()) }
+        if goes_beside(kind, pile, v, biggest, own.title) { beside.push(v.clone()) } else { mains.push(v.clone()) }
     }
     // Of a disc that was copied whole, the longest part is the film.
     let disc = mains.filter({ v => std.text.lower(v.path).contains("/bdmv/") })
@@ -178,19 +171,6 @@ fn complete(all: Vec<Guess>) -> Vec<Guess> {
 }
 
 fn below(folder: str, path: str) -> str { if folder == "" { path.clone() } else { path[folder.len() + 1..].clone() } }
-
-/// Endings that media servers use for what goes with a film: "Paper Lanterns (2024)-trailer.mkv".
-const TAILS: [str; 9] = ["-trailer", "-featurette", "-behindthescenes", "-deleted", "-interview", "-scene", "-short", "-other", "-sample"]
-
-/// A sample, a trailer, a making-of. `path` is below the title's folder.
-fn goes_beside(path: str, bytes: u64, biggest: u64, title: str) -> bool {
-    let parts = path.split("/")
-    for i in 0..parts.len() - 1 { if is_companion(parts[i]) { return true } }
-    let stem = std.text.lower(without_ending(name_of(path)))
-    for t in TAILS { if stem.ends_with(t) { return true } }
-    let t = Title { id: TitleId { n: 0 }, name: arrtery.Name { kind: .Film, title: title.clone() } }
-    is_extra(path, bytes, biggest, t)
-}
 
 // ---- one name
 

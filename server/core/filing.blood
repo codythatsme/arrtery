@@ -30,25 +30,6 @@ fn sort_of(path: str) -> Sort {
 }
 pub fn is_video(path: str) -> bool { sort_of(path) == .Video }
 
-const EXTRA_FOLDERS: [str; 14] = ["sample", "samples", "extras", "extra", "featurettes", "featurette", "bonus", "trailers", "trailer", "proof", "interviews", "deleted scenes", "behind the scenes", "shorts"]
-const EXTRA_WORDS: [str; 6] = ["sample", "trailer", "featurette", "teaser", "ncop", "nced"]
-
-/// A sample, a trailer or a making-of. A title may have such a word in its own name, so the word alone is not enough:
-/// the file must be small beside the biggest one as well.
-fn is_extra(path: str, bytes: u64, biggest: u64, t: Title) -> bool {
-    let small = bytes < biggest / 3
-    let parts = path.split("/")
-    for i in 0..parts.len() {
-        let part = std.text.lower(parts[i])
-        if i + 1 < parts.len() {
-            for f in EXTRA_FOLDERS { if part == f && small { return true } }
-            continue
-        }
-        for w in EXTRA_WORDS { if has_word(part, w) && small && !has_word(t.name.title, w) { return true } }
-    }
-    false
-}
-
 /// Which files are worth taking, and what they hold.
 @derive(Eq, Show) pub struct Taking { path: str, units: Vec<UnitId>, bytes: u64 }
 @derive(Eq, Show) pub struct Beside { path: str, of: str, language: str, for_deaf: bool = false, foreign_only: bool = false }
@@ -98,9 +79,11 @@ pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: V
         r.fault = if programs { unfit("It holds a program and no video.") } else if packed { unfit("It holds packed files and no video.") } else if discs { unfit("It is a copy of a disc, not a video.") } else { unfit("It holds no video.") }
         return r
     }
+    let all = siblings.map({ s => Entry { path: s.path.clone(), bytes: s.bytes } })
+    for i in videos { all.push(Entry { path: pieces[i].path.clone(), bytes: pieces[i].bytes }) }
     let mains: Vec<u64> = []
     for i in videos {
-        if is_extra(pieces[i].path, pieces[i].bytes, biggest, t) { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "A sample or an extra." }) } else { mains.push(i) }
+        if is_extra(Entry { path: pieces[i].path.clone(), bytes: pieces[i].bytes }, all, biggest, t) { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "A sample or an extra." }) } else { mains.push(i) }
     }
     // The biggest first, so that of two files for one unit the better one is met first.
     mains.sort_by({ (a: u64, b: u64) -> Ordering => {
@@ -108,7 +91,7 @@ pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: V
         if o != .Equal { return o }
         a.cmp(b)
     } })
-    let others = siblings.filter({ s => !is_extra(s.path, s.bytes, biggest, t) })
+    let others = siblings.filter({ s => !is_extra(Entry { path: s.path.clone(), bytes: s.bytes }, all, biggest, t) })
     let alone = mains.len() == 1 && others.is_empty()
     if t.name.kind == .Film { sort_film(mut r, ordered, needed, others, pieces, mains) } else { sort_show(mut r, ordered, needed, alone, pieces, mains) }
     if r.fault is .None && r.take.is_empty() && r.unsure.is_empty() { r.fault = unfit("It holds nothing that is missing.") }

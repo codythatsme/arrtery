@@ -17,6 +17,13 @@ test "a film: the film itself, and nothing else" {
     assert r.fault is .None && r.take == [Taking { path: "Paper.Lanterns.2024.1080p.mkv", units: [u(1)], bytes: 6_000_000_000 }]
     assert r.ignored.len() == 4 && r.ignored.any({ i => i.why == "A program. It is never opened." })
 }
+test "an episode of a pack that is called a trailer is taken, and its sample is not" {
+    let r = sort_out(a_show(1), [u(101), u(102), u(103)], [u(101), u(102), u(103)], [], [
+        a_piece("Harbour.Lights.S01E01.1080p.WEB-GRP.mkv", 1_000, sure([u(101)])), a_piece("Harbour.Lights.S01E02.Ida.Cuts.a.Trailer.1080p.WEB-GRP.mkv", 900, sure([u(102)]))
+        a_piece("Harbour.Lights.S01E03.The.Night.It.Never.Ended.1080p.WEB-GRP.mkv", 4_000, sure([u(103)])), a_piece("harbour.lights.s01e01.sample.1080p.web-grp.mkv", 30, sure([u(101)]))
+    ])
+    assert r.take.len() == 3 && whys(r) == ["harbour.lights.s01e01.sample.1080p.web-grp.mkv: A sample or an extra."]
+}
 test "a film with a word like sample in its title is not a sample" {
     let f = a_film(1)
     f.name.title = "The Trailer"

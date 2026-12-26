@@ -85,12 +85,7 @@ fn saying_of(path: str) -> Saying {
     let (file, _) = without_ids(without_ending(name_of(path)))
     let folders = path.split("/")
     let _ = folders.try_pop()
-    let r = parse.read(file)
-    // "02 - Low Water" in "Season 1".
-    if r.says is .Nothing | .Numbers { season: .None, .. } && season_above(folders) is .Some(s) {
-        let again = parse.read("Show - Season $s - $file")
-        if again.says is .Numbers { season: .Some(_), .. } { r = again }
-    }
+    let r = read_below(folders, file)
     let t = Saying {}
     if r.says is .Episodes { .. } | .Numbers { .. } | .Days(_) { t.called = r.behind_number(); t.telling = telling_words(t.called) }
     match r.says {
@@ -105,6 +100,15 @@ fn saying_of(path: str) -> Saying {
         t.telling = []
     }
     t
+}
+/// What a name says in these folders: "02 - Low Water" in "Season 1" has a number.
+fn read_below(folders: Vec<str>, file: str) -> parse.Read {
+    let r = parse.read(file)
+    if r.says is .Nothing | .Numbers { season: .None, .. } && season_above(folders) is .Some(s) {
+        let again = parse.read("Show - Season $s - $file")
+        if again.says is .Numbers { season: .Some(_), .. } { return again }
+    }
+    r
 }
 fn said_day(d: parse.Day) -> str { "${d.year}-${two(d.month)}-${two(d.day)}" }
 
