@@ -17,14 +17,31 @@ test "a clock file that is empty, half written or nonsense changes nothing" {
     for line in ["", ".", "+", "+.5", "=", "soon", "=-5", "+99999999999999999999999999"] { assert shifted(1000, line) == 1000 }
 }
 
-test "how long arrtery has been running does not depend on what time anybody thinks it is" {
-    let began = ClockStart { at: 5_000_000_000, ahead: 0 }
-    assert since(began, 5_000_000_000, 0) == 0
-    assert since(began, 65_900_000_000, 0) == 60
-    // A test lets an hour pass, or turns the clock back.
-    assert since(began, 15_000_000_000, 3_600) == 3_610
-    assert since(began, 15_000_000_000, -3_600) == 0
-    assert since(ClockStart { at: 5_000_000_000, ahead: 7_200 }, 15_000_000_000, 7_200) == 10
+test "how long arrtery has been running" {
+    assert since(5_000_000_000, 5_000_000_000) == 0 && since(5_000_000_000, 65_900_000_000) == 60
+    assert since(5_000_000_000, 4_000_000_000) == 0
+}
+test "the mock clock says how long arrtery has been running, and that never goes back by itself" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.millis(1_700))
+        std.sys.Fs.write("/clock", b"=1798135200.000\n")?
+        provide { Now.Of("/clock") } {
+            assert Now.running() == 0
+            std.sys.Fs.write("/clock", b"=1798135260.000\n")?
+            // It stands still, while the real one goes on.
+            for _ in 0..10 {
+                std.sys.Clock.Test.advance(std.time.millis(300))
+                assert Now.running() == 60
+            }
+            // Somebody sets it an hour ahead, and then half a minute passes.
+            std.sys.Fs.write("/clock", b"=1798138860.000 3600.000\n")?
+            assert Now.running() == 60
+            std.sys.Fs.write("/clock", b"=1798138890.000 3600.000\n")?
+            assert Now.running() == 90
+            std.sys.Fs.write("/clock", b"=1798135100.000\n")?
+            assert Now.running() == 0
+        }
+    }
 }
 
 test "a clock that is set back is noticed once, and one that has never been right is not believed" {
