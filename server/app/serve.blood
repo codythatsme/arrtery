@@ -14,7 +14,7 @@ const HOME: u32 = 10
 const ANYTHING: u32 = 45    // and four more: everything under /api that nobody else answers, for each method
 const FILES: u32 = 100      // and one more for each file of the app
 
-pub layer Front(site: Site, development: bool): http.Exchange needs { Pages } {
+pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Pages } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/api/state", STATE, .Worker {})?
         b.add_with_plan(.Get, "/api/events", EVENTS, .Worker {})?
@@ -95,7 +95,7 @@ fn forged(req: http.Request) -> Option<http.Response> {
 /// build is a workbench.
 fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route == HOME || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
-pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: Cost): http.WorkerHandler needs { native.Db, native.C, native.Disk, Now, Bell, Pages, Tries, Roots, Doors, Minding, Outside, store.Glances, Catalogues, Searches, Errands, Doings, Fetching, Texts, Company, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<bench.Ask>, cost: HashCost): http.WorkerHandler needs { native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
@@ -133,8 +133,8 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
             if !cookie.is_empty() { r = (move r).with_added_header("Set-Cookie", cookie) }
             .Reply(move r)
         } catch {
-            native.DbTrouble { said, .. } => {
-                problem("${std.text.from_utf8_lossy(req.path())}: $said")
+            native.DbError { said, .. } => {
+                log_error("${std.text.from_utf8_lossy(req.path())}: $said")
                 .Reply(refuse(500, "broken", said))
             }
             no => .Reply(no.answer())
@@ -144,7 +144,7 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
 
 /// What a key that may only look opens: what a screen on the wall would show, and nothing about how arrtery is set up,
 /// where on the disk anything is, or what makes it ask somebody outside. A new address is closed to it until it is named here.
-const LOOKS_AT: [str; 11] = ["state", "now", "plays", "people", "overview", "titles", "posters", "orders", "news", "health", "events"]
+const LOOKS_AT: [str; 11] = ["state", "now", "plays", "people", "overview", "titles", "posters", "downloads", "news", "health", "events"]
 fn only_looks(req: http.Request) -> bool {
     if !(req.method() is .Get | .Head) { return false }
     let bits = std.text.from_utf8_lossy(req.path()).split("/")
@@ -155,7 +155,7 @@ fn only_looks(req: http.Request) -> bool {
 
 /// The line on which a page hears what changed. It is looked at once more after `Pages` knows of it, because somebody
 /// may have signed out in between.
-fn listen(conn: http.ConnId, caller: Caller, req: http.Request) -> http.Outcome needs { native.Db, Now, Pages } fails { native.DbTrouble } {
+fn listen(conn: http.ConnId, caller: Caller, req: http.Request) -> http.Outcome needs { native.Db, Now, Pages } fails { native.DbError } {
     Pages.expect(conn, caller.who)
     if let_in(req)? is .None {
         Pages.gone(conn)
@@ -172,7 +172,7 @@ fn app_file(site: Site, req: http.Request) -> http.Response needs { std.sys.Fs, 
 }
 
 /// Tells every open page what to fetch again: the words in docs/api.md.
-pub shareable service Bell {
+pub shareable service ChangeFeed {
     fn changed(what: [str])
     /// Who is watching what, as `/api/now` has it.
     fn playing(now: str)
@@ -180,7 +180,7 @@ pub shareable service Bell {
 
 @derive(std.Json) struct Changed { what: Vec<str> }
 
-pub layer Bell.At(server: http.ServerHandle): Bell needs { http.SseHub, Calls } {
+pub layer ChangeFeed.At(server: http.ServerHandle): ChangeFeed needs { http.SseHub, TaskSignals } {
     fn changed(what: [str]) {
         wake_seekers(what)
         let words: Vec<str> = []

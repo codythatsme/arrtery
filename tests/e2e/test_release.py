@@ -92,7 +92,7 @@ class Shipped(E2E):
 
     def test_started_by_its_name_it_finds_everything_it_came_with(self):
         self.server.start()
-        self.assertNotIn("problem:", self.server.tail())
+        self.assertNotIn("error:", self.server.tail())
         page = call(self.server.port, "GET", "/")
         self.assertEqual((page.status, page.headers["Content-Type"]), (200, "text/html; charset=utf-8"))
         self.assertIn(b"SIL OPEN FONT LICENSE", call(self.server.port, "GET", "/licences.txt").body)
@@ -152,7 +152,7 @@ class Unpacked(E2E):
         """What somebody has set up. How the connections are just now is something else."""
         all = {path: self.api("GET", path) for path in ("/api/owner", "/api/keys", "/api/quality", "/api/languages", "/api/connections")}
         for c in all["/api/connections"]["connections"]:
-            del c["snag"]
+            del c["problem"]
         return all
 
     def test_a_first_run_a_backup_and_another_machine(self):
@@ -163,7 +163,7 @@ class Unpacked(E2E):
         self.owner()
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         self.api("PUT", "/api/languages", {"subtitles": ["nl"], "sound": None})
-        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "4k", "size": "best"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "4k", "size": "best"}})
         c = self.mock.key("qbittorrent")
         self.api("POST", "/api/connections", {"part": "qbittorrent", "settings": {"address": c["address"], "name": c["name"], "password": c["password"]}})
         self.api("POST", "/api/keys", {"name": "Doorbell"})

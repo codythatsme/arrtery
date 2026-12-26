@@ -4,8 +4,8 @@ use super::super::page::{Page, missing};
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, chip, chips, empty, hair};
-use crate::look::{Look, icons};
+use crate::theme::parts::{Button, Loud, chip, chips, empty, hair};
+use crate::theme::{Theme, icons};
 use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row};
@@ -63,7 +63,7 @@ impl Model {
     }
 }
 
-pub fn view(m: &Model, l: &Look) -> Page {
+pub fn view(m: &Model, l: &Theme) -> Page {
     let mut body = col().w_full();
     let mut skip = None;
     match &m.requesters.value {
@@ -86,7 +86,7 @@ pub fn view(m: &Model, l: &Look) -> Page {
 
 /// Everybody who asks, how often they did, and whether they get it without being approved.
 /// `more`: what else can be done about one of them.
-pub fn rows(l: &Look, all: &Requesters, more: &dyn Fn(&Requester) -> Option<El>) -> El {
+pub fn rows(l: &Theme, all: &Requesters, more: &dyn Fn(&Requester) -> Option<El>) -> El {
     let mut body = col().role("list").label("People").w_full();
     for person in &all.requesters {
         let id = person.id;
@@ -130,7 +130,7 @@ pub fn rows(l: &Look, all: &Requesters, more: &dyn Fn(&Requester) -> Option<El>)
 
 /// Somebody who watches on one server and asks through another has two names here, and nobody but the owner knows that they
 /// are one. It cannot be taken back, so what becomes of it is said before the names to choose from.
-fn same(m: &Model, l: &Look, person: &Requester) -> Option<El> {
+fn same(m: &Model, l: &Theme, person: &Requester) -> Option<El> {
     let id = person.id;
     let mut others: Vec<Person> =
         m.people.value.iter().flat_map(|p| &p.people).map(|p| Person { id: p.id, name: p.name.clone() }).collect();

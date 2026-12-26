@@ -2,22 +2,22 @@
 namespace core
 
 /// The owner picks one of these posts for a unit, whatever deciding thinks of it.
-fn Bench.pick(b: Bench, mut m: Mind, unit: UnitId, post: (str, arrtery.Parcel)) -> Option<OrderId> {
+fn Bench.pick(b: Bench, mut m: Mind, unit: UnitId, post: (str, arrtery.Payload)) -> Option<DownloadId> {
     let have = std.sync.Shared.with_mutex(b.lib) { mut c => c.units.clone() }
-    let board = a_board(12)
-    for i in 0..board.units.len() { board.units[i].id = u(i + 1) }
-    board.now = m.now
-    board.desks = m.desks.clone()
-    board.have = have.map({ x => File { id: FileId { n: x.n }, title: board.title.id, units: [x], place: place("tv", "x"), bytes: 1 } })
+    let context = a_context(12)
+    for i in 0..context.units.len() { context.units[i].id = u(i + 1) }
+    context.now = m.now
+    context.downloader_statuss = m.downloader_statuss.clone()
+    context.have = have.map({ x => File { id: FileId { n: x.n }, title: context.title.id, units: [x], place: place("tv", "x"), bytes: 1 } })
     let c = a_post(post.0, [unit])
     c.offer.kind = post.1.kind.clone()
-    let all: Vec<(str, arrtery.Parcel)> = [post.clone()]
-    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
-    let done = Placed {}
-    provide { Ledger.Memory(pages), Stall(all) } { done = order_this(board, c, [unit], board.instead_of_picked([unit], c.read.look)) ?? Placed {} }
-    m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
+    let all: Vec<(str, arrtery.Payload)> = [post.clone()]
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
+    let done = StartedDownloads {}
+    provide { DownloadStore.Memory(pages), Stall(all) } { done = download_this(context, c, [unit], context.instead_of_picked([unit], c.read.resolution)) ?? StartedDownloads {} }
+    m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
     std.sync.Shared.release_mutex(move pages)
-    done.orders.get_cloned(0)
+    done.downloads.get_cloned(0)
 }
 
 test "the owner may pick what failed before, and what was on its way gives way without blame" {
@@ -26,16 +26,16 @@ test "the owner may pick what failed before, and what was on its way gives way w
     let _ = b.chase(mut m, [u(1)], [hands("dead-1")])
     for _ in 0..4 { b.turn(mut m) }
     let failed = m.end(1)
-    // Deciding does not touch it again, and orders the next one.
+    // Deciding does not touch it again, and downloads the next one.
     let _ = b.chase(mut m, [u(1)], [hands("dead-1"), hands("good-2")])
     b.look(mut m)
     let third = b.pick(mut m, u(1), hands("dead-1"))
     let twice = b.pick(mut m, u(1), hands("dead-1"))
     b.look(mut m)
-    let (second, tried) = (m.order(2), m.pages.tried(TitleId { n: 1 }))
+    let (second, tried) = (m.download(2), m.pages.tried(TitleId { n: 1 }))
     b.end()
-    assert failed == .Some(.Bad { flaw: .Missing }) && third == .Some(OrderId { n: 3 }) && twice is .None
-    assert second.stage == .Closed { how: .Beaten } && m.order(3).urgency == .Now && !m.order(3).replaces
+    assert failed == .Some(.Bad { fault_kind: .Missing }) && third == .Some(DownloadId { n: 3 }) && twice is .None
+    assert second.stage == .Closed { how: .Beaten } && m.download(3).urgency == .Now && !m.download(3).replaces
     assert !tried.any({ t => t.end.blames() && t.prints.contains("good-2") })
 }
 test "one that is on its way for more than what was picked goes on" {
@@ -44,7 +44,7 @@ test "one that is on its way for more than what was picked goes on" {
     let _ = b.chase(mut m, [u(1), u(2), u(3)], [hands("good-pack")])
     let _ = b.pick(mut m, u(2), hands("good-2"))
     b.end()
-    assert m.order(1).is_live() && m.order(2).is_live() && m.order(2).units == [u(2)]
+    assert m.download(1).is_live() && m.download(2).is_live() && m.download(2).units == [u(2)]
 }
 test "picking a copy of what is here replaces it, once the new one has come" {
     let b = Bench.new()
@@ -52,7 +52,7 @@ test "picking a copy of what is here replaces it, once the new one has come" {
     let _ = b.chase(mut m, [u(1)], [hands("good-1")])
     for _ in 0..6 { b.turn(mut m) }
     let _ = b.pick(mut m, u(1), hands("good-2"))
-    let replaces = m.order(2).replaces
+    let replaces = m.download(2).replaces
     for _ in 0..6 { b.turn(mut m) }
     let lib = b.library()
     b.end()
@@ -62,26 +62,26 @@ test "picking a copy of what is here replaces it, once the new one has come" {
 test "a finished job that nobody ordered is filed like any other, and stays its owner's" {
     let b = Bench.new()
     let m = a_mind("a1")
-    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(fakes.Item { id: "nzo_x", title: "Theirs", parcel: fakes.parcel("good-8"), got: 3 }) }
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(fakes.Item { id: "nzo_x", title: "Theirs", payload: fakes.payload("good-8"), got: 3 }) }
     b.look(mut m)
-    let seen = m.hands.strays.clone()
-    let board = Board { units: [an_episode(a_show(1), 1, 1)], now: m.now, ..a_board(1) }
-    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
-    let ids: Vec<Option<OrderId>> = []
-    provide { Ledger.Memory(pages) } { for _ in 0..2 { ids.push(adopt(board, HANDS, seen[0], [u(101)]) ?? .None) } }
-    m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
+    let seen = m.hands.untracked_downloads.clone()
+    let context = SearchContext { units: [an_episode(a_show(1), 1, 1)], now: m.now, ..a_context(1) }
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
+    let ids: Vec<Option<DownloadId>> = []
+    provide { DownloadStore.Memory(pages) } { for _ in 0..2 { ids.push(adopt(context, HANDS, seen[0], [u(101)]) ?? .None) } }
+    m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
     std.sync.Shared.release_mutex(move pages)
     for _ in 0..3 { b.look(mut m) }
     let (left, lib, cleared) = (b.left(), b.library(), std.sync.Shared.with_mutex(b.lib) { mut l => (l.cleared.len(), l.copies) })
     b.end()
-    assert seen.map({ j => j.id.clone() }) == ["nzo_x"] && ids[0] == .Some(OrderId { n: 1 }) && ids[1] is .None
+    assert seen.map({ j => j.id.clone() }) == ["nzo_x"] && ids[0] == .Some(DownloadId { n: 1 }) && ids[1] is .None
     // Copied and not moved, and nothing of theirs was thrown away.
     assert m.end(1) == .Some(.Filed) && lib.len() == 1 && left == 1 && cleared == (0, 1)
 }
 test "that somebody's own job is there or gone says nothing about ours" {
     let b = Bench.new()
     let m = a_mind("a1")
-    m.pages.orders.push(Order { id: OrderId { n: 7 }, stage: .Held, goes_by: "nzo_y", ..a_plain_order("theirs", 5, HANDS) })
+    m.pages.downloads.push(Download { id: DownloadId { n: 7 }, stage: .Held, goes_by: "nzo_y", ..a_plain_download("theirs", 5, HANDS) })
     m.pages.last = 7
     for i in 1u64..=2 { let _ = b.chase(mut m, [u(i)], [hands("good-$i")]) }
     b.look(mut m)
@@ -92,9 +92,9 @@ test "that somebody's own job is there or gone says nothing about ours" {
 }
 
 test "whoever wants another copy does not get the same one again" {
-    let b = a_board(1)
+    let b = a_context(1)
     b.needed = []
-    b.have = [File { id: FileId { n: 1 }, title: b.title.id, units: [u(101)], place: place("tv", "x"), bytes: 1, look: .Some(.P1080), post: "The.Same" }]
+    b.have = [File { id: FileId { n: 1 }, title: b.title.id, units: [u(101)], place: place("tv", "x"), bytes: 1, resolution: .Some(.P1080), post: "The.Same" }]
     let all: Vec<Candidate> = [a_post("The.Same", [u(101)]), a_post("Another", [u(101)])]
     assert decide(b, all).all({ v => v.no == [No.Here] })
     b.again = [u(101)]
@@ -103,12 +103,12 @@ test "whoever wants another copy does not get the same one again" {
 }
 test "the copy there is is no better than itself, and a repair is one only once" {
     let h = a_house()
-    let o = Order { post: "Harbour.Lights.S01E01.REPACK2.1080p.WEB.H264-EXAMPLE", group: "EXAMPLE", ..an_order([u(101)]) }
+    let o = Download { post: "Harbour.Lights.S01E01.REPACK2.1080p.WEB.H264-EXAMPLE", group: "EXAMPLE", ..a_download([u(101)]) }
     h.put("done", "job/H.S01E01.mkv", 2 * GIG)
     let _ = h.take(o, "job", place("done", "job"), true, .None)
     let kept = h.films.clone()
     assert kept.len() == 1 && kept[0].repack == 2 && kept[0].post == o.post
-    let b = Board { advanced: Advanced { replace_by_itself: true }, needed: [], have: kept.clone(), ..a_board(1) }
+    let b = SearchContext { advanced: Advanced { replace_by_itself: true }, needed: [], have: kept.clone(), ..a_context(1) }
     let same = a_post(o.post, [u(101)])
     same.read.repack = 2
     same.read.group = "EXAMPLE"
@@ -124,30 +124,30 @@ test "the copy there is is no better than itself, and a repair is one only once"
 test "what is looked for before it is out may have been posted before that" {
     let t = a_film(1)
     let x = a_unit(t, 1, .At { secs: JAN + 9 * DAY })
-    let b = Board { title: t.clone(), units: [x.clone()], needed: [x.id], ..a_board(0) }
+    let b = SearchContext { title: t.clone(), units: [x.clone()], needed: [x.id], ..a_context(0) }
     let c = with_bytes(with_posted(a_post("early", [x.id]), JAN - DAY), 6 * GIG)
     assert only_no(b, c) == .TooEarly
     b.early = [x.id]
     assert decide(b, [c.clone()])[0].good()
-    let w = a_want(t, .All, JAN)
+    let w = a_request(t, .All, JAN)
     assert hunted_since(t, x, [w.clone()]) == .Some(JAN + 9 * DAY)
     w.early = true
     assert hunted_since(t, x, [w.clone()]) == .Some(JAN)
-    assert status(t, x, Around { wants: [w] }, JAN + 1).is == .Wanted
+    assert status(t, x, TitleState { requests: [w] }, JAN + 1).is == .Wanted
 }
 
 test "what a look came to is remembered by its best post, and when that will do" {
-    let b = a_board(1)
+    let b = a_context(1)
     b.units[0].out = .At { secs: JAN - HOUR }
     let rough = with_posted(a_post("bad", [u(101)]), JAN)
     rough.read.rough = true
-    let small = with_bytes(with_look(with_posted(a_post("small", [u(101)]), JAN), .Some(.P720)), GIG)
+    let small = with_bytes(with_resolution(with_posted(a_post("small", [u(101)]), JAN), .Some(.P720)), GIG)
     let other = Candidate { read: Match { sure: .No { said: "Another show." }, units: [u(101)] }, ..a_post("other", []) }
     let all: Vec<Candidate> = [rough.clone(), small, other]
     let f = finding(b, all, decide(b, all), u(101))
     assert f == Finding { found: 2, said: "Only 720p, waiting for better", until: JAN - HOUR + 2 * DAY }
     // Then it is time to look, though the next look would be later.
-    let h = Hunt { said: f.said.clone(), until: f.until, tries: 9, ..Hunt { unit: u(101) }.after(JAN - HOUR, f.found, f.asks, JAN) }
+    let h = SearchRecord { said: f.said.clone(), until: f.until, tries: 9, ..SearchRecord { unit: u(101) }.after(JAN - HOUR, f.found, f.asks, JAN) }
     assert h.due(JAN - HOUR, 0) == f.until && h.due(JAN - HOUR, JAN + 5) == JAN + 5
     let only: Vec<Candidate> = [rough]
     assert finding(b, only, decide(b, only), u(101)) == Finding { found: 1, said: "Cam recording" }
@@ -159,14 +159,14 @@ test "each unit says what came of looking for it, or why nobody can" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
     let a = around(t)
-    a.hunts = [Hunt { unit: e.id, looked: JAN, tries: 4, found: 2, said: "Only 720p, waiting for better", until: JAN + 60 }]
+    a.search_records = [SearchRecord { unit: e.id, looked: JAN, tries: 4, found: 2, said: "Only 720p, waiting for better", until: JAN + 60 }]
     assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Lower quality found, waiting for better · Only 720p, waiting for better", next_try: .Some(JAN + 60) }
-    a.hunts[0].until = 0
+    a.search_records[0].until = 0
     assert status(t, e, a, JAN + 5).said == "2 copies found, all rejected · Only 720p, waiting for better"
-    a.hunts[0].turn = true
-    a.hunts[0].said = ""
+    a.search_records[0].turn = true
+    a.search_records[0].said = ""
     assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Found, queued" }
-    let waits = Around { hunts: [], busy: true, wants: [a_want(t, .All, JAN - 40 * DAY)], ..around(t) }
+    let waits = TitleState { search_records: [], busy: true, requests: [a_request(t, .All, JAN - 40 * DAY)], ..around(t) }
     assert status(t, e, waits, JAN + 5) == Status { is: .Wanted, said: "Queued" }
     // What came out today does not wait for them.
     assert status(t, Unit { out: .At { secs: JAN - HOUR }, ..e.clone() }, waits, JAN + 5).said == "Searching"
@@ -179,51 +179,51 @@ test "each unit says what came of looking for it, or why nobody can" {
 test "no more is ordered at once than there is room for, and what is left is known to be there" {
     let b = Bench.new()
     let m = a_mind("a1")
-    let board = Board { desks: m.desks.clone(), ..a_board(5) }
-    board.desks[0].room = 2
+    let context = SearchContext { downloader_statuss: m.downloader_statuss.clone(), ..a_context(5) }
+    context.downloader_statuss[0].room = 2
     let all: Vec<Candidate> = []
-    let parcels: Vec<(str, arrtery.Parcel)> = []
+    let payloads: Vec<(str, arrtery.Payload)> = []
     for i in 101u64..=105 {
         let c = a_post("good-$i", [u(i)])
         c.offer.kind = fakes.KIND.clone()
         all.push(move c)
-        parcels.push(hands("good-$i"))
+        payloads.push(hands("good-$i"))
     }
-    let pages = std.sync.Shared.new_mutex(Pages {})
-    let done = Placed {}
-    provide { Ledger.Memory(pages), Stall(parcels) } { done = order_best(mut board, all, decide(board, all)) ?? Placed {} }
+    let pages = std.sync.Shared.new_mutex(MemoryDownloads {})
+    let done = StartedDownloads {}
+    provide { DownloadStore.Memory(pages), Stall(payloads) } { done = order_best(mut context, all, decide(context, all)) ?? StartedDownloads {} }
     std.sync.Shared.release_mutex(move pages)
     b.end()
-    assert done.orders.len() == 2 && done.left == [u(103), u(104), u(105)]
+    assert done.downloads.len() == 2 && done.left == [u(103), u(104), u(105)]
 }
 
-/// Orders for these units from what is on offer, with so much room in the line of each grabber.
+/// Downloads for these units from what is on offer, with so much room in the line of each downloader.
 fn placed_with(rooms: (u64, u64), paused: bool, both: bool) -> (Vec<ConnectionId>, Vec<UnitId>) {
     let b = Bench.new()
     let m = a_mind("a1")
-    let board = Board { desks: m.desks.clone(), ..a_board(3) }
-    board.desks[0].room = rooms.0
-    board.desks[1].room = rooms.1
-    if paused { board.desks[0].snag = .Some(arrtery.Snag { cause: .Setup, said: "It is paused." }) }
-    let (all, parcels): (Vec<Candidate>, Vec<(str, arrtery.Parcel)>) = ([], [])
+    let context = SearchContext { downloader_statuss: m.downloader_statuss.clone(), ..a_context(3) }
+    context.downloader_statuss[0].room = rooms.0
+    context.downloader_statuss[1].room = rooms.1
+    if paused { context.downloader_statuss[0].problem = .Some(arrtery.Problem { cause: .Setup, said: "It is paused." }) }
+    let (all, payloads): (Vec<Candidate>, Vec<(str, arrtery.Payload)>) = ([], [])
     for i in 101u64..=103 {
-        let kinds: Vec<(str, arrtery.Parcel)> = if both { [hands("good-$i"), lends("swarm:$i", 1)] } else { [hands("good-$i")] }
+        let kinds: Vec<(str, arrtery.Payload)> = if both { [hands("good-$i"), lends("swarm:$i", 1)] } else { [hands("good-$i")] }
         for k in kinds {
             let c = a_post(k.0, [u(i)])
             c.offer.kind = k.1.kind.clone()
             all.push(move c)
-            parcels.push(k.clone())
+            payloads.push(k.clone())
         }
     }
-    let pages = std.sync.Shared.new_mutex(Pages {})
-    let done = Placed {}
-    provide { Ledger.Memory(pages), Stall(parcels) } { done = order_best(mut board, all, decide(board, all)) ?? Placed {} }
-    let to = std.sync.Shared.with_mutex(pages) { mut p => p.orders.map({ o => o.grabber }) }
+    let pages = std.sync.Shared.new_mutex(MemoryDownloads {})
+    let done = StartedDownloads {}
+    provide { DownloadStore.Memory(pages), Stall(payloads) } { done = order_best(mut context, all, decide(context, all)) ?? StartedDownloads {} }
+    let to = std.sync.Shared.with_mutex(pages) { mut p => p.downloads.map({ o => o.downloader }) }
     std.sync.Shared.release_mutex(move pages)
     b.end()
     (to, done.left)
 }
-test "each grabber has a line of its own, and a full one in front of somebody who cannot work holds up nobody else" {
+test "each downloader has a line of its own, and a full one in front of somebody who cannot work holds up nobody else" {
     // Whose turn it is works, and its line is full: the rest waits for it, though the other has nothing to do.
     assert placed_with((1, 9), false, true) == ([HANDS], [u(102), u(103)])
     // It is paused. What only it can fetch waits there, and the other takes all it can.
@@ -231,25 +231,25 @@ test "each grabber has a line of its own, and a full one in front of somebody wh
     assert placed_with((2, 9), true, false) == ([HANDS, HANDS], [u(103)])
     assert placed_with((0, 1), true, true) == ([LENDS], [u(102), u(103)])
     // And what is looked for next is for whoever can work.
-    let (a, b) = (Desk { id: HANDS, accepts: [], met: true }, Desk { id: LENDS, accepts: [], met: true })
-    let off = Desk { snag: .Some(arrtery.Snag { cause: .Offline, said: "" }), ..a.clone() }
+    let (a, b) = (DownloaderStatus { id: HANDS, accepts: [], met: true }, DownloaderStatus { id: LENDS, accepts: [], met: true })
+    let off = DownloaderStatus { problem: .Some(arrtery.Problem { cause: .Offline, said: "" }), ..a.clone() }
     assert whose_turn([a.clone(), b.clone()]) is .Some(x) && x.id == HANDS && whose_turn([off.clone(), b.clone()]) is .Some(y) && y.id == LENDS
     assert whose_turn([off]) is .Some(z) && z.id == HANDS && whose_turn([]) is .None
 }
 test "copies that wait for a word do not keep a good one away, and cost as much time as others that were no good" {
     let now = JAN + 30 * DAY
-    let locked = Order { stage: .Held, moved: now, job: .Some(arrtery.Job { id: "j", title: "", state: .Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } }, got: 1 }), ..a_plain_order("a", 1, HANDS) }
-    let unnamed = Order { stage: .Held, moved: now, unsure: ["x.mkv"], job: .Some(arrtery.Job { id: "j", title: "", state: .Done, got: 1 }), ..a_plain_order("b", 1, HANDS) }
-    let desks: Vec<Desk> = [a_desk(1)]
+    let locked = Download { stage: .Held, moved: now, job: .Some(arrtery.Job { id: "j", title: "", state: .Failed { fault: arrtery.Fault { fault_kind: .Locked, said: "" } }, got: 1 }), ..a_plain_download("a", 1, HANDS) }
+    let unnamed = Download { stage: .Held, moved: now, unsure: ["x.mkv"], job: .Some(arrtery.Job { id: "j", title: "", state: .Done, got: 1 }), ..a_plain_download("b", 1, HANDS) }
+    let downloader_statuss: Vec<DownloaderStatus> = [a_downloader_status(1)]
     // So many of them, and how long after the last one it goes on.
     let cases: Vec<(u64, u64)> = [(1, 0), (2, 0), (3, 12 * HOUR), (4, DAY), (6, 4 * DAY), (12, 7 * DAY)]
     for (n, after) in cases { for o in [locked.clone(), unnamed.clone()] {
-        let all: Vec<Order> = Vec.filled(n, o.clone())
-        assert needs_more(u(1), all, desks, now + after) && (after == 0 || !needs_more(u(1), all, desks, now + after - 1))
+        let all: Vec<Download> = Vec.filled(n, o.clone())
+        assert needs_more(u(1), all, downloader_statuss, now + after) && (after == 0 || !needs_more(u(1), all, downloader_statuss, now + after - 1))
     } }
     // Three that are fetched and do not move are enough, whatever else waits for a word.
-    let slow = Order { stage: .Held, moved: JAN, job: .Some(arrtery.Job { id: "j", title: "", state: .Working { doing: "" }, got: 1 }), ..a_plain_order("c", 1, HANDS) }
-    assert needs_more(u(1), [slow.clone(), slow.clone(), locked.clone()], desks, now) && !needs_more(u(1), [slow.clone(), slow.clone(), slow, locked], desks, now)
+    let slow = Download { stage: .Held, moved: JAN, job: .Some(arrtery.Job { id: "j", title: "", state: .Working { doing: "" }, got: 1 }), ..a_plain_download("c", 1, HANDS) }
+    assert needs_more(u(1), [slow.clone(), slow.clone(), locked.clone()], downloader_statuss, now) && !needs_more(u(1), [slow.clone(), slow.clone(), slow, locked], downloader_statuss, now)
 }
 test "whatever comes first, the copy that somebody picked is taken when it comes" {
     let b = Bench.new()
@@ -258,25 +258,25 @@ test "whatever comes first, the copy that somebody picked is taken when it comes
     b.look(mut m)
     let _ = b.pick(mut m, u(1), hands("good-2"))
     // The first one gave way. It was being brought here at that moment, and is there now all the same.
-    assert m.order(2).rivals == [OrderId { n: 1 }] && m.order(1).stage is .Leaving { how: .Beaten }
-    std.sync.Shared.with_mutex(b.lib) { mut l => { l.units = [u(1)]; l.by = [OrderId { n: 1 }] } }
+    assert m.download(2).rivals == [DownloadId { n: 1 }] && m.download(1).stage is .Leaving { how: .Beaten }
+    std.sync.Shared.with_mutex(b.lib) { mut l => { l.units = [u(1)]; l.by = [DownloadId { n: 1 }] } }
     for _ in 0..8 { b.turn(mut m) }
     let lib = b.library()
     b.end()
     assert m.end(2) == .Some(.Filed) && lib == ["good-2.[a1-2]"]
 }
 test "a pick that is far larger than it said is not fetched, and why is said" {
-    let board = Board { desks: [Desk { id: HANDS, accepts: [fakes.KIND.clone()], met: true }], ..a_board(1) }
+    let context = SearchContext { downloader_statuss: [DownloaderStatus { id: HANDS, accepts: [fakes.KIND.clone()], met: true }], ..a_context(1) }
     for (said, is, fine) in [(6 * GIG, 6 * GIG, true), (6 * GIG, 12 * GIG, true), (6 * GIG, 13 * GIG, false), (0u64, 99 * GIG, true)] {
         let c = with_bytes(a_post("good-1", [u(101)]), said)
-        let post = arrtery.Parcel { bytes: is, ..fakes.parcel("good-1") }
-        let pages = std.sync.Shared.new_mutex(Pages {})
+        let post = arrtery.Payload { bytes: is, ..fakes.payload("good-1") }
+        let pages = std.sync.Shared.new_mutex(MemoryDownloads {})
         let why = ""
-        provide { Ledger.Memory(pages), Stall([("good-1", post)]) } { try { let _ = order_this(board, c, [u(101)], [])? } catch {
+        provide { DownloadStore.Memory(pages), Stall([("good-1", post)]) } { try { let _ = download_this(context, c, [u(101)], [])? } catch {
             arrtery.Fault { said, .. } => why = said
-            arrtery.Snag { said, .. } => why = said
+            arrtery.Problem { said, .. } => why = said
         } }
-        let n = std.sync.Shared.with_mutex(pages) { mut p => p.orders.len() }
+        let n = std.sync.Shared.with_mutex(pages) { mut p => p.downloads.len() }
         std.sync.Shared.release_mutex(move pages)
         assert (n == 1) == fine && (why == "") == fine && (fine || why == "Offered as ${said_bytes(said)}, is ${said_bytes(is)}")
     }

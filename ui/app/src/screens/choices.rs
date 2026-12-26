@@ -5,8 +5,8 @@ use crate::api::Failure;
 use crate::api::asks::{self, Answer, Word};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Field, Loud, chip, chips, hair, notice, sign};
-use crate::look::{Look, icons, type_};
+use crate::theme::parts::{Button, Field, Loud, chip, chips, hair, notice, sign};
+use crate::theme::{Theme, icons, type_};
 use crate::model::{Model, Slot, to_field};
 use crate::words;
 use rune::{El, Icon, TextEdit, Tx, col, row, text};
@@ -23,7 +23,7 @@ pub struct Draft {
     pub quality: Option<(Choice, Choice)>,
     pub languages: Option<Vec<String>>,
     /// The other things about subtitles: whom they are for, and which files.
-    pub deaf: Option<Deaf>,
+    pub sdh: Option<Sdh>,
     pub foreign: Option<bool>,
     pub only_new: Option<bool>,
     /// They chose the folder that the other kind has already.
@@ -51,7 +51,7 @@ fn root(kind: Kind) -> &'static str {
 
 /// Somebody chose the two folders the wrong way round, as far as anybody can tell from what is in them. It is asked in
 /// place of what each of the things in them is.
-pub fn odd(m: &Model, l: &Look) -> Option<El> {
+pub fn odd(m: &Model, l: &Theme) -> Option<El> {
     let odd = &m.recognition.value.as_ref()?.odd;
     let kind = if odd.iter().any(|o| o == "films") { Kind::Film } else { Kind::Show };
     if odd.is_empty() {
@@ -259,7 +259,7 @@ impl Model {
         Languages {
             subtitles: self.chosen_languages(),
             sound: was.and_then(|w| w.sound.clone()),
-            deaf: self.draft.deaf.or(was.map(|w| w.deaf)).unwrap_or(Deaf::Either),
+            sdh: self.draft.sdh.or(was.map(|w| w.sdh)).unwrap_or(Sdh::Either),
             foreign: self.draft.foreign.or(was.map(|w| w.foreign)).unwrap_or(false),
             only_new: self.draft.only_new.or(was.map(|w| w.only_new)).unwrap_or(false),
         }
@@ -287,7 +287,7 @@ impl Model {
 }
 
 /// The two folders, what is in them, and a way to choose others.
-pub fn folders(m: &Model, l: &Look) -> El {
+pub fn folders(m: &Model, l: &Theme) -> El {
     if m.folders.value.is_none() && m.folders.failed.is_some() {
         return missing(l, m.folders.failed.as_ref());
     }
@@ -349,7 +349,7 @@ pub fn folders(m: &Model, l: &Look) -> El {
 }
 
 /// Looking through the server's folders for one of the two.
-pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
+pub fn pick(m: &Model, l: &Theme, kind: Kind, slot: &Slot<Browse>) -> Page {
     let what = if kind == Kind::Show { "shows" } else { "films" };
     let mut list = col().key("list").w_full().role("list").label("Folders");
     let row_of = |key: String, glyph: &'static Icon, words: String, label: String, path: String| {
@@ -445,11 +445,11 @@ pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
 }
 
 pub fn gb_of(q: &Quality, c: Choice) -> Option<f64> {
-    q.choices.iter().find(|x| x.look == c.look && x.size == c.size).map(|x| x.gb_per_hour)
+    q.choices.iter().find(|x| x.resolution == c.resolution && x.size == c.size).map(|x| x.gb_per_hour)
 }
 /// "1080p, standard".
 pub fn look_and_size(c: Choice) -> String {
-    format!("{}, {}", words::look(c.look), words::size(c.size).to_lowercase())
+    format!("{}, {}", words::resolution(c.resolution), words::size(c.size).to_lowercase())
 }
 fn hours_in(free: u64, gb: f64) -> String {
     let hours = (free as f64 / 1e9 / gb) as i64;
@@ -457,7 +457,7 @@ fn hours_in(free: u64, gb: f64) -> String {
 }
 
 /// Look and size for shows and for films, as what they cost.
-pub fn quality(m: &Model, l: &Look) -> El {
+pub fn quality(m: &Model, l: &Theme) -> El {
     let mut body = col().w_full().gap(32.0);
     let (Some((tv, films)), Some(q)) = (m.chosen_quality(), m.quality.value.as_ref()) else {
         return body.child(missing(l, m.quality.failed.as_ref()));
@@ -493,18 +493,18 @@ pub fn quality(m: &Model, l: &Look) -> El {
 
 /// How sharp and how big, for one thing.
 pub fn weigh(
-    l: &Look,
+    l: &Theme,
     q: &Quality,
     words: &str,
     now: Choice,
     room: Option<String>,
     set: impl Fn(&mut Model, Choice) + Copy + 'static,
 ) -> El {
-    let mut looks: Vec<LookOf> = Vec::new();
+    let mut looks: Vec<Resolution> = Vec::new();
     let mut sizes: Vec<Size> = Vec::new();
     for c in &q.choices {
-        if !looks.contains(&c.look) {
-            looks.push(c.look);
+        if !looks.contains(&c.resolution) {
+            looks.push(c.resolution);
         }
         if !sizes.contains(&c.size) {
             sizes.push(c.size);
@@ -524,8 +524,8 @@ pub fn weigh(
             &format!("Resolution, {}", words.to_lowercase()),
             looks
                 .into_iter()
-                .map(|look| {
-                    chip(l, format!("{look:?}"), words::look(look), look == now.look, move |m: &mut Model| set(m, Choice { look, ..now }))
+                .map(|resolution| {
+                    chip(l, format!("{resolution:?}"), words::resolution(resolution), resolution == now.resolution, move |m: &mut Model| set(m, Choice { resolution, ..now }))
                 })
                 .collect::<Vec<_>>(),
         ))
@@ -544,9 +544,9 @@ pub fn weigh(
         None => out,
     }
 }
-type LookOf = crate::api::types::Look;
+type Resolution = crate::api::types::Resolution;
 /// The languages to have subtitles in, any number of them.
-pub fn languages(m: &Model, l: &Look) -> El {
+pub fn languages(m: &Model, l: &Theme) -> El {
     if m.languages.value.is_none() && m.languages.failed.is_some() {
         return missing(l, m.languages.failed.as_ref());
     }
@@ -556,7 +556,7 @@ pub fn languages(m: &Model, l: &Look) -> El {
     })
 }
 /// Every language, and any number of them chosen.
-pub fn any_languages(l: &Look, chosen: &[String], set: impl Fn(&mut Model, Vec<String>) + Copy + 'static) -> El {
+pub fn any_languages(l: &Theme, chosen: &[String], set: impl Fn(&mut Model, Vec<String>) + Copy + 'static) -> El {
     let answers = words::LANGUAGES.iter().map(|(code, name)| {
         let on = chosen.iter().any(|c| c == code);
         let mut next = chosen.to_vec();

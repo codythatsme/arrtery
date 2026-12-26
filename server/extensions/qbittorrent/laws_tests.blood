@@ -1,18 +1,18 @@
-/// The laws of every grabber, against the mock qBittorrent and over the real libcurl.
+/// The laws of every downloader, against the mock qBittorrent and over the real libcurl.
 namespace qbittorrent
 
 const WORD: str = "mock-qbittorrent-password"
 const API_KEY: str = "qbt_MockMockMockMockMockMockMoc0"
 
-fn kit_for(base: str) -> arrtery.Kit {
+fn config_for(base: str) -> arrtery.PartConfig {
     let settings = Map.new<str, str>()
     settings.insert("address", "$base/qbittorrent/")
     settings.insert("name", "admin")
     settings.insert("password", WORD.clone())
-    arrtery.Kit { settings, roots: [arrtery.Root { id: "machine", theirs: "/" }], home: "" }
+    arrtery.PartConfig { settings, roots: [arrtery.Root { id: "machine", theirs: "/" }], home: "" }
 }
 
-test "qBittorrent keeps the laws of every grabber, whichever it is and however it is given a torrent" {
+test "qBittorrent keeps the laws of every downloader, whichever it is and however it is given a torrent" {
     // Its age, the tracker, and what somebody signs in with.
     for (version, site, word) in [("5.2.0", "1", WORD.clone()), ("5.2.0", "2", API_KEY.clone()), ("5.3.0", "1", API_KEY.clone()), ("5.0.4", "2", WORD.clone()), ("4.6.7", "1", WORD.clone()), ("4.2.5", "2", WORD.clone())] {
         provide { std.sys.Host, native.C } {
@@ -20,10 +20,10 @@ test "qBittorrent keeps the laws of every grabber, whichever it is and however i
             defer python.abort()
             provide { native.Curl(.OnlyThisMachine, "") } {
                 mock.tell(base, "qbittorrent", "{\"seconds\": 6, \"version\": \"$version\"}")?
-                let kit = kit_for(base)
-                kit.settings.insert("password", word.clone())
-                provide { mock.Sharers(base, "qbittorrent", site), Qbittorrent(kit) } { trial.first()? }
-                provide { mock.Sharers(base, "qbittorrent", site), Qbittorrent(kit) } { trial.second()? }
+                let config = config_for(base)
+                config.settings.insert("password", word.clone())
+                provide { mock.Sharers(base, "qbittorrent", site), Qbittorrent(config) } { trial.first()? }
+                provide { mock.Sharers(base, "qbittorrent", site), Qbittorrent(config) } { trial.second()? }
                 assert mock.look(base, "requests?unknown=1")?.trim() == "[]"
             }
         }

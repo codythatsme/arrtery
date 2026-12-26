@@ -1,7 +1,7 @@
 //! Holds the app's types against contract/: every example is read and written back unchanged, and every
 //! body in contract/index.json is what the app would send.
 
-use arrtery_app::api::asks::{self, Answer, HowMuch, NewConnection, RawAsk, Word};
+use arrtery_app::api::asks::{self, Answer, Monitor, NewConnection, RawAsk, Word};
 use arrtery_app::api::types::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -54,10 +54,10 @@ fn every_example_is_read_whole() {
                 ["setup", "step"]
                 | ["units", _, "subtitles"]
                 | ["tracks", _]
-                | ["wants" | "strays" | "questions" | "suggestions", _]
-                | ["titles", _, "match" | "want"]
+                | ["requests" | "untracked-downloads" | "questions" | "suggestions", _]
+                | ["titles", _, "match" | "monitor"]
                 | ["recognition", ..]
-                | ["orders"],
+                | ["downloads"],
             )
             | ("POST", ["units", _, "another"] | ["connections", "order"])
             | ("PUT", ["requesters", _])
@@ -92,9 +92,9 @@ fn every_example_is_read_whole() {
             (_, ["updates"]) => round::<Updates>(file),
             ("GET", ["titles"]) => round::<Titles>(file),
             ("GET", ["titles", _]) => round::<TitleDetail>(file),
-            ("GET", ["orders"]) => round::<Orders>(file),
-            ("GET", ["wants"]) => round::<Wants>(file),
-            ("GET", ["strays"]) => round::<Strays>(file),
+            ("GET", ["downloads"]) => round::<Downloads>(file),
+            ("GET", ["requests"]) => round::<Requests>(file),
+            ("GET", ["untracked-downloads"]) => round::<UntrackedDownloads>(file),
             ("GET", ["suggestions"]) => round::<Suggestions>(file),
             ("GET", ["questions"]) => round::<Questions>(file),
             ("GET", ["plays"]) => round::<Plays>(file),
@@ -152,17 +152,17 @@ fn every_question_is_asked_as_agreed() {
     let list =
         NewConnection { part: "plex.watchlist".into(), settings: settings(&[("token", "example-token")]), ..NewConnection::default() };
     let begun = NewConnection { begin: Some("new".into()), ..list.clone() };
-    let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
+    let (tv, films) = (Choice { resolution: Resolution::P1080, size: Size::Standard }, Choice { resolution: Resolution::P1080, size: Size::Best });
     let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();
     let advanced: Advanced = serde_json::from_str(&text("advanced.json")).unwrap();
     let known: Recognition = serde_json::from_str(&text("recognition.first.json")).unwrap();
     let show: FoundWhole = serde_json::from_str(&text("found.json")).unwrap();
     let film: FoundWhole = serde_json::from_str(&text("found.film.json")).unwrap();
-    let small = Choice { look: Look::K4, size: Size::Small };
+    let small = Choice { resolution: Resolution::K4, size: Size::Small };
     let asked: Vec<RawAsk> = vec![
         asks::state().raw,
         asks::make_owner("Robin", "correct horse").raw,
-        asks::at_step(Step::Grabber).raw,
+        asks::at_step(Step::Downloader).raw,
         asks::sign_in("Robin", "correct horse").raw,
         asks::sign_in("Robin", "wrong").raw,
         asks::sign_out().raw,
@@ -184,12 +184,12 @@ fn every_question_is_asked_as_agreed() {
         asks::found(Kind::Show, &show.found.key()).raw,
         asks::found(Kind::Film, &film.found.key()).raw,
         asks::title(31).raw,
-        asks::ask_for(&film.found, HowMuch::All, None).raw,
-        asks::ask_for(&show.found, HowMuch::Season(2), Some(small)).raw,
-        asks::want(12, HowMuch::New).raw,
-        asks::want(12, HowMuch::Season(1)).raw,
-        asks::want(12, HowMuch::Unit(1215)).raw,
-        asks::want(12, HowMuch::Without(1215)).raw,
+        asks::ask_for(&film.found, Monitor::All, None).raw,
+        asks::ask_for(&show.found, Monitor::Season(2), Some(small)).raw,
+        asks::monitor(12, Monitor::New).raw,
+        asks::monitor(12, Monitor::Season(1)).raw,
+        asks::monitor(12, Monitor::Unit(1215)).raw,
+        asks::monitor(12, Monitor::Without(1215)).raw,
         asks::set_own_quality(12, Some(small)).raw,
         asks::set_own_quality(12, None).raw,
         asks::not_it(14, "/media/films/Salt and Satellites (2025)").raw,
@@ -243,9 +243,9 @@ fn every_question_is_asked_as_agreed() {
         asks::titles(&asks::Shelf { view: asks::View::Missing, ..Default::default() }).raw,
         asks::title(12).raw,
         asks::title(14).raw,
-        asks::orders().raw,
-        asks::drop_order("o7f3a", true).raw,
-        asks::wants().raw,
+        asks::downloads().raw,
+        asks::drop_download("o7f3a", true).raw,
+        asks::requests().raw,
         asks::settle_matches(12, &[("Lantern.Keepers.Special.1080p.WEB-EXAMPLE".into(), vec![1210])]).raw,
         asks::settle_matches(12, &[("Lantern.Keepers.Special.1080p.WEB-EXAMPLE".into(), vec![])]).raw,
         asks::settle_matches(
@@ -257,10 +257,10 @@ fn every_question_is_asked_as_agreed() {
         )
         .raw,
         asks::title(24).raw,
-        asks::strays().raw,
-        asks::name_stray("3-SABnzbd_nzo_g7h8i9", &[1215]).raw,
-        asks::settle_stray("3-SABnzbd_nzo_d4e5f6", true).raw,
-        asks::settle_stray("3-SABnzbd_nzo_g7h8i9", false).raw,
+        asks::untracked_downloads().raw,
+        asks::name_untracked_download("3-SABnzbd_nzo_g7h8i9", &[1215]).raw,
+        asks::settle_untracked_download("3-SABnzbd_nzo_d4e5f6", true).raw,
+        asks::settle_untracked_download("3-SABnzbd_nzo_g7h8i9", false).raw,
         asks::questions().raw,
         asks::settle_question("d3", &Answer::Removed(false)).raw,
         asks::settle_question("p41", &Answer::Password("open sesame".into())).raw,
@@ -268,11 +268,11 @@ fn every_question_is_asked_as_agreed() {
         asks::settle_question("n7", &Answer::Is(vec![])).raw,
         asks::suggestions().raw,
         asks::settle_suggestion(4, true).raw,
-        asks::want_early(31).raw,
-        asks::answer_want(71, true, None, None).raw,
-        asks::answer_want(71, true, Some(small), None).raw,
-        asks::answer_want(69, true, None, Some(asks::Only::Latest)).raw,
-        asks::answer_want(71, false, None, None).raw,
+        asks::monitor_early(31).raw,
+        asks::answer_request(71, true, None, None).raw,
+        asks::answer_request(71, true, Some(small), None).raw,
+        asks::answer_request(69, true, None, Some(asks::Only::Latest)).raw,
+        asks::answer_request(71, false, None, None).raw,
         asks::settle_question("w22", &Answer::GoOn(true)).raw,
         asks::settle_question("bfilms", &Answer::GoOn(true)).raw,
         asks::same_person(5, 2).raw,

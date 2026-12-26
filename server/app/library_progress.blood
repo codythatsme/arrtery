@@ -1,0 +1,45 @@
+/// What the tasks of the library are busy with, for whoever asks how far they are. It is only true while arrtery runs;
+/// everything that has to outlive it is in the database.
+namespace app
+
+pub struct LibraryProgress {
+    walking: u64 = 0                      // roots that are being gone through just now
+    met: u64 = 0                          // videos met on the way, in roots that were never gone through before
+    each_ms: u64 = 0                      // how long one folder took lately. 0: nobody knows yet
+    films: Option<arrtery.Problem> = .None   // why films cannot be looked up
+    shows: Option<arrtery.Problem> = .None
+}
+pub fn LibraryProgress.problem(d: LibraryProgress, kind: arrtery.Kind) -> Option<arrtery.Problem> { if kind == .Film { d.films.clone() } else { d.shows.clone() } }
+
+pub shareable service LibraryProgressStore {
+    fn now() -> LibraryProgress
+    fn walk_begins()
+    fn met(videos: u64)
+    fn walk_ends(videos: u64)
+    fn took(ms: u64)
+    /// `.None`: it works again. True when that is news.
+    fn stuck(kind: arrtery.Kind, problem: Option<arrtery.Problem>) -> bool
+}
+pub layer LibraryProgressStore.Remembered: LibraryProgressStore {
+    let all: std.sync.Mutex<LibraryProgress> = no_doing()
+    defer drop_doing(move all)
+    fn now() -> LibraryProgress { all.with { mut d => d.clone() } }
+    fn walk_begins() { all.with { mut d => { d.walking += 1 } } }
+    fn met(videos: u64) { all.with { mut d => { d.met += videos } } }
+    fn walk_ends(videos: u64) {
+        all.with { mut d => {
+            d.walking -= std.num.min(d.walking, 1)
+            d.met -= std.num.min(d.met, videos)
+        } }
+    }
+    fn took(ms: u64) { all.with { mut d => { d.each_ms = if d.each_ms == 0 { ms } else { (d.each_ms * 9 + ms) / 10 } } } }
+    fn stuck(kind: arrtery.Kind, problem: Option<arrtery.Problem>) -> bool {
+        all.with { mut d => {
+            let had = d.problem(kind)
+            if kind == .Film { d.films = problem.clone() } else { d.shows = problem.clone() }
+            (if had is .Some(a) { a.said.clone() } else { "" }) != (if problem is .Some(b) { b.said.clone() } else { "" })
+        } }
+    }
+}
+fn no_doing() -> std.sync.Mutex<LibraryProgress> { std.sync.Mutex.new(LibraryProgress {}) }
+fn drop_doing(move all: std.sync.Mutex<LibraryProgress>) { let _ = std.sync.Mutex.into_inner(move all) }

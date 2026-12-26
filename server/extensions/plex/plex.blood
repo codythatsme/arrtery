@@ -27,12 +27,12 @@ const SIGN_IN_AGAIN: str = "Plex rejects this token. Sign in again."
 
 /// Every request says who asks, always in the same words, or Plex lists a new device each time. JSON has to be asked
 /// for: they send XML otherwise.
-fn headers(kit: arrtery.Kit, token: str) -> Vec<arrtery.Pair> {
+fn headers(config: arrtery.PartConfig, token: str) -> Vec<arrtery.Pair> {
     let all = [
         arrtery.Pair { key: "Accept", value: "application/json" }
         arrtery.Pair { key: "X-Plex-Product", value: "arrtery" }
         arrtery.Pair { key: "X-Plex-Device-Name", value: "arrtery" }
-        arrtery.Pair { key: "X-Plex-Client-Identifier", value: if kit.me.is_empty() { "arrtery" } else { kit.me.clone() } }
+        arrtery.Pair { key: "X-Plex-Client-Identifier", value: if config.me.is_empty() { "arrtery" } else { config.me.clone() } }
     ]
     // In a header, never in an address: those end up in logs.
     if !token.is_empty() { all.push(arrtery.Pair { key: "X-Plex-Token", value: token.trim() }) }
@@ -43,23 +43,23 @@ fn page(start: u64, size: u64) -> Vec<arrtery.Pair> {
     [arrtery.Pair { key: "X-Plex-Container-Start", value: "$start" }, arrtery.Pair { key: "X-Plex-Container-Size", value: "$size" }]
 }
 
-fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
 
 /// What a status other than "here you are" means. `who` is "Plex" for somebody's server and "plex.tv" for theirs.
-fn refusal(status: u32, who: str) -> arrtery.Snag {
+fn refusal(status: u32, who: str) -> arrtery.Problem {
     match status {
-        401 | 498 => snag(.Login, SIGN_IN_AGAIN)
-        403 => snag(.Login, "No permission at $who. Sign in with the owner's account.")
-        429 => snag(.Offline, "$who is limiting requests, retrying")
+        401 | 498 => problem(.Login, SIGN_IN_AGAIN)
+        403 => problem(.Login, "No permission at $who. Sign in with the owner's account.")
+        429 => problem(.Offline, "$who is limiting requests, retrying")
         // It says so to every question while it starts, and while it changes its database, which can take a while.
-        503 => snag(.Offline, "$who is starting or busy, retrying")
-        _ => if status >= 500 { snag(.Offline, "$who has a problem (error $status)") } else { snag(.Unclear, "$who sent an unknown answer ($status)") }
+        503 => problem(.Offline, "$who is starting or busy, retrying")
+        _ => if status >= 500 { problem(.Offline, "$who has a problem (error $status)") } else { problem(.Unclear, "$who sent an unknown answer ($status)") }
     }
 }
 
 /// The document in an answer.
-fn document(a: arrtery.Answer, who: str) -> std.json.Doc fails { arrtery.Snag } {
-    std.json.Doc.parse_bytes(a.body) catch { _ => fail if who == "Plex" { not_plex() } else { snag(.Setup, "$who sent an unreadable answer") } }
+fn document(a: arrtery.WebResponse, who: str) -> std.json.Doc fails { arrtery.Problem } {
+    std.json.Doc.parse_bytes(a.body) catch { _ => fail if who == "Plex" { not_plex() } else { problem(.Setup, "$who sent an unreadable answer") } }
 }
 
 /// Outside names of a film or show: `Guid: [{"id": "tmdb://9000001"}]`.

@@ -28,14 +28,14 @@ test "each download ends where it belongs, and nothing else is touched" {
             let t = std.r#test.TempDir.with_prefix("arrtery-tale-")?
             defer t.close()?
             let top = std.sys.Fs.resolve(t.path())?
-            provide { native.Disk.Mock(top), native.Db.Memory, store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, app.Puts.Remembered, Steps.To(0, false) } {
+            provide { native.Disk.Mock(top), native.Db.Memory, store.DbLibrary, store.DbDownloads, app.Names.Read, Quiet, app.Now.Of(""), app.LibrarySignals.Handed, app.LibraryProgressStore.Remembered, app.Roots.Watched, app.DownloadFolders.Remembered, Steps.To(0, false) } {
                 std.sys.write_text("$top/tale", e.tale)?
                 lay_out(top, tale(e.tale))?
                 go(top)?
                 let all = things(top)?
                 let there = e.disk.clone()
                 there.sort()
-                assert on_disk(all) == there && with_word(all, "news").map({ l => arrtery.cut(l, 5, l.len()) }) == e.says && with_word(all, "order") == ["order closed filed"]
+                assert on_disk(all) == there && with_word(all, "news").map({ l => arrtery.cut(l, 5, l.len()) }) == e.says && with_word(all, "download") == ["download closed filed"]
                 // Every video that came is on the books as what it is inside, and none of what was replaced.
                 let brought = with_word(all, "file").filter({ l => l.ends_with(" of 1") })
                 assert brought.len() == with_word(all, "file").len() && brought.all({ l => l.contains(" 1080p ") }) && brought.len() == with_word(all, "inside").len()
@@ -50,7 +50,7 @@ test "a disk that is full in the middle of a season keeps what has come, says wh
         let t = std.r#test.TempDir.with_prefix("arrtery-tale-")?
         defer t.close()?
         let top = std.sys.Fs.resolve(t.path())?
-        provide { native.Disk.Mock(top), native.Db.Memory, store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, app.Puts.Remembered, Steps.To(0, false) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, store.DbLibrary, store.DbDownloads, app.Names.Read, Quiet, app.Now.Of(""), app.LibrarySignals.Handed, app.LibraryProgressStore.Remembered, app.Roots.Watched, app.DownloadFolders.Remembered, Steps.To(0, false) } {
             std.sys.write_text("$top/tale", "pack-from-afar")?
             lay_out(top, tale("pack-from-afar"))?
             // Room for the largest of them, and a little more.
@@ -58,12 +58,12 @@ test "a disk that is full in the middle of a season keeps what has come, says wh
             go(top)?
             let half = things(top)?
             assert with_word(half, "file").len() == 1 && on_disk(half).filter({ p => p.starts_with("tv/") }).len() == 1 && on_disk(half).filter({ p => p.starts_with("down/") }).len() == 5
-            let .Some(o) = core.Ledger.get(core.OrderId { n: 1 })? else { return }
-            assert o.is_live() && o.hitch is .Some(h) && h.cause == .Storage && h.said.starts_with("Disk for shows is full: 20 GB free, 20 GB kept free")
+            let .Some(o) = core.DownloadStore.get(core.DownloadId { n: 1 })? else { return }
+            assert o.is_live() && o.last_problem is .Some(h) && h.cause == .Storage && h.said.starts_with("Disk for shows is full: 20 GB free, 20 GB kept free")
             native.Drives.set_free("tv", 900_000_000_000)
             go(top)?
             let all = things(top)?
-            assert with_word(all, "file").len() == 3 && with_word(all, "order") == ["order closed filed"] && on_disk(all).filter({ p => p.starts_with("down/") }).is_empty()
+            assert with_word(all, "file").len() == 3 && with_word(all, "download") == ["download closed filed"] && on_disk(all).filter({ p => p.starts_with("down/") }).is_empty()
         }
     }
 }

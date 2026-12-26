@@ -58,7 +58,7 @@ class MockServer:
         self.connected = [] if fresh else example("connections.json")["connections"]
         self.folders = example("folders.empty.json" if fresh else "folders.json")
         self.made = {}      # folders that somebody made here, by the one they are in
-        self.wants = example("wants.json")["wants"]
+        self.requests = example("requests.json")["requests"]
         self.quality = example("quality.json")
         self.languages = dict(example("languages.json"), subtitles=["en"]) if fresh else example("languages.json")
         self.advanced = example("advanced.json")
@@ -66,8 +66,8 @@ class MockServer:
         self.updates = example("updates.json")
         self.people = example("requesters.json")["requesters"]
         self.keys = example("keys.json")["keys"]
-        self.orders = example("orders.json")
-        self.strays = example("strays.json")["strays"]
+        self.downloads = example("downloads.json")
+        self.untracked_downloads = example("untracked-downloads.json")["untracked_downloads"]
         self.suggestions = example("suggestions.json")["suggestions"]
         self.questions = [] if fresh else example("questions.json")["questions"]
         self.cards = example("titles.json")
@@ -110,9 +110,9 @@ class MockServer:
         return [d for d in left if d["videos"]]
 
     def health(self):
-        kept = ("id", "part", "name", "role", "snag")
-        roots = [{"id": k, "path": f["path"], "there": True, "free_bytes": f["free_bytes"], "snag": None} for k, f in self.folders.items() if f]
-        return {"connections": [{k: c[k] for k in kept} for c in self.connected], "roots": roots, "backups": {k: self.backups[k] for k in ("last", "snag")}}
+        kept = ("id", "part", "name", "role", "problem")
+        roots = [{"id": k, "path": f["path"], "there": True, "free_bytes": f["free_bytes"], "problem": None} for k, f in self.folders.items() if f]
+        return {"connections": [{k: c[k] for k in kept} for c in self.connected], "roots": roots, "backups": {k: self.backups[k] for k in ("last", "problem")}}
 
     def find(self, words, kind):
         """What there is by these words: the examples, and whatever else is in the library."""
@@ -318,7 +318,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                           "said": "Marked as not {} ({})".format(page["title"], page["year"]), "guesses": w.find("moth", page["kind"])}]
             return self.json({"id": 90})
         if bits == ["find"]:
-            return self.json({"looking": False, "found": w.find(query.get("words", ""), query.get("kind")), "snag": None})
+            return self.json({"looking": False, "found": w.find(query.get("words", ""), query.get("kind")), "problem": None})
         if bits[0] == "find":
             page, key = example("found.film.json" if bits[1] == "film" else "found.json"), urllib.parse.unquote(bits[2])
             for f in w.find("", None) + w.find("letters", None):
@@ -411,25 +411,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({})
         if bits[0] == "units":
             return self.json(dict(example("offers.json"), unit=int(bits[1])) if way == "GET" else {})
-        if bits == ["orders"] and way == "POST":
+        if bits == ["downloads"] and way == "POST":
             return self.json({})
         if bits[0] == "posters":
             picture = CONTRACT / "posters" / f"{int(bits[1])}.webp"
             if not picture.exists():
                 return self.refuse(404, "no_poster", "No poster")
             return self.send(200, picture.read_bytes(), "image/webp", Cache_Control="private, max-age=86400")
-        if bits == ["wants"]:
-            return self.json({"wants": w.wants})
-        if bits[0] == "wants":
-            w.wants = [x for x in w.wants if str(x["id"]) != bits[1]]
+        if bits == ["requests"]:
+            return self.json({"requests": w.requests})
+        if bits[0] == "requests":
+            w.requests = [x for x in w.requests if str(x["id"]) != bits[1]]
             return self.json({})
-        if bits == ["orders"]:
-            return self.json(w.orders)
-        if bits[0] == "orders" and way == "DELETE":
-            w.orders["now"] = [o for o in w.orders["now"] if o["id"] != bits[1]]
-            w.questions = [q for q in w.questions if q["order"] != bits[1]]
+        if bits == ["downloads"]:
+            return self.json(w.downloads)
+        if bits[0] == "downloads" and way == "DELETE":
+            w.downloads["now"] = [o for o in w.downloads["now"] if o["id"] != bits[1]]
+            w.questions = [q for q in w.questions if q["download"] != bits[1]]
             return self.json({})
-        if bits[0] in ("strays", "questions", "suggestions"):
+        if bits[0] in ("untracked_downloads", "questions", "suggestions"):
             all = getattr(w, bits[0])
             if way == "POST":
                 all[:] = [x for x in all if str(x["id"]) != urllib.parse.unquote(bits[1])]
@@ -474,7 +474,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits[:1] == ["door"]:
             w.knocks += 1
             return self.json(example("door.passed.json" if w.knocks > 1 else "door.waiting.json"))
-        if bits == ["order"]:
+        if bits == ["download"]:
             first = sorted((c for c in w.connected if c["id"] in ask["ids"]), key=lambda c: ask["ids"].index(c["id"]))
             w.connected = [first.pop(0) if c["id"] in ask["ids"] else c for c in w.connected]
             return self.json({})
@@ -488,9 +488,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if ask.get("ticket"):
             settings["token"] = {"set": True}
         if was:
-            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret}, **settings}, snag=None, name=ask.get("name") or was["name"])
+            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret}, **settings}, problem=None, name=ask.get("name") or was["name"])
             return self.json(was)
-        new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": ask.get("name") or part["name"], "role": part["role"], "settings": settings, "snag": None}
+        new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": ask.get("name") or part["name"], "role": part["role"], "settings": settings, "problem": None}
         w.connected.append(new)
         return self.json(new)
 

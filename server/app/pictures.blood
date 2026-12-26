@@ -43,12 +43,12 @@ pub fn guess_name(address: str) -> str {
 }
 
 /// Fetches one. `.None`: there is no picture at that address, and asking again soon will not help.
-fn fetch_picture(address: str) -> Option<Picture> needs { arrtery.Web } fails { arrtery.Snag } {
-    let a = arrtery.Web.send(arrtery.Ask { url: address.clone(), most: HEAVIEST, wait_ms: 20_000, changes: false })?
+fn fetch_picture(address: str) -> Option<Picture> needs { arrtery.Web } fails { arrtery.Problem } {
+    let a = arrtery.Web.send(arrtery.WebRequest { url: address.clone(), most: HEAVIEST, wait_ms: 20_000, changes: false })?
     match a.status {
         200 => as_poster(a.body)
         400 | 401 | 403 | 404 | 410 => .None
-        _ => fail arrtery.Snag { cause: .Offline, said: "Posters are unavailable (error ${a.status})" }
+        _ => fail arrtery.Problem { cause: .Offline, said: "Posters are unavailable (error ${a.status})" }
     }
 }
 fn keep_picture(home: str, name: str, p: Picture) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -58,7 +58,7 @@ fn keep_picture(home: str, name: str, p: Picture) needs { std.sys.Fs } fails { s
 }
 
 /// The poster of a title whose turn it is. False: there is none to fetch.
-fn paint_one(home: str) -> bool needs { native.Db, arrtery.Web, Now, Bell, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
+fn paint_one(home: str) -> bool needs { native.Db, arrtery.Web, Now, ChangeFeed, std.sys.Fs } fails { native.DbError, arrtery.Problem } {
     let due = store.due_posters(Now.seconds(), 1)?
     let d = due.get_view(0) ?? { return false }
     let name = ""
@@ -66,23 +66,23 @@ fn paint_one(home: str) -> bool needs { native.Db, arrtery.Web, Now, Bell, std.s
     if fetch_picture(d.address)? is .Some(p) {
         name = "${d.title}-${arrtery.cut(guess_name(d.address), 1, 9)}.${p.ending}"
         kind = p.kind.clone()
-        keep_picture(home, name, p) catch { e => fail arrtery.Snag { cause: .Storage, said: "Posters cannot be kept in ${posters_in(home)}: ${e.kind}." } }
+        keep_picture(home, name, p) catch { e => fail arrtery.Problem { cause: .Storage, said: "Posters cannot be kept in ${posters_in(home)}: ${e.kind}." } }
     }
     store.keep_poster(d, name, kind, Now.seconds())?
     if d.old != "" && d.old != name { std.sys.Fs.remove("${posters_in(home)}/${d.old}") ?? () }
-    Bell.changed(["titles", "title:${d.title}"])
+    ChangeFeed.changed(["titles", "title:${d.title}"])
     true
 }
 
 /// The pictures of what somebody is looking for, which nobody has asked arrtery to keep. False: all are here.
-fn paint_guesses(home: str, addresses: Vec<str>) -> bool needs { arrtery.Web, std.sys.Fs } fails { arrtery.Snag } {
+fn paint_guesses(home: str, addresses: Vec<str>) -> bool needs { arrtery.Web, std.sys.Fs } fails { arrtery.Problem } {
     let new = false
     for a in addresses {
         if a == "" || seen_picture(home, a) is .Some(_) { continue }
         let name = guess_name(a)
         match fetch_picture(a)? {
             .Some(p) => {
-                keep_picture(home, "$name.${p.ending}", p) catch { e => fail arrtery.Snag { cause: .Storage, said: "Posters cannot be kept in ${posters_in(home)}: ${e.kind}." } }
+                keep_picture(home, "$name.${p.ending}", p) catch { e => fail arrtery.Problem { cause: .Storage, said: "Posters cannot be kept in ${posters_in(home)}: ${e.kind}." } }
                 new = true
             }
             // Remembered as empty, or it would be asked for again with every search.
@@ -116,7 +116,7 @@ fn tidy_pictures(home: str) needs { std.sys.Fs, std.sys.Clock } {
 }
 
 /// `id` is a title's number, or what `guess_poster` gave out.
-fn poster(id: str, home: str, has: str) -> http.Response needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+fn poster(id: str, home: str, has: str) -> http.Response needs { native.Db, std.sys.Fs } fails { native.DbError } {
     let file = ""
     let n = number_from(id) ?? 0
     if n > 0 {

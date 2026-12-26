@@ -1,11 +1,11 @@
 namespace jellyfin
 
 const HOST: str = "http://192.0.2.10:8096"
-fn kit() -> arrtery.Kit {
+fn config() -> arrtery.PartConfig {
     let all: Map<str, str> = Map.new()
     all.insert("address", "192.0.2.10:8096/web/#/home")
     all.insert("key", " k\"y ")
-    arrtery.Kit { settings: all, home: "", me: "me-1", roots: [arrtery.Root { id: "films", theirs: "/media/films" }, arrtery.Root { id: "tv", theirs: "/media/tv" }] }
+    arrtery.PartConfig { settings: all, home: "", me: "me-1", roots: [arrtery.Root { id: "films", theirs: "/media/films" }, arrtery.Root { id: "tv", theirs: "/media/tv" }] }
 }
 fn get(path: str, answer: str) -> arrtery.Exchange {
     arrtery.Exchange { url: "$HOST$path", sends: [arrtery.Pair { key: "Authorization", value: "MediaBrowser Token=\"k%22y\"" }], answer: std.bytes.of_str(answer) }
@@ -34,30 +34,30 @@ test "who is watching what, how it gets there and why" {
         get("/MediaSegments/f1?includeSegmentTypes=Outro", "{\"Items\": [{\"Type\": \"Outro\", \"StartTicks\": 50000000000}]}")
         arrtery.Exchange { url: "$HOST/MediaSegments/e1?includeSegmentTypes=Outro", status: 404 }
         get("/Sessions", SESSIONS)
-    ]), Server(kit()) } {
-        let on = arrtery.MediaServer.sittings()?
+    ]), Server(config()) } {
+        let on = arrtery.MediaServer.playbacks()?
         assert on == [
-            arrtery.Sitting {
+            arrtery.Playback {
                 id: "s1", who: arrtery.Person { id: "u1", name: "robin" }
-                showing: arrtery.Showing { name: arrtery.Name { kind: .Film, title: "Paper Lanterns", year: .Some(2024), ids: [pair("tmdb", "9000001"), pair("imdb", "tt99000001")] }, place: .Some(at("films", "Paper Lanterns (2024)/a.mkv")), key: "f1" }
+                showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: "Paper Lanterns", year: .Some(2024), ids: [pair("tmdb", "9000001"), pair("imdb", "tt99000001")] }, place: .Some(at("films", "Paper Lanterns (2024)/a.mkv")), key: "f1" }
                 at_ms: 60_000, length_ms: 5_400_000, credits_ms: 5_000_000, paused: true, player: "Living room (Jellyfin Android TV)", address: "::1", captions: "de"
             }
-            arrtery.Sitting {
+            arrtery.Playback {
                 id: "s2", who: arrtery.Person { id: "u2", name: "imke" }
-                showing: arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "e1" }
+                showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "e1" }
                 at_ms: 0, length_ms: 2_700_000, video: .Converted, sound: .Remuxed, why: "limited by connection or player setting", kbps: 2_000, player: "Phone", address: "203.0.113.9", away: true
             }
         ]
-        assert arrtery.MediaServer.sittings()? == on
+        assert arrtery.MediaServer.playbacks()? == on
         assert arrtery.Canned.unmet() == []
     }
 }
 test "a server whose certificate nobody vouches for is known by its key" {
-    let k = kit()
+    let k = config()
     k.settings.insert("trust", "sha256//abc=")
     provide { arrtery.Web.Canned([get("/Sessions", "[]")]), Server(k) } {
-        assert arrtery.MediaServer.sittings()? == []
-        assert arrtery.Canned.asks()[0].trust == .Key { print: "sha256//abc=" } && trust(kit()) == .Own
+        assert arrtery.MediaServer.playbacks()? == []
+        assert arrtery.Canned.asks()[0].trust == .Key { print: "sha256//abc=" } && trust(config()) == .Own
     }
 }
 test "every reason they have is a sentence, and home is home" {
@@ -75,11 +75,11 @@ test "what goes wrong is said so that somebody can do something about it, withou
         (arrtery.Exchange { url: "$HOST/Sessions", status: 404 }, .Setup, "Include its path")
         (arrtery.Exchange { url: "$HOST/Sessions", status: 503 }, .Offline, "is starting")
         (arrtery.Exchange { url: "$HOST/Sessions", answer: b"<html>" }, .Setup, "not Jellyfin")
-        (arrtery.Exchange { url: "$HOST/Sessions", snag: .Some(snag(.Offline, "192.0.2.10:8096 is not responding")) }, .Offline, "is not responding. Is Jellyfin running")
+        (arrtery.Exchange { url: "$HOST/Sessions", problem: .Some(problem(.Offline, "192.0.2.10:8096 is not responding")) }, .Offline, "is not responding. Is Jellyfin running")
     ]
     for c in cases {
-        provide { arrtery.Web.Canned([c.0.clone()]), Server(kit()) } {
-            let r = try arrtery.MediaServer.sittings()
+        provide { arrtery.Web.Canned([c.0.clone()]), Server(config()) } {
+            let r = try arrtery.MediaServer.playbacks()
             assert r is .Err(s) && s.cause == c.1 && s.said.contains(c.2) && !s.said.contains("k\"y") && !s.said.contains("k%22y")
         }
     }
@@ -88,8 +88,8 @@ test "what goes wrong is said so that somebody can do something about it, withou
 fn seen(user: str, start: u64) -> str { "/Items?userId=$user&recursive=true&includeItemTypes=Movie%2CEpisode&filters=IsPlayed&sortBy=DatePlayed&sortOrder=Descending&fields=ProviderIds%2CPath&startIndex=$start&limit=200" }
 test "another program at that address is said to be one, before anybody is told to make a key" {
     for (body, jellyfin) in [("{\"Id\": \"a1\", \"Version\": \"12.4.0\"}", true), ("<html>", false), ("{\"Id\": \"a1\"}", false)] {
-        provide { arrtery.Web.Canned([arrtery.Exchange { url: "$HOST/Sessions", status: 401 }, arrtery.Exchange { url: "$HOST/System/Info/Public", answer: std.bytes.of_str(body) }]), Server(kit()) } {
-            let r = try arrtery.MediaServer.sittings()
+        provide { arrtery.Web.Canned([arrtery.Exchange { url: "$HOST/Sessions", status: 401 }, arrtery.Exchange { url: "$HOST/System/Info/Public", answer: std.bytes.of_str(body) }]), Server(config()) } {
+            let r = try arrtery.MediaServer.playbacks()
             assert r is .Err(s) && (s.cause == .Login) == jellyfin && s.said.contains("not Jellyfin") == !jellyfin
             assert !arrtery.Canned.asks()[1].headers.any({ h => h.key == "Authorization" }) && arrtery.Canned.unmet() == []
         }
@@ -103,15 +103,15 @@ test "the last time each of them saw each thing, oldest first, and no further ba
         get("/Users", "[{\"Id\": \"u1\", \"Name\": \"robin\"}, {\"Id\": \"u2\", \"Name\": \"imke\"}]")
         get(seen("u1", 0), first), get(seen("u1", 2), second), get(seen("u2", 0), old)
         get("/Items?ids=show1&fields=ProviderIds", "{\"Items\": [{\"Id\": \"show1\", \"ProductionYear\": 2021, \"ProviderIds\": {\"Tvdb\": \"8900001\"}}]}")
-    ]), Server(kit()) } {
+    ]), Server(config()) } {
         let robin = arrtery.Person { id: "u1", name: "robin" }
         assert arrtery.MediaServer.past(1_700_000_000)? == [
-            arrtery.Past { key: "u1 f9 1797710400", who: robin.clone(), showing: arrtery.Showing { name: arrtery.Name { kind: .Film, title: "Two Moons" }, key: "f9" }, at: 1_797_710_400 }
-            arrtery.Past { key: "u1 e1 1797796800", who: robin.clone(), showing: arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "e1" }, at: 1_797_796_800 }
+            arrtery.PastPlay { key: "u1 f9 1797710400", who: robin.clone(), showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: "Two Moons" }, key: "f9" }, at: 1_797_710_400 }
+            arrtery.PastPlay { key: "u1 e1 1797796800", who: robin.clone(), showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "e1" }, at: 1_797_796_800 }
         ]
         assert arrtery.Canned.unmet() == []
     }
-    provide { arrtery.Web.Canned([get("/Users", "[{\"Id\": \"u1\", \"Name\": \"robin\"}]"), get(seen("u1", 0), first), get(seen("u1", 2), "{\"TotalRecordCount\": 3, \"Items\": []}")]), Server(kit()) } {
+    provide { arrtery.Web.Canned([get("/Users", "[{\"Id\": \"u1\", \"Name\": \"robin\"}]"), get(seen("u1", 0), first), get(seen("u1", 2), "{\"TotalRecordCount\": 3, \"Items\": []}")]), Server(config()) } {
         assert (try arrtery.MediaServer.past(0)) is .Err(_)
     }
 }
@@ -122,7 +122,7 @@ test "it is told which files changed, each once, and which it will never look at
     provide { arrtery.Web.Canned([
         get("/Library/VirtualFolders", LIBRARIES), arrtery.Exchange { method: "POST", body: .Some(std.bytes.of_str(body)), status: 204, ..get("/Library/Media/Updated", "") }
         get("/Library/VirtualFolders", "[{\"CollectionType\": \"movies\", \"Locations\": [\"/media/films\"]}]"), arrtery.Exchange { method: "POST", body: .Some(std.bytes.of_str(body)), status: 204, ..get("/Library/Media/Updated", "") }
-    ]), Server(kit()) } {
+    ]), Server(config()) } {
         arrtery.MediaServer.changed([at("films", "A (2001)/a.mkv"), at("films", "A (2001)/a.mkv")])?
         let r = try arrtery.MediaServer.changed([at("tv", "B/Season 01/b.mkv"), at("films", "A (2001)/a.mkv")])
         assert r is .Err(s) && s.cause == .Setup && s.said.contains("/media/tv/B/Season 01")
@@ -138,7 +138,7 @@ test "a file is looked for among the newest and then by name, also when it is th
         get("/Library/VirtualFolders", LIBRARIES), get("/Items?$common&includeItemTypes=Episode&sortBy=DateCreated&sortOrder=Descending", "{\"Items\": []}")
         get("/Items?recursive=true&limit=20&includeItemTypes=Series&searchTerm=Harbour", "{\"Items\": [{\"Id\": \"show1\"}]}")
         get("/Items?$common&includeItemTypes=Episode&parentId=show1&parentIndexNumber=1&indexNumber=2", "{\"Items\": [{\"Path\": \"/media/tv/Harbour Lights/Season 1/Harbour Lights S01E02.mkv\"}]}")
-    ]), Server(kit()) } {
+    ]), Server(config()) } {
         assert arrtery.MediaServer.shows(at("films", "A (2001)/a 4K.mkv"))?
         assert arrtery.MediaServer.shows(at("tv", "Harbour Lights/Season 1/Harbour Lights S01E02.mkv"))?
         assert arrtery.Canned.unmet() == []

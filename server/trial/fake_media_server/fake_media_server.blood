@@ -1,0 +1,148 @@
+namespace fake_media_server
+
+pub struct Scene {
+    playback: u32 = 0
+    plays: u32 = 0
+    files: Vec<str> = []          // what the media server has seen
+    told: Vec<str> = []           // where it was sent to look, and has not yet
+    looked: Vec<str> = []
+    wishes: Vec<(u32, u32)> = []
+    letters: Vec<str> = []
+    hidden: bool = false
+    refusing: bool = false
+    stumbling: bool = false
+    spent: bool = false
+    turn: u64 = 0
+    fault: Bug = .None
+}
+/// Mistakes a real one could make. The laws must catch every one.
+@derive(Copy, Eq, Show) pub enum Bug {
+    None, Short, Blind, Renames, Blabs, Backwards, Everything, Silent, Eager, Mixes, Anonymous, Any, Blames, Timeless, Twice, Mute, Shrugs, Astray
+}
+
+pub const KEY: str = "s3cret-key"
+
+fn problem(c: Scene, cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: if c.fault == .Blabs { "$said (key=$KEY)" } else { said.clone() } } }
+
+/// What stands in the way of a question that needs `parts` answers. `.None`: nothing.
+fn trouble(mut c: Scene, parts: u32) -> Option<arrtery.Problem> {
+    c.turn += 1
+    if c.fault == .Blind { return .None }
+    if c.hidden { return .Some(problem(c, .Offline, "It is not responding")) }
+    if c.refusing { return .Some(problem(c, if c.fault == .Shrugs { .Unclear } else { .Login }, "It does not take the key.")) }
+    if c.stumbling && parts > 1 && c.fault != .Short { return .Some(problem(c, .Offline, "It stopped half way.")) }
+    .None
+}
+/// How many of `all` come out.
+fn whole(c: Scene, all: u32) -> u32 { if c.stumbling && c.fault == .Short { all / 2 } else if c.fault == .Blind && (c.hidden || c.refusing) { 0 } else { all } }
+
+pub layer MediaServer(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.MediaServer {
+    fn playbacks() -> Vec<arrtery.Playback> fails { arrtery.Problem } {
+        if std.sync.Shared.with_mutex(s, { mut c => trouble(mut c, 2) }) is .Some(t) { fail t }
+        std.sync.Shared.with_mutex(s) { mut c => {
+            [arrtery.Playback {
+                id: if c.fault == .Renames { "s$i.${c.turn}" } else if c.fault == .Mixes { "s" } else { "s$i" }, who: arrtery.Person { id: "p$i", name: if c.fault == .Anonymous { "" } else { "P$i" } }
+                showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: "Film $i" }, place: .Some(arrtery.Place { root: "films", path: "Film $i/f.mkv" }) }, at_ms: 1, length_ms: 9
+            } for i in 0..whole(c, c.playback)]
+        } }
+    }
+    fn past(since: u64) -> Vec<arrtery.PastPlay> fails { arrtery.Problem } {
+        if std.sync.Shared.with_mutex(s, { mut c => trouble(mut c, 2) }) is .Some(t) { fail t }
+        std.sync.Shared.with_mutex(s) { mut c => {
+            let all = [arrtery.PastPlay { key: "h$i", who: arrtery.Person { id: "p", name: "P" }, showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: "Film $i" } }, at: 1_000 + i.to_u64() * 3_600 } for i in 0..whole(c, c.plays)]
+            if c.fault == .Backwards { all.reverse() }
+            if c.fault == .Any { all } else { all.filter({ p => p.at >= since }) }
+        } }
+    }
+    fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Problem } {
+        if std.sync.Shared.with_mutex(s, { mut c => send(mut c, places) }) is .Some(t) { fail t }
+    }
+    fn shows(place: arrtery.Place) -> bool { std.sync.Shared.with_mutex(s) { mut c => c.fault == .Eager || c.files.contains(place.path) } }
+    fn held(after: str) -> arrtery.FileMatches fails { arrtery.Problem } {
+        if std.sync.Shared.with_mutex(s, { mut c => trouble(mut c, 1) }) is .Some(t) { fail t }
+        std.sync.Shared.with_mutex(s) { mut c => {
+            // One at a time.
+            let i = std.num.parse_u64(after) ?? 0
+            let out = arrtery.FileMatches {}
+            if i >= c.files.len() { return out }
+            let path = if c.fault == .Blames { "../${c.files[i]}" } else if c.fault == .Timeless { "Old/x.mkv" } else { c.files[i].clone() }
+            if c.fault != .Astray { out.there.push(arrtery.ServerFile { path: "/data/films/$path", kind: .Film }) }
+            out.files.push(arrtery.FileMatch { place: arrtery.Place { root: "films", path }, name: arrtery.Name { kind: .Film, title: "Film" } })
+            if c.fault == .Twice { out.more = "$i" } else if i + 1 < c.files.len() { out.more = "${i + 1}" }
+            out
+        } }
+    }
+}
+
+fn send(mut c: Scene, places: Vec<arrtery.Place>) -> Option<arrtery.Problem> {
+    if places.is_empty() && c.fault != .Any { return .None }
+    let t = trouble(mut c, 1)
+    if t.is_some() || c.fault == .Silent { return t }
+    for p in places {
+        if p.root != "films" && c.fault != .Everything { return .Some(problem(c, .Setup, "It does not look there.")) }
+        c.told.push(p.path.clone())
+    }
+    c.looked.push(if c.fault == .Everything { "*" } else { "a folder" })
+    .None
+}
+
+pub layer Requests(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Watchlist {
+    fn wishes() -> Vec<arrtery.WatchlistItem> fails { arrtery.Problem } {
+        if std.sync.Shared.with_mutex(s, { mut c => trouble(mut c, c.wishes.len().to_u32()) }) is .Some(t) { fail t }
+        std.sync.Shared.with_mutex(s) { mut c => {
+            let all: Vec<arrtery.WatchlistItem> = []
+            for i in 0..whole(c, c.wishes.len().to_u32()).to_u64() {
+                let (who, what) = c.wishes[i]
+                let key = if c.fault == .Renames { "$i" } else if c.fault == .Mixes { "$what" } else { "$who $what" }
+                all.push(arrtery.WatchlistItem { key, who: arrtery.Person { id: if c.fault == .Anonymous { "x" } else { "p$who" }, name: "P" }, name: arrtery.Name { kind: .Show, title: "Show $what", ids: [arrtery.Pair { key: "tvdb", value: "$what" }] } })
+            }
+            all
+        } }
+    }
+}
+
+fn in_the_way(mut c: Scene, languages: u32) -> Option<arrtery.Problem> { if c.fault == .Mute && c.spent { .Some(problem(c, .Offline, "Used up.")) } else { trouble(mut c, languages) } }
+
+pub layer Subtitles(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Subtitles {
+    fn find(about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Problem } {
+        if languages.is_empty() && std.sync.Shared.with_mutex(s, { mut c => c.fault != .Any }) { return [] }
+        if std.sync.Shared.with_mutex(s, { mut c => in_the_way(mut c, languages.len().to_u32()) }) is .Some(t) { fail t }
+        std.sync.Shared.with_mutex(s) { mut c => {
+            let all: Vec<arrtery.Caption> = []
+            if about.name.title != "Known" { return all }
+            for l in ["en", "es"] {
+                if !languages.contains(l) && c.fault != .Mixes && !(languages.is_empty() && c.fault == .Any) { continue }
+                all.push(arrtery.Caption { key: if c.fault == .Renames { "$l${c.turn}" } else { l.clone() }, language: l.clone(), title: "Known.$l" })
+            }
+            if c.stumbling && c.fault == .Short { all.truncate(1) }
+            all
+        } }
+    }
+    fn fetch(key: str) -> Vec<u8> fails { arrtery.Fault, arrtery.Problem } {
+        let (t, spent, fault) = std.sync.Shared.with_mutex(s) { mut c => (trouble(mut c, 1), c.spent, c.fault) }
+        if t is .Some(t) { fail t }
+        if spent && fault == .Blames { fail arrtery.Fault { fault_kind: .Unclear, said: "no" } }
+        if spent { fail arrtery.Problem { cause: .Offline, said: "Used up for today.", until: if fault == .Timeless { 0 } else { 99 } } }
+        if !(key is "en" | "es") && !key.starts_with("e") { if fault == .Shrugs { fail arrtery.Problem { cause: .Unclear, said: "What?" } } else { fail arrtery.Fault { fault_kind: .Missing, said: "There is no such thing." } } }
+        [1]
+    }
+    fn allowance() -> Option<arrtery.DownloadQuota> fails { arrtery.Problem } {
+        let (t, spent, fault) = std.sync.Shared.with_mutex(s) { mut c => (trouble(mut c, 1), c.spent, c.fault) }
+        if t is .Some(t) { fail t }
+        .Some(arrtery.DownloadQuota { left: if spent && fault != .Eager { 0 } else { 5 }, per_day: 5 })
+    }
+}
+
+pub layer Notifier(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Notifier {
+    fn tell(note: arrtery.Message) -> () fails { arrtery.Problem } {
+        if std.sync.Shared.with_mutex(s, { mut c => post(mut c, note) }) is .Some(t) { fail t }
+    }
+}
+fn post(mut c: Scene, note: arrtery.Message) -> Option<arrtery.Problem> {
+    let t = trouble(mut c, 1)
+    if t.is_some() { return t }
+    if c.fault == .Any && note.subject.contains("@") { return .Some(problem(c, .Unclear, "odd")) }
+    let copies: u64 = if c.fault == .Twice { 2 } else if c.fault == .Mute { 0 } else { 1 }
+    for _ in 0..copies { c.letters.push(if c.fault == .Mixes { note.subject.clone() } else { "${note.subject}: ${note.words}" }) }
+    .None
+}

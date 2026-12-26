@@ -1,10 +1,10 @@
 namespace torznab
 
-fn kit() -> arrtery.Kit {
+fn config() -> arrtery.PartConfig {
     let settings = Map.new<str, str>()
     settings.insert("address", "http://tracker.example:9696/1/")
     settings.insert("key", "s3cret")
-    arrtery.Kit { settings, roots: [], home: "" }
+    arrtery.PartConfig { settings, roots: [], home: "" }
 }
 fn told(params: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "http://tracker.example:9696/1/api?$params&apikey=s3cret", answer: std.bytes.of_str(answer) } }
 const CAPS: str = r#"<caps><server title="Example"/><limits max="100" default="100"/><searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,season,ep,tvdbid"/><movie-search available="yes" supportedParams="q,imdbid"/></searching><categories><category id="2000" name="Movies"/><category id="5000" name="TV"/></categories></caps>"#
@@ -28,7 +28,7 @@ test "an offer says who has it, what its site asks and where it is from, and no 
     let more = "${attr("seeders", "12")}${attr("infohash", std.text.upper(HASH1))}${attr("downloadvolumefactor", "0")}${attr("minimumratio", "1.05")}${attr("minimumseedtime", "172800")}<prowlarrindexer id=\"1\" type=\"private\">Tide Pool</prowlarrindexer>"
     let magnet = "<item><title>Harbour Lights S02E11</title><guid>magnet:?xt=urn:btih:$HASH1&amp;dn=x</guid><pubDate>Thu, 24 Dec 2026 18:00:00 +0000</pubDate>${attr("size", "77")}${attr("seeders", "0")}<jackettindexer id=\"open\">Open Quay</jackettindexer></item>"
     let usenet = "<item><title>Something else</title><guid>a</guid><enclosure url=\"http://x.example/a.nzb\" length=\"5\" type=\"application/x-nzb\"/></item>"
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(NEW, feed([film(LINK1, more), magnet, usenet, "<item><title>No link at all</title><guid>b</guid></item>"]))]) } { provide { Torznab(kit()) } {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(NEW, feed([film(LINK1, more), magnet, usenet, "<item><title>No link at all</title><guid>b</guid></item>"]))]) } { provide { Torznab(config()) } {
         let p = arrtery.Source.find(newest(), "")?
         assert p.offers.len() == 2 && !std.text.show(p.offers).contains("s3cret") && !p.more.contains("s3cret")
         let (a, b) = (p.offers[0].clone(), p.offers[1].clone())
@@ -38,7 +38,7 @@ test "an offer says who has it, what its site asks and where it is from, and no 
         assert b.kind == torrents.MAGNET && b.bytes == 77 && b.copies == .Some(0) && b.notes[0].value == "Open Quay"
     } }
 }
-test "half of it counts, and what a site asks for goes with the parcel" {
+test "half of it counts, and what a site asks for goes with the payload" {
     let r = sites.Raw { title: "A", link: "https://x.example/a", attrs: [arrtery.Pair { key: "downloadvolumefactor", value: "0.5" }, arrtery.Pair { key: "uploadvolumefactor", value: "2" }, arrtery.Pair { key: "minimumratio", value: "1" }, arrtery.Pair { key: "minimumseedtime", value: "3600" }] }
     assert notes_of(r).map({ n => n.value.clone() }) == ["50% counts as downloaded", "Extra upload credit"]
     for (kind, ratio, seconds, both) in [("", true, true, false), ("either", true, true, false), ("both", true, true, true), ("ratio", true, false, false), ("seedtime", false, true, false)] {
@@ -64,7 +64,7 @@ fn first() -> str needs { arrtery.Source, arrtery.Canned } {
         let p = arrtery.Source.fetch(key)?
         assert arrtery.Canned.unmet() == []
         "${p.kind} ${std.text.join(p.prints, "+")} ${p.bytes} ${std.text.join(p.extras.map({ e => "${e.key}=${e.value}" }), " ")}".trim()
-    } catch { arrtery.Fault { flaw, said } => "$flaw $said", arrtery.Snag { cause, said, .. } => "$cause $said" }
+    } catch { arrtery.Fault { fault_kind, said } => "$fault_kind $said", arrtery.Problem { cause, said, .. } => "$cause $said" }
 }
 fn at(url: str, status: u32, answer: Vec<u8>) -> arrtery.Exchange { arrtery.Exchange { url: url.clone(), status, answer: answer.clone() } }
 
@@ -85,23 +85,23 @@ test "a link leads to a torrent, or to a magnet link, and each is known by its h
         // Only the hash is known.
         ([], "<item><title>A</title><guid>a</guid>${attr("infohash", HASH1)}</item>", "x-scheme-handler/magnet btih:$HASH1 0")
     ]
-    for (more, item, said) in cases { provide { std.sys.Clock.Test, arrtery.Web.Canned(web(more, item)) } { provide { Torznab(kit()) } { assert first() == said } } }
+    for (more, item, said) in cases { provide { std.sys.Clock.Test, arrtery.Web.Canned(web(more, item)) } { provide { Torznab(config()) } { assert first() == said } } }
 }
 test "what is no torrent, or not the one that was promised, is the post's fault, and trouble at the site is not" {
     let cases: Vec<(u32, Vec<u8>, str)> = [
-        (200, b"d8:announce3:abce", "Flaw.Damaged")
-        (200, b"", "Flaw.Damaged")
-        (404, b"", "Flaw.Missing")
-        (200, torrent("Copperwing.2025.exe", 4_000_000_000), "Flaw.Unfit Program")
-        (200, torrent("Copperwing.2025.rar", 4_000_000_000), "Flaw.Unfit Packed files")
-        (200, torrent("Copperwing.2025.mkv", 90_000_000), "Flaw.Unfit Offered as 4 GB")
+        (200, b"d8:announce3:abce", "FaultKind.Damaged")
+        (200, b"", "FaultKind.Damaged")
+        (404, b"", "FaultKind.Missing")
+        (200, torrent("Copperwing.2025.exe", 4_000_000_000), "FaultKind.Unfit Program")
+        (200, torrent("Copperwing.2025.rar", 4_000_000_000), "FaultKind.Unfit Packed files")
+        (200, torrent("Copperwing.2025.mkv", 90_000_000), "FaultKind.Unfit Offered as 4 GB")
         (200, b"<!DOCTYPE html><html>Checking your browser</html>", "Cause.Offline")
         (200, b"<error code=\"429\" description=\"Request limit reached s3cret\"/>", "Cause.Offline")
         (429, b"", "Cause.Offline")
         (500, b"", "Cause.Offline")
         (401, b"", "Cause.Login")
     ]
-    for (status, body, words) in cases { provide { std.sys.Clock.Test, arrtery.Web.Canned(web([at(LINK1, status, body)], film(LINK1, ""))) } { provide { Torznab(kit()) } {
+    for (status, body, words) in cases { provide { std.sys.Clock.Test, arrtery.Web.Canned(web([at(LINK1, status, body)], film(LINK1, ""))) } { provide { Torznab(config()) } {
         let said = first()
         assert said.starts_with(words) && !said.contains("s3cret")
     } } }
@@ -113,21 +113,21 @@ test "nobody outside sends arrtery to a machine at home" {
     ] { assert leads_home(site, link) == no }
 }
 test "after a restart it is found again by what it was called" {
-    let key = provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(NEW, feed([film(LINK1, attr("infohash", HASH1))]))]) } { provide { Torznab(kit()) } { arrtery.Source.find(newest(), "")?.offers[0].key.clone() } }
+    let key = provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(NEW, feed([film(LINK1, attr("infohash", HASH1))]))]) } { provide { Torznab(config()) } { arrtery.Source.find(newest(), "")?.offers[0].key.clone() } }
     let words = "t=search&q=Copperwing%202025%201080p%20WEB%20DL%20KITE&cat=5000,2000&extended=1&limit=100"
     let body = torrent("Copperwing.2025.1080p.mkv", 4_000_000_000)
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(words, feed([film("$LINK1-2", attr("infohash", HASH1))])), at("$LINK1-2", 200, body)]) } { provide { Torznab(kit()) } {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(words, feed([film("$LINK1-2", attr("infohash", HASH1))])), at("$LINK1-2", 200, body)]) } { provide { Torznab(config()) } {
         assert arrtery.Source.fetch(key)?.bytes == 4_000_000_000 && arrtery.Canned.unmet() == []
     } }
     // It is not listed any more, and its hash is still known.
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(words, feed([]))]) } { provide { Torznab(kit()) } { assert arrtery.Source.fetch(key)?.prints == ["btih:$HASH1"] } }
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told("t=search&q=A&cat=5000,2000&extended=1&limit=100", feed([]))]) } { provide { Torznab(kit()) } {
-        for lost in ["0 - A", "nonsense"] { assert (try { std.text.show(arrtery.Source.fetch(lost)?.bytes) } catch { arrtery.Fault { flaw, .. } => "$flaw", arrtery.Snag { cause, .. } => "$cause" }) == "Flaw.Missing" }
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(words, feed([]))]) } { provide { Torznab(config()) } { assert arrtery.Source.fetch(key)?.prints == ["btih:$HASH1"] } }
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told("t=search&q=A&cat=5000,2000&extended=1&limit=100", feed([]))]) } { provide { Torznab(config()) } {
+        for lost in ["0 - A", "nonsense"] { assert (try { std.text.show(arrtery.Source.fetch(lost)?.bytes) } catch { arrtery.Fault { fault_kind, .. } => "$fault_kind", arrtery.Problem { cause, .. } => "$cause" }) == "FaultKind.Missing" }
     } }
 }
 test "somebody who pasted the address of the program and not of a site in it hears how it should look" {
     for (body, status) in [("<!doctype html><html></html>", 200u32), ("", 404)] {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { status, ..told("t=caps", body) }]) } { provide { Torznab(kit()) } {
+        provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { status, ..told("t=caps", body) }]) } { provide { Torznab(config()) } {
             assert (try arrtery.Source.find(newest(), "")) is .Err(x) && x.cause == .Setup && x.said.contains("end the address with an indexer's number")
         } }
     }

@@ -44,8 +44,8 @@ class Connecting(E2E):
         """Without the catalogues, which are there from the start."""
         return [c for c in self.all() if c["role"] != "catalogue"]
 
-    def snag(self, id):
-        return next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == id)["snag"]
+    def problem(self, id):
+        return next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == id)["problem"]
 
 
 class Trying(Connecting):
@@ -86,7 +86,7 @@ class Trying(Connecting):
         self.assertIn("“Finished downloads folder”", self.tried(qbit)["hints"][0])
         self.assertEqual(self.tried(dict(qbit, settings=dict(qbit["settings"], folder=self.mock.home + "/torrents/qbittorrent")))["hints"], [])
 
-    def test_a_grabber_with_other_names_for_folders(self):
+    def test_a_downloader_with_other_names_for_folders(self):
         # On the same machine there is nothing to say.
         self.assertEqual(self.tried(self.client())["hints"], [])
         # In a container its folder is called something that is not here, and there is a place to say what it is here.
@@ -103,7 +103,7 @@ class Trying(Connecting):
         here["settings"]["folder"] = "/nowhere/at/all"
         self.assertIn("/nowhere/at/all", self.tried(here)["hints"][0])
 
-    def test_a_grabber_whose_folder_arrtery_may_not_touch(self):
+    def test_a_downloader_whose_folder_arrtery_may_not_touch(self):
         done = os.path.join(self.mock.home, "downloads", "complete")
         os.chmod(done, 0o555)
         self.addCleanup(os.chmod, done, 0o755)
@@ -162,10 +162,10 @@ class Trying(Connecting):
         self.assertTrue(t["ok"])
         self.assertTrue(any("paused" in h.lower() for h in t["hints"]), t)
         id = self.connect(self.client())["id"]
-        self.assertEqual(self.eventually(lambda: self.snag(id))["cause"], "paused")
+        self.assertEqual(self.eventually(lambda: self.problem(id))["cause"], "paused")
         self.mock("sab", paused=0)
         self.mock("clock", advance=61)
-        self.eventually(lambda: self.snag(id) is None)
+        self.eventually(lambda: self.problem(id) is None)
 
     def test_somebody_slow_is_given_up_on_and_holds_nobody_up(self):
         self.mock("trouble", service="newznab", how="slow", seconds=60)
@@ -217,7 +217,7 @@ class Keeping(Connecting):
 
     def test_it_is_kept_and_says_no_secret(self):
         c = self.connect(self.site())
-        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.mock.port), "role": "source", "settings": {"address": self.mock.key("newznab")["address"], "key": {"set": True}}, "found": {}, "snag": None, "list": None})
+        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.mock.port), "role": "source", "settings": {"address": self.mock.key("newznab")["address"], "key": {"set": True}}, "found": {}, "problem": None, "list": None})
         self.assertEqual(self.mine(), [c])
         self.server.restart()
         self.assertEqual(self.mine(), [c])
@@ -270,7 +270,7 @@ class Keeping(Connecting):
         got = self.api("PUT", "/api/connections/{}".format(tmdb), {"part": "tmdb", "settings": {"key": self.mock.key("tmdb")["key"]}})
         self.assertEqual(got["settings"], {"key": {"set": True}})
         self.eventually(lambda: self.mock.asked("tmdb"))
-        self.assertIsNone(self.snag(tmdb))
+        self.assertIsNone(self.problem(tmdb))
         # Taken away, it only forgets what was filled in.
         self.api("DELETE", "/api/connections/{}".format(tmdb))
         self.assertEqual({c["part"]: c["settings"] for c in self.all()}, {"tmdb": {}, "tvmaze": {}})
@@ -318,7 +318,7 @@ class Secrets(Connecting):
         self.mock("trouble", service="plex", how="refuse")
         site = self.mock.key("newznab")
         seen = json.dumps([self.tried(self.site()), self.tried(self.site(address=site["address"] + "/api?apikey=" + site["key"]))])
-        self.eventually(lambda: "problem:" in self.server.tail(), wait=5)
+        self.eventually(lambda: "error:" in self.server.tail(), wait=5)
         for path in ("/api/connections", "/api/health", "/api/parts", "/api/state", "/api/keys"):
             seen += self.api.ask("GET", path).body.decode()
         self.assertIn('"set":true', seen.replace(" ", ""))
@@ -364,11 +364,11 @@ class Secrets(Connecting):
         address = self.stranger(parrot)
         seen = json.dumps(self.tried({"part": "newznab", "settings": {"address": address, "key": key}}))
         self.connect({"part": "newznab", "settings": {"address": address, "key": key}})
-        self.eventually(lambda: "problem:" in self.server.tail())
+        self.eventually(lambda: "error:" in self.server.tail())
         # And one with a password in it, as people have it behind a proxy.
         c = self.connect({"part": "sabnzbd", "settings": {"address": "http://rowan:hunter2hunter2@127.0.0.1:9/sab", "key": "k"}})
         self.assertEqual(c["settings"]["address"], "http://rowan:…@127.0.0.1:9/sab")
-        self.eventually(lambda: self.snag(c["id"]))
+        self.eventually(lambda: self.problem(c["id"]))
         seen += json.dumps([self.all(), self.api("GET", "/api/health")]) + self.server.tail(500)
         for secret in ("efgh", "hunter2"):
             self.assertNotIn(secret, seen)
@@ -434,15 +434,15 @@ class Hostile(Secrets):
             self.server.kill()
         self.mock("trouble", method="DELETE")
         self.server.start()
-        s = self.eventually(lambda: self.snag(bad), what="it to be left alone")
+        s = self.eventually(lambda: self.problem(bad), what="it to be left alone")
         self.assertIn("Crashed arrtery repeatedly", s["said"])
-        self.assertIsNone(self.snag(good))
+        self.assertIsNone(self.problem(good))
         asked = len(self.mock.asked("newznab"))
         self.mock("clock", advance="40m")
         self.never(lambda: len(self.mock.asked("newznab")) > asked, wait=3)
         # Saved again it is asked again.
         self.api("PUT", "/api/connections/{}".format(bad), self.site())
-        self.eventually(lambda: self.snag(bad) is None, what="it to be well")
+        self.eventually(lambda: self.problem(bad) is None, what="it to be well")
 
     def test_nobody_is_left_alone_for_good(self):
         """Whoever was being asked when arrtery ended for another reason comes back without its owner."""
@@ -457,10 +457,10 @@ class Hostile(Secrets):
             self.server.kill()
         self.mock("trouble", method="DELETE")
         self.server.start()
-        s = self.eventually(lambda: self.snag(id), what="it to be left alone")
+        s = self.eventually(lambda: self.problem(id), what="it to be left alone")
         self.assertAlmostEqual(s["until"] - self.mock("clock")["now"], 3600, delta=60)
         self.mock("clock", advance="61m")
-        self.eventually(lambda: self.snag(id) is None, what="it to be well")
+        self.eventually(lambda: self.problem(id) is None, what="it to be well")
 
     def test_somebody_who_wants_quiet_for_days_is_not_waited_for(self):
         for part in ("tvmaze", "tmdb"):
@@ -532,15 +532,15 @@ class Health(Connecting):
     def test_a_connection_that_breaks_and_mends(self):
         plex = self.connect(self.plex())["id"]
         self.eventually(lambda: self.mock.asked("plex"))
-        self.assertIsNone(self.snag(plex))
+        self.assertIsNone(self.problem(plex))
         self.mock("trouble", service="plex", how="away")
         self.mock("clock", advance=61)
-        s = self.eventually(lambda: self.snag(plex), what="Plex to be missed")
+        s = self.eventually(lambda: self.problem(plex), what="Plex to be missed")
         self.assertEqual((s["cause"], s["until"]), ("offline", None))
-        self.assertEqual(self.all()[-1]["snag"], s)
+        self.assertEqual(self.all()[-1]["problem"], s)
         self.mock("trouble", method="DELETE")
         self.mock("clock", advance=61)
-        self.eventually(lambda: self.snag(plex) is None, what="Plex to be well again")
+        self.eventually(lambda: self.problem(plex) is None, what="Plex to be well again")
         self.assertIn("Plex: fixed", self.server.tail())
 
     def test_a_site_is_not_asked_again_and_again(self):
@@ -556,14 +556,14 @@ class Health(Connecting):
         self.assertLessEqual(len(self.mock.asked("newznab")), before + 4)
         # A key that is no good is noticed, and not tried until the account is locked.
         self.api("PUT", "/api/connections/{}".format(id), self.site(key="wrong"))
-        self.assertEqual(self.eventually(lambda: self.snag(id))["cause"], "login")
+        self.assertEqual(self.eventually(lambda: self.problem(id))["cause"], "login")
         before = len(self.mock.asked("newznab"))
         for _ in range(3):
             self.mock("clock", advance="1h")
             time.sleep(2.5)
         self.assertEqual(len(self.mock.asked("newznab")), before)
         self.api("PUT", "/api/connections/{}".format(id), self.site())
-        self.eventually(lambda: self.snag(id) is None and len(self.mock.asked("newznab")) > before)
+        self.eventually(lambda: self.problem(id) is None and len(self.mock.asked("newznab")) > before)
 
     def test_open_pages_hear_of_it(self):
         heard = []
@@ -575,31 +575,31 @@ class Health(Connecting):
             return heard
         self.eventually(change, what="the line to be open")
         plex = self.connect(self.plex(token="wrong"))["id"]
-        self.eventually(lambda: self.snag(plex))
+        self.eventually(lambda: self.problem(plex))
         self.eventually(lambda: any({"connections", "health"} <= set(d["what"]) for e, d in heard if e == "changed"))
 
 
 class Tastes(Connecting):
     def test_quality(self):
         q = self.api("GET", "/api/quality")
-        self.assertEqual((q["tv"], q["films"]), ({"look": "1080p", "size": "standard"},) * 2)
+        self.assertEqual((q["tv"], q["films"]), ({"resolution": "1080p", "size": "standard"},) * 2)
         self.assertEqual(q["choices"], json.loads((ROOT / "contract" / "quality.json").read_text())["choices"])
-        new = {"tv": {"look": "720p", "size": "small"}, "films": {"look": "4k", "size": "best"}}
+        new = {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "4k", "size": "best"}}
         got = self.api("PUT", "/api/quality", new)
         self.assertEqual({k: got[k] for k in new}, new)
-        for bad, field in (({"look": "8k", "size": "best"}, "films"), ({"look": "4k", "size": "huge"}, "films"), ({"look": "SD", "size": "best"}, "films")):
+        for bad, field in (({"resolution": "8k", "size": "best"}, "films"), ({"resolution": "4k", "size": "huge"}, "films"), ({"look": "SD", "size": "best"}, "films")):
             self.assertEqual(self.api("PUT", "/api/quality", dict(new, films=bad), status=400)["error"]["field"], field)
         self.api("PUT", "/api/quality", {"tv": new["tv"]}, status=400)
         self.server.restart()
         self.assertEqual(self.api("GET", "/api/quality"), got)
 
     def test_languages(self):
-        rest = {"deaf": "either", "foreign": False, "only_new": False}
+        rest = {"sdh": "either", "foreign": False, "only_new": False}
         self.assertEqual(self.api("GET", "/api/languages"), dict(rest, subtitles=[], sound=None))
         self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": ["en", "NL", "en", "pt-br"], "sound": "en"}), dict(rest, subtitles=["en", "nl", "pt-br"], sound="en"))
         # What is not said stays as it was.
-        self.api("PUT", "/api/languages", {"subtitles": ["en", "nl", "pt-br"], "sound": "en", "deaf": "never", "foreign": True})
-        self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": ["en", "nl", "pt-br"], "sound": "en"})["deaf"], "never")
+        self.api("PUT", "/api/languages", {"subtitles": ["en", "nl", "pt-br"], "sound": "en", "sdh": "never", "foreign": True})
+        self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": ["en", "nl", "pt-br"], "sound": "en"})["sdh"], "never")
         for bad, field in ((["klingon"], "subtitles"), ([""], "subtitles"), (["en"] * 31, "subtitles")):
             self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": bad, "sound": None}, status=400)["error"]["field"], field)
         self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": ["en"], "sound": "x"}, status=400)["error"]["field"], "sound")

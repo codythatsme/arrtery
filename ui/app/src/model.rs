@@ -89,7 +89,7 @@ pub enum Route {
     Requests,
     Activity,
     /// A finished download that nobody can name, to say what it is.
-    Stray(String),
+    UntrackedDownload(String),
     Settings,
     Setting(Corner),
 }
@@ -122,7 +122,7 @@ pub enum Corner {
 
 const ROLES: [(Role, &str); 7] = [
     (Role::Source, "source"),
-    (Role::Grabber, "grabber"),
+    (Role::Downloader, "downloader"),
     (Role::MediaServer, "media-server"),
     (Role::Requests, "requests"),
     (Role::Subtitles, "subtitles"),
@@ -192,7 +192,7 @@ impl Route {
             ["find", "show", key] => Route::Found(Kind::Show, (*key).to_owned()),
             ["requests"] => Route::Requests,
             ["activity"] => Route::Activity,
-            ["activity", "download", id] => Route::Stray(asks::plain(id)),
+            ["activity", "download", id] => Route::UntrackedDownload(asks::plain(id)),
             ["settings", word, more @ ..] => Corner::read(word, more.first().copied()).map_or(Route::Settings, Route::Setting),
             ["settings"] => Route::Settings,
             _ => Route::Home,
@@ -216,7 +216,7 @@ impl Route {
             Route::Found(kind, key) => format!("#/find/{}/{key}", if *kind == Kind::Film { "film" } else { "show" }),
             Route::Requests => "#/requests".into(),
             Route::Activity => "#/activity".into(),
-            Route::Stray(id) => format!("#/activity/download/{}", asks::escaped(id)),
+            Route::UntrackedDownload(id) => format!("#/activity/download/{}", asks::escaped(id)),
             Route::Settings => "#/settings".into(),
             Route::Setting(corner) => format!("#/settings/{}", corner.word()),
         }
@@ -233,7 +233,7 @@ impl Route {
             | Route::Subtitles(id, _) => Route::Title(*id),
             Route::Watching(Whose::Title(id)) => Route::Title(*id),
             Route::Setting(_) => Route::Settings,
-            Route::Stray(_) => Route::Activity,
+            Route::UntrackedDownload(_) => Route::Activity,
             _ => Route::Home,
         }
     }
@@ -244,7 +244,7 @@ impl Route {
             Route::Found(..) => Route::Library,
             on if on.title().is_some() => Route::Library,
             Route::Setting(_) => Route::Settings,
-            Route::Stray(_) => Route::Activity,
+            Route::UntrackedDownload(_) => Route::Activity,
             other => other.clone(),
         }
     }
@@ -261,7 +261,7 @@ impl Route {
             Route::Setting(corner) => corner.word(),
             Route::Questions => "questions".into(),
             Route::Watching(_) => "watched".into(),
-            Route::Stray(id) => format!("stray-{id}"),
+            Route::UntrackedDownload(id) => format!("untracked_download-{id}"),
             _ => String::new(),
         }
     }
@@ -297,8 +297,8 @@ pub struct Model {
 
     pub server: Slot<ServerState>,
     pub overview: Slot<Overview>,
-    pub orders: Slot<Orders>,
-    pub wants: Slot<Wants>,
+    pub downloads: Slot<Downloads>,
+    pub requests: Slot<Requests>,
     pub now: Slot<Now>,
     /// When that came: whoever watches gets further by themselves.
     pub now_at: i64,
@@ -331,7 +331,7 @@ pub struct Model {
     /// What the languages somebody is choosing would mean for the library.
     pub outlook: Slot<Outlook>,
     /// Finished things that nobody ordered.
-    pub strays: Slot<Strays>,
+    pub untracked_downloads: Slot<UntrackedDownloads>,
     /// Copies that would be better than the ones that are here.
     pub suggestions: Slot<Suggestions>,
     pub questions: Slot<Questions>,
@@ -395,8 +395,8 @@ impl Model {
             route,
             server: Slot::default(),
             overview: Slot::default(),
-            orders: Slot::default(),
-            wants: Slot::default(),
+            downloads: Slot::default(),
+            requests: Slot::default(),
             now: Slot::default(),
             now_at: 0,
             news: Slot::default(),
@@ -425,7 +425,7 @@ impl Model {
             offers: Slot::default(),
             subtitles: Slot::default(),
             outlook: Slot::default(),
-            strays: Slot::default(),
+            untracked_downloads: Slot::default(),
             suggestions: Slot::default(),
             questions: Slot::default(),
             plays: Slot::default(),
@@ -484,7 +484,7 @@ impl Model {
             }
             Route::Library => "Library".into(),
             Route::Requests => "Requests".into(),
-            Route::Activity | Route::Stray(_) => "Activity".into(),
+            Route::Activity | Route::UntrackedDownload(_) => "Activity".into(),
             Route::Settings => "Settings".into(),
             Route::Setting(_) => {
                 key.push_str(&self.corner_place());
@@ -524,7 +524,7 @@ impl Model {
                 Some((_, key)) => tx.focus_when_shown_in(key, "open", tx.by_keys()),
                 // The first screen of all begins where every page does.
                 None if self.settled.0.is_empty() => {}
-                None => tx.focus_when_shown(crate::look::VOICE, false),
+                None => tx.focus_when_shown(crate::theme::VOICE, false),
             }
         }
         self.settled = (key, name);
@@ -549,7 +549,7 @@ impl Model {
             s.value.is_some() && s.failed.is_some()
         }
         match &self.route {
-            Route::Home => old(&self.overview) || old(&self.orders) || old(&self.now) || old(&self.wants) || old(&self.recognition),
+            Route::Home => old(&self.overview) || old(&self.downloads) || old(&self.now) || old(&self.requests) || old(&self.recognition),
             Route::Questions => old(&self.recognition) || old(&self.questions),
             Route::Watching(_) => old(&self.plays) || old(&self.totals) || old(&self.now),
             Route::Library => old(&self.titles),
@@ -559,9 +559,9 @@ impl Model {
                 self.title.get(id).is_some_and(old)
             }
             Route::Found(..) => old(&self.found),
-            Route::Requests => old(&self.wants),
-            Route::Activity => old(&self.orders) || old(&self.news),
-            Route::Stray(_) => old(&self.strays),
+            Route::Requests => old(&self.requests),
+            Route::Activity => old(&self.downloads) || old(&self.news),
+            Route::UntrackedDownload(_) => old(&self.untracked_downloads),
             Route::Settings => old(&self.health) || old(&self.connections) || old(&self.quality) || old(&self.languages),
             Route::Setting(corner) => match corner {
                 Corner::Connection(_) | Corner::Connect(_) => old(&self.connections) || old(&self.parts),
@@ -700,18 +700,18 @@ impl Model {
     fn depth(&self) -> usize {
         match &self.route {
             Route::Setting(_) => self.corner_depth(),
-            Route::Stray(_) => usize::from(self.naming.title.is_some()),
+            Route::UntrackedDownload(_) => usize::from(self.naming.title.is_some()),
             _ => 0,
         }
     }
     fn has_inside(&self) -> bool {
-        matches!(self.route, Route::Setting(_) | Route::Stray(_))
+        matches!(self.route, Route::Setting(_) | Route::UntrackedDownload(_))
     }
     /// Out of the last of them. False: there was none.
     pub(crate) fn step_out(&mut self) -> bool {
         match &self.route {
             Route::Setting(_) => self.corner_step_out(),
-            Route::Stray(_) => self.naming.title.take().is_some(),
+            Route::UntrackedDownload(_) => self.naming.title.take().is_some(),
             _ => false,
         }
     }
@@ -747,7 +747,7 @@ impl Model {
             }
             self.refused.clear();
             self.naming = Naming::default();
-            if matches!(self.route, Route::Questions | Route::Stray(_)) {
+            if matches!(self.route, Route::Questions | Route::UntrackedDownload(_)) {
                 self.look_up = TextEdit::default();
                 self.finds.forget();
             }
@@ -769,12 +769,12 @@ impl Model {
 
     /// Fetches what the screen needs. What is here already stays on screen while a newer answer comes.
     fn visit(&mut self, again: bool) {
-        self.fetch_wants(again);
+        self.fetch_requests(again);
         self.fetch_health(again);
         match self.route.clone() {
             Route::Home => {
                 self.load(asks::overview(), |m| &mut m.overview);
-                self.load(asks::orders(), |m| &mut m.orders);
+                self.load(asks::downloads(), |m| &mut m.downloads);
                 self.fetch_now();
                 self.load(asks::recognition(), |m| &mut m.recognition);
                 self.load(asks::questions(), |m| &mut m.questions);
@@ -802,8 +802,8 @@ impl Model {
             }
             Route::Title(id) => {
                 self.fetch_title(id);
-                // Which order brings which episode, for stopping it, and what it waits for.
-                self.load(asks::orders(), |m| &mut m.orders);
+                // Which download brings which episode, for stopping it, and what it waits for.
+                self.load(asks::downloads(), |m| &mut m.downloads);
                 self.load(asks::questions(), |m| &mut m.questions);
                 // It may be in one that nobody can look into.
                 self.load(asks::folders(), |m| &mut m.folders);
@@ -839,15 +839,15 @@ impl Model {
                 self.load(asks::folders(), |m| &mut m.folders);
             }
             Route::Activity => {
-                self.load(asks::orders(), |m| &mut m.orders);
+                self.load(asks::downloads(), |m| &mut m.downloads);
                 // Folders nobody can name are asked about here as well.
                 self.load(asks::recognition(), |m| &mut m.recognition);
                 self.load(asks::questions(), |m| &mut m.questions);
-                self.load(asks::strays(), |m| &mut m.strays);
+                self.load(asks::untracked_downloads(), |m| &mut m.untracked_downloads);
                 self.load(asks::suggestions(), |m| &mut m.suggestions);
                 self.load(asks::news(None), |m| &mut m.news);
             }
-            Route::Stray(_) => self.load(asks::strays(), |m| &mut m.strays),
+            Route::UntrackedDownload(_) => self.load(asks::untracked_downloads(), |m| &mut m.untracked_downloads),
             Route::Settings => {
                 self.fetch_parts();
                 self.load(asks::connections(), |m| &mut m.connections);
@@ -883,7 +883,7 @@ impl Model {
     }
     /// Whoever watches gets further between two words from the server, and the page shows it.
     fn tick(&mut self) {
-        let moving = self.now.value.as_ref().is_some_and(|n| n.sittings.iter().any(|s| !s.paused));
+        let moving = self.now.value.as_ref().is_some_and(|n| n.playbacks.iter().any(|s| !s.paused));
         if self.ticking || !moving || !matches!(self.route, Route::Home | Route::Watching(_)) {
             return;
         }
@@ -894,9 +894,9 @@ impl Model {
         });
     }
 
-    fn fetch_wants(&mut self, again: bool) {
-        if again || self.wants.untouched() || matches!(self.route, Route::Requests) {
-            self.load(asks::wants(), |m| &mut m.wants);
+    fn fetch_requests(&mut self, again: bool) {
+        if again || self.requests.untouched() || matches!(self.route, Route::Requests) {
+            self.load(asks::requests(), |m| &mut m.requests);
         }
     }
     fn fetch_health(&mut self, again: bool) {
@@ -949,7 +949,7 @@ impl Model {
     pub fn find(&mut self) {
         let (words, kind) = match self.route {
             // Of both kinds: a show in the folder with films is better said to be one than to be unknown.
-            Route::Questions | Route::Stray(_) => (self.look_up.text.clone(), None),
+            Route::Questions | Route::UntrackedDownload(_) => (self.look_up.text.clone(), None),
             _ => (self.shelf.words.clone(), self.shelf.kind),
         };
         if words.trim().chars().count() > 1 {
@@ -1105,8 +1105,8 @@ impl Model {
     fn changed(&mut self, what: &[String]) {
         let on = self.route.clone();
         let has = |word: &str| what.iter().any(|w| w == word);
-        if has("wants") {
-            self.fetch_wants(true);
+        if has("requests") {
+            self.fetch_requests(true);
         }
         // Somebody turned that switch on another page.
         if has("state") {
@@ -1115,8 +1115,8 @@ impl Model {
         if has("health") || has("connections") || has("folders") {
             self.fetch_health(true);
         }
-        if has("orders") && matches!(on, Route::Home | Route::Activity | Route::Title(_)) {
-            self.load(asks::orders(), |m| &mut m.orders);
+        if has("downloads") && matches!(on, Route::Home | Route::Activity | Route::Title(_)) {
+            self.load(asks::downloads(), |m| &mut m.downloads);
         }
         if has("overview") && on == Route::Home {
             self.load(asks::overview(), |m| &mut m.overview);
@@ -1124,8 +1124,8 @@ impl Model {
         if has("questions") && matches!(on, Route::Home | Route::Activity | Route::Questions | Route::Title(_)) {
             self.load(asks::questions(), |m| &mut m.questions);
         }
-        if has("strays") && matches!(on, Route::Activity | Route::Stray(_)) {
-            self.load(asks::strays(), |m| &mut m.strays);
+        if has("untracked_downloads") && matches!(on, Route::Activity | Route::UntrackedDownload(_)) {
+            self.load(asks::untracked_downloads(), |m| &mut m.untracked_downloads);
         }
         if has("suggestions") && on == Route::Activity {
             self.load(asks::suggestions(), |m| &mut m.suggestions);
@@ -1147,7 +1147,7 @@ impl Model {
         if on == Route::Library && what.iter().any(|w| w == "titles" || w.starts_with("title:")) {
             self.fetch_titles();
         }
-        if matches!(on, Route::Library | Route::Questions | Route::Stray(_)) && has("find") {
+        if matches!(on, Route::Library | Route::Questions | Route::UntrackedDownload(_)) && has("find") {
             self.find();
         }
         // Its picture came after it.
@@ -1162,7 +1162,7 @@ impl Model {
         {
             self.fetch_title(id);
         }
-        if matches!(on, Route::Questions | Route::Stray(_)) {
+        if matches!(on, Route::Questions | Route::UntrackedDownload(_)) {
             for id in what.iter().filter_map(|w| w.strip_prefix("title:")?.parse().ok()) {
                 if self.title.contains_key(&id) {
                     self.fetch_title(id);

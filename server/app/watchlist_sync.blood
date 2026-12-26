@@ -1,0 +1,76 @@
+/// One list of wishes, such as the watchlists of the owner and their friends. `core` says what a look at it means, and
+/// `store.heed` writes down what comes of it; here is when to look.
+namespace app
+
+/// A list is somebody's site, so it is not asked all the time. Whoever puts a film on it does not sit and wait either.
+const LIST_EVERY_MS: u64 = 300_000
+/// A password that is wrong stays wrong until somebody fills in another one.
+const LOCKED_MS: u64 = 21_600_000
+/// So many are looked up by name between two looks.
+const NAMED_AT_ONCE: u64 = 5
+
+fn leads() -> store.FactSources needs { Catalogues } { store.FactSources { films: Catalogues.lead(.Film), shows: Catalogues.lead(.Show) } }
+
+fn hear_wishes(v: ConnectionConfig) needs { arrtery.Watchlist, Deadline, ActiveStreams, Catalogues, LibrarySignals, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    let (at, fails) = (0u64, 0u64)
+    while v.goes_on()? {
+        let ms = std.sys.Clock.now() / 1_000_000
+        if (ms >= at || !CrashGuard.knows(v.id)) && v.may_ask()? {
+            store.asking(v.id, VERSION, Now.seconds())?
+            // The names of a long list are asked for one by one.
+            Deadline.have(180)
+            let r = try arrtery.Watchlist.wishes()
+            store.asked(v.id)?
+            match r {
+                .Ok(all) => {
+                    fails = 0
+                    at = std.sys.Clock.now() / 1_000_000 + v.pace(LIST_EVERY_MS, 1_000)
+                    v.heard(.None)?
+                    pass_on(store.heed(v.id, v.part, all, leads(), Now.seconds())?)
+                    name_some(v)?
+                }
+                .Err(s) => {
+                    if is_stopping(s.said) { return }
+                    fails += 1
+                    let today = Now.seconds()
+                    let wait = if s.cause == .Login { v.pace(LOCKED_MS, 5_000) } else { v.after_trouble(fails + 2, 3_600_000) }
+                    if s.until > today { wait = std.num.max(wait, std.num.min((s.until - today) * 1_000, v.pace(LOCKED_MS, 5_000))) }
+                    at = ms + wait
+                    v.heard(.Some(s))?
+                }
+            }
+        }
+        if !ActiveStreams.rest(1_000) { return }
+    }
+}
+
+/// Tells everybody who should know. Their names, episodes and pictures are fetched by the tasks of the library.
+fn pass_on(h: store.WatchlistReport) needs { LibrarySignals, ChangeFeed } {
+    if !h.changed { return }
+    let words: Vec<str> = ["requests", "requesters", "news", "titles", "overview"]
+    for t in h.titles { if words.len() < 40 { words.push("title:$t") } }
+    ChangeFeed.changed(words)
+    if !h.titles.is_empty() {
+        LibrarySignals.wake(.Reader)
+        LibrarySignals.wake(.Painter)
+    }
+}
+
+/// Wishes that say no more than a name: whoever knows what exists may know which one it is.
+fn name_some(v: ConnectionConfig) needs { Catalogues, LibrarySignals, ChangeFeed, Now, native.Db } fails { native.DbError } {
+    let now = Now.seconds()
+    for w in store.unnamed_wishes(v.id, now, NAMED_AT_ONCE)? {
+        let kind = w.name.kind
+        let found = match (try Catalogues.search(kind, words_for(kind, w.name.title, w.name.year))) {
+            .Ok(f) => f.filter({ x => x.name.kind == kind })
+            // Nobody to ask just now. That is not the item's fault.
+            .Err(_) => return
+        }
+        let name: Option<arrtery.Name> = match core.pick(kind, core.Guess { title: w.name.title.clone(), year: w.name.year }, found.map({ f => core.TitleCandidate { name: f.name.clone(), country: f.country.clone(), votes: f.votes } })) {
+            .Sure { at } => .Some(found[at].name.clone())
+            .Ask { .. } => .None
+        }
+        // It may only not be on the list yet: once a day is enough, and later once a week.
+        pass_on(store.name_watchlist_item(w.key, name, now + 86_400 * (if w.tries < 7 { 1 } else { 7 }), leads(), now)?)
+    }
+}

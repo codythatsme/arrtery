@@ -66,7 +66,7 @@ class Choosing(Folders):
             self.assertGreater(f["free_bytes"], 1000)
             self.assertTrue(os.path.exists(os.path.join(path, MARK)))
         self.assertEqual(self.api("GET", "/api/folders")["films"]["videos"], 3)
-        self.assertEqual([(r["id"], r["path"], r["there"], r["snag"]) for r in self.api("GET", "/api/health")["roots"]], [("tv", self.tv, True, None), ("films", self.films, True, None)])
+        self.assertEqual([(r["id"], r["path"], r["there"], r["problem"]) for r in self.api("GET", "/api/health")["roots"]], [("tv", self.tv, True, None), ("films", self.films, True, None)])
         # It is all still there after the worst that can happen.
         self.server.restart()
         self.assertEqual(self.api("GET", "/api/folders")["tv"]["path"], self.tv)
@@ -153,8 +153,8 @@ class ComingAndGoing(Folders):
         os.mkdir(self.films)                # what a disk leaves behind
         self.eventually(lambda: "different disk" in self.api("GET", "/api/folders")["films"]["said"], wait=15, every=0.3, what="the empty folder to be seen through")
         h = self.health("films")
-        self.assertEqual((h["there"], h["free_bytes"], h["snag"]["cause"]), (False, None, "storage"))
-        self.assertIsNone(self.health("tv")["snag"], "the other one has nothing to do with it")
+        self.assertEqual((h["there"], h["free_bytes"], h["problem"]["cause"]), (False, None, "storage"))
+        self.assertIsNone(self.health("tv")["problem"], "the other one has nothing to do with it")
         # Choosing something else for the shows does not make the empty folder right.
         other = os.path.join(self.folder, "other shows")
         os.mkdir(other)
@@ -163,7 +163,7 @@ class ComingAndGoing(Folders):
         os.rmdir(self.films)
         os.rename(aside, self.films)
         self.assertEqual(self.seen("films", there=True, counting=False)["videos"], 4)
-        self.assertIsNone(self.health("films")["snag"])
+        self.assertIsNone(self.health("films")["problem"])
         self.assertIn("is back", self.server.tail())
 
     def test_away_from_the_start(self):

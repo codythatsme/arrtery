@@ -9,23 +9,23 @@ namespace core
 
 /// We leave one small file at the top of every root we may write to. A disk that is not there takes it along, and
 /// the empty folder it leaves behind does not have it.
-@derive(Copy, Eq, Show) pub enum Mark { Never, There, Gone }
+@derive(Copy, Eq, Show) pub enum RootMarker { Never, There, Gone }
 
-pub struct Sweep {
+pub struct ScanInput {
     root: str
     at: u64
     seen: Vec<Entry> = []
     blind: Vec<str> = []                  // folders that could not be read. "" is the root itself
-    mark: Mark = .Never
-    snag: Option<arrtery.Snag> = .None    // the root could not be reached at all
-    others: u64 = 0                       // videos that were in it and are no files of ours: newcomers, trailers
+    mark: RootMarker = .Never
+    problem: Option<arrtery.Problem> = .None    // the root could not be reached at all
+    others: u64 = 0                       // videos that were in it and are no files of ours: unmatched folders, trailers
     first: bool = false                   // the owner chose another folder, and this is the first look at it
 }
 
 pub struct Moved { file: FileId, to: arrtery.Place }
 @derive(Copy) pub struct Missed { file: FileId, absent: Absence }
 @derive(Copy) pub struct Resized { file: FileId, bytes: u64 }
-pub struct Findings {
+pub struct ScanResult {
     away: str = ""                        // why nothing here was believed. Empty: the root is well
     fresh: Vec<Entry> = []                // nobody knows these
     moved: Vec<Moved> = []                // the same file under another name, or another spelling of the same name
@@ -44,8 +44,8 @@ const SURE_AFTER_LOOKS: u32 = 3
 const SURE_AFTER: u64 = 2 * DAY
 
 /// `believed` may hold files of other roots; they are passed over.
-pub fn compare_root(s: Sweep, believed: Vec<File>) -> Findings {
-    let f = Findings {}
+pub fn compare_root(s: ScanInput, believed: Vec<File>) -> ScanResult {
+    let f = ScanResult {}
     let ours: Vec<u64> = []
     for i in 0..believed.len() { if believed[i].place.root == s.root { ours.push(i) } }
     f.away = why_away(s, ours.len() + s.others)
@@ -114,7 +114,7 @@ pub fn compare_root(s: Sweep, believed: Vec<File>) -> Findings {
 /// One film in the whole library and it is not there: that is a disk that is away as often as a deleted film.
 fn is_alone(missing: u64, of: u64) -> bool { missing <= ALONE && missing < of }
 
-/// The files of one root that only the owner can say are gone, going by what the last sweep wrote down.
+/// The files of one root that only the owner can say are gone, going by what the last scan wrote down.
 /// Yes: the records end, and the units are let go, for somebody who deletes ten files does not want them back.
 pub fn gone_for_good(root: str, believed: Vec<File>) -> Vec<FileId> {
     let ours = believed.filter({ f => f.place.root == root })
@@ -124,8 +124,8 @@ pub fn gone_for_good(root: str, believed: Vec<File>) -> Vec<FileId> {
 }
 
 /// `had`: how many videos were in it, whatever they are.
-fn why_away(s: Sweep, had: u64) -> str {
-    if s.snag is .Some(x) { return x.said.clone() }
+fn why_away(s: ScanInput, had: u64) -> str {
+    if s.problem is .Some(x) { return x.said.clone() }
     if s.mark == .Gone { return "Different disk mounted" }
     if s.blind.contains("") { return "Folder cannot be read" }
     // With our mark still in it, it is the right disk and really empty. Without one, nobody can tell.
@@ -136,7 +136,7 @@ fn why_away(s: Sweep, had: u64) -> str {
 pub fn is_below(path: str, folders: Vec<str>) -> bool { folders.any({ d => path == d || path.starts_with("$d/") }) }
 
 /// Finds a believed file among what was seen. True when it is there.
-fn Findings.claim(mut f: Findings, s: Sweep, file: File, index: Vec<(str, u64)>, exact: bool, mut claimed: Vec<bool>) -> bool {
+fn ScanResult.claim(mut f: ScanResult, s: ScanInput, file: File, index: Vec<(str, u64)>, exact: bool, mut claimed: Vec<bool>) -> bool {
     let key = nfc(file.place.path)
     let (lo, hi) = (0u64, index.len())
     while lo < hi {
@@ -159,7 +159,7 @@ fn Findings.claim(mut f: Findings, s: Sweep, file: File, index: Vec<(str, u64)>,
 
 /// A file that is missing here and one of exactly its size that nobody knows there: somebody moved it. Only when
 /// there is one of each, or the name settles which is which.
-fn find_moves(mut f: Findings, s: Sweep, believed: Vec<File>, mut missing: Vec<u64>, mut fresh: Vec<u64>) -> () {
+fn find_moves(mut f: ScanResult, s: ScanInput, believed: Vec<File>, mut missing: Vec<u64>, mut fresh: Vec<u64>) -> () {
     let found: Vec<u64> = []
     for m in missing {
         let file = believed[m]

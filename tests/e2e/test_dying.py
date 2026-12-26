@@ -1,4 +1,4 @@
-"""arrtery is killed at every place in its code that has a name, and at any moment, all the way from a wish to a file in its
+"""arrtery is killed at every place in its code that has a name, and at any moment, all the way from a watchlist item to a file in its
 place with its subtitles beside it, whether it came from Usenet or as a torrent. After each death it is looked at at once:
 whatever it says then has to be true. In the end everything is here, nothing was fetched twice, and no file of anybody else
 was touched.
@@ -36,7 +36,7 @@ class Dying(Fetching):
 
     def setUp(self):
         super().setUp()
-        if "qbittorrent" in self.grabbers:
+        if "qbittorrent" in self.downloaders:
             self.mock("qbittorrent", seconds=self.seconds, days=10)
         if self.texts:
             s = self.mock.key("opensubtitles")
@@ -64,7 +64,7 @@ class Dying(Fetching):
         return [f for f in self.on_disk(folder) if os.path.join(folder, f) not in self.strangers and f.endswith(".srt") == texts]
 
     def torrents(self):
-        return self.mock("qbittorrent")["torrents"] if "qbittorrent" in self.grabbers else []
+        return self.mock("qbittorrent")["torrents"] if "qbittorrent" in self.downloaders else []
 
     def with_subtitles(self):
         """Every video has the subtitles that are wanted, once, and none lie where there is no video."""
@@ -89,7 +89,7 @@ class Dying(Fetching):
                     self.proven.add(id)
             elif u["status"] in ("wanted", "suspect"):
                 self.assertTrue(u["said"], "{} is {} and nobody says why".format(where, u["status"]))
-        for o in self.orders()["now"] + self.orders()["next"]:
+        for o in self.downloads()["now"] + self.downloads()["next"]:
             self.assertTrue(o["said"], o)
 
     def coming(self):
@@ -105,10 +105,10 @@ class Dying(Fetching):
                 out.append("{}: {} of {}. {}".format(id, len(here), n, {(u["status"], u["said"]) for u in self.units(id).values() if u["status"] not in ("here", "unwanted")}))
         return out
 
-    def parcels(self):
+    def payloads(self):
         """The posts the client was given, each as often as it began one."""
         out = self.usenet.given()
-        if "qbittorrent" in self.grabbers:
+        if "qbittorrent" in self.downloaders:
             for name, n in self.mock("qbittorrent")["given"].items():
                 out[name] = out.get(name, 0) + n
         return out
@@ -129,10 +129,10 @@ class Dying(Fetching):
     def let_an_hour_pass(self):
         """Killed three times in a row while it asked somebody, arrtery leaves them alone for an hour, and says so. That is
         right, and here it can happen: the first to be killed are those who ask."""
-        if any("Crashed arrtery repeatedly" in ((c["snag"] or {}).get("said") or "") for c in self.api("GET", "/api/health")["connections"]):
+        if any("Crashed arrtery repeatedly" in ((c["problem"] or {}).get("said") or "") for c in self.api("GET", "/api/health")["connections"]):
             # What the others have on its way comes first. Those that wait for whom is left alone would wait for ever.
             try:
-                self.eventually(lambda: self.orders()["now"] == [], wait=5, every=0.3)
+                self.eventually(lambda: self.downloads()["now"] == [], wait=5, every=0.3)
             except AssertionError:
                 pass
             self.mock("clock", advance="61m")
@@ -143,7 +143,7 @@ class Dying(Fetching):
         try:
             self.eventually(lambda: not self.coming() and not self.missing() or self.let_an_hour_pass(), wait=wait, every=0.5)
         except AssertionError:
-            self.fail("not here after {} seconds, after dying at {}:\n{}\n{}\n{}".format(wait, self.deaths, "\n".join(self.missing()), self.orders(), "\n".join(self.news()[:30])))
+            self.fail("not here after {} seconds, after dying at {}:\n{}\n{}\n{}".format(wait, self.deaths, "\n".join(self.missing()), self.downloads(), "\n".join(self.news()[:30])))
 
     def well(self, wait=90):
         """Everything came, once, and nothing is left behind anywhere."""
@@ -151,9 +151,9 @@ class Dying(Fetching):
         if self.unanswered is not None:
             self.ask_for_one(self.unanswered)
         self.arrive(wait)
-        self.eventually(lambda: self.orders()["now"] == [], what="every order to end")
+        self.eventually(lambda: self.downloads()["now"] == [], what="every download to end")
         self.truthful(everything=True)
-        self.assertEqual({k: n for k, n in self.parcels().items() if n > 1}, {}, "these were asked for twice, after dying at {}".format(self.deaths))
+        self.assertEqual({k: n for k, n in self.payloads().items() if n > 1}, {}, "these were asked for twice, after dying at {}".format(self.deaths))
         if clients.OWN:
             # What was on its way when it died comes once more: two or three articles each time, and never as many as this.
             again = sum(g["again"] for g in self.mock("news")["given"].values())
@@ -180,7 +180,7 @@ class Dying(Fetching):
         news = self.news()
         # What was just being opened when arrtery ended, three times in a row, is left alone. That is right, and here it is luck.
         with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
-            spared = [what for what, in db.execute("SELECT json_extract(rest, '$.what') FROM orders WHERE rest LIKE '%Skipped, caused crashes%'")]
+            spared = [what for what, in db.execute("SELECT json_extract(rest, '$.what') FROM downloads WHERE rest LIKE '%Skipped, caused crashes%'")]
         db.close()
         blamed = [n for n in news if ("copy failed" in n or "Vanished" in n or "vanished" in n) and "Skipped, caused crashes" not in n and not any(what in n for what in spared)]
         self.assertEqual([n for n in blamed if "Incomplete" not in n or not any(t in n for t in self.dead)], [], "no upload is to blame")
@@ -188,20 +188,20 @@ class Dying(Fetching):
         self.assertEqual(sorted(ready), sorted(set(ready)), "said twice")
         with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
-            self.assertEqual(db.execute("SELECT count(*) FROM orders WHERE stage <> 'closed'").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM downloads WHERE stage <> 'closed'").fetchone(), (0,))
             self.assertEqual(db.execute("SELECT count(*) FROM filing WHERE NOT done").fetchone(), (0,))
         db.close()
         self.no_strangers()
 
     # Ways to die -------------------------------------------------------------------------------------------------
 
-    def die(self, order, keep_busy, wait=40):
+    def die(self, download, keep_busy, wait=40):
         """Until it has died as it was told to. `keep_busy` gives it something to do when it has nothing left."""
-        self.server.pull(*(self.always + ["die " + order]))
+        self.server.pull(*(self.always + ["die " + download]))
         end, look = time.monotonic() + wait * harness.SLOW, time.monotonic() + 5
         while self.server.alive():
             if time.monotonic() > end:
-                self.fail("{} was not reached within {} seconds. Before: {}\n{}\n{}".format(order, wait, self.deaths, self.orders(), self.missing()))
+                self.fail("{} was not reached within {} seconds. Before: {}\n{}\n{}".format(download, wait, self.deaths, self.downloads(), self.missing()))
             try:
                 if self.coming() < 2:
                     keep_busy()
@@ -224,7 +224,7 @@ class Dying(Fetching):
 class Everything(Dying):
     """Usenet, torrents and subtitles."""
     sites = ("newznab", "torznab")
-    grabbers = ("sabnzbd", "qbittorrent")
+    downloaders = ("sabnzbd", "qbittorrent")
     texts = ("en",)
 
     def from_both(self, films):
@@ -246,7 +246,7 @@ class OnOneDisk(Everything):
             self.next_film()
         self.arrive()
         # The last of them is tidying up, a moment after the film is here.
-        want = {w + p for p in ("order.open", "order.asked", "order.held", "order.leaving", "order.closed", "site.find", "site.fetch", "job.put", "job.drop", "filing.begin", "filing.finish",
+        want = {w + p for p in ("download.open", "download.asked", "download.held", "download.leaving", "download.closed", "site.find", "site.fetch", "job.put", "job.drop", "filing.begin", "filing.finish",
                                 "disk.folder", "disk.rename", "disk.link", "disk.remove") for w in ("before ", "after ")}
         self.eventually(lambda: want <= self.places(), what="each place to be passed")
         known = self.places()
@@ -269,11 +269,11 @@ class OnTwoDisks(Dying):
     def next_episode(self):
         id, n = self.asked[0]
         which = "{}x{:02d}".format(1 + n // 8, 1 + n % 8)
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": self.units(id)[which]["id"]})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": self.units(id)[which]["id"]})
         self.asked[0] = (id, n + 1)
 
     def test_at_every_place_of_a_copy(self):
-        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "1080p", "size": "standard"}})
         for p in self.mock("posts?title=kettle-and-co"):
             self.mock("posts/" + p["id"], trouble="dead")
         for i in range(24):
@@ -282,7 +282,7 @@ class OnTwoDisks(Dying):
             for group in ("SMALL", "SPARE"):
                 self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S{:02d}E{:02d}.720p.WEB-DL.H.264-{}".format(season, episode, group), group=group, units=["kettle-and-co/s{:02d}e{:02d}".format(season, episode)], look=720, bytes=230_000_000)
         self.server.pull(*self.always)
-        self.asked.append((self.ask_for("kettle-and-co", want="none"), 0))
+        self.asked.append((self.ask_for("kettle-and-co", monitor="none"), 0))
         self.eventually(lambda: self.units(self.asked[0][0]))
         for _ in range(2):
             self.next_episode()
@@ -316,7 +316,7 @@ class AtAnyMoment(Everything):
             for t in films[0::2]:
                 self.mock("articles", title=t, lacks=1)
         self.films_left = luck.sample(films, len(films)) if LONG else luck.sample(films, 16)
-        self.asked.append((self.ask_for("moth-department", want="season", season=2), 8))
+        self.asked.append((self.ask_for("moth-department", monitor="season", season=2), 8))
 
         def more():
             if self.films_left:

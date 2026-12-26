@@ -187,7 +187,7 @@ pub fn settle(rt: &mut Runtime<Model>) {
 fn many_tongues() -> String {
     let mut t: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("title.film.json")).unwrap()).unwrap();
     let file = &mut t["unit"]["file"];
-    let track = |id: u64, language: &str, inside: bool, ours: bool| serde_json::json!({"id": id, "kind": "subtitles", "language": language, "inside": inside, "for_deaf": id == 301, "foreign_only": false, "pictures": inside, "ours": ours});
+    let track = |id: u64, language: &str, inside: bool, ours: bool| serde_json::json!({"id": id, "kind": "subtitles", "language": language, "inside": inside, "for_sdh": id == 301, "foreign_only": false, "pictures": inside, "ours": ours});
     let mut all: Vec<_> = ["en", "de", "fr", "es", "it", "da", "sv", "no", "fi", "pt", "ja"]
         .iter()
         .zip(301..)
@@ -219,7 +219,7 @@ fn no_subtitle_site() -> String {
 fn nothing_of_ours(name: &str) -> String {
     let mut all = example(name);
     let plex = &mut all["connections"][0];
-    plex["snag"] = serde_json::json!({"cause": "setup", "until": null, "said": "Plex uses other folder names: films in /data/movies, shows in /data/series. Enter them here."});
+    plex["problem"] = serde_json::json!({"cause": "setup", "until": null, "said": "Plex uses other folder names: films in /data/movies, shows in /data/series. Enter them here."});
     if plex["found"].is_object() {
         plex["found"] = serde_json::json!({});
     }
@@ -245,7 +245,7 @@ fn setup(name: &'static str, step: Step) -> Scene {
             let when = match c["role"].as_str().unwrap() {
                 "media_server" => Step::MediaServer,
                 "source" => Step::Source,
-                "grabber" => Step::Grabber,
+                "downloader" => Step::Downloader,
                 "subtitles" => Step::Subtitles,
                 _ => return false,
             };
@@ -256,11 +256,11 @@ fn setup(name: &'static str, step: Step) -> Scene {
     scene.with("GET /api/connections", Says::Body(200, serde_json::json!({"connections": so_far}).to_string()))
 }
 
-/// The orders of the examples, with the disk full under the first.
+/// The downloads of the examples, with the disk full under the first.
 pub fn full_disk() -> String {
-    let mut orders: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("orders.json")).unwrap()).unwrap();
-    orders["now"][0]["snag"] = serde_json::json!({"cause": "storage", "said": "Disk for shows is full", "until": null});
-    orders.to_string()
+    let mut downloads: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("downloads.json")).unwrap()).unwrap();
+    downloads["now"][0]["problem"] = serde_json::json!({"cause": "storage", "said": "Disk for shows is full", "until": null});
+    downloads.to_string()
 }
 
 const NO_TITLES: &str = r#"{"titles":[],"total":0,"here":0,"next":null,"unknown":0,"unnamed":[]}"#;
@@ -271,7 +271,7 @@ fn example(name: &str) -> serde_json::Value {
 /// The first day, with somebody outside not answering.
 fn stuck() -> String {
     let mut known = example("recognition.first.json");
-    known["snag"] = serde_json::json!({"cause": "offline", "said": "TMDB is not responding", "until": NOW + 900});
+    known["problem"] = serde_json::json!({"cause": "offline", "said": "TMDB is not responding", "until": NOW + 900});
     known["left_s"] = serde_json::Value::Null;
     known.to_string()
 }
@@ -345,11 +345,11 @@ fn keyless_parts() -> String {
 }
 const NO_KEY: &str = r#"{"cause":"setup","said":"Needed for films","until":null}"#;
 fn only_tmdb() -> String {
-    format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{{}},"snag":{NO_KEY}}}]}}"#)
+    format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{{}},"problem":{NO_KEY}}}]}}"#)
 }
 fn health_without_key() -> String {
     format!(
-        r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{NO_KEY}}}],"roots":[],"backups":{{"last":null,"snag":null}}}}"#
+        r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","problem":{NO_KEY}}}],"roots":[],"backups":{{"last":null,"problem":null}}}}"#
     )
 }
 fn one_title() -> String {
@@ -392,7 +392,7 @@ fn between_seasons() -> String {
             ("2027-05-23".into(), serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null);
     }
     show["seasons"].as_array_mut().unwrap().insert(0, next);
-    (show["status"], show["want"]) = ("here".into(), "new".into());
+    (show["status"], show["monitor"]) = ("here".into(), "new".into());
     show["said"] = format!("Up to date · season {number} from 23 May 2027").into();
     show.to_string()
 }
@@ -432,37 +432,37 @@ fn one_question(n: usize) -> Says {
     let all = example("questions.json");
     Says::Body(200, serde_json::json!({"questions": [all["questions"][n]]}).to_string())
 }
-/// An order that waits for a word: the one the first question is about.
-fn locked_order() -> String {
-    let mut orders = example("orders.json");
-    let mut order = orders["now"][2].clone();
+/// A download that waits for a word: the one the first question is about.
+fn locked_download() -> String {
+    let mut downloads = example("downloads.json");
+    let mut download = downloads["now"][2].clone();
     let q = &example("questions.json")["questions"][0];
-    order["id"] = q["order"].clone();
-    order["question"] = q["id"].clone();
-    order["title"] = q["title"].clone();
-    order["unit"] = 1800.into();
-    order["label"] = serde_json::Value::Null;
-    order["name"] = q["name"].clone();
-    order["snag"] = serde_json::Value::Null;
-    order["said"] = "Password needed".into();
-    orders["now"].as_array_mut().unwrap().push(order);
-    orders["next"].as_array_mut().unwrap().pop();
-    orders.to_string()
+    download["id"] = q["download"].clone();
+    download["question"] = q["id"].clone();
+    download["title"] = q["title"].clone();
+    download["unit"] = 1800.into();
+    download["label"] = serde_json::Value::Null;
+    download["name"] = q["name"].clone();
+    download["problem"] = serde_json::Value::Null;
+    download["said"] = "Password needed".into();
+    downloads["now"].as_array_mut().unwrap().push(download);
+    downloads["next"].as_array_mut().unwrap().pop();
+    downloads.to_string()
 }
-/// Somebody whose grabber was busy for years before arrtery came.
-fn many_strays() -> String {
-    let mut all = example("strays.json");
-    let one = all["strays"][0].clone();
+/// Somebody whose downloader was busy for years before arrtery came.
+fn many_untracked_downloads() -> String {
+    let mut all = example("untracked-downloads.json");
+    let one = all["untracked_downloads"][0].clone();
     for i in 0..40 {
         let mut more = one.clone();
         more["id"] = format!("3-nzo_{i}").into();
-        all["strays"].as_array_mut().unwrap().push(more);
+        all["untracked_downloads"].as_array_mut().unwrap().push(more);
     }
     all.to_string()
 }
 fn one_watching() -> String {
     let mut now = example("now.json");
-    now["sittings"].as_array_mut().unwrap().truncate(1);
+    now["playbacks"].as_array_mut().unwrap().truncate(1);
     now.to_string()
 }
 /// A disk with less room than the second one asks for.
@@ -493,7 +493,7 @@ fn letters() -> String {
             row
         })
         .collect();
-    serde_json::json!({"looking": false, "found": found, "snag": null}).to_string()
+    serde_json::json!({"looking": false, "found": found, "problem": null}).to_string()
 }
 fn one_in_letters() -> String {
     let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../letters.json")).unwrap();
@@ -502,9 +502,9 @@ fn one_in_letters() -> String {
     whole["poster"] = serde_json::Value::Null;
     whole.to_string()
 }
-fn two_grabbers() -> String {
+fn two_downloaders() -> String {
     let mut all = example("connections.json");
-    let mut second = all["connections"].as_array().unwrap().iter().find(|c| c["role"] == "grabber").unwrap().clone();
+    let mut second = all["connections"].as_array().unwrap().iter().find(|c| c["role"] == "downloader").unwrap().clone();
     second["id"] = 31.into();
     second["part"] = "qbittorrent".into();
     second["name"] = "qBittorrent".into();
@@ -537,7 +537,7 @@ pub fn parts_with_ours() -> String {
 pub fn two_ways_to_usenet() -> String {
     let mut all = example("connections.json");
     all["connections"].as_array_mut().unwrap().push(serde_json::json!({
-        "id": 32, "part": "usenet", "name": "Usenet", "role": "grabber", "snag": null, "list": null,
+        "id": 32, "part": "usenet", "name": "Usenet", "role": "downloader", "problem": null, "list": null,
         "settings": {
             "address": "news.example.com", "name": "robin", "password": {"set": true}, "connections": "30", "plain": "false", "reserve": "false",
             "address.2": "block.example.net", "name.2": "robin", "password.2": {"set": true}, "allowance.2": "500", "reserve.2": "true", "plain.2": "false",
@@ -633,7 +633,7 @@ pub fn scenes() -> Vec<Scene> {
             .act(|m, _| m.form.as_mut().unwrap().by_hand = true)
             .act(|m, _| typed(m, "token", "example-token"))
             .act(form::connect),
-        setup("setup-5-grabber-waits", Step::Grabber)
+        setup("setup-5-downloader-waits", Step::Downloader)
             .with("POST /api/connections/try", Says::Body(200, r#"{"ok":true,"said":"","hints":[],"field":null,"list":null,"waits":"3 films and 124 episodes, about 210 GB","name":null}"#.into()))
             .act(choose("sabnzbd"))
             .act(|m, _| typed(m, "address", "http://sab.example:8080"))
@@ -647,39 +647,39 @@ pub fn scenes() -> Vec<Scene> {
             .act(|m, _| typed(m, "address", "https://api.example.org"))
             .act(|m, _| typed(m, "key", "example-key"))
             .act(form::connect),
-        setup("setup-5-grabbers", Step::Grabber),
-        setup("setup-5-grabbers-ours", Step::Grabber).with("GET /api/parts", Says::Body(200, parts_with_ours())),
-        setup("setup-5-usenet", Step::Grabber).with("GET /api/parts", Says::Body(200, parts_with_ours())).act(choose("usenet")),
-        setup("setup-5-usenet-more", Step::Grabber)
+        setup("setup-5-downloaders", Step::Downloader),
+        setup("setup-5-downloaders-ours", Step::Downloader).with("GET /api/parts", Says::Body(200, parts_with_ours())),
+        setup("setup-5-usenet", Step::Downloader).with("GET /api/parts", Says::Body(200, parts_with_ours())).act(choose("usenet")),
+        setup("setup-5-usenet-more", Step::Downloader)
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .act(choose("usenet"))
             .act(|m, _| m.form.as_mut().unwrap().more = true)
             .tall(2000.0, 1800.0),
-        setup("setup-5-usenet-wrong", Step::Grabber)
+        setup("setup-5-usenet-wrong", Step::Downloader)
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .with("POST /api/connections/try", Says::Body(200, NOT_THIS_PASSWORD.into()))
             .act(choose("usenet"))
             .act(news_server)
             .act(form::connect)
             .tall(1000.0, 900.0),
-        setup("setup-5-usenet-done", Step::Grabber)
+        setup("setup-5-usenet-done", Step::Downloader)
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .with("POST /api/connections/try", Says::Body(200, THERE_IT_IS.into()))
             .with("POST /api/connections", Says::Body(200, ours_alone()))
             .act(choose("usenet"))
             .act(news_server)
             .act(form::connect),
-        setup("setup-5-grabber", Step::Grabber).act(choose("sabnzbd")),
-        setup("setup-5-grabber-torrents", Step::Grabber).act(choose("qbittorrent")),
-        setup("setup-5-grabber-torrents-more", Step::Grabber).act(choose("qbittorrent")).act(|m, _| m.form.as_mut().unwrap().more = true).tall(1500.0, 1300.0),
-        setup("setup-5-grabber-wrong", Step::Grabber).with("POST /api/connections/try", Says::File("try.failed.json")).act(choose("sabnzbd")).act(sab).act(form::connect),
-        setup("setup-5-grabber-away", Step::Grabber)
+        setup("setup-5-downloader", Step::Downloader).act(choose("sabnzbd")),
+        setup("setup-5-downloader-torrents", Step::Downloader).act(choose("qbittorrent")),
+        setup("setup-5-downloader-torrents-more", Step::Downloader).act(choose("qbittorrent")).act(|m, _| m.form.as_mut().unwrap().more = true).tall(1500.0, 1300.0),
+        setup("setup-5-downloader-wrong", Step::Downloader).with("POST /api/connections/try", Says::File("try.failed.json")).act(choose("sabnzbd")).act(sab).act(form::connect),
+        setup("setup-5-downloader-away", Step::Downloader)
             .with("POST /api/connections/try", Says::Nothing)
             .act(choose("sabnzbd"))
             .act(sab)
             .act(|m, _| m.form.as_mut().unwrap().more = true)
             .act(form::connect),
-        setup("setup-5-grabber-done", Step::Grabber).act(choose("sabnzbd")).act(sab).act(form::connect),
+        setup("setup-5-downloader-done", Step::Downloader).act(choose("sabnzbd")).act(sab).act(form::connect),
         setup("setup-6-quality", Step::Quality),
         setup("setup-7-languages", Step::Subtitles),
         setup("setup-7-subtitles", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(choose("opensubtitles")),
@@ -700,19 +700,19 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("home-first-day", Route::Home).with("GET /api/recognition", Says::File("recognition.first.json")).with("GET /api/health", Says::File("health.json")),
         Scene::new("home-quiet", Route::Home)
             .with("GET /api/overview", Says::Body(200, quiet()))
-            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
-            .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into()))
+            .with("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
+            .with("GET /api/now", Says::Body(200, r#"{"playbacks":[]}"#.into()))
             .tall(1900.0, 1400.0),
         Scene::new("home-still", Route::Home)
             .with("GET /api/overview", Says::Body(200, still()))
-            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
-            .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
-            .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into()))
+            .with("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
+            .with("GET /api/requests", Says::Body(200, r#"{"requests":[]}"#.into()))
+            .with("GET /api/now", Says::Body(200, r#"{"playbacks":[]}"#.into()))
             .tall(1600.0, 1300.0),
         Scene::new("home-asks", Route::Home).with("GET /api/questions", Says::File("questions.json")),
         Scene::new("home-watching", Route::Home)
-            .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
-            .act(|m, _| m.hand.turn("sitting-s-92"))
+            .with("GET /api/requests", Says::Body(200, r#"{"requests":[]}"#.into()))
+            .act(|m, _| m.hand.turn("playback-s-92"))
             .tall(1300.0, 1000.0),
         Scene::new("home-one-watching", Route::Home).with("GET /api/now", Says::Body(200, one_watching())).tall(1300.0, 1000.0),
         Scene::new("home-odd", Route::Home).with("GET /api/recognition", Says::Body(200, odd_folders())),
@@ -758,16 +758,16 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("title-unsure", Route::Title(24)).with("GET /api/titles/24", Says::File("title.unsure.json")),
         Scene::new("title-unlisted", Route::Title(12)).tall(2660.0, 1800.0).act(|m, _| (m.season, m.asking.unit) = (Some(1), Some(1190))),
         Scene::new("questions-none", Route::Questions),
-        Scene::new("naming", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())),
-        Scene::new("naming-episode", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())).act(|m, _| {
+        Scene::new("naming", Route::UntrackedDownload("3-SABnzbd_nzo_g7h8i9".into())),
+        Scene::new("naming-episode", Route::UntrackedDownload("3-SABnzbd_nzo_g7h8i9".into())).act(|m, _| {
             m.naming.title = Some(12);
             m.fetch_title(12);
         }),
         Scene::new("home-nothing", Route::Home)
             .with("GET /api/overview", Says::Body(200, r#"{"films":{"count":0,"bytes":0},"shows":{"count":0,"episodes":0,"bytes":0},"free_bytes":2140000000000,"days":[],"fresh":[],"soon":[]}"#.into()))
-            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
-            .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
-            .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
+            .with("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
+            .with("GET /api/requests", Says::Body(200, r#"{"requests":[]}"#.into()))
+            .with("GET /api/now", Says::Body(200, r#"{"playbacks":[]}"#.into())),
         Scene::new("library", Route::Library),
         Scene::new("library-scrolled", Route::Library).down(170.0),
         Scene::new("library-twins", Route::Library).with("GET /api/titles", Says::Body(200, twins())),
@@ -777,12 +777,12 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("library-unnamed", Route::Library)
             .with("GET /api/titles", Says::Body(200, r#"{"titles":[],"total":0,"here":0,"next":null,"unknown":62,"unnamed":["Slow Thunder (2013)","Slow.Thunder.2.2016.1080p.WEB-GRP"]}"#.into()))
             .with("GET /api/health", Says::Body(200, health_without_key()))
-            .with("GET /api/find", Says::Body(200, format!(r#"{{"looking":false,"found":[],"snag":{NO_KEY}}}"#)))
+            .with("GET /api/find", Says::Body(200, format!(r#"{{"looking":false,"found":[],"problem":{NO_KEY}}}"#)))
             .act(|m, _| search_for(m, "thunder")),
         Scene::new("library-letters", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, letters())).act(|m, _| search_for(m, "letters")).tall(1500.0, 1100.0),
         Scene::new("found-letters", Route::Found(Kind::Film, "tmdb:9000041".into())).with("GET /api/find/film/tmdb%3A9000041", Says::Body(200, one_in_letters())),
-        Scene::new("library-looking", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":true,"found":[],"snag":null}"#.into())).act(|m, _| search_for(m, "moth")),
-        Scene::new("library-nobody-knows", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":false,"found":[],"snag":null}"#.into())).act(|m, _| search_for(m, "zebra")),
+        Scene::new("library-looking", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":true,"found":[],"problem":null}"#.into())).act(|m, _| search_for(m, "moth")),
+        Scene::new("library-nobody-knows", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":false,"found":[],"problem":null}"#.into())).act(|m, _| search_for(m, "zebra")),
         Scene::new("library-find-failed", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Nothing).act(|m, _| search_for(m, "zebra")),
         Scene::new("found-show", Route::Found(Kind::Show, "tvmaze:900044".into())),
         Scene::new("found-show-own-look", Route::Found(Kind::Show, "tvmaze:900044".into())).act(|m, _| m.asking.open = true).tall(1200.0, 900.0),
@@ -805,54 +805,54 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("subtitles-looking", Route::Subtitles(12, 1213)).with("GET /api/units/1213/subtitles", Says::File("subtitles.looking.json")),
         Scene::new("subtitles-none", Route::Subtitles(12, 1213)).with(
             "GET /api/units/1213/subtitles",
-            Says::Body(200, r#"{"unit":1213,"language":"nl","foreign_only":false,"languages":["en","nl"],"looking":false,"at":1798141100,"found":[],"snag":null}"#.into()),
+            Says::Body(200, r#"{"unit":1213,"language":"nl","foreign_only":false,"languages":["en","nl"],"looking":false,"at":1798141100,"found":[],"problem":null}"#.into()),
         ),
         Scene::new("title-remove", Route::TitleRemove(12)).act(|m, _| m.asking.sure = true),
         Scene::new("title-not-it", Route::TitleNotIt(14)),
         Scene::new("title-not-it-several", Route::TitleNotIt(12)).with("GET /api/titles/12", Says::Body(200, two_folders())),
         Scene::new("copies", Route::Copies(31, 3100)).tall(1500.0, 1200.0),
-        Scene::new("copies-looking", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":true,"at":null,"offers":[],"snag":null}"#.into())),
-        Scene::new("copies-none", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":false,"at":1798141100,"offers":[],"snag":null}"#.into())),
+        Scene::new("copies-looking", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":true,"at":null,"offers":[],"problem":null}"#.into())),
+        Scene::new("copies-none", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":false,"at":1798141100,"offers":[],"problem":null}"#.into())),
         Scene::new("requests", Route::Requests),
         Scene::new("requests-whole", Route::Requests).tall(1300.0, 900.0),
         Scene::new("requests-other", Route::Requests)
-            .act(|m, _| m.hand.turn("want-71-quality"))
+            .act(|m, _| m.hand.turn("request-71-quality"))
             .act(|m, _| {
-                m.hand.quality.insert(71, Choice { look: crate::api::types::Look::K4, size: Size::Small });
+                m.hand.quality.insert(71, Choice { resolution: crate::api::types::Resolution::K4, size: Size::Small });
             })
             .tall(1500.0, 1000.0),
         Scene::new("requests-full", Route::Requests).with("GET /api/folders", Says::Body(200, tight_disk())).tall(1100.0, 800.0),
         Scene::new("requests-refused", Route::Requests)
-            .with("POST /api/wants/70", Says::Body(422, r#"{"error":{"code":"full","said":"Not enough room","field":null}}"#.into()))
+            .with("POST /api/requests/70", Says::Body(422, r#"{"error":{"code":"full","said":"Not enough room","field":null}}"#.into()))
             .act(|m, tx| m.answer(70, true, tx))
             .tall(1100.0, 800.0),
         Scene::new("requests-long", Route::Requests)
-            .with("GET /api/wants", Says::File("wants.long.json"))
-            .act(|m, _| m.hand.turn("want-69-quality"))
+            .with("GET /api/requests", Says::File("requests.long.json"))
+            .act(|m, _| m.hand.turn("request-69-quality"))
             .act(|m, _| {
                 m.hand.only.insert(69, crate::api::asks::Only::Latest);
             })
             .tall(1400.0, 1000.0),
-        Scene::new("requests-away", Route::Requests).with("GET /api/wants", Says::Nothing),
-        Scene::new("requests-none", Route::Requests).with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
-        Scene::new("requests-later", Route::Requests).with("GET /api/wants", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
-        Scene::new("activity-later", Route::Activity).with("GET /api/orders", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
+        Scene::new("requests-away", Route::Requests).with("GET /api/requests", Says::Nothing),
+        Scene::new("requests-none", Route::Requests).with("GET /api/requests", Says::Body(200, r#"{"requests":[]}"#.into())),
+        Scene::new("requests-later", Route::Requests).with("GET /api/requests", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
+        Scene::new("activity-later", Route::Activity).with("GET /api/downloads", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
         Scene::new("requests-answered", Route::Requests).act(|m, tx| m.answer(71, true, tx)),
         Scene::new("activity", Route::Activity),
-        Scene::new("activity-trouble", Route::Activity).with("GET /api/orders", Says::Body(200, full_disk())),
+        Scene::new("activity-trouble", Route::Activity).with("GET /api/downloads", Says::Body(200, full_disk())),
         Scene::new("activity-whole", Route::Activity).tall(2400.0, 1500.0),
-        Scene::new("activity-open", Route::Activity).act(|m, _| m.hand.turn("order-o7f3a")).act(|m, _| m.hand.turn("next-1800")).tall(1300.0, 900.0),
-        Scene::new("activity-asks", Route::Activity).with("GET /api/questions", Says::File("questions.json")).with("GET /api/orders", Says::Body(200, locked_order())).tall(1200.0, 900.0),
-        Scene::new("activity-strays", Route::Activity).with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())).with("GET /api/strays", Says::Body(200, many_strays())).tall(1500.0, 1100.0),
+        Scene::new("activity-open", Route::Activity).act(|m, _| m.hand.turn("download-o7f3a")).act(|m, _| m.hand.turn("next-1800")).tall(1300.0, 900.0),
+        Scene::new("activity-asks", Route::Activity).with("GET /api/questions", Says::File("questions.json")).with("GET /api/downloads", Says::Body(200, locked_download())).tall(1200.0, 900.0),
+        Scene::new("activity-untracked", Route::Activity).with("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())).with("GET /api/untracked-downloads", Says::Body(200, many_untracked_downloads())).tall(1500.0, 1100.0),
         Scene::new("activity-refused", Route::Activity)
-            .with("DELETE /api/orders/o7f39", Says::Body(409, r#"{"error":{"code":"filing","said":"Already filing","field":null}}"#.into()))
-            .act(|m, tx| m.drop_order("o7f39", false, tx)),
+            .with("DELETE /api/downloads/o7f39", Says::Body(409, r#"{"error":{"code":"filing","said":"Already filing","field":null}}"#.into()))
+            .act(|m, tx| m.drop_download("o7f39", false, tx)),
         Scene::new("activity-nothing", Route::Activity)
-            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
-            .with("GET /api/strays", Says::Body(200, r#"{"strays":[]}"#.into()))
+            .with("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
+            .with("GET /api/untracked-downloads", Says::Body(200, r#"{"untracked_downloads":[]}"#.into()))
             .with("GET /api/suggestions", Says::Body(200, r#"{"suggestions":[]}"#.into()))
             .with("GET /api/news", Says::Body(200, r#"{"news":[],"next":null}"#.into())),
-        Scene::new("activity-away", Route::Activity).with("GET /api/orders", Says::Nothing).with("GET /api/news", Says::Nothing),
+        Scene::new("activity-away", Route::Activity).with("GET /api/downloads", Says::Nothing).with("GET /api/news", Says::Nothing),
         Scene::new("questions-password", Route::Questions).with("GET /api/questions", Says::File("questions.json")).act(|m, _| m.hand.word = TextEdit::new("lantern")),
         Scene::new("questions-episode", Route::Questions).with("GET /api/questions", one_question(1)),
         Scene::new("questions-jobs", Route::Questions).with("GET /api/questions", one_question(2)),
@@ -878,7 +878,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings", Route::Settings),
         Scene::new("settings-whole", Route::Settings).tall(1900.0, 1000.0),
         Scene::new("settings-trouble", Route::Settings).with("GET /api/health", Says::File("health.trouble.json")),
-        Scene::new("settings-bare", Route::Settings).with("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())).with("GET /api/health", Says::Body(200, r#"{"connections":[],"roots":[],"backups":{"last":null,"snag":null}}"#.into())).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())).tall(1700.0, 900.0),
+        Scene::new("settings-bare", Route::Settings).with("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())).with("GET /api/health", Says::Body(200, r#"{"connections":[],"roots":[],"backups":{"last":null,"problem":null}}"#.into())).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())).tall(1700.0, 900.0),
         Scene::new("settings-away", Route::Settings).with("GET /api/connections", Says::Nothing).with("GET /api/health", Says::Nothing),
         Scene::new("settings-connection", Route::Setting(Corner::Connection(3))),
         Scene::new("settings-connection-trouble", Route::Setting(Corner::Connection(3))).with("GET /api/health", Says::File("health.trouble.json")).act(|m, _| typed(m, "key", "a-new-key")),
@@ -890,7 +890,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connection-list", Route::Setting(Corner::Connection(4))),
         Scene::new("settings-connection-gone", Route::Setting(Corner::Connection(77))),
         Scene::new("settings-order", Route::Setting(Corner::Connection(2))).with("GET /api/connections", Says::Body(200, two_sources())).tall(1000.0, 800.0),
-        Scene::new("settings-order-grabbers", Route::Setting(Corner::Connection(3))).with("GET /api/connections", Says::Body(200, two_grabbers())).tall(1000.0, 800.0),
+        Scene::new("settings-order-downloaders", Route::Setting(Corner::Connection(3))).with("GET /api/connections", Says::Body(200, two_downloaders())).tall(1000.0, 800.0),
         Scene::new("settings-usenet", Route::Setting(Corner::Connection(32)))
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
@@ -903,7 +903,7 @@ pub fn scenes() -> Vec<Scene> {
                 (form.open, form.more) = (2, true);
             })
             .tall(2400.0, 2000.0),
-        Scene::new("settings-usenet-added", Route::Setting(Corner::Connect(Role::Grabber)))
+        Scene::new("settings-usenet-added", Route::Setting(Corner::Connect(Role::Downloader)))
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
             .with("POST /api/connections/try", Says::Body(200, THERE_IT_IS.into()))
@@ -950,7 +950,7 @@ pub fn faults(rt: &Runtime<Model>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for issue in rt.a11y_audit_with(&rune::A11yAuditOptions::all()) {
         // The first words of a screen take the keyboard when it comes, though there is nothing to press.
-        if issue.rule.as_str() == "focus-role-mismatch" && issue.key.as_deref() == Some(crate::look::VOICE) {
+        if issue.rule.as_str() == "focus-role-mismatch" && issue.key.as_deref() == Some(crate::theme::VOICE) {
             continue;
         }
         out.push(format!("{}: {} {:?}: {}", issue.rule.as_str(), issue.role, issue.key, issue.detail));

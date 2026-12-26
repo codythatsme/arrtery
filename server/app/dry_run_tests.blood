@@ -1,0 +1,121 @@
+/// Everybody else's tests: arrtery does what it does.
+namespace app
+
+layer DryRun.No: DryRun {
+    fn only() -> bool { false }
+    fn fixed() -> bool { false }
+    fn set(on: bool) {}
+}
+
+test "it only looks until somebody has read what the owner said, and for good when it was started so" {
+    provide { DryRun.Said(false) } {
+        assert DryRun.only() && !DryRun.fixed()
+        DryRun.set(false)
+        assert !DryRun.only()
+        DryRun.set(true)
+        assert DryRun.only()
+    }
+    provide { DryRun.Said(true) } {
+        DryRun.set(false)
+        assert DryRun.only() && DryRun.fixed()
+    }
+}
+
+test "what is arrtery's own is known by its name, and a library in the same folder is not" {
+    for (path, own) in [("/a/home", true), ("/a/home/arrtery.db", true), ("/a/home/arrtery.db-wal", true), ("/a/home/arrtery.db.restoring", true), ("/a/home/lock", true), ("/a/home/backups/x.db", true), ("/a/home/parts/usenet/c1/log", true)
+        ("/a/home/posters/1.jpg", true), ("/a/home/.arrtery-downloads/coming", true), ("/a/home/media/films/.arrtery-folder", false), ("/a/home/films", false), ("/a/home/.arrtery-folder", false), ("/a/home/lockers/x", false)
+        ("/a/homely", false), ("/a", false), ("/a/home/../films/x", false), ("/a/home/parts/../../films", false), ("", false)] {
+        assert "$path ${is_own("/a/home", path)}" == "$path $own"
+    }
+}
+
+/// Everything below a folder, with what is in it, so that any change shows.
+fn picture_of(top: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = ""
+    for e in std.sys.Fs.list(top)? {
+        let path = "$top/${e.name}"
+        if e.kind == .Dir { out.push("[${e.name} ${picture_of(path)?}]") } else { out.push("${e.name}=${std.text.from_utf8_lossy(std.sys.Fs.read(path)?)} ") }
+    }
+    out
+}
+
+test "while it only looks no call changes a file outside its folder, and every one works inside" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-looking-")?
+        defer t.close()?
+        let top = std.sys.Fs.resolve(t.path())?
+        // The library lies in the very folder of arrtery, which it does for some.
+        let (home, films) = ("$top/home", "$top/home/media/films")
+        for d in ["$films/a", "$home/parts/a"] { std.sys.Fs.make_dir_all(d)? }
+        for d in ["$home/parts", films.clone()] { std.sys.Fs.write("$d/a/one", b"1".to_vec())?; std.sys.Fs.write("$d/two", b"2".to_vec())? }
+        let before = picture_of(films)?
+        provide { native.Disk.Real, DryRun.Said(false), ReadOnlyFs(home), ReadOnlyDisk(home) } {
+            for (at, may) in [(films.clone(), false), ("$home/parts", true)] {
+                let worked: Vec<bool> = [
+                    (try std.sys.Fs.write("$at/new", b"x".to_vec())).is_ok()
+                    (try std.sys.Fs.write_atomic("$at/whole", "x")).is_ok()
+                    (try std.sys.Fs.rename("$at/two", "$at/three")).is_ok()
+                    (try std.sys.Fs.make_dir_all("$at/deep/er")).is_ok()
+                    (try std.sys.Fs.create_dir_mode("$at/mine", 0o700)).is_ok()
+                    (try std.sys.Fs.symlink("$at/a", "$at/link")).is_ok()
+                    (try std.sys.Fs.copy_file_with("$at/a/one", "$at/copy", .{})).is_ok()
+                    (try native.Disk.link("$at/a/one", "$at/second")).is_ok()
+                    (try native.Disk.rename("$at/a/one", "$at/a/uno", false)).is_ok()
+                    (try native.Disk.folder("$at/folder")).is_ok()
+                    (try native.copy("$at/a/uno", "$at/large") { _n, _of => true }).is_ok()
+                    (try native.Disk.fit("$at/a")).is_ok()
+                    (try native.Disk.remove("$at/a/uno")).is_ok()
+                    (try std.sys.Fs.remove_tree("$at/a")).is_ok()
+                ]
+                for how in [std.sys.OpenHow.WriteOnly, .Append, .Truncate, .ReadWrite, .ReadWriteCreate, .CreateNew, .ReadCreate] {
+                    // Some want it to be there and one wants it not to be. What counts is who says no.
+                    let refused = try {
+                        std.sys.Fs.close_quiet(std.sys.Fs.open("$at/opened", how)?)
+                        false
+                    } catch { std.sys.IoError { kind, .. } => kind == .Denied }
+                    worked.push(!refused)
+                }
+                assert "$at ${worked.filter({ w => w != may }).len()}" == "$at 0"
+            }
+            // Out of our folder and into it is no way around it either.
+            assert (try std.sys.Fs.rename("$home/whole", "$films/whole")) is .Err(_) && (try std.sys.Fs.rename("$films/two", "$home/taken")) is .Err(_) && (try native.Disk.rename("$home/whole", "$films/whole", true)) is .Err(_)
+            // What was left there can be read as ever.
+            assert std.sys.Fs.read("$films/two")? == b"2".to_vec() && native.Disk.may_write(films)? && picture_of(films)? == before
+            DryRun.set(false)
+            std.sys.Fs.write("$films/new", b"x".to_vec())?
+            assert native.Disk.remove("$films/new")? && picture_of(films)? == before
+        }
+        assert picture_of(films)? == before
+    }
+}
+
+test "while it only looks nothing leaves that does not say it only asks" {
+    provide { arrtery.Web.Canned([arrtery.Exchange { url: "http://a.example/x", answer: b"yes" }]), DryRun.Said(false), ReadOnlyWeb } {
+        assert (try arrtery.Web.send(arrtery.WebRequest { url: "http://a.example/x" })) is .Err(arrtery.Problem { cause: .Paused, .. })
+        assert arrtery.Web.send(arrtery.WebRequest { url: "http://a.example/x", changes: false })?.status == 200
+    }
+}
+
+test "what would be downloaded is worked out by the rules that download, said once, and written into no book" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.Said(true), Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Counted } { provide { SourceQueues.Kept } {
+        let b = set_out()?
+        assert store.monitor_title(b.film, .All, TODAY - A_DAY)?
+        OfferCache.add(b.film.n, [an_upload(b.site, "Paper.Lanterns.2020.720p.WEB-OLD", false), an_upload(b.site, "Paper.Lanterns.2020.1080p.WEB-NEW", false)])
+        let unit = units_of(b.film)?[0]
+        for _ in 0..3 {
+            let .Some(f) = store.title_record(b.film)? else { return assert false }
+            let ab = summary_context()?
+            let _ = (Seeker { tonight: true }).consider(f, ab, store.connections()?, true, TODAY)?
+        }
+        let said = "Would download with First: “Paper.Lanterns.2020.1080p.WEB-NEW”, 5 GB"
+        assert store.news(0, 100)?.filter({ n => n.said == said }).len() == 1
+        let .Some(f) = store.title_record(b.film)? else { return assert false }
+        assert f.around.search_records.find({ h => h.unit == unit }) is .Some(h) && h.said == said && !h.turn
+        assert core.DownloadStore.running(.None)?.is_empty()
+    } } }
+}
+/// Whoever asks it to hand something over has done what must not be done.
+layer Sources.Counted: core.Sources {
+    fn find(source: core.ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page { arrtery.Page { offers: [] } }
+    fn fetch(source: core.ConnectionId, key: str) -> arrtery.Payload { assert false; arrtery.Payload { kind: "", body: [], prints: [] } }
+}

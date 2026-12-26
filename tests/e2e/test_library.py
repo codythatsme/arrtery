@@ -18,7 +18,7 @@ class Asking(Library):
 
     def test_a_film_that_is_found_can_be_asked_for(self):
         f = self.find("moth")
-        self.assertIsNone(f["snag"])
+        self.assertIsNone(f["problem"])
         moth = next(x for x in f["found"] if x["title"] == "The Moth Department")
         self.assertEqual((moth["kind"], moth["id"], moth["status"], moth["year"]), ("show", None, None, 2025))
         self.assertTrue(self.eventually(lambda: next(x for x in self.find("moth")["found"] if x["title"] == "The Moth Department")["poster"]).startswith("/api/posters/x"))
@@ -26,33 +26,33 @@ class Asking(Library):
         self.assertEqual([(s["number"], s["units"]) for s in whole["seasons"]], [(1, 8), (2, 8)])
         self.api("GET", "/api/find/show/tvmaze%3A1", status=404)
         # Asked for, it has its name at once and its episodes in a moment.
-        id = self.api("POST", "/api/titles", {"kind": "show", "ids": moth["ids"], "want": "season", "season": 2, "quality": {"look": "4k", "size": "small"}})["id"]
+        id = self.api("POST", "/api/titles", {"kind": "show", "ids": moth["ids"], "monitor": "season", "season": 2, "quality": {"resolution": "4k", "size": "small"}})["id"]
         t = self.api("GET", "/api/titles/{}".format(id))
-        self.assertEqual((t["title"], t["want"], t["quality"]), ("The Moth Department", "some", {"look": "4k", "size": "small", "own": True}))
+        self.assertEqual((t["title"], t["monitor"], t["quality"]), ("The Moth Department", "some", {"resolution": "4k", "size": "small", "own": True}))
         t = self.eventually(lambda: self.api("GET", "/api/titles/{}".format(id))["seasons"] and self.api("GET", "/api/titles/{}".format(id)))
         self.assertEqual([(s["number"], {u["status"] for u in s["units"]}) for s in t["seasons"]], [(2, {"wanted"}), (1, {"unwanted"})])
         self.assertEqual(self.eventually(lambda: self.api("GET", "/api/titles/{}".format(id))["poster"]), "/api/posters/{}".format(id))
         again = next(x for x in self.find("moth")["found"] if x["title"] == "The Moth Department")
         self.assertEqual((again["id"], again["status"]), (id, "wanted"))
-        self.assertEqual(self.api("POST", "/api/titles", {"kind": "show", "ids": moth["ids"], "want": "all"})["id"], id)
+        self.assertEqual(self.api("POST", "/api/titles", {"kind": "show", "ids": moth["ids"], "monitor": "all"})["id"], id)
         for want, statuses in (("new", {"unwanted"}), ("none", {"unwanted"}), ("all", {"wanted"})):
-            self.api("POST", "/api/titles/{}/want".format(id), {"want": want})
+            self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": monitor})
             t = self.api("GET", "/api/titles/{}".format(id))
-            self.assertEqual((t["want"], {u["status"] for s in t["seasons"] for u in s["units"]}), (want, statuses))
+            self.assertEqual((t["monitor"], {u["status"] for s in t["seasons"] for u in s["units"]}), (want, statuses))
         self.api("PUT", "/api/titles/{}/quality".format(id), {"own": None})
         self.assertFalse(self.api("GET", "/api/titles/{}".format(id))["quality"]["own"])
 
     def test_a_number_alone_will_do(self):
-        id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000999"}], "want": "all"})["id"]
+        id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000999"}], "monitor": "all"})["id"]
         self.assertEqual(self.api("GET", "/api/titles/{}".format(id))["title"], "A film (tmdb 9000999)")
         nobody = self.eventually(lambda: [n for n in self.api("GET", "/api/news")["news"] if "not found. Search for it again." in n["said"]])
         self.assertEqual(nobody[0]["title"], id)
-        id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000004"}], "want": "all"})["id"]
+        id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000004"}], "monitor": "all"})["id"]
         self.assertTrue(self.eventually(lambda: self.api("GET", "/api/titles/{}".format(id))["about"]))
 
     def test_nonsense_is_a_400(self):
-        good = {"kind": "film", "ids": [{"key": "tmdb", "value": "9000004"}], "want": "all"}
-        for change in ({"kind": "song"}, {"ids": []}, {"ids": [{"key": "", "value": ""}]}, {"want": "maybe"}, {"want": "season"}, {"quality": {"look": "8k", "size": "small"}}, {"kind": 7}, {"ids": "x"}):
+        good = {"kind": "film", "ids": [{"key": "tmdb", "value": "9000004"}], "monitor": "all"}
+        for change in ({"kind": "song"}, {"ids": []}, {"ids": [{"key": "", "value": ""}]}, {"monitor": "maybe"}, {"monitor": "season"}, {"quality": {"resolution": "8k", "size": "small"}}, {"kind": 7}, {"ids": "x"}):
             with self.subTest(change):
                 self.assertEqual(self.api.ask("POST", "/api/titles", dict(good, **change)).status, 400)
         for path in ("titles?kind=song", "titles?status=lost", "titles?sort=size", "titles?after=x", "titles?after=1-x", "news?after=x"):
@@ -72,10 +72,10 @@ class Asking(Library):
         for n in (18446744073709551615, 9223372036854775808, 9000000000000001, 10 ** 30):
             for method, path, body, fine in (
                 ("GET", "news?after={}", None, {400}), ("GET", "titles?after={}-60", None, {400}), ("GET", "titles?after=1-{}", None, {400}), ("GET", "titles/{}", None, {404}), ("DELETE", "titles/{}", None, {404}),
-                ("GET", "posters/{}", None, {404}), ("POST", "titles/{}/want", {"want": "all"}, {404}), ("PUT", "titles/{}/quality", {"own": None}, {404}), ("POST", "titles/{}/match", {"name": "x", "never": True}, {404}),
+                ("GET", "posters/{}", None, {404}), ("POST", "titles/{}/monitor", {"monitor": "all"}, {404}), ("PUT", "titles/{}/quality", {"own": None}, {404}), ("POST", "titles/{}/match", {"name": "x", "never": True}, {404}),
                 ("POST", "recognition/{}", {"never": True}, {404}), ("PUT", "connections/{}", {"part": "newznab", "settings": {"address": site["address"], "key": "k"}}, {404}), ("DELETE", "connections/{}", None, {404}),
                 ("DELETE", "keys/{}", None, {404}), ("GET", "find/film/tmdb:{}", None, {404, 503}),
-                ("POST", "titles/" + str(id) + "/want", {"want": "unit", "unit": n}, {400, 404}), ("POST", "titles/" + str(id) + "/want", {"want": "season", "season": n}, {400, 404}), ("POST", "titles/" + str(id) + "/match", {"name": "x", "units": [n]}, {400}),
+                ("POST", "titles/" + str(id) + "/monitor", {"monitor": "unit", "unit": n}, {400, 404}), ("POST", "titles/" + str(id) + "/monitor", {"monitor": "season", "season": n}, {400, 404}), ("POST", "titles/" + str(id) + "/match", {"name": "x", "units": [n]}, {400}),
                 ("POST", "connections/try", {"part": "newznab", "id": n, "settings": {"address": site["address"]}}, {400, 404}), ("POST", "connections/order", {"ids": [n]}, {400}),
                 ("PUT", "advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": n, "replace_by_itself": False}, {400}),
             ):
@@ -159,7 +159,7 @@ class Asking(Library):
         self.never(self.titles, wait=1.5)
         film = next(x for x in self.find("copperwing")["found"] if x["title"] == "Copperwing")
         self.assertIsNone(film["id"])
-        self.api("POST", "/api/titles", {"kind": "film", "ids": film["ids"], "want": "all"})
+        self.api("POST", "/api/titles", {"kind": "film", "ids": film["ids"], "monitor": "all"})
         self.eventually(lambda: self.title("Copperwing")["status"] == "here", what="its file to be found again")
 
     def test_a_poster_is_sent_once(self):
@@ -175,7 +175,7 @@ class Asking(Library):
 
 
 class Lists(Library):
-    def test_pages_search_and_order(self):
+    def test_pages_search_and_download(self):
         made = self.mock("shelve", folder=self.films, titles="all", kind="film")["made"]
         self.mock("shelve", folder=self.tv, titles=["casa-del-reloj"], kind="show")
         self.choose()

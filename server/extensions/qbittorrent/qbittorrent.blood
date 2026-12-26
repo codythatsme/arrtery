@@ -1,10 +1,10 @@
-/// qBittorrent as a grabber. It downloads what it is given, shares it for as long as is fair, and tells nobody anything
-/// unless asked. What to do with an order is `torrents`' to say; this says it to qBittorrent.
+/// qBittorrent as a downloader. It downloads what it is given, shares it for as long as is fair, and tells nobody anything
+/// unless asked. What to do with a download is `torrents`' to say; this says it to qBittorrent.
 namespace qbittorrent
 
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
-        id: "qbittorrent", name: "qBittorrent", role: .Grabber { accepts: [torrents.FILE.clone(), torrents.MAGNET.clone()] },
+        id: "qbittorrent", name: "qBittorrent", role: .Downloader { accepts: [torrents.FILE.clone(), torrents.MAGNET.clone()] },
         about: "Torrents",
         settings: [
             arrtery.Setting { key: "address", leads: true, label: "Address", help: "Such as http://192.0.2.10:8080. Turn on under Options, Web UI.", needed: true },
@@ -18,28 +18,28 @@ pub fn parts() -> Vec<arrtery.Part> {
     }]
 }
 
-pub layer Qbittorrent(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Web, std.sys.Clock } {
-    let client: Client = Client.of(kit)
-    let memory: std.sync.Mutex<Memory> = open_memory(kit)
+pub layer Qbittorrent(config: arrtery.PartConfig): arrtery.Downloader needs { arrtery.Web, std.sys.Clock } {
+    let client: Client = Client.of(config)
+    let memory: std.sync.Mutex<Memory> = open_memory(config)
     defer close_memory(move memory)
-    fn look() -> arrtery.View fails { arrtery.Snag } { look(client, kit, memory)? }
-    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { files(client, kit, memory, id)? }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } { put(client, kit, memory, order)? }
-    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { drop(client, kit, memory, id, when)? }
+    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } { look(client, config, memory)? }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Problem } { files(client, config, memory, id)? }
+    fn put(download: arrtery.Download) -> () fails { arrtery.Fault, arrtery.Problem } { put(client, config, memory, download)? }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Problem } { drop(client, config, memory, id, when)? }
 }
 
 /// Hears what is new, and sees to whatever only needs a push.
-fn survey(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Vec<torrents.Held>, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn survey(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> (Vec<torrents.Held>, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     listen(c, memory)?
     let all = memory.with { mut m => m.held(s) }
-    let steps = torrents.to_tidy(all, kit.me)
+    let steps = torrents.to_tidy(all, config.me)
     let now = std.sys.Clock.now()
-    steps.append_cloned(memory.with { mut m => m.notes.to_start(all, kit.me, now) })
+    steps.append_cloned(memory.with { mut m => m.notes.to_start(all, config.me, now) })
     // What only needs a push gets it when arrtery may do so. That it may not is no trouble of the program's, and it is looked at
     // all the same.
     try {
-        settle(c, kit, memory, all, now)?
+        settle(c, config, memory, all, now)?
         for x in steps { carry_out(c, memory, s, x)? }
     } catch { s => if s.cause != .Paused { fail s } }
     if !steps.is_empty() {
@@ -49,28 +49,28 @@ fn survey(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Vec<t
     (move all, move s)
 }
 /// What was still to be said of those that were handed over a moment ago and are listed now.
-fn settle(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn settle(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     for x in memory.with({ mut m => m.notes.coming.clone() }) {
         let there = all.find({ h => h.hash == x.hash })
         let done = if there is .Some(h) {
-            if !h.orders.contains(x.order) { tag(c, memory, h.hash, x.order)? }
-            see_to_files(c, memory, h, x.order, x.skip, kit.me)?
+            if !h.downloads.contains(x.download) { tag(c, memory, h.hash, x.download)? }
+            see_to_files(c, memory, h, x.download, x.skip, config.me)?
         } else { x.is_late(now) }
-        if done { memory.with { mut m => m.notes.is_settled(x.order) } }
+        if done { memory.with { mut m => m.notes.is_settled(x.download) } }
     }
 }
 
-fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.View needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    let (all, s) = survey(c, kit, memory)?
+fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> arrtery.DownloaderView needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    let (all, s) = survey(c, config, memory)?
     let now = std.sys.Clock.now()
-    let (jobs, ours, stands) = memory.with { mut m => (m.notes.jobs(all, kit.me, "qBittorrent"), folder_of(m.category, m.categories.lookup(m.category) ?? "", s), m.stands_still(s)) }
+    let (jobs, ours, stands) = memory.with { mut m => (m.notes.jobs(all, config.me, "qBittorrent"), folder_of(m.category, m.categories.lookup(m.category) ?? "", s), m.stands_still(s)) }
     jobs.append_cloned(memory.with { mut m => m.notes.missed(all, jobs, now) })
-    arrtery.View { jobs, room: torrents.room_left(all), snag: stands, hints: s.hints.clone(), puts: puts(kit, s, ours) }
+    arrtery.DownloaderView { jobs, room: torrents.room_left(all), problem: stands, hints: s.hints.clone(), puts: puts(config, s, ours) }
 }
 
 /// A look asks for the files of each job right after it saw all of them, so nobody has to ask for the list again.
 const FRESH: u64 = 2_000_000_000
-fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     let now = std.sys.Clock.now()
     if memory.with({ mut m => now >= m.seen_at + FRESH }) { listen(c, memory)? }
@@ -78,12 +78,12 @@ fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -
     let .Some(t) = memory.with { mut m => m.all.get_cloned(h.hash) } else { return [] }
     let parts = parts_of(c, memory, h.hash)?
     if parts.is_empty() { return [] }
-    memory.with { mut m => m.notes.look_into(h, parts, kit.me) }
+    memory.with { mut m => m.notes.look_into(h, parts, config.me) }
     let at = if t.word.starts_with("checking") || t.word is "moving" | "missingFiles" { "" } else if h.whole || t.until_whole == "" { t.folder.clone() } else { t.until_whole.clone() }
-    torrents.files_of(h, parts, at, places_of(kit, s), kit.me)?
+    torrents.files_of(h, parts, at, places_of(config, s), config.me)?
 }
 /// Empty while nobody has said what is in it.
-fn parts_of(c: Client, memory: std.sync.Mutex<Memory>, hash: str) -> Vec<torrents.Part> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn parts_of(c: Client, memory: std.sync.Mutex<Memory>, hash: str) -> Vec<torrents.Part> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let a = ask(c, memory, "GET", "torrents/files?hash=$hash", "", [])?
     // It went in this very moment.
     if a.status == 404 || a.status == 409 { return [] }

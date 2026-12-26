@@ -1,0 +1,149 @@
+/// Asks every connection now and then how it is, so that Settings tells the truth before anybody needs it.
+///
+/// Whoever really uses a connection knows better and says so with `store.heard`. What was heard of in time is not
+/// asked again here, so with every loop that comes this one has less to do.
+namespace app
+
+pub shareable service CrashGuard {
+    /// This one is new, or was changed.
+    fn look(id: u64)
+    // For the task that minds.
+    fn due(id: u64, role: arrtery.Role, problem: Option<arrtery.Problem>, now: u64, today: u64) -> bool
+    fn asked(id: u64, ok: bool, now: u64)
+    /// Whether anybody has asked this one since it was connected or saved again.
+    fn knows(id: u64) -> bool
+    fn forget(but: Vec<u64>)
+    fn next(wait_s: u64) -> bool
+    fn close()
+}
+
+@derive(Copy, Eq, Show) struct CrashRecord { id: u64, asked: Option<u64> = .None, failed: u32 = 0 }
+
+/// Programs at home are asked every minute, because it costs nobody anything. A site counts every question, so it is
+/// asked once after a start and then only while something is wrong.
+fn is_due(m: CrashRecord, role: arrtery.Role, problem: Option<arrtery.Problem>, now: u64, today: u64) -> bool {
+    let .Some(at) = m.asked else { return true }
+    let at_home = role is .Downloader { .. } || role is .MediaServer
+    let .Some(s) = problem else { return at_home && now >= at + 60 }
+    if s.until > today { return false }
+    // Asking with a wrong password again and again gets an account locked.
+    if s.cause == .Login && !at_home { return now >= at + 21_600 }
+    now >= at + std.num.min(30 << std.num.min(m.failed, 5).to_u64(), 900)
+}
+
+pub layer CrashGuard.Kept: CrashGuard {
+    let all: std.sync.Mutex<Vec<CrashRecord>> = nobody_minded()
+    defer stop_crash_guard(move all)
+    let bell: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move bell)
+    fn look(id: u64) {
+        all.with { mut a => a.retain { m => m.id != id } }
+        nudge(bell)
+    }
+    fn due(id: u64, role: arrtery.Role, problem: Option<arrtery.Problem>, now: u64, today: u64) -> bool {
+        let m = all.with { mut a => a.find({ x => x.id == id }) } ?? CrashRecord { id }
+        is_due(m, role, problem, now, today)
+    }
+    fn asked(id: u64, ok: bool, now: u64) {
+        all.with { mut a =>
+            let was = a.find({ x => x.id == id }) ?? CrashRecord { id }
+            a.retain { x => x.id != id }
+            a.push(CrashRecord { id, asked: .Some(now), failed: if ok { 0 } else { std.num.min(was.failed, 100) + 1 } })
+        }
+    }
+    fn knows(id: u64) -> bool { all.with { mut a => a.any({ x => x.id == id && x.asked is .Some(_) }) } }
+    fn forget(but: Vec<u64>) { all.with { mut a => a.retain { x => but.contains(x.id) } } }
+    fn next(wait_s: u64) -> bool { wait_for(bell, wait_s) }
+    fn close() { bell.close() }
+}
+fn nobody_minded() -> std.sync.Mutex<Vec<CrashRecord>> { std.sync.Mutex.new([]) }
+fn stop_crash_guard(move all: std.sync.Mutex<Vec<CrashRecord>>) { let _ = std.sync.Mutex.into_inner(move all) }
+
+const MIND_S: u64 = 15
+
+/// Watches the calendar. A clock that is set back leaves moments behind that have not come yet: store/clock.blood.
+struct Days { last: u64 = 0, settled: bool = false }
+/// arrtery is younger than this. A small computer without a clock begins every day in 1970, and whatever it says then is wrong.
+const BEFORE_ARRTERY: u64 = 1_766_000_000
+/// Some contexts begin with the time at which they were last on, and hear the right one within a minute or two.
+const SETTLED_S: u64 = 180
+fn Days.went_back(mut d: Days, now: u64, running: u64) -> bool {
+    if now < BEFORE_ARRTERY { return false }
+    let back = now + 600 < d.last
+    d.last = now
+    if back { return true }
+    if d.settled || running < SETTLED_S { return false }
+    // It may have been set back while arrtery was not there.
+    d.settled = true
+    true
+}
+
+/// Runs until `CrashGuard.close`.
+pub fn mind(home: str) needs { CrashGuard, ChangeFeed, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let days = Days {}
+    loop {
+        try {
+            if days.went_back(Now.seconds(), Now.running()) {
+                store.nothing_from_tomorrow(Now.seconds())?
+                ChangeFeed.changed(["titles", "downloads"])
+            }
+            mind_all(home)?
+        } catch {
+            native.DbError { said, .. } => log_error("Asking how the connections are: $said")
+            ApiError { said, .. } => log_error(said)
+        }
+        // Short steps, because the mock server moves the clock.
+        if !CrashGuard.next(2) { return }
+    }
+}
+
+/// Something this one says may be more than arrtery can read, and it would end again at every start. `.None`: it may be asked.
+fn too_dangerous(id: u64) -> Option<arrtery.Problem> needs { native.Db, Now } fails { native.DbError } {
+    let until = store.alone_until(id, VERSION, Now.seconds())?
+    if until == 0 { return .None }
+    .Some(arrtery.Problem { cause: .Setup, until, said: "Crashed arrtery repeatedly, paused" })
+}
+/// One line when something goes wrong, and one when it is over. A site that says "later" twenty times in an afternoon, and
+/// each time another hour, is one line all the same.
+fn log_how(name: str, problem: Option<arrtery.Problem>, before: str) needs { std.sys.Stdio, std.sys.Clock } {
+    if problem is .Some(s) { if s.said != before { log_error("$name: ${s.said}") } } else if before != "" { log_info("$name: fixed") }
+}
+/// An extension may have put words of its own around it.
+fn is_stopping(said: str) -> bool { said.contains(native.STOPPING) }
+
+fn mind_all(home: str) needs { CrashGuard, ChangeFeed, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError } {
+    // Nobody is asked anything before somebody lives here.
+    if store.owner()? is .None { return }
+    let all = store.connections()?
+    CrashGuard.forget(all.map({ c => c.connection.id.n }))
+    for c in all {
+        let id = c.connection.id.n
+        let .Some(part) = part_of(c.connection.part) else { continue }
+        // Those have a loop that knows better. And to try a messenger is to send a message.
+        if has_a_loop(part.role) || !CrashGuard.due(id, part.role, c.connection.problem, Now.running(), Now.seconds()) { continue }
+        if too_dangerous(id)? is .Some(s) {
+            CrashGuard.asked(id, false, Now.running())
+            if store.heard(id, c.settings, .Some(s.clone()), [], Now.seconds())? is .Some(_) {
+                log_error(s.said)
+                ChangeFeed.changed(["connections", "health"])
+            }
+            continue
+        }
+        let config = config_for(part.id, c.settings, home)?
+        store.asking(id, VERSION, Now.seconds())?
+        let (problem, hints): (Option<arrtery.Problem>, Vec<str>) = match (try do_within(MIND_S, part.id, config, .Try)) {
+            .Ok(w) => (w.problem.clone(), w.hints.clone())
+            .Err(s) => (.Some(s), [])
+        }
+        store.asked(id)?
+        // Told to stop in the middle of it, every question fails, and that is nobody's fault.
+        if problem is .Some(s) && is_stopping(s.said) { return }
+        CrashGuard.asked(id, problem is .None, Now.running())
+        // Somebody may have asked it for something real meanwhile, and knows better how it is.
+        if !(store.connection(id)? is .Some(x) && x.connection.problem == c.connection.problem) { continue }
+        if store.heard(id, c.settings, problem, hints, Now.seconds())? is .Some(before) {
+            log_how(c.connection.name, problem, before)
+            ChangeFeed.changed(["connections", "health"])
+        }
+    }
+}

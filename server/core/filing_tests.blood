@@ -45,7 +45,7 @@ test "what cannot be used is said, and blames the post" {
     ]
     for c in cases {
         let r = sort_out(f, [u(1)], [u(1)], [], c.0)
-        assert r.take.is_empty() && r.fault is .Some(x) && x.said == c.1 && x.flaw == .Unfit
+        assert r.take.is_empty() && r.fault is .Some(x) && x.said == c.1 && x.fault_kind == .Unfit
     }
 }
 test "a season: each file where it belongs, what is here already is left, and a bonus is welcome" {
@@ -163,20 +163,20 @@ test "whatever the files in a download are called, sorting them ends, and says s
 
 // ---- believing it --------------------------------------------------------------------------------
 
-fn an_order_of(units: Vec<UnitId>, bytes: u64) -> Order { Order { units: units.clone(), bytes, look: .Some(.P1080), holds: units.len(), ..a_plain_order("p", 1, src(1)) } }
+fn a_download_of(units: Vec<UnitId>, bytes: u64) -> Download { Download { units: units.clone(), bytes, resolution: .Some(.P1080), holds: units.len(), ..a_plain_download("p", 1, src(1)) } }
 fn a_probe(minutes: u64) -> Probe { Probe { length_ms: minutes * MIN, width: 1920, height: 1080 } }
 
 test "a real copy is believed, and each kind of fake is not" {
     let s = a_show(1)                             // 45 minutes each
     let one: Vec<Unit> = [an_episode(s, 1, 1)]
-    let o = an_order_of([u(101)], 2_300_000_000)
+    let o = a_download_of([u(101)], 2_300_000_000)
     let good: u64 = 2_100_000_000
     assert doubt(s, one, o, good, a_probe(43)) is .None && doubt(s, one, o, good, a_probe(24)) is .None && doubt(s, one, o, good, a_probe(88)) is .None
 }
 test "why it is not believed is said" {
     let s = a_show(1)
     let one: Vec<Unit> = [an_episode(s, 1, 1)]
-    let o = an_order_of([u(101)], 2_300_000_000)
+    let o = a_download_of([u(101)], 2_300_000_000)
     let good: u64 = 2_100_000_000
     let cases: Vec<(u64, Probe, str)> = [
         (good, a_probe(3), "Runs 3 minutes, expected about 45"),
@@ -194,44 +194,44 @@ test "why it is not believed is said" {
 test "two episodes run twice as long, one of a pack is a share of it, and a special may be any length" {
     let s = a_show(1)
     let two: Vec<Unit> = [an_episode(s, 1, 1), an_episode(s, 1, 2)]
-    assert doubt(s, two, an_order_of([u(101), u(102)], 4_000_000_000), 3_900_000_000, a_probe(88)) is .None
-    assert doubt(s, two, an_order_of([u(101), u(102)], 4_000_000_000), 3_900_000_000, a_probe(30)) is .Some(_)
+    assert doubt(s, two, a_download_of([u(101), u(102)], 4_000_000_000), 3_900_000_000, a_probe(88)) is .None
+    assert doubt(s, two, a_download_of([u(101), u(102)], 4_000_000_000), 3_900_000_000, a_probe(30)) is .Some(_)
     // Exactly half: one of the two, whatever its name says.
-    assert doubt(s, two, an_order_of([u(101), u(102)], 0), 3_900_000_000, a_probe(45)) is .Some(_) && doubt(s, two, an_order_of([u(101), u(102)], 0), 3_900_000_000, a_probe(63)) is .None
-    let of_ten = Order { holds: 10, ..an_order_of([u(101)], 20_000_000_000) }
+    assert doubt(s, two, a_download_of([u(101), u(102)], 0), 3_900_000_000, a_probe(45)) is .Some(_) && doubt(s, two, a_download_of([u(101), u(102)], 0), 3_900_000_000, a_probe(63)) is .None
+    let of_ten = Download { holds: 10, ..a_download_of([u(101)], 20_000_000_000) }
     assert doubt(s, [an_episode(s, 1, 1)], of_ten, 1_900_000_000, a_probe(43)) is .None
-    assert doubt(s, [an_episode(s, 0, 1)], an_order_of([u(1)], 0), 200_000_000, a_probe(4)) is .None
+    assert doubt(s, [an_episode(s, 0, 1)], a_download_of([u(1)], 0), 200_000_000, a_probe(4)) is .None
 }
 test "a source may say any number, and none of them stops arrtery" {
     let s = a_show(1)
     let two: Vec<Unit> = [an_episode(s, 1, 1), an_episode(s, 1, 2)]
     // -1, written without its sign, for a post that was thought to hold one episode and holds two.
-    let o = Order { holds: 1, ..an_order_of([u(101), u(102)], std.u64.MAX) }
+    let o = Download { holds: 1, ..a_download_of([u(101), u(102)], std.u64.MAX) }
     assert doubt(s, two, o, 3_900_000_000, a_probe(88)) is .Some(_)
     assert doubt(s, two, o, std.u64.MAX, Probe { length_ms: std.u64.MAX, ..a_probe(1) }) is .Some(_)
 }
 test "when nobody knows how long it should be, only nonsense is turned down" {
     let f = a_film(1)
     f.minutes = 0
-    assert doubt(f, [a_unit(f, 1, .Unknown)], an_order_of([u(1)], 0), 3_000_000_000, a_probe(62)) is .None
-    assert doubt(f, [a_unit(f, 1, .Unknown)], an_order_of([u(1)], 0), 3_000_000_000, a_probe(5)) is .Some(_)
+    assert doubt(f, [a_unit(f, 1, .Unknown)], a_download_of([u(1)], 0), 3_000_000_000, a_probe(62)) is .None
+    assert doubt(f, [a_unit(f, 1, .Unknown)], a_download_of([u(1)], 0), 3_000_000_000, a_probe(5)) is .Some(_)
     let s = a_show(1)
     s.minutes = 0
-    assert doubt(s, [an_episode(s, 1, 1)], an_order_of([u(101)], 0), 100_000_000, a_probe(4)) is .None
+    assert doubt(s, [an_episode(s, 1, 1)], a_download_of([u(101)], 0), 100_000_000, a_probe(4)) is .None
 }
 
 test "what is broken is damaged, and what is whole and something else is unfit" {
     let s = a_show(1)
     let one: Vec<Unit> = [an_episode(s, 1, 1)]
-    let o = an_order_of([u(101)], 2_300_000_000)
-    for p in [a_probe(0), Probe { height: 0, ..a_probe(43) }, Probe { missing: 30_000_000, ..a_probe(43) }] { assert doubt(s, one, o, 2_100_000_000, p) is .Some(f) && f.flaw == .Damaged }
+    let o = a_download_of([u(101)], 2_300_000_000)
+    for p in [a_probe(0), Probe { height: 0, ..a_probe(43) }, Probe { missing: 30_000_000, ..a_probe(43) }] { assert doubt(s, one, o, 2_100_000_000, p) is .Some(f) && f.fault_kind == .Damaged }
     // A 720p that calls itself 1080p is whole, and somebody will have a real one.
-    for p in [a_probe(3), Probe { width: 1280, height: 720, ..a_probe(43) }, Probe { silent: true, ..a_probe(43) }] { assert doubt(s, one, o, 2_100_000_000, p) is .Some(f) && f.flaw == .Unfit }
+    for p in [a_probe(3), Probe { width: 1280, height: 720, ..a_probe(43) }, Probe { silent: true, ..a_probe(43) }] { assert doubt(s, one, o, 2_100_000_000, p) is .Some(f) && f.fault_kind == .Unfit }
     // A little that is missing at the end is nobody's loss, and a film from before there was sound has none.
     assert doubt(s, one, o, 2_100_000_000, Probe { missing: 9_000_000, ..a_probe(43) }) is .None
     let old = a_film(1)
     old.name.year = .Some(1927)
-    assert doubt(old, [a_unit(old, 1, .Unknown)], an_order_of([u(1)], 0), 3_000_000_000, Probe { silent: true, ..a_probe(119) }) is .None
+    assert doubt(old, [a_unit(old, 1, .Unknown)], a_download_of([u(1)], 0), 3_000_000_000, Probe { silent: true, ..a_probe(119) }) is .None
     // One that only stands for a film is as small as it likes, and everything else counts all the same.
     let little = Probe { stands_in: true, ..a_probe(43) }
     assert doubt(s, one, o, 200_000, little) is .None && doubt(s, one, o, 200_000, a_probe(43)) is .Some(_)

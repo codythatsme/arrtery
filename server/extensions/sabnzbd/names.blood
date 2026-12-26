@@ -1,4 +1,4 @@
-/// How an order and its job know each other: the job is called "Title.[k3-17]", and so is its folder.
+/// How a download and its job know each other: the job is called "Title.[k3-17]", and so is its folder.
 namespace sabnzbd
 
 /// The rest of 255 bytes is for "_UNPACK_", ".1" and whatever else SABnzbd puts around it.
@@ -21,7 +21,7 @@ fn clean(title: str) -> str {
     if s.is_empty() { "arrtery" } else { s }
 }
 
-/// The title and the order's id. No id: nobody ordered it here.
+/// The title and the download's id. No id: nobody ordered it here.
 fn read_name(name: str) -> (str, str) {
     let t = name.trim()
     if !t.ends_with("]") { return (t, "") }
@@ -41,23 +41,23 @@ fn slashed(path: str) -> str {
 fn without_end(path: str) -> str { if path.ends_with("/") { path[..path.len() - 1].clone() } else { path.clone() } }
 
 /// Where one of its paths is for us. `complete` is its folder for what is finished, which may go by another name here.
-fn place_of(kit: arrtery.Kit, complete: str, path: str) -> Option<arrtery.Place> {
+fn place_of(config: arrtery.PartConfig, complete: str, path: str) -> Option<arrtery.Place> {
     let theirs = slashed(path)
-    let (top, here) = (without_end(slashed(complete)), without_end(slashed(kit.setting("folder").trim())))
+    let (top, here) = (without_end(slashed(complete)), without_end(slashed(config.setting("folder").trim())))
     if !here.is_empty() && !top.is_empty() && (theirs == top || theirs.starts_with("$top/")) { theirs = "$here${theirs[top.len()..]}" }
     // The same for both sides, and then the longest root that holds it.
-    let roots = kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: slashed(r.theirs) } })
-    arrtery.Kit { settings: Map.new(), roots, home: "" }.place(theirs)
+    let roots = config.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: slashed(r.theirs) } })
+    arrtery.PartConfig { settings: Map.new(), roots, home: "" }.place(theirs)
 }
 
 /// Its folder for what is finished, for us. It may be a root itself.
-fn finished_folder(kit: arrtery.Kit, complete: str) -> Option<arrtery.Place> {
+fn finished_folder(config: arrtery.PartConfig, complete: str) -> Option<arrtery.Place> {
     if complete.is_empty() { return .None }
-    let inside = place_of(kit, complete, "${without_end(slashed(complete))}/x") ?? { return .None }
+    let inside = place_of(config, complete, "${without_end(slashed(complete))}/x") ?? { return .None }
     .Some(arrtery.Place { root: inside.root.clone(), path: without_end(inside.path[..inside.path.len() - 1].clone()) })
 }
 
-/// The part of a path that is this order's alone. SABnzbd may name one file inside of it. `.None`: no part of it is.
+/// The part of a path that is this download's alone. SABnzbd may name one file inside of it. `.None`: no part of it is.
 fn own_folder(path: str, id: str) -> Option<str> {
     let out: Vec<str> = []
     for p in slashed(path).split("/") {

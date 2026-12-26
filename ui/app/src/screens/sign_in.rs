@@ -1,10 +1,10 @@
 use crate::api::Failure;
-use crate::look::parts::{Button, Field, Loud, notice, sign};
-use crate::look::{Look, icons};
+use crate::theme::parts::{Button, Field, Loud, notice, sign};
+use crate::theme::{Theme, icons};
 use crate::model::{Model, to_field};
 use rune::{Autofill, El, ScrollSpec, Tx, col};
 
-pub fn view(m: &Model, l: &Look) -> El {
+pub fn view(m: &Model, l: &Theme) -> El {
     let s = &m.sign_in;
     let wrong = |field: &str| s.wrong.as_ref().filter(|w| w.field() == Some(field)).map(Failure::said);
     let send = |m: &mut Model, tx: &mut Tx| m.sign_in(tx);

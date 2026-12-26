@@ -1,0 +1,167 @@
+/// Downloads, how they end, and what is remembered of that.
+namespace core
+
+/// arrtery asking one downloader for one post. Written down before the downloader hears of it, and never forgotten:
+/// one that has been settled is what keeps its post from being tried again.
+@derive(Eq, Show) pub struct Download {
+    id: DownloadId = DownloadId { n: 0 }        // the ledger gives it out
+    rev: u64 = 0                          // goes up with every change, so that two writers never undo each other
+    title: TitleId
+    units: Vec<UnitId>                    // what it is for
+    what: str = ""                        // the same in words: "Harbour Lights S01E02"
+    replaces: bool = false                // these units are here, and this copy would be better
+    instead: Vec<ReplacedFile> = []                // the files it was made to take the place of. No other file ever goes for it
+    chosen: bool = false                  // the owner picked this very post, so what became of it before does not count
+    rivals: Vec<DownloadId> = []             // were on their way for the same when it was picked. What they still bring makes way for it
+    goes_by: str = ""                     // its downloader's own number for the job, when somebody else had begun it there
+    downloader: ConnectionId
+    source: ConnectionId
+    post: str                             // the name it was posted under
+    prints: Vec<str>
+    season: Option<u32> = .None
+    group: str = ""
+    bytes: u64 = 0
+    holds: u64 = 1                        // how many units the post has in all, wanted or not
+    resolution: Option<Resolution> = .None            // what its name says
+    urgency: arrtery.Urgency = .Soon
+    made: u64 = 0
+    stage: Stage = .Asked
+    begun: bool = false                   // somebody began to hand it over, and never said how that went
+    untold: bool = false                  // changed since the downloader last heard of it
+    skip: Vec<str> = []
+    passwords: Vec<str> = []              // on top of what the payload brought
+    taken: Vec<str> = []                  // files of the job that are ours now
+    refused: Vec<Refused> = []            // files that came whole and were no good
+    unsure: Vec<str> = []                 // videos that came, and only the owner can say which episode they are
+    filled: Vec<UnitId> = []              // units it brought
+    absent: u32 = 0                       // looks in a row without a sign of its job
+    together: bool = false                // it vanished along with every other job we had there
+    looked: u64 = 0
+    moved: u64 = 0                        // when something last happened
+    still: u64 = 0                        // seconds in which it could have moved and did not
+    job: Option<arrtery.Job> = .None      // as last seen
+    last_problem: Option<arrtery.Problem> = .None   // what kept us from going on with it last time
+    ended: u64 = 0                        // when it was settled here, though its downloader may still have it
+}
+/// A file of ours as it was when somebody decided that it may go.
+@derive(Eq, Show) pub struct ReplacedFile { file: FileId, place: arrtery.Place, bytes: u64, resolution: Option<Resolution> = .None }
+pub fn File.as_old(f: File) -> ReplacedFile { ReplacedFile { file: f.id, place: f.place.clone(), bytes: f.bytes, resolution: f.resolution } }
+/// Whether it still is that file. One that was only moved is.
+pub fn ReplacedFile.is(o: ReplacedFile, f: File) -> bool { o.file == f.id && o.bytes == f.bytes }
+@derive(Copy, Eq, Show) pub enum Stage {
+    Asked                                 // written down. The downloader may or may not know
+    Held                                  // the downloader has it
+    Leaving { how: End }                  // settled here, and the downloader is still to let it go
+    Closed { how: End }
+}
+@derive(Copy, Eq, Show) pub enum End {
+    Filed                                 // it brought something
+    Bad { fault_kind: arrtery.FaultKind }
+    Stalled                               // nothing moved for too long, and nothing on our side was in the way
+    Beaten                                // everything it was for came from elsewhere
+    Removed                               // somebody took it out of the downloader
+    Cancelled                             // the owner stopped it here
+    Unplaced                              // its downloader was disconnected
+    Excused                               // it failed on a bad day of its downloader, so nobody knows whether it is good
+}
+@derive(Eq, Show) pub struct Refused { name: str, fault: arrtery.Fault }
+
+/// What its downloader calls it. `me` tells one arrtery from another.
+pub fn Download.called(o: Download, me: str) -> str { if o.goes_by == "" { o.id.told(me) } else { o.goes_by.clone() } }
+/// Somebody else began it, so nothing is ever asked of its downloader but the files.
+pub fn Download.is_adopted(o: Download) -> bool { o.goes_by != "" }
+pub fn Download.is_open(o: Download) -> bool { !(o.stage is .Closed { .. }) }
+/// Still hoping: neither closed nor on its way out.
+pub fn Download.is_live(o: Download) -> bool { o.stage is .Asked | .Held }
+pub fn Download.is_locked(o: Download) -> bool { o.job is .Some(j) && says_locked(j.state) }
+/// It has come to its end, and waits for the owner to say what is in it.
+pub fn Download.is_asking(o: Download) -> bool { !o.unsure.is_empty() && o.job is .Some(j) && j.state is .Done | .Failed { .. } }
+fn says_locked(s: arrtery.State) -> bool { s is .Failed { fault } && fault.fault_kind == .Locked }
+
+/// How one try at one post ended: all that deciding needs to remember.
+@derive(Eq, Show) pub struct Tried {
+    title: TitleId
+    units: Vec<UnitId>
+    filled: Vec<UnitId> = []
+    prints: Vec<str>
+    downloader: Option<ConnectionId> = .None // `.None`: it never got as far as a downloader
+    season: Option<u32> = .None
+    group: str = ""
+    end: End
+    at: u64
+    bytes: u64 = 0                        // what it was to come to
+}
+/// `.None`: it is not settled yet. One whose downloader has still to let it go is, and may be so for days.
+pub fn Download.tried(o: Download) -> Option<Tried> {
+    let how = match o.stage {
+        .Asked | .Held => { return .None }
+        .Leaving { how } | .Closed { how } => how
+    }
+    .Some(Tried {
+        title: o.title, units: o.units.clone(), filled: o.filled.clone(), prints: o.prints.clone(),
+        downloader: .Some(o.downloader), season: o.season, group: o.group.clone(), end: how, at: o.ended, bytes: o.bytes,
+    })
+}
+
+/// A source's own key for a post is a print too: two offers of it are the same post before anything is fetched.
+pub fn offer_print(source: ConnectionId, key: str) -> str { "offer:${source.n}:$key" }
+
+pub fn share_print(a: Vec<str>, b: Vec<str>) -> bool { a.any({ p => b.contains(p) }) }
+
+const STALLED_FOR: u64 = 7 * DAY
+/// What was missing on one day may be there on another: providers have bad days, and some fill in what was lost.
+const FAILED_FOR: u64 = 28 * DAY
+/// Trouble on our side of the line is over sooner.
+const UNASKED_FOR: u64 = DAY
+
+/// Whether this keeps a post from being tried for `units` at one downloader.
+/// Missing here may be there elsewhere. Damaged is damaged everywhere. What a person threw out stays out.
+/// Nothing is ever ruled out by its name.
+pub fn Tried.rules_out(t: Tried, prints: Vec<str>, downloader: ConnectionId, units: Vec<UnitId>, now: u64) -> bool {
+    if !share_print(t.prints, prints) { return false }
+    let here = t.downloader is .None || t.downloader == .Some(downloader)
+    match t.end {
+        .Beaten | .Unplaced | .Excused => false
+        .Bad { fault_kind } => match fault_kind {
+            .Missing | .Unclear => here && now < t.at + FAILED_FOR
+            .Unasked => here && now < t.at + UNASKED_FOR
+            .Damaged | .Locked | .Unfit => true
+        }
+        .Stalled => here && now < t.at + STALLED_FOR
+        .Removed | .Cancelled => true
+        // It was fine, and it did not hold these.
+        .Filed => units.any({ u => t.units.contains(u) && !t.filled.contains(u) })
+    }
+}
+
+/// Why something came to nothing, for people.
+pub fn End.said(e: End) -> str {
+    match e {
+        .Filed => "In library"
+        .Bad { fault_kind } => match fault_kind {
+            .Missing => "Incomplete"
+            .Damaged => "Damaged"
+            .Locked => "Unknown password"
+            .Unfit => "Not what it claims"
+            .Unasked => "Incomplete, some servers were unreachable"
+            .Unclear => "Failed, no reason given"
+        }
+        .Stalled => "Stalled"
+        .Beaten => "Another copy was faster"
+        .Removed => "Removed from the downloader"
+        .Cancelled => "Stopped"
+        .Unplaced => "Downloader disconnected"
+        .Excused => "Downloader trouble"
+    }
+}
+
+/// How long to wait for something that does not move, in seconds: before another post is tried beside it, and
+/// before it is given up. The clock of the second runs only while nothing on our side is in the way.
+@derive(Copy, Eq, Show) pub struct Patience { beside: u64, give_up: u64 }
+pub fn patience(u: arrtery.Urgency) -> Patience {
+    match u {
+        .Now => Patience { beside: 10 * MINUTE, give_up: 6 * HOUR }
+        .Soon => Patience { beside: 2 * HOUR, give_up: DAY }
+        .Whenever => Patience { beside: 12 * HOUR, give_up: 3 * DAY }
+    }
+}

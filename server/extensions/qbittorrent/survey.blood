@@ -50,11 +50,11 @@ fn Torrent.hear(mut t: Torrent, n: std.json.DocNode) {
 }
 
 /// Asks what is new. A list that is not all there is no list.
-fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let rid = memory.with { mut m => m.rid }
     let body = get(c, memory, "sync/maindata?rid=$rid")?
     let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }
-    if doc.root().get("rid") is .None { fail arrtery.Snag { cause: .Unclear, said: "qBittorrent returned no list" } }
+    if doc.root().get("rid") is .None { fail arrtery.Problem { cause: .Unclear, said: "qBittorrent returned no list" } }
     let now = std.sys.Clock.now()
     memory.with { mut m =>
         m.hear(doc.root())
@@ -92,20 +92,20 @@ fn Memory.hear(mut m: Memory, n: std.json.DocNode) {
 
 /// With less than this it cannot go on. It has no word for it: each torrent stops with an error when its turn comes.
 const NO_ROOM: u64 = 100_000_000
-fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
-fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: snag(cause, said) } }
+fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
 fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
-fn full() -> arrtery.Snag { snag(.Storage, "qBittorrent's disk is full.") }
-fn cut_off() -> arrtery.Snag { snag(.Offline, "qBittorrent has no connections. Check its VPN.") }
+fn full() -> arrtery.Problem { problem(.Storage, "qBittorrent's disk is full.") }
+fn cut_off() -> arrtery.Problem { problem(.Offline, "qBittorrent has no connections. Check its VPN.") }
 
 /// Why nothing at all moves there.
-fn Memory.stands_still(m: Memory, s: Setup) -> Option<arrtery.Snag> {
+fn Memory.stands_still(m: Memory, s: Setup) -> Option<arrtery.Problem> {
     if m.free is .Some(n) && n < NO_ROOM { return .Some(full()) }
     if m.alone && s.finds_others { .Some(cut_off()) } else { .None }
 }
 
 /// What is going on with it, in words. They change only when something does.
-fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Snag>) -> arrtery.State {
+fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Problem>) -> arrtery.State {
     match t.word {
         "uploading" | "stalledUP" | "forcedUP" | "queuedUP" | "pausedUP" | "stoppedUP" => .Done
         "pausedDL" | "stoppedDL" => waits(.Paused, "Stopped in qBittorrent")
@@ -137,7 +137,7 @@ fn held_of(t: Torrent, state: arrtery.State, stands: bool) -> torrents.Held {
     // While it only knows a name and a hash there is nothing left to fetch either.
     let whole = t.left == 0 && t.bytes > 0 && !(t.word.ends_with("DL") || t.word is "downloading" | "allocating" | "checkingResumeData" | "unknown")
     torrents.Held {
-        hash: t.hash.clone(), name: t.name.clone(), folder: t.folder.clone(), orders: torrents.orders_in(t.tags), got: t.got, bytes: t.bytes
+        hash: t.hash.clone(), name: t.name.clone(), folder: t.folder.clone(), downloads: torrents.downloads_in(t.tags), got: t.got, bytes: t.bytes
         state: state.clone(), whole, enough: whole && t.has_enough(), stopped: t.is_resting(), may_go_on: t.word == "error" && !stands
     }
 }

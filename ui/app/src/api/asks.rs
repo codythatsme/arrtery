@@ -228,7 +228,7 @@ pub fn subtitles(unit: u64, language: Option<&str>) -> Ask<Subtitles> {
 }
 /// All that it lacks, now.
 pub fn look_for_subtitles(unit: u64) -> Ask<Done> {
-    post(format!("/api/units/{unit}/subtitles"), json!({"do": "look"}))
+    post(format!("/api/units/{unit}/subtitles"), json!({"do": "search"}))
 }
 /// These very ones, whatever arrtery thinks of them.
 pub fn take_subtitles(unit: u64, id: &str, language: &str) -> Ask<Done> {
@@ -360,7 +360,7 @@ pub fn settle_matches(id: u64, all: &[(String, Vec<u64>)]) -> Ask<Done> {
 }
 /// How much of a title somebody would like.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum HowMuch {
+pub enum Monitor {
     All,
     /// What comes out from now on.
     New,
@@ -370,17 +370,17 @@ pub enum HowMuch {
     /// Not this one any more. The rest stays as it is.
     Without(u64),
 }
-impl HowMuch {
+impl Monitor {
     fn into(self, mut body: Value) -> Value {
         let (word, more) = match self {
-            HowMuch::All => ("all", None),
-            HowMuch::New => ("new", None),
-            HowMuch::None => ("none", None),
-            HowMuch::Season(n) => ("season", Some(("season", u64::from(n)))),
-            HowMuch::Unit(id) => ("unit", Some(("unit", id))),
-            HowMuch::Without(id) => ("none", Some(("unit", id))),
+            Monitor::All => ("all", None),
+            Monitor::New => ("new", None),
+            Monitor::None => ("none", None),
+            Monitor::Season(n) => ("season", Some(("season", u64::from(n)))),
+            Monitor::Unit(id) => ("unit", Some(("unit", id))),
+            Monitor::Without(id) => ("none", Some(("unit", id))),
         };
-        body["want"] = json!(word);
+        body["monitor"] = json!(word);
         if let Some((key, value)) = more {
             body[key] = json!(value);
         }
@@ -388,19 +388,19 @@ impl HowMuch {
     }
 }
 /// Asks for something we do not have yet. `quality` only when it is not the usual one.
-pub fn ask_for(what: &Found, part: HowMuch, quality: Option<Choice>) -> Ask<Asked> {
+pub fn ask_for(what: &Found, part: Monitor, quality: Option<Choice>) -> Ask<Asked> {
     let mut body = part.into(json!({"kind": what.kind, "ids": what.ids}));
     if let Some(quality) = quality {
         body["quality"] = json!(quality);
     }
     post("/api/titles", body)
 }
-pub fn want(id: u64, part: HowMuch) -> Ask<Done> {
-    post(format!("/api/titles/{id}/want"), part.into(json!({})))
+pub fn monitor(id: u64, part: Monitor) -> Ask<Done> {
+    post(format!("/api/titles/{id}/monitor"), part.into(json!({})))
 }
 /// All of it, looked for at once although it is not out yet.
-pub fn want_early(id: u64) -> Ask<Done> {
-    post(format!("/api/titles/{id}/want"), json!({"want": "all", "early": true}))
+pub fn monitor_early(id: u64) -> Ask<Done> {
+    post(format!("/api/titles/{id}/monitor"), json!({"monitor": "all", "early": true}))
 }
 /// A look and size of its own, or the usual one again.
 pub fn set_own_quality(id: u64, quality: Option<Choice>) -> Ask<Done> {
@@ -422,7 +422,7 @@ pub fn another(unit: u64) -> Ask<Done> {
 }
 /// This very one, whatever arrtery thinks of it.
 pub fn take_offer(unit: u64, offer: &str) -> Ask<Done> {
-    post("/api/orders", json!({"unit": unit, "offer": offer}))
+    post("/api/downloads", json!({"unit": unit, "offer": offer}))
 }
 pub fn address() -> Ask<Address> {
     get("/api/address")
@@ -437,15 +437,15 @@ pub fn requesters() -> Ask<Requesters> {
 pub fn set_approve(id: u64, approve: Approve) -> Ask<Done> {
     put(format!("/api/requesters/{id}"), json!({"approve": approve}))
 }
-pub fn orders() -> Ask<Orders> {
-    get("/api/orders")
+pub fn downloads() -> Ask<Downloads> {
+    get("/api/downloads")
 }
-/// Stop an order, and either try another copy or leave it.
-pub fn drop_order(id: &str, try_next: bool) -> Ask<Done> {
-    ask(Method::Delete, format!("/api/orders/{}?then={}", escaped(id), if try_next { "next" } else { "stop" }), None)
+/// Stop a download, and either try another copy or leave it.
+pub fn drop_download(id: &str, try_next: bool) -> Ask<Done> {
+    ask(Method::Delete, format!("/api/downloads/{}?then={}", escaped(id), if try_next { "next" } else { "stop" }), None)
 }
-pub fn wants() -> Ask<Wants> {
-    get("/api/wants?state=asked")
+pub fn requests() -> Ask<Requests> {
+    get("/api/requests?state=asked")
 }
 /// `quality` only when it is not the usual one.
 /// Less than all of a show that somebody asked for.
@@ -454,27 +454,27 @@ pub enum Only {
     New,
     Latest,
 }
-pub fn answer_want(id: u64, yes: bool, quality: Option<Choice>, only: Option<Only>) -> Ask<Done> {
+pub fn answer_request(id: u64, yes: bool, quality: Option<Choice>, only: Option<Only>) -> Ask<Done> {
     let mut body = json!({"do": if yes { "approve" } else { "decline" }});
     if let Some(only) = only.filter(|_| yes) {
         body["only"] = json!(if only == Only::New { "new" } else { "latest" });
     }
     if let Some(quality) = quality.filter(|_| yes) {
-        body["look"] = json!(quality.look);
+        body["resolution"] = json!(quality.resolution);
         body["size"] = json!(quality.size);
     }
-    post(format!("/api/wants/{id}"), body)
+    post(format!("/api/requests/{id}"), body)
 }
-pub fn strays() -> Ask<Strays> {
-    get("/api/strays")
+pub fn untracked_downloads() -> Ask<UntrackedDownloads> {
+    get("/api/untracked-downloads")
 }
 /// Into the library with it, or never show it again.
-pub fn settle_stray(id: &str, file: bool) -> Ask<Done> {
-    post(format!("/api/strays/{}", escaped(id)), json!({"do": if file { "file" } else { "forget" }}))
+pub fn settle_untracked_download(id: &str, file: bool) -> Ask<Done> {
+    post(format!("/api/untracked-downloads/{}", escaped(id)), json!({"do": if file { "file" } else { "forget" }}))
 }
 /// These are what is in it, whatever its name says.
-pub fn name_stray(id: &str, units: &[u64]) -> Ask<Done> {
-    post(format!("/api/strays/{}", escaped(id)), json!({"do": "file", "units": units}))
+pub fn name_untracked_download(id: &str, units: &[u64]) -> Ask<Done> {
+    post(format!("/api/untracked-downloads/{}", escaped(id)), json!({"do": "file", "units": units}))
 }
 pub fn suggestions() -> Ask<Suggestions> {
     get("/api/suggestions")

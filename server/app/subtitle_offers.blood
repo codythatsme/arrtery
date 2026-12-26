@@ -1,0 +1,79 @@
+/// What subtitle sites have said lately about a file, for the page that shows it, and how that page asks them. Kept in
+/// memory only: what matters is in the books.
+namespace app
+
+/// Subtitles that somebody offers.
+@derive(Eq, Show) pub struct OfferedSubtitle { source: core.ConnectionId, caption: arrtery.Caption }
+/// How far a look for one file in one language is. `waits`: who was not asked yet.
+@derive(Eq, Show) pub struct SubtitleOfferSearch { file: u64, need: core.Need, at: u64 = 0, waits: Vec<u64> = [], found: Vec<OfferedSubtitle> = [], problem: Option<arrtery.Problem> = .None }
+
+pub shareable service SubtitleOffers {
+    /// What is known. `.None`: nobody has looked.
+    fn look(file: core.FileId, need: core.Need) -> Option<SubtitleOfferSearch>
+    /// All of `sources` are to be asked, unless they are already.
+    fn look_for(file: core.FileId, need: core.Need, sources: Vec<u64>)
+    // For the loop that stays with a site.
+    fn next(source: u64) -> Option<(u64, core.Need)>
+    fn heard(source: u64, file: core.FileId, need: core.Need, found: Vec<arrtery.Caption>, problem: Option<arrtery.Problem>, now: u64)
+    /// Somebody pressed something, and every site shall see at once whether that is for it.
+    fn hurry()
+    fn hurried(source: u64) -> bool
+    /// Who hurries no more, because nobody stays with it.
+    fn leave(source: u64)
+}
+const MOST_TEXT_LOOKS: u64 = 60
+
+struct SubtitleOfferPool { looks: Vec<SubtitleOfferSearch> = [], rung: u64 = 1, heard: Map<u64, u64> = Map.new() }
+pub layer SubtitleOffers.Kept: SubtitleOffers {
+    let all: std.sync.Mutex<SubtitleOfferPool> = an_empty_drawer()
+    defer empty_drawer(move all)
+    fn look(file: core.FileId, need: core.Need) -> Option<SubtitleOfferSearch> { all.with { mut d => d.looks.find({ l => l.file == file.n && l.need == need }) } }
+    fn look_for(file: core.FileId, need: core.Need, sources: Vec<u64>) { all.with { mut d => d.open(file.n, need, sources) } }
+    fn next(source: u64) -> Option<(u64, core.Need)> { all.with { mut d => d.first_for(source) } }
+    fn heard(source: u64, file: core.FileId, need: core.Need, found: Vec<arrtery.Caption>, problem: Option<arrtery.Problem>, now: u64) { all.with { mut d => d.note(source, file.n, need, found, problem, now) } }
+    fn hurry() { all.with { mut d => { d.rung += 1 } } }
+    fn hurried(source: u64) -> bool {
+        all.with { mut d => {
+            let was = d.heard.get_cloned(source) ?? 0
+            let now = d.rung
+            d.heard.insert(source, now)
+            was != now
+        } }
+    }
+    fn leave(source: u64) { all.with { mut d => { for i in 0..d.looks.len() { d.looks[i].waits = d.looks[i].waits.filter({ s => s != source }) } } } }
+}
+fn an_empty_drawer() -> std.sync.Mutex<SubtitleOfferPool> { std.sync.Mutex.new(SubtitleOfferPool {}) }
+fn empty_drawer(move d: std.sync.Mutex<SubtitleOfferPool>) { let _ = std.sync.Mutex.into_inner(move d) }
+
+fn SubtitleOfferPool.open(mut d: SubtitleOfferPool, file: u64, need: core.Need, sources: Vec<u64>) {
+    let l = SubtitleOfferSearch { file, need: need.clone() }
+    if d.looks.find_index({ x => x.file == file && x.need == need }) is .Some(i) {
+        if !d.looks[i].waits.is_empty() { return }
+        l = d.looks.try_remove(i) ?? l
+    }
+    while d.looks.len() >= MOST_TEXT_LOOKS { let _ = d.looks.try_remove(0) }
+    l.waits = sources.clone()
+    l.problem = .None
+    d.looks.push(move l)
+}
+fn SubtitleOfferPool.first_for(d: SubtitleOfferPool, source: u64) -> Option<(u64, core.Need)> {
+    // Whoever asked last is looking at the page.
+    let out: Option<(u64, core.Need)> = .None
+    for l in d.looks { if l.waits.contains(source) { out = .Some((l.file, l.need.clone())) } }
+    out
+}
+fn SubtitleOfferPool.note(mut d: SubtitleOfferPool, source: u64, file: u64, need: core.Need, found: Vec<arrtery.Caption>, problem: Option<arrtery.Problem>, now: u64) {
+    let i = d.looks.find_index({ x => x.file == file && x.need == need }) ?? {
+        while d.looks.len() >= MOST_TEXT_LOOKS { let _ = d.looks.try_remove(0) }
+        d.looks.push(SubtitleOfferSearch { file, need: need.clone() })
+        d.looks.len() - 1
+    }
+    let l = d.looks[i].clone()
+    l.waits = l.waits.filter({ s => s != source })
+    l.at = now
+    if problem is .Some(s) { l.problem = .Some(s.clone()) } else {
+        l.found = l.found.filter({ o => o.source.n != source })
+        for c in found { if core.same_language(need.language, c.language) { l.found.push(OfferedSubtitle { source: core.ConnectionId { n: source }, caption: c.clone() }) } }
+    }
+    d.looks[i] = l
+}

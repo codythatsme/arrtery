@@ -16,14 +16,14 @@ fn version_of(said: str) -> u64 {
 }
 
 const TEN_MINUTES: u64 = 600_000_000_000
-fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     let known = memory.with { mut m => m.setup_at_hand(now) }
     if known is .Some(s) { return s.clone() }
     let said = std.text.from_utf8_lossy(get(c, memory, "app/webapiVersion")?)
     let s = Setup { api: version_of(said) }
     if s.api < 2_000_000 || said.len() > 40 { fail c.stranger() }
-    if s.api < OLDEST { fail snag(.Setup, "qBittorrent 4.2 or newer is needed.") }
+    if s.api < OLDEST { fail problem(.Setup, "qBittorrent 4.2 or newer is needed.") }
     let wishes = get(c, memory, "app/preferences")?
     let doc = std.json.Doc.parse_bytes(wishes) catch { std.json.Bad { .. } => fail c.stranger() }
     let p = doc.root()
@@ -58,8 +58,8 @@ fn joined(top: str, name: str) -> str {
 /// Where a category puts its torrents: in the folder it was given, or in one of its own name beside the others.
 fn folder_of(category: str, given: str, s: Setup) -> str { if is_absolute(given) { given.clone() } else { joined(s.folder, if given == "" { category } else { given }) } }
 
-fn places_of(kit: arrtery.Kit, s: Setup) -> torrents.Places {
-    torrents.Places { client: "qBittorrent", top: s.folder.clone(), kit: arrtery.Kit { settings: kit.settings.clone(), roots: kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" } }
+fn places_of(config: arrtery.PartConfig, s: Setup) -> torrents.Places {
+    torrents.Places { client: "qBittorrent", top: s.folder.clone(), config: arrtery.PartConfig { settings: config.settings.clone(), roots: config.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" } }
 }
 /// What arrtery may take things out of: the folder for everything, when that of our category is in it, as it mostly is.
-fn puts(kit: arrtery.Kit, s: Setup, ours: str) -> Option<arrtery.Place> { places_of(kit, s).folder(if arrtery.below(s.folder, ours) { s.folder } else { ours }) }
+fn puts(config: arrtery.PartConfig, s: Setup, ours: str) -> Option<arrtery.Place> { places_of(config, s).folder(if arrtery.below(s.folder, ours) { s.folder } else { ours }) }

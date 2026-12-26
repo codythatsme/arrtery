@@ -86,7 +86,7 @@ class OnAStandIn(E2E):
 
     def test_events(self):
         self.owner()
-        self.assertEqual(list(self.api.events()), [("changed", {"what": ["orders", "title:{}".format(n)]}) for n in range(3)])
+        self.assertEqual(list(self.api.events()), [("changed", {"what": ["downloads", "title:{}".format(n)]}) for n in range(3)])
 
     def test_waiting(self):
         began, n = time.monotonic(), iter(range(100))

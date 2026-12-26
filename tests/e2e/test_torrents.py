@@ -11,7 +11,7 @@ SHARED = {"tide": "torznab", "quay": "torznab2"}
 class Torrents(Fetching):
     """A household that has only torrents. Its client needs a second for one, and ten days until as much was given back."""
     sites = ("torznab",)
-    grabbers = ("qbittorrent",)
+    downloaders = ("qbittorrent",)
 
     def setUp(self):
         super().setUp()
@@ -48,11 +48,11 @@ class Alone(Torrents):
         t = self.torrent("Copperwing")
         # One file with two names takes the room of one.
         self.assertTrue(os.path.samefile(here, self.shared(t)))
-        self.eventually(lambda: self.orders()["now"] == [])
+        self.eventually(lambda: self.downloads()["now"] == [])
         self.eventually(lambda: self.torrent("Copperwing")["tags"] == [])
         self.assertEqual((self.torrent("Copperwing")["category"], self.torrent("Copperwing")["stopped"]), ("arrtery", False))
         # Nobody is told of it as if it were somebody else's.
-        self.assertEqual(self.api("GET", "/api/strays")["strays"], [])
+        self.assertEqual(self.api("GET", "/api/untracked-downloads")["untracked_downloads"], [])
         self.mock("clock", advance="7d")
         self.never(lambda: not self.torrent("Copperwing"), wait=3)
         self.mock("clock", advance="4d")
@@ -74,29 +74,29 @@ class Alone(Torrents):
         self.ids["transmission"] = self.connect("transmission", "transmission")
         self.ready(self.ask_for("slow-thunder"))
         self.ids["qbittorrent"] = self.connect("qbittorrent", "qbittorrent")
-        self.eventually(lambda: self.orders()["now"] == [])
+        self.eventually(lambda: self.downloads()["now"] == [])
         there = lambda: len(self.torrents()) + len(self.mock("transmission")["torrents"])
         self.assertEqual(there(), 2)
         self.api("PUT", "/api/dry-run", {"only": True})
-        troubled = lambda: [c["snag"] for c in self.api("GET", "/api/health")["connections"] if c["snag"]]
+        troubled = lambda: [c["problem"] for c in self.api("GET", "/api/health")["connections"] if c["problem"]]
         for _ in range(4):
             self.mock("clock", advance="8d")
             self.never(troubled, wait=2)
         self.assertEqual(there(), 2)
         self.assertEqual([line for line in self.server.tail(400).splitlines() if line.endswith("Dry run")], [])
-        self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem:" in line or "Transmission" in line or "qBittorrent" in line], [])
+        self.assertEqual([line for line in self.server.tail(400).splitlines() if "error:" in line or "Transmission" in line or "qBittorrent" in line], [])
         self.api("PUT", "/api/dry-run", {"only": False})
         self.eventually(lambda: there() == 0, what="both to be cleared away")
 
     def test_on_another_disk_it_is_copied_and_shared_all_the_same(self):
         self.server.pull("apart")
         # Small enough to be copied on any machine.
-        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "1080p", "size": "standard"}})
         self.mock("posts", title="kettle-and-co", sites=[])
         self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E01.720p.WEB-DL.H.264-SMALL", group="KITE", units=["kettle-and-co/s01e01"], look=720, bytes=230_000_000)
-        id = self.ask_for("kettle-and-co", want="none")
+        id = self.ask_for("kettle-and-co", monitor="none")
         self.eventually(lambda: self.units(id))
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": self.units(id)["1x01"]["id"]})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": self.units(id)["1x01"]["id"]})
         self.ready(id, "1x01")
         here, t = os.path.join(self.tv, self.on_disk(self.tv)[0]), self.torrent("Kettle")
         self.assertFalse(os.path.samefile(here, self.shared(t)))
@@ -131,7 +131,7 @@ class Alone(Torrents):
         for p in self.mock("posts?title=kettle-and-co"):
             self.mock("posts/" + p["id"], sites=["tide"] if len(p["units"]) > 1 else [])
         self.client(seconds=120)
-        id = self.ask_for("kettle-and-co", want="season", season=2)
+        id = self.ask_for("kettle-and-co", monitor="season", season=2)
         off = lambda: [f["name"] for t in self.torrents() for f in t["files"] if not f["wanted"]]
         self.eventually(lambda: sorted(n.split("S02E")[1][:2] for n in off() if n.endswith(".mkv")) == ["01", "02", "05"], what="what is here already to be switched off")
         off = off()
@@ -157,7 +157,7 @@ class Alone(Torrents):
         self.assertFalse(any(t["stopped"] for t in self.torrents()))
         self.mock("clock", advance="15d")
         self.eventually(lambda: not self.torrents())
-        self.assertEqual(self.units(id)[""]["file"]["look"], "1080p")
+        self.assertEqual(self.units(id)[""]["file"]["resolution"], "1080p")
 
     def test_one_that_nobody_has_is_given_up_in_good_time(self):
         self.only("copperwing", {"trouble": "dead", "seeds": 200}, {"bytes": 4 * GB})
@@ -192,8 +192,8 @@ class Alone(Torrents):
         id = self.ask_for("slow-thunder")
         self.eventually(lambda: self.units(id)[""]["status"] == "wanted")
         self.mock("qbittorrent/add", post=post["id"], site="tide", folder="mine")
-        s = self.eventually(lambda: [s for s in self.api("GET", "/api/strays")["strays"] if s["can_file"]])[0]
-        self.api("POST", "/api/strays/{}".format(s["id"]), {"do": "file"})
+        s = self.eventually(lambda: [s for s in self.api("GET", "/api/untracked-downloads")["untracked_downloads"] if s["can_file"]])[0]
+        self.api("POST", "/api/untracked-downloads/{}".format(s["id"]), {"do": "file"})
         self.eventually(lambda: [f for f in self.on_disk(self.films) if f.startswith("Slow Thunder")], wait=30)
         self.mock("clock", advance="60d")
         self.never(lambda: not self.torrent("Slow.Thunder"), wait=3)
@@ -203,16 +203,16 @@ class Alone(Torrents):
 class OtherClient(Torrents):
     """The same with Transmission, and with magnet links."""
     sites = ("torznab2",)
-    grabbers = ("transmission",)
+    downloaders = ("transmission",)
 
     def client(self, **change):
         return self.mock("transmission", **change)
 
     def test_a_film_and_a_season_come_are_shared_and_go(self):
-        film, show = self.ask_for("copperwing"), self.ask_for("moth-department", want="season", season=2)
+        film, show = self.ask_for("copperwing"), self.ask_for("moth-department", monitor="season", season=2)
         self.ready(film)
         self.eventually(lambda: len([u for u in self.units(show).values() if u["status"] == "here"]) == 8, wait=60)
-        self.eventually(lambda: self.orders()["now"] == [])
+        self.eventually(lambda: self.downloads()["now"] == [])
         self.assertTrue(all(os.stat(os.path.join(self.films, f)).st_nlink == 2 for f in self.on_disk(self.films)))
         self.eventually(lambda: not [t for t in self.torrents() if [l for l in t["tags"] if l.startswith("[")]])
         self.mock("clock", advance="7d")
@@ -234,7 +234,7 @@ class Dying(Torrents):
                 self.server.wait_dead()
                 self.server.restart()
                 self.ready(id)
-                self.eventually(lambda: self.orders()["now"] == [])
+                self.eventually(lambda: self.downloads()["now"] == [])
                 self.eventually(lambda: [t["tags"] for t in self.torrents()] == [[]] * (n + 1))
         self.assertEqual(len(self.on_disk(self.films)), 4)
         self.assertEqual(len({t["hash"] for t in self.torrents()}), 4)
@@ -243,10 +243,10 @@ class Dying(Torrents):
 class Beside(Torrents):
     """Usenet and torrents, Usenet first because it was connected first."""
     sites = ("newznab", "torznab")
-    grabbers = ("sabnzbd", "qbittorrent")
+    downloaders = ("sabnzbd", "qbittorrent")
 
-    def grabber_of(self, id):
-        return [o["grabber"] for o in self.orders()["now"] if o["title"]["id"] == id]
+    def downloader_of(self, id):
+        return [o["downloader"] for o in self.downloads()["now"] if o["title"]["id"] == id]
 
     def test_usenet_goes_first_and_torrents_when_that_comes_to_nothing(self):
         # The torrent is nearer to the size that is wanted, and that does not matter.
@@ -255,7 +255,7 @@ class Beside(Torrents):
         seen = []
 
         def look():
-            for g in self.grabber_of(id):
+            for g in self.downloader_of(id):
                 if g not in seen:
                     seen.append(g)
             return self.units(id)[""]["status"] == "here"
@@ -277,7 +277,7 @@ class Beside(Torrents):
         # So slow that nothing ever moves.
         self.mock("sab", seconds=10 ** 13)
         id = self.ask_for("copperwing")
-        self.eventually(lambda: self.grabber_of(id) == ["SABnzbd"] and self.mock("sab")["queue"])
+        self.eventually(lambda: self.downloader_of(id) == ["SABnzbd"] and self.mock("sab")["queue"])
         self.never(lambda: self.torrents(), wait=2)
         self.mock("clock", advance="11m")
         self.ready(id)
@@ -287,7 +287,7 @@ class Beside(Torrents):
     def test_while_usenet_cannot_work_torrents_do(self):
         self.only("copperwing", {"sites": ["newznab"]}, {"sites": ["tide"]})
         self.mock("sab", paused=True)
-        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["part"] == "sabnzbd")["snag"])
+        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["part"] == "sabnzbd")["problem"])
         self.ready(self.ask_for("copperwing"))
         self.assertEqual((len(self.torrents()), self.mock("sab")["queue"]), (1, []))
 

@@ -10,7 +10,7 @@ THEIRS = ("HARBR", "KITE")      # these go by TMDB in the mock server, where it 
 class Counting(Fetching):
     def setUp(self):
         super().setUp()
-        self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "1080p", "size": "standard"}, "films": {"resolution": "1080p", "size": "standard"}})
 
     def inside(self, path):
         """What the maker of a video called it. It stands in the file, whatever arrtery calls it."""
@@ -66,10 +66,10 @@ class TwoLists(Counting):
         self.assertIn({"key": "tmdb", "value": str(self.named("orbital-janitors")["tmdb"])}, self.one(id)["ids"])
 
     def test_a_season_that_one_of_them_cuts_in_two(self):
-        id = self.ask_for("winter-timetable", want="season", season=2)
+        id = self.ask_for("winter-timetable", monitor="season", season=2)
         self.eventually(lambda: self.one(id)["here"] == 16, wait=90, every=0.5)
         self.assertEqual(self.right("winter-timetable", id), 16)
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "season", "season": 3})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "season", "season": 3})
         self.eventually(lambda: self.one(id)["here"] == 24, wait=90, every=0.5)
         self.assertEqual(self.right("winter-timetable", id), 24)
         self.assertEqual(self.questions(), [])
@@ -78,21 +78,21 @@ class TwoLists(Counting):
         # Only those who write the year have it.
         for g in ("CRUMB", "LANTRN"):
             self.mock("posts", title="marrow-contest", group=g, sites=[])
-        id = self.ask_for("marrow-contest", want="season", season=2)
+        id = self.ask_for("marrow-contest", monitor="season", season=2)
         self.eventually(lambda: self.one(id)["here"] == 6, wait=90, every=0.5)
         self.assertEqual((self.right("marrow-contest", id), self.questions()), (6, []))
         self.assertTrue(all(u["status"] == "here" for k, u in self.units(id).items() if k.startswith("2x")))
 
     def test_counted_from_the_very_first(self):
-        id = self.ask_for("captain-umbrella", want="season", season=2)
+        id = self.ask_for("captain-umbrella", monitor="season", season=2)
         self.eventually(lambda: self.one(id)["here"] == 13, wait=90, every=0.5)
         self.assertEqual((self.right("captain-umbrella", id), self.questions()), (13, []))
 
     def test_people_nobody_knows_are_asked_about_once_a_season(self):
         self.only("orbital-janitors", "VAGUE MURKY", 8, 22, first=1)      # the pilot would give them away: a special to them
-        id = self.ask_for("orbital-janitors", want="season", season=1)
+        id = self.ask_for("orbital-janitors", monitor="season", season=1)
         q = self.eventually(self.questions, wait=60)
-        self.never(lambda: len(self.questions()) > 1 or self.orders()["now"], wait=3)
+        self.never(lambda: len(self.questions()) > 1 or self.downloads()["now"], wait=3)
         self.assertEqual((q[0]["kind"], len(q[0]["could_be"])), ("name", 2))
         self.assertEqual(q[0]["said"], "Episode number is ambiguous")
         # It is the one of TMDB: S01E02 is what TVmaze calls the third.
@@ -139,16 +139,16 @@ class OneList(Counting):
 
     def test_a_drawn_show_that_was_cut_up_is_not_taken_at_its_word(self):
         self.only("captain-umbrella", "VAGUE", 38, 24)
-        id = self.ask_for("captain-umbrella", want="season", season=2)
+        id = self.ask_for("captain-umbrella", monitor="season", season=2)
         q = self.eventually(self.questions, wait=60)
         self.assertEqual(len(q), 1)
         self.assertIn("Episode number is ambiguous", q[0]["said"])
-        self.never(lambda: self.orders()["now"], wait=3)
+        self.never(lambda: self.downloads()["now"], wait=3)
         self.assertEqual([r for r in self.mock.asked("tmdb")], [])
 
     def test_an_ordinary_one_is(self):
         self.only("sable-junction", "VAGUE", 10, 55, by="tvmaze")
-        id = self.ask_for("sable-junction", want="season", season=1)
+        id = self.ask_for("sable-junction", monitor="season", season=1)
         self.eventually(lambda: self.one(id)["here"] == 10, wait=90, every=0.5)
         self.assertEqual(self.questions(), [])
 

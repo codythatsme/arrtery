@@ -1,6 +1,6 @@
 //! Numbers, dates and names as people say them.
 
-use crate::api::types::{Cause, Look, Size, Status, TitleRef};
+use crate::api::types::{Cause, Resolution, Size, Status, TitleRef};
 use rune::LocalTime;
 
 /// Now, and where on Earth. Tests and the headless proof hold it still.
@@ -349,12 +349,12 @@ pub fn length(minutes: u32) -> String {
     }
 }
 
-pub fn look(look: Look) -> &'static str {
-    match look {
-        Look::P720 => "720p",
-        Look::P1080 => "1080p",
-        Look::K4 => "4K",
-        Look::Other => "Unknown",
+pub fn resolution(resolution: Resolution) -> &'static str {
+    match resolution {
+        Resolution::P720 => "720p",
+        Resolution::P1080 => "1080p",
+        Resolution::K4 => "4K",
+        Resolution::Other => "Unknown",
     }
 }
 pub fn size(size: Size) -> &'static str {

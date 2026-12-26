@@ -18,14 +18,14 @@ class Unsure(Fetching):
     def test_a_namesake_is_asked_about_once_and_the_answer_is_used_again(self):
         """One group never says which of the two shows it means. When a post is new the day tells; these are from years later."""
         self.only("glass-parish-2021", *[dict(name="The.Glass.Parish.S01E{:02d}.1080p.WEB.H264-VAGUE".format(e), group="VAGUE", units=["glass-parish-2021/s01e{:02d}".format(e)], bytes=2600000000, posted="2026-06-01") for e in range(1, 9)])
-        id = self.ask_for("glass-parish-2021", want="season", season=1)
+        id = self.ask_for("glass-parish-2021", monitor="season", season=1)
         q = self.eventually(self.questions, wait=60)
         self.assertEqual(len(q), 1, q)
         self.assertEqual((q[0]["title"]["id"], q[0]["name"].split("-")[-1]), (id, "VAGUE"))
         self.assertTrue(q[0]["said"])
         self.assertEqual(len([u for u in self.units(id).values() if u["status"] == "here"]), 0)
         self.assertEqual([v["name"] for x in self.one(id)["unsure"] for v in x["videos"]], [q[0]["name"]])
-        self.never(lambda: [o for o in self.orders()["now"] if "VAGUE" in o["name"]], wait=3)
+        self.never(lambda: [o for o in self.downloads()["now"] if "VAGUE" in o["name"]], wait=3)
         # One word, and all eight of them come.
         self.api("POST", "/api/questions/" + q[0]["id"], {"units": [q[0]["could_be"][0]["unit"]]})
         self.eventually(lambda: len([u for k, u in self.units(id).items() if k.startswith("1x") and u["status"] == "here"]) == 8, wait=90)
@@ -41,7 +41,7 @@ class Unsure(Fetching):
         self.assertIn("needs your answer", self.units(id)[""]["said"])
         # It is the other one. Then nothing is fetched, and nobody is asked again.
         self.api("POST", "/api/titles/{}/match".format(id), {"name": q[0]["name"], "never": True})
-        self.never(lambda: self.questions() or self.orders()["now"], wait=4)
+        self.never(lambda: self.questions() or self.downloads()["now"], wait=4)
         # They changed their mind.
         self.api("POST", "/api/titles/{}/match".format(id), {"name": q[0]["name"], "units": [self.units(id)[""]["id"]]})
         self.ready(id)
@@ -58,7 +58,7 @@ class Unsure(Fetching):
         for x, unit in zip(q, [u["unit"] for u in q[0]["could_be"]]):
             self.api("POST", "/api/questions/" + x["id"], {"units": [unit]})
         self.eventually(lambda: len(self.on_disk(self.tv)) == 6, wait=60)
-        self.eventually(lambda: self.orders()["now"] == [] and self.questions("episode") == [])
+        self.eventually(lambda: self.downloads()["now"] == [] and self.questions("episode") == [])
 
 
 class There(Fetching):
@@ -75,7 +75,7 @@ class There(Fetching):
         self.ready(id)
         self.eventually(lambda: self.recognition()["unclear"])
         self.eventually(lambda: "needs your answer" in (self.units(other)[""]["said"] or ""))
-        self.never(lambda: self.orders()["now"], wait=3)
+        self.never(lambda: self.downloads()["now"], wait=3)
         self.assertEqual(self.usenet.given(), {})
         # It is the older one of that name. So this one is not here.
         old = self.named("harbour-nine-2017")
@@ -115,23 +115,23 @@ class Choosing(Fetching):
         return self.eventually(look, wait=30)
 
     def test_the_owner_looks_and_chooses(self):
-        id = self.ask_for("copperwing", want="none")
+        id = self.ask_for("copperwing", monitor="none")
         unit = self.eventually(lambda: self.units(id)[""]["id"])
         self.assertTrue(self.api("GET", "/api/units/{}/offers".format(unit))["looking"])
         o = self.offers(unit)
         self.assertEqual([x["verdict"] for x in o["offers"]].count("best"), 1)
         self.assertEqual(o["offers"][0]["verdict"], "best")
         self.assertTrue(all(x["said"] for x in o["offers"] if x["verdict"] == "no"))
-        sharp = next(x for x in o["offers"] if x["look"] == "4k")
+        sharp = next(x for x in o["offers"] if x["resolution"] == "4k")
         self.assertEqual(sharp["verdict"], "no")
         self.assertIn("4K", sharp["said"])
         # Whatever arrtery thinks of it.
-        self.api("POST", "/api/orders", {"unit": unit, "offer": sharp["id"]})
+        self.api("POST", "/api/downloads", {"unit": unit, "offer": sharp["id"]})
         self.eventually(lambda: [n for n in self.offers(unit)["offers"] if n["verdict"] == "coming"] or self.units(id)[""]["status"] == "here")
-        self.assertEqual(self.ready(id)["file"]["look"], "4k")
-        self.assertEqual(self.api.ask("POST", "/api/orders", {"unit": unit, "offer": "f1"}).status, 409)
-        self.assertEqual(self.api.ask("POST", "/api/orders", {"unit": 999, "offer": "f1"}).status, 404)
-        # Until its order is closed, a moment later, it still counts as coming.
+        self.assertEqual(self.ready(id)["file"]["resolution"], "4k")
+        self.assertEqual(self.api.ask("POST", "/api/downloads", {"unit": unit, "offer": "f1"}).status, 409)
+        self.assertEqual(self.api.ask("POST", "/api/downloads", {"unit": 999, "offer": "f1"}).status, 404)
+        # Until its download is closed, a moment later, it still counts as coming.
         here = self.eventually(lambda: [x["name"] for x in self.offers(unit)["offers"] if x["verdict"] == "here"])
         self.assertEqual(here, [sharp["name"]])
 
@@ -149,7 +149,7 @@ class Choosing(Fetching):
         self.eventually(lambda: self.units(id)[""]["said"] is None)
         self.assertEqual(len(self.on_disk(self.films)), 1)
         self.assertEqual(first, self.on_disk(self.films), "it has the same name, and is another file")
-        self.never(lambda: self.orders()["now"], wait=3)
+        self.never(lambda: self.downloads()["now"], wait=3)
 
     def test_what_the_owner_says_is_something_else_is_not_deleted_by_a_copy_on_its_way(self):
         """The library is on another disk, so a copy takes a while, and in the middle of it they say what the old one is not."""
@@ -163,7 +163,7 @@ class Choosing(Fetching):
             self.eventually(lambda: [f for _, _, files in os.walk(self.films) for f in files if f.endswith(".part")], wait=60, every=0.05, what="the copy to be on its way")
             self.api("POST", "/api/titles/{}/not-it".format(t["id"]), {"path": os.path.dirname(path)})
             self.server.pull("apart")
-            self.eventually(lambda: len(self.on_disk(self.films)) == 2 and self.orders()["now"] == [], wait=60, what="the new one to be there as well")
+            self.eventually(lambda: len(self.on_disk(self.films)) == 2 and self.downloads()["now"] == [], wait=60, what="the new one to be there as well")
             self.assertEqual(os.stat(path).st_ino, had)
             self.assertEqual([u["path"] for u in self.recognition()["unclear"]], [os.path.dirname(path)])
             self.assertEqual([n for n in self.news() if "replaced and deleted" in n], [])
@@ -175,18 +175,18 @@ class Choosing(Fetching):
     def test_not_this_one_the_next(self):
         self.usenet.set(seconds=300)
         id = self.ask_for("copperwing")
-        o = self.eventually(lambda: self.orders()["now"])[0]
-        self.api("DELETE", "/api/orders/{}?then=next".format(o["id"]))
-        two = self.eventually(lambda: [x for x in self.orders()["now"] if x["id"] != o["id"]])[0]
+        o = self.eventually(lambda: self.downloads()["now"])[0]
+        self.api("DELETE", "/api/downloads/{}?then=next".format(o["id"]))
+        two = self.eventually(lambda: [x for x in self.downloads()["now"] if x["id"] != o["id"]])[0]
         self.assertNotEqual(o["name"], two["name"])
-        self.assertEqual(self.api.ask("DELETE", "/api/orders/{}?then=next".format(o["id"])).status, 404)
+        self.assertEqual(self.api.ask("DELETE", "/api/downloads/{}?then=next".format(o["id"])).status, 404)
         # And now nothing any more.
-        self.api("DELETE", "/api/orders/{}?then=stop".format(two["id"]))
-        self.never(lambda: self.orders()["now"], wait=3)
+        self.api("DELETE", "/api/downloads/{}?then=stop".format(two["id"]))
+        self.never(lambda: self.downloads()["now"], wait=3)
         self.assertEqual((self.units(id)[""]["status"], self.units(id)[""]["said"]), ("unwanted", "Removed"))
         self.eventually(lambda: not self.usenet.queue())
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "all"})
-        self.assertEqual(self.eventually(lambda: self.orders()["now"])[0]["title"]["id"], id)
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "all"})
+        self.assertEqual(self.eventually(lambda: self.downloads()["now"])[0]["title"]["id"], id)
 
 
 class Better(Fetching):
@@ -200,9 +200,9 @@ class Better(Fetching):
         self.mock("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
         self.mock("clock", advance="4h")
         s = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"], wait=30)
-        self.assertEqual((len(s), s[0]["title"]["id"], s[0]["now"]["look"], s[0]["then"]["look"]), (1, id, "1080p", "1080p"))
+        self.assertEqual((len(s), s[0]["title"]["id"], s[0]["now"]["resolution"], s[0]["then"]["resolution"]), (1, id, "1080p", "1080p"))
         self.assertEqual(s[0]["said"], "Repaired version")
-        self.never(lambda: self.orders()["now"], wait=2)
+        self.never(lambda: self.downloads()["now"], wait=2)
         self.api("POST", "/api/suggestions/{}".format(s[0]["id"]), {"do": "yes"})
         self.eventually(lambda: self.on_disk(self.films) == had and os.stat(os.path.join(self.films, had[0])).st_ino != old, wait=40)
         self.assertEqual(self.api("GET", "/api/suggestions")["suggestions"], [])
@@ -210,15 +210,15 @@ class Better(Fetching):
 
     def test_unless_the_owner_said_that_it_may(self):
         self.api("PUT", "/api/advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": None, "replace_by_itself": True})
-        self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "720p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "1080p", "size": "standard"}, "films": {"resolution": "720p", "size": "standard"}})
         for g in ("HARBR", "CRUMB", "LANTRN", "MOSSY"):
             self.mock("posts", title="slow-thunder", group=g, trouble="dead")
         id = self.ask_for("slow-thunder")
-        self.assertEqual(self.ready(id, wait=90)["file"]["look"], "720p")
-        self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
+        self.assertEqual(self.ready(id, wait=90)["file"]["resolution"], "720p")
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "1080p", "size": "standard"}, "films": {"resolution": "1080p", "size": "standard"}})
         self.mock("posts/new", name="Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
         self.mock("clock", advance="4h")
-        self.eventually(lambda: self.units(id)[""]["file"]["look"] == "1080p", wait=60)
+        self.eventually(lambda: self.units(id)[""]["file"]["resolution"] == "1080p", wait=60)
         self.eventually(lambda: len(self.on_disk(self.films)) == 1)
         self.assertEqual(self.api("GET", "/api/suggestions")["suggestions"], [])
         # A repair of the very same thing is one as well, and once it is here it is no better than itself.
@@ -226,7 +226,7 @@ class Better(Fetching):
         self.mock("clock", advance="4h")
         found = lambda: len([n for n in self.news() if "Slow Thunder: found" in n])
         self.eventually(lambda: found() == 3, wait=60)
-        self.eventually(lambda: self.orders()["now"] == [], wait=30)
+        self.eventually(lambda: self.downloads()["now"] == [], wait=30)
         for _ in range(2):
             self.mock("clock", advance="4h")
             self.never(lambda: found() > 3, wait=3)

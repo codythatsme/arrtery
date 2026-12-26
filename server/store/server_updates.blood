@@ -1,0 +1,48 @@
+/// Files that came or went, and which media servers have noticed. Written down in the same step as the change itself, so
+/// a server hears of it even when arrtery ends in between.
+namespace store
+
+/// To be said wherever a file of the library is put, replaced or deleted. `gone`: there is nothing there any more.
+fn places_changed(mut tx: native.Tx, places: Vec<arrtery.Place>, gone: bool, at: u64) needs { native.Db } fails { native.DbError } {
+    if places.is_empty() { return }
+    // Nobody needs to know tomorrow what is there today.
+    tx.run(sql"DELETE FROM place_changed WHERE at < ${at - std.num.min(at, 86_400)}")?
+    for p in places {
+        // Only what is true of a place now is worth telling, and it is told anew.
+        tx.run(sql"DELETE FROM place_changed WHERE root = ${p.root} AND path = ${p.path}")?
+        tx.run(sql"INSERT INTO place_changed(root, path, gone, at) VALUES (${p.root}, ${p.path}, $gone, $at)")?
+    }
+}
+/// The same for whoever is not in the middle of writing something down.
+pub fn note_places(places: Vec<arrtery.Place>, gone: bool, at: u64) needs { native.Db } fails { native.DbError } {
+    if !places.is_empty() { native.write { mut tx => places_changed(mut tx, places, gone, at)? }? }
+}
+
+/// Something a media server should know. `times` 0: it was not told yet.
+@derive(Eq, Show, sql.Row) pub struct ServerUpdate { id: u64, root: str, path: str, gone: bool, at: u64, times: u64, looks: u64, next: u64 }
+pub fn ServerUpdate.place(t: ServerUpdate) -> arrtery.Place { arrtery.Place { root: t.root.clone(), path: t.path.clone() } }
+
+/// What a server has still to notice, the oldest first.
+pub fn to_tell(server: u64) -> Vec<ServerUpdate> needs { native.Db } fails { native.DbError } {
+    native.rows<ServerUpdate>(sql"SELECT p.id, p.root, p.path, p.gone, p.at, coalesce(t.times, 0) AS times, coalesce(t.looks, 0) AS looks, coalesce(t.next, 0) AS next FROM place_changed p JOIN server_state s ON s.connection = $server LEFT JOIN told t ON t.place = p.id AND t.server = $server WHERE p.id > s.places AND coalesce(t.done, 0) = 0 ORDER BY p.id LIMIT 300")?
+}
+/// It was told of these. `next`: when to look whether it has noticed.
+pub fn was_told(server: u64, places: Vec<u64>, next: u64) needs { native.Db } fails { native.DbError } {
+    if places.is_empty() { return }
+    native.write { mut tx => for p in places { tx.run(sql"INSERT INTO told(server, place, times, looks, next) SELECT $server, id, 1, 0, $next FROM place_changed WHERE id = $p ON CONFLICT(server, place) DO UPDATE SET times = times + 1, looks = 0, next = excluded.next")? } }?
+}
+/// It was asked about one. `done`: nothing more is to be done about it.
+pub fn was_asked(server: u64, place: u64, done: bool, next: u64) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"INSERT INTO told(server, place, times, looks, next, done) SELECT $server, id, 0, 1, $next, $done FROM place_changed WHERE id = $place ON CONFLICT(server, place) DO UPDATE SET looks = looks + 1, next = excluded.next, done = excluded.done")?
+}
+
+/// What is remembered of a media server. `past`: up to when its own history was read. `.None`: it never was.
+@derive(Copy, Eq, Show, sql.Row) pub struct ServerState { looked: u64, past: Option<u64> }
+/// One that is new hears of what changes from now on.
+pub fn server_state(server: u64) -> ServerState needs { native.Db } fails { native.DbError } {
+    if native.first<ServerState>(sql"SELECT looked, past FROM server_state WHERE connection = $server")? is .Some(s) { return s }
+    let _ = native.run(sql"INSERT OR IGNORE INTO server_state(connection, places) SELECT id, (SELECT coalesce(max(seq), 0) FROM sqlite_sequence WHERE name = 'place_changed') FROM connection WHERE id = $server")?
+    ServerState { looked: 0, past: .None }
+}
+pub fn server_looked(server: u64, at: u64) needs { native.Db } fails { native.DbError } { let _ = native.run(sql"UPDATE server_state SET looked = $at WHERE connection = $server")? }
+pub fn past_read(server: u64, upto: u64) needs { native.Db } fails { native.DbError } { let _ = native.run(sql"UPDATE server_state SET past = $upto WHERE connection = $server")? }

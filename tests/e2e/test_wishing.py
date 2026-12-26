@@ -18,15 +18,15 @@ class Wishes(Sofa):
     def lists(self, **more):
         return self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": dict({"token": self.mock.key("plex")["token"]}, **more)})["id"]
 
-    def wants(self, state="asked"):
-        return self.api("GET", "/api/wants?state=" + state)["wants"]
+    def requests(self, state="asked"):
+        return self.api("GET", "/api/requests?state=" + state)["requests"]
 
     def names(self, state="asked"):
-        return sorted((w["who"]["name"], w["title"]["title"]) for w in self.wants(state))
+        return sorted((w["who"]["name"], w["title"]["title"]) for w in self.requests(state))
 
     def waiting(self, *names):
         """Until exactly these wait for a yes."""
-        return self.eventually(lambda: self.names() == sorted(names) and (self.wants() or True), what="{} to wait".format(names))
+        return self.eventually(lambda: self.names() == sorted(names) and (self.requests() or True), what="{} to wait".format(names))
 
     def looked(self):
         """Until the lists were looked at twice more."""
@@ -44,20 +44,20 @@ class Wishing(Wishes):
         self.mock("watchlist", who="teodor", title="grandmother-moon")
         self.lists()
         w = {x["who"]["name"]: x for x in self.waiting(("imke.osei", "The Moth Department"), ("teodorv", "Grandmother Versus the Moon"))}
-        self.assertEqual(self.title("Marrow & Tin")["want"], "all")
+        self.assertEqual(self.title("Marrow & Tin")["monitor"], "all")
         self.assertEqual(self.title("Marrow & Tin")["asked_by"], [])
         # What waits is no part of the library yet, and has a page all the same.
         self.assertIsNone(self.title("The Moth Department"))
         moth = w["imke.osei"]["title"]["id"]
         t = self.eventually(lambda: (lambda t: t["about"] and t["poster"] and t)(self.api("GET", "/api/titles/{}".format(moth))))
         self.assertEqual((t["status"], t["asked_by"]), ("unwanted", ["imke.osei"]))
-        film = self.eventually(lambda: next(x for x in self.wants() if x["who"]["name"] == "teodorv" and x["about"] and x["about_bytes"] and x["title"]["poster"]), what="what it is about")
+        film = self.eventually(lambda: next(x for x in self.requests() if x["who"]["name"] == "teodorv" and x["about"] and x["about_bytes"] and x["title"]["poster"]), what="what it is about")
         self.assertEqual((film["part"], film["state"], film["title"]["kind"]), ("all", "asked", "film"))
         self.assertTrue(1e9 < film["about_bytes"] < 2e10, film)
         # Yes, but in another look than usual.
-        self.api("POST", "/api/wants/{}".format(film["id"]), {"do": "approve", "look": "4k"})
+        self.api("POST", "/api/requests/{}".format(film["id"]), {"do": "approve", "resolution": "4k"})
         t = self.api("GET", "/api/titles/{}".format(film["title"]["id"]))
-        self.assertEqual((t["quality"], t["want"], t["status"]), ({"look": "4k", "size": "standard", "own": True}, "all", "wanted"))
+        self.assertEqual((t["quality"], t["monitor"], t["status"]), ({"resolution": "4k", "size": "standard", "own": True}, "all", "wanted"))
         self.assertEqual([p["name"] for p in self.api("GET", "/api/requesters")["requesters"]], ["imke.osei", "teodorv"])
         self.assertEqual({k: v for k, v in self.asked_by("teodorv").items() if k != "id"}, {"name": "teodorv", "through": "Plex watchlists", "approve": "ask", "asked": 1})
         said = [n["said"] for n in self.api("GET", "/api/news")["news"]]
@@ -85,7 +85,7 @@ class Wishing(Wishes):
         self.assertIn("Watchlist: 18 older titles skipped", [n["said"] for n in self.api("GET", "/api/news")["news"]])
         self.mock("watchlist", who="rowan", title=later["key"])
         self.eventually(lambda: self.title(later["title"]))
-        self.assertEqual((len(self.titles()), self.wants()), (len(had) + 1, []))
+        self.assertEqual((len(self.titles()), self.requests()), (len(had) + 1, []))
         # And then all of it, without saying the secret again.
         self.assertEqual(self.api("PUT", "/api/connections/{}".format(id), dict(list, settings={}, begin="all"))["list"]["begin"], "all")
         self.eventually(lambda: len(self.titles()) == len(had) + 16 and mine()["passed"] == 0, wait=40)
@@ -109,19 +109,19 @@ class Wishing(Wishes):
         # Nobody said what to do with it, so it is left alone, and that is said.
         id = self.lists()
         self.eventually(lambda: next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)["list"]["passed"] == 3)
-        self.assertEqual(self.title("Sable Junction")["want"], "none")
+        self.assertEqual(self.title("Sable Junction")["monitor"], "none")
         # Put on the list later it is about what comes next: nobody watches a show from the beginning that they are in the middle of.
         self.mock("watchlist?who=rowan&title=sable-junction", method="DELETE")
         self.looked()
         self.mock("clock", advance="3h")
         self.looked()
         self.mock("watchlist", who="rowan", title="sable-junction")
-        self.eventually(lambda: self.title("Sable Junction")["want"] == "new", wait=40)
+        self.eventually(lambda: self.title("Sable Junction")["monitor"] == "new", wait=40)
         self.assertIn("You requested Sable Junction · new episodes only", [n["said"] for n in self.api("GET", "/api/news")["news"]])
         self.assertEqual({u["status"] for s in self.title("Sable Junction")["seasons"] if s["number"] in (1, 2) for u in s["units"]}, {"unwanted"})
-        # And whoever wants all of it says so.
+        # And whoever requests all of it says so.
         self.api("PUT", "/api/connections/{}".format(id), {"part": "plex.watchlist", "settings": {}, "begin": "all"})
-        self.eventually(lambda: self.title("Kettle & Co.") and self.title("Kettle & Co.")["want"] == "all", wait=40)
+        self.eventually(lambda: self.title("Kettle & Co.") and self.title("Kettle & Co.")["monitor"] == "all", wait=40)
         self.no_strangers()
 
     def test_no_is_not_asked_again_and_always_is_not_asked_at_all(self):
@@ -129,7 +129,7 @@ class Wishing(Wishes):
         self.mock("watchlist", who="imke", title="grandmother-moon")
         self.lists()
         w = self.waiting(("imke.osei", "The Moth Department"), ("imke.osei", "Grandmother Versus the Moon"))
-        self.api("POST", "/api/wants/{}".format(next(x["id"] for x in w if "Moth" in x["title"]["title"])), {"do": "decline"})
+        self.api("POST", "/api/requests/{}".format(next(x["id"] for x in w if "Moth" in x["title"]["title"])), {"do": "decline"})
         self.looked()
         self.waiting(("imke.osei", "Grandmother Versus the Moon"))
         self.assertEqual(self.names("declined"), [("imke.osei", "The Moth Department")])
@@ -145,9 +145,9 @@ class Wishing(Wishes):
         self.mock("watchlist", who="imke", title="sable-junction")
         self.lists()
         w = self.waiting(("imke.osei", "Sable Junction"))[0]
-        self.eventually(lambda: self.wants()[0]["much"], what="how long it is")
-        self.assertRegex(self.wants()[0]["much"], r"^\d+ seasons, \d+ episodes$")
-        self.api("POST", "/api/wants/{}".format(w["id"]), {"do": "approve", "only": "latest"})
+        self.eventually(lambda: self.requests()[0]["much"], what="how long it is")
+        self.assertRegex(self.requests()[0]["much"], r"^\d+ seasons, \d+ episodes$")
+        self.api("POST", "/api/requests/{}".format(w["id"]), {"do": "approve", "only": "latest"})
         t = self.api("GET", "/api/titles/{}".format(w["title"]["id"]))
         # The third is the latest that has begun.
         self.assertEqual({s["number"]: {u["status"] for u in s["units"]} for s in t["seasons"] if s["number"]}, {1: {"unwanted"}, 2: {"unwanted"}, 3: {"wanted"}, 4: {"not_out"}})
@@ -162,10 +162,10 @@ class Wishing(Wishes):
         self.lists()
         self.eventually(lambda: self.asked_by("imke.osei")["asked"] == 2)
         self.assertEqual((self.names(), self.names("approved")), ([], [("imke.osei", "Copperwing")]))
-        self.assertEqual(self.title("The Tidewater Office")["want"], "none", "new episodes are for the owner to say")
+        self.assertEqual(self.title("The Tidewater Office")["monitor"], "none", "new episodes are for the owner to say")
         self.assertIn("imke.osei requested The Tidewater Office · already in library", [n["said"] for n in self.api("GET", "/api/news")["news"]])
 
-    def test_a_wish_taken_back(self):
+    def test_a_watchlist_item_taken_back(self):
         self.mock("watchlist", who="imke", title="moth-department")
         self.mock("watchlist", who="rowan", title="marrow-and-tin")
         self.lists()
@@ -219,12 +219,12 @@ class Wishing(Wishes):
         list = self.lists()
         self.waiting(("imke.osei", "The Moth Department"))
         self.mock("trouble", service="plextv", how="error")
-        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == list)["snag"])
+        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == list)["problem"])
         self.mock("clock", advance="3h")
         self.server.restart()
         self.assertEqual(self.names(), [("imke.osei", "The Moth Department")])
         self.mock("trouble", method="DELETE")
-        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == list)["snag"] is None)
+        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == list)["problem"] is None)
         self.assertEqual(len(self.names()), 1)
         # Neither does an end in the middle of it ask anybody twice.
         self.mock("watchlist", who="imke", title="grandmother-moon")
@@ -235,7 +235,7 @@ class Wishing(Wishes):
         self.assertEqual(self.asked_by("imke.osei")["asked"], 2)
 
     def test_what_falls_off_a_list_of_the_newest_is_still_wanted(self):
-        """The feed of what friends want says neither who, nor what they wanted before that."""
+        """The feed of what friends request says neither who, nor what they wanted before that."""
         self.mock("watchlist", who="imke", title="moth-department")
         self.lists(feed="https://rss.plex.tv/mock-feed-friends")
         self.waiting(("A friend", "The Moth Department"))
@@ -266,16 +266,16 @@ class Wishing(Wishes):
         self.assertEqual({p["id"] for p in self.api("GET", "/api/people")["people"]}, {1, on["Copperwing"]["id"]})
 
     def test_nonsense(self):
-        self.assertEqual(self.api.ask("GET", "/api/wants?state=maybe").status, 400)
-        for method, path, body in (("POST", "wants/99", {"do": "approve"}), ("POST", "wants/x", {"do": "approve"}), ("PUT", "requesters/99", {"approve": "ask"}), ("PUT", "requesters/1", {"approve": "ask"}), ("POST", "wants/99999999999999999999", {"do": "decline"})):
+        self.assertEqual(self.api.ask("GET", "/api/requests?state=maybe").status, 400)
+        for method, path, body in (("POST", "requests/99", {"do": "approve"}), ("POST", "requests/x", {"do": "approve"}), ("PUT", "requesters/99", {"approve": "ask"}), ("PUT", "requesters/1", {"approve": "ask"}), ("POST", "requests/99999999999999999999", {"do": "decline"})):
             with self.subTest(path):
                 self.assertEqual(self.api.ask(method, "/api/" + path, body).status, 404)
         self.mock("watchlist", who="imke", title="moth-department")
         self.lists()
         id = self.waiting(("imke.osei", "The Moth Department"))[0]["id"]
-        for body in ({"do": "maybe"}, {}, {"do": "approve", "look": "8k"}, {"do": "approve", "size": "huge"}):
+        for body in ({"do": "maybe"}, {}, {"do": "approve", "resolution": "8k"}, {"do": "approve", "size": "huge"}):
             with self.subTest(body):
-                self.assertEqual(self.api.ask("POST", "/api/wants/{}".format(id), body).status, 400)
+                self.assertEqual(self.api.ask("POST", "/api/requests/{}".format(id), body).status, 400)
         self.assertEqual(self.api.ask("PUT", "/api/requesters/{}".format(self.asked_by("imke.osei")["id"]), {"approve": "maybe"}).status, 400)
         self.assertEqual(len(self.names()), 1)
 
@@ -291,15 +291,15 @@ class Shapes(Wishes):
         self.ready(self.plex())
         self.mock("watching", who="imke", unit="kettle-and-co/s02e03", at=60, delivery="convert", captions="nl")
         self.shown(1)
-        want, show = sorted(self.waiting(("imke.osei", "The Moth Department"), ("imke.osei", "Sable Junction")), key=lambda w: w["title"]["title"], reverse=True)
-        self.eventually(lambda: all(w["about_bytes"] and w["title"]["poster"] and w["much"] for w in self.wants()))
+        request, show = sorted(self.waiting(("imke.osei", "The Moth Department"), ("imke.osei", "Sable Junction")), key=lambda w: w["title"]["title"], reverse=True)
+        self.eventually(lambda: all(w["about_bytes"] and w["title"]["poster"] and w["much"] for w in self.requests()))
         seen = 0
         for row in json.loads((ROOT / "contract" / "index.json").read_text()):
             method, path = row["ask"].split(" ")
-            if not path.startswith(("/api/now", "/api/plays", "/api/people", "/api/wants", "/api/requesters", "/api/overview")) or "same_as" in row.get("body", {}):
+            if not path.startswith(("/api/now", "/api/plays", "/api/people", "/api/requests", "/api/requesters", "/api/overview")) or "same_as" in row.get("body", {}):
                 continue
             with self.subTest(row["ask"], when=row.get("when")):
-                a = self.api.ask(method, path.replace("/71", "/{}".format(want["id"])).replace("/69", "/{}".format(show["id"])).replace("/requesters/3", "/requesters/{}".format(want["who"]["id"])), row.get("body"))
+                a = self.api.ask(method, path.replace("/71", "/{}".format(request["id"])).replace("/69", "/{}".format(show["id"])).replace("/requesters/3", "/requesters/{}".format(want["who"]["id"])), row.get("body"))
                 self.assertEqual(a.status, 200, a)
                 self.fits(a.json, json.loads((ROOT / "contract" / row["answer"]).read_text()), row["ask"])
                 seen += 1
@@ -334,7 +334,7 @@ class Messages(Wishes):
         for t in ("moth-department", "grandmother-moon", "marrow-and-tin"):
             self.mock("watchlist", who="imke", title=t)
         self.lists()
-        self.eventually(lambda: len(self.wants()) == 3)
+        self.eventually(lambda: len(self.requests()) == 3)
         self.never(lambda: self.heard("all"), wait=2, what="more may follow")
         self.quiet_for()
         m = self.eventually(lambda: self.heard("all"))[0]
@@ -348,10 +348,10 @@ class Messages(Wishes):
         self.messenger("ready", self.READY)
         self.mock("watchlist", who="imke", title="marrow-and-tin")
         self.lists()
-        w = self.eventually(self.wants)[0]
+        w = self.eventually(self.requests)[0]
         # Whoever says yes on a phone has come by an address that a phone knows.
         self.api("GET", "/api/state", headers={"Host": "192.0.2.10:4747"})
-        self.api("POST", "/api/wants/{}".format(w["id"]), {"do": "approve"})
+        self.api("POST", "/api/requests/{}".format(w["id"]), {"do": "approve"})
         # Nobody downloads anything yet, so somebody puts it there.
         self.mock("shelve", folder=self.films, titles=["marrow-and-tin", "harbour-nine-2025"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
@@ -368,7 +368,7 @@ class Messages(Wishes):
         self.ready(plex)
         self.mock("trouble", service="plex", how="refuse")
         self.mock("trouble", service="hook", how="error")
-        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"])
+        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["problem"])
         self.never(lambda: self.mock.asked("hook"), wait=2, what="it may mend itself")
         self.quiet_for("6m")
         self.eventually(lambda: self.noted("needs"))

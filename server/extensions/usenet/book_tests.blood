@@ -52,26 +52,26 @@ test "an id is one step, whatever it is made of" {
 
 test "after a power cut what was not settled is held against its sum" {
     let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
-    let r = try { provide { arrtery.Bench.Mock(disk) } {
+    let r = try { provide { arrtery.Workspace.Mock(disk) } {
 
         let body = "<nzb><file subject=\"&quot;a.rar&quot; yEnc (1/3)\"><segments><segment bytes=\"9\" number=\"1\">1@x</segment><segment bytes=\"9\" number=\"2\">2@x</segment><segment bytes=\"9\" number=\"3\">3@x</segment></segments></file></nzb>"
         let k = Kept { id: "k1-1", title: "A", seq: 1 }
         let at = drawer("c1", k.id)
         write_kept("c1", k)?
         write_small(at.below(LIST), body)?
-        let s = arrtery.Bench.open(coming("c1", "k1-1").below(IN).below("a.rar"), 9)?
-        for (from, text) in [(0u64, "one"), (3, "two"), (6, "thr")] { arrtery.Bench.write(s, from, std.bytes.of_str(text))? }
+        let s = arrtery.Workspace.open(coming("c1", "k1-1").below(IN).below("a.rar"), 9)?
+        for (from, text) in [(0u64, "one"), (3, "two"), (6, "thr")] { arrtery.Workspace.write(s, from, std.bytes.of_str(text))? }
         write_small(at.below(LOG), "f 0 9 a.rar\n${logged(0, "one")}s\n${logged(1, "two")}${logged(2, "XXX")}g 2")?
-        let .Some(p) = take_up("c1", k, 1)? else { fail arrtery.Snag { cause: .Unclear, said: "nothing" } }
+        let .Some(p) = take_up("c1", k, 1)? else { fail arrtery.Problem { cause: .Unclear, said: "nothing" } }
         assert p.state == [HERE, HERE, FRESH] && p.files[0].here == 2 && p.next(0, ONE) == .Some(2)
         assert read_kept("c1")? == [k.clone()]
         // What was only believed was settled then, so the power may go now.
         std.sync.Shared.with_mutex(disk) { mut d => d.power_cut() }
-        let .Some(q) = take_up("c1", k, 1)? else { fail arrtery.Snag { cause: .Unclear, said: "nothing" } }
+        let .Some(q) = take_up("c1", k, 1)? else { fail arrtery.Problem { cause: .Unclear, said: "nothing" } }
         assert q.state == [HERE, HERE, FRESH] && q.files[0].here == 2 && q.lines == "" && std.text.from_utf8_lossy(read_whole(at.below(LOG))? ?? []).ends_with("l 2\ns\n")
-        // An order that cannot be read is no order.
-        write_small(at.below(ORDER), "{\"id\": ")?
-        assert read_kept("c1")?.is_empty() && arrtery.Bench.list(at)?.is_empty()
+        // A download that cannot be read is no download.
+        write_small(at.below(DOWNLOAD), "{\"id\": ")?
+        assert read_kept("c1")?.is_empty() && arrtery.Workspace.list(at)?.is_empty()
     } }
     std.sync.Shared.release_mutex(move disk)
     r?

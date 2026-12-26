@@ -3,9 +3,9 @@
 namespace tvmaze
 
 pub shareable service Pace {
-    /// Asks when it is this one's turn, one after the other. `calls`: how many TVmaze will count for it. A `Snag` when
+    /// Asks when it is this one's turn, one after the other. `calls`: how many TVmaze will count for it. A `Problem` when
     /// too many others are waiting already.
-    fn send(ask: arrtery.Ask, calls: u64) -> arrtery.Answer fails { arrtery.Snag }
+    fn send(ask: arrtery.WebRequest, calls: u64) -> arrtery.WebResponse fails { arrtery.Problem }
     /// Nobody asks anything for so many seconds.
     fn rest(seconds: u64) -> ()
 }
@@ -24,16 +24,16 @@ pub layer Pace.Shared(): Pace needs { arrtery.Web, std.sys.Clock } {
     defer close_line(move line)
     let door: std.sync.Mutex<u64> = open_line()
     defer close_line(move door)
-    fn send(ask: arrtery.Ask, calls: u64) -> arrtery.Answer fails { arrtery.Snag } {
+    fn send(ask: arrtery.WebRequest, calls: u64) -> arrtery.WebResponse fails { arrtery.Problem } {
         let now = std.sys.Clock.now()
         let patience = std.num.min(ask.wait_ms, PATIENCE_MS) * 1_000_000
         let wait = line.with { mut at => take_turn(mut at, now, calls, patience) }
-        let .Some(ns) = wait else { fail arrtery.Snag { cause: .Turn, said: "TVmaze's request limit is reached, retrying" } }
+        let .Some(ns) = wait else { fail arrtery.Problem { cause: .Turn, said: "TVmaze's request limit is reached, retrying" } }
         std.sys.Clock.sleep(std.time.nanos(ns))
         let left = std.num.clamp(ask.wait_ms - std.num.min(ask.wait_ms, ns / 1_000_000), 1, ANSWER_MS)
         let heard = door.with { mut n => {
             n += 1
-            try arrtery.Web.send(arrtery.Ask { wait_ms: left, ..ask.clone() })
+            try arrtery.Web.send(arrtery.WebRequest { wait_ms: left, ..ask.clone() })
         } }
         match move heard { .Ok(a) => a, .Err(s) => fail s }
     }
@@ -45,9 +45,9 @@ pub layer Pace.Shared(): Pace needs { arrtery.Web, std.sys.Clock } {
 /// Whatever is asked, and however long the line is, it is over by `until`, on the clock that never goes back. Whoever
 /// would have to wait for longer is told so at once.
 pub layer Pace.Within(until: u64): Pace needs { Pace, std.sys.Clock } {
-    fn send(ask: arrtery.Ask, calls: u64) -> arrtery.Answer fails { arrtery.Snag } {
+    fn send(ask: arrtery.WebRequest, calls: u64) -> arrtery.WebResponse fails { arrtery.Problem } {
         let left = (until - std.num.min(until, std.sys.Clock.now())) / 1_000_000
-        Pace.send(arrtery.Ask { wait_ms: std.num.min(ask.wait_ms, left), ..ask.clone() }, calls)?
+        Pace.send(arrtery.WebRequest { wait_ms: std.num.min(ask.wait_ms, left), ..ask.clone() }, calls)?
     }
     fn rest(seconds: u64) -> () { Pace.rest(seconds) }
 }

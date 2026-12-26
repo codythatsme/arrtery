@@ -1,0 +1,133 @@
+/// Looking into videos: `media` reads the bytes, and this says what they mean for the library.
+namespace app
+
+/// A file on one of our disks, a piece at a time. Each piece is a trip to a disk that may be in another room.
+layer ChunkedFile(path: str, links: bool): media.Bytes needs { native.Disk } fails { native.DiskError } {
+    let r: native.Reading = open_file(path, links)?
+    defer close_file(r)
+    fn size() -> u64 { r.bytes }
+    fn piece(at: u64, n: u64) -> Vec<u8> fails { media.Unread } { native.Disk.read_some(r, at, n) catch { t => fail media.Unread { said: t.said } } }
+}
+
+fn open_file(path: str, links: bool) -> native.Reading needs { native.Disk } fails { native.DiskError } { native.Disk.read_begin(path, links, true)? }
+fn close_file(r: native.Reading) needs { native.Disk } { native.Disk.read_end(r) }
+
+fn probe_at(s: ResolvedPath, mock: bool) -> core.Probe needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Fault, arrtery.Problem } {
+    s.straight()?
+    try { provide { ChunkedFile(s.path(), s.root.is_some()) } {
+        let v = media.look()?
+        if v.locked { fail arrtery.Fault { fault_kind: .Unfit, said: "Copy-protected" } }
+        probe_of(v, mock)
+    } } catch {
+        media.NoVideo { said, strange } => fail arrtery.Fault { fault_kind: if strange { .Unfit } else { .Damaged }, said }
+        media.Unread { said } => fail arrtery.Problem { cause: .Storage, said: "The disk with your ${s.whose} could not read a file: $said" }
+        native.DiskError { why, said } => {
+            if why == .Missing { s.stands()? }
+            fail in_words(native.DiskError { why, said }, s.whose)
+        }
+        _ => ?
+    }
+}
+
+/// Who writes the videos of docs/mock-server.md.
+const MOCKS_OWN: str = "arrtery mock server"
+
+fn probe_of(v: media.Video, mock: bool) -> core.Probe {
+    let tracks: Vec<core.EmbeddedTrack> = []
+    for s in v.sounds {
+        // Somebody talking about the film is not the film in that language.
+        if (s.commentary || s.described) && v.sounds.len() > 1 { continue }
+        let x = core.EmbeddedTrack { kind: .Sound, language: speaks(s.language, s.name) }
+        if !tracks.contains(x) { tracks.push(x) }
+    }
+    for c in v.captions {
+        if c.commentary { continue }
+        let x = core.EmbeddedTrack { kind: .Subtitles, language: speaks(c.language, c.name), for_sdh: c.for_sdh, foreign_only: c.forced, pictures: c.codec is "pgs" | "vobsub" | "dvb" | "xsub" }
+        if !tracks.contains(x) { tracks.push(x) }
+    }
+    core.Probe {
+        length_ms: v.length_ms, width: v.width, height: v.height, credits_ms: credits_in(v), tracks, codec: v.codec.clone(), missing: v.missing
+        light: match v.light { .Plain => "", .Hdr10 => "hdr10", .Hlg => "hlg", .DolbyVision => "dolby vision" }
+        // Of the others nobody can say for sure that all of their voices were understood.
+        silent: v.sounds.is_empty() && v.wrap is .Matroska | .Mp4 | .Avi
+        stands_in: mock && v.made_by == MOCKS_OWN
+        rate: v.rate
+    }
+}
+/// Where a file says no language for a voice, its name often does: "Nederlands", "English 5.1".
+fn speaks(language: str, name: str) -> str { if language == "" { core.language_in(name) } else { language.clone() } }
+
+/// Where the credits begin, when somebody has marked it: a chapter of that name in the last fifth.
+fn credits_in(v: media.Video) -> u64 {
+    for c in v.chapters {
+        let low = std.text.lower(c.name)
+        if c.at_ms > v.length_ms / 5 * 4 && c.at_ms < v.length_ms && (low.contains("credits") || low is "ending" | "outro" | "abspann" | "aftiteling" | "générique de fin") { return c.at_ms }
+    }
+    0
+}
+
+// ---- the library that was there before
+
+/// Opens every video that nobody has looked into, one at a time and with a pause after each. A file is a few pieces from
+/// a disk that others are using too, so while somebody is watching nothing is opened at all. What was opened is in the
+/// books, so this goes on where it was, and comes to an end.
+pub fn open_videos(development: bool) needs { native.Db, native.Disk, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+    let later: Vec<(u64, u64)> = []       // files that a disk would not hand over, and until when they are left alone
+    let next: Vec<store.UnprobedVideo> = []        // the last of them comes first
+    let wait = 1_000u64
+    while LibrarySignals.rest(.Opener, wait) {
+        wait = if development { 200 } else { 20_000 }
+        try {
+            if store.somebody_watches(Now.seconds())? { continue }
+            let at = Now.running()
+            later.retain({ x => x.1 > at })
+            let roots: Vec<str> = []
+            for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there { roots.push(r.id.clone()) } }
+            // A disk may have gone away since these were looked up.
+            next.retain({ s => roots.contains(s.root) })
+            if next.is_empty() {
+                next = store.next_unprobed(roots, later.map({ x => x.0 }), Now.seconds(), 200)?
+                next.reverse()
+            }
+            let .Some(s) = next.try_pop() else { continue }
+            let from = std.sys.Clock.now()
+            if !open_one(s, development)? { later.push((s.id, at + 3_600)) } else {
+                // It has the disk for a quarter of the time at most.
+                let took = (std.sys.Clock.now() - from) / 1_000_000
+                wait = if development { 5 } else { std.num.max(1_000, took * 3) }
+            }
+        } catch { native.DbError { said, .. } => {
+            log_error("Looking into the videos of your library: $said")
+            wait = 30_000
+        } }
+    }
+}
+
+/// False: the disk was in the way, and nobody knows any more about it than before.
+fn open_one(s: store.UnprobedVideo, development: bool) -> bool needs { native.Db, native.Disk, Roots, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    if !store.opening(s)? { return true }
+    let broken: Option<arrtery.Fault> = .None
+    try {
+        let p = core.Probe { length_ms: 0, width: 0, height: 0 }
+        provide { DownloadFolders.Remembered } { provide { Disk.Rooted(development) } { p = core.Disk.probe(s.place())? } }
+        if store.was_opened(s, p, Now.seconds())? { ChangeFeed.changed(["title:${s.title}"]) }
+        // One that does not say how long it is may be a recording of somebody's, and plays.
+        if p.length_ms > 0 { broken = core.broken(s.bytes, p) }
+    } catch {
+        arrtery.Fault { fault_kind, said } => broken = .Some(arrtery.Fault { fault_kind, said })
+        arrtery.Problem { .. } => {
+            store.not_opened(s)?
+            return false
+        }
+        _ => ?
+    }
+    let .Some(f) = broken else { return true }
+    let name = core.name_of(s.path)
+    let times = store.is_broken(s, f.said, Now.seconds())?
+    log_info("“$name” in your library: ${f.said}")
+    // Not every kind that plays can be looked into, and that is nobody's business.
+    if times < 2 || f.fault_kind != .Damaged { return true }
+    store.tell([core.News { at: Now.seconds(), what: .Trouble, said: "“$name” may not play · ${f.said}", title: .Some(core.TitleId { n: s.title }) }])?
+    ChangeFeed.changed(["news"])
+    true
+}

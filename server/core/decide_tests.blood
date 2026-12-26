@@ -3,16 +3,16 @@ namespace core
 const GIG: u64 = 1_000_000_000
 const HERE_KIND: str = "text/x-post"
 
-fn a_desk(n: u64) -> Desk { Desk { id: ConnectionId { n }, accepts: [HERE_KIND], met: true } }
+fn a_downloader_status(n: u64) -> DownloaderStatus { DownloaderStatus { id: ConnectionId { n }, accepts: [HERE_KIND], met: true } }
 /// A show with one season of `n` episodes that aired long ago, all of them needed.
-fn a_board(n: u32) -> Board {
+fn a_context(n: u32) -> SearchContext {
     let t = a_show(1)
     let units: Vec<Unit> = []
     for e in 1..=n { units.push(an_episode(t, 1, e)) }
     let needed = units.map({ x => x.id })
-    Board {
-        title: move t, units, needed, choice: Choice { look: .P1080, size: .Standard },
-        desks: [a_desk(1)], sources: [ConnectionId { n: 9 }, ConnectionId { n: 8 }], now: JAN,
+    SearchContext {
+        title: move t, units, needed, choice: Choice { resolution: .P1080, size: .Standard },
+        downloader_statuss: [a_downloader_status(1)], sources: [ConnectionId { n: 9 }, ConnectionId { n: 8 }], now: JAN,
     }
 }
 /// A fine 1080p copy of the given units, about the size that is wanted.
@@ -20,10 +20,10 @@ fn a_post(name: str, units: Vec<UnitId>) -> Candidate {
     Candidate {
         source: ConnectionId { n: 9 },
         offer: arrtery.Offer { key: name.clone(), title: name.clone(), kind: HERE_KIND, bytes: 2_250_000_000 * units.len(), posted: JAN - 90 * DAY },
-        read: Match { sure: .Certain, units: units.clone(), look: .Some(.P1080), group: "crew" },
+        read: Match { sure: .Certain, units: units.clone(), resolution: .Some(.P1080), group: "crew" },
     }
 }
-fn with_look(c: Candidate, l: Option<Look>) -> Candidate { Candidate { read: Match { look: l, ..c.read.clone() }, ..c.clone() } }
+fn with_resolution(c: Candidate, l: Option<Resolution>) -> Candidate { Candidate { read: Match { resolution: l, ..c.read.clone() }, ..c.clone() } }
 fn with_bytes(c: Candidate, n: u64) -> Candidate { Candidate { offer: arrtery.Offer { bytes: n, ..c.offer.clone() }, ..c.clone() } }
 fn with_posted(c: Candidate, at: u64) -> Candidate { Candidate { offer: arrtery.Offer { posted: at, ..c.offer.clone() }, ..c.clone() } }
 fn names(cs: Vec<Candidate>, vs: Vec<Verdict>) -> Vec<str> {
@@ -31,84 +31,84 @@ fn names(cs: Vec<Candidate>, vs: Vec<Verdict>) -> Vec<str> {
     for v in vs { if v.good() { out.push(cs[v.at].offer.title.clone()) } }
     out
 }
-fn only_no(b: Board, c: Candidate) -> No {
+fn only_no(b: SearchContext, c: Candidate) -> No {
     let v = decide(b, [c.clone()])
     assert v.len() == 1 && v[0].no.len() == 1
     v[0].no[0].clone()
 }
 
 test "a good post is taken, and says why" {
-    let b = a_board(1)
+    let b = a_context(1)
     let v = decide(b, [a_post("one", [u(101)])])
-    assert v[0].good() && v[0].units == [u(101)] && v[0].why == [Why.RightLook { look: .P1080 }]
+    assert v[0].good() && v[0].units == [u(101)] && v[0].why == [Why.RightResolution { resolution: .P1080 }]
 }
 const OTHER_KIND: str = "text/x-other"
 fn of_kind(c: Candidate, kind: str) -> Candidate { Candidate { offer: arrtery.Offer { kind: kind.clone(), ..c.offer.clone() }, ..c.clone() } }
-/// Two grabbers for two kinds, the first for the usual one.
-fn two_kinds() -> Board { Board { desks: [a_desk(1), Desk { accepts: [OTHER_KIND], ..a_desk(2) }], ..a_board(1) } }
+/// Two downloaders for two kinds, the first for the usual one.
+fn two_kinds() -> SearchContext { SearchContext { downloader_statuss: [a_downloader_status(1), DownloaderStatus { accepts: [OTHER_KIND], ..a_downloader_status(2) }], ..a_context(1) } }
 /// The same for something that came out a dozen years ago.
-fn long_ago(b: Board) -> Board {
+fn long_ago(b: SearchContext) -> SearchContext {
     let old = b.clone()
     old.units[0].out = .At { secs: JAN - 4_500 * DAY }
     old
 }
 test "age says nothing where it is known who has it" {
-    let b = long_ago(a_board(1))
+    let b = long_ago(a_context(1))
     let old = with_posted(a_post("one", [u(101)]), JAN - 4_000 * DAY)
     assert decide(b, [old.clone()])[0].why.contains(Why.Old)
     let shared = Candidate { offer: arrtery.Offer { copies: .Some(12), ..old.offer.clone() }, ..old.clone() }
     let v = decide(b, [shared])
     assert v[0].good() && !v[0].why.contains(Why.Old)
 }
-test "of two kinds the one goes first whose grabber does, and not when that cannot work" {
+test "of two kinds the one goes first whose downloader does, and not when that cannot work" {
     // The other kind is nearer to the size that is wanted, and that comes after whose turn it is.
     let near = of_kind(a_post("near", [u(101)]), OTHER_KIND)
     let far = with_bytes(a_post("far", [u(101)]), 2_800_000_000)
     let cs = [near, far].to_vec()
     let b = two_kinds()
     assert names(cs, decide(b, cs)) == ["far", "near"]
-    b.desks[0].snag = .Some(arrtery.Snag { cause: .Paused, said: "It is paused." })
+    b.downloader_statuss[0].problem = .Some(arrtery.Problem { cause: .Paused, said: "It is paused." })
     assert names(cs, decide(b, cs)) == ["near", "far"]
     let turned = two_kinds()
-    turned.desks.reverse()
+    turned.downloader_statuss.reverse()
     assert names(cs, decide(turned, cs)) == ["near", "far"]
     // What somebody chose of a copy matters more, and so does whether it is likely to come.
-    let soft = [with_look(cs[1], .Some(.P720)), cs[0].clone()].to_vec()
+    let soft = [with_resolution(cs[1], .Some(.P720)), cs[0].clone()].to_vec()
     assert names(soft, decide(two_kinds(), soft))[0] == "near"
     let old = [with_posted(cs[1], JAN - 4_000 * DAY), cs[0].clone()].to_vec()
     assert names(old, decide(long_ago(two_kinds()), old)) == ["near", "far"]
 }
 test "each thing that is wrong with a post is said" {
-    let b = a_board(2)
+    let b = a_context(2)
     let good = a_post("one", [u(101)])
     assert only_no(b, with_bytes(good, 800_000_000)) is .TooSmall { .. }
     assert only_no(b, with_bytes(good, 9 * GIG)) is .TooBig { .. }
-    assert only_no(b, with_look(good, .Some(.K4))) is .WrongLook { .. } | .TooSmall { .. } | .TooBig { .. }
+    assert only_no(b, with_resolution(good, .Some(.K4))) is .WrongResolution { .. } | .TooSmall { .. } | .TooBig { .. }
     assert only_no(b, a_post("two", [])) is .Other { .. }
     assert only_no(b, Candidate { read: Match { rough: true, ..good.read.clone() }, ..good.clone() }) == .Rough
     assert only_no(b, Candidate { read: Match { languages: ["de"], ..good.read.clone() }, ..good.clone() }) is .WrongSound { .. }
     assert only_no(b, Candidate { read: Match { sure: .No { said: "Another show." }, ..good.read.clone() }, ..good.clone() }) == .Other { said: "Another show." }
-    assert only_no(b, Candidate { offer: arrtery.Offer { kind: "text/x-other", ..good.offer.clone() }, ..good.clone() }) == .NoGrabber
+    assert only_no(b, Candidate { offer: arrtery.Offer { kind: "text/x-other", ..good.offer.clone() }, ..good.clone() }) == .NoDownloader
     assert only_no(b, Candidate { offer: arrtery.Offer { copies: .Some(0), ..good.offer.clone() }, ..good.clone() }) == .NobodyHasIt
     b.advanced.avoid = ["one"]
     assert only_no(b, good) == .Avoided { word: "one" }
 }
 test "several things wrong are all said" {
-    let b = a_board(1)
+    let b = a_context(1)
     let c = with_bytes(a_post("one", [u(101)]), 1)
     c.read.rough = true
     let v = decide(b, [c.clone()])
     assert v[0].no.len() == 2
 }
 test "nothing posted before it was out is believed" {
-    let b = a_board(1)
+    let b = a_context(1)
     b.units[0].out = .At { secs: JAN - 5 * DAY }
     assert only_no(b, with_posted(a_post("fake", [u(101)]), JAN - 10 * DAY)) == .TooEarly
     // The far east is a day ahead of the date most people know.
     assert decide(b, [with_posted(a_post("real", [u(101)]), JAN - 5 * DAY - 10 * HOUR)])[0].good()
 }
 test "a season pack posted half way through is not taken for the whole season" {
-    let b = a_board(4)
+    let b = a_context(4)
     b.units[2].out = .At { secs: JAN - 5 * DAY }
     b.units[3].out = .At { secs: JAN - 5 * DAY }
     let c = with_bytes(with_posted(a_post("half", [u(101), u(102), u(103), u(104)]), JAN - 20 * DAY), 4_500_000_000)
@@ -119,11 +119,11 @@ test "a season pack posted half way through is not taken for the whole season" {
 // ---- looks ---------------------------------------------------------------------------------------
 
 test "the look that was chosen comes first; a softer one will do only when there has been time for better" {
-    let b = a_board(1)
+    let b = a_context(1)
     let right = a_post("right", [u(101)])
-    let soft = with_bytes(with_look(a_post("soft", [u(101)]), .Some(.P720)), 1 * GIG)
-    let old = with_bytes(with_look(a_post("old", [u(101)]), .Some(.Sd)), 600_000_000)
-    let mute = with_bytes(with_look(a_post("mute", [u(101)]), .None), 600_000_000)
+    let soft = with_bytes(with_resolution(a_post("soft", [u(101)]), .Some(.P720)), 1 * GIG)
+    let old = with_bytes(with_resolution(a_post("old", [u(101)]), .Some(.Sd)), 600_000_000)
+    let mute = with_bytes(with_resolution(a_post("mute", [u(101)]), .None), 600_000_000)
     let all: Vec<Candidate> = [mute.clone(), old.clone(), soft.clone(), right.clone()]
     assert names(all, decide(b, all)) == ["right", "soft", "old", "mute"]
     b.units[0].out = .At { secs: JAN - 3 * DAY }
@@ -132,14 +132,14 @@ test "the look that was chosen comes first; a softer one will do only when there
     b.units[0].out = .At { secs: JAN - HOUR }
     assert names(fresh, decide(b, fresh.map({ c => with_posted(c, JAN - 30 * MINUTE) }))) == ["right"]
     let v = decide(b, [with_posted(soft, JAN - 30 * MINUTE)])
-    assert v[0].no == [No.Waiting { look: .Some(.P720), until: JAN - HOUR + 2 * DAY }]
+    assert v[0].no == [No.Waiting { resolution: .Some(.P720), until: JAN - HOUR + 2 * DAY }]
 }
 test "1080p may stand in for 720p within its room; 4K never stands in" {
-    let b = a_board(1)
-    b.choice = Choice { look: .P720, size: .Standard }
+    let b = a_context(1)
+    b.choice = Choice { resolution: .P720, size: .Standard }
     let sharp = with_bytes(a_post("sharp", [u(101)]), 1_200_000_000)
-    let small = with_bytes(with_look(a_post("sd", [u(101)]), .Some(.Sd)), 600_000_000)
-    let all: Vec<Candidate> = [small.clone(), sharp.clone(), with_look(sharp, .Some(.K4))]
+    let small = with_bytes(with_resolution(a_post("sd", [u(101)]), .Some(.Sd)), 600_000_000)
+    let all: Vec<Candidate> = [small.clone(), sharp.clone(), with_resolution(sharp, .Some(.K4))]
     assert names(all, decide(b, all)) == ["sharp", "sd"]
     assert only_no(b, with_bytes(sharp, 3 * GIG)) is .TooBig { .. }
 }
@@ -147,7 +147,7 @@ test "1080p may stand in for 720p within its room; 4K never stands in" {
 // ---- names that are not certain ------------------------------------------------------------------
 
 test "a title with a namesake needs more than its name" {
-    let b = a_board(1)
+    let b = a_context(1)
     b.title.namesake = true
     let c = a_post("one", [u(101)])
     let v = decide(b, [c.clone()])
@@ -159,7 +159,7 @@ test "a title with a namesake needs more than its name" {
     assert decide(b, [c.clone()])[0].good()
 }
 test "the owner is asked only about posts that would otherwise do" {
-    let b = a_board(1)
+    let b = a_context(1)
     let c = a_post("one", [u(101)])
     c.read.sure = .Unsure { said: "Episode 1 of season 1 or of season 2." }
     assert decide(b, [c.clone()])[0].ask()
@@ -170,7 +170,7 @@ test "the owner is asked only about posts that would otherwise do" {
 // ---- packs ---------------------------------------------------------------------------------------
 
 test "a pack goes first when it covers enough, last when it covers little, and never for next to nothing" {
-    let b = a_board(8)
+    let b = a_context(8)
     let ids = b.needed.clone()
     let pack = a_post("pack", ids)
     let single = a_post("single", [u(101)])
@@ -183,7 +183,7 @@ test "a pack goes first when it covers enough, last when it covers little, and n
     assert names(all, v) == ["single"] && v[1].no == [No.MostlyHere { wanted: 1, of: 8 }]
 }
 test "each episode is ordered once: singles first where they do, and the pack only if it still has work" {
-    let b = a_board(8)
+    let b = a_context(8)
     let pack = a_post("pack", b.needed)
     b.needed = [u(101), u(102), u(103)]
     let all: Vec<Candidate> = [pack.clone(), a_post("one", [u(101)]), a_post("two", [u(102)])]
@@ -195,7 +195,7 @@ test "each episode is ordered once: singles first where they do, and the pack on
     assert names(only, one) == ["pack"] && one[0].units == [u(101), u(102), u(103)]
 }
 test "two episodes in one post fill both" {
-    let b = a_board(3)
+    let b = a_context(3)
     let all: Vec<Candidate> = [a_post("single", [u(101)]), a_post("double", [u(101), u(102)]), a_post("three", [u(103)])]
     let picks = choose(decide(b, all), b.needed)
     assert names(all, picks) == ["double", "single", "three"] || names(all, picks) == ["double", "three"]
@@ -206,11 +206,11 @@ test "two episodes in one post fill both" {
 
 // ---- files already here --------------------------------------------------------------------------
 
-fn a_file(n: u64, units: Vec<UnitId>, look: Look) -> File {
-    File { id: FileId { n }, title: TitleId { n: 1 }, units: units.clone(), place: arrtery.Place { root: "tv", path: "f$n.mkv" }, bytes: 1, look: .Some(look), group: "crew" }
+fn a_file(n: u64, units: Vec<UnitId>, resolution: Resolution) -> File {
+    File { id: FileId { n }, title: TitleId { n: 1 }, units: units.clone(), place: arrtery.Place { root: "tv", path: "f$n.mkv" }, bytes: 1, resolution: .Some(resolution), group: "crew" }
 }
 test "what is here is not fetched again, unless better copies are taken by themselves" {
-    let b = a_board(1)
+    let b = a_context(1)
     b.needed = []
     b.have = [a_file(1, [u(101)], .P720)]
     let c = a_post("one", [u(101)])
@@ -228,7 +228,7 @@ test "what is here is not fetched again, unless better copies are taken by thems
     assert only_no(b, c) == .NotBetter
 }
 test "a file that cannot be seen is not replaced behind its back" {
-    let b = a_board(1)
+    let b = a_context(1)
     b.needed = []
     b.advanced.replace_by_itself = true
     b.have = [a_file(1, [u(101)], .P720)]
@@ -238,39 +238,39 @@ test "a file that cannot be seen is not replaced behind its back" {
 
 // ---- memory --------------------------------------------------------------------------------------
 
-fn a_try(end: End, key: str, grabber: u64, at: u64) -> Tried {
-    Tried { title: TitleId { n: 1 }, units: [u(101)], prints: [offer_print(ConnectionId { n: 9 }, key)], grabber: .Some(ConnectionId { n: grabber }), season: .Some(1), group: "crew", end, at }
+fn a_try(end: End, key: str, downloader: u64, at: u64) -> Tried {
+    Tried { title: TitleId { n: 1 }, units: [u(101)], prints: [offer_print(ConnectionId { n: 9 }, key)], downloader: .Some(ConnectionId { n: downloader }), season: .Some(1), group: "crew", end, at }
 }
-test "a post that failed is set aside; missing at one grabber, it may still be tried at another" {
-    let b = a_board(1)
+test "a post that failed is set aside; missing at one downloader, it may still be tried at another" {
+    let b = a_context(1)
     let c = a_post("one", [u(101)])
-    b.tried = [a_try(.Bad { flaw: .Missing }, "one", 1, JAN - 27 * DAY)]
+    b.tried = [a_try(.Bad { fault_kind: .Missing }, "one", 1, JAN - 27 * DAY)]
     assert only_no(b, c) == .SetAside { said: "Incomplete" }
     // Four weeks later they may be there after all.
     b.now += DAY
     assert decide(b, [c.clone()])[0].good()
     b.now -= DAY
     // When not everybody could be asked for them, nobody knows, and the next day is soon enough.
-    b.tried = [a_try(.Bad { flaw: .Unasked }, "one", 1, JAN - DAY + 60)]
+    b.tried = [a_try(.Bad { fault_kind: .Unasked }, "one", 1, JAN - DAY + 60)]
     assert only_no(b, c) == .SetAside { said: "Incomplete, some servers were unreachable" }
     b.now += 60
     assert decide(b, [c.clone()])[0].good()
     b.now -= 60
-    b.tried = [a_try(.Bad { flaw: .Missing }, "one", 1, JAN - 27 * DAY)]
-    b.desks.push(a_desk(2))
+    b.tried = [a_try(.Bad { fault_kind: .Missing }, "one", 1, JAN - 27 * DAY)]
+    b.downloader_statuss.push(a_downloader_status(2))
     assert decide(b, [c.clone()])[0].good()
-    b.tried = [a_try(.Bad { flaw: .Damaged }, "one", 1, 5)]
+    b.tried = [a_try(.Bad { fault_kind: .Damaged }, "one", 1, 5)]
     assert only_no(b, c) is .SetAside { .. }
     assert decide(b, [a_post("the same name, another upload", [u(101)])])[0].good()
 }
 test "after two failures in a row from the same people, others go first; one success clears them" {
-    let b = a_board(1)
+    let b = a_context(1)
     let theirs = a_post("theirs", [u(101)])
     let others = with_bytes(a_post("others", [u(101)]), 3 * GIG)
     others.read.group = "someone else"
     let all: Vec<Candidate> = [theirs.clone(), others.clone()]
     assert names(all, decide(b, all)) == ["theirs", "others"]
-    b.tried = [a_try(.Bad { flaw: .Missing }, "a", 1, 5)]
+    b.tried = [a_try(.Bad { fault_kind: .Missing }, "a", 1, 5)]
     assert names(all, decide(b, all)) == ["theirs", "others"]
     b.tried.push(a_try(.Stalled, "b", 1, 6))
     assert names(all, decide(b, all)) == ["others", "theirs"]
@@ -283,7 +283,7 @@ test "after two failures in a row from the same people, others go first; one suc
     assert names(all, decide(b, all)) == ["theirs", "others"]
 }
 test "very old, very new and very rare posts go behind the others, and are still taken" {
-    let b = a_board(1)
+    let b = a_context(1)
     let plain = a_post("plain", [u(101)])
     let rare = a_post("rare", [u(101)])
     rare.offer.copies = .Some(1)
@@ -300,7 +300,7 @@ test "words count only when they are whole" {
     assert has_word("subway sub", "sub") && !has_word("süb", "s")
 }
 test "among equals: a liked word, then the nearer size, then the repair, then the source you like" {
-    let b = a_board(1)
+    let b = a_context(1)
     b.advanced.prefer = ["nice"]
     let base = a_post("plain", [u(101)])
     let nice = with_bytes(a_post("a nice one", [u(101)]), 3_200_000_000)
@@ -313,7 +313,7 @@ test "among equals: a liked word, then the nearer size, then the repair, then th
     assert names(all, decide(b, all)) == ["a nice one", "repaired", "plain", "other source", "far"]
 }
 test "sound: what the name says must fit, and silence means the language it was made in" {
-    let b = a_board(1)
+    let b = a_context(1)
     let c = a_post("one", [u(101)])
     c.read.languages = ["de", "en"]
     assert decide(b, [c.clone()])[0].good()
@@ -332,10 +332,10 @@ fn any_candidate(mut t: std.Tape, i: u64) -> Candidate {
     if t.bool() { units.push(u(t.uint_span(101, 106))) } else {
         for n in 101..=106 { if t.pick(4) > 0 { units.push(u(n)) } }
     }
-    let look: Option<Look> = match t.pick(8) { 0 => .None, 1 => .Some(.Sd), 2 | 3 => .Some(.P720), 4 | 5 | 6 => .Some(.P1080), _ => .Some(.K4) }
+    let resolution: Option<Resolution> = match t.pick(8) { 0 => .None, 1 => .Some(.Sd), 2 | 3 => .Some(.P720), 4 | 5 | 6 => .Some(.P1080), _ => .Some(.K4) }
     let sure: Sure = match t.pick(9) { 0 => .Unsure { said: "?" }, 1 => .No { said: "no" }, 2 => .Settled, _ => .Certain }
     // Three times out of four the size fits, so that the rarer rules get their turn.
-    let each = mb_per_hour(look ?? Look.Sd, .Standard) * 750_000
+    let each = mb_per_hour(resolution ?? Resolution.Sd, .Standard) * 750_000
     let bytes = match t.pick(8) { 0 | 1 => t.uint_span(0, 30) * 700_000_000, 2 => std.u64.MAX - t.pick(2), _ => units.len() * each }
     Candidate {
         source: ConnectionId { n: t.uint_span(7, 9) },
@@ -344,21 +344,21 @@ fn any_candidate(mut t: std.Tape, i: u64) -> Candidate {
             bytes, posted: if t.pick(20) == 0 { std.u64.MAX } else { JAN - t.uint_span(0, 2_400) * DAY },
             copies: match t.pick(6) { 0 => .Some(t.pick(4)), _ => .None },
         },
-        read: Match { sure, units, look, repack: t.pick(2).to_u32(), group: "g${t.pick(2)}", rough: t.pick(10) == 0, proven: t.bool() },
+        read: Match { sure, units, resolution, repack: t.pick(2).to_u32(), group: "g${t.pick(2)}", rough: t.pick(10) == 0, proven: t.bool() },
     }
 }
-fn any_board(mut t: std.Tape) -> Board {
-    let b = a_board(6)
+fn any_context(mut t: std.Tape) -> SearchContext {
+    let b = a_context(6)
     b.needed.retain({ _x => t.bool() })
     b.title.namesake = t.pick(4) == 0
     b.advanced.replace_by_itself = t.bool()
-    b.choice.look = match t.pick(3) { 0 => .P720, 1 => .P1080, _ => .K4 }
+    b.choice.resolution = match t.pick(3) { 0 => .P720, 1 => .P1080, _ => .K4 }
     b.choice.size = match t.pick(3) { 0 => .Small, 1 => .Standard, _ => .Best }
     for n in 101..=106 {
         if !b.needed.contains(u(n)) && t.bool() { b.have.push(a_file(n, [u(n)], match t.pick(3) { 0 => .Sd, 1 => .P720, _ => .P1080 })) }
     }
     for i in 0..t.pick(5) {
-        let end: End = match t.pick(4) { 0 => .Bad { flaw: .Missing }, 1 => .Stalled, 2 => .Filed, _ => .Bad { flaw: .Damaged } }
+        let end: End = match t.pick(4) { 0 => .Bad { fault_kind: .Missing }, 1 => .Stalled, 2 => .Filed, _ => .Bad { fault_kind: .Damaged } }
         b.tried.push(Tried { group: "g${t.pick(2)}", ..a_try(end, "k${t.pick(6)}", 1, i) })
     }
     b
@@ -366,7 +366,7 @@ fn any_board(mut t: std.Tape) -> Board {
 test "whatever is on offer: one verdict each, always with a reason, and nothing is ordered twice or without need" {
     let (good, bad, replaced, several): (u64, u64, u64, u64) = (0, 0, 0, 0)
     verify.property(seed: 77, trials: 5000) { mut t =>
-        let b = any_board(mut t)
+        let b = any_context(mut t)
         let all: Vec<Candidate> = []
         for i in 0..t.pick(7) { all.push(any_candidate(mut t, i)) }
         let vs = decide(b, all)
@@ -406,7 +406,7 @@ test "whatever is on offer: one verdict each, always with a reason, and nothing 
 }
 test "the order in which offers arrive does not change what is chosen" {
     verify.property(seed: 5, trials: 600) { mut t =>
-        let b = any_board(mut t)
+        let b = any_context(mut t)
         let all: Vec<Candidate> = []
         for i in 0..t.uint_span(2, 6) {
             let c = any_candidate(mut t, i)
@@ -422,44 +422,44 @@ test "the order in which offers arrive does not change what is chosen" {
 // ---- several versions, and never downwards -------------------------------------------------------
 
 /// A film with one unit, chosen in 1080p, and what is here of it.
-fn a_film_board(have: Vec<File>) -> Board {
+fn a_film_context(have: Vec<File>) -> SearchContext {
     let t = a_film(1)
     let x = a_unit(t, 1, .Unknown)
-    Board { title: move t, units: [x], needed: [], have: have.map({ f => File { units: [u(1)], ..f.clone() } }), advanced: Advanced { replace_by_itself: true }, ..a_board(0) }
+    SearchContext { title: move t, units: [x], needed: [], have: have.map({ f => File { units: [u(1)], ..f.clone() } }), advanced: Advanced { replace_by_itself: true }, ..a_context(0) }
 }
-fn a_film_post(name: str, look: Look) -> Candidate { with_look(with_bytes(a_post(name, [u(1)]), if look == .K4 { 17 * GIG } else { 6 * GIG }), .Some(look)) }
+fn a_film_post(name: str, resolution: Resolution) -> Candidate { with_resolution(with_bytes(a_post(name, [u(1)]), if resolution == .K4 { 17 * GIG } else { 6 * GIG }), .Some(resolution)) }
 
 test "a better copy is judged by the sharpest there is, and nothing is ever traded downwards" {
     let new = a_film_post("new", .P1080)
     // Two versions, whichever came first: the 4K one is the measure, so there is nothing to suggest.
-    for looks in [[Look.P720, Look.K4], [Look.K4, Look.P720], [Look.K4, Look.K4]] {
-        assert only_no(a_film_board([a_file(1, [], looks[0]), a_file(2, [], looks[1])]), new) == .NotBetter
+    for looks in [[Resolution.P720, Resolution.K4], [Resolution.K4, Resolution.P720], [Resolution.K4, Resolution.K4]] {
+        assert only_no(a_film_context([a_file(1, [], looks[0]), a_file(2, [], looks[1])]), new) == .NotBetter
     }
     // One film in 4K, and 1080p is what was chosen, or less than that.
-    for chosen in [Look.P1080, Look.P720] {
-        let b = a_film_board([a_file(1, [], .K4)])
-        b.choice.look = chosen
+    for chosen in [Resolution.P1080, Resolution.P720] {
+        let b = a_film_context([a_file(1, [], .K4)])
+        b.choice.resolution = chosen
         assert decide(b, [new.clone(), a_film_post("small", .P720), a_film_post("same", .K4)]).all({ v => !v.good() })
     }
-    let b = a_film_board([a_file(1, [], .P1080)])
-    b.choice.look = .P720
+    let b = a_film_context([a_file(1, [], .P1080)])
+    b.choice.resolution = .P720
     assert decide(b, [with_bytes(a_film_post("small", .P720), 2_500_000_000)]).all({ v => !v.good() })
     // Upwards, as far as was chosen.
-    b.have[0].look = .Some(.P720)
-    b.choice.look = .P1080
+    b.have[0].resolution = .Some(.P720)
+    b.choice.resolution = .P1080
     assert decide(b, [new.clone()])[0].good() && !decide(b, [a_film_post("too sharp", .K4)])[0].good()
     // A version nobody can see just now, or of which nobody knows how sharp it is, may be the better one.
-    b.have.push(File { id: FileId { n: 9 }, look: .None, ..b.have[0].clone() })
+    b.have.push(File { id: FileId { n: 9 }, resolution: .None, ..b.have[0].clone() })
     assert only_no(b, new) == .NotBetter
-    b.have[1].look = .Some(.K4)
+    b.have[1].resolution = .Some(.K4)
     b.have[1].absent = .Some(Absence { since: 5, looks: 1 })
     assert only_no(b, new) == .NotBetter
 }
-test "an order names the files it takes the place of: the copy that people see, and no other version" {
-    let b = a_film_board([a_file(1, [], .Sd), a_file(2, [], .P720)])
+test "a download names the files it takes the place of: the copy that people see, and no other version" {
+    let b = a_film_context([a_file(1, [], .Sd), a_file(2, [], .P720)])
     assert b.instead_of([u(1)]).map({ o => o.file.n }) == [2]
     // Another episode is in the old file, so it stays, and there is nothing to gain.
-    let s = a_board(2)
+    let s = a_context(2)
     s.needed = []
     s.advanced.replace_by_itself = true
     s.have = [a_file(1, [u(101), u(102)], .P720)]
@@ -467,17 +467,17 @@ test "an order names the files it takes the place of: the copy that people see, 
     assert only_no(s, a_post("one", [u(101)])) == .NotBetter && decide(s, [a_post("both", [u(101), u(102)])])[0].good()
 }
 test "what is picked by hand takes the place of the copy that is here, and of several of none that is sharper" {
-    let one = a_film_board([a_file(1, [], .K4)])
+    let one = a_film_context([a_file(1, [], .K4)])
     assert one.instead_of_picked([u(1)], .Some(.P720)).map({ o => o.file.n }) == [1]
-    let two = a_film_board([a_file(1, [], .K4), a_file(2, [], .P720)])
+    let two = a_film_context([a_file(1, [], .K4), a_file(2, [], .P720)])
     assert two.instead_of_picked([u(1)], .Some(.P1080)).map({ o => o.file.n }) == [2] && two.instead_of_picked([u(1)], .Some(.Sd)).is_empty() && two.instead_of_picked([u(1)], .Some(.K4)).map({ o => o.file.n }) == [1]
 }
 test "another copy is never a lesser one, and that is said" {
-    let b = a_film_board([a_file(1, [], .P1080)])
+    let b = a_film_context([a_file(1, [], .P1080)])
     b.advanced.replace_by_itself = false
     b.again = [u(1)]
     let small = with_bytes(a_film_post("small", .Sd), 1_600_000_000)
-    assert only_no(b, small) == .Softer { look: .Some(.Sd), than: .P1080 } && No.Softer { look: .Some(.Sd), than: .P1080 }.said() == "SD, yours is 1080p"
+    assert only_no(b, small) == .Softer { resolution: .Some(.Sd), than: .P1080 } && No.Softer { resolution: .Some(.Sd), than: .P1080 }.said() == "SD, yours is 1080p"
     let f = finding(b, [small.clone()], decide(b, [small]), u(1))
     assert f.said == "SD, yours is 1080p" && !f.good
     assert decide(b, [a_film_post("as sharp", .P1080)])[0].good()
@@ -486,12 +486,12 @@ test "another copy is never a lesser one, and that is said" {
 // ---- saying what is in the way --------------------------------------------------------------------
 
 test "what will not do is told by the nearest one, with what was wanted, and one upload at two sites counts once" {
-    let b = a_board(8)
-    b.choice = Choice { look: .P720, size: .Small }
-    let pack = with_bytes(with_look(a_post("pack", b.needed), .Some(.P720)), 148 * GIG)
-    let near = with_bytes(with_look(a_post("near", [u(101)]), .Some(.P720)), 800_000_000)
+    let b = a_context(8)
+    b.choice = Choice { resolution: .P720, size: .Small }
+    let pack = with_bytes(with_resolution(a_post("pack", b.needed), .Some(.P720)), 148 * GIG)
+    let near = with_bytes(with_resolution(a_post("near", [u(101)]), .Some(.P720)), 800_000_000)
     let twin = Candidate { source: ConnectionId { n: 8 }, ..near.clone() }
-    let rough = with_look(a_post("rough", [u(101)]), .Some(.P720))
+    let rough = with_resolution(a_post("rough", [u(101)]), .Some(.P720))
     rough.read.rough = true
     let all: Vec<Candidate> = [pack.clone(), rough.clone(), twin.clone(), near.clone()]
     let v = decide(b, all)
@@ -507,10 +507,10 @@ test "what will not do is told by the nearest one, with what was wanted, and one
     assert finding(b, small, decide(b, small), u(101)).said == "largest 200 MB, minimum 350 MB"
 }
 test "what was tried before is said first, and then how near the others are" {
-    let b = a_board(1)
+    let b = a_context(1)
     let dead = a_post("dead", [u(101)])
     let big = with_bytes(a_post("big", [u(101)]), 15 * GIG)
-    b.tried = [a_try(.Bad { flaw: .Missing }, "dead", 1, JAN - DAY)]
+    b.tried = [a_try(.Bad { fault_kind: .Missing }, "dead", 1, JAN - DAY)]
     let all: Vec<Candidate> = [big.clone(), dead.clone()]
     let v = decide(b, all)
     assert v[0].at == 1 && finding(b, all, v, u(101)).said == "1 tried, failed · Others: smallest 15 GB, maximum 3.3 GB · fits size “Best”"
@@ -521,34 +521,34 @@ test "what was tried before is said first, and then how near the others are" {
 // ---- how large it really is ------------------------------------------------------------------------
 
 /// Opens the first of these, each of which comes to so many bytes, or says nothing when that is 0.
-fn order_real(mut b: Board, offers: Vec<Candidate>, bytes: Vec<u64>, mut p: Pages) -> Placed {
-    let shelf: Vec<(str, arrtery.Parcel)> = []
-    for i in 0..offers.len() { shelf.push((offers[i].offer.key.clone(), arrtery.Parcel { kind: HERE_KIND, body: [], prints: ["print-$i"], bytes: bytes[i] })) }
-    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut p, move Pages {}))
-    let done = Placed {}
-    provide { Ledger.Memory(pages), Stall(shelf) } { done = order_best(mut b, offers, decide(b, offers)) ?? Placed {} }
-    p = std.sync.Shared.with_mutex(pages) { mut x => std.mem.replace(mut x, move Pages {}) }
+fn download_real(mut b: SearchContext, offers: Vec<Candidate>, bytes: Vec<u64>, mut p: MemoryDownloads) -> StartedDownloads {
+    let shelf: Vec<(str, arrtery.Payload)> = []
+    for i in 0..offers.len() { shelf.push((offers[i].offer.key.clone(), arrtery.Payload { kind: HERE_KIND, body: [], prints: ["print-$i"], bytes: bytes[i] })) }
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut p, move MemoryDownloads {}))
+    let done = StartedDownloads {}
+    provide { DownloadStore.Memory(pages), Stall(shelf) } { done = order_best(mut b, offers, decide(b, offers)) ?? StartedDownloads {} }
+    p = std.sync.Shared.with_mutex(pages) { mut x => std.mem.replace(mut x, move MemoryDownloads {}) }
     std.sync.Shared.release_mutex(move pages)
     done
 }
 test "a list that comes to something else than was offered is judged by what it comes to" {
     // 400 GB behind an offer of 2; and one that said nothing, and is three times too large.
     for offered in [2_250_000_000u64, 0] {
-        let b = a_board(1)
-        let p = Pages {}
+        let b = a_context(1)
+        let p = MemoryDownloads {}
         let first = with_bytes(a_post("liar", [u(101)]), offered)
         b.advanced.prefer = ["liar"]              // it goes first
         let all: Vec<Candidate> = [first, a_post("honest", [u(101)])]
-        let done = order_real(mut b, all, [400 * GIG, 2_300_000_000], mut p)
-        assert done.orders.len() == 1 && p.orders[0].post == "honest"
-        assert p.notes.map({ n => n.prints[0].clone() }) == ["offer:9:liar"] && p.notes[0].end == .Bad { flaw: .Unfit }
+        let done = download_real(mut b, all, [400 * GIG, 2_300_000_000], mut p)
+        assert done.downloads.len() == 1 && p.downloads[0].post == "honest"
+        assert p.notes.map({ n => n.prints[0].clone() }) == ["offer:9:liar"] && p.notes[0].end == .Bad { fault_kind: .Unfit }
     }
 }
 test "nor does it go to a disk that has no room for what it comes to, and nobody is blamed for that" {
-    let b = a_board(1)
+    let b = a_context(1)
     b.choice.size = .Best
     b.space = .Some(Space { free: 60 * GIG, total: 1_000 * GIG })
-    let p = Pages {}
-    let done = order_real(mut b, [with_bytes(a_post("one", [u(101)]), 9 * GIG)], [70 * GIG], mut p)
-    assert done.orders.is_empty() && p.notes.is_empty() && done.snags[0].cause == .Storage && done.snags[0].said.contains("70 GB needed")
+    let p = MemoryDownloads {}
+    let done = download_real(mut b, [with_bytes(a_post("one", [u(101)]), 9 * GIG)], [70 * GIG], mut p)
+    assert done.downloads.is_empty() && p.notes.is_empty() && done.problems[0].cause == .Storage && done.problems[0].said.contains("70 GB needed")
 }

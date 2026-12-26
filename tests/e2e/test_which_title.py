@@ -240,7 +240,7 @@ class SomethingElse(Names):
         self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the film to be what they said")
         self.assertEqual((self.asked(), self.known()), ({}, {"The Lodge Keeper (2014)": {("The Lodge Keeper", 2014): 2}}))
         # And the one that everybody knows can be asked for.
-        self.api("POST", "/api/titles", {"kind": "film", "ids": self.ids("lodge-keeper", "tmdb"), "want": "none"})
+        self.api("POST", "/api/titles", {"kind": "film", "ids": self.ids("lodge-keeper", "tmdb"), "monitor": "none"})
         self.eventually(lambda: sorted(t["here"] for t in self.titles() if t["title"] == "The Lodge Keeper") == [0, 1])
         self.no_strangers()
 
@@ -342,7 +342,7 @@ class SomethingElse(Names):
         self.eventually(lambda: self.title("Captain Gull") and self.title("Captain Gull")["folders"])
         self.api("DELETE", "/api/titles/{}?files=keep".format(self.title("Captain Gull")["id"]))
         self.eventually(lambda: not self.api("GET", "/api/find?words=captain%20gull&kind=show")["looking"])
-        self.api("POST", "/api/titles", {"kind": "show", "ids": self.ids("captain-gull-1998", "tvmaze"), "want": "all"})
+        self.api("POST", "/api/titles", {"kind": "show", "ids": self.ids("captain-gull-1998", "tvmaze"), "monitor": "all"})
         self.eventually(lambda: self.asked(), what="the question")
         self.settled()
         self.assertEqual([(u["name"], u["videos"]) for u in self.recognition()["unclear"]], [("Captain Gull", 26)])

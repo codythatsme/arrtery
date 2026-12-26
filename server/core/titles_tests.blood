@@ -17,8 +17,8 @@ fn an_episode(t: Title, season: u32, episode: u32) -> Unit {
         numbers: [Number { by: .Aired, season, episode }], out: .At { secs: 1_600_000_000 },
     }
 }
-fn a_want(t: Title, of: Of, at: u64) -> Want {
-    Want { id: WantId { n: 1 }, title: t.id, who: RequesterId { n: 1 }, of, answer: .Approved, at }
+fn a_request(t: Title, of: Of, at: u64) -> Request {
+    Request { id: RequestId { n: 1 }, title: t.id, who: RequesterId { n: 1 }, of, answer: .Approved, at }
 }
 fn u(n: u64) -> UnitId { UnitId { n } }
 
@@ -74,21 +74,21 @@ test "an episode is called what people call it" {
 test "asking for a show leaves its specials alone, unless they are what was asked for" {
     let s = a_show(1)
     let (one, special) = (an_episode(s, 1, 1), an_episode(s, 0, 1))
-    assert wanted_since(s, one, [a_want(s, .All, 50)]) == .Some(50)
-    assert wanted_since(s, special, [a_want(s, .All, 50)]) is .None
-    assert wanted_since(s, special, [a_want(s, .Season { season: 0 }, 50)]) == .Some(50)
-    assert wanted_since(s, special, [a_want(s, .One { unit: special.id }, 50)]) == .Some(50)
+    assert wanted_since(s, one, [a_request(s, .All, 50)]) == .Some(50)
+    assert wanted_since(s, special, [a_request(s, .All, 50)]) is .None
+    assert wanted_since(s, special, [a_request(s, .Season { season: 0 }, 50)]) == .Some(50)
+    assert wanted_since(s, special, [a_request(s, .One { unit: special.id }, 50)]) == .Some(50)
 }
 test "only what comes later is new" {
     let s = a_show(1)
     let (old, coming, undated) = (an_episode(s, 1, 1), a_unit(s, 2, .At { secs: JAN + 5 }), a_unit(s, 3, .Unknown))
-    let w: Vec<Want> = [a_want(s, .New, JAN)]
+    let w: Vec<Request> = [a_request(s, .New, JAN)]
     assert wanted_since(s, old, w) is .None
     assert wanted_since(s, coming, w).is_some() && wanted_since(s, undated, w).is_some()
 }
-test "a Want that is not approved wants nothing yet" {
+test "a Request that is not approved wants nothing yet" {
     let s = a_show(1)
-    let w = a_want(s, .All, 50)
+    let w = a_request(s, .All, 50)
     w.answer = .Asked
     assert wanted_since(s, an_episode(s, 1, 1), [w.clone()]) is .None && is_asked(s, an_episode(s, 1, 1), [w.clone()])
     w.answer = .Declined
@@ -98,23 +98,23 @@ test "what the owner let go stays gone until somebody asks again" {
     let s = a_show(1)
     let e = an_episode(s, 1, 1)
     e.let_go = .Some(100)
-    assert wanted_since(s, e, [a_want(s, .All, 50)]) is .None
-    assert wanted_since(s, e, [a_want(s, .All, 50), a_want(s, .One { unit: e.id }, 101)]) == .Some(101)
+    assert wanted_since(s, e, [a_request(s, .All, 50)]) is .None
+    assert wanted_since(s, e, [a_request(s, .All, 50), a_request(s, .One { unit: e.id }, 101)]) == .Some(101)
 }
 test "somebody else's title is somebody else's" {
-    assert wanted_since(a_show(1), an_episode(a_show(1), 1, 1), [a_want(a_show(2), .All, 50)]) is .None
+    assert wanted_since(a_show(1), an_episode(a_show(1), 1, 1), [a_request(a_show(2), .All, 50)]) is .None
 }
 test "tonight's episode and what was just asked for come first, a back catalogue last" {
     let s = a_show(1)
-    let all: Vec<Want> = [a_want(s, .All, JAN - 100 * DAY)]
+    let all: Vec<Request> = [a_request(s, .All, JAN - 100 * DAY)]
     assert urgency(s, a_unit(s, 1, .At { secs: JAN - HOUR }), all, false, JAN) == .Now
     assert urgency(s, a_unit(s, 1, .At { secs: JAN - 5 * DAY }), all, false, JAN) == .Soon
     assert urgency(s, an_episode(s, 1, 1), all, true, JAN) == .Whenever
-    let fresh: Vec<Want> = [a_want(s, .All, JAN - HOUR)]
+    let fresh: Vec<Request> = [a_request(s, .All, JAN - HOUR)]
     assert urgency(s, an_episode(s, 1, 1), fresh, true, JAN) == .Now
     assert urgency(s, an_episode(s, 5, 1), fresh, false, JAN) == .Soon
-    assert urgency(s, an_episode(s, 5, 1), [a_want(s, .One { unit: u(501) }, JAN)], false, JAN) == .Now
-    assert urgency(a_film(1), a_unit(a_film(1), 1, .At { secs: 5 }), [a_want(a_film(1), .All, JAN)], false, JAN) == .Now
+    assert urgency(s, an_episode(s, 5, 1), [a_request(s, .One { unit: u(501) }, JAN)], false, JAN) == .Now
+    assert urgency(a_film(1), a_unit(a_film(1), 1, .At { secs: 5 }), [a_request(a_film(1), .All, JAN)], false, JAN) == .Now
     assert urgency(s, an_episode(s, 1, 1), [], true, JAN) == .Whenever
 }
 
@@ -122,11 +122,11 @@ test "tonight's episode and what was just asked for come first, a back catalogue
 
 test "a connection is unwell since the first failure, not since the last" {
     let c = Connection { id: ConnectionId { n: 1 }, part: "p", name: "P" }
-    let bad = arrtery.Snag { cause: .Offline, said: "no answer" }
+    let bad = arrtery.Problem { cause: .Offline, said: "no answer" }
     let one = c.heard(.None, 10)
     let two = one.heard(.Some(bad.clone()), 20)
-    let three = two.heard(.Some(arrtery.Snag { said: "still no answer", ..bad }), 30)
+    let three = two.heard(.Some(arrtery.Problem { said: "still no answer", ..bad }), 30)
     assert one.seen == 10 && two.since == 20 && two.seen == 10 && three.since == 20 && three.seen == 10
     let four = three.heard(.None, 40)
-    assert four.since == 40 && four.seen == 40 && four.snag is .None
+    assert four.since == 40 && four.seen == 40 && four.problem is .None
 }

@@ -1,0 +1,57 @@
+/// Whether what came may take the place of what is here. Only an open file shows how long it runs and what is spoken in it,
+/// so this is asked when it has come, before anything goes: what was deleted for it does not come back.
+namespace core
+
+/// A file that would go for it, and what opening that one showed.
+pub struct OutgoingFile { file: File, probe: Option<Probe> = .None }
+fn OutgoingFile.length_ms(g: OutgoingFile) -> u64 { if g.probe is .Some(p) && p.length_ms > 0 { p.length_ms } else { g.file.length_ms } }
+fn OutgoingFile.look(g: OutgoingFile) -> Option<Resolution> {
+    if g.probe is .Some(p) && Resolution.from_picture(p.width, p.height) is .Some(l) { return .Some(l) }
+    g.file.resolution
+}
+/// The languages spoken in it. Empty: it does not say, or nobody could look.
+fn Probe.spoken(p: Probe) -> Vec<str> { p.tracks.filter({ t => t.kind == .Sound && t.language != "" }).map({ t => std.text.lower(t.language) }) }
+fn OutgoingFile.spoken(g: OutgoingFile) -> Vec<str> { if g.probe is .Some(p) { p.spoken() } else { [] } }
+
+/// What is worse about it than about the files that would go for it, so that it is refused. `.None`: nothing.
+/// `sound`: the language people here want to hear. `again`: the owner does not want the copy that is here.
+pub fn loses(t: Title, units: Vec<Unit>, o: Download, p: Probe, going: Vec<OutgoingFile>, sound: str, again: Vec<UnitId>) -> Option<arrtery.Fault> {
+    if shorter(t, units, p, going, again) is .Some(f) { return .Some(f.clone()) }
+    not_understood(t, o, p, going, sound)
+}
+/// A twentieth is what other speeds of the same film come to, and two minutes are a logo or a longer list of names.
+fn slack_for(length_ms: u64) -> u64 { std.num.max(120_000, length_ms / 20) }
+
+/// The copy that is here is a better witness than any list. Half a film, or another cut of it, is not what somebody means
+/// who wants a sharper one.
+fn shorter(t: Title, units: Vec<Unit>, p: Probe, going: Vec<OutgoingFile>, again: Vec<UnitId>) -> Option<arrtery.Fault> {
+    // Two episodes in one file may take the place of two files. Of two copies of the same one the longer counts.
+    let known = going.filter({ g => g.length_ms() > 0 })
+    known.sort_by({ (a: OutgoingFile, b: OutgoingFile) -> Ordering => b.length_ms().cmp(a.length_ms()) })
+    let (ours, counted): (u64, Vec<UnitId>) = (0, [])
+    for g in known {
+        if g.file.units.any({ u => counted.contains(u) }) { continue }
+        counted.append_cloned(g.file.units)
+        ours = std.u64.saturating_add(ours, g.length_ms())
+    }
+    if std.u64.saturating_add(p.length_ms, slack_for(ours)) >= ours { return .None }
+    // Whoever does not want the copy that is here may have one that is something else and longer. Then the lists say more.
+    if units.all({ x => again.contains(x.id) }) {
+        let should: u64 = 0
+        for x in units { should += x.long(t).least * 60_000 }
+        if should > 0 && far_from(p.length_ms, should) < far_from(ours, should) { return .None }
+    }
+    unfit("Runs ${said_minutes(p.length_ms / 60_000)}, yours ${ours / 60_000}")
+}
+/// One that nobody here understands is no better, however sharp it is.
+fn not_understood(t: Title, o: Download, p: Probe, going: Vec<OutgoingFile>, sound: str) -> Option<arrtery.Fault> {
+    let wanted = std.text.lower(if sound == "" { t.language } else { sound })
+    let speaks = p.spoken()
+    if wanted == "" || speaks.is_empty() || speaks.contains(wanted) { return .None }
+    // Whoever picked one that says so in its name knew it.
+    let named = parse.read(o.post).languages
+    if o.chosen && !named.is_empty() && !named.any({ l => std.text.eq_ignore_ascii_case(l, wanted) }) { return .None }
+    let ours = going.find({ g => g.spoken().is_empty() || g.spoken().contains(wanted) })?
+    let said = std.text.join(speaks.map({ l => language_named(l) }), " and ")
+    unfit(if ours.spoken().is_empty() { "Audio: $said, yours unknown" } else { "Audio: $said, yours ${language_named(wanted)}" })
+}

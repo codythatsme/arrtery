@@ -3,7 +3,7 @@
 ///
 /// What a catalogue said is kept with that catalogue's name, so that all of one can be taken out in one step:
 /// `forget_catalogue`. Where the name is '', it is what the disk or a person said. Numbers of 64 bits that may be
-/// anything at all, such as the size a grabber claims, are kept as the same 64 bits with a sign: see `signed`.
+/// anything at all, such as the size a downloader claims, are kept as the same 64 bits with a sign: see `signed`.
 namespace store
 
 priv const SCHEMA: str = "
@@ -122,7 +122,7 @@ priv const SCHEMA: str = "
         doubted INTEGER NOT NULL DEFAULT 0,
         lost TEXT NOT NULL DEFAULT ''           -- what the owner is told as long as none of its files is one of ours. '': nothing
     ) STRICT;
-    -- What media servers call our folders, where arrtery found that out by itself: `core.Bearings` says how. `ours`: where the
+    -- What media servers call our folders, where arrtery found that out by itself: `core.PathMappingCounts` says how. `ours`: where the
     -- folder was when that was found out. Of any other place it says nothing.
     CREATE TABLE folder_there(
         server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
@@ -133,7 +133,7 @@ priv const SCHEMA: str = "
     ) STRICT, WITHOUT ROWID;
 
     -- When a list of wishes was looked at for the first time, and what the owner said about what was on it by then: see
-    -- core.Beginning.
+    -- core.WatchlistStart.
     CREATE TABLE list_state(
         connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
         how TEXT NOT NULL DEFAULT '',
@@ -158,9 +158,9 @@ priv const SCHEMA: str = "
         added INTEGER NOT NULL,
         home_root TEXT,                         -- the folder its files go in. Chosen once
         home_path TEXT,
-        look TEXT,                              -- only when the owner chose for this title alone
+        resolution TEXT,                              -- only when the owner chose for this title alone
         size TEXT,
-        removed INTEGER,                        -- when the owner took it out. It goes for good once no order of it runs
+        removed INTEGER,                        -- when the owner took it out. It goes for good once no download of it runs
         changed INTEGER NOT NULL DEFAULT 1,     -- goes up with every change around it, so that what was worked out can be kept until then
         reads TEXT,                             -- the languages for this title alone, as a list. NULL: the usual ones
         -- 1: its videos were put to its episodes since its list changed or the owner said what one of them is. 0: they are looked
@@ -315,13 +315,13 @@ priv const SCHEMA: str = "
         root TEXT NOT NULL,
         path TEXT NOT NULL,                     -- as the disk spells it
         bytes INTEGER NOT NULL,
-        look TEXT,
+        resolution TEXT,
         length_ms INTEGER NOT NULL DEFAULT 0,
         credits_ms INTEGER NOT NULL DEFAULT 0,
         post TEXT NOT NULL DEFAULT '',
         crew TEXT NOT NULL DEFAULT '',          -- who made it
         repack INTEGER NOT NULL DEFAULT 0,
-        brought_by INTEGER,                     -- an order. It stays when the order is forgotten
+        brought_by INTEGER,                     -- a download. It stays when the download is forgotten
         added INTEGER NOT NULL,
         absent_since INTEGER,                   -- it was not seen the last time, and since then
         absent_looks INTEGER NOT NULL DEFAULT 0,
@@ -345,7 +345,7 @@ priv const SCHEMA: str = "
         language TEXT NOT NULL,
         root TEXT,                              -- NULL: inside the file
         path TEXT,
-        for_deaf INTEGER NOT NULL DEFAULT 0,
+        for_sdh INTEGER NOT NULL DEFAULT 0,
         foreign_only INTEGER NOT NULL DEFAULT 0,
         pictures INTEGER NOT NULL DEFAULT 0     -- drawn, not written
     ) STRICT;
@@ -418,7 +418,7 @@ priv const SCHEMA: str = "
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX requester_key_requester ON requester_key(requester);
 
-    CREATE TABLE want(
+    CREATE TABLE request(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         who INTEGER NOT NULL REFERENCES requester(id) ON DELETE CASCADE,
@@ -432,13 +432,13 @@ priv const SCHEMA: str = "
         back INTEGER NOT NULL DEFAULT 1,        -- 0: it does not bring back what the owner had let go of before
         CHECK ((part = 'season') = (season IS NOT NULL) AND (part = 'one') = (unit IS NOT NULL))
     ) STRICT;
-    CREATE INDEX want_title ON want(title);
-    CREATE INDEX want_asked ON want(at) WHERE answer = 'asked';
-    CREATE UNIQUE INDEX want_key ON want(key) WHERE key <> '';
+    CREATE INDEX monitor_title ON request(title);
+    CREATE INDEX request_asked ON request(at) WHERE answer = 'asked';
+    CREATE UNIQUE INDEX request_key ON request(key) WHERE key <> '';
 
     -- What is on somebody's list, and what came of it. It outlives the title: what the owner took out must not come
     -- back only because the list still has it.
-    CREATE TABLE wish(
+    CREATE TABLE watchlist_item(
         key TEXT PRIMARY KEY,                   -- the part it came through, and what that calls it
         connection INTEGER NOT NULL,
         who INTEGER NOT NULL REFERENCES requester(id) ON DELETE CASCADE,
@@ -448,7 +448,7 @@ priv const SCHEMA: str = "
         ids TEXT NOT NULL,
         fleeting INTEGER NOT NULL,
         standing TEXT NOT NULL CHECK (standing IN ('nameless', 'taken', 'at_hand', 'removed', 'gone')),
-        want INTEGER,                           -- the Want it became
+        request INTEGER,                           -- the Request it became
         made INTEGER NOT NULL DEFAULT 0,        -- 1: its title is here only because of it
         verdict TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('', 'declined', 'removed')),    -- what the owner did about it, for should it come back
         said INTEGER NOT NULL DEFAULT 0,        -- 1: the owner was told that a title they took out is still on this list
@@ -457,16 +457,16 @@ priv const SCHEMA: str = "
         since INTEGER NOT NULL DEFAULT 0,
         tries INTEGER NOT NULL DEFAULT 0,       -- how often its name was looked up
         next INTEGER NOT NULL DEFAULT 0,
-        -- When it was taken off its list, and the Want that stayed: lists have slips, and it may be there again tomorrow.
+        -- When it was taken off its list, and the Request that stayed: lists have slips, and it may be there again tomorrow.
         off INTEGER NOT NULL DEFAULT 0,
         was INTEGER,
         passed INTEGER NOT NULL DEFAULT 0       -- 1: it was on the list already when that was looked at first, and is left alone
     ) STRICT, WITHOUT ROWID;
-    CREATE INDEX wish_connection ON wish(connection);
-    CREATE INDEX wish_who ON wish(who);
-    CREATE INDEX wish_want ON wish(want) WHERE want IS NOT NULL;
+    CREATE INDEX watchlist_item_connection ON watchlist_item(connection);
+    CREATE INDEX watchlist_item_who ON watchlist_item(who);
+    CREATE INDEX watchlist_item_request ON watchlist_item(request) WHERE request IS NOT NULL;
 
-    -- A title that was taken out. It outlives the title and everybody's wish for it: whoever asks next, the owner is asked.
+    -- A title that was taken out. It outlives the title and everybody's watchlist_item for it: whoever asks next, the owner is asked.
     -- Until they want it themselves.
     CREATE TABLE taken_out(
         kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
@@ -511,7 +511,7 @@ priv const SCHEMA: str = "
 
     -- ---- looking for things and fetching them
 
-    CREATE TABLE hunt(
+    CREATE TABLE search_record(
         unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE,
         looked INTEGER NOT NULL,
         tries INTEGER NOT NULL,
@@ -527,7 +527,7 @@ priv const SCHEMA: str = "
     -- Here, and the owner wants another copy. The row goes when one has come.
     CREATE TABLE again(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
 
-    -- What the owner picked, until there is an order for it: nothing that was said is lost when arrtery is stopped.
+    -- What the owner picked, until there is a download for it: nothing that was said is lost when arrtery is stopped.
     CREATE TABLE pick(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
@@ -542,7 +542,7 @@ priv const SCHEMA: str = "
         said TEXT NOT NULL DEFAULT ''
     ) STRICT;
 
-    -- How some people write a title, as the owner said: core.Habit.
+    -- How some people write a title, as the owner said: core.NumberingRule.
     CREATE TABLE habit(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         crew TEXT NOT NULL,
@@ -552,7 +552,7 @@ priv const SCHEMA: str = "
     ) STRICT, WITHOUT ROWID;
 
     -- Jobs nobody ordered about which the owner has said something, so that they are not shown again.
-    CREATE TABLE stray(grabber INTEGER NOT NULL, job TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (grabber, job)) STRICT, WITHOUT ROWID;
+    CREATE TABLE untracked_download(downloader INTEGER NOT NULL, job TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (downloader, job)) STRICT, WITHOUT ROWID;
 
     -- A better copy of something that is here. Nothing is replaced before the owner says yes.
     CREATE TABLE suggestion(
@@ -561,7 +561,7 @@ priv const SCHEMA: str = "
         units TEXT NOT NULL,
         source INTEGER NOT NULL,
         offer TEXT NOT NULL,
-        look TEXT,
+        resolution TEXT,
         why TEXT NOT NULL,
         made INTEGER NOT NULL,
         answer INTEGER,                         -- 1: yes, 0: no
@@ -573,45 +573,45 @@ priv const SCHEMA: str = "
     -- Until when a title rests because so many copies of it were no good, so that it is said once.
     CREATE TABLE rested(title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE, until INTEGER NOT NULL) STRICT;
     -- When the owner said to go on with a unit, though so many copies of it were no good.
-    CREATE TABLE pardon(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
+    CREATE TABLE retry_override(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
 
-    -- The ledger. An order's number is never used twice, not even when the database was put back to an older day.
+    -- The ledger. A download's number is never used twice, not even when the database was put back to an older day.
     CREATE TABLE counter(name TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
-    CREATE TABLE orders(
+    CREATE TABLE downloads(
         id INTEGER PRIMARY KEY,
         rev INTEGER NOT NULL,
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        grabber INTEGER NOT NULL,
+        downloader INTEGER NOT NULL,
         source INTEGER NOT NULL,
         stage TEXT NOT NULL CHECK (stage IN ('asked', 'held', 'leaving', 'closed')),
         how TEXT NOT NULL DEFAULT '',           -- how it ended, once it is leaving or closed
         post TEXT NOT NULL,
         season INTEGER,
         crew TEXT NOT NULL,
-        look TEXT,
+        resolution TEXT,
         urgency TEXT NOT NULL,
         bytes INTEGER NOT NULL,
         made INTEGER NOT NULL,
         ended INTEGER NOT NULL,
-        rest TEXT NOT NULL                      -- all else, which nobody looks for: see OrderDoc
+        rest TEXT NOT NULL                      -- all else, which nobody looks for: see DownloadDoc
     ) STRICT;
-    CREATE INDEX orders_running ON orders(id) WHERE stage <> 'closed';
-    CREATE INDEX orders_title ON orders(title);
-    -- How the last orders at a grabber ended, and what of all of them was no good.
-    CREATE INDEX orders_ended ON orders(grabber, ended) WHERE stage IN ('leaving', 'closed');
-    CREATE INDEX orders_wasted ON orders(ended) WHERE how IN ('bad damaged', 'bad unfit');
+    CREATE INDEX downloads_running ON downloads(id) WHERE stage <> 'closed';
+    CREATE INDEX downloads_title ON downloads(title);
+    -- How the last downloads at a downloader ended, and what of all of them was no good.
+    CREATE INDEX downloads_ended ON downloads(downloader, ended) WHERE stage IN ('leaving', 'closed');
+    CREATE INDEX downloads_wasted ON downloads(ended) WHERE how IN ('bad damaged', 'bad unfit');
 
-    CREATE TABLE parcel(
-        orders INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+    CREATE TABLE payload(
+        downloads INTEGER PRIMARY KEY REFERENCES downloads(id) ON DELETE CASCADE,
         body BLOB NOT NULL,
         rest TEXT NOT NULL
     ) STRICT;
 
-    -- Posts that were no good before there was an order for them.
+    -- Posts that were no good before there was a download for them.
     CREATE TABLE noted(
         id INTEGER PRIMARY KEY,
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        grabber INTEGER,
+        downloader INTEGER,
         season INTEGER,
         crew TEXT NOT NULL,
         how TEXT NOT NULL,
@@ -624,14 +624,14 @@ priv const SCHEMA: str = "
 
     CREATE TABLE filing(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        orders INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-        parcel TEXT NOT NULL,
+        downloads INTEGER NOT NULL REFERENCES downloads(id) ON DELETE CASCADE,
+        payload TEXT NOT NULL,
         to_root TEXT NOT NULL,
         to_path TEXT NOT NULL,
         done INTEGER NOT NULL DEFAULT 0,
         rest TEXT NOT NULL                      -- see FilingDoc
     ) STRICT;
-    CREATE INDEX filing_orders ON filing(orders);
+    CREATE INDEX filing_downloads ON filing(downloads);
     CREATE INDEX filing_open ON filing(to_root, to_path) WHERE done = 0;
 
     -- ---- what the videos are
@@ -656,13 +656,13 @@ priv const SCHEMA: str = "
     ) STRICT, WITHOUT ROWID;
 
     -- Videos in a root that no File explains, by the folder they are in.
-    CREATE TABLE newcomer(
+    CREATE TABLE unmatched_folder(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         root TEXT NOT NULL,
         folder TEXT NOT NULL,                   -- below the root. '': they lie at its top
         name TEXT NOT NULL,                     -- the title they seem to be, when a folder holds several
         found INTEGER NOT NULL,
-        next INTEGER NOT NULL DEFAULT 0,        -- when to look it up. Later than now after a catalogue did not answer
+        next INTEGER NOT NULL DEFAULT 0,        -- when to resolution it up. Later than now after a catalogue did not answer
         tries INTEGER NOT NULL DEFAULT 0,
         title INTEGER REFERENCES title(id) ON DELETE SET NULL,  -- known, and it is about the episodes
         asked INTEGER,                          -- since when only the owner can say what it is
@@ -674,26 +674,26 @@ priv const SCHEMA: str = "
         isnt TEXT NOT NULL DEFAULT '[]',
         UNIQUE (root, folder, name)
     ) STRICT;
-    CREATE INDEX newcomer_open ON newcomer(next) WHERE asked IS NULL AND left IS NULL;
-    CREATE TABLE newcomer_file(
+    CREATE INDEX unmatched_folder_open ON unmatched_folder(next) WHERE asked IS NULL AND left IS NULL;
+    CREATE TABLE unmatched_folder_file(
         root TEXT NOT NULL,
         path TEXT NOT NULL,
         bytes INTEGER NOT NULL,
-        newcomer INTEGER NOT NULL REFERENCES newcomer(id) ON DELETE CASCADE,
+        unmatched_folder INTEGER NOT NULL REFERENCES unmatched_folder(id) ON DELETE CASCADE,
         PRIMARY KEY (root, path)
     ) STRICT, WITHOUT ROWID;
-    CREATE INDEX newcomer_file_newcomer ON newcomer_file(newcomer);
-    -- Videos of newcomers that could not be seen last time. Not seen is not gone, and an answer is not asked for twice.
-    CREATE TABLE newcomer_gone(
+    CREATE INDEX unmatched_folder_file_unmatched_folder ON unmatched_folder_file(unmatched_folder);
+    -- Videos of unmatched_folders that could not be seen last time. Not seen is not gone, and an answer is not asked for twice.
+    CREATE TABLE unmatched_folder_gone(
         root TEXT NOT NULL,
         path TEXT NOT NULL,
         bytes INTEGER NOT NULL,
-        newcomer INTEGER NOT NULL REFERENCES newcomer(id) ON DELETE CASCADE,
+        unmatched_folder INTEGER NOT NULL REFERENCES unmatched_folder(id) ON DELETE CASCADE,
         since INTEGER NOT NULL,
         looks INTEGER NOT NULL,
         PRIMARY KEY (root, path)
     ) STRICT, WITHOUT ROWID;
-    CREATE INDEX newcomer_gone_newcomer ON newcomer_gone(newcomer);
+    CREATE INDEX unmatched_folder_gone_unmatched_folder ON unmatched_folder_gone(unmatched_folder);
     -- Samples, trailers and the like. They were looked at once, and nobody is asked about them.
     CREATE TABLE aside(root TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (root, path)) STRICT, WITHOUT ROWID;
 
@@ -723,7 +723,7 @@ priv const SCHEMA: str = "
     CREATE INDEX held_path ON held(root, path);
     CREATE INDEX held_of_title ON held(title);
 
-    -- What the owner said a folder is. A newcomer is forgotten when all of it is known, and this is not.
+    -- What the owner said a folder is. A unmatched_folder is forgotten when all of it is known, and this is not.
     CREATE TABLE owner_said(
         root TEXT NOT NULL,
         folder TEXT NOT NULL,
@@ -744,7 +744,7 @@ priv const SCHEMA: str = "
     -- ---- subtitles: who wants which, what is remembered of looking for them, and which of those beside a video are arrtery's own
 
     -- What came of looking for one file, by who was asked. It goes with the file.
-    CREATE TABLE quest(
+    CREATE TABLE subtitle_search(
         file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
         language TEXT NOT NULL,
         foreign_only INTEGER NOT NULL,
@@ -756,13 +756,13 @@ priv const SCHEMA: str = "
         PRIMARY KEY (file, language, foreign_only, connection)
     ) STRICT, WITHOUT ROWID;
 
-    -- What the owner said about subtitles for a file. 'look': look now. 'take': these, whatever they are. 'leave': they threw
+    -- What the owner said about subtitles for a file. 'resolution': resolution now. 'take': these, whatever they are. 'leave': they threw
     -- them away, and get others only when they ask.
-    CREATE TABLE text_wish(
+    CREATE TABLE text_watchlist_item(
         file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
         language TEXT NOT NULL,
         foreign_only INTEGER NOT NULL,
-        what TEXT NOT NULL CHECK (what IN ('look', 'take', 'leave')),
+        what TEXT NOT NULL CHECK (what IN ('resolution', 'take', 'leave')),
         connection INTEGER NOT NULL DEFAULT 0,
         caption TEXT NOT NULL DEFAULT '',       -- see CaptionDoc
         at INTEGER NOT NULL,
@@ -770,7 +770,7 @@ priv const SCHEMA: str = "
     ) STRICT, WITHOUT ROWID;
 
     -- Not again for this file, and why.
-    CREATE TABLE spurned(
+    CREATE TABLE rejected_subtitle(
         file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
         connection INTEGER NOT NULL,
         key TEXT NOT NULL,
@@ -779,7 +779,7 @@ priv const SCHEMA: str = "
     ) STRICT, WITHOUT ROWID;
 
     -- What arrtery put beside a video, written down before it is there. It outlives the record of the video, because
-    -- somebody has to look after it then.
+    -- somebody has to resolution after it then.
     CREATE TABLE placed(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         file INTEGER NOT NULL,
@@ -789,7 +789,7 @@ priv const SCHEMA: str = "
         print TEXT NOT NULL,                    -- of what was written. Anything else there is somebody else's
         language TEXT NOT NULL,
         foreign_only INTEGER NOT NULL,
-        for_deaf INTEGER NOT NULL,
+        for_sdh INTEGER NOT NULL,
         connection INTEGER NOT NULL,
         key TEXT NOT NULL,
         name TEXT NOT NULL,                     -- what they were made for, as their site says
@@ -840,24 +840,24 @@ priv const SCHEMA: str = "
     CREATE TRIGGER file_in AFTER INSERT ON file BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER file_new AFTER UPDATE ON file BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER file_out AFTER DELETE ON file BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
-    CREATE TRIGGER want_in AFTER INSERT ON want BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
-    CREATE TRIGGER want_new AFTER UPDATE ON want BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
-    CREATE TRIGGER want_out AFTER DELETE ON want BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
-    CREATE TRIGGER orders_in AFTER INSERT ON orders BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
-    CREATE TRIGGER orders_new AFTER UPDATE ON orders BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER request_in AFTER INSERT ON request BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER request_new AFTER UPDATE ON request BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER request_out AFTER DELETE ON request BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
+    CREATE TRIGGER downloads_in AFTER INSERT ON downloads BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER downloads_new AFTER UPDATE ON downloads BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER noted_in AFTER INSERT ON noted BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
-    CREATE TRIGGER filing_in AFTER INSERT ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM orders WHERE id = NEW.orders); END;
-    CREATE TRIGGER filing_new AFTER UPDATE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM orders WHERE id = NEW.orders); END;
-    CREATE TRIGGER filing_out AFTER DELETE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM orders WHERE id = OLD.orders); END;
-    CREATE TRIGGER hunt_in AFTER INSERT ON hunt BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
-    CREATE TRIGGER hunt_new AFTER UPDATE ON hunt BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER filing_in AFTER INSERT ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM downloads WHERE id = NEW.downloads); END;
+    CREATE TRIGGER filing_new AFTER UPDATE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM downloads WHERE id = NEW.downloads); END;
+    CREATE TRIGGER filing_out AFTER DELETE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM downloads WHERE id = OLD.downloads); END;
+    CREATE TRIGGER search_record_in AFTER INSERT ON search_record BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER search_record_new AFTER UPDATE ON search_record BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
     CREATE TRIGGER again_in AFTER INSERT ON again BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
     CREATE TRIGGER again_out AFTER DELETE ON again BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = OLD.unit); END;
     CREATE TRIGGER pick_in AFTER INSERT ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER pick_new AFTER UPDATE ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER pick_out AFTER DELETE ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
-    CREATE TRIGGER pardon_in AFTER INSERT ON pardon BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
-    CREATE TRIGGER pardon_new AFTER UPDATE ON pardon BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER retry_override_in AFTER INSERT ON retry_override BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER retry_override_new AFTER UPDATE ON retry_override BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
     CREATE TRIGGER second_in AFTER INSERT ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER second_new AFTER UPDATE ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER second_out AFTER DELETE ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
@@ -865,21 +865,21 @@ priv const SCHEMA: str = "
     -- ---- and what follows from something else
 
     CREATE TRIGGER again_over AFTER INSERT ON file_unit BEGIN DELETE FROM again WHERE unit = NEW.unit; END;
-    -- Whoever ends a Want without saying more has taken its title out.
-    CREATE TRIGGER want_ended AFTER DELETE ON want BEGIN UPDATE wish SET standing = 'removed', want = NULL, verdict = 'removed', said = 0 WHERE want = OLD.id; END;
+    -- Whoever ends a Request without saying more has taken its title out.
+    CREATE TRIGGER request_ended AFTER DELETE ON request BEGIN UPDATE watchlist_item SET standing = 'removed', request = NULL, verdict = 'removed', said = 0 WHERE request = OLD.id; END;
 "
 
 /// Whether there is nothing in it yet, not even a table.
-pub fn is_empty() -> bool needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 }
+pub fn is_empty() -> bool needs { native.Db } fails { native.DbError } { native.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 }
 
 /// Gives an empty database all of the schema, or nothing of it. One that has anything in it is left as it is.
-pub fn lay_out() needs { native.Db } fails { native.DbTrouble } {
+pub fn lay_out() needs { native.Db } fails { native.DbError } {
     native.write { mut tx => if tx.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 { tx.script(SCHEMA)? } }?
 }
 
 /// Whether this database has the tables, columns, indexes and triggers that `lay_out` gives one, written as it writes them:
 /// it is held against one that is laid out just now.
-pub fn is_laid_out() -> bool needs { native.Db, native.C } fails { native.DbTrouble } {
+pub fn is_laid_out() -> bool needs { native.Db, native.C } fails { native.DbError } {
     let fresh = provide { native.Db.Memory } {
         lay_out()?
         layout()?
@@ -888,6 +888,6 @@ pub fn is_laid_out() -> bool needs { native.Db, native.C } fails { native.DbTrou
 }
 /// What SQLite keeps of its own, such as how full the tables are, is left out.
 @derive(Eq, sql.Row) priv struct Piece { kind: str, name: str, of: str, text: Option<str> }
-priv fn layout() -> Vec<Piece> needs { native.Db } fails { native.DbTrouble } {
+priv fn layout() -> Vec<Piece> needs { native.Db } fails { native.DbError } {
     native.rows<Piece>(sql"SELECT type AS kind, name, tbl_name AS of, sql AS text FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")?
 }

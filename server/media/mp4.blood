@@ -139,7 +139,7 @@ fn read_moov(mut w: Window, mut v: Video, moov: Part) -> Vec<(u64, u64)> needs {
                 v.light = t.light
             }
             "soun" => v.sounds.push(Sound { language: t.language.clone(), codec: mp4_sound(t.tag), channels: small(t.channels), name: t.name.clone(), described: t.described })
-            "sbtl" | "subt" | "text" | "clcp" | "subp" => v.captions.push(Captions { language: t.language.clone(), codec: mp4_words(t.tag), name: t.name.clone(), forced: t.forced, for_deaf: t.for_deaf })
+            "sbtl" | "subt" | "text" | "clcp" | "subp" => v.captions.push(Captions { language: t.language.clone(), codec: mp4_words(t.tag), name: t.name.clone(), forced: t.forced, for_sdh: t.for_sdh })
             _ => {}
         }
     }
@@ -162,7 +162,7 @@ struct Track {
     length_ms: u64 = 0
     scale: u64 = 0                        // ticks in a second
     forced: bool = false
-    for_deaf: bool = false
+    for_sdh: bool = false
     described: bool = false
     locked: bool = false
     chapters: Vec<u64> = []               // tracks that hold the names of this one's chapters
@@ -188,7 +188,7 @@ fn read_trak(mut w: Window, trak: Part) -> Track needs { Bytes } fails { Unread 
                 if x.kind == "kind" || x.kind == "tagc" {
                     let said = std.text.from_utf8_lossy(x.bytes(mut w)?)
                     if said.contains("forced") { t.forced = true }
-                    if said.contains("describes-music-and-sound") || said.contains("transcribes-spoken-dialog") { t.for_deaf = true }
+                    if said.contains("describes-music-and-sound") || said.contains("transcribes-spoken-dialog") { t.for_sdh = true }
                     if said.contains("describes-video") || said.contains("description") { t.described = true }
                 }
                 true

@@ -60,7 +60,7 @@ struct Search {
 }
 
 /// Finds out what is there. `there`: every file in the folder, of this set or not.
-pub fn look(set: Set, there: Vec<There>, how: How) -> Look needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+pub fn look(set: Set, there: Vec<There>, how: How) -> Look needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let blocks = blocks_of(set)
     let s = Search { block: set.block, files: set.files.clone(), sorted: [], runs: [], done_with: [], look: Look { spots: Vec.filled(blocks.len(), .None) }, hands: how.many(), gulp: std.num.clamp(how.memory / 4, 4_096, GULP), enough: set.spares(), blocks: move blocks }
     for i in 0..s.blocks.len() { if s.blocks[i].known { s.sorted.push(s.blocks[i].sum.crc.to_u64() << 32 | i) } }
@@ -114,7 +114,7 @@ fn joined_up(all: Vec<Source>, files: Vec<File>) -> Vec<Source> {
 }
 
 /// What each source begins with. None where that is not known to have come: then it says nothing.
-fn Search.fronts(s: Search) -> Vec<Option<Mark>> needs { Bytes } fails { arrtery.Snag } {
+fn Search.fronts(s: Search) -> Vec<Option<Mark>> needs { Bytes } fails { arrtery.Problem } {
     let out: Vec<Option<Mark>> = []
     for x in s.look.sources {
         let n = std.num.min(FRONT, x.bytes)
@@ -161,7 +161,7 @@ fn paired(files: Vec<File>, sources: Vec<Source>, fronts: Vec<Option<Mark>>) -> 
 }
 
 /// Which blocks of a file are in the source that most likely is that file.
-fn Search.check(mut s: Search, file: u64, source: u64, front: Option<Mark>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.check(mut s: Search, file: u64, source: u64, front: Option<Mark>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let f = s.files[file]
     let bytes = s.look.sources[source].bytes
     let fits = front == .Some(f.front)
@@ -201,14 +201,14 @@ fn Search.crc_of(s: Search, f: File) -> u32 {
 
 /// However much memory there is, no more than this is read at once.
 const GULP: u64 = 33_554_432
-fn Search.whole_md5(mut s: Search, source: u64) -> Mark needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.whole_md5(mut s: Search, source: u64) -> Mark needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let bytes = s.look.sources[source].bytes
     s.sum_up(source, 0, bytes, 0)?.md5
 }
 /// The sums of `n` bytes, with zeros behind them. It reads and counts at the same time. Without a block that has this
 /// CRC-32 the MD5 is of no use, and somebody could say that a block is a thousand times as long as his files: then there
 /// is no MD5.
-fn Search.sum_up(mut s: Search, source: u64, from: u64, n: u64, zeros: u64) -> Sum needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.sum_up(mut s: Search, source: u64, from: u64, n: u64, zeros: u64) -> Sum needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let x = s.look.sources[source].clone()
     let (h, crc, at) = (Md5 {}, 0u32, 0u64)
     let held: Vec<u8> = if n > 0 { x.piece(from, std.num.min(n, s.gulp / 4))? } else { [] }
@@ -240,7 +240,7 @@ fn Search.went(mut s: Search, step: Step, more: u64) -> () needs { Watch } fails
 }
 
 /// Reads all of it a block at a time, from the beginning, and says which blocks those are. `file`: the one it most likely is.
-fn Search.read_through(mut s: Search, source: u64, file: Option<u64>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.read_through(mut s: Search, source: u64, file: Option<u64>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let x = s.look.sources[source].clone()
     // Whoever has blocks of four bytes in his set does not get a long film looked at that way.
     let n = std.num.min(x.bytes / s.block, MOST_BLOCKS * 2)
@@ -358,7 +358,7 @@ fn Search.share(mut s: Search) -> () {
 
 /// Files that nobody could say anything about: perhaps the beginning is damaged and the name says nothing. `which`: those
 /// that are so long. `brief`: no more of them than it takes.
-fn Search.read_strangers(mut s: Search, pairs: Vec<Option<u64>>, which: |u64| -> bool from {}, brief: bool) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.read_strangers(mut s: Search, pairs: Vec<Option<u64>>, which: |u64| -> bool from {}, brief: bool) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     for i in 0..s.look.sources.len() {
         let x = s.look.sources[i].clone()
         if x.parts.len() > 1 || x.bytes == 0 || !which(x.bytes) || pairs.contains(.Some(i)) { continue }
@@ -384,7 +384,7 @@ fn Search.state_of(s: Search, file: u64) -> State {
     if x.parts[0].name == f.name { .Whole } else { .Named { name: x.parts[0].name.clone() } }
 }
 /// One that no recovery block knows of: there is only its own MD5.
-fn Search.state_of_other(mut s: Search, f: File, pair: Option<u64>) -> State needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.state_of_other(mut s: Search, f: File, pair: Option<u64>) -> State needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let .Some(i) = pair else { return .Gone }
     let x = s.look.sources[i].clone()
     if x.parts.len() > 1 || x.bytes != f.bytes { return .Broken }

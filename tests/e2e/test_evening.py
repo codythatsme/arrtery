@@ -47,16 +47,16 @@ class Evening(Fetching):
     def test_a_copy_is_chosen_by_hand_and_stopped(self):
         self.usenet.set(seconds=600)
         self.play("evening-choosing")
-        self.assertEqual(self.orders()["now"], [])
+        self.assertEqual(self.downloads()["now"], [])
         self.eventually(lambda: not self.usenet.queue(), what="the client to let it go")
         self.no_strangers()
 
     @a_program
     def test_what_somebody_did_at_the_client_is_seen_and_asked_about(self):
         # A title we know and nobody asked for, downloaded by hand.
-        self.ask_for("marrow-and-tin", want="none")
+        self.ask_for("marrow-and-tin", monitor="none")
         self.by_hand("marrow-and-tin")
-        self.eventually(lambda: self.api("GET", "/api/strays")["strays"], wait=90, every=0.5, what="the one downloaded by hand")
+        self.eventually(lambda: self.api("GET", "/api/untracked-downloads")["untracked_downloads"], wait=90, every=0.5, what="the one downloaded by hand")
         # And two that arrtery waits for, while somebody empties the client.
         self.usenet.set(seconds=600)
         for key in ("copperwing", "whale-post-office"):
@@ -65,7 +65,7 @@ class Evening(Fetching):
         self.play("evening-by-hand")
         self.assertEqual(self.titles()["Marrow & Tin"]["status"], "here")
         # What was put into the library is not offered for that again, though it is still at the client.
-        self.assertEqual(self.api("GET", "/api/strays"), {"strays": []})
+        self.assertEqual(self.api("GET", "/api/untracked-downloads"), {"untracked_downloads": []})
 
 
 @unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
@@ -80,14 +80,14 @@ class Together(Wishes):
         self.mock("watchlist", who="imke", title="moth-department")
         self.mock("watchlist", who="teodor", title="grandmother-moon")
         self.lists()
-        self.eventually(lambda: len(self.wants()) == 2 and all(w["about_bytes"] and w["title"]["poster"] for w in self.wants()), what="both to be asked about")
+        self.eventually(lambda: len(self.requests()) == 2 and all(w["about_bytes"] and w["title"]["poster"] for w in self.requests()), what="both to be asked about")
         self.mock("watching", who="imke", unit="kettle-and-co/s02e03", at=120, player="Kitchen", product="TV App", captions="nl")
         self.mock("watching", who="teodor", unit="copperwing", at=600, away=True, delivery="convert", sound="convert", kbps=3000, player="Phone", paused=True)
         self.shown(2)
         self.play("evening-together")
         self.assertEqual((self.names(), self.names("declined")), ([], [("imke.osei", "The Moth Department")]))
         film = self.title("Grandmother Versus the Moon")
-        self.assertEqual((film["quality"]["look"], film["quality"]["own"]), ("4k", True))
+        self.assertEqual((film["quality"]["resolution"], film["quality"]["own"]), ("4k", True))
         self.assertEqual(self.asked_by("imke.osei")["approve"], "always")
 
 

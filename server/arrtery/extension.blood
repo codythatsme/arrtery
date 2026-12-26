@@ -18,8 +18,8 @@ pub struct Part {
 /// What a service wants said wherever its facts are used. The app shows it, word for word, with the link.
 @derive(Eq, Show) pub struct Credit { said: str, link: str }
 
-/// `accepts` are media types, compared with `Parcel.kind` as plain text. That is all of the pairing.
-pub enum Role { Source, Grabber { accepts: Vec<str> }, MediaServer, Requests, Subtitles, Notifier, Catalogue }
+/// `accepts` are media types, compared with `Payload.kind` as plain text. That is all of the pairing.
+pub enum Role { Source, Downloader { accepts: Vec<str> }, MediaServer, Requests, Subtitles, Notifier, Catalogue }
 
 /// One field of the settings form. The core draws it, checks it and stores it, and never asks what it is for.
 /// `leads`: it decides where secrets are sent, or whom to believe there, as an address or a certificate does. When it
@@ -30,7 +30,7 @@ pub struct Setting { key: str, label: str, help: str = "", input: Input = .Text,
 pub enum Input { Text, Secret, Number, Switch, Choice { of: Vec<str> } }
 
 /// What a part is handed when it starts. Changed settings mean a new start. It holds secrets, so it has no `Show`.
-pub struct Kit {
+pub struct PartConfig {
     settings: Map<str, str>
     roots: Vec<Root>
     home: str                     // a folder for the extension, shared by its connections. Losing it may cost work, never files.
@@ -39,12 +39,12 @@ pub struct Kit {
 }
 
 /// What was typed, or nothing.
-pub fn Kit.setting(k: Kit, key: str) -> str { k.settings.lookup(key) ?? "" }
+pub fn PartConfig.setting(k: PartConfig, key: str) -> str { k.settings.lookup(key) ?? "" }
 
 /// The same of one of several, from 1: `Part.several`.
-pub fn Kit.setting_of(k: Kit, key: str, n: u64) -> str { k.setting(nth_key(key, n)) }
+pub fn PartConfig.setting_of(k: PartConfig, key: str, n: u64) -> str { k.setting(nth_key(key, n)) }
 /// How many of them there are, going by a setting that each of them has to have.
-pub fn Kit.how_many(k: Kit, key: str) -> u64 {
+pub fn PartConfig.how_many(k: PartConfig, key: str) -> u64 {
     let n: u64 = 0
     while n < MOST_OF_ONE && k.setting_of(key, n + 1) != "" { n += 1 }
     n
@@ -53,10 +53,10 @@ pub fn nth_key(key: str, n: u64) -> str { if n <= 1 { key.clone() } else { "$key
 /// Nobody has more news servers than this, or whatever else there may be several of.
 pub const MOST_OF_ONE: u64 = 9
 
-/// The root that is this whole machine. Only grabbers get it.
+/// The root that is this whole machine. Only downloaders get it.
 pub const MACHINE: str = "machine"
 
-/// A folder tree arrtery knows, and what the other program calls it (another machine, a container). A grabber gets one more,
+/// A folder tree arrtery knows, and what the other program calls it (another machine, a container). A downloader gets one more,
 /// `MACHINE`, because what it fetches need not lie in the library. Whoever has another name for a folder of this machine
 /// has a setting for that in its form.
 pub struct Root { id: str, theirs: str }
@@ -66,8 +66,8 @@ pub struct Root { id: str, theirs: str }
 
 @derive(Eq, Show) pub struct Pair { key: str, value: str }
 
-/// Their path to ours, by the longest root that holds it. `.None` is a `Setup` snag: say which folder is unknown.
-pub fn Kit.place(k: Kit, path: str) -> Option<Place> {
+/// Their path to ours, by the longest root that holds it. `.None` is a `Setup` problem: say which folder is unknown.
+pub fn PartConfig.place(k: PartConfig, path: str) -> Option<Place> {
     let best: Option<Place> = .None
     let longest: u64 = 0
     // A program on Windows says `D:\Films\a.mkv`. On anything else that is a name with odd signs in it.
@@ -85,7 +85,7 @@ pub fn Kit.place(k: Kit, path: str) -> Option<Place> {
 }
 
 /// The way back: what they call our place. `.None` when they were never told of its root.
-pub fn Kit.theirs(k: Kit, at: Place) -> Option<str> {
+pub fn PartConfig.theirs(k: PartConfig, at: Place) -> Option<str> {
     if !at.sound() { return .None }
     for r in k.roots {
         if r.id != at.root || r.theirs.is_empty() { continue }
@@ -98,7 +98,7 @@ pub fn Kit.theirs(k: Kit, at: Place) -> Option<str> {
     .None
 }
 
-/// True when the path itself says whose it is: some part of it holds "[<order id>]".
+/// True when the path itself says whose it is: some part of it holds "[<download id>]".
 pub fn Place.belongs(p: Place, id: str) -> bool { p.path.contains("[$id]") }
 
 /// Below its root, and not the root itself.

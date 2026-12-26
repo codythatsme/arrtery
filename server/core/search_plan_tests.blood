@@ -1,0 +1,176 @@
+namespace core
+
+fn src(n: u64) -> ConnectionId { ConnectionId { n } }
+fn a_search_target(season: u32, episode: u32, urgency: arrtery.Urgency) -> SearchTarget {
+    let t = a_show(1)
+    let x = an_episode(t, season, episode)
+    let id = x.id
+    SearchTarget { title: t, unit: x, search_record: SearchRecord { unit: id }, since: JAN - HOUR, urgency }
+}
+
+test "something just asked for, or just aired, is looked for at once" {
+    let s = a_show(1)
+    let e = a_unit(s, 1, .At { secs: JAN })
+    let w: Vec<Request> = [a_request(s, .All, JAN - 90 * DAY)]
+    let since = hunted_since(s, e, w) ?? 0
+    assert since == JAN && SearchRecord { unit: e.id }.due(since, 0) == JAN
+    // Looks from before it came out do not make it wait now.
+    assert SearchRecord { unit: e.id, looked: JAN - DAY, tries: 40 }.due(since, 0) == JAN
+    assert SearchRecord { unit: e.id, looked: JAN - DAY, tries: 40 }.after(since, 0, 0, JAN).tries == 1
+}
+test "what was worked out on paper is not looked for again, until something changes" {
+    let h = SearchRecord { unit: u(7), looked: JAN, tries: 1, would: 5 * GIG, said: "arrtery would have asked." }
+    assert h.is_on_paper() && h.due(JAN - 1, 0) == NEVER
+    // Somebody asked anew, or likes something else.
+    assert h.due(JAN + 60, 0) == JAN + 60 && SearchRecord { looked: 0, ..h.clone() }.due(JAN - 1, 0) == JAN - 1 && !(SearchRecord { looked: 0, ..h.clone() }).is_on_paper()
+    assert !h.after(JAN - 1, 3, 0, JAN + 60).is_on_paper()
+    let s = a_show(1)
+    let e = an_episode(s, 1, 1)
+    let said = status(s, e, TitleState { requests: [a_request(s, .All, JAN - DAY)], search_records: [SearchRecord { unit: e.id, ..h }] }, JAN + 9)
+    assert said.said == "arrtery would have asked." && said.next_try is .None
+}
+test "a look that somebody did not answer is no whole one" {
+    let h = SearchRecord { unit: u(7) }.after(JAN, 0, 0, JAN)
+    assert h.due(JAN, 0) >= JAN + 600 && h.half_done().due(JAN, 0) <= JAN + 60
+    // Something was found, and why it will not do is known.
+    let found = SearchRecord { found: 2, ..h }
+    assert found.half_done() == found
+}
+test "the gaps grow from minutes to a week, and it never stops" {
+    let h = SearchRecord { unit: u(7) }
+    let now = JAN
+    let gaps: Vec<u64> = []
+    for _ in 0..200 {
+        h = h.after(JAN, 0, 0, now)
+        let next = h.due(JAN, 0)
+        assert next > now
+        gaps.push(next - now)
+        now = next
+    }
+    assert gaps[0] >= 10 * MINUTE && gaps[0] <= 12 * MINUTE
+    for i in 1..200 { assert gaps[i] <= 7 * DAY * 6 / 5 }
+    assert gaps[5] < DAY && gaps[6] >= DAY && gaps[199] >= 7 * DAY
+}
+test "a hundred units asked for together do not keep coming back together" {
+    let at: Vec<u64> = []
+    for n in 0..100 {
+        let next = SearchRecord { unit: u(n), looked: JAN, tries: 9 }.due(JAN - 1, 0)
+        if !at.contains(next) { at.push(next) }
+    }
+    assert at.len() > 90
+}
+test "a download that came to nothing is a reason to look at once, and not again and again" {
+    let h = SearchRecord { unit: u(1), looked: JAN, tries: 8 }
+    assert h.due(JAN - 1, JAN + 50) == JAN + 50
+    let again = h.after(JAN - 1, 2, 0, JAN + 60)
+    assert again.tries == 9 && again.due(JAN - 1, JAN + 50) > JAN + DAY
+}
+test "a download that ends in the second it began in is noticed, once" {
+    let ended: Vec<Tried> = [Tried { title: TitleId { n: 1 }, units: [u(1)], prints: ["a"], end: .Unplaced, at: JAN }]
+    // The look at JAN led to it, and it ended before the second was over.
+    let led = SearchRecord { unit: u(1) }.after(JAN - 1, 6, 0, look_done([], u(1), JAN))
+    assert led.looked == JAN && led.due(JAN - 1, failed_at(ended, u(1))) == JAN
+    // The next look knew that, so there is no reason for a third.
+    let knew = led.after(JAN - 1, 6, 0, look_done(ended, u(1), JAN))
+    assert !failed_since(knew, failed_at(ended, u(1))) && knew.due(JAN - 1, failed_at(ended, u(1))) > JAN + 60
+}
+
+test "what matters most goes first, and what does not fit is said to be due" {
+    let all: Vec<SearchTarget> = [a_search_target(1, 1, .Whenever), a_search_target(2, 1, .Soon), a_search_target(3, 1, .Now)]
+    let p = plan_seek(all, [SearchBudget { source: src(1) }], 2, JAN)
+    assert p.searches.map({ s => s.units[0] }) == [u(301), u(201)] && p.next == .Some(JAN)
+}
+test "three episodes of a season are asked for as a season, two one by one" {
+    let two: Vec<SearchTarget> = [a_search_target(1, 1, .Soon), a_search_target(1, 2, .Soon)]
+    let p = plan_seek(two, [SearchBudget { source: src(1) }], 9, JAN)
+    assert p.searches.len() == 2 && p.searches[0].queries[0].want == .Episode { season: 1, episode: 1 }
+    let three: Vec<SearchTarget> = [a_search_target(1, 1, .Soon), a_search_target(1, 2, .Soon), a_search_target(1, 3, .Soon), a_search_target(2, 1, .Soon)]
+    let q = plan_seek(three, [SearchBudget { source: src(1) }], 9, JAN)
+    assert q.searches.len() == 2 && q.searches[0].units == [u(101), u(102), u(103)]
+    assert q.searches[0].queries.len() == 1 && q.searches[0].queries[0].want == .Season { season: 1 }
+}
+test "a back catalogue leaves something of the day for tonight" {
+    let many: Vec<SearchTarget> = []
+    for s in 1u64..=20 { many.push(a_search_target(s.to_u32(), 1, .Whenever)) }
+    let p = plan_seek(many, [SearchBudget { source: src(1), per_day: 8, renews: JAN + 100 }], 99, JAN)
+    assert p.searches.len() == 6 && p.next == .Some(JAN + 100)
+    many.push(a_search_target(30, 1, .Now))
+    let q = plan_seek(many, [SearchBudget { source: src(1), per_day: 8, used: 6, renews: JAN + 100 }], 99, JAN)
+    assert q.searches.len() == 1 && q.searches[0].units == [u(3001)]
+    // "No limit", as some sites put it.
+    let endless = SearchBudget { source: src(1), per_day: std.u64.MAX, used: 6, renews: JAN + 100 }
+    assert plan_seek(many, [endless], 99, JAN).searches.len() == 21
+    assert plan_seek(many, [SearchBudget { used: std.u64.MAX - 1, ..endless }], 99, JAN).searches.len() == 1
+    // A new day starts from nothing.
+    let r = plan_seek(many, [SearchBudget { source: src(1), per_day: 8, used: 8, renews: JAN - 1 }], 99, JAN)
+    assert r.searches.len() == 6
+}
+test "a source that is unwell or used up is left alone, and the others are asked" {
+    let one: Vec<SearchTarget> = [a_search_target(1, 1, .Now)]
+    let b: Vec<SearchBudget> = [SearchBudget { source: src(1), well: false }, SearchBudget { source: src(2), per_day: 5, used: 5, renews: JAN + 9 }, SearchBudget { source: src(3) }]
+    assert plan_seek(one, b, 9, JAN).searches[0].sources == [src(3)]
+    assert plan_seek(one, [b[0]], 9, JAN).searches.is_empty()
+}
+test "nothing due means nothing to do, and says when there will be" {
+    let q = a_search_target(1, 1, .Soon)
+    q.search_record = SearchRecord { unit: q.unit.id, looked: JAN, tries: 1 }
+    let due = q.search_record.due(q.since, 0)
+    let p = plan_seek([q.clone()], [SearchBudget { source: src(1) }], 9, JAN + 5)
+    assert p.searches.is_empty() && p.next == .Some(due)
+}
+test "whatever happens, no source is asked more than it allows in a day, and nobody is forgotten" {
+    verify.property(seed: 11, trials: 150) { mut t =>
+        let all: Vec<SearchTarget> = []
+        for i in 0..t.uint_span(1, 12) {
+            let urgency: arrtery.Urgency = match t.pick(3) { 0 => .Now, 1 => .Soon, _ => .Whenever }
+            all.push(a_search_target(t.uint_span(1, 4).to_u32(), (i + 1).to_u32(), urgency))
+        }
+        let limit = t.uint_span(1, 9)
+        let b = SearchBudget { source: src(1), per_day: limit, renews: JAN + DAY }
+        let (now, today, ok): (u64, u64, bool) = (JAN, 0, true)
+        for _ in 0..80 {
+            if now >= b.renews {
+                b = SearchBudget { renews: b.renews + DAY, used: 0, ..b }
+                today = 0
+                if now >= b.renews { break }
+            }
+            let p = plan_seek(all, [b], t.uint_span(1, 5), now)
+            for s in p.searches {
+                today += s.queries.len()
+                b.used += s.queries.len()
+                for x in s.units { for q in mut all { if q.unit.id == x { q.search_record = q.search_record.after(q.since, 0, 0, now) } } }
+            }
+            if today > limit { ok = false }
+            // Either something was done, or it says when there will be something to do.
+            if p.searches.is_empty() && p.next is .None { ok = false }
+            now = std.num.max(p.next ?? now, now + MINUTE)
+        }
+        ok
+    }
+}
+
+test "aliases of another season are not used, and no name is asked twice" {
+    let s = a_show(1)
+    s.aliases = [arrtery.Alias { title: "harbour lights" }, arrtery.Alias { title: "Port Lights" }, arrtery.Alias { title: "Third Harbour", season: .Some(3) }]
+    let q = queries_for(s, an_episode(s, 1, 2), false)
+    assert q.len() == 1 && q[0].names == ["Harbour Lights", "Port Lights"] && q[0].year == .Some(2021)
+    assert queries_for(s, an_episode(s, 3, 2), true)[0].names.len() == 3
+}
+test "the count that posts use is the one that is asked for" {
+    let s = a_show(1)
+    let e = an_episode(s, 2, 1)
+    e.numbers.push(Number { by: .Scene, season: 1, episode: 13 })
+    e.numbers.push(Number { by: .Absolute, season: 0, episode: 13 })
+    let q = queries_for(s, e, false)
+    assert q[0].want == .Episode { season: 1, episode: 13 } && q[1].want == .Words && q[1].names == ["Harbour Lights 13"]
+    assert queries_for(a_film(1), a_unit(a_film(1), 1, .Unknown), false)[0].want == .Film
+}
+test "a show that counts by the year is asked for by its day" {
+    let s = a_show(1)
+    let e = Unit { numbers: [Number { by: .Aired, season: 2026, episode: 243 }], day: "2026-12-09", ..an_episode(s, 1, 1) }
+    assert queries_for(s, e, false).map({ q => q.want.clone() }) == [arrtery.QueryKind.Day { date: "2026-12-09" }]
+    assert queries_for(s, e, true)[0].want == .Season { season: 2026 }
+    // Without a day its number is all there is.
+    e.day = ""
+    assert queries_for(s, e, false)[0].want == .Episode { season: 2026, episode: 243 }
+}

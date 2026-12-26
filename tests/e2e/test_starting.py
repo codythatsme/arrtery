@@ -48,7 +48,7 @@ class Refusing(E2E):
     def refused(self, *flags, **env):
         r = subprocess.run([BIN] + list(flags), env=dict(self.server.env, **env), capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 1, r.stderr)
-        said = [line for line in r.stderr.splitlines() if " problem: " in line and "app is not in" not in line]
+        said = [line for line in r.stderr.splitlines() if " error: " in line and "app is not in" not in line]
         self.assertEqual(len(said), 1, r.stderr)
         return said[0]
 

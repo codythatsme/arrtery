@@ -26,7 +26,7 @@ class FirstRun(E2E):
         robin = self.api
         robin("POST", "/api/session", {"name": "Robin", "password": "a sentence nobody knows"})
         self.assertEqual(robin("GET", "/api/state")["setup"], "done")
-        self.assertLessEqual({"media_server", "source", "grabber", "subtitles"}, {c["role"] for c in robin("GET", "/api/connections")["connections"]})
+        self.assertLessEqual({"media_server", "source", "downloader", "subtitles"}, {c["role"] for c in robin("GET", "/api/connections")["connections"]})
         self.assertEqual(robin("GET", "/api/languages")["subtitles"], ["en", "nl"])
         self.play("third-part")
         known = robin("GET", "/api/recognition")
@@ -36,7 +36,7 @@ class FirstRun(E2E):
         self.assertEqual(robin("GET", "/api/quality")["tv"]["size"], "small")
         self.assertTrue(any(t["title"] == "Harbour Nine" and t["year"] == 2017 for t in robin("GET", "/api/titles?words=harbour")["titles"]))
         self.no_strangers()
-        self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem: " in line], [])
+        self.assertEqual([line for line in self.server.tail(400).splitlines() if "error: " in line], [])
 
 
 if __name__ == "__main__":

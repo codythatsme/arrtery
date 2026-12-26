@@ -106,10 +106,10 @@ class FirstHour(E2E):
 class Steps(E2E):
     def test_setup_carries_on_where_it_was(self):
         self.owner()
-        for step in ("media_server", "source", "grabber"):
+        for step in ("media_server", "source", "downloader"):
             self.assertEqual(self.api("POST", "/api/setup/step", {"at": step}), {})
         self.server.restart()
-        self.assertEqual(self.api("GET", "/api/state")["setup"], "grabber")
+        self.assertEqual(self.api("GET", "/api/state")["setup"], "downloader")
         self.api("POST", "/api/setup/step", {"at": "folders"})
         self.assertEqual(self.api("GET", "/api/state")["setup"], "folders")
         self.api("POST", "/api/setup/step", {"at": "done"})

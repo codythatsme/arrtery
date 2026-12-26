@@ -21,9 +21,9 @@ macro_rules! words {
 
 words! {
     /// How far setup got.
-    Step { Owner, Folders, MediaServer, Source, Grabber, Quality, Subtitles, Done }
+    Step { Owner, Folders, MediaServer, Source, Downloader, Quality, Subtitles, Done }
     Kind { Film, Show }
-    Role { Source, Grabber, MediaServer, Requests, Subtitles, Notifier, Catalogue }
+    Role { Source, Downloader, MediaServer, Requests, Subtitles, Notifier, Catalogue }
     Input { Text, Secret, Number, Switch, Choice }
     Status { Unwanted, NotOut, Wanted, Ordered, Fetching, Filing, Here, Suspect }
     Cause { Turn, Supply, Paused, Storage, Login, Offline, Setup, Unclear }
@@ -31,7 +31,7 @@ words! {
     Delivery { Direct, Remuxed, Converted }
     TrackKind { Sound, Subtitles }
     /// Subtitles that also say what can be heard: any will do, rather those, or never those.
-    Deaf { Either, Rather, Never }
+    Sdh { Either, Rather, Never }
     /// What arrtery makes of an offer. `Here` is the copy there is, `Coming` the one on its way.
     Verdict { Best, Fine, No, Here, Coming }
     Approve { Always, Ask }
@@ -42,7 +42,7 @@ words! {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Look {
+pub enum Resolution {
     #[serde(rename = "720p")]
     P720,
     #[serde(rename = "1080p")]
@@ -54,7 +54,7 @@ pub enum Look {
 }
 
 impl Step {
-    pub const ALL: [Step; 7] = [Step::Owner, Step::Folders, Step::MediaServer, Step::Source, Step::Grabber, Step::Quality, Step::Subtitles];
+    pub const ALL: [Step; 7] = [Step::Owner, Step::Folders, Step::MediaServer, Step::Source, Step::Downloader, Step::Quality, Step::Subtitles];
     pub fn place(self) -> usize {
         Step::ALL.iter().position(|s| *s == self).unwrap_or(Step::ALL.len())
     }
@@ -87,7 +87,7 @@ answers! {
     PasswordChanged { name: String, keys: u64 }
     Done {}
 
-    Snag { cause: Cause, said: String, until: Option<i64> }
+    Problem { cause: Cause, said: String, until: Option<i64> }
 
     Folders { tv: Option<Folder>, films: Option<Folder> }
     Folder { path: String, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, counting: bool, said: Option<String>, unread: Option<UnreadIn> }
@@ -107,7 +107,7 @@ answers! {
     Connections { connections: Vec<Connection> }
     /// `found`: what arrtery found out by itself about settings that were left empty. It is shown, and never sent back.
     Connection {
-        id: u64, part: String, name: String, role: Role, settings: Settings, #[serde(default)] found: BTreeMap<String, String>, snag: Option<Snag>,
+        id: u64, part: String, name: String, role: Role, settings: Settings, #[serde(default)] found: BTreeMap<String, String>, problem: Option<Problem>,
         list: Option<ListOf>,
     }
     /// Of a list of wishes: what counts of it (`all`, `new`, `none`, or `usual` when nobody said), and how many titles on it
@@ -127,11 +127,11 @@ answers! {
 
     Quality { tv: Choice, films: Choice, choices: Vec<Weighed> }
     #[derive(Copy)]
-    Choice { look: Look, size: Size }
+    Choice { resolution: Resolution, size: Size }
     #[derive(Copy)]
-    Weighed { look: Look, size: Size, gb_per_hour: f64 }
+    Weighed { resolution: Resolution, size: Size, gb_per_hour: f64 }
     /// `foreign`: also those only for what is said in another language. `only_new`: what was here before is left alone.
-    Languages { subtitles: Vec<String>, sound: Option<String>, deaf: Deaf, foreign: bool, only_new: bool }
+    Languages { subtitles: Vec<String>, sound: Option<String>, sdh: Sdh, foreign: bool, only_new: bool }
     /// What it would mean to want some languages. `files` lack one of them, `unseen` were not looked into yet.
     /// `texts`: how many subtitles those files lack altogether. Each language is one.
     Outlook { files: u64, texts: u64, unseen: u64, per_day: Option<u64>, said: String }
@@ -142,17 +142,17 @@ answers! {
 
     Health { connections: Vec<HealthOf>, roots: Vec<RootHealth>, backups: BackupHealth }
     /// `last`: when the last one was made that is whole.
-    BackupHealth { last: Option<i64>, snag: Option<Snag> }
-    HealthOf { id: u64, part: String, name: String, role: Role, snag: Option<Snag> }
-    RootHealth { id: String, path: String, there: bool, free_bytes: Option<u64>, snag: Option<Snag> }
+    BackupHealth { last: Option<i64>, problem: Option<Problem> }
+    HealthOf { id: u64, part: String, name: String, role: Role, problem: Option<Problem> }
+    RootHealth { id: String, path: String, there: bool, free_bytes: Option<u64>, problem: Option<Problem> }
 
     /// `named`: the owner chose the folder. The daily ones beyond `keep` go by themselves.
     Backups {
-        folder: String, named: bool, keep: u64, last: Option<i64>, next: Option<i64>, snag: Option<Snag>, backups: Vec<BackupFile>,
+        folder: String, named: bool, keep: u64, last: Option<i64>, next: Option<i64>, problem: Option<Problem>, backups: Vec<BackupFile>,
     }
     BackupFile { name: String, at: i64, bytes: u64 }
     /// `newest` is there when it is newer than this one, and `how` is what to do about it where this one runs.
-    Updates { tell: bool, version: String, newest: Option<Newest>, looked: Option<i64>, snag: Option<Snag>, how: String }
+    Updates { tell: bool, version: String, newest: Option<Newest>, looked: Option<i64>, problem: Option<Problem>, how: String }
     Newest { version: String, link: String, at: Option<i64> }
 
     /// A title as every list shows it.
@@ -163,13 +163,13 @@ answers! {
     TitleDetail {
         #[serde(flatten)] title: TitleRef,
         about: String, minutes: u32, ended: bool, ids: Vec<Pair>, status: Status, said: Option<String>, here: u32, of: u32,
-        bytes: u64, want: String, asked_by: Vec<String>, quality: OwnQuality, languages: OwnLanguages, unsure: Vec<Doubts>,
+        bytes: u64, monitor: String, asked_by: Vec<String>, quality: OwnQuality, languages: OwnLanguages, unsure: Vec<Doubts>,
         folders: Vec<OwnFolder>, unit: Option<Unit>, seasons: Vec<Season>,
     }
     /// Where its videos lie that arrtery took for it, and did not fetch as this.
     OwnFolder { path: String, videos: u64 }
     Pair { key: String, value: String }
-    OwnQuality { look: Look, size: Size, own: bool }
+    OwnQuality { resolution: Resolution, size: Size, own: bool }
     OwnLanguages { subtitles: Vec<String>, own: bool }
     /// What hangs together: the videos of one season, or one upload. `alike`: what is said of one of them is true of all.
     Doubts { season: Option<u32>, said: String, alike: bool, videos: Vec<Unsure> }
@@ -182,65 +182,65 @@ answers! {
         id: u64, episode: Option<u32>, title: String, listed: bool, airs: Option<String>, minutes: u32, status: Status, said: Option<String>,
         next_try: Option<i64>, got: Option<u64>, bytes: Option<u64>, file: Option<VideoFile>, watched_by: Vec<String>,
     }
-    VideoFile { look: Look, bytes: u64, path: String, tracks: Vec<Track>, lacks: Vec<Lack> }
+    VideoFile { resolution: Resolution, bytes: u64, path: String, tracks: Vec<Track>, lacks: Vec<Lack> }
     /// `pictures`: they are drawn, and not written. `ours`: arrtery put them there.
     Track {
-        id: u64, kind: TrackKind, language: String, inside: bool, for_deaf: bool, foreign_only: bool, pictures: bool, ours: bool,
+        id: u64, kind: TrackKind, language: String, inside: bool, for_sdh: bool, foreign_only: bool, pictures: bool, ours: bool,
     }
     /// Subtitles that a file should have and has not, and why.
     Lack { language: String, foreign_only: bool, said: String, next_try: Option<i64> }
     /// The subtitles there are for one unit in one language, best first. `languages` are those that are wanted for it.
     Subtitles {
         unit: u64, language: String, foreign_only: bool, languages: Vec<String>, looking: bool, at: Option<i64>, found: Vec<Subtitle>,
-        snag: Option<Snag>,
+        problem: Option<Problem>,
     }
-    Subtitle { id: String, name: String, source: String, connection: u64, for_deaf: bool, verdict: Verdict, said: String }
+    Subtitle { id: String, name: String, source: String, connection: u64, for_sdh: bool, verdict: Verdict, said: String }
 
     /// `more`: how many titles are looked for beyond those in `next`.
-    Orders { now: Vec<Order>, next: Vec<NextUp>, more: u64 }
+    Downloads { now: Vec<Download>, next: Vec<NextUp>, more: u64 }
     /// `rate`: so many bytes come in a second. `question`: what only the owner can say about it.
-    Order {
+    Download {
         id: String, unit: u64, title: TitleRef, label: Option<String>, name: String, status: Status, said: String,
-        got: u64, bytes: u64, left_s: Option<u64>, rate: Option<u64>, grabber: String, snag: Option<Snag>, since: i64, question: Option<String>,
+        got: u64, bytes: u64, left_s: Option<u64>, rate: Option<u64>, downloader: String, problem: Option<Problem>, since: i64, question: Option<String>,
     }
     NextUp { unit: u64, title: TitleRef, label: Option<String>, status: Status, said: String, next_try: Option<i64> }
 
     /// Finished things that nobody ordered. `guess`: what the name begins with, when nobody can tell what it is.
-    Strays { strays: Vec<Stray> }
-    Stray {
-        id: String, name: String, bytes: u64, grabber: String, title: Option<TitleRef>, label: Option<String>, said: String,
+    UntrackedDownloads { untracked_downloads: Vec<UntrackedDownload> }
+    UntrackedDownload {
+        id: String, name: String, bytes: u64, downloader: String, title: Option<TitleRef>, label: Option<String>, said: String,
         can_file: bool, guess: Option<String>,
     }
     /// Copies that would be better than the ones that are here.
     Suggestions { suggestions: Vec<Suggestion> }
     /// `goes`: the files that are deleted when the other one is in their place.
     Suggestion { id: u64, title: TitleRef, label: Option<String>, said: String, now: Copied, then: Copied, goes: Vec<String>, at: i64 }
-    Copied { name: Option<String>, look: Look, bytes: u64 }
+    Copied { name: Option<String>, resolution: Resolution, bytes: u64 }
 
-    /// What only the owner can say. `name` is what it is about: a video, an upload, a grabber or a folder. `files` are the
+    /// What only the owner can say. `name` is what it is about: a video, an upload, a downloader or a folder. `files` are the
     /// first few that vanished, and `count` how many did.
     Questions { questions: Vec<Question> }
     Question {
         id: String, kind: Doubt, said: String, title: Option<TitleRef>, label: Option<String>, name: Option<String>,
-        files: Vec<String>, count: u64, could_be: Vec<UnitName>, order: Option<String>,
+        files: Vec<String>, count: u64, could_be: Vec<UnitName>, download: Option<String>,
     }
 
-    Wants { wants: Vec<Want> }
+    Requests { requests: Vec<Request> }
     /// `label` names the season or the episode, when it is not about all of it. `much`: how long it is, or when it is out.
-    Want {
+    Request {
         id: u64, who: Person, title: TitleRef, part: Extent, label: Option<String>, about: String, much: Option<String>,
         about_bytes: Option<u64>, at: i64, state: String,
     }
     Person { id: u64, name: String }
 
-    Now { sittings: Vec<Sitting> }
-    Sitting {
+    Now { playbacks: Vec<Playback> }
+    Playback {
         id: String, who: Person, title: TitleRef, label: Option<String>, unit_title: Option<String>, at_ms: u64, length_ms: u64, paused: bool,
         video: Delivery, sound: Delivery, why: Option<String>, kbps: u64, player: String, address: String, away: bool,
         captions: Option<String>, server: u64,
     }
 
-    /// One sitting each. `percent` is how far they got, and `finished` whether that counts as seen. The number of a title
+    /// One playback each. `percent` is how far they got, and `finished` whether that counts as seen. The number of a title
     /// that was never in the library is 0, and of what a media server only told us of nobody knows how it was played.
     Plays { plays: Vec<Play>, next: Option<String> }
     Play {
@@ -274,7 +274,7 @@ answers! {
     /// that look as if they held the other kind. `titles` is how many need a word, whatever that word is about.
     Recognition {
         first: bool, busy: bool, known: u64, of: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<Unclear>, more: u64,
-        episodes: Vec<Episodes>, titles: u64, odd: Vec<String>, snag: Option<Snag>,
+        episodes: Vec<Episodes>, titles: u64, odd: Vec<String>, problem: Option<Problem>,
     }
     /// A folder or file whose title only the owner can name.
     ///
@@ -286,16 +286,16 @@ answers! {
         kind: Kind, ids: Vec<Pair>, title: String, year: Option<u32>, poster: Option<String>, about: String, out: Option<String>,
         id: Option<u64>, status: Option<Status>,
     }
-    Finds { looking: bool, found: Vec<Found>, snag: Option<Snag> }
+    Finds { looking: bool, found: Vec<Found>, problem: Option<Problem> }
     FoundWhole { #[serde(flatten)] found: Found, minutes: u32, ended: bool, seasons: Vec<FoundSeason> }
     FoundSeason { number: u32, units: u32, from: Option<String> }
     Asked { id: u64 }
 
     /// The copies there are of one unit, best first.
-    Offers { unit: u64, looking: bool, at: Option<i64>, offers: Vec<Offer>, snag: Option<Snag> }
+    Offers { unit: u64, looking: bool, at: Option<i64>, offers: Vec<Offer>, problem: Option<Problem> }
     /// `way`: "Usenet" or "torrent", when there are sites of both kinds.
     Offer {
-        id: String, name: String, look: Option<Look>, bytes: u64, posted: Option<i64>, source: String, way: Option<String>, verdict: Verdict,
+        id: String, name: String, resolution: Option<Resolution>, bytes: u64, posted: Option<i64>, source: String, way: Option<String>, verdict: Verdict,
         said: String,
     }
 
@@ -307,10 +307,10 @@ answers! {
     /// The only time the key itself is said.
     NewKey { id: u64, name: String, key: String }
 
-    Wrong { error: Problem }
-    Problem { code: String, said: String, field: Option<String> }
+    Wrong { error: ApiError }
+    ApiError { code: String, said: String, field: Option<String> }
 
-    /// One `changed` event: what to fetch again, such as "orders" or "title:12".
+    /// One `changed` event: what to fetch again, such as "downloads" or "title:12".
     Changed { what: Vec<String> }
 }
 

@@ -6,14 +6,14 @@ use super::page::{Page, missing, sheet, soon};
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, answer, answers, beat, chip, chips, dots, empty, hair, notice, sign};
-use crate::look::{Look, icons};
+use crate::theme::parts::{Button, Loud, answer, answers, beat, chip, chips, dots, empty, hair, notice, sign};
+use crate::theme::{Theme, icons};
 use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row};
 
 /// The page behind a title, or what stands in its place until the title is here.
-pub fn view(m: &Model, l: &Look, now: i64) -> El {
+pub fn view(m: &Model, l: &Theme, now: i64) -> El {
     let page = match m.titled(&m.route) {
         None => {
             let failed = m.route.title().and_then(|id| m.title.get(&id)).and_then(|t| t.failed.as_ref());
@@ -30,11 +30,11 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     sheet(m, l, page, "Back to the title", |m: &mut Model, tx: &mut Tx| m.go_up(tx))
 }
 
-fn quality(m: &Model, l: &Look, t: &TitleDetail) -> Page {
+fn quality(m: &Model, l: &Theme, t: &TitleDetail) -> Page {
     let id = t.title.id;
-    let was = t.quality.own.then_some(Choice { look: t.quality.look, size: t.quality.size });
+    let was = t.quality.own.then_some(Choice { resolution: t.quality.resolution, size: t.quality.size });
     let own = m.asking.own.unwrap_or(t.quality.own);
-    let choice = m.asking.quality.unwrap_or(Choice { look: t.quality.look, size: t.quality.size });
+    let choice = m.asking.quality.unwrap_or(Choice { resolution: t.quality.resolution, size: t.quality.size });
     let new = own.then_some(choice);
     let body = match (&m.quality.value, m.usual(t.title.kind)) {
         (Some(q), Some(usual)) => {
@@ -93,7 +93,7 @@ impl Model {
     }
 }
 
-fn remove(m: &Model, l: &Look, t: &TitleDetail) -> Page {
+fn remove(m: &Model, l: &Theme, t: &TitleDetail) -> Page {
     let id = t.title.id;
     let film = t.title.kind == Kind::Film;
     let space = words::space(t.bytes);
@@ -165,7 +165,7 @@ impl Model {
     }
 }
 
-fn not_it(m: &Model, l: &Look, t: &TitleDetail) -> Page {
+fn not_it(m: &Model, l: &Theme, t: &TitleDetail) -> Page {
     let id = t.title.id;
     let is = words::with_year(&t.title);
     let files = t.unit.iter().chain(t.seasons.iter().flat_map(|s| &s.units)).filter_map(|u| u.file.as_ref());
@@ -196,7 +196,7 @@ fn not_it(m: &Model, l: &Look, t: &TitleDetail) -> Page {
 }
 
 /// Every copy that was found of one unit, with why it is or is not the one, and a way to take it all the same.
-fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
+fn copies(m: &Model, l: &Theme, t: &TitleDetail, unit: u64, now: i64) -> Page {
     let season = t.seasons.iter().find(|s| s.units.iter().any(|u| u.id == unit));
     let it = t.unit.iter().chain(season.iter().flat_map(|s| &s.units)).find(|u| u.id == unit);
     let mut why = vec![t.title.title.clone()];
@@ -210,8 +210,8 @@ fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
             });
         }
         Some(o) => {
-            if let Some(snag) = &o.snag {
-                body = body.child(notice(l, "snag", None, &snag.said));
+            if let Some(problem) = &o.problem {
+                body = body.child(notice(l, "problem", None, &problem.said));
             }
             if o.looking {
                 body = body.child(
@@ -302,9 +302,9 @@ impl Model {
 }
 
 /// How sharp, how big, from where and how old it is, and why it is or is not the one. What it was posted as comes last.
-fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
-    let look = o.look.map(|look| format!("{} · ", words::look(look))).unwrap_or_default();
-    let head = format!("{look}{}", words::space(o.bytes));
+fn one(m: &Model, l: &Theme, title: u64, unit: u64, o: &Offer, now: i64) -> El {
+    let resolution = o.resolution.map(|resolution| format!("{} · ", words::resolution(resolution))).unwrap_or_default();
+    let head = format!("{resolution}{}", words::space(o.bytes));
     let place = match o.way.as_deref() {
         Some("torrent") => format!("{} · torrent", o.source),
         Some(way) => format!("{} · {way}", o.source),

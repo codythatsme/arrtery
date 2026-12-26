@@ -92,7 +92,7 @@ From outside your home, or on a phone, it needs [https in front](https.md).
 
 ## Beside other programs
 
-If other programs already manage your library, start with a dry run. The switch, *Dry run*, is in the first step of setup, above the folders. arrtery then reads what you have, searches for what you ask for, and shows what it would do. It changes no file, orders nothing, and tells nobody anything. What it does ask is what any program asks: sites are searched, which some count, and signing in to Plex adds arrtery to the devices in your account.
+If other programs already manage your library, start with a dry run. The switch, *Dry run*, is in the first step of setup, above the folders. arrtery then reads what you have, searches for what you ask for, and shows what it would do. It changes no file, downloads nothing, and tells nobody anything. What it does ask is what any program asks: sites are searched, which some count, and signing in to Plex adds arrtery to the devices in your account.
 
 When you like what you see, turn it off in Settings, under *Dry run*. That page says before what begins then: how much is fetched, and how many of the videos you have get subtitles. You can keep those as they are with one more switch there.
 
@@ -149,7 +149,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc        # Linux, mostly: 
 ## When something is wrong
 
 1. `arrtery check`.
-2. Its log: `docker logs arrtery`, `journalctl -u arrtery`, or `~/Library/Logs/arrtery.log`. Whatever went wrong has `problem:` in its line.
+2. Its log: `docker logs arrtery`, `journalctl -u arrtery`, or `~/Library/Logs/arrtery.log`. Whatever went wrong has `error:` in its line.
 3. When the app does not load, <http://localhost:4747/plain> signs in without it and says how everything is.
 4. When its database is damaged, it says so and does not start, and names the command that puts the newest [backup](backup.md#putting-one-back) back. Your films are not in there, and nothing happens to them.
 5. Settings, About has a line that says which arrtery you have. Put it into [an issue](https://github.com/codythatsme/arrtery/issues), along with what happened. There is nothing about you in it.

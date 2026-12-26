@@ -14,22 +14,22 @@ const UPDATES: u32 = 43
 const TELL_UPDATES: u32 = 44
 
 /// `newest` is there only when it is newer than this one. `how` is what to do about it, on the machine arrtery runs on.
-@derive(std.Json, Eq, Show) struct UpdatesSaid { tell: bool, version: str, newest: Option<NewestSaid>, looked: Option<u64>, snag: Option<SnagSaid>, how: str }
+@derive(std.Json, Eq, Show) struct UpdatesSaid { tell: bool, version: str, newest: Option<NewestSaid>, looked: Option<u64>, problem: Option<ProblemSaid>, how: str }
 @derive(std.Json, Eq, Show) struct NewestSaid { version: str, link: str, at: Option<u64> }
 @derive(Copy, std.Json) struct UpdatesTyped { tell: bool }
 
-fn updates(how: str) -> http.Response needs { native.Db } fails { native.DbTrouble } { answer(updates_said(store.updates()?, how)) }
+fn updates(how: str) -> http.Response needs { native.Db } fails { native.DbError } { answer(updates_said(store.updates()?, how)) }
 fn updates_said(u: store.Updates, how: str) -> UpdatesSaid {
     UpdatesSaid {
         tell: u.tell, version: VERSION, looked: if u.looked == 0 { .None } else { .Some(u.looked) }, how: how.clone()
         newest: if u.newest != "" && is_newer(u.newest, VERSION) { .Some(NewestSaid { version: u.newest.clone(), link: u.link.clone(), at: if u.out == 0 { .None } else { .Some(u.out) } }) } else { .None }
-        snag: if u.snag == "" { .None } else { .Some(SnagSaid { cause: "offline", said: u.snag.clone(), until: .None }) }
+        problem: if u.problem == "" { .None } else { .Some(ProblemSaid { cause: "offline", said: u.problem.clone(), until: .None }) }
     }
 }
-fn set_updates(req: http.Request, how: str) -> http.Response needs { native.Db, Calls, Bell } fails { native.DbTrouble, No } {
+fn set_updates(req: http.Request, how: str) -> http.Response needs { native.Db, TaskSignals, ChangeFeed } fails { native.DbError, ApiError } {
     store.tell_of_updates(body_of<UpdatesTyped>(req)?.tell)?
-    Calls.wake(UPKEEP)
-    Bell.changed(["updates"])
+    TaskSignals.wake(UPKEEP)
+    ChangeFeed.changed(["updates"])
     updates(how)?
 }
 
@@ -41,7 +41,7 @@ fn how_to_update(env: std.sys.EnvMap) -> str {
 
 fn updates_due(u: store.Updates, now: u64) -> bool {
     if !u.tell { return false }
-    u.looked == 0 || u.looked > now || now >= u.looked + (if u.snag == "" { LOOK_EVERY_S } else { LOOK_AGAIN_S })
+    u.looked == 0 || u.looked > now || now >= u.looked + (if u.problem == "" { LOOK_EVERY_S } else { LOOK_AGAIN_S })
 }
 
 /// "0.10.0" is newer than "0.9.1", and "v" in front says nothing. What is only a try-out is never newer.
@@ -58,18 +58,18 @@ fn numbers_of(version: str) -> Option<[u64; 3]> {
     .Some(out)
 }
 
-fn look_for_newest() needs { native.Db, arrtery.Web, Now, Bell } fails { native.DbTrouble } {
+fn look_for_newest() needs { native.Db, arrtery.Web, Now, ChangeFeed } fails { native.DbError } {
     let now = Now.seconds()
     let was = store.updates()?
     try {
-        let a = arrtery.Web.send(arrtery.Ask { url: NEWEST, changes: false, headers: [arrtery.Pair { key: "Accept", value: "application/vnd.github+json" }, arrtery.Pair { key: "User-Agent", value: "arrtery/$VERSION" }], wait_ms: 20_000, most: 2_000_000 })?
+        let a = arrtery.Web.send(arrtery.WebRequest { url: NEWEST, changes: false, headers: [arrtery.Pair { key: "Accept", value: "application/vnd.github+json" }, arrtery.Pair { key: "User-Agent", value: "arrtery/$VERSION" }], wait_ms: 20_000, most: 2_000_000 })?
         match a.status {
             200 => {
-                let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail arrtery.Snag { cause: .Unclear, said: "GitHub answered something else than a release." } }
+                let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail arrtery.Problem { cause: .Unclear, said: "GitHub answered something else than a release." } }
                 let r = doc.root()
                 let (tag, link) = (arrtery.text(r, "tag_name"), arrtery.text(r, "html_url"))
                 // It is shown to be pressed, so it leads to where arrtery is made and nowhere else.
-                if numbers_of(tag) is .None || !link.starts_with("https://github.com/$MADE_AT/") { fail arrtery.Snag { cause: .Unclear, said: "GitHub answered something else than a release." } }
+                if numbers_of(tag) is .None || !link.starts_with("https://github.com/$MADE_AT/") { fail arrtery.Problem { cause: .Unclear, said: "GitHub answered something else than a release." } }
                 let out = (std.time.parse_rfc3339(arrtery.text(r, "published_at")) ?? std.time.Timestamp { ns: 0 }).ns / 1_000_000_000
                 store.heard_of(if tag.starts_with("v") { arrtery.cut(tag, 1, tag.len()) } else { tag }, link, std.num.max(out, 0).to_u64(), now)?
             }
@@ -78,11 +78,11 @@ fn look_for_newest() needs { native.Db, arrtery.Web, Now, Bell } fails { native.
             _ => store.heard_nothing("GitHub does not say which version is the newest (error ${a.status}).", now)?
         }
     } catch {
-        arrtery.Snag { said, .. } => {
+        arrtery.Problem { said, .. } => {
             if is_stopping(said) { return }
             store.heard_nothing(said, now)?
         }
-        native.DbTrouble { why, said } => fail native.DbTrouble { why, said }
+        native.DbError { why, said } => fail native.DbError { why, said }
     }
-    if store.updates()? != was { Bell.changed(["updates"]) }
+    if store.updates()? != was { ChangeFeed.changed(["updates"]) }
 }

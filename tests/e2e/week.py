@@ -3,11 +3,11 @@
 
     ./dev week [--days 7] [--pace 330] [--seed 7] [--own]
 
-The mock server's clock hurries. They have torrents and Usenet (through SABnzbd, or with `--own` by arrtery itself), and want
-subtitles in two languages. People watch, wish for things and are told yes or no, uploads turn out dead, services go away for
+The mock server's clock hurries. They have torrents and Usenet (through SABnzbd, or with `--own` by arrtery itself), and request
+subtitles in two languages. People watch, watchlist item for things and are told yes or no, uploads turn out dead, services go away for
 some hours, somebody pauses the client, and arrtery is killed once a day. Every six hours of that time there is a line about
 how large it has become: its memory, its threads and files, its database, its log. It fails when something grew that should
-not, when an order is stuck, when a torrent was fetched twice, when something says it is wrong and is not, or the other way
+not, when a download is stuck, when a torrent was fetched twice, when something says it is wrong and is not, or the other way
 round.
 """
 import argparse
@@ -70,7 +70,7 @@ class Week(Sofa):
 
     @property
     def notes(self):
-        """What the engine remembers of its orders."""
+        """What the engine remembers of its downloads."""
         return os.path.join(self.server.home, "parts", "usenet")
 
     def lies_in(self, folder):
@@ -84,13 +84,13 @@ class Week(Sofa):
                     pass            # it went just now
         return total
 
-    def orders(self):
-        return self.api("GET", "/api/orders")
+    def downloads(self):
+        return self.api("GET", "/api/downloads")
 
     def health(self):
         h = self.api("GET", "/api/health")
-        # A library of years wants more subtitles than a week allows. That goes on by itself every day.
-        return [(c["name"], c["snag"]["said"]) for c in h["connections"] + h["roots"] if c.get("snag") and "aily limit reached" not in c["snag"]["said"]]
+        # A library of years requests more subtitles than a week allows. That goes on by itself every day.
+        return [(c["name"], c["problem"]["said"]) for c in h["connections"] + h["roots"] if c.get("problem") and "aily limit reached" not in c["problem"]["said"]]
 
     def test_a_week(self):
         harness.MOST_CALLS = 60_000
@@ -120,7 +120,7 @@ class Week(Sofa):
             self.mock("posts", title=t["key"], sites=["tide"])
         for key in ("tidewater-office", "late-with-odalys", "moth-department", "nowhere-street"):
             t = next(t for t in titles if t["key"] == key)
-            self.api("POST", "/api/titles", {"kind": "show", "ids": [{"key": "tvmaze", "value": str(t["tvmaze"])}], "want": "all" if key == "moth-department" else "new"})
+            self.api("POST", "/api/titles", {"kind": "show", "ids": [{"key": "tvmaze", "value": str(t["tvmaze"])}], "monitor": "all" if key == "moth-department" else "new"})
         began = self.mock("clock")["now"]
         self.mock("clock", pace=ARGS.pace)
         trouble, hour, rows, killed, slowest = {}, 0, [], 0, 0.0
@@ -150,8 +150,8 @@ class Week(Sofa):
             if luck.random() < 0.25 and films:
                 self.mock("watchlist", who=luck.choice(["imke", "teodor", "rowan"]), title=films.pop()["key"])
             if luck.random() < 0.15:
-                for w in self.api("GET", "/api/wants?state=asked")["wants"]:
-                    self.api("POST", "/api/wants/{}".format(w["id"]), {"do": "approve" if luck.random() < 0.8 else "decline"})
+                for w in self.api("GET", "/api/requests?state=asked")["requests"]:
+                    self.api("POST", "/api/requests/{}".format(w["id"]), {"do": "approve" if luck.random() < 0.8 else "decline"})
             if luck.random() < 0.05:
                 self.mock("posts", title=luck.choice(titles)["key"], group=luck.choice(["HARBR", "MOSSY", "KITE"]), trouble=luck.choice(["dead", "damaged", "fake"]))
             if luck.random() < 0.05:
@@ -170,12 +170,12 @@ class Week(Sofa):
             if hour % 24 == 9:
                 self.server.restart()
                 killed += 1
-            for path in ("/api/overview", "/api/titles", "/api/orders", "/api/plays", "/api/news"):
+            for path in ("/api/overview", "/api/titles", "/api/downloads", "/api/plays", "/api/news"):
                 at = time.monotonic()
                 self.api("GET", path)
                 slowest = max(slowest, time.monotonic() - at)
             # Nothing waits without a reason.
-            o = self.orders()
+            o = self.downloads()
             for x in o["now"] + o["next"]:
                 self.assertTrue(x["said"], x)
             if hour % 6 == 0:
@@ -195,8 +195,8 @@ class Week(Sofa):
         say("a day of peace later:")
         s = self.size()
         say("      {mb:>7.1f} {threads:>7} {files:>5} {db_mb:>7.1f} {log_lines:>6} {cpu_s:>7.1f} {notes_kb:>9.0f} {work_mb:>8.1f}".format(**s))
-        stuck = [(x["title"]["title"], x["label"], x["said"], x["since"]) for x in self.orders()["now"] if x["since"] < ended - 86_400 and not x["question"]]
-        self.assertEqual(stuck, [], "orders that go nowhere")
+        stuck = [(x["title"]["title"], x["label"], x["said"], x["since"]) for x in self.downloads()["now"] if x["since"] < ended - 86_400 and not x["question"]]
+        self.assertEqual(stuck, [], "downloads that go nowhere")
         self.assertEqual(self.health(), [], "nobody is in trouble any more")
         self.assertEqual(self.now(), [])
         shared = self.mock("qbittorrent")
@@ -223,7 +223,7 @@ class Week(Sofa):
             say("its notes never took more than {:.0f} KB, and where it works never lay more than {:.1f} MB".format(most[self.notes] / 1000, most[self.usenet.folder] / 1e6))
             self.assertEqual({n: g for n, g in given.items() if g["anew"]}, {}, "uploads that were fetched twice")
             # What is over has left nothing behind, neither in its notes nor where it works.
-            running = len(self.orders()["now"])
+            running = len(self.downloads()["now"])
             kept = [d for c in os.listdir(self.notes) if os.path.isdir(os.path.join(self.notes, c)) for d in os.listdir(os.path.join(self.notes, c))]
             self.assertLessEqual(len(kept), running, kept)
             there = [f for _, _, files in os.walk(self.usenet.folder) for f in files if not f.startswith(".")]

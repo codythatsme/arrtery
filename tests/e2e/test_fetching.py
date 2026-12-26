@@ -14,7 +14,7 @@ class Fetching(Library):
     kind = None             # one of clients.py, for a test that is about that one
     always = []             # strings that stay pulled: see Server.pull
     sites = ("newznab",)
-    grabbers = ("sabnzbd",)
+    downloaders = ("sabnzbd",)
     # What somebody fills in, by what the mock server calls them.
     FORMS = {"torznab": ("torznab", "address", "key"), "torznab2": ("torznab", "address", "key"), "qbittorrent": ("qbittorrent", "address", "name", "password"), "transmission": ("transmission", "address", "name", "password"), "sabnzbd": ("sabnzbd", "address", "key")}
 
@@ -24,7 +24,7 @@ class Fetching(Library):
         self.usenet.set(seconds=self.seconds)
         self.choose()
         self.ids = {}
-        for s in self.sites + self.grabbers:
+        for s in self.sites + self.downloaders:
             self.ids[s] = self.connect(self.FORMS.get(s, ("newznab",))[0], s)
 
     def connect(self, part, service, **more):
@@ -37,11 +37,11 @@ class Fetching(Library):
         """What the mock server knows about a title."""
         return self.mock("titles/" + key)
 
-    def ask_for(self, key, want="all", **more):
+    def ask_for(self, key, monitor="all", **more):
         """Asks for a title of the mock server, as the app does once it is found. Answers our id."""
         t = self.named(key)
         by = "tmdb" if t["kind"] == "film" else "tvmaze"
-        return self.api("POST", "/api/titles", dict({"kind": t["kind"], "ids": [{"key": by, "value": str(t[by])}], "want": want}, **more))["id"]
+        return self.api("POST", "/api/titles", dict({"kind": t["kind"], "ids": [{"key": by, "value": str(t[by])}], "monitor": monitor}, **more))["id"]
 
     def one(self, id):
         return self.api("GET", "/api/titles/{}".format(id))
@@ -63,10 +63,10 @@ class Fetching(Library):
         try:
             return self.eventually(look, wait=wait, every=0.3)
         except AssertionError:
-            self.fail("{} is not here after {} seconds. It is {}: {}\n{}\n{}".format(which or "it", wait, last.get("status"), last.get("said"), self.orders(), "\n".join(self.news())))
+            self.fail("{} is not here after {} seconds. It is {}: {}\n{}\n{}".format(which or "it", wait, last.get("status"), last.get("said"), self.downloads(), "\n".join(self.news())))
 
-    def orders(self):
-        return self.api("GET", "/api/orders")
+    def downloads(self):
+        return self.api("GET", "/api/downloads")
 
     def news(self):
         return [n["said"] for n in self.api("GET", "/api/news")["news"]]
@@ -82,20 +82,20 @@ class Films(Fetching):
         seen = {}
 
         def look():
-            o = self.orders()
+            o = self.downloads()
             for x in o["now"]:
                 seen.setdefault(x["status"], x)
             return self.units(id).get("", {}).get("status") == "here"
         self.eventually(look, wait=60, every=0.1)
         u = self.units(id)[""]
-        self.assertEqual((u["file"]["look"], u["said"]), ("1080p", None))
+        self.assertEqual((u["file"]["resolution"], u["said"]), ("1080p", None))
         self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv"])
         self.assertEqual(self.one(id)["status"], "here")
         self.assertIn("fetching", seen)
         o = seen["fetching"]
-        self.assertEqual((o["title"]["title"], o["label"], o["grabber"], o["said"], o["snag"]), ("Copperwing", None, self.usenet.called, "Downloading", None))
-        # The film is here some twenty milliseconds before its order is closed.
-        self.eventually(lambda: self.orders() == {"now": [], "next": [], "more": 0}, what="its order to end")
+        self.assertEqual((o["title"]["title"], o["label"], o["downloader"], o["said"], o["problem"]), ("Copperwing", None, self.usenet.called, "Downloading", None))
+        # The film is here some twenty milliseconds before its download is closed.
+        self.eventually(lambda: self.downloads() == {"now": [], "next": [], "more": 0}, what="its download to end")
         # Nothing is left behind, neither at the client nor in its folder.
         self.eventually(lambda: self.on_disk(self.usenet.folder) == [], what="its folder to go")
         self.eventually(lambda: not self.usenet.history() and not self.usenet.queue())
@@ -135,14 +135,14 @@ class Films(Fetching):
         id = self.ask_for("tomorrows-bread")
         u = self.eventually(lambda: self.one(id)["about"] and self.units(id)[""])
         self.assertEqual(u["status"], "not_out")
-        self.never(lambda: self.orders()["now"] or self.orders()["next"], wait=3)
+        self.never(lambda: self.downloads()["now"] or self.downloads()["next"], wait=3)
         self.assertFalse([r for r in self.mock.asked("newznab") if "read" in str(r).lower() and "tomorrow" in str(r).lower()])
         # Unless its owner says so. A recording from a cinema will not do even then.
         self.mock("posts/new", name="Tomorrows.Bread.2026.1080p.WEB-DL.DDP5.1.H.264-EARLY", title="tomorrows-bread", group="EARLY", bytes=5600000000)
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "all", "early": True})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "all", "early": True})
         self.ready(id)
         self.assertEqual(len(self.on_disk(self.films)), 1)
-        self.assertEqual(self.units(id)[""]["file"]["look"], "1080p")
+        self.assertEqual(self.units(id)[""]["file"]["resolution"], "1080p")
 
     def test_nine_days_later_it_is(self):
         id = self.ask_for("tomorrows-bread")
@@ -156,7 +156,7 @@ class Films(Fetching):
         id = self.ask_for("copperwing")
         q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "password"], wait=30)[0]
         self.assertEqual(q["title"]["id"], id)
-        self.assertIn("password", self.units(id)[""]["said"].lower() + self.orders()["now"][0]["said"].lower())
+        self.assertIn("password", self.units(id)[""]["said"].lower() + self.downloads()["now"][0]["said"].lower())
         self.api("POST", "/api/questions/" + q["id"], {"password": "wrong"})
         self.eventually(lambda: self.api("GET", "/api/questions")["questions"] == [], every=0.02)
         self.eventually(lambda: self.api("GET", "/api/questions")["questions"], what="it to be asked again")
@@ -168,9 +168,9 @@ class Films(Fetching):
     def test_a_paused_client_is_no_fault_of_anybody(self):
         self.usenet.set(paused=True)
         id = self.ask_for("copperwing")
-        o = self.eventually(lambda: self.orders()["now"])[0]
+        o = self.eventually(lambda: self.downloads()["now"])[0]
         self.assertEqual(o["status"], "ordered")
-        self.assertEqual(self.eventually(lambda: self.orders()["now"][0]["snag"])["cause"], "paused")
+        self.assertEqual(self.eventually(lambda: self.downloads()["now"][0]["problem"])["cause"], "paused")
         self.assertIn("paused", self.units(id)[""]["said"])
         self.assertIn("paused", self.one(id)["said"])
         self.mock("clock", advance="3d")
@@ -181,24 +181,24 @@ class Films(Fetching):
     def test_a_long_copy_holds_up_nothing_else(self):
         """The library is on another disk. While one episode is copied there the client is looked after all the same. They are
         small, because where the disk cannot clone every byte of them is written."""
-        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "1080p", "size": "standard"}})
         self.mock("posts", title="kettle-and-co", sites=[])
         for e in ("01", "02"):
             self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{}.720p.WEB-DL.H.264-SMALL".format(e), group="SMALL", units=["kettle-and-co/s01e" + e], look=720, bytes=230_000_000)
-        id = self.ask_for("kettle-and-co", want="none")
+        id = self.ask_for("kettle-and-co", monitor="none")
         self.eventually(lambda: self.units(id))
-        want = lambda which: self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": self.units(id)[which]["id"]})
+        want = lambda which: self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": self.units(id)[which]["id"]})
         self.server.pull("apart", "slow 12000")
         want("1x01")
         self.eventually(lambda: "before disk.copy" in self.server.passed(), wait=60, what="the copy to begin")
         want("1x02")
 
         def finished():
-            orders = {o["label"]: o for o in self.orders()["now"]}
-            return orders.get("Season 1, episode 2", {}).get("status") == "filing" and orders
-        orders = self.eventually(finished, wait=15, every=0.1, what="the client to finish the other")
-        first = orders["Season 1, episode 1"]
-        self.assertEqual((first["status"], first["snag"], self.on_disk(self.tv)), ("filing", None, []))
+            downloads = {o["label"]: o for o in self.downloads()["now"]}
+            return downloads.get("Season 1, episode 2", {}).get("status") == "filing" and downloads
+        downloads = self.eventually(finished, wait=15, every=0.1, what="the client to finish the other")
+        first = downloads["Season 1, episode 1"]
+        self.assertEqual((first["status"], first["problem"], self.on_disk(self.tv)), ("filing", None, []))
         self.assertEqual(len(self.usenet.history()), 2)
         self.server.pull("apart")
         self.ready(id, "1x01")
@@ -210,8 +210,8 @@ class Films(Fetching):
     def test_a_full_disk_waits_and_loses_nothing(self):
         self.usenet.set(full=True)
         id = self.ask_for("copperwing")
-        o = self.eventually(lambda: self.orders()["now"] and self.orders()["now"][0]["snag"] and self.orders()["now"][0])
-        self.assertEqual(o["snag"]["cause"], "storage")
+        o = self.eventually(lambda: self.downloads()["now"] and self.downloads()["now"][0]["problem"] and self.downloads()["now"][0])
+        self.assertEqual(o["problem"]["cause"], "storage")
         self.mock("clock", advance="1d")
         self.never(lambda: "set aside" in " ".join(self.news()), wait=2)
         self.usenet.set(full=False, paused=False)
@@ -222,7 +222,7 @@ class Films(Fetching):
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
         self.mock("trouble", service="all", how="refuse")
-        health = lambda s: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids[s])["snag"]
+        health = lambda s: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids[s])["problem"]
         # Whoever is in the middle of something hears first that there is nothing more, and at the next sign-in why.
         self.eventually(lambda: health("sabnzbd")["cause"] == "login", wait=40)
         self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
@@ -233,7 +233,7 @@ class Films(Fetching):
         self.mock("clock", advance="1h")
         self.ready(id)
         self.eventually(lambda: health("sabnzbd") is None)
-        self.eventually(lambda: self.orders()["now"] == [])
+        self.eventually(lambda: self.downloads()["now"] == [])
 
 
     def test_a_disk_that_goes_away_stops_only_what_belongs_on_it(self):
@@ -249,11 +249,11 @@ class Films(Fetching):
         self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False)
         # What was on its way is finished and waits. Nothing new is fetched for that disk, and all goes on for the other.
         other = self.ask_for("slow-thunder")
-        show = self.ask_for("eleven-doors-down", want="season", season=1)
+        show = self.ask_for("eleven-doors-down", monitor="season", season=1)
         self.eventually(lambda: len([u for u in self.units(show).values() if u["status"] == "here"]) == 6, wait=60)
         self.assertIn("different disk", self.eventually(lambda: self.units(film)[""]["status"] == "filing" and self.units(film)[""]["said"]))
         self.assertIn("not found", self.units(other)[""]["said"])
-        self.assertFalse([o for o in self.orders()["now"] if o["title"]["id"] == other])
+        self.assertFalse([o for o in self.downloads()["now"] if o["title"]["id"] == other])
         self.assertEqual(self.on_disk(self.films), [])
         os.rmdir(self.films)
         os.rename(away, self.films)
@@ -264,7 +264,7 @@ class Films(Fetching):
 
 class Shows(Fetching):
     def test_a_season_comes_as_one(self):
-        id = self.ask_for("moth-department", want="season", season=2)
+        id = self.ask_for("moth-department", monitor="season", season=2)
         self.eventually(lambda: len([u for u in self.units(id).values() if u["status"] == "here"]) == 8, wait=60)
         self.assertEqual({k: u["status"] for k, u in self.units(id).items() if k.startswith("1x")}, {"1x{:02d}".format(i): "unwanted" for i in range(1, 9)})
         files = self.on_disk(self.tv)
@@ -273,10 +273,10 @@ class Shows(Fetching):
         self.assertEqual(len([n for n in self.news() if "found, on its way" in n]), 1, self.news())
 
     def test_an_episode_on_the_day_it_airs(self):
-        id = self.ask_for("tidewater-office", want="new")
+        id = self.ask_for("tidewater-office", monitor="new")
         self.eventually(lambda: self.units(id))
         self.assertFalse([u for u in self.units(id).values() if u["status"] == "wanted"])
-        self.never(lambda: self.orders()["now"], wait=2)
+        self.never(lambda: self.downloads()["now"], wait=2)
         coming = [k for k, u in self.units(id).items() if u["status"] == "not_out"][0]
         # It airs in a quarter of an hour and runs for three. The first copy is there soon after, and it is a small one.
         self.mock("clock", advance="70m")
@@ -285,25 +285,25 @@ class Shows(Fetching):
         self.assertIn("waiting for better", u["said"])
         self.mock("clock", advance="25m")
         u = self.ready(id, coming)
-        self.assertEqual(u["file"]["look"], "1080p")
+        self.assertEqual(u["file"]["resolution"], "1080p")
         self.assertEqual(len(self.on_disk(self.tv)), 1)
 
     def test_a_whole_show_does_not_flood_the_line_and_something_new_goes_first(self):
         self.usenet.set(seconds=600)
         show = self.ask_for("late-with-odalys")
-        self.eventually(lambda: len(self.orders()["now"]) >= 6, wait=40)
-        self.never(lambda: len(self.orders()["now"]) > 8, wait=5)
-        parcels = [r for r in self.mock.asked("newznab") if (r.get("query") or {}).get("t") == "get"]
-        self.assertLess(len(parcels), 10)
+        self.eventually(lambda: len(self.downloads()["now"]) >= 6, wait=40)
+        self.never(lambda: len(self.downloads()["now"]) > 8, wait=5)
+        payloads = [r for r in self.mock.asked("newznab") if (r.get("query") or {}).get("t") == "get"]
+        self.assertLess(len(payloads), 10)
         self.assertGreater(len([u for u in self.units(show).values() if u["status"] == "wanted"]), 10)
-        next = self.orders()["next"]
+        next = self.downloads()["next"]
         self.assertTrue([n for n in next if "Found" in n["said"]], next)
         # Nobody is asked about the rest of it before there is room.
         asked = len(self.mock.asked("newznab"))
         self.never(lambda: len(self.mock.asked("newznab")) > asked + 1, wait=4)
         # Somebody wants a film tonight.
         film = self.ask_for("copperwing")
-        at = self.eventually(lambda: [i for i, o in enumerate(self.orders()["now"]) if o["title"]["id"] == film])[0]
+        at = self.eventually(lambda: [i for i, o in enumerate(self.downloads()["now"]) if o["title"]["id"] == film])[0]
         self.assertLess(at, self.usenet.room + 5)
         self.usenet.set(seconds=0.2)
         self.ready(film)
@@ -323,17 +323,17 @@ class Shows(Fetching):
         id = self.ask_for("eleven-doors-down")
         self.eventually(lambda: self.units(id).get("1x03"))
         unit = lambda e: self.units(id)["1x{:02d}".format(e)]
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "none", "unit": unit(3)["id"]})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "none", "unit": unit(3)["id"]})
         self.assertEqual((unit(3)["status"], unit(3)["said"]) if unit(3)["status"] == "unwanted" else None, ("unwanted", "Removed"))
         self.assertEqual([unit(e)["status"] for e in (1, 2, 4, 5, 6)].count("unwanted"), 0)
-        self.assertEqual(self.one(id)["want"], "all")
+        self.assertEqual(self.one(id)["monitor"], "all")
         # And all of a season, and then that one again after all.
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "none", "season": 1})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "none", "season": 1})
         self.assertEqual({u["status"] for u in self.units(id).values()}, {"unwanted"})
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": unit(3)["id"]})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": unit(3)["id"]})
         self.assertNotEqual(unit(3)["status"], "unwanted")
-        self.assertEqual(self.api.ask("POST", "/api/titles/{}/want".format(id), {"want": "none", "unit": 99999}).status, 400)
-        self.assertEqual(self.api.ask("POST", "/api/titles/{}/want".format(id), {"want": "none", "season": 9}).status, 400)
+        self.assertEqual(self.api.ask("POST", "/api/titles/{}/monitor".format(id), {"monitor": "none", "unit": 99999}).status, 400)
+        self.assertEqual(self.api.ask("POST", "/api/titles/{}/monitor".format(id), {"monitor": "none", "season": 9}).status, 400)
 
 
 class Counted(Fetching):

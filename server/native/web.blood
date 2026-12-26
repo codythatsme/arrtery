@@ -15,7 +15,7 @@ pub fn Reach.of(development: bool, allowed: str) -> Reach { if development && al
 
 /// `trust` is a file of certificates to believe instead of the system's; empty means the system's.
 pub layer Curl(reach: Reach, trust: str): arrtery.Web needs { C } {
-    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } { send_one(reach, trust, ask)? }
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } { send_one(reach, trust, ask)? }
 }
 
 /// Ends every call within a second or so, and fails those that come after. For when arrtery is told to stop.
@@ -46,7 +46,7 @@ pub fn send_some(fd: i32, bytes: [u8]) -> u64 needs { C, std.sys.Clock } fails {
     fail std.sys.io_of((-n).to_i32(), "")
 }
 
-priv fn send_one(reach: Reach, trust: str, ask: arrtery.Ask) -> arrtery.Answer needs { C } fails { arrtery.Snag } {
+priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { C } fails { arrtery.Problem } {
     if !plain_method(ask.method) { fail unusable("Invalid request method") }
     let lines = ""
     for h in ask.headers {
@@ -68,21 +68,21 @@ priv fn send_one(reach: Reach, trust: str, ask: arrtery.Ask) -> arrtery.Answer n
         let wait = std.num.clamp(ask.wait_ms, 1, 3_600_000).to_i64()
         C.web_send(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, ask_who)
     }
-    if call == 0 { fail arrtery.Snag { cause: .Unclear, said: "Out of memory" } }
+    if call == 0 { fail arrtery.Problem { cause: .Unclear, said: "Out of memory" } }
     defer C.web_free(call)
     let why = C.web_why(call)
     if why != 0 {
-        let s = web_snag(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask)
+        let s = web_problem(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask)
         if print_of(part(call, 3)) is .Some(print) { s.said.push(" · Fingerprint $print") }
         fail s
     }
     let headers = read_headers(std.text.from_utf8_lossy(part(call, 0)))
-    arrtery.Answer { status: C.web_status(call).to_u32(), headers, body: part(call, 1) }
+    arrtery.WebResponse { status: C.web_status(call).to_u32(), headers, body: part(call, 1) }
 }
 
 priv const NO_ADDRESS: str = "Enter an address starting with http:// or https://"
 
-priv fn unusable(said: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: said.clone() } }
+priv fn unusable(said: str) -> arrtery.Problem { arrtery.Problem { cause: .Setup, said: said.clone() } }
 priv fn plain_method(m: str) -> bool {
     if m.is_empty() || m.len() > 16 { return false }
     for b in std.bytes.of_str(m) { if b < 'A' || b > 'Z' { return false } }
@@ -113,12 +113,12 @@ priv fn read_headers(head: str) -> Vec<arrtery.Pair> {
     all
 }
 
-priv fn web_snag(why: i32, code: i32, at: str, ask: arrtery.Ask) -> arrtery.Snag needs { C } {
+priv fn web_problem(why: i32, code: i32, at: str, ask: arrtery.WebRequest) -> arrtery.Problem needs { C } {
     match why {
-        1 if at == "" => arrtery.Snag { cause: .Setup, said: NO_ADDRESS.clone() }
-        6 => arrtery.Snag { cause: .Unclear, said: "$at sent more than ${size(ask.most)}" }
-        12 => arrtery.Snag { cause: .Setup, said: "$at does not support https. Check the address." }
-        13 if ask.url.starts_with("http://") => arrtery.Snag { cause: .Offline, said: "$at closed the connection. Try https:// in the address." }
+        1 if at == "" => arrtery.Problem { cause: .Setup, said: NO_ADDRESS.clone() }
+        6 => arrtery.Problem { cause: .Unclear, said: "$at sent more than ${size(ask.most)}" }
+        12 => arrtery.Problem { cause: .Setup, said: "$at does not support https. Check the address." }
+        13 if ask.url.starts_with("http://") => arrtery.Problem { cause: .Offline, said: "$at closed the connection. Try https:// in the address." }
         _ => trouble_with(why, code, at, ask.wait_ms)
     }
 }
@@ -126,7 +126,7 @@ priv fn web_snag(why: i32, code: i32, at: str, ask: arrtery.Ask) -> arrtery.Snag
 pub const STOPPING: str = "arrtery is stopping"
 
 /// What went wrong with a connection, whatever is spoken on it. The numbers are the list in web.h.
-fn trouble_with(why: i32, code: i32, at: str, wait_ms: u64) -> arrtery.Snag needs { C } {
+fn trouble_with(why: i32, code: i32, at: str, wait_ms: u64) -> arrtery.Problem needs { C } {
     let (cause, said): (arrtery.Cause, str) = match why {
         1 => (.Setup, "$at redirects to an invalid address")
         2 => (.Setup, "Development build: $at is not on this machine. Set ARRTERY_ALLOW_REAL=1 to allow it.")
@@ -147,7 +147,7 @@ fn trouble_with(why: i32, code: i32, at: str, wait_ms: u64) -> arrtery.Snag need
         18 => (.Setup, "Blocked redirect to $at in your own network")
         _ => (.Unclear, "Talking to $at failed: ${curl_words(code)}.")
     }
-    arrtery.Snag { cause, said }
+    arrtery.Problem { cause, said }
 }
 priv fn curl_words(code: i32) -> str needs { C } {
     let out: Vec<u8> = Vec.filled(256, 0)

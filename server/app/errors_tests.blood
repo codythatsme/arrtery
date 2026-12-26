@@ -1,0 +1,48 @@
+namespace app
+
+/// contract/ holds one example of every answer. These are the ones arrtery gives so far.
+fn like_the_example<T: std.Json>(file: str, value: T) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.format_pretty(std.json.encode(value))?.trim() == std.sys.Fs.read_text("contract/$file")?.trim()
+}
+
+test "answers have the shape of the examples" {
+    provide { std.sys.Host } {
+        assert like_the_example("state.new.json", State { version: "0.1.0", setup: "owner", signed_in: false, dry_run: .None, build: .None })?
+        assert like_the_example("updates.json", updates_said(store.Updates { tell: false, newest: "", link: "", out: 0, looked: 0, problem: "" }, "Run the install command again on the server"))?
+        assert like_the_example("error.json", Refusal { error: ErrorBody { code: "wrong_password", said: "Wrong name or password", field: .Some("password") } })?
+    }
+}
+
+test "a number too large to be anything's is none" {
+    assert number_from("7") == .Some(7) && number_from("9000000000000000") == .Some(9_000_000_000_000_000)
+    for wild in ["9000000000000001", "18446744073709551615", "18446744073709551616", "-1", "", "x", "1e3"] { assert number_from(wild) is .None }
+    for (json, wild) in [("{\"a\": 18446744073709551615}", true), ("[1, 1e19]", true), ("{\"a\": \"18446744073709551615\", \"b\": 4.5}", false), ("{\"a\\\"\": \"\\\\\", \"b\": 9999999999999999999}", true), ("{\"e1\": true, \"b\": 123456789012345678}", false), ("", false)] {
+        assert has_wild_number(std.bytes.of_str(json)) == wild
+    }
+}
+
+/// Read into our own type and written again, nothing may be lost, added or moved.
+fn holds<T: std.Json>(file: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    like_the_example(file, std.json.decode<T>(std.sys.Fs.read_text("contract/$file")?)?)?
+}
+
+test "every answer about signing in and settings has the shape of its example" {
+    provide { std.sys.Host } {
+        for file in ["state.json", "state.new.json", "state.setup.json", "state.signed_out.json"] { assert holds<State>(file)? }
+        assert holds<SignedIn>("session.json")? && holds<PasswordChanged>("owner.changed.json")? && holds<Nothing>("done.json")?
+        assert holds<Keys>("keys.json")? && holds<NewKey>("key.json")?
+        assert holds<Folders>("folders.json")? && holds<Folders>("folders.empty.json")? && holds<Browse>("browse.json")?
+        assert holds<Parts>("parts.json")? && holds<Connections>("connections.json")? && holds<ConnectionSaid>("connection.json")?
+        assert holds<ConnectionTest>("try.json")? && holds<ConnectionTest>("try.failed.json")?
+        assert holds<DoorSaid>("door.json")? && holds<PassedSaid>("door.waiting.json")? && holds<PassedSaid>("door.passed.json")?
+        assert holds<QualitySaid>("quality.json")? && holds<Languages>("languages.json")? && holds<AdvancedSaid>("advanced.json")?
+        assert holds<Health>("health.json")? && holds<Health>("health.trouble.json")?
+        assert holds<BackupsSaid>("backups.json")? && holds<BackupsSaid>("backups.none.json")? && holds<UpdatesSaid>("updates.newer.json")?
+    }
+}
+
+test "a refusal says that no field is to blame, and is never kept" {
+    let r = refuse(404, "nothing", "Not found")
+    assert r.status == 404 && r.header("Cache-Control") == .Some("no-store")
+    assert std.text.from_utf8_lossy(r.body.as_bytes()) == "{\"error\":{\"code\":\"nothing\",\"said\":\"Not found\",\"field\":null}}"
+}

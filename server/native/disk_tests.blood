@@ -1,7 +1,7 @@
 namespace native
 
 fn text_at(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
-fn trouble_of(r: Result<(), DiskTrouble>) -> Option<DiskWhy> { if r is .Err(t) { .Some(t.why) } else { .None } }
+fn trouble_of(r: Result<(), DiskError>) -> Option<DiskErrorKind> { if r is .Err(t) { .Some(t.why) } else { .None } }
 
 test "room, and whether two folders share a disk" {
     provide { std.sys.Host, C } { provide { Disk.Real } {
@@ -13,8 +13,8 @@ test "room, and whether two folders share a disk" {
         std.sys.Fs.create_dir("$dir/a")?
         assert Disk.together(dir, "$dir/a")?
         assert !Disk.together(dir, "/dev")?          // always a disk of its own
-        assert (try Disk.room("$dir/no")) is .Err(DiskTrouble { why: .Missing, .. })
-        assert (try Disk.together(dir, "$dir/no")) is .Err(DiskTrouble { why: .Missing, .. })
+        assert (try Disk.room("$dir/no")) is .Err(DiskError { why: .Missing, .. })
+        assert (try Disk.together(dir, "$dir/no")) is .Err(DiskError { why: .Missing, .. })
     } }
 }
 
@@ -28,7 +28,7 @@ test "whether a folder may be written to is known without writing" {
         // Nothing is shut to root, so ask the disk what is true.
         let true_answer = (try std.sys.Fs.create_dir("$dir/shut/a")) is .Ok(_)
         assert Disk.may_write("$dir/shut")? == true_answer
-        assert (try Disk.may_write("$dir/no")) is .Err(DiskTrouble { why: .Missing, .. })
+        assert (try Disk.may_write("$dir/no")) is .Err(DiskError { why: .Missing, .. })
     } }
 }
 
@@ -71,7 +71,7 @@ test "a rename replaces only when told to" {
         Disk.settle("$dir/other")?
         assert text_at("$dir/other")? == "new"
         let gone = try Disk.rename("$dir/no", "$dir/x", false)
-        assert gone is .Err(DiskTrouble { why: .Missing, .. })
+        assert gone is .Err(DiskError { why: .Missing, .. })
     } }
 }
 
@@ -179,12 +179,12 @@ test "a piece of a file is read from where it is asked, and never through a link
         let r = Disk.read_begin("$dir/a", false, true)?
         assert r.bytes == 10 && Disk.read_some(r, 3, 4)? == b"3456" && Disk.read_some(r, 8, 100)? == b"89" && Disk.read_some(r, 10, 1)?.is_empty() && Disk.read_some(r, std.u64.MAX, 1)?.is_empty()
         Disk.read_end(r)
-        assert (try Disk.read_begin("$dir/link", false, true)) is .Err(DiskTrouble { why: .Unfit, .. })
+        assert (try Disk.read_begin("$dir/link", false, true)) is .Err(DiskError { why: .Unfit, .. })
         let l = Disk.read_begin("$dir/link", true, true)?
         assert l.bytes == 10
         Disk.read_end(l)
-        assert (try Disk.read_begin(dir, true, true)) is .Err(DiskTrouble { why: .Unfit, .. })
-        assert (try Disk.read_begin("$dir/no", true, true)) is .Err(DiskTrouble { why: .Missing, .. })
+        assert (try Disk.read_begin(dir, true, true)) is .Err(DiskError { why: .Unfit, .. })
+        assert (try Disk.read_begin("$dir/no", true, true)) is .Err(DiskError { why: .Missing, .. })
     } }
 }
 test "two files are the same when all of their bytes are" {
@@ -202,7 +202,7 @@ test "two files are the same when all of their bytes are" {
         assert !same_bytes("$dir/a", "$dir/c", { _ => true })?
         std.sys.Fs.write("$dir/c", [1])?
         assert !same_bytes("$dir/a", "$dir/c", { _ => true })?
-        assert (try same_bytes("$dir/a", "$dir/b", { _ => false })) is .Err(DiskTrouble { why: .Stopped, .. })
+        assert (try same_bytes("$dir/a", "$dir/b", { _ => false })) is .Err(DiskError { why: .Stopped, .. })
     } }
 }
 test "a new folder and a new file may be used by whoever may use the folder around them" {
@@ -221,9 +221,9 @@ test "a new folder and a new file may be used by whoever may use the folder arou
             Disk.fit("$dir/$above/a/f")?
             assert std.sys.Fs.stat("$dir/$above/a/f")?.mode & 0o777 == file
         }
-        assert (try Disk.folder("$dir/no/a")) is .Err(DiskTrouble { why: .Missing, .. })
+        assert (try Disk.folder("$dir/no/a")) is .Err(DiskError { why: .Missing, .. })
         std.sys.Fs.write("$dir/f", [1])?
-        assert (try Disk.folder("$dir/f")) is .Err(DiskTrouble { why: .Taken, .. })
+        assert (try Disk.folder("$dir/f")) is .Err(DiskError { why: .Taken, .. })
         // It is a program of somebody's, and stays one.
         chmod("$dir/f", 0o750)?
         chmod(dir, 0o755)?
@@ -246,7 +246,7 @@ test "what is taken away is that and nothing else" {
         std.sys.Fs.symlink("$dir/full", "$dir/link")?
         assert Disk.remove("$dir/link")? && std.sys.Fs.exists("$dir/full/a")?
         assert !Disk.remove("$dir/link")?
-        assert (try Disk.remove("$dir/full")) is .Err(DiskTrouble { why: .Taken, .. })
+        assert (try Disk.remove("$dir/full")) is .Err(DiskError { why: .Taken, .. })
         assert Disk.remove("$dir/full/a")? && Disk.remove("$dir/full/deep")? && Disk.remove("$dir/full")?
         assert !std.sys.Fs.exists("$dir/full")?
     } }

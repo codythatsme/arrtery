@@ -29,8 +29,8 @@ class Ours(Fetching):
         # Before its engine is there nobody can be asked, and the test is skipped in a moment.
         return super().connect(part, service, **more)
 
-    def snag(self):
-        return next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids["sabnzbd"])["snag"]
+    def problem(self):
+        return next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids["sabnzbd"])["problem"]
 
     def servers(self, *more, **first):
         """Changes what is connected: the first server's settings, and one more for each of `more`."""
@@ -126,8 +126,8 @@ class Articles(Ours):
         p = self.mock("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-FRESH", group="FRESH", bytes=5_900_000_000, sites=["newznab"])
         self.mock("articles/" + p["id"], young="20m")
         id = self.ask_for("copperwing")
-        o = self.eventually(lambda: [o for o in self.orders()["now"] if o["snag"] and o["snag"]["cause"] == "supply"], wait=30)[0]
-        self.assertTrue(o["snag"]["said"])
+        o = self.eventually(lambda: [o for o in self.downloads()["now"] if o["problem"] and o["problem"]["cause"] == "supply"], wait=30)[0]
+        self.assertTrue(o["problem"]["said"])
         # It asks again every ten minutes, and each time a part of it may still be missing.
         self.eventually(lambda: self.units(id)[""]["status"] == "here" or not self.mock("clock", advance="5m"), wait=60, every=1, what="it to arrive")
         self.assertEqual(self.blamed(), [])
@@ -189,12 +189,12 @@ class Servers(Ours):
             self.eventually(lambda: self.news_of()["articles"] > before + 2, wait=30)
             self.mock("trouble", service="news", how=how)
             self.mock("news", server="news", hang_up=1)
-            self.assertEqual(self.eventually(lambda: self.snag(), wait=60, what="it to be missed: " + how)["cause"], "offline")
+            self.assertEqual(self.eventually(lambda: self.problem(), wait=60, what="it to be missed: " + how)["cause"], "offline")
             self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
             self.mock("trouble", method="DELETE")
             self.usenet.set(seconds=2)
             # It is asked again after a while, and less and less often: ten minutes is the longest.
-            self.eventually(lambda: self.snag() is None or not self.mock("clock", advance="1m"), wait=60, every=1, what="it to be well again: " + how)
+            self.eventually(lambda: self.problem() is None or not self.mock("clock", advance="1m"), wait=60, every=1, what="it to be well again: " + how)
             self.ready(id)
         self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1]))
 
@@ -218,7 +218,7 @@ class Servers(Ours):
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.news_of()["articles"] > 2)
         self.mock("news", server="news", password="another", hang_up=1)
-        self.assertEqual(self.eventually(lambda: self.snag(), wait=40)["cause"], "login")
+        self.assertEqual(self.eventually(lambda: self.problem(), wait=40)["cause"], "login")
         self.mock("clock", advance="1d")
         self.never(lambda: self.blamed(), wait=2)
         asked = self.news_of()["ever_open"]
@@ -233,12 +233,12 @@ class Servers(Ours):
         self.mock("news", server="news", allowance=100_000)
         self.only()
         id = self.ask_for("copperwing")
-        snag = self.eventually(lambda: self.snag(), wait=40)
-        self.assertIn("used up", snag["said"])
+        problem = self.eventually(lambda: self.problem(), wait=40)
+        self.assertIn("used up", problem["said"])
         self.assertEqual(self.blamed(), [])
         self.mock("news", server="news", allowance=None)
         # The last of its connections may hear that it is used up while the clock moves, and then it waits from there on.
-        self.eventually(lambda: self.snag() is None or not self.mock("clock", advance="1h"), wait=60, every=1, what="it to be asked again")
+        self.eventually(lambda: self.problem() is None or not self.mock("clock", advance="1h"), wait=60, every=1, what="it to be asked again")
         self.ready(id)
 
     def test_one_that_lets_us_in_and_then_refuses_blames_no_upload(self):
@@ -248,13 +248,13 @@ class Servers(Ours):
                 self.mock("news", server="news", body=says)
                 before = self.news_of()["ever_open"]
                 id = self.ask_for(title)
-                self.assertEqual(self.eventually(lambda: self.snag(), wait=40)["cause"], cause)
+                self.assertEqual(self.eventually(lambda: self.problem(), wait=40)["cause"], cause)
                 self.never(lambda: self.blamed(), wait=3)
                 self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
                 # Each of its connections finds out, and after that one at a time.
                 self.assertLessEqual(self.news_of()["ever_open"], before + 24)
                 self.mock("news", server="news", body="none")
-                self.eventually(lambda: self.snag() is None or not self.mock("clock", advance="5m"), wait=60, every=1, what="it to be well again")
+                self.eventually(lambda: self.problem() is None or not self.mock("clock", advance="5m"), wait=60, every=1, what="it to be well again")
                 self.ready(id)
         self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1, 1]))
 
@@ -267,12 +267,12 @@ class Servers(Ours):
         for again, others in ((False, ("slow-thunder", "marrow-and-tin")), (True, ("two-moons",))):
             if again:
                 self.server.restart()
-            self.eventually(lambda: "accepts the sign-in but refuses downloads" in (self.snag() or {"said": ""})["said"], wait=60, what="it to be refused")
+            self.eventually(lambda: "accepts the sign-in but refuses downloads" in (self.problem() or {"said": ""})["said"], wait=60, what="it to be refused")
             self.assertIn("accepts the sign-in but refuses downloads", self.eventually(lambda: self.said(id)))
             self.mock("clock", advance="1m")
             for title in others:
                 self.ready(self.ask_for(title), wait=60)
-            self.assertIsNone(self.snag())
+            self.assertIsNone(self.problem())
             self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
             self.assertEqual(self.blamed(), [])
         # The server comes round, and so does the film.
@@ -293,7 +293,7 @@ class Servers(Ours):
         self.servers(allowance="0.0001")
         self.only()
         id = self.ask_for("copperwing")
-        self.eventually(lambda: self.snag(), wait=40, what="it to stop")
+        self.eventually(lambda: self.problem(), wait=40, what="it to stop")
         sent = self.settles(lambda: self.news_of()["sent"], still=1, what="the last ones that were asked for")
         self.assertLess(sent, 150_000)
         self.server.restart(gently=True)
@@ -323,8 +323,8 @@ class Servers(Ours):
         self.usenet.set(seconds=8)
         self.only()
         self.ask_for("copperwing")
-        o = self.eventually(lambda: [o for o in self.orders()["now"] if o["rate"] and o["left_s"] is not None], wait=30)[0]
-        self.assertEqual((o["grabber"], o["said"], o["status"]), ("Usenet", "Downloading", "fetching"))
+        o = self.eventually(lambda: [o for o in self.downloads()["now"] if o["rate"] and o["left_s"] is not None], wait=30)[0]
+        self.assertEqual((o["downloader"], o["said"], o["status"]), ("Usenet", "Downloading", "fetching"))
         self.assertAlmostEqual(o["left_s"] * o["rate"], o["bytes"] - o["got"], delta=o["bytes"] / 5)
 
 
@@ -403,13 +403,13 @@ class MovingOver(Ours):
         self.assertEqual(self.units(c)[""]["status"], "fetching")
         self.usenet.set(seconds=1)
         self.ready(c)
-        self.eventually(lambda: not self.usenet.history() and self.orders()["now"] == [])
+        self.eventually(lambda: not self.usenet.history() and self.downloads()["now"] == [])
         # Nobody misses it, and nothing is fetched for the second time.
         self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
         self.ready(self.ask_for("seven-umbrellas"))
         self.server.restart()
-        self.eventually(lambda: not self.orders()["now"])
-        self.never(lambda: self.orders()["now"], wait=2)
+        self.eventually(lambda: not self.downloads()["now"])
+        self.never(lambda: self.downloads()["now"], wait=2)
         self.assertEqual((len(self.usenet.given()), len(ours.given())), (4, 2))
         self.assertEqual({n for n in list(self.usenet.given().values()) + list(ours.given().values())}, {1})
         self.assertEqual(len(self.on_disk(self.films)), 6)
@@ -433,7 +433,7 @@ class MovingOver(Ours):
         self.ask_for("copperwing")
         self.eventually(lambda: len(self.usenet.queue()) == 1)
         self.play("moving-over")
-        self.assertEqual({c["part"] for c in self.api("GET", "/api/connections")["connections"] if c["role"] == "grabber"}, {"usenet"})
+        self.assertEqual({c["part"] for c in self.api("GET", "/api/connections")["connections"] if c["role"] == "downloader"}, {"usenet"})
         self.assertEqual(len(self.on_disk(self.films)), 2)
         self.assertEqual(self.blamed(), [])
         self.no_strangers()

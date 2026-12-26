@@ -1,0 +1,53 @@
+namespace app
+
+fn find_it(name: str) -> ToSource { .Find { query: arrtery.Query { want: .Words, names: [name.clone()] }, after: "" } }
+fn asked_for(x: Option<(u64, ToSource)>) -> str {
+    let .Some(y) = x else { return "nobody" }
+    match y.1 { .Find { query, .. } => query.names[0].clone(), .Fetch { key } => key.clone() }
+}
+test "what is asked for tonight goes first, then who came first, and each is taken once" {
+    let q = QueryQueue {}
+    assert stand(mut q, 1, find_it("too early"), 0) == 0
+    let _ = open_line(mut q, 1, true)
+    let _ = open_line(mut q, 2, true)
+    for (source, name, rank) in [(1u64, "old", 2u64), (1, "older", 2), (2, "elsewhere", 0), (1, "tonight", 0)] { let _ = stand(mut q, source, find_it(name), rank) }
+    let taken: Vec<str> = []
+    for _ in 0..4 { taken.push(asked_for(take_next(mut q, 1))) }
+    assert taken == ["tonight", "old", "older", "nobody"] && asked_for(take_next(mut q, 2)) == "elsewhere"
+}
+test "whoever stands in a line that closes is told, and whoever comes later too" {
+    let q = QueryQueue {}
+    let _ = open_line(mut q, 1, true)
+    let _ = open_line(mut q, 2, true)
+    let (a, b) = (stand(mut q, 1, find_it("a"), 0), stand(mut q, 2, find_it("b"), 0))
+    assert open_line(mut q, 1, false) == [a] && collect(mut q, b) is .None
+    assert collect(mut q, a) is .Some(x) && x is .Problem { problem } && problem.cause == .Offline
+    assert stand(mut q, 1, find_it("c"), 0) == 0
+}
+/// Answers everything with what was asked.
+fn echo(source: u64) needs { SourceQueues, TaskSignals } {
+    SourceQueues.open(source, true)
+    TaskSignals.wake("ready")
+    while TaskSignals.rest("source $source", 60_000) {
+        while SourceQueues.next(source) is .Some(q) { SourceQueues.answer(q.0, .Page { page: arrtery.Page { offers: [], more: asked_for(.Some(q)) } }) }
+    }
+}
+fn ask_many(from: u64) -> u64 needs { core.Sources } {
+    let right: u64 = 0
+    for i in from..from + 25 { if (try core.Sources.find(core.ConnectionId { n: 1 }, arrtery.Query { want: .Words, names: ["$i"] }, "")) is .Ok(p) && p.more == "$i" { right += 1 } }
+    right
+}
+test "many ask at once, and each gets its own answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { TaskSignals.Kept, SourceQueues.Kept, Sources.Lined(1) } {
+        let total: u64 = 0
+        scope {
+            let serving = fork { echo(1) }
+            let _ = TaskSignals.rest("ready", 5_000)
+            let (a, b, c) = all { ask_many(0), ask_many(100), ask_many(200) }
+            total = a + b + c
+            TaskSignals.close()
+            serving.join_ok()
+        }
+        assert total == 75
+    } }
+}

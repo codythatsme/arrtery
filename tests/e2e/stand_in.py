@@ -79,7 +79,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             for n in range(3):
-                self.wfile.write('event: changed\ndata: {{"what": ["orders", "title:{}"]}}\n\n'.format(n).encode())
+                self.wfile.write('event: changed\ndata: {{"what": ["downloads", "title:{}"]}}\n\n'.format(n).encode())
             return
         else:
             return self.refuse(404, "nothing", "Not found")

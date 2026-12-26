@@ -41,7 +41,7 @@ pub fn parts() -> Vec<arrtery.Part> {
 
 /// Lives for as long as the settings stay the same, so it may remember things between two messages.
 pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
-    fn tell(note: arrtery.Note) -> () fails { arrtery.Snag } {
+    fn tell(note: arrtery.Note) -> () fails { arrtery.Problem } {
         let a = arrtery.Web.send(arrtery.Ask {
             method: "POST", url: "${arrtery.address(kit.setting("address"), "/say")}/say"
             headers: [arrtery.Pair { key: "X-Key", value: kit.setting("key") }, arrtery.Pair { key: "Content-Type", value: "text/plain" }]
@@ -49,9 +49,9 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
         })?
         match a.status {
             200 | 204 => {}
-            401 | 403 => fail arrtery.Snag { cause: .Login, said: "Doorbell rejects this key" }
-            404 => fail arrtery.Snag { cause: .Setup, said: "Not a doorbell. Check the address." }
-            _ => fail arrtery.Snag { cause: .Offline, said: "Doorbell error ${a.status}" }
+            401 | 403 => fail arrtery.Problem { cause: .Login, said: "Doorbell rejects this key" }
+            404 => fail arrtery.Problem { cause: .Setup, said: "Not a doorbell. Check the address." }
+            _ => fail arrtery.Problem { cause: .Offline, said: "Doorbell error ${a.status}" }
         }
     }
 }
@@ -64,12 +64,12 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 - **`Kit`** has what was typed, and a folder of your own (`kit.home`) for what may get lost.
 - **`arrtery.Web`** is the only way out. It checks certificates, ends in time, and never puts a secret into what it reports.
 - **A request that only asks says `changes: false`.** In a dry run (**Settings, Dry run**) no other request is sent: it fails with the cause `Paused`. That is not an error. A look that would only have tidied up something goes on without it, or whoever is asked counts as broken for as long as the dry run lasts. Whatever leaves everything over there as it was is one that asks, signing in included.
-- **When something goes wrong** there are two things to say. A `Snag` is trouble on our side: `cause` decides whether arrtery waits, asks the owner or tries again later, and `said` is shown as it is, so write it for somebody who has never run a server. A `Fault` is about one upload that is no good. Only what fetches or hands over uploads has that one. When parts did not come because somebody who may have them could not be asked, that is the flaw `Unasked`: the upload may be fine tomorrow.
+- **When something goes wrong** there are two things to say. A `Problem` is trouble on our side: `cause` decides whether arrtery waits, asks the owner or tries again later, and `said` is shown as it is, so write it for somebody who has never run a server. A `Fault` is about one upload that is no good. Only what fetches or hands over uploads has that one. When parts did not come because somebody who may have them could not be asked, that is the fault kind `Unasked`: the upload may be fine tomorrow.
 
 | Role | The service you fill in | Look at |
 |---|---|---|
 | `Source` | knows which uploads there are | [`newznab`](../server/extensions/newznab/) |
-| `Grabber` | fetches one and hands over its files | [`sabnzbd`](../server/extensions/sabnzbd/) |
+| `Downloader` | fetches one and hands over its files | [`sabnzbd`](../server/extensions/sabnzbd/) |
 | `MediaServer` | plays the library, and says who watches | [`jellyfin`](../server/extensions/jellyfin/), [`plex`](../server/extensions/plex/) |
 | `Requests` | has lists of what people would like | [`plex`](../server/extensions/plex/) |
 | `Subtitles` | finds subtitles | [`opensubtitles`](../server/extensions/opensubtitles/) |
@@ -78,7 +78,7 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 
 What each function has to do is written beside it, in [`server/arrtery/`](../server/arrtery/). Some have a default for those that cannot do it. `MediaServer.held` is one: a media server mostly knows what every file is, and says so a portion at a time, as a place of ours with the numbers that others know the film or the show by. It also says where each file lies in its own writing (`there`), whether or not that is a place of ours: from that arrtery finds out what it calls our folders, and nobody has to type it in. arrtery asks when it cannot tell itself, and takes it for evidence, and no more. One that leaves it out knows nothing, and nothing else changes.
 
-A Grabber that fetches by itself, without another program, is an engine, such as [`usenet`](../server/extensions/usenet/). It gets `arrtery.Line`, a connection that speaks whatever the engine does, and `arrtery.Bench`, two folders to work in, and does its work in `Grabber.work`.
+A Downloader that fetches by itself, without another program, is an engine, such as [`usenet`](../server/extensions/usenet/). It gets `arrtery.Line`, a connection that speaks whatever the engine does, and `arrtery.Bench`, two folders to work in, and does its work in `Downloader.work`.
 
 ## 3. Tests, without the real thing
 
@@ -96,7 +96,7 @@ fn kit() -> arrtery.Kit {
     arrtery.Kit { settings, roots: [], home: "" }
 }
 /// What came of ringing it, when it answers with this.
-fn rung(status: u32) -> Option<arrtery.Snag> {
+fn rung(status: u32) -> Option<arrtery.Problem> {
     let expected = arrtery.Exchange { method: "POST", url: "http://192.0.2.44/say", sends: [arrtery.Pair { key: "X-Key", value: "s3cret" }], body: .Some(b"Copperwing is here"), status }
     provide { arrtery.Web.Canned([expected]), Doorbell(kit()) } {
         (try arrtery.Notifier.tell(arrtery.Note { subject: "Copperwing is here", words: "It can be watched now." })).err()
@@ -107,8 +107,8 @@ test "it says the subject, once, with its key" { assert rung(204) == .None }
 
 test "what goes wrong is said in words, and never with the key" {
     for (status, cause) in [(401u32, arrtery.Cause.Login), (404, .Setup), (503, .Offline)] {
-        let snag = rung(status) ?? { fail std.NotFound {} }
-        assert snag.cause == cause && !snag.said.contains("s3cret")
+        let problem = rung(status) ?? { fail std.NotFound {} }
+        assert problem.cause == cause && !problem.said.contains("s3cret")
     }
 }
 ```
@@ -117,7 +117,7 @@ test "what goes wrong is said in words, and never with the key" {
 ./dev slot blood test doorbell
 ```
 
-Every role also has laws that all extensions of its kind keep: a message arrives once, a job is found under its order's number, a site that is down blames no upload. They are in [`server/trial/`](../server/trial/), and `mock_tests.blood` in the bundled extensions shows how to run yours through them, against the [mock server](mock-server.md). If you want yours to come with arrtery, it has to keep them.
+Every role also has laws that all extensions of its kind keep: a message arrives once, a job is found under its download's number, a site that is down blames no upload. They are in [`server/trial/`](../server/trial/), and `mock_tests.blood` in the bundled extensions shows how to run yours through them, against the [mock server](mock-server.md). If you want yours to come with arrtery, it has to keep them.
 
 ## 4. Tell arrtery that it is there
 

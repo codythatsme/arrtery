@@ -1,0 +1,107 @@
+/// One line in front of each source. Whoever wants to know something stands in it, and the task that looks after the
+/// source answers one after the other: a site is never asked two things at once, and what is asked for tonight does not
+/// wait behind a back catalogue.
+namespace app
+
+pub enum ToSource { Find { query: arrtery.Query, after: str }, Fetch { key: str } }
+pub enum FromSource { Page { page: arrtery.Page }, Payload { payload: arrtery.Payload }, Fault { fault: arrtery.Fault }, Problem { problem: arrtery.Problem } }
+
+struct QueuedQuery { ticket: u64, source: u64, rank: u64, what: ToSource, taken: bool = false, answer: Option<FromSource> = .None }
+struct QueryQueue { last: u64 = 0, all: Vec<QueuedQuery> = [], open: Vec<u64> = [] }
+
+pub shareable service SourceQueues {
+    /// Waits for the answer. `rank`: smaller goes first.
+    fn ask(source: u64, what: ToSource, rank: u64) -> FromSource
+    // For the task that looks after a source.
+    fn next(source: u64) -> Option<(u64, ToSource)>
+    fn answer(ticket: u64, a: FromSource)
+    fn open(source: u64, on: bool)
+}
+/// Nobody waits longer than this: a source that takes a minute for each question has a long line.
+const LONGEST_LINE_S: u64 = 180
+
+pub layer SourceQueues.Kept: SourceQueues needs { TaskSignals, std.sys.Clock } {
+    let queue: std.sync.Mutex<QueryQueue> = no_queue()
+    defer drop_queue(move queue)
+    fn ask(source: u64, what: ToSource, rank: u64) -> FromSource {
+        let ticket: u64 = queue.with { mut q => stand(mut q, source, what, rank) }
+        if ticket == 0 { return .Problem { problem: arrtery.Problem { cause: .Offline, said: "Site is not connected" } } }
+        let name = "answer $ticket"
+        let end = std.sys.Clock.now() + LONGEST_LINE_S * 1_000_000_000
+        TaskSignals.wake("source $source")
+        let got: Option<FromSource> = .None
+        while got is .None {
+            let now = std.sys.Clock.now()
+            if now >= end || !TaskSignals.rest(name, (end - now) / 1_000_000 + 1) { break }
+            got = queue.with { mut q => collect(mut q, ticket) }
+        }
+        queue.with { mut q => q.all.retain({ s => s.ticket != ticket }) }
+        TaskSignals.leave(name)
+        got ?? .Problem { problem: arrtery.Problem { cause: .Offline, said: if TaskSignals.open() { "Timed out" } else { native.STOPPING } } }
+    }
+    fn next(source: u64) -> Option<(u64, ToSource)> { queue.with { mut q => take_next(mut q, source) } }
+    fn answer(ticket: u64, a: FromSource) {
+        queue.with { mut q => { if q.all.find_index({ s => s.ticket == ticket }) is .Some(i) { q.all[i].answer = .Some(a.clone()) } } }
+        TaskSignals.wake("answer $ticket")
+    }
+    fn open(source: u64, on: bool) {
+        let left: Vec<u64> = queue.with { mut q => open_line(mut q, source, on) }
+        for t in left { TaskSignals.wake("answer $t") }
+    }
+}
+fn no_queue() -> std.sync.Mutex<QueryQueue> { std.sync.Mutex.new(QueryQueue {}) }
+fn drop_queue(move q: std.sync.Mutex<QueryQueue>) { let _ = std.sync.Mutex.into_inner(move q) }
+fn stand(mut q: QueryQueue, source: u64, what: ToSource, rank: u64) -> u64 {
+    if !q.open.contains(source) { return 0 }
+    q.last += 1
+    q.all.push(QueuedQuery { ticket: q.last, source, rank, what: what.clone() })
+    q.last
+}
+fn collect(mut q: QueryQueue, ticket: u64) -> Option<FromSource> { if q.all.find({ s => s.ticket == ticket }) is .Some(s) { s.answer.clone() } else { .None } }
+fn take_next(mut q: QueryQueue, source: u64) -> Option<(u64, ToSource)> {
+    let best: Option<u64> = .None
+    for i in 0..q.all.len() {
+        let s = q.all[i]
+        if s.source != source || s.taken { continue }
+        if best is .Some(b) && q.all[b].rank <= s.rank { continue }
+        best = .Some(i)
+    }
+    let .Some(i) = best else { return .None }
+    q.all[i].taken = true
+    .Some((q.all[i].ticket, q.all[i].what.clone()))
+}
+/// Closing a line answers everybody in it. Those whose numbers come back have to be woken.
+fn open_line(mut q: QueryQueue, source: u64, on: bool) -> Vec<u64> {
+    q.open.retain({ s => s != source })
+    if on {
+        q.open.push(source)
+        return []
+    }
+    let out: Vec<u64> = []
+    for s in mut q.all {
+        if s.source != source || s.answer is .Some(_) { continue }
+        s.answer = .Some(.Problem { problem: arrtery.Problem { cause: .Offline, said: "Site was changed during the search" } })
+        out.push(s.ticket)
+    }
+    out
+}
+
+/// The connected sources, as the core asks them. `rank`: how urgent it is to whoever provides this.
+pub layer Sources.Lined(rank: u64): core.Sources needs { SourceQueues } {
+    fn find(source: core.ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Problem } {
+        match SourceQueues.ask(source.n, .Find { query: query.clone(), after: after.clone() }, rank) {
+            .Page { page } => page.clone()
+            .Problem { problem } => fail problem.clone()
+            _ => fail out_of_turn()
+        }
+    }
+    fn fetch(source: core.ConnectionId, key: str) -> arrtery.Payload fails { arrtery.Fault, arrtery.Problem } {
+        match SourceQueues.ask(source.n, .Fetch { key: key.clone() }, rank) {
+            .Payload { payload } => payload.clone()
+            .Fault { fault } => fail fault.clone()
+            .Problem { problem } => fail problem.clone()
+            _ => fail out_of_turn()
+        }
+    }
+}
+fn out_of_turn() -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "Unexpected answer" } }

@@ -1,7 +1,7 @@
 namespace app
 
 fn client() -> arrtery.Part {
-    arrtery.Part { id: "attic", name: "Attic", role: .Grabber { accepts: [] }, settings: [
+    arrtery.Part { id: "attic", name: "Attic", role: .Downloader { accepts: [] }, settings: [
         arrtery.Setting { key: "address", label: "Address", needed: true, leads: true }
         arrtery.Setting { key: "key", label: "API key", help: "In Attic: Config.", input: .Secret, needed: true }
         arrtery.Setting { key: "second", label: "Second key", input: .Secret }
@@ -64,7 +64,7 @@ test "nor is it told to anybody who is only believed now" {
 }
 
 fn engine() -> arrtery.Part {
-    arrtery.Part { id: "engine", name: "Engine", role: .Grabber { accepts: [] }, several: "Server", settings: [
+    arrtery.Part { id: "engine", name: "Engine", role: .Downloader { accepts: [] }, several: "Server", settings: [
         arrtery.Setting { key: "address", label: "Address", needed: true, leads: true, each: true }
         arrtery.Setting { key: "name", label: "Name", needed: true, each: true }
         arrtery.Setting { key: "password", label: "Password", help: "It is in their mail.", input: .Secret, needed: true, each: true }
@@ -100,14 +100,14 @@ test "each of several keeps its own secret, wherever it stands now, and it goes 
 }
 test "of several only what is new is tried, each as if it were alone" {
     let one = [("address", "news.example"), ("name", "a"), ("password", "1"), ("folder", "/x")]
-    let two = Typed { part: engine(), name: "", settings: plain([("address", "news.example"), ("name", "a"), ("password", "1"), ("folder", "/x"), ("address.2", "other.example"), ("name.2", "b"), ("password.2", "2")]), id: .None, earned_name: "" }
+    let two = ConnectionInput { part: engine(), name: "", settings: plain([("address", "news.example"), ("name", "a"), ("password", "1"), ("folder", "/x"), ("address.2", "other.example"), ("name.2", "b"), ("password.2", "2")]), id: .None, earned_name: "" }
     assert one_by_one(two, Map.new()).map({ x => x.0 }) == [1, 2]
     assert one_by_one(two, plain(one)) == [(2u64, plain([("address", "other.example"), ("name", "b"), ("password", "2"), ("folder", "/x")]))]
     assert one_by_one(two, two.settings).map({ x => x.0 }) == [1, 2]
-    let wrong = did_not_work(engine(), plain(one), arrtery.Snag { cause: .Login, said: "No." }, 2)
+    let wrong = did_not_work(engine(), plain(one), arrtery.Problem { cause: .Login, said: "No." }, 2)
     assert wrong.field == .Some("password.2") && wrong.hints == ["It is in their mail."]
-    let kit = arrtery.Kit { settings: two.settings.clone(), roots: [], home: "" }
-    assert blanks(engine(), kit.settings.keys()).filter({ b => b.of.input is .Secret }).map({ b => kit.setting(b.key) }) == ["1", "2"]
+    let config = arrtery.PartConfig { settings: two.settings.clone(), roots: [], home: "" }
+    assert blanks(engine(), config.settings.keys()).filter({ b => b.of.input is .Secret }).map({ b => config.setting(b.key) }) == ["1", "2"]
 }
 
 test "an address that is a secret itself leads somewhere too" {
@@ -115,7 +115,7 @@ test "an address that is a secret itself leads somewhere too" {
     let kept = plain([("address", "https://bell.example/hook/7"), ("key", "old")])
     assert checked(bell, typed("{}"), .Some(kept.clone()), [])? == kept
     assert checked(bell, typed("{\"address\": \"https://bell.example/hook/8\"}"), .Some(kept.clone()), [])?.lookup("key") == .Some("old")
-    assert (try checked(bell, typed("{\"address\": \"http://127.0.0.1:9\"}"), .Some(kept), [])) is .Err(No { code: "say_again", field: "key", .. })
+    assert (try checked(bell, typed("{\"address\": \"http://127.0.0.1:9\"}"), .Some(kept), [])) is .Err(ApiError { code: "say_again", field: "key", .. })
 }
 
 test "every part says which of its settings decide where secrets go" {
@@ -138,8 +138,8 @@ test "a password inside an address is not said, and stays when the address does"
 }
 
 test "what others say of trouble is told without any secret, however they spell it" {
-    let kit = arrtery.Kit { settings: plain([("address", "http://rowan:hunter2hunter2@nas"), ("key", "ab+cd/efgh==")]), roots: [], home: "" }
-    let hidden = secrets_in("sabnzbd", kit)
+    let config = arrtery.PartConfig { settings: plain([("address", "http://rowan:hunter2hunter2@nas"), ("key", "ab+cd/efgh==")]), roots: [], home: "" }
+    let hidden = secrets_in("sabnzbd", config)
     assert hidden == ["hunter2hunter2", "ab+cd/efgh=="]
     for said in ["ab+cd/efgh==", "t=search&apikey=ab%2Bcd%2Fefgh%3D%3D&q=x", "ab%2bcd%2fefgh%3d%3d", "hunter2hunter2"] { assert !hush("Not this one: $said.", hidden).contains("efgh") && hush(said, hidden).contains("…") && !hush(said, hidden).contains("hunter2") }
 }
@@ -159,14 +159,14 @@ test "a site is called by its name, and no two are called the same" {
     assert site_name("https://api.example.org/api?x=1") == "example.org" && site_name("https://www.example.org:443") == "example.org:443"
     assert site_name("api.example.org") == "example.org" && site_name("http://me:secret@nas:8080/x") == "nas:8080" && site_name("") == ""
     let source = arrtery.Part { id: "site", name: "Newznab site", role: .Source }
-    let t = Typed { part: source, name: "", settings: plain([("address", "https://api.example.org")]), id: .None, earned_name: "" }
+    let t = ConnectionInput { part: source, name: "", settings: plain([("address", "https://api.example.org")]), id: .None, earned_name: "" }
     assert call_it(t, []) == "example.org"
     assert call_it(t, [linked("example.org")]) == "example.org 2"
-    let g = Typed { part: client(), name: "", settings: plain([("address", "http://nas:8080")]), id: .None, earned_name: "Loft" }
+    let g = ConnectionInput { part: client(), name: "", settings: plain([("address", "http://nas:8080")]), id: .None, earned_name: "Loft" }
     assert call_it(g, []) == "Attic"
     assert call_it(g, [linked("Attic")]) == "Attic (Loft)"
     assert call_it(g, [linked("Attic"), linked("Attic (Loft)")]) == "Attic (nas:8080)"
-    assert call_it(Typed { name: "Mine", ..g }, [linked("Mine")]) == "Mine"
+    assert call_it(ConnectionInput { name: "Mine", ..g }, [linked("Mine")]) == "Mine"
 }
 test "a site is called what it calls itself, and one of many behind one address says which it is" {
     let cases: Vec<(str, str, str)> = [
@@ -178,21 +178,21 @@ test "a site is called what it calls itself, and one of many behind one address 
     ]
     for (title, address, name) in cases { assert "$title $address: ${site_called(title, address)}" == "$title $address: $name" }
     // Two of one name are told apart all the same.
-    let t = Typed { part: arrtery.Part { id: "site", name: "A site", role: .Source }, name: "", settings: plain([("address", "https://harbour.example")]), id: .None, earned_name: "" }
+    let t = ConnectionInput { part: arrtery.Part { id: "site", name: "A site", role: .Source }, name: "", settings: plain([("address", "https://harbour.example")]), id: .None, earned_name: "" }
     assert call_it(t, [linked("Harbour Index")], "Harbour Index") == "Harbour Index (harbour.example)"
 }
-fn linked(name: str) -> store.Linked { store.Linked { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: "attic", name: name.clone() }, settings: Map.new(), found: Map.new() } }
+fn linked(name: str) -> store.SavedConnection { store.SavedConnection { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: "attic", name: name.clone() }, settings: Map.new(), found: Map.new() } }
 
 test "what did not work is said under the field that is wrong, with what to do about it" {
     let s = plain([("address", "http://localhost:8080"), ("key", "k")])
-    let wrong = did_not_work(client(), s, arrtery.Snag { cause: .Login, said: "No." })
+    let wrong = did_not_work(client(), s, arrtery.Problem { cause: .Login, said: "No." })
     assert !wrong.ok && wrong.field == .Some("key") && wrong.hints == ["In Attic: Config."]
-    assert did_not_work(client(), s, arrtery.Snag { cause: .Login, said: "No. Make a new one in Attic." }).hints.is_empty()
-    let gone = did_not_work(client(), s, arrtery.Snag { cause: .Offline, said: "No." })
+    assert did_not_work(client(), s, arrtery.Problem { cause: .Login, said: "No. Make a new one in Attic." }).hints.is_empty()
+    let gone = did_not_work(client(), s, arrtery.Problem { cause: .Offline, said: "No." })
     assert gone.field == .Some("address") && gone.hints.len() == 2 && gone.hints[1].contains("container")
-    assert did_not_work(client(), s, arrtery.Snag { cause: .Offline, said: "Too many questions.", until: 99 }).hints.is_empty()
-    assert did_not_work(client(), s, arrtery.Snag { cause: .Unclear, said: "Hm." }).field is .None
-    assert did_not_work(arrtery.Part { id: "x", name: "X", role: .Catalogue }, s, arrtery.Snag { cause: .Offline, said: "No." }).field is .None
+    assert did_not_work(client(), s, arrtery.Problem { cause: .Offline, said: "Too many questions.", until: 99 }).hints.is_empty()
+    assert did_not_work(client(), s, arrtery.Problem { cause: .Unclear, said: "Hm." }).field is .None
+    assert did_not_work(arrtery.Part { id: "x", name: "X", role: .Catalogue }, s, arrtery.Problem { cause: .Offline, said: "No." }).field is .None
 }
 
 test "every part arrtery has makes sense" {
@@ -211,37 +211,37 @@ test "every part arrtery has makes sense" {
 }
 
 test "who is asked again, and when" {
-    let grabber: arrtery.Role = .Grabber { accepts: [] }
-    let well = Minded { id: 1, asked: .Some(1_000) }
-    assert is_due(Minded { id: 1 }, .Source, .None, 1_000, 5_000)
-    assert !is_due(well, grabber, .None, 1_059, 5_000) && is_due(well, grabber, .None, 1_060, 5_000)
+    let downloader: arrtery.Role = .Downloader { accepts: [] }
+    let well = CrashRecord { id: 1, asked: .Some(1_000) }
+    assert is_due(CrashRecord { id: 1 }, .Source, .None, 1_000, 5_000)
+    assert !is_due(well, downloader, .None, 1_059, 5_000) && is_due(well, downloader, .None, 1_060, 5_000)
     assert !is_due(well, .Source, .None, 999_999, 5_000)
     // Something is wrong: soon at first, and then less often, but never less than every quarter of an hour.
-    let gone = arrtery.Snag { cause: .Offline, said: "" }
+    let gone = arrtery.Problem { cause: .Offline, said: "" }
     for (failed, wait) in [(0u32, 30u64), (1, 60), (3, 240), (5, 900), (90, 900)] {
-        let m = Minded { id: 1, asked: .Some(1_000), failed }
+        let m = CrashRecord { id: 1, asked: .Some(1_000), failed }
         assert !is_due(m, .Source, .Some(gone.clone()), 1_000 + wait - 1, 5_000) && is_due(m, .Source, .Some(gone.clone()), 1_000 + wait, 5_000)
     }
-    let later = arrtery.Snag { cause: .Offline, said: "", until: 6_000 }
+    let later = arrtery.Problem { cause: .Offline, said: "", until: 6_000 }
     assert !is_due(well, .Source, .Some(later.clone()), 9_000, 5_999) && is_due(well, .Source, .Some(later), 9_000, 6_000)
-    let key = arrtery.Snag { cause: .Login, said: "" }
-    assert !is_due(well, .Source, .Some(key.clone()), 5_000, 5_000) && is_due(well, grabber, .Some(key), 5_000, 5_000)
+    let key = arrtery.Problem { cause: .Login, said: "" }
+    assert !is_due(well, .Source, .Some(key.clone()), 5_000, 5_000) && is_due(well, downloader, .Some(key), 5_000, 5_000)
 }
 
 test "a ticket opens what it was made for, for as long as it lasts" {
-    provide { Doors.Kept } {
+    provide { PendingSignIns.Kept } {
         let none: Map<str, std.json.Value> = Map.new()
-        let one = arrtery.Earned { name: "Attic", settings: [arrtery.Pair { key: "address", value: "http://a" }, arrtery.Pair { key: "token", value: "1" }] }
-        let two = arrtery.Earned { name: "Cellar", settings: [arrtery.Pair { key: "address", value: "http://b" }, arrtery.Pair { key: "token", value: "2" }] }
-        Doors.begin("t", "plex", "77", 1_000)
-        assert Doors.earned("t", "plex", none, 1_000) is .None
-        Doors.earn("t", [one, two])
-        assert Doors.earned("t", "plex", none, 1_000) is .Some(e) && e.name == "Attic"
-        assert Doors.earned("t", "plex", typed("{\"address\": \"http://b\"}"), 1_000) is .Some(e) && e.name == "Cellar"
-        assert Doors.earned("t", "plex.watchlist", none, 1_000) is .Some(_)
-        assert Doors.earned("t", "jellyfin", none, 1_000) is .None && Doors.earned("u", "plex", none, 1_000) is .None
-        assert Doors.earned("t", "plex", none, 1_000 + OPEN_S) is .None
-        for i in 0..100 { Doors.begin("x$i", "plex", "", 1_000) }
-        assert Doors.find("x99", 1_000) is .Some(_) && Doors.find("x1", 1_000) is .None
+        let one = arrtery.SignInResult { name: "Attic", settings: [arrtery.Pair { key: "address", value: "http://a" }, arrtery.Pair { key: "token", value: "1" }] }
+        let two = arrtery.SignInResult { name: "Cellar", settings: [arrtery.Pair { key: "address", value: "http://b" }, arrtery.Pair { key: "token", value: "2" }] }
+        PendingSignIns.begin("t", "plex", "77", 1_000)
+        assert PendingSignIns.earned("t", "plex", none, 1_000) is .None
+        PendingSignIns.earn("t", [one, two])
+        assert PendingSignIns.earned("t", "plex", none, 1_000) is .Some(e) && e.name == "Attic"
+        assert PendingSignIns.earned("t", "plex", typed("{\"address\": \"http://b\"}"), 1_000) is .Some(e) && e.name == "Cellar"
+        assert PendingSignIns.earned("t", "plex.watchlist", none, 1_000) is .Some(_)
+        assert PendingSignIns.earned("t", "jellyfin", none, 1_000) is .None && PendingSignIns.earned("u", "plex", none, 1_000) is .None
+        assert PendingSignIns.earned("t", "plex", none, 1_000 + OPEN_S) is .None
+        for i in 0..100 { PendingSignIns.begin("x$i", "plex", "", 1_000) }
+        assert PendingSignIns.find("x99", 1_000) is .Some(_) && PendingSignIns.find("x1", 1_000) is .None
     }
 }

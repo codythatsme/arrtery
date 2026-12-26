@@ -3,19 +3,19 @@
 namespace app
 
 /// What a site of the mock server has under exactly this name.
-fn parcel_called(base: str, name: str) -> arrtery.Parcel needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag, arrtery.Fault } {
+fn payload_called(base: str, name: str) -> arrtery.Payload needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem, arrtery.Fault } {
     let settings = Map.new<str, str>()
     settings.insert("address", "$base/newznab/")
     settings.insert("key", "mock-newznab-key")
-    provide { newznab.Newznab(arrtery.Kit { settings, roots: [], home: "" }) } {
+    provide { newznab.Newznab(arrtery.PartConfig { settings, roots: [], home: "" }) } {
         for o in arrtery.Source.find(arrtery.Query { want: .Words, names: [name.clone()] }, "")?.offers { if o.title == name { return arrtery.Source.fetch(o.key)? } }
     }
-    fail arrtery.Snag { cause: .Unclear, said: "The mock server has no post called $name." }
+    fail arrtery.Problem { cause: .Unclear, said: "The mock server has no post called $name." }
 }
-fn order_post(base: str, title: core.TitleId, units: Vec<core.UnitId>, name: str) needs { arrtery.Web, core.Ledger, Now, std.sys.Clock } fails { arrtery.Snag, arrtery.Fault } {
-    let p = parcel_called(base, name)?
-    let o = core.Order { title, units: units.clone(), what: name.clone(), grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: name.clone(), prints: p.prints.clone(), look: .Some(.P1080), bytes: p.bytes, holds: units.len(), made: Now.seconds() }
-    assert core.Ledger.open(o, p, [], [])?.is_some()
+fn download_post(base: str, title: core.TitleId, units: Vec<core.UnitId>, name: str) needs { arrtery.Web, core.DownloadStore, Now, std.sys.Clock } fails { arrtery.Problem, arrtery.Fault } {
+    let p = payload_called(base, name)?
+    let o = core.Download { title, units: units.clone(), what: name.clone(), downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: name.clone(), prints: p.prints.clone(), resolution: .Some(.P1080), bytes: p.bytes, holds: units.len(), made: Now.seconds() }
+    assert core.DownloadStore.open(o, p, [], [])?.is_some()
 }
 
 test "from the downloader to the library: a film and a season, moved from one disk to another and known for what is in them" {
@@ -29,7 +29,7 @@ test "from the downloader to the library: a film and a season, moved from one di
             let about = std.json.Doc.parse(mock.look(base, "")?)?
             let home = std.sys.Fs.resolve(arrtery.text(about.root(), "home"))?
             for d in ["films", "tv"] { std.sys.Fs.create_dir_mode("$home/$d", 0o755)? }
-            provide { native.Disk.Mock(home), native.Db.Memory, Bell.Silent, Roots.Watched, Now.Of(""), Puts.Remembered, Disk.Rooted(true), store.Books, store.Shelves, Names.Read, core.Shelf.Filing } {
+            provide { native.Disk.Mock(home), native.Db.Memory, ChangeFeed.Silent, Roots.Watched, Now.Of(""), DownloadFolders.Remembered, Disk.Rooted(true), store.DbDownloads, store.DbLibrary, Names.Read, core.Filer.Filing } {
                 store.lay_out()?
                 for id in ROOTS { let _ = leave_mark("$home/$id", "mark-of-$id") }
                 store.set_roots(ROOTS[..].to_vec().map({ id => store.Root { id: id.clone(), path: "$home/$id", mark: "mark-of-$id" } }), false, 1)?
@@ -39,23 +39,23 @@ test "from the downloader to the library: a film and a season, moved from one di
                 for i in 1u32..=6 { list.push(arrtery.Episode { season: 2, episode: i, title: "", airs: "2010-01-0$i" }) }
                 let _ = store.keep_facts(film, "list", arrtery.Facts { name: arrtery.Name { kind: .Film, title: "Copperwing", year: .Some(2025) }, out: "2025-06-01" }, false, 2)?
                 let _ = store.keep_facts(show, "list", arrtery.Facts { name: arrtery.Name { kind: .Show, title: "Kettle & Co.", year: .Some(2009) }, episodes: list }, false, 2)?
-                let (.Some(f), .Some(s)) = (store.folio(film)?, store.folio(show)?) else { return }
-                order_post(base, film, f.units.map({ u => u.id }), "Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-HARBR")?
-                order_post(base, show, s.units.map({ u => u.id }), "Kettle.and.Co.S02.1080p.WEB-DL.DDP5.1.H.264-HARBR")?
+                let (.Some(f), .Some(s)) = (store.title_record(film)?, store.title_record(show)?) else { return }
+                download_post(base, film, f.units.map({ u => u.id }), "Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-HARBR")?
+                download_post(base, show, s.units.map({ u => u.id }), "Kettle.and.Co.S02.1080p.WEB-DL.DDP5.1.H.264-HARBR")?
 
                 let settings = Map.new<str, str>()
                 settings.insert("address", "$base/sabnzbd/")
                 settings.insert("key", "mock-sabnzbd-key")
                 // As the server tells it: the two folders, and the whole machine.
-                let kit = arrtery.Kit { settings, home: "", roots: [arrtery.Root { id: "films", theirs: "$home/films" }, arrtery.Root { id: "tv", theirs: "$home/tv" }, arrtery.Root { id: arrtery.MACHINE, theirs: "/" }] }
-                provide { sabnzbd.Sabnzbd(kit) } { provide { Overheard(1) } {
+                let config = arrtery.PartConfig { settings, home: "", roots: [arrtery.Root { id: "films", theirs: "$home/films" }, arrtery.Root { id: "tv", theirs: "$home/tv" }, arrtery.Root { id: arrtery.MACHINE, theirs: "/" }] }
+                provide { sabnzbd.Sabnzbd(config) } { provide { TracksDownloadFolder(1) } {
                     for _ in 0u64..60 {
                         let r = core.tend(core.ConnectionId { n: 1 }, my_name(), Now.seconds())
-                        assert r.snag is .None && r.ours is .None
-                        if core.Ledger.running(.None)?.is_empty() { break }
+                        assert r.problem is .None && r.ours is .None
+                        if core.DownloadStore.running(.None)?.is_empty() { break }
                         mock.tell(base, "clock", "{\"advance\": 3}")?
                     }
-                    assert core.Ledger.running(.None)?.is_empty() && arrtery.Grabber.look()?.jobs == []
+                    assert core.DownloadStore.running(.None)?.is_empty() && arrtery.Downloader.look()?.jobs == []
                 } }
                 assert below("$home/films") == ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv"]
                 let tv = below("$home/tv")
@@ -64,7 +64,7 @@ test "from the downloader to the library: a film and a season, moved from one di
                 // Nothing is left where it came from but the folder of its category.
                 assert below("$home/downloads/complete").is_empty()
                 let looks = known_looks()?
-                assert looks.len() == 7 && looks.all({ l => l.contains(" 1080p ") && l.contains("sound en") }) && store.next_shut(["films", "tv"], [], Now.seconds(), 9)?.is_empty()
+                assert looks.len() == 7 && looks.all({ l => l.contains(" 1080p ") && l.contains("sound en") }) && store.next_unprobed(["films", "tv"], [], Now.seconds(), 9)?.is_empty()
             }
             assert mock.look(base, "requests?unknown=1")?.trim() == "[]"
         }

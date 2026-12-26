@@ -42,7 +42,7 @@ class Looking(E2E):
         self.eventually(self.everything_is_open, wait=60, what="every video to be opened")
         titles = {t["title"]: t["id"] for t in self.api("GET", "/api/titles?kind=film")["titles"]}
         liar = self.api("GET", "/api/titles/{}".format(titles["Marrow & Tin"]))["unit"]["file"]
-        self.assertEqual(liar["look"], "720p")
+        self.assertEqual(liar["resolution"], "720p")
         self.assertEqual([(t["kind"], t["language"], t["inside"]) for t in liar["tracks"]], [("sound", "en", True), ("sound", "ja", True), ("subtitles", "nl", True), ("subtitles", "de", True)])
         self.assertEqual(self.rows("SELECT length_ms FROM file WHERE path LIKE '%Marrow%'"), [(97 * 60_000,)])
         # A restart does not begin again.
@@ -77,14 +77,14 @@ class Looking(E2E):
         self.server.env["ARRTERY_ROOM"] = "42"
         self.server.restart()
         self.move_in()
-        films = self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films" and r["snag"]), what="the notice")
-        self.assertEqual((films["there"], films["free_bytes"], films["snag"]["cause"]), (True, 42_000_000_000, "storage"))
-        self.assertEqual(films["snag"]["said"], "Disk for films is full: 42 GB free, 50 GB kept free")
-        self.assertEqual(self.api("GET", "/api/folders")["films"]["said"], films["snag"]["said"])
+        films = self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films" and r["problem"]), what="the notice")
+        self.assertEqual((films["there"], films["free_bytes"], films["problem"]["cause"]), (True, 42_000_000_000, "storage"))
+        self.assertEqual(films["problem"]["said"], "Disk for films is full: 42 GB free, 50 GB kept free")
+        self.assertEqual(self.api("GET", "/api/folders")["films"]["said"], films["problem"]["said"])
         # Somebody makes room.
         self.server.env["ARRTERY_ROOM"] = "300"
         self.server.restart()
-        self.eventually(lambda: all(r["there"] and not r["snag"] for r in self.api("GET", "/api/health")["roots"]), what="no notice")
+        self.eventually(lambda: all(r["there"] and not r["problem"] for r in self.api("GET", "/api/health")["roots"]), what="no notice")
 
 
 if __name__ == "__main__":

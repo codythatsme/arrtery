@@ -36,7 +36,7 @@ class Sofa(Library):
         return self.api("POST", "/api/connections", {"part": "jellyfin", "settings": {"address": s["address"], "key": s["key"]}})["id"]
 
     def now(self):
-        return self.api("GET", "/api/now")["sittings"]
+        return self.api("GET", "/api/now")["playbacks"]
 
     def plays(self, query=""):
         page = self.api("GET", "/api/plays" + ("?" + query if query else ""))
@@ -100,8 +100,8 @@ class Watching(Sofa):
         id = self.mock("watching", who="imke", unit="copperwing", at=60)["id"]
         def next_playing(fits):
             for name, data in events:
-                if name == "playing" and fits(data["sittings"]):
-                    return data["sittings"]
+                if name == "playing" and fits(data["playbacks"]):
+                    return data["playbacks"]
         self.assertEqual(next_playing(lambda s: s)[0]["title"]["title"], "Copperwing")
         self.mock("watching/" + id, paused=True)
         self.assertTrue(next_playing(lambda s: s and s[0]["paused"]))
@@ -133,7 +133,7 @@ class Watching(Sofa):
         self.assertEqual(again["id"], first["id"])
         # The media server is restarted, all its numbers are others afterwards, and Imke goes on in the kitchen.
         self.mock("trouble", service="plex", how="away")
-        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"])
+        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["problem"])
         self.mock("watching", method="DELETE")
         self.mock("library", renumber=True)
         self.mock("watching", who="imke", unit="copperwing", at=41 * 60, player="Kitchen")
@@ -284,7 +284,7 @@ class OtherNames(Sofa):
 
     def found(self, id, films, tv, wait=30):
         want = {k: v for k, v in (("films_there", films), ("tv_there", tv)) if v}
-        return self.eventually(lambda: self.connection(id)["found"] == want, wait=wait, what="arrtery to find out what it calls the folders")
+        return self.eventually(lambda: self.connection(id)["found"] == request, wait=wait, what="arrtery to find out what it calls the folders")
 
     def lists(self, part):
         """How often all that it has was asked for."""
@@ -301,7 +301,7 @@ class OtherNames(Sofa):
         self.eventually(lambda: self.title("Lamp Street", 2012) and self.title("Lamp Street", 2012)["here"] == len(odd), wait=30, what="the question to be answered")
         c = self.connection(it["id"])
         # What was typed in is nothing, and stays so.
-        self.assertEqual((c["snag"], "films_there" in c["settings"], "tv_there" in c["settings"]), (None, False, False))
+        self.assertEqual((c["problem"], "films_there" in c["settings"], "tv_there" in c["settings"]), (None, False, False))
         self.mock("shelve", folder=self.films, titles=["marrow-and-tin"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
         has = lambda: any("Marrow" in f["path"] for f in self.mock("library")[part]["files"])
@@ -314,7 +314,7 @@ class OtherNames(Sofa):
         self.assertGreater(n, 0)
         self.mock("clock", advance="3d")
         self.never(lambda: self.lists(part) > n, wait=3)
-        self.assertIsNone(self.connection(it["id"])["snag"])
+        self.assertIsNone(self.connection(it["id"])["problem"])
         self.no_strangers()
         return it["id"]
 
@@ -348,11 +348,11 @@ class OtherNames(Sofa):
         id = self.api("POST", "/api/connections", {"part": "plex", "settings": settings})["id"]
         self.found(id, None, "/data/series")
         said = "Plex has no films in /data/film. It has them in /data/movies."
-        self.eventually(lambda: self.connection(id)["snag"], what="the slip to be said")
-        self.assertEqual((self.connection(id)["snag"]["said"], self.connection(id)["settings"]["films_there"]), (said, "/data/film"))
+        self.eventually(lambda: self.connection(id)["problem"], what="the slip to be said")
+        self.assertEqual((self.connection(id)["problem"]["said"], self.connection(id)["settings"]["films_there"]), (said, "/data/film"))
         # Put right, and then taken out again: what arrtery knows is as good.
         self.api("PUT", "/api/connections/{}".format(id), {"part": "plex", "settings": dict(settings, films_there="/data/movies", token={"set": True})})
-        self.eventually(lambda: self.connection(id)["snag"] is None and self.connection(id)["found"] == {"tv_there": "/data/series"}, what="it to be well")
+        self.eventually(lambda: self.connection(id)["problem"] is None and self.connection(id)["found"] == {"tv_there": "/data/series"}, what="it to be well")
         settings.pop("films_there")
         self.api("PUT", "/api/connections/{}".format(id), {"part": "plex", "settings": dict(settings, token={"set": True})})
         self.found(id, "/data/movies", "/data/series")
@@ -369,11 +369,11 @@ class OtherNames(Sofa):
             shutil.move(os.path.join(self.films, f), os.path.join(self.films, "Old " + f))
         self.known()
         id = self.connected("plex")["id"]
-        snag = self.eventually(lambda: self.connection(id)["snag"], wait=30, what="it to be said")
-        self.assertRegex(snag["said"], r"^Plex uses other folder names: films in /data/movies, shows in /data/series\.")
-        self.assertEqual((snag["cause"], self.connection(id)["found"]), ("setup", {}))
+        problem = self.eventually(lambda: self.connection(id)["problem"], wait=30, what="it to be said")
+        self.assertRegex(problem["said"], r"^Plex uses other folder names: films in /data/movies, shows in /data/series\.")
+        self.assertEqual((problem["cause"], self.connection(id)["found"]), ("setup", {}))
         # It is with the other things that need a look, and nobody's phone rings for it.
-        self.assertEqual(next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == id)["snag"]["said"], snag["said"])
+        self.assertEqual(next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == id)["problem"]["said"], problem["said"])
         self.api("POST", "/api/connections", {"part": "webhook", "settings": {"address": self.mock.key("hook")["address"] + "/anything"}})
         n = self.lists("plex")
         self.mock("clock", advance="50m")
@@ -387,7 +387,7 @@ class OtherNames(Sofa):
         self.mock("library", films=self.films, tv=self.tv, films_as="/data/movies", tv_as="/data/series")
         self.mock("clock", advance="12h")
         self.found(id, "/data/movies", "/data/series")
-        self.eventually(lambda: self.connection(id)["snag"] is None, what="it to be well")
+        self.eventually(lambda: self.connection(id)["problem"] is None, what="it to be well")
 
     def test_other_folders_are_found_out_anew(self):
         self.mock("library", films=self.films, tv=self.tv, films_as="/data/movies", tv_as="/data/series")
@@ -448,15 +448,15 @@ class Telling(Sofa):
         self.ready(id)
         self.mock("shelve", folder=self.films, titles=["marrow-and-tin"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
-        snag = lambda: next(c["snag"] for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)
-        self.assertIn("enter its name there", self.eventually(snag, what="Plex not to know the folder")["said"])
+        problem = lambda: next(c["problem"] for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)
+        self.assertIn("enter its name there", self.eventually(problem, what="Plex not to know the folder")["said"])
         # What it says is asked on the page of this connection, and nobody has to say it for a server on the same machine.
         optional = [s["key"] for p in self.api("GET", "/api/parts")["parts"] if p["id"] == "plex" for s in p["settings"] if not s["needed"]]
         self.assertEqual(optional, ["trust", "films_there", "tv_there"])
         plex["settings"].update(films_there="/data/films", tv_there="/data/tv/")
         self.assertEqual(self.api("PUT", "/api/connections/{}".format(id), plex)["found"], {})
         self.eventually(lambda: any("Marrow" in p for p in self.of_plex()), wait=60, what="Plex to have the film")
-        self.eventually(lambda: snag() is None, what="Plex to be well")
+        self.eventually(lambda: problem() is None, what="Plex to be well")
         self.assertIn("/data/films/Marrow & Tin (2023)", [r["query"].get("path") for r in self.mock.asked("plex", "/refresh")])
         self.mock("watching", who="imke", unit="marrow-and-tin", at=60)
         self.assertEqual(self.shown(1)[0]["title"]["id"], self.title("Marrow & Tin")["id"])
@@ -489,13 +489,13 @@ class Telling(Sofa):
         os.makedirs(elsewhere)
         self.mock("library", server="plex", films=elsewhere)
         self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Copperwing")["id"]))
-        snag = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"])
-        self.assertEqual(snag["cause"], "setup")
-        self.assertIn("Copperwing (2025)", snag["said"])
+        problem = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["problem"])
+        self.assertEqual(problem["cause"], "setup")
+        self.assertIn("Copperwing (2025)", problem["said"])
         # Who is watching is known all the same, and the trouble does not come and go with every look.
         self.mock("watching", who="imke", unit="kettle-and-co/s02e03")
         self.shown(1)
-        self.never(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"] is None, wait=3)
+        self.never(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["problem"] is None, wait=3)
 
 
 class Keys(Sofa):
@@ -509,7 +509,7 @@ class Keys(Sofa):
         wall.key = key["key"]
         self.mock("watching", who="imke", unit="copperwing", at=60)
         self.shown(1)
-        self.assertEqual(wall("GET", "/api/now")["sittings"][0]["title"]["title"], "Copperwing")
+        self.assertEqual(wall("GET", "/api/now")["playbacks"][0]["title"]["title"], "Copperwing")
         for path in ("state", "plays", "people", "overview", "titles", "titles/1", "news", "health"):
             with self.subTest(path):
                 self.assertEqual(wall.ask("GET", "/api/" + path).status, 200)
@@ -519,8 +519,8 @@ class Keys(Sofa):
         poster = self.eventually(lambda: self.now()[0]["title"]["poster"])
         self.assertEqual(wall.ask("GET", poster).status, 200)
         # Nothing that changes anything, that says how arrtery is set up, or that makes it ask somebody.
-        for method, path, body in (("POST", "titles/1/want", {"want": "none"}), ("DELETE", "titles/1?files=delete", None), ("GET", "keys", None), ("POST", "keys", {"name": "more"}), ("GET", "connections", None), ("GET", "browse?path=/", None),
-                                   ("GET", "find?words=moth", None), ("GET", "folders", None), ("POST", "wants/1", {"do": "approve"}), ("PUT", "requesters/2", {"approve": "always"}), ("PUT", "owner", {"password": "x", "new": "y"}), ("DELETE", "session", None)):
+        for method, path, body in (("POST", "titles/1/monitor", {"monitor": "none"}), ("DELETE", "titles/1?files=delete", None), ("GET", "keys", None), ("POST", "keys", {"name": "more"}), ("GET", "connections", None), ("GET", "browse?path=/", None),
+                                   ("GET", "find?words=moth", None), ("GET", "folders", None), ("POST", "requests/1", {"do": "approve"}), ("PUT", "requesters/2", {"approve": "always"}), ("PUT", "owner", {"password": "x", "new": "y"}), ("DELETE", "session", None)):
             with self.subTest(method + " " + path):
                 a = wall.ask(method, "/api/" + path, body)
                 self.assertEqual((a.status, a.json["error"]["code"]), (403, "read_only"))

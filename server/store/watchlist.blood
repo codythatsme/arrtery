@@ -1,0 +1,404 @@
+/// Wishes from other people's lists, the Requests they become, and what the owner says to them. The rules are in
+/// core/watchlist.blood; what follows from them is written in one step.
+namespace store
+
+const STANDINGS: [(str, core.WatchlistStatus); 5] = [("nameless", .Nameless), ("taken", .Taken), ("at_hand", .AtHand), ("removed", .Removed), ("gone", .Gone)]
+fn standing_of(s: str) -> core.WatchlistStatus {
+    for (word, x) in STANDINGS { if word == s { return x } }
+    .Nameless
+}
+
+@derive(sql.Row) struct WatchlistRow { key: str, connection: u64, who: u64, kind: str, name: str, year: Option<u32>, ids: str, fleeting: bool, standing: str, request: Option<u64>, made: bool, verdict: str, said: bool, heard: u64, missed: u32, since: u64, tries: u64, next: u64, off: u64, was: Option<u64> }
+fn watchlist_item_columns() -> sql.Query { sql"key, connection, who, kind, name, year, ids, fleeting, standing, request, made, verdict, said, heard, missed, since, tries, next, off, was" }
+fn WatchlistRow.label(r: WatchlistRow) -> arrtery.Name fails { native.DbError } { arrtery.Name { kind: kind_of(r.kind), title: r.name.clone(), year: r.year, ids: pairs_of(doc_of<Vec<PairDoc>>(r.ids, "the numbers of a watchlist item")?) } }
+
+/// What came of a look at a list, for whoever tells the open pages.
+@derive(Eq, Show) pub struct WatchlistReport {
+    titles: Vec<u64> = []                 // these have changed
+    asked: u64 = 0                        // new ones that wait for a yes
+    granted: u64 = 0                      // new ones that needed none
+    changed: bool = false                 // anything at all
+    passed: u64 = 0                       // new ones that are left alone, because they were there before
+}
+
+/// Who is in charge of the facts about films, and about shows.
+@derive(Eq, Show) pub struct FactSources { films: str, shows: str }
+fn FactSources.of(l: FactSources, kind: arrtery.Kind) -> str { if kind == .Film { l.films.clone() } else { l.shows.clone() } }
+
+/// Everything that is on the list behind a connection now. `part` is what kind of list that is: the same watchlist item through
+/// another connection of the kind is the same watchlist item.
+pub fn heed(connection: u64, part: str, all: Vec<arrtery.WatchlistItem>, leads: FactSources, now: u64) -> WatchlistReport needs { native.Db } fails { native.DbError } {
+    let wishes = all.map({ w => arrtery.WatchlistItem { key: "$part ${w.key}", ..w.clone() } })
+    // A look that brings nothing new writes nothing. It is only a look, every few minutes, and a disk may be asleep.
+    if !brings_news(connection, wishes, now)? { return WatchlistReport {} }
+    let large = is_large(connection, wishes, now)?
+    native.write { mut tx =>
+        let out = WatchlistReport { changed: true }
+        let lines: Vec<Outcome> = []
+        let known: Vec<core.WatchlistEntry> = []
+        let rows: Map<str, WatchlistRow> = Map.new()
+        adopt(mut tx, connection, wishes)?
+        for r in tx.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection ORDER BY key")? {
+            known.push(core.WatchlistEntry { key: r.key.clone(), standing: standing_of(r.standing), fleeting: r.fleeting, missed: r.missed, since: r.since })
+            rows.insert(r.key.clone(), r.clone())
+        }
+        let others = elsewhere(mut tx, connection)?
+        let h = core.hear(known, wishes, now)
+        let state = list_state_in(mut tx, connection)?
+        add_new(mut tx, connection, wishes, h.new, others, state, large, leads, now, mut out, mut lines)?
+        if state.how == .All { take_up_passed(mut tx, connection, wishes, leads, now, mut out, mut lines)? }
+        for i in h.again {
+            let w = wishes[i]
+            if state.how == .NotMine && tx.value<bool>(sql"SELECT r.owner FROM watchlist_item x JOIN requester r ON r.id = x.who WHERE x.key = ${w.key}")? {
+                tx.run(sql"UPDATE watchlist_item SET standing = 'at_hand', passed = 1, heard = $now, missed = 0 WHERE key = ${w.key}")?
+                continue
+            }
+            // What it became is still wanted, so it is the same watchlist item, however long it was away: nothing is asked for anew.
+            if rows.get_view(w.key) is .Some(r) && r.was is .Some(request) && tx.run(sql"UPDATE request SET key = ${w.key} WHERE id = $request AND key = ''")?.changed > 0 {
+                tx.run(sql"UPDATE watchlist_item SET standing = 'taken', request = $request, was = NULL, heard = $now, missed = 0, said = 0 WHERE key = ${w.key}")?
+                continue
+            }
+            let ids = std.json.encode(pair_docs(w.name.ids))
+            tx.run(sql"UPDATE watchlist_item SET standing = 'nameless', passed = 0, request = NULL, heard = $now, missed = 0, tries = 0, next = 0, said = 0, name = ${w.name.title}, year = ${w.name.year}, ids = CASE WHEN $ids = '[]' THEN ids ELSE $ids END WHERE key = ${w.key}")?
+            let name = if w.name.ids.is_empty() && rows.get_view(w.key) is .Some(r) { r.label()? } else { w.name.clone() }
+            if !name.ids.is_empty() { settle_watchlist_item(mut tx, w.key, name, leads, false, now, mut out, mut lines)? }
+        }
+        for i in h.named {
+            let w = wishes[i]
+            if w.name.ids.is_empty() { continue }
+            tx.run(sql"UPDATE watchlist_item SET ids = ${std.json.encode(pair_docs(w.name.ids))}, name = ${w.name.title}, year = ${w.name.year} WHERE key = ${w.key}")?
+            settle_watchlist_item(mut tx, w.key, w.name, leads, state.how == .All, now, mut out, mut lines)?
+        }
+        for k in h.back { tx.run(sql"UPDATE watchlist_item SET missed = 0 WHERE key = $k")? }
+        for k in h.missed { tx.run(sql"UPDATE watchlist_item SET since = CASE WHEN missed = 0 THEN $now ELSE since END, missed = missed + 1 WHERE key = $k")? }
+        for k in h.gone { take_back(mut tx, k, now, mut out)? }
+        for r in tx.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection AND standing = 'removed' AND said = 0 AND missed = 0")? { say_how_back(mut tx, r, now)? }
+        tell_of(mut tx, lines, now)?
+        if out.passed > 0 {
+            add_news(mut tx, [core.News { at: now, what: .Asked, said: "Watchlist: ${out.passed} older ${if out.passed == 1 { "title" } else { "titles" }} skipped" }])?
+        }
+        out
+    }?
+}
+
+// ---- where a list begins
+
+struct ListState { how: core.WatchlistStart, began: u64 }
+@derive(sql.Row) struct ListStateRow { how: str, began: u64 }
+fn list_state_in(mut tx: native.Tx, connection: u64) -> ListState needs { native.Db } fails { native.DbError } {
+    let r = tx.first<ListStateRow>(sql"SELECT how, began FROM list_state WHERE connection = $connection")? ?? ListStateRow { how: "", began: 0 }
+    ListState { how: core.WatchlistStart.from_text(r.how) ?? .Careful, began: r.began }
+}
+/// What the owner says about what was on a list before arrtery looked at it. Said later, it holds from the next look on.
+pub fn begin_list(connection: u64, how: core.WatchlistStart) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"INSERT INTO list_state(connection, how) SELECT id, ${how.text()} FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET how = excluded.how")?
+}
+/// How the owner wants a list to begin, and how many titles on it are left alone.
+@derive(Eq, Show) pub struct WatchlistBegin { connection: u64, how: core.WatchlistStart, passed: u64 }
+@derive(sql.Row) struct BegunRow { connection: u64, how: str, passed: u64 }
+pub fn lists_begun() -> Vec<WatchlistBegin> needs { native.Db } fails { native.DbError } {
+    native.rows<BegunRow>(sql"SELECT s.connection, s.how, (SELECT count(*) FROM watchlist_item w WHERE w.connection = s.connection AND w.passed = 1 AND w.standing <> 'gone') AS passed FROM list_state s ORDER BY s.connection")?
+        .map({ r => WatchlistBegin { connection: r.connection, how: core.WatchlistStart.from_text(r.how) ?? .Careful, passed: r.passed } })
+}
+/// The owner wants them after all.
+fn take_up_passed(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.WatchlistItem>, leads: FactSources, now: u64, mut out: WatchlistReport, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbError } {
+    for r in tx.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection AND passed = 1 AND standing <> 'gone' ORDER BY key")? {
+        let .Some(w) = wishes.find({ w => w.key == r.key }) else { continue }
+        // By now others may have a number for it.
+        let name = if w.name.ids.is_empty() { r.label()? } else { w.name.clone() }
+        tx.run(sql"UPDATE watchlist_item SET passed = 0, standing = 'nameless', heard = $now, tries = 0, next = 0, ids = ${std.json.encode(pair_docs(name.ids))} WHERE key = ${r.key}")?
+        if !name.ids.is_empty() { settle_watchlist_item(mut tx, r.key, name, leads, true, now, mut out, mut lines)? }
+    }
+}
+
+/// Those nobody has heard of before: they are settled, or left alone when they were there before arrtery. `new`: their places
+/// in `wishes`.
+fn add_new(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.WatchlistItem>, heard: Vec<u64>, others: Set<str>, state: ListState, large: bool, leads: FactSources, now: u64, mut out: WatchlistReport, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbError } {
+    let new = heard.filter({ i => !others.contains(wishes[i].key) })
+    let first = state.began == 0
+    if first { tx.run(sql"INSERT INTO list_state(connection, began) SELECT id, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET began = excluded.began")? }
+    let theirs: Map<str, u64> = Map.new()
+    let unknown_items: Vec<str> = []
+    for i in new {
+        let id = wishes[i].who.id
+        theirs.insert(id.clone(), (theirs.lookup(id) ?? 0) + 1)
+        if !unknown_items.contains(id) && tx.value<u64>(sql"SELECT count(*) FROM requester_key WHERE connection = $connection AND key = $id")? == 0 { unknown_items.push(id.clone()) }
+    }
+    for i in new {
+        let w = wishes[i]
+        let who = person_in(mut tx, connection, w.who, true)?
+        let own = tx.value<bool>(sql"SELECT owner FROM requester WHERE id = $who")?
+        let passed = state.how.passes(own, first, new.len(), large, unknown_items.contains(w.who.id), theirs.lookup(w.who.id) ?? 0)
+        let standing = if passed { "at_hand" } else { "nameless" }
+        tx.run(sql"INSERT INTO watchlist_item(key, connection, who, kind, name, year, ids, fleeting, standing, heard, passed) VALUES (${w.key}, $connection, $who, ${kind_word(w.name.kind)}, ${w.name.title}, ${w.name.year}, ${std.json.encode(pair_docs(w.name.ids))}, ${w.fleeting}, $standing, $now, $passed)")?
+        if passed { out.passed += 1 } else if !w.name.ids.is_empty() { settle_watchlist_item(mut tx, w.key, w.name, leads, first && state.how == .All, now, mut out, mut lines)? }
+    }
+}
+
+/// Whether what is on a list that nobody has looked at yet takes more room than a few films, or has a show on it of which some is
+/// here. Of what is not in the library nobody knows how much there is, so it counts as what such things usually are.
+fn is_large(connection: u64, wishes: Vec<arrtery.WatchlistItem>, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+    let state = native.read { mut tx => list_state_in(mut tx, connection)? }?
+    if state.began > 0 || state.how != .Careful { return false }
+    let (q, sum) = (quality()?, 0u64)
+    for w in wishes {
+        if !w.who.own { continue }
+        let kind = w.name.kind
+        let ours: Option<TitleRecord> = if titled(kind, w.name.ids)? is .Some(t) { title_record(t)? } else { .None }
+        if ours is .Some(f) && !f.removed && !f.units.is_empty() {
+            if kind == .Show && !f.around.files.is_empty() && !core.is_all_here(f.title, f.units, f.around.files, now) { return true }
+            sum = std.u64.saturating_add(sum, core.likely_bytes(f.title, f.units, f.around.files, q.of(kind, f.title.choice), now))
+        } else { sum = std.u64.saturating_add(sum, core.rough_bytes(kind, if kind == .Film { 1 } else { core.EPISODES_USUALLY }, 0, q.of(kind, .None))) }
+    }
+    sum > core.A_FEW_BYTES
+}
+
+/// Whether there is anything to write down: the same questions as in `heed`, without a pen.
+fn brings_news(connection: u64, wishes: Vec<arrtery.WatchlistItem>, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+    let state = native.read { mut tx => list_state_in(mut tx, connection)? }?
+    if state.began == 0 { return true }
+    if state.how == .All {
+        let passed = native.column<str>(sql"SELECT key FROM watchlist_item WHERE connection = $connection AND passed = 1 AND standing <> 'gone'")?
+        if wishes.any({ w => passed.contains(w.key) }) { return true }
+    }
+    let known: Vec<core.WatchlistEntry> = []
+    for r in native.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection")? {
+        if r.standing == "removed" && !r.said { return true }
+        known.push(core.WatchlistEntry { key: r.key.clone(), standing: standing_of(r.standing), fleeting: r.fleeting, missed: r.missed, since: r.since })
+    }
+    let h = core.hear(known, wishes, now)
+    let others = native.read { mut tx => elsewhere(mut tx, connection)? }?
+    h.new.any({ i => !others.contains(wishes[i].key) }) || !h.again.is_empty() || !h.back.is_empty() || !h.missed.is_empty() || !h.gone.is_empty() || h.named.any({ i => !wishes[i].name.ids.is_empty() })
+}
+/// Wishes that another connection looks after, which is still there.
+fn elsewhere(mut tx: native.Tx, connection: u64) -> Set<str> needs { native.Db } fails { native.DbError } {
+    let out: Set<str> = Set.new()
+    for k in tx.column<str>(sql"SELECT key FROM watchlist_item WHERE connection <> $connection AND connection IN (SELECT id FROM connection)")? { let _ = out.insert(k.clone()) }
+    out
+}
+/// Somebody disconnected a list and connected it again. What the owner said about its wishes still holds.
+fn adopt(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.WatchlistItem>) needs { native.Db } fails { native.DbError } {
+    if tx.value<u64>(sql"SELECT count(*) FROM watchlist_item WHERE connection NOT IN (SELECT id FROM connection)")? == 0 { return }
+    for w in wishes {
+        if tx.run(sql"UPDATE watchlist_item SET connection = $connection, missed = 0 WHERE key = ${w.key} AND connection NOT IN (SELECT id FROM connection)")?.changed == 0 { continue }
+        let who = tx.value<u64>(sql"SELECT who FROM watchlist_item WHERE key = ${w.key}")?
+        tx.run(sql"INSERT OR IGNORE INTO requester_key(connection, key, requester, name) VALUES ($connection, ${w.who.id}, $who, ${w.who.name})")?
+    }
+}
+
+/// Something to be said about a watchlist item, once all of them are through.
+/// `kept_away`: what the owner had let go of does not come back because of it. `from_now`: some of the show is here, so it is
+/// about what comes out from now on.
+struct Outcome { who: u64, title: u64, name: str, approval: core.Approval, request: u64, kept_away: bool = false, from_now: bool = false }
+
+/// It is known which title somebody means. Gives it to them, asks the owner, or does nothing because it is here. `whole`: the
+/// owner said that they want everything on the list. Otherwise a show of which some is here is on it because somebody watches
+/// it, and most people keep only the last season of those: then the watchlist item is about what comes out from now on.
+fn settle_watchlist_item(mut tx: native.Tx, key: str, name: arrtery.Name, leads: FactSources, whole: bool, now: u64, mut out: WatchlistReport, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbError } {
+    let .Some(r) = tx.first<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE key = $key")? else { return }
+    let had = titled_by(mut tx, name.kind, name.ids)?
+    // One that is only waiting to be thrown away was not there.
+    let new = if had is .Some(t) { tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${t.n} AND removed IS NULL")? == 0 } else { true }
+    // Whoever asked for it before, and whether or not anything is left of it.
+    let out_of_here = was_taken_out(mut tx, name)?
+    let id = add_title_in(mut tx, NewTitle { kind: name.kind, lead: leads.of(name.kind), name: name.title.clone(), year: name.year, ids: name.ids.clone(), wished: true }, now)?
+    let all = title_records_in(mut tx, .These { ids: [id.n] })?
+    let .Some(f) = all.get_view(0) else { return }
+    let person = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
+    // Something of it was here, and the owner gave it up.
+    let let_go = f.units.any({ u => u.let_go.is_some() && !f.around.files.any({ x => x.units.contains(u.id) }) })
+    let approval = (core.ApprovalInput {
+        let_go
+        owner: person.owner, trusted: person.trusted, declined: r.verdict == "declined", removed: r.verdict == "removed" || out_of_here
+        wanted: f.around.requests.any({ w => w.answer == .Approved && w.of is .All })
+        here: core.is_all_here(f.title, f.units, f.around.files, now), over: name.kind == .Film || f.title.ended
+    }).approval()
+    // It is here only because of wishes: this one, or others that came before it.
+    let made = new || r.made || tx.value<u64>(sql"SELECT count(*) FROM watchlist_item x JOIN request w ON w.id = x.request WHERE w.title = ${id.n} AND x.made = 1")? > 0
+    if approval == .AtHand {
+        tx.run(sql"UPDATE watchlist_item SET standing = 'at_hand', request = NULL, made = $made WHERE key = $key")?
+        lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), approval, request: 0 })
+        return
+    }
+    if approval == .Yes { forget_taken_out(mut tx, id)? }
+    let answer: core.Answer = match approval { .Yes => .Approved, .No => .Declined, _ => .Asked }
+    // Given up and wished for again in the same second is wished for. But a list that had a slip of a day is no watchlist item, and
+    // whoever still has some of it has it on the list for the rest. Then only a word in arrtery brings back what was let go.
+    let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${id.n}")? + 1)
+    let back = !let_go || (f.around.files.is_empty() && !(r.off > 0 && now < r.off + core.SLIP_FOR))
+    let from_now = approval == .Yes && !whole && name.kind == .Show && !f.around.files.is_empty()
+    let request = tx.value<u64>(sql"INSERT INTO request(title, who, part, answer, at, key, back) VALUES (${id.n}, ${r.who}, ${if from_now { "new" } else { "all" }}, ${answer_word(answer)}, $at, $key, $back) RETURNING id")?
+    tx.run(sql"UPDATE watchlist_item SET standing = 'taken', request = $request, made = $made, verdict = CASE WHEN verdict = 'removed' THEN '' ELSE verdict END WHERE key = $key")?
+    if !out.titles.contains(id.n) { out.titles.push(id.n) }
+    if approval == .Yes { out.granted += 1 }
+    if approval == .Ask { out.asked += 1 }
+    if approval != .No { lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), approval, request, kept_away: approval == .Yes && !back, from_now }) }
+}
+@derive(Copy, sql.Row) struct PersonRow { owner: bool, trusted: bool }
+
+/// They do not want it any more. What they waited for is not looked for any longer, unless somebody else waits too.
+/// Once any of it is here it stays wanted: lists drop what was watched by themselves, and a new season is welcome.
+fn take_back(mut tx: native.Tx, key: str, now: u64, mut out: WatchlistReport) needs { native.Db } fails { native.DbError } {
+    let .Some(r) = tx.first<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE key = $key")? else { return }
+    tx.run(sql"UPDATE watchlist_item SET standing = 'gone', request = NULL, was = NULL, off = $now, missed = 0 WHERE key = $key")?
+    let .Some(request) = r.request else { return }
+    let .Some(w) = tx.first<RequestRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key, early, back FROM request WHERE id = $request")? else { return }
+    if w.answer == "declined" { tx.run(sql"UPDATE watchlist_item SET verdict = 'declined' WHERE key = $key")? }
+    if w.answer == "approved" && tx.value<u64>(sql"SELECT count(*) FROM file WHERE title = ${w.title}")? > 0 {
+        // The key is free again, should they put it back on the list.
+        tx.run(sql"UPDATE request SET key = '' WHERE id = $request")?
+        tx.run(sql"UPDATE watchlist_item SET was = $request WHERE key = $key")?
+        return
+    }
+    let name = if card_in(mut tx, w.title)? is .Some(c) { c.name.clone() } else { r.name.clone() }
+    tx.run(sql"DELETE FROM request WHERE id = $request")?
+    if !out.titles.contains(w.title) { out.titles.push(w.title) }
+    // The owner was asked about it, and finds nothing there any more to say yes to.
+    if w.answer == "asked" {
+        let person = tx.value<str>(sql"SELECT name FROM requester WHERE id = ${r.who}")?
+        add_news(mut tx, [core.News { at: now, what: .LetGo, said: "$person withdrew $name" }])?
+    }
+    if w.answer == "approved" && tx.value<u64>(sql"SELECT count(*) FROM request WHERE title = ${w.title} AND answer = 'approved'")? == 0 {
+        let who = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
+        let person = if who.owner { "You" } else { tx.value<str>(sql"SELECT name FROM requester WHERE id = ${r.who}")? }
+        add_news(mut tx, [core.News { at: now, what: .LetGo, said: "$person withdrew $name", title: .Some(core.TitleId { n: w.title }) }])?
+    }
+    if r.made { drop_empty(mut tx, [w.title])? }
+}
+fn card_in(mut tx: native.Tx, title: u64) -> Option<Card> needs { native.Db } fails { native.DbError } { tx.first<Card>(sql"SELECT ${card_columns()} FROM title t LEFT JOIN ${shown_facts()} WHERE t.id = $title")? }
+
+/// The owner took a title out, and it is still on somebody's list. It is said once how it could come back.
+fn say_how_back(mut tx: native.Tx, r: WatchlistRow, now: u64) needs { native.Db } fails { native.DbError } {
+    tx.run(sql"UPDATE watchlist_item SET said = 1 WHERE key = ${r.key}")?
+    let who = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
+    let list = if who.owner { "your watchlist" } else { "the watchlist of ${tx.value<str>(sql"SELECT name FROM requester WHERE id = ${r.who}")?}" }
+    add_news(mut tx, [core.News { at: now, what: .LetGo, said: "${r.name}: not downloaded, still on $list" }])?
+}
+
+/// More than so many at once are said in one line for each person.
+const ONE_BY_ONE: u64 = 4
+fn tell_of(mut tx: native.Tx, lines: Vec<Outcome>, now: u64) needs { native.Db } fails { native.DbError } {
+    let people: Vec<u64> = []
+    for l in lines { if !people.contains(l.who) { people.push(l.who) } }
+    for p in people {
+        let mine = lines.filter({ l => l.who == p })
+        let who = tx.one<Somebody>(sql"SELECT id, ${called("r")} AS name FROM requester r WHERE id = $p")?
+        let owner = tx.value<bool>(sql"SELECT owner FROM requester WHERE id = $p")?
+        let person = if owner { "You" } else { who.name.clone() }
+        for l in mine { if l.approval == .Ask { add_notice(mut tx, "request ${l.request}", .Asked, l.name, "", person, "requests", now)? } }
+        if mine.len() > ONE_BY_ONE {
+            let waiting = mine.count({ l => l.approval == .Ask })
+            let rest = if waiting == 0 { "" } else { " · $waiting to approve" }
+            add_news(mut tx, [core.News { at: now, what: .Asked, said: "$person requested ${mine.len()} titles$rest" }])?
+            continue
+        }
+        for l in mine { add_news(mut tx, [core.News { at: now, what: .Asked, said: if l.approval == .AtHand { "$person requested ${l.name} · already in library" } else if l.from_now { "$person requested ${l.name} · new episodes only" } else if l.kept_away { "$person requested ${l.name} · without what you removed" } else { "$person requested ${l.name}" }, title: .Some(core.TitleId { n: l.title }) }])? }
+    }
+}
+
+// ---- what the owner took out
+
+fn note_taken_out(mut tx: native.Tx, title: core.TitleId, now: u64) needs { native.Db } fails { native.DbError } {
+    let _ = tx.run(sql"INSERT OR REPLACE INTO taken_out(kind, key, value, at) SELECT DISTINCT t.kind, i.key, i.value, $now FROM ident i JOIN title t ON t.id = i.title WHERE t.id = ${title.n}")?
+}
+fn forget_taken_out(mut tx: native.Tx, title: core.TitleId) needs { native.Db } fails { native.DbError } {
+    let _ = tx.run(sql"DELETE FROM taken_out WHERE (kind, key, value) IN (SELECT t.kind, i.key, i.value FROM ident i JOIN title t ON t.id = i.title WHERE t.id = ${title.n})")?
+}
+fn was_taken_out(mut tx: native.Tx, name: arrtery.Name) -> bool needs { native.Db } fails { native.DbError } {
+    for p in name.ids { if tx.value<u64>(sql"SELECT count(*) FROM taken_out WHERE kind = ${kind_word(name.kind)} AND key = ${p.key} AND value = ${p.value}")? > 0 { return true } }
+    false
+}
+
+// ---- wishes without a number
+
+/// A watchlist item whose title nobody has put a number to.
+pub struct UnresolvedItem { key: str, name: arrtery.Name, tries: u64, heard: u64 }
+/// Those of a connection that are due to be looked up by name. Whoever has the list may still find the number, so the
+/// first minutes are theirs.
+pub fn unnamed_wishes(connection: u64, now: u64, most: u64) -> Vec<UnresolvedItem> needs { native.Db } fails { native.DbError } {
+    let out: Vec<UnresolvedItem> = []
+    for r in native.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection AND standing = 'nameless' AND missed = 0 AND next <= $now AND heard + $THEIRS <= $now ORDER BY next, key LIMIT $most")? { out.push(UnresolvedItem { key: r.key.clone(), name: r.label()?, tries: r.tries, heard: r.heard }) }
+    out
+}
+const THEIRS: u64 = 600
+/// It was found out which title that is. `.None`: it was not, and it is tried again at `next`.
+pub fn name_watchlist_item(key: str, name: Option<arrtery.Name>, next: u64, leads: FactSources, now: u64) -> WatchlistReport needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        let out = WatchlistReport {}
+        let .Some(r) = tx.first<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE key = $key AND standing = 'nameless'")? else { return out }
+        out.changed = true
+        let .Some(n) = name else {
+            tx.run(sql"UPDATE watchlist_item SET tries = tries + 1, next = $next WHERE key = $key")?
+            if r.tries == 0 {
+                let person = tx.one<Somebody>(sql"SELECT id, ${called("r")} AS name FROM requester r WHERE id = ${r.who}")?
+                add_news(mut tx, [core.News { at: now, what: .Trouble, said: "${person.name} requested “${r.name}”: title unclear" }])?
+            }
+            return out
+        }
+        tx.run(sql"UPDATE watchlist_item SET ids = ${std.json.encode(pair_docs(n.ids))}, year = ${n.year} WHERE key = $key")?
+        let lines: Vec<Outcome> = []
+        settle_watchlist_item(mut tx, key, n, leads, false, now, mut out, mut lines)?
+        tell_of(mut tx, lines, now)?
+        out
+    }?
+}
+
+// ---- what waits for the owner, and what the owner says
+
+/// Something somebody asked for. `part` is "all", "new", "season" or "one".
+@derive(Eq, Show, sql.Row) pub struct Asked { id: u64, who: u64, name: str, title: u64, part: str, season: Option<u32>, at: u64, answer: str }
+/// Of everybody but the owner, the last to ask first. `state`: "asked", "approved" or "declined". Empty: all.
+pub fn asked_for(state: str) -> Vec<Asked> needs { native.Db } fails { native.DbError } {
+    let fits = if state == "" { sql"1 = 1" } else { sql"w.answer = $state" }
+    native.rows<Asked>(sql"SELECT w.id, r.id AS who, r.name, w.title, w.part, w.season, w.at, w.answer FROM request w JOIN requester r ON r.id = w.who JOIN title t ON t.id = w.title WHERE $fits AND r.owner = 0 AND t.removed IS NULL ORDER BY w.at DESC, w.id DESC LIMIT 500")?
+}
+/// Moves whenever what waits for a yes does, or something is found out about one of those titles.
+pub fn asked_stamp() -> u64 needs { native.Db } fails { native.DbError } {
+    native.value<u64>(sql"SELECT count(*) * 1000003 + coalesce(sum(t.changed), 0) FROM request w JOIN title t ON t.id = w.title WHERE w.answer = 'asked'")?
+}
+
+/// Says yes to one. Whoever else waits for the same gets it with it. Answers the title; `.None`: it is not there.
+/// `only`: less than all of it, for everybody who asked for all of it.
+pub fn approve(request: u64, own: Option<core.Choice>, only: Option<core.Of>, now: u64) -> Option<Card> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if only is .Some(o) {
+            let (part, season): (str, Option<u32>) = match o { .Season { season } => ("season", .Some(season)), _ => ("new", .None) }
+            tx.run(sql"UPDATE request SET part = $part, season = $season WHERE part = 'all' AND answer = 'asked' AND title = (SELECT title FROM request WHERE id = $request)")?
+        }
+        let .Some(title) = approve_in(mut tx, request, now)? else { return .None }
+        if own is .Some(c) { tx.run(sql"UPDATE title SET resolution = ${c.resolution.text()}, size = ${c.size.text()}, changed = changed + 1 WHERE id = $title")? }
+        let c = card_in(mut tx, title)?
+        if c is .Some(x) { add_news(mut tx, [core.News { at: now, what: .Answered, said: "You approved ${x.name}", title: .Some(core.TitleId { n: title }) }])? }
+        c
+    }?
+}
+fn approve_in(mut tx: native.Tx, request: u64, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    let .Some(w) = tx.first<RequestRow>(sql"SELECT w.id, w.title, w.who, w.part, w.season, w.unit, w.answer, w.at, w.key, w.early, w.back FROM request w JOIN title t ON t.id = w.title WHERE w.id = $request AND t.removed IS NULL")? else { return .None }
+    if w.answer == "approved" { return .Some(w.title) }
+    // It counts from now on: what was given up meanwhile is asked for again.
+    let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${w.title}")? + 1)
+    tx.run(sql"UPDATE request SET answer = 'approved', at = $at, back = 1 WHERE id = $request OR (title = ${w.title} AND answer = 'asked' AND part = ${w.part} AND (${w.part} IN ('all', 'new') OR season IS ${w.season}))")?
+    forget_taken_out(mut tx, core.TitleId { n: w.title })?
+    tx.run(sql"UPDATE watchlist_item SET verdict = '' WHERE request IN (SELECT id FROM request WHERE title = ${w.title} AND answer = 'approved')")?
+    .Some(w.title)
+}
+/// Films that somebody waits for, and that are here now, whoever brought them. Answers how many.
+pub fn approve_here(now: u64) -> u64 needs { native.Db } fails { native.DbError } {
+    let here = sql"SELECT w.id FROM request w JOIN title t ON t.id = w.title WHERE w.answer = 'asked' AND t.kind = 'film' AND EXISTS (SELECT 1 FROM file f WHERE f.title = t.id AND f.absent_since IS NULL)"
+    if native.value<u64>(sql"SELECT count(*) FROM ($here)")? == 0 { return 0 }
+    native.write { mut tx =>
+        let all = tx.column<u64>(here)?
+        for w in all { let _ = approve_in(mut tx, w, now)? }
+        all.len()
+    }?
+}
+/// Says no to one. They are not asked about again, for as long as it is the same watchlist item. False: it is not there.
+pub fn decline(request: u64, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        let titles = tx.column<u64>(sql"SELECT title FROM request WHERE id = $request")?
+        let new = tx.run(sql"UPDATE request SET answer = 'declined' WHERE id = $request AND answer <> 'declined'")?.changed > 0
+        tx.run(sql"UPDATE watchlist_item SET verdict = 'declined' WHERE request = $request")?
+        if new && titles.get_cloned(0) is .Some(t) && card_in(mut tx, t)? is .Some(c) { add_news(mut tx, [core.News { at: now, what: .Answered, said: "You declined ${c.name}", title: .Some(core.TitleId { n: t }) }])? }
+        titles.get_cloned(0)
+    }?
+}
