@@ -367,10 +367,10 @@ A folder says a name, and mostly no more. Two films have that name, or six shows
 
 **A show:**
 
-1. **What its episodes are called** (`core.liken`). When half of the videos that say a name, or a day, are called as episodes of one show are, it is that one, also when its own name only begins or ends alike, or, with three of them, when the list found it by a name it has elsewhere. When none is and at least two are called otherwise, it is not, and be it the only one of the name. In between they say nothing. Among two hundred episodes there are always a few "Homecomings" that another show has too, so one of many proves nothing.
+1. **What its episodes are called** (`core.liken`). When half of the videos that say a name, or a day, are called as episodes of one show are, it is that one, also when its own name only begins or ends alike, or, with three of them, when the list found it by a name it has elsewhere. When none is and at least two are called otherwise, it is not, and be it the only one of the name, unless most have no name but "Episode 3", here and there. In between they say nothing. Among two hundred episodes there are always a few "Homecomings" that another show has too, so one of many proves nothing.
    Names in another language say nothing against each other: a list has "Low Water" and somebody's files "Niedrigwasser". That is seen by the small words names are full of. Where the list in charge does not have a single one of the names, the second list is asked before it counts against the show.
 2. **The country and the year** that stand in the folder. The year may be that of any season, or off by one.
-3. **Which seasons and episodes there are.** The one that has nearly all of the numbers goes before those that lack a quarter of them.
+3. **Which seasons and episodes there are.** Lists cut seasons in their own ways, so the right one may lack a few of the numbers. Those that lack a quarter of all more than it are out.
 4. **The very name** before the one with an article: "Lamp" and "The Lamp".
 5. **What a media server says**, or an `.nfo` beside the videos. It settles what is still open, also under another name, as long as neither the episodes' names nor the year nor the country speak against it. When it says something else than the only one of a name, the owner is asked. It never outweighs 1.
 

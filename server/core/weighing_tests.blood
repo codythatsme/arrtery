@@ -57,6 +57,11 @@ test "episodes that are called the same are the same, and those that are all cal
     assert wrong.other == 6 && wrong.denies() && !wrong.proves()
     // A list with "Episode 1" knows no names, and somebody's files do.
     assert liken(a_list(NAMELESS), files(TIDE)).denies() && liken(a_list(TIDE), files(NAMELESS)) == (Likeness { there: 6 })
+    // Unless most have none here either, and only the last ones have.
+    let last = NAMELESS.to_vec()
+    last[4] = "The Reunion"
+    last[5] = "Unseen Bits 1"
+    assert liken(a_list(NAMELESS), files(last[..])) == (Likeness { other: 2, bare: 4, there: 6 }) && !liken(a_list(NAMELESS), files(last[..])).denies()
     // Not known yet is nothing against it.
     assert !liken(a_list(["", "", "", "", "", ""]), files(TIDE)).denies()
     // One of two hundred is an accident, and one of one is not.
@@ -98,6 +103,10 @@ test "of shows with one name it is the one whose episodes are called like that" 
     only.push(a_show_like("The Glass Parish of Fernside", 2018, "US", ALIKE))
     only.push(a_show_like("The Glass Parish Bake Sale", 2011, "US", UNLIKE))
     assert taken(pick(.Show, g, only)) == "1"
+    // One name alike is less than the year that stands there, and three are more.
+    let one = Likeness { same: 1, there: 1 }
+    assert taken(pick(.Show, Guess { title: "The Glass Parish", year: .Some(2008) }, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish", 2021, "US", one)])) == "0"
+    assert taken(pick(.Show, Guess { title: "The Glass Parish", year: .Some(2008) }, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish", 2021, "US", ALIKE)])) == "1"
     // It may have another name altogether, and then it takes more than one episode.
     assert taken(pick(.Show, g, [a_show_like("Laternengasse", 2018, "DE", ALIKE)])) == "0" && taken(pick(.Show, g, [a_show_like("Laternengasse", 2018, "DE", Likeness { same: 1, there: 1 })])).starts_with("No show is called exactly")
     // Without anything to compare its name has to do, as long as there is one.
@@ -116,6 +125,9 @@ test "a country, a year of any season, and how many there are" {
     // Ten seasons are here, and only one of them has as many.
     let long: Vec<Hopeful> = [a_show_like("Isle of Hearts", 2005, "GB", Likeness { there: 12, missing: 80 }), a_show_like("Isle of Hearts", 2015, "GB", Likeness { there: 90, missing: 2 }), a_show_like("Isle of Hearts", 2019, "US", Likeness { there: 60, missing: 32 })]
     assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, long)) == "1"
+    // Specials that one list counts and the other does not leave a few without a number.
+    assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone(), a_show_like("Isle of Hearts", 2015, "GB", Likeness { there: 76, missing: 16 }), long[2].clone()])) != "1"
+    assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone(), a_show_like("Isle of Hearts", 2015, "GB", Likeness { there: 76, missing: 16 }), a_show_like("Isle of Hearts", 2019, "US", Likeness { there: 48, missing: 44 })])) == "1"
     assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone()])).contains("does not have most of the episodes")
     // What looks like a year may be part of the name.
     assert taken(pick(.Show, guess_of(.Show, "Slow Thunder 2099", true), [a_show_like("Slow Thunder", 2013, "US", MUTE), a_show_like("Slow Thunder 2099", 2026, "US", MUTE)])) == "1"
