@@ -69,6 +69,12 @@ class Install(unittest.TestCase):
     def versions(self):
         return sorted(p.name for p in self.base.iterdir()) if self.base.exists() else []
 
+    def test_help_only_says_something(self):
+        self.fake("arrtery", "touch '{}/was-run'\n".format(self.top))
+        self.assertIn("`arrtery service remove`", self.run_it("--help"))
+        self.assertFalse((self.top / "was-run").exists())
+        self.assertFalse(self.base.exists())
+
     def test_a_first_time_and_then_newer_ones(self):
         self.archive("0.1.0")
         said = self.install()
@@ -77,18 +83,31 @@ class Install(unittest.TestCase):
         self.assertEqual(subprocess.run([str(self.link)], capture_output=True, text=True).stdout, "arrtery 0.1.0\n")
         self.archive("0.2.0")
         said = self.install()
-        self.assertIn("systemctl restart", said)
-        self.assertEqual(self.versions(), ["arrtery-0.2.0-linux-x86_64"])
+        self.assertIn("stop it and start it again", said)
+        self.assertNotIn("restart arrtery", said)
+        # The one before may be running, and has its pages in its folder.
+        self.assertEqual(self.versions(), ["arrtery-0.1.0-linux-x86_64", "arrtery-0.2.0-linux-x86_64"])
         self.archive("0.3.0")
         self.install()
         self.assertEqual(subprocess.run([str(self.link)], capture_output=True, text=True).stdout, "arrtery 0.3.0\n")
-        self.assertEqual(self.versions(), ["arrtery-0.3.0-linux-x86_64"])
+        self.assertEqual(self.versions(), ["arrtery-0.2.0-linux-x86_64", "arrtery-0.3.0-linux-x86_64"])
+        self.assertEqual([p.name for p in self.link.parent.iterdir()], ["arrtery"])
+
+    def test_the_service_is_what_has_to_be_started_again(self):
+        self.machine("Darwin", "arm64")
+        self.archive("0.1.0")
+        self.install()
+        unit = self.home / "Library/LaunchAgents/arrtery.plist"
+        unit.parent.mkdir(parents=True)
+        unit.write_text("<string>{}</string>".format(self.link))
+        self.archive("0.2.0")
+        self.assertRegex(self.install(), r"launchctl kickstart -k gui/\d+/arrtery")
 
     def test_the_same_version_once_more_is_still_one(self):
         for v in ("0.1.0", "0.2.0", "0.2.0"):
             self.archive(v)
             self.install()
-        self.assertEqual(self.versions(), ["arrtery-0.2.0-linux-x86_64"])
+        self.assertEqual(self.versions(), ["arrtery-0.1.0-linux-x86_64", "arrtery-0.2.0-linux-x86_64"])
         self.assertEqual(subprocess.run([str(self.link)], capture_output=True, text=True).stdout, "arrtery 0.2.0\n")
 
     def test_an_archive_that_is_not_whole_changes_nothing(self):
@@ -188,6 +207,25 @@ class Install(unittest.TestCase):
                 self.assertEqual(set(re.findall(r"(?:github(?:usercontent)?\.com|ghcr\.io)/([\w-]+/arrtery)\b", (ROOT / name).read_text())), {pack.repo()}, name)
         for kind in pack.PROCESSORS:
             self.assertIn("echo " + kind, text)
+
+
+class Agreeing(unittest.TestCase):
+    """The installer, the packer and the program itself name the same places and files."""
+
+    def test_an_update_from_the_app_goes_where_the_installer_puts_things(self):
+        program, script = (ROOT / "server/app/installation.blood").read_text(), (ROOT / "install.sh").read_text()
+        self.assertEqual(set(re.search(r"const KINDS: \[str; \d\] = \[(.*?)\]", program).group(1).replace('"', "").split(", ")), set(pack.PROCESSORS))
+        for place in (".local/bin/arrtery", "/usr/local/bin/arrtery", ".arrtery.new"):
+            self.assertIn(place, program)
+            self.assertIn(place, script)
+        for base in re.findall(r"base=(\S+)", script):
+            self.assertTrue(base.endswith("/arrtery"), base)
+
+    def test_a_release_has_the_files_that_an_update_wants(self):
+        updating, release = (ROOT / "server/app/updating.blood").read_text(), (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn('"$from/SHA256SUMS"', updating)
+        self.assertIn("cat ./*.sha256 | tee SHA256SUMS\n", release)
+        self.assertRegex(release, r"gh release create .* SHA256SUMS\n")
 
 
 class Packed(unittest.TestCase):
