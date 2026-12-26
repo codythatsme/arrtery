@@ -20,7 +20,10 @@ fn stamp(now: u64, zone: i64) -> str {
 fn name_of_day(now: u64, zone: i64) -> str { "arrtery-${arrtery.cut(stamp(now, zone), 0, 10)}.db" }
 fn name_of_moment(now: u64, zone: i64) -> str { "arrtery-${stamp(now, zone)}.db" }
 fn is_of_a_day(name: str) -> bool { name.len() == "arrtery-2026-12-25.db".len() && name.starts_with("arrtery-") && name.ends_with(".db") && arrtery.day_of(arrtery.cut(name, 8, 18)) != "" }
-fn is_backup(name: str) -> bool { is_of_a_day(name) || (name.len() == "arrtery-2026-12-25-041233.db".len() && name.starts_with("arrtery-") && name.ends_with(".db") && arrtery.day_of(arrtery.cut(name, 8, 18)) != "") }
+/// What the database of an earlier release was, before this version upgraded it.
+fn name_before_upgrade(now: u64, zone: i64, to: str) -> str { "arrtery-${arrtery.cut(stamp(now, zone), 0, 10)}-before-$to.db" }
+fn is_before_upgrade(name: str) -> bool { name.starts_with("arrtery-") && name.ends_with(".db") && arrtery.day_of(arrtery.cut(name, 8, 18)) != "" && arrtery.cut(name, 18, name.len()).starts_with("-before-") }
+fn is_backup(name: str) -> bool { is_of_a_day(name) || is_before_upgrade(name) || (name.len() == "arrtery-2026-12-25-041233.db".len() && name.starts_with("arrtery-") && name.ends_with(".db") && arrtery.day_of(arrtery.cut(name, 8, 18)) != "") }
 
 /// Writes one, and reads it through. A copy that is no good does not stay, and one that was there under the same name is
 /// only replaced by a whole one.
@@ -79,7 +82,7 @@ fn back_up(home: str, p: store.BackupPlan) needs { native.Db, DryRun, native.C, 
     let problem = try {
         let folder = ready_folder(home, folder_now(p))?
         copy_checked("$folder/${name_of_day(now, Now.zone())}")?
-        throw_old_away(folder, p.keep)
+        throw_old_away(folder, p.keep, is_of_a_day)
         ""
     } catch { StartupError { said } => said }
     if problem != "" && problem != p.problem { log_error("Backup failed: $problem") }
@@ -87,9 +90,9 @@ fn back_up(home: str, p: store.BackupPlan) needs { native.Db, DryRun, native.C, 
     store.backed_up(now, problem)?
     ChangeFeed.changed(["backups", "health"])
 }
-fn throw_old_away(folder: str, keep: u64) needs { std.sys.Fs } {
+fn throw_old_away(folder: str, keep: u64, which: |str| -> bool) needs { std.sys.Fs } {
     let days: Vec<str> = []
-    for e in std.sys.Fs.list(folder) ?? [] { if e.kind == .File && is_of_a_day(e.name) { days.push(e.name.clone()) } }
+    for e in std.sys.Fs.list(folder) ?? [] { if e.kind == .File && which(e.name) { days.push(e.name.clone()) } }
     // The day is written so that the alphabet sorts it.
     days.sort()
     for i in 0..(days.len() - std.num.min(days.len(), keep)) { std.sys.Fs.remove("$folder/${days[i]}") ?? () }
@@ -211,12 +214,19 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
     let aside = provide { native.Disk.Real, Now.Of("") } {
         // What an earlier attempt left behind would be taken for a part of this one.
         for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }
+        let older = false
         provide { native.Db.Open(file, .{ read_only: true, readers: 1 }) } {
             let wrong = store.wrong_with_it()?
             if wrong != "" { fail StartupError { said: "$file is damaged: $wrong. Nothing was changed. Try an older backup." } }
-            if !store.is_laid_out()? { fail StartupError { said: "$file is not a backup this version can use. Nothing was changed." } }
+            match store.state(store.schema())? {
+                .Current => {}
+                .Older { .. } => older = true
+                .Newer { by } => fail StartupError { said: "${is_newer_said(file, by)} Nothing was changed. Install the newer version first." }
+                .Empty | .Foreign => fail StartupError { said: "$file is not a backup of arrtery. Nothing was changed." }
+            }
             native.backup(fresh)?
         }
+        if older { upgrade_file(fresh)? }
         let pictures: Vec<str> = []
         for e in std.sys.Fs.list(posters_in(home)) ?? [] { pictures.push(e.name.clone()) }
         let held = provide { native.Db.Open(fresh, .{}) } {
@@ -235,23 +245,7 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
             h
         }
         if std.sys.Fs.exists("$fresh-wal") ?? true { fail StartupError { said: "Copy not finished. Nothing was changed. Check the free disk space." } }
-        let aside = ""
-        if std.sys.Fs.exists(db) ?? true {
-            let front = "$home/arrtery-replaced-${stamp(Now.seconds(), Now.zone())}"
-            aside = "$front.db"
-            let n = 2u64
-            while std.sys.Fs.exists(aside) ?? false {
-                aside = "$front-$n.db"
-                n += 1
-            }
-            // One file gets a second name, so that at any moment there is a database in its place: first the old one, and then
-            // the new one.
-            let whole = is_one_file(db) && (try native.Disk.link(db, aside)).is_ok()
-            // A damaged one, or a disk without second names: all three belong together, and find each other by their names.
-            if !whole { for end in ["", "-wal", "-shm"] { if std.sys.Fs.exists("$db$end") ?? false { native.Disk.rename("$db$end", "$aside$end", false)? } } }
-        }
-        native.Disk.rename(fresh, db, true)?
-        native.Disk.settle(home)?
+        let aside = replace_database(home, fresh)?
         if held.last is .Some(at) { say("Backup from ${day_text(at / 86_400)}. Later changes in your folders are found automatically.") }
         aside
     } catch {
@@ -262,6 +256,30 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
     if aside != "" { say("The replaced database is in $aside. It contains your keys: delete it when no longer needed.") }
     say("Done. Start arrtery.")
     0
+}
+
+/// Puts a database that is whole and ready in the place of the one that is there, and answers what that is called now, or
+/// nothing if there was none.
+fn replace_database(home: str, fresh: str) -> str needs { std.sys.Fs, native.C, native.Disk, Now } fails { native.DiskError } {
+    let db = "$home/arrtery.db"
+    let aside = ""
+    if std.sys.Fs.exists(db) ?? true {
+        let front = "$home/arrtery-replaced-${stamp(Now.seconds(), Now.zone())}"
+        aside = "$front.db"
+        let n = 2u64
+        while std.sys.Fs.exists(aside) ?? false {
+            aside = "$front-$n.db"
+            n += 1
+        }
+        // One file gets a second name, so that at any moment there is a database in its place: first the old one, and then
+        // the new one.
+        let whole = is_one_file(db) && (try native.Disk.link(db, aside)).is_ok()
+        // A damaged one, or a disk without second names: all three belong together, and find each other by their names.
+        if !whole { for end in ["", "-wal", "-shm"] { if std.sys.Fs.exists("$db$end") ?? false { native.Disk.rename("$db$end", "$aside$end", false)? } } }
+    }
+    native.Disk.rename(fresh, db, true)?
+    native.Disk.settle(home)?
+    aside
 }
 
 /// What to type when the database is damaged: the newest backup there is, or where to look for one. A folder that the owner

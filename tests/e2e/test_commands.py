@@ -138,9 +138,9 @@ class Checking(Commands):
         before = held()
         with self.assertRaises(AssertionError) as no:
             self.server.start()
-        self.assertIn("is not compatible with this version. Nothing was changed.", str(no.exception))
-        self.assertIn("ERROR  Database not compatible with this version", self.told("check", ends=1))
-        self.assertIn("is not compatible with this version.", self.told("owner", "reset", ends=1))
+        self.assertIn("arrtery.db is not a database arrtery can use. Nothing was changed.", str(no.exception))
+        self.assertRegex(self.told("check", ends=1), r"ERROR  .*arrtery.db is not a database arrtery can use")
+        self.assertIn("arrtery.db is not a database arrtery can use.", self.told("owner", "reset", ends=1))
         self.assertEqual(held(), before)
 
     def test_a_database_that_is_rubbish_names_the_backup_that_is_there(self):
@@ -393,7 +393,7 @@ class Backups(Commands):
         c.execute("ALTER TABLE doubt ADD COLUMN said TEXT")
         c.commit()
         c.close()
-        for file, why in ((rubbish, "database"), (other, "not a backup this version can use"), (torn, "damaged"), (unlike, "not a backup this version can use"), (os.path.join(self.folder, "nowhere"), "not found"), (db, "in use")):
+        for file, why in ((rubbish, "database"), (other, "is not a backup of arrtery. Nothing was changed."), (torn, "damaged"), (unlike, "is not a backup of arrtery. Nothing was changed."), (os.path.join(self.folder, "nowhere"), "not found"), (db, "in use")):
             with self.subTest(os.path.basename(file)):
                 self.assertIn(why, self.told("restore", file, ends=1))
                 with open(db, "rb") as f:

@@ -4,6 +4,7 @@ namespace native
     read_only: bool = false
     readers: u64 = 2
     wait_ms: u32 = 10_000         // for a turn, and for other programs that hold the file
+    foreign_keys: bool = true     // off only while the schema is changed
 }
 
 /// Connections waiting to be lent. A channel and not a lock, because a transaction holds one across many calls,
@@ -52,7 +53,7 @@ priv fn open_pool(path: str, options: DbOptions) -> Pool needs { C } fails { DbE
         // FULL and fullfsync: when `write` returns, a power cut cannot take it back. A download is written down before a
         // downloader on another machine hears of it, and that promise is worth a few milliseconds.
         // The last one makes SQLite look once at how full its tables are, so it picks its indexes well.
-        run_script(h, "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON; PRAGMA foreign_keys = ON; PRAGMA checkpoint_fullfsync = ON; PRAGMA journal_size_limit = 67108864; PRAGMA optimize = 0x10002")?
+        run_script(h, "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON; PRAGMA foreign_keys = ${if options.foreign_keys { "ON" } else { "OFF" }}; PRAGMA checkpoint_fullfsync = ON; PRAGMA journal_size_limit = 67108864; PRAGMA optimize = 0x10002")?
     }
     for _ in 0..count { give_back(pool.readers, open_file(path, 0, options.wait_ms)?) }
     move pool

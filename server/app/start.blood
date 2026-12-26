@@ -35,8 +35,8 @@ fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { St
         Site.of(s.web, Listing { scripts: [], files: [] }, "")
     } }
     try {
+        ready_database(s.home)?
         provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate), native.Disk.Real, http.SseHub.Memory(.{}), LoginLimits.Remembered } {
-            ready_database(s.home)?
             // The inner ones stand before everything else: whatever is to be changed anywhere comes by them. (Blood 0.0.19 loses its
             // way when there are more than so many in one list.)
             provide { SmallBuffers, FaultInjection.In(s.faults), MockServerDisk(s.room), DryRun.Said(s.dry_run) } {
@@ -67,10 +67,17 @@ fn take_home(home: str) -> std.os.Fd needs { std.sys.Fs } fails { StartupError }
     }
 }
 
-/// Lays out an empty database. Anything else is left as it is: this arrtery would not know what is in it.
-fn ready_database(home: str) needs { native.Db, native.C } fails { StartupError, native.DbError } {
-    if !store.is_empty()? && !store.is_laid_out()? { fail StartupError { said: "$home/arrtery.db is not compatible with this version. Nothing was changed." } }
-    store.lay_out()?
+/// Lays out an empty database, and upgrades one of an earlier release. One that this arrtery does not know is not even
+/// opened for writing.
+fn ready_database(home: str) needs { std.sys.Host, native.C } fails { StartupError, native.DbError } {
+    let db = "$home/arrtery.db"
+    match database_state(db)? {
+        .Current => {}
+        .Empty => provide { native.Db.Open(db, .{ readers: 1 }) } { store.lay_out()? }
+        .Older { .. } => upgrade_database(home)?
+        .Newer { by } => fail StartupError { said: "${is_newer_said(db, by)} Nothing was changed. Install the newer version again, or restore a backup from before it: arrtery restore FILE --home ${quoted(home)}" }
+        .Foreign => fail StartupError { said: "$db is not a database arrtery can use. Nothing was changed." }
+    }
 }
 
 /// A phone far from home may need minutes for the app's five megabytes, and what it asks for must not be cut off:

@@ -1,0 +1,38 @@
+/// The database of an earlier release, when a newer arrtery starts on it.
+namespace app
+
+fn database_state(db: str) -> store.DatabaseState needs { native.C, std.sys.Fs } fails { native.DbError } {
+    if !(std.sys.Fs.exists(db) ?? true) { return .Empty }
+    provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { store.state(store.schema())? }
+}
+
+/// Why a database cannot be used that a newer arrtery has upgraded. `by` is its version, if that is known.
+fn is_newer_said(db: str, by: str) -> str { "$db was used by ${if by == "" { "a newer version of arrtery" } else { "arrtery $by" }}, and this is $VERSION." }
+
+const KEEP_BEFORE_UPGRADE: u64 = 3
+
+/// Copies the database first, and then does all of it or nothing. Whatever happens on the way, there is one that works with
+/// the version that made it.
+fn upgrade_database(home: str) needs { std.sys.Host, native.C } fails { StartupError, native.DbError } {
+    let db = "$home/arrtery.db"
+    let (from, kept) = provide { native.Disk.Real, Now.Of("") } {
+        let folder = ready_folder(home, "")?
+        let kept = "$folder/${name_before_upgrade(Now.seconds(), Now.zone(), VERSION)}"
+        let from = provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } {
+            let wrong = store.wrong_with_it()?
+            if wrong != "" { fail StartupError { said: "Database damaged: $wrong. ${way_back(home)}" } }
+            copy_checked(kept)?
+            store.used_by()
+        }
+        throw_old_away(folder, KEEP_BEFORE_UPGRADE, is_before_upgrade)
+        (from, kept)
+    } catch {
+        StartupError { said } => fail StartupError { said: "Cannot upgrade the database. $said" }
+        _ => ?
+    }
+    upgrade_file(db)?
+    log_info("Database upgraded from version $from. The one before is in $kept")
+}
+fn upgrade_file(db: str) needs { native.C } fails { native.DbError } {
+    provide { native.Db.Open(db, .{ readers: 1, foreign_keys: false }) } { store.upgrade(store.schema())? }
+}
