@@ -16,6 +16,10 @@ _Avoid_: episode file, item
 One way of counting a show's episodes, such as as-aired, absolute or scene. A show can have several at once.
 _Avoid_: season map, order (an Order is something else)
 
+**Unlisted**:
+A video that belongs to a show and that no list of its episodes has, such as a reunion. It is a Unit of its own under the number and name it has on the disk, is never wanted, and is listed from the day a list has it.
+_Avoid_: unknown, extra, unmatched
+
 **Alias**:
 Another name a Title goes by, sometimes only for one season.
 

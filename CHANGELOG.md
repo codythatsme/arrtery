@@ -13,6 +13,7 @@ The first version. It
 - fetches from Usenet by itself, from as many news servers as you have, or leaves it to SABnzbd
 - does so with torrents as well, and goes on sharing a torrent for as long as its site wants
 - knows that shows are counted in more than one way, and asks once when it cannot tell which one is meant
+- looks at a whole season at once to see how whoever named it counted, and keeps what no list of episodes has, such as a reunion, without asking
 - finds subtitles in your languages, looks whether they fit, and keeps them beside their video
 - knows from Plex and Jellyfin who watches what, and from watchlists what people would like
 - waits for a disk that is away, and deletes nothing because of it
