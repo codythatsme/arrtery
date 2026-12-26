@@ -11,31 +11,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import rules    # noqa: E402
 
-TABLE = """# x
-## Packages (`server/`)
-
-| Package | Knows | May use |
-|---|---|---|
-| `arrtery` | The interface. | nothing |
-| `parse` | Names. | nothing |
-| `core` | Things. | `arrtery`, `parse` |
-| `native` | SQLite. | `arrtery`, C |
-| `store` | SQL. | `core`, `native` |
-| `trial` | Laws. | `arrtery` |
-| `trial/*` | Fakes. | `arrtery` |
-| `extensions/*` | One. | `arrtery` |
-| `app` | Wiring. | all |
-
-## Next
-"""
-
-
 class Rules(unittest.TestCase):
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp(prefix="arrtery-rules-"))
         self.addCleanup(shutil.rmtree, self.root)
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
-        self.write("docs/architecture.md", TABLE)
 
     def write(self, path, text):
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -88,7 +68,7 @@ class Rules(unittest.TestCase):
         self.package("trial/swarm", 'deps: [Dep { name: "core" }]')
         self.package("native/kill", 'deps: [Dep { name: "store" }]')
         said = "\n".join(self.wrong("packages"))
-        for part in ("core may not use native. It may use anything of Blood's, arrtery, parse", "parse may not use regex. It may use nothing", "parse may not use native", "extensions/plex may not use sabnzbd", "extensions/jellyfin may not use native", "extensions/plex may not call C", "x comes from somewhere else", "does not say what secret may use", "trial/swarm may not use core", "native/kill may not use store"):
+        for part in ("core may not use native. It may use Blood's packages, arrtery, parse", "parse may not use regex. It may use nothing", "parse may not use native", "extensions/plex may not use sabnzbd", "extensions/jellyfin may not use native", "extensions/plex may not call C", "x comes from somewhere else", "does not list secret", "trial/swarm may not use core", "native/kill may not use store"):
             self.assertIn(part, said)
 
     def test_protocols_and_products_stay_out_of_the_core(self):
