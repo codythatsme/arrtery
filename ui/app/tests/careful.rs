@@ -492,7 +492,7 @@ fn a_show_that_is_on_every_day_goes_by_its_days() {
         unit["title"] = format!("Episode {}", 30 + i).into();
         unit["airs"] = format!("2026-12-{:02}", 14 + i).into();
     }
-    show["unsure"][0]["could_be"][0]["label"] = "2026-12-14".into();
+    show["unsure"][0]["videos"][0]["could_be"][0]["label"] = "2026-12-14".into();
     let mut overview = example("overview.json");
     overview["soon"][0]["label"] = overview["soon"][0]["day"].clone();
     let stage = Stage::new(&[

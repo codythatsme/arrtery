@@ -154,27 +154,6 @@ fn telling_words(name: str) -> Vec<str> {
     out
 }
 
-/// Which episodes these are, when their season has another number in the list, as when it is a show of its own there: by their names,
-/// and by their numbers once the names have shown which season it is.
-pub fn units_of_season(units: Vec<Unit>, sayings: Vec<Saying>) -> Vec<Option<UnitId>> {
-    let out: Vec<Option<UnitId>> = sayings.map({ s => unit_called(units, s) })
-    let season: Option<u32> = .None
-    let agree = true
-    for i in 0..sayings.len() {
-        if out[i] is .Some(id) && units.find({ u => u.id == id }) is .Some(u) && u.number(.Aired) is .Some(n) {
-            if sayings[i].episodes != [n.episode] || (season is .Some(k) && k != n.season) { agree = false }
-            season = .Some(n.season)
-        }
-    }
-    let .Some(k) = season else { return out }
-    if !agree { return out }
-    for i in 0..sayings.len() {
-        if out[i].is_some() || sayings[i].episodes.len() != 1 { continue }
-        if units.find({ u => u.number(.Aired) is .Some(n) && n.season == k && n.episode == sayings[i].episodes[0] }) is .Some(u) && !out.any({ x => x == .Some(u.id) }) { out[i] = .Some(u.id) }
-    }
-    out
-}
-
 /// The years in which seasons of a show began.
 pub fn years_of(units: Vec<Unit>) -> Vec<u32> {
     let first: Map<u32, str> = Map.new()
@@ -436,6 +415,19 @@ fn is_plausible(h: Hopeful, g: Guess) -> bool {
     let year = year_of(h, g)
     if year == .No { return false }
     kinship(h, g) != .Not || year is .Exact | .Season || (x.there >= 3 && x.missing == 0)
+}
+
+/// Whether arrtery may have put a folder to this title by its name alone, as it did before it looked at what episodes are called. If
+/// not, somebody said so: of several with one name it only took the one whose year stands there.
+pub fn is_taken_by_name(t: Title, guesses: Vec<Guess>) -> bool {
+    let h = Hopeful { name: t.name.clone(), aliases: t.aliases.map({ a => a.title.clone() }) }
+    for g in guesses {
+        if g.ids.any({ p => t.name.ids.contains(p) }) { return true }
+        if !(kinship(h, g) is .Exactly | .Article) { continue }
+        let dated = year_of(h, g)
+        if dated == .Exact || (!t.namesake && (dated is .Near | .Unsaid || t.name.year is .None)) { return true }
+    }
+    false
 }
 
 /// Whether the catalogue has another one of the same name, so that a name alone will never settle which is meant.

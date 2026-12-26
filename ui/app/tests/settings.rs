@@ -642,7 +642,9 @@ fn only_looking_is_one_switch_and_is_said_everywhere() {
     press_starting(&mut rt, "link", "arrtery only looks, and changes nothing");
     assert_eq!(rt.state.route, Route::Setting(Corner::Looking));
     see(&rt, "arrtery only looks.");
+    assert!(!sees(&rt, "not put anything there"), "that matters to nobody while it only looks");
     press_starting(&mut rt, "switch", "Only look for now");
+    see(&rt, "arrtery may look in the folder with your films (/media/films), and not put anything there.");
     see(&rt, "arrtery begins to fetch 3 films and 41 episodes, about 96 GB in all.");
     assert!(sent(&stage, Method::Put).is_empty(), "nothing begins before somebody has read what");
     press(&mut rt, "button", "Not yet");

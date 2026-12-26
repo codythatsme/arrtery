@@ -24,6 +24,8 @@ pub struct Hand {
     pub first: Option<String>,
     /// Questions they would rather not think about now.
     pub put_off: Vec<String>,
+    /// What they chose for single videos of a season, by the video's name, before they say yes to all of them.
+    pub said: BTreeMap<String, Vec<u64>>,
     /// The day of a chart they point at.
     pub day: Option<usize>,
 }

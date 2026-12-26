@@ -24,7 +24,7 @@ class Unsure(Fetching):
         self.assertEqual((q[0]["title"]["id"], q[0]["name"].split("-")[-1]), (id, "VAGUE"))
         self.assertTrue(q[0]["said"])
         self.assertEqual(len([u for u in self.units(id).values() if u["status"] == "here"]), 0)
-        self.assertEqual([x["name"] for x in self.one(id)["unsure"]], [q[0]["name"]])
+        self.assertEqual([v["name"] for x in self.one(id)["unsure"] for v in x["videos"]], [q[0]["name"]])
         self.never(lambda: [o for o in self.orders()["now"] if "VAGUE" in o["name"]], wait=3)
         # One word, and all eight of them come.
         self.api("POST", "/api/questions/" + q[0]["id"], {"units": [q[0]["could_be"][0]["unit"]]})

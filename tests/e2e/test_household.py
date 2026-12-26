@@ -40,7 +40,7 @@ class Household(E2E):
         self.assertEqual({u["name"]: u["videos"] for u in r["unclear"]}, {"Harbour Nine": 1, "Holiday 2019": 3, "untitled folder": 1})
         self.assertEqual((r["known"], r["of"]), (len(known), len(made)))
         kettle = next(t for t in self.api("GET", "/api/titles?kind=show")["titles"] if t["title"] == "Kettle & Co.")
-        self.assertEqual([u["name"] for u in self.api("GET", "/api/titles/{}".format(kettle["id"]))["unsure"]], ["Kettle & Co. (2009)/Season 02/the one with the tea cosy.mkv"])
+        self.assertEqual([v["name"] for u in self.api("GET", "/api/titles/{}".format(kettle["id"]))["unsure"] for v in u["videos"]], ["Kettle & Co. (2009)/Season 02/the one with the tea cosy.mkv"])
         self.assertEqual([(e["title"]["title"], e["videos"]) for e in r["episodes"]], [("Kettle & Co.", 1)])
         # All of that was there already. What comes from now on is new.
         fresh = self.api("GET", "/api/overview")["fresh"]

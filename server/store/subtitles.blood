@@ -106,7 +106,8 @@ const GOES_ON_FOR: u64 = 60 * 86_400
 const NEXT_ONES: u64 = 10
 
 /// All files in these roots that lack something, the newest first, and of one that was added with others the first episode
-/// first. `usual`: what is wanted where a title has no languages of its own.
+/// first. `usual`: what is wanted where a title has no languages of its own. What no list of episodes has is left alone: nobody
+/// has subtitles for a number that is not theirs.
 pub fn lacking(usual: core.Reads, roots: Vec<str>, now: u64) -> Vec<Lacking> needs { native.Db } fails { native.DbTrouble } {
     if roots.is_empty() { return [] }
     let since = now - std.num.min(now, GOES_ON_FOR)
@@ -116,7 +117,8 @@ pub fn lacking(usual: core.Reads, roots: Vec<str>, now: u64) -> Vec<Lacking> nee
             coalesce((SELECT min(n.season * 100000 + n.episode) FROM file_unit x JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.catalogue = t.lead WHERE x.file = f.id), 0) AS number,
             coalesce(w.upto, 0) AS upto, coalesce((SELECT group_concat(k.kind || ':' || k.language || ':' || k.foreign_only, ' ') FROM track k WHERE k.file = f.id), '') AS tracks
         FROM file f JOIN title t ON t.id = f.title JOIN root r ON r.id = f.root JOIN inside i ON i.file = f.id AND i.bytes = f.bytes LEFT JOIN watched w ON w.title = f.title
-        WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND t.removed IS NULL AND i.at > 0 ORDER BY f.added / 3600 DESC, number, f.id DESC")? {
+        WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND t.removed IS NULL AND i.at > 0
+            AND NOT EXISTS (SELECT 1 FROM file_unit x JOIN unit u ON u.id = x.unit WHERE x.file = f.id AND u.unlisted = 1) ORDER BY f.added / 3600 DESC, number, f.id DESC")? {
         let needs = if reads_in(r.reads) is .Some(own) { core.lacks(core.Reads { languages: own, foreign: usual.foreign }, tracks_in(r.tracks)) } else { core.lacks(usual, tracks_in(r.tracks)) }
         if needs.is_empty() { continue }
         out.push(Lacking { file: core.FileId { n: r.file }, title: core.TitleId { n: r.title }, needs, added: r.added, found: r.found, soon: r.upto > 0 && r.number > r.upto && r.number <= r.upto + NEXT_ONES })

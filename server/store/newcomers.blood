@@ -187,6 +187,7 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
         keep_captions(mut tx, s, captions, out.moved > 0 || out.gone > 0)?
         tx.run(sql"UPDATE root SET swept = ${s.at}, since = CASE WHEN away <> '' THEN ${s.at} ELSE since END, away = '', came = CASE WHEN known <> path THEN ${s.at} ELSE came END, known = path WHERE id = ${s.root}")?
         out.blind = keep_blind(mut tx, s)?
+        for t in out.titles { drop_unlisted(mut tx, t)? }
     }?
     out
 }
@@ -215,6 +216,7 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
     for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
     no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))?
     add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” was removed from its folder. It is not fetched again unless somebody asks.", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
+    drop_unlisted(mut tx, f.title)?
 }
 
 /// One line a day for all copies that somebody else traded, because some programs do that all the time.
@@ -491,11 +493,13 @@ pub fn asked_in(root: str, folder: str) -> u64 needs { native.Db } fails { nativ
 }
 pub fn count_asked() -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()}")? }
 
-/// Titles with videos that do not say which episode they are.
-@derive(Copy, Eq, Show, sql.Row) pub struct Lost { title: u64, videos: u64 }
-pub fn asked_titles() -> Vec<Lost> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<Lost>(sql"SELECT n.title, count(*) AS videos FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.asked IS NOT NULL AND n.left IS NULL AND n.title IS NOT NULL GROUP BY n.title ORDER BY n.title")?
+/// The videos of which only the episode is in question, by title.
+@derive(Eq, Show, sql.Row) pub struct Lost { title: u64, path: str }
+pub fn asked_videos() -> Vec<Lost> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<Lost>(sql"SELECT n.title, f.path FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id JOIN title t ON t.id = n.title WHERE n.asked IS NOT NULL AND n.left IS NULL AND t.removed IS NULL ORDER BY n.title, f.path")?
 }
+/// How many titles need a word: each folder that nobody can name, and each title of which some episodes are in question.
+pub fn asked_titles() -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT (SELECT count(*) FROM newcomer WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()}) + (SELECT count(DISTINCT n.title) FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.asked IS NOT NULL AND n.left IS NULL AND n.title IS NOT NULL)")? }
 
 /// Only the owner can say what it is.
 pub fn ask_newcomer(id: u64, said: str, guesses: Vec<GuessDoc>, now: u64) needs { native.Db } fails { native.DbTrouble } {
@@ -578,10 +582,7 @@ fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<c
     let _ = put_file(mut tx, file)?
     // Somebody put it there by hand. What was there before arrtery came is no news to a media server.
     if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${v.root} AND known = path AND came > 0 AND came < $since")? > 0 { places_changed(mut tx, [file.place.clone()], false, now)? }
-    // What the name on disk says is ours to keep, whichever catalogue comes and goes.
-    if l.counted.len() == units.len() {
-        for i in 0..units.len() { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES (${title.n}, '', 'aired', ${l.counted[i].0}, ${l.counted[i].1}, ${units[i].n})")? }
-    }
+    keep_numbers(mut tx, title.n, v.path, units)?
 }
 
 // ---- subtitles
@@ -649,7 +650,6 @@ fn keep_captions(mut tx: native.Tx, s: core.Sweep, seen: Vec<str>, again: bool) 
     asked: u64                            // only the owner can say
     left: u64                             // left alone, and not counted
     questions: u64                        // how many folders that is
-    things: u64                           // and how many questions: a folder without a name is one, and then each video of a title
     folders: u64                          // and in how many the ones are that are still to be looked at
 }
 pub fn progress(root: str) -> Progress needs { native.Db } fails { native.DbTrouble } {
@@ -658,6 +658,5 @@ pub fn progress(root: str) -> Progress needs { native.Db } fails { native.DbTrou
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NULL AND n.asked IS NOT NULL) AS asked,
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NOT NULL) AS left,
         (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NOT NULL AND ${is_here()}) AS questions,
-        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NOT NULL AND title IS NULL AND ${is_here()}) + (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NULL AND n.asked IS NOT NULL AND n.title IS NOT NULL) AS things,
         (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NULL AND ${is_here()}) AS folders")?
 }
