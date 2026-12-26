@@ -41,10 +41,22 @@ pub fn Likeness.proves(h: Likeness) -> bool { h.same > 0 && h.same * 2 >= h.same
 pub fn Likeness.denies(h: Likeness) -> bool { h.same == 0 && h.other >= 2 && h.other * 5 >= (h.near + h.other + h.bare) * 4 }
 fn Likeness.has_all(h: Likeness) -> bool { h.missing * 10 <= h.there + h.missing }
 
-/// What the name of one video says about its episode.
-@derive(Eq, Show) pub struct Saying { season: Option<u32> = .None, episodes: Vec<u32> = [], called: str = "", day: str = "" }
+/// What the name of one video says about its episode. `telling`: the words of `called` that say something, without those that most
+/// of the videos beside it have as well: "Dubbed", or whoever made them, is no name of an episode.
+@derive(Eq, Show) pub struct Saying { season: Option<u32> = .None, episodes: Vec<u32> = [], called: str = "", telling: Vec<str> = [], day: str = "" }
 
-pub fn sayings_of(videos: Vec<Entry>) -> Vec<Saying> { videos.map({ v => saying_of(v.path) }) }
+pub fn sayings_of(videos: Vec<Entry>) -> Vec<Saying> {
+    let all = videos.map({ v => saying_of(v.path) })
+    let count: Map<str, u64> = Map.new()
+    let named: u64 = 0
+    for s in all {
+        if !s.telling.is_empty() { named += 1 }
+        for w in s.telling { count.insert(w.clone(), (count.get_cloned(w) ?? 0) + 1) }
+    }
+    if named < 3 { return all }
+    all.map({ s => Saying { telling: rare_among(s.telling, count, named), ..s.clone() } })
+}
+fn rare_among(words: Vec<str>, count: Map<str, u64>, of: u64) -> Vec<str> { words.filter({ w => (count.get_cloned(w) ?? 0) * 2 <= of }) }
 fn saying_of(path: str) -> Saying {
     let path = nfc(path)
     let (file, _) = without_ids(without_ending(name_of(path)))
@@ -56,7 +68,7 @@ fn saying_of(path: str) -> Saying {
         let again = parse.read("Show - Season $s - $file")
         if again.says is .Numbers { season: .Some(_), .. } { r = again }
     }
-    let t = Saying { called: r.called.clone() }
+    let t = Saying { called: r.called.clone(), telling: telling_words(r.called) }
     match r.says {
         .Episodes { season, episodes } => { t.season = .Some(season); t.episodes = episodes.clone() }
         .Numbers { season, numbers, .. } => { t.season = season; t.episodes = if season is .Some(_) { numbers.clone() } else { [] } }
@@ -66,6 +78,7 @@ fn saying_of(path: str) -> Saying {
     if r.day is .Some(d) {
         t.day = said_day(d)
         t.called = ""
+        t.telling = []
     }
     t
 }
@@ -93,18 +106,21 @@ pub fn liken(units: Vec<Unit>, sayings: Vec<Saying>) -> Likeness {
             if own is .Some(_) { h.there += 1 } else { h.missing += 1 }
         }
         if t.day != "" { if days.contains(t.day) { h.same += 1 } else { h.near += 1 }; continue }
-        let said = telling_words(t.called)
         // "Episode 3" is no name.
-        if said.is_empty() {
+        if telling_words(t.called).is_empty() {
             if own is .Some(i) && t.called != "" && words[i].is_empty() { h.bare += 1 }
             continue
         }
-        if names.contains(parse.plain_name(nfc(t.called))) || holds_all(units, at, t) { h.same += 1; continue }
+        let said = t.telling.clone()
+        if names.contains(parse.plain_name(nfc(t.called))) || names.contains(parse.plain_name(without_common(t))) || holds_all(units, at, t) { h.same += 1; continue }
+        if said.is_empty() { continue }
         if own is .Some(i) && (units[i].name == "" || words[i].any({ w => said.contains(w) })) { h.near += 1; continue }
         if strange || is_like_any(said, words, holders, own is .None) { h.near += 1 } else { h.other += 1 }
     }
     h
 }
+/// "Low Water" of "Low Water German", when they are all German.
+fn without_common(s: Saying) -> str { std.text.join(parse.words(nfc(s.called)).filter({ w => s.telling.contains(w.text) || telling_words(w.text).is_empty() }).map({ w => w.text.clone() }), " ") }
 /// "The Boat + Low Water": two in one, both by their names.
 fn holds_all(units: Vec<Unit>, at: Map<str, u64>, t: Saying) -> bool {
     if t.episodes.len() < 2 { return false }
@@ -129,7 +145,7 @@ fn telling_words(name: str) -> Vec<str> {
     for w in parse.words(nfc(name)) {
         let t = w.text
         if t is "the" | "a" | "an" | "of" | "and" | "in" | "to" | "on" | "at" | "is" | "it" | "for" | "with" | "part" | "episode" | "chapter" | "week" | "day" | "folge" | "teil" | "tba" | "tbd" | "season" | "finale" | "final" | "premiere" | "pilot" { continue }
-        if parse.counted(t) is .Some(_) || parse.number(t) is .Some(_) || out.contains(t) { continue }
+        if (t.len() == 1 && std.text.is_ascii(t)) || parse.counted(t) is .Some(_) || parse.number(t) is .Some(_) || out.contains(t) { continue }
         out.push(t.clone())
     }
     out
