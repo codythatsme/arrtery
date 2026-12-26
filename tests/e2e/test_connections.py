@@ -217,7 +217,7 @@ class Keeping(Connecting):
 
     def test_it_is_kept_and_says_no_secret(self):
         c = self.connect(self.site())
-        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.world.port), "role": "source", "settings": {"address": self.world.key("newznab")["address"], "key": {"set": True}}, "snag": None, "list": None})
+        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.world.port), "role": "source", "settings": {"address": self.world.key("newznab")["address"], "key": {"set": True}}, "found": {}, "snag": None, "list": None})
         self.assertEqual(self.mine(), [c])
         self.server.restart()
         self.assertEqual(self.mine(), [c])
@@ -637,7 +637,8 @@ class Contract(Connecting):
         if got is None or example is None:
             return
         self.assertEqual(shape(got) if not isinstance(got, (dict, list)) else type(got), shape(example) if not isinstance(example, (dict, list)) else type(example), where)
-        if isinstance(got, dict) and where.split(".")[-1] != "settings":
+        # These two have the keys of whatever part it is.
+        if isinstance(got, dict) and where.split(".")[-1] not in ("settings", "found"):
             self.assertEqual(list(got), list(example), where)
             for k in got:
                 self.fits(got[k], example[k], where + "." + k)
