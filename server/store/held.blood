@@ -51,7 +51,7 @@ fn open_videos_in(mut tx: native.Tx) -> Vec<OpenRow> needs { native.Db } fails {
     tx.rows<OpenRow>(sql"SELECT f.newcomer, f.root, f.path, n.found FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.left IS NULL ORDER BY f.newcomer")?
 }
 /// It takes a while to say all it has, and the disk of whoever runs it works for it. So it is asked when there is something that
-/// nobody knows, and again only for what came since: once an hour, for a day at most.
+/// nobody knows, and again only for what came since: after an hour, three, seven and so on, for a day at most.
 const HEARD_AGAIN: u64 = 3_600
 const HEARD_FOR: u64 = 86_400
 /// Whether this media server may know something that arrtery wonders about, and has not been asked for it.
@@ -65,7 +65,9 @@ fn wants_held_in(mut tx: native.Tx, server: u64, now: u64) -> bool needs { nativ
     let recent = tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.left IS NULL AND n.found + $HEARD_FOR > $since)")?
     if !recent || last is .None { return recent }
     let said = held_paths(mut tx, server)?
-    open_videos_in(mut tx)?.any({ o => o.found + HEARD_FOR > since && !said.contains("${o.root}/${core.nfc(o.path)}") })
+    let newest: u64 = 0
+    for o in open_videos_in(mut tx)? { if o.found + HEARD_FOR > since && o.found > newest && !said.contains("${o.root}/${core.nfc(o.path)}") { newest = o.found } }
+    newest > 0 && (now < since || now >= since + HEARD_AGAIN + (since - std.num.min(since, newest)))
 }
 fn held_paths(mut tx: native.Tx, server: u64) -> Set<str> needs { native.Db } fails { native.DbTrouble } {
     let out: Set<str> = Set.new()
