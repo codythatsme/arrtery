@@ -44,12 +44,25 @@ priv const HEARSAY: str = "
     UPDATE newcomer SET tries = 1, next = 0 WHERE asked IS NOT NULL AND left IS NULL;
 "
 
+priv const SECOND_THOUGHTS: str = "
+    -- 1: a video was put to it by what is only the likeliest: how many people know a film, or which numbers a show has. What a media
+    -- server says about it later is still listened to.
+    ALTER TABLE title ADD COLUMN by_odds INTEGER NOT NULL DEFAULT 0;
+    -- What the owner said that it is not: see PairDoc. Then nobody but them says what it is.
+    ALTER TABLE newcomer ADD COLUMN isnt TEXT NOT NULL DEFAULT '[]';
+"
+
 // ---- what media servers have
 
 @derive(sql.Row) struct OpenRow { newcomer: u64, root: str, path: str, found: u64 }
+/// Newcomer 0: it is known, as far as anybody can say who has not seen it.
 fn open_videos_in(mut tx: native.Tx) -> Vec<OpenRow> needs { native.Db } fails { native.DbTrouble } {
-    tx.rows<OpenRow>(sql"SELECT f.newcomer, f.root, f.path, n.found FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.left IS NULL ORDER BY f.newcomer")?
+    tx.rows<OpenRow>(sql"SELECT f.newcomer, f.root, f.path, n.found FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.left IS NULL UNION ALL SELECT 0, f.root, f.path, f.added FROM file f JOIN title t ON t.id = f.title WHERE ${is_likeliest()} ORDER BY 1")?
 }
+/// Titles of which some videos are only likely to be, and about which the owner has said nothing.
+fn is_likeliest() -> sql.Query { sql"t.by_odds = 1 AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM owner_said o WHERE o.title = t.id) AND NOT EXISTS (SELECT 1 FROM settled s WHERE s.title = t.id)" }
+pub fn note_odds(title: core.TitleId) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE title SET by_odds = 1 WHERE id = ${title.n} AND by_odds = 0")? }
+
 /// It takes a while to say all it has, and the disk of whoever runs it works for it. So it is asked when there is something that
 /// nobody knows, and again only for what came since: after an hour, three, seven and so on, for a day at most.
 const HEARD_AGAIN: u64 = 3_600
@@ -62,7 +75,7 @@ fn wants_held_in(mut tx: native.Tx, server: u64, now: u64) -> bool needs { nativ
     let last = tx.value<Option<u64>>(sql"SELECT (SELECT held FROM server_state WHERE connection = $server)")?
     if last is .Some(at) && now < at + HEARD_AGAIN && now >= at { return false }
     let since = last ?? 0
-    let recent = tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.left IS NULL AND n.found + $HEARD_FOR > $since)")?
+    let recent = tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.left IS NULL AND n.found + $HEARD_FOR > $since) OR EXISTS (SELECT 1 FROM file f JOIN title t ON t.id = f.title WHERE ${is_likeliest()} AND f.added + $HEARD_FOR > $since)")?
     if !recent || last is .None { return recent }
     let said = held_paths(mut tx, server)?
     let newest: u64 = 0
@@ -75,14 +88,14 @@ fn held_paths(mut tx: native.Tx, server: u64) -> Set<str> needs { native.Db } fa
     out
 }
 
-/// Keeps one portion, without what arrtery knows already. Answers how much of it is below our folders.
+/// Keeps one portion, without what arrtery knows for certain. Answers how much of it is below our folders.
 pub fn keep_held(server: u64, some: Vec<arrtery.Held>, now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
     if some.is_empty() { return 0 }
     native.write { mut tx =>
         for h in some {
             if h.name.title == "" && h.name.ids.is_empty() { continue }
             let path = core.nfc(h.place.path)
-            if tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file WHERE root = ${h.place.root} AND path IN (${h.place.path}, $path))")? { continue }
+            if tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file f JOIN title t ON t.id = f.title WHERE f.root = ${h.place.root} AND f.path IN (${h.place.path}, $path) AND NOT (${is_likeliest()}))")? { continue }
             let (kind, year, ids) = (kind_word(h.name.kind), h.name.year ?? 0, std.json.encode(pair_docs(h.name.ids)))
             tx.run(sql"INSERT OR IGNORE INTO held_title(server, kind, name, year, ids) VALUES ($server, $kind, ${h.name.title}, $year, $ids)")?
             let title = tx.value<u64>(sql"SELECT id FROM held_title WHERE server = $server AND kind = $kind AND name = ${h.name.title} AND year = $year AND ids = $ids")?
@@ -94,20 +107,65 @@ pub fn keep_held(server: u64, some: Vec<arrtery.Held>, now: u64) -> u64 needs { 
     }?
 }
 /// It has said all of it, since `began`. What it did not mention any more is forgotten, and whatever is asked about something of
-/// which it said something new is looked at once more. Answers how many questions that are.
+/// which it said something new is looked at once more, as is what it takes for something else than the likeliest. Answers how many
+/// that are. New is what it had not said when it last came to the end: it may have failed on the way since, and nobody has looked
+/// at the first half yet.
 pub fn all_held(server: u64, began: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
         tx.run(sql"DELETE FROM held WHERE server = $server AND seen < $began")?
         tx.run(sql"DELETE FROM held_title WHERE server = $server AND NOT EXISTS (SELECT 1 FROM held h WHERE h.title = held_title.id)")?
+        let last = tx.value<Option<u64>>(sql"SELECT (SELECT held FROM server_state WHERE connection = $server)")?
         tx.run(sql"UPDATE server_state SET held = $began WHERE connection = $server")?
         let new: Set<str> = Set.new()
-        for p in tx.column<str>(sql"SELECT root || '/' || path FROM held WHERE server = $server AND since >= $began")? { let _ = new.insert(p.clone()) }
+        for p in tx.column<str>(sql"SELECT root || '/' || path FROM held WHERE server = $server AND (since >= $began OR since > ${last ?? 0} OR ${last is .None})")? { let _ = new.insert(p.clone()) }
         let some: Vec<u64> = []
-        for o in open_videos_in(mut tx)? { if !some.contains(o.newcomer) && new.contains("${o.root}/${core.nfc(o.path)}") { some.push(o.newcomer) } }
+        let likeliest = false
+        for o in open_videos_in(mut tx)? {
+            if !new.contains("${o.root}/${core.nfc(o.path)}") { continue }
+            if o.newcomer == 0 { likeliest = true } else if !some.contains(o.newcomer) { some.push(o.newcomer) }
+        }
         let asked: u64 = 0
         for id in some { asked += tx.run(sql"UPDATE newcomer SET tries = max(tries, 1), next = 0 WHERE id = $id AND asked IS NOT NULL")?.changed }
+        if likeliest { asked += doubt_likeliest(mut tx, server, new, began)? }
         asked
     }?
+}
+@derive(sql.Row) struct TakenRow { path: str, ids: str }
+/// The videos of a title in one folder, how many of them a media server knows, and how many of those it takes for something else.
+struct Pile { folder: str, videos: Vec<core.Entry> = [], known: u64 = 0, others: u64 = 0 }
+/// A media server that somebody connected later knows a video, and arrtery had gone by what was only likely. Neither is believed just
+/// like that: it is looked at again, with both to go by.
+fn doubt_likeliest(mut tx: native.Tx, server: u64, new: Set<str>, now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let name = tx.column<str>(sql"SELECT name FROM connection WHERE id = $server")?.get_cloned(0) ?? "a media server"
+    let again: u64 = 0
+    for id in tx.column<u64>(sql"SELECT t.id FROM title t WHERE ${is_likeliest()}")? {
+        let .Some(f) = folios_in(mut tx, .These { ids: [id] })?.get_cloned(0) else { continue }
+        let root = root_of(f.title.name.kind)
+        let said: Map<str, str> = Map.new()
+        for r in tx.rows<TakenRow>(sql"SELECT h.path, t.ids FROM held h JOIN held_title t ON t.id = h.title WHERE h.server = $server AND h.root = $root AND t.kind = ${kind_word(f.title.name.kind)}")? { said.insert(r.path.clone(), r.ids.clone()) }
+        // By the folder: it may know only some of what is in there, because there is no such episode of what it takes them for.
+        let piles: Vec<Pile> = []
+        for x in f.around.files {
+            if x.place.root != root { continue }
+            let folder = core.home_around(f.title.name.kind, x.place.path)
+            if folder == "" { folder = x.place.path.clone() }
+            let i = piles.find_index({ p => p.folder == folder }) ?? { piles.push(Pile { folder }); piles.len() - 1 }
+            piles[i].videos.push(core.Entry { path: x.place.path.clone(), bytes: x.bytes })
+            let path = core.nfc(x.place.path)
+            if !new.contains("$root/$path") { continue }
+            let .Some(ids) = said.get_view(path) else { continue }
+            piles[i].known += 1
+            if core.are_two(f.title.name.ids, pairs_of(doc_of<Vec<PairDoc>>(ids, "what a media server has")?)) { piles[i].others += 1 }
+        }
+        for p in piles {
+            if p.others == 0 || p.others * 10 < p.known * 9 { continue }
+            let made = put_back_in(mut tx, core.TitleId { n: id }, root, p.videos, .None, now)?
+            if made.is_empty() { continue }
+            again += made.len()
+            add_news(mut tx, [core.News { at: now, what: .Here, said: "arrtery had taken “${core.name_of(p.folder)}” for ${core.with_year(f.title.name)}, because that was the likeliest, and $name says that it is something else. It looks again." }])?
+        }
+    }
+    again
 }
 
 /// What one media server takes one video for.
@@ -158,29 +216,69 @@ pub fn shows_to_weigh(after: u64, most: u64) -> Vec<core.TitleId> needs { native
 /// These videos are not of this title after all. They are looked at again like any others that nobody knows, and the title goes when
 /// nothing else is known of it. Only what is still as it was: somebody may have said something meanwhile.
 pub fn put_back(title: core.TitleId, root: str, videos: Vec<core.Entry>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    native.write { mut tx => put_back_in(mut tx, title, root, videos, said, now)? }?
+    native.write { mut tx =>
+        let _ = put_back_in(mut tx, title, root, videos, .None, now)?
+        add_news(mut tx, [core.News { at: now, what: .Here, said: said.clone() }])?
+    }?
 }
-fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: Vec<core.Entry>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    for b in core.bands_of(kind_of_root(root), videos) {
+/// The owner says that these are something else, and nobody but them can say what: arrtery has taken them for the wrong one once.
+/// Answers the question about them. `.None`: there is nothing of it that arrtery did not fetch as just this.
+pub fn something_else(title: core.TitleId, root: str, videos: Vec<core.Entry>, said: str, now: u64) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let made = put_back_in(mut tx, title, root, videos, .Some(said.clone()), now)?
+        if !made.is_empty() { add_news(mut tx, [core.News { at: now, what: .Here, said: said.clone() }])? }
+        made.get_cloned(0)
+    }?
+}
+/// `word`: what the owner said about it, if it was them. Answers the newcomers it makes of them.
+fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: Vec<core.Entry>, word: Option<str>, now: u64) -> Vec<u64> needs { native.Db } fails { native.DbTrouble } {
+    let mine: Set<str> = Set.new()
+    for v in videos { let _ = mine.insert(v.path.clone()) }
+    let own = word is .Some(_)
+    let ids = tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE title = ${title.n}")?.map({ r => arrtery.Pair { key: r.key.clone(), value: r.value.clone() } })
+    let made: Vec<u64> = []
+    for b in core.bands_of(kind_of_root(root), all_beside(mut tx, root, videos)?) {
         let all = b.videos.clone()
         all.append_cloned(b.beside)
         for e in all {
-            let since = tx.value<Option<u64>>(sql"SELECT coalesce((SELECT added FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path} AND brought_by IS NULL), (SELECT n.found FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.title = ${title.n} AND n.left IS NULL AND n.told = '' AND f.root = $root AND f.path = ${e.path}))")? ?? continue
+            if !mine.contains(e.path) { continue }
+            let since = tx.value<Option<u64>>(sql"SELECT coalesce((SELECT added FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path} AND brought_by IS NULL), (SELECT n.found FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.title = ${title.n} AND n.left IS NULL AND (n.told = '' OR $own) AND f.root = $root AND f.path = ${e.path}))")? ?? continue
             tx.run(sql"DELETE FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path}")?
             let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES ($root, ${b.folder}, ${b.name}, $since) ON CONFLICT(root, folder, name) DO UPDATE SET title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
             tx.run(sql"INSERT OR REPLACE INTO newcomer_file(root, path, bytes, newcomer) VALUES ($root, ${e.path}, ${e.bytes}, $id)")?
             tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = ${e.path}")?
+            if own { tx.run(sql"DELETE FROM settled WHERE title = ${title.n} AND name = ${e.path}")? }
+            if !made.contains(id) { made.push(id) }
         }
     }
+    if word is .Some(said) { for id in made {
+        let not = pairs_of(doc_of<Vec<PairDoc>>(tx.value<str>(sql"SELECT isnt FROM newcomer WHERE id = $id")?, "what a folder is not")?)
+        for p in ids { if !not.contains(p) { not.push(p.clone()) } }
+        // It is a question at once, and what it could be is found out next.
+        tx.run(sql"UPDATE newcomer SET told = '', left = NULL, asked = $now, tries = 1, said = $said, guesses = '[]', isnt = ${std.json.encode(pair_docs(not))} WHERE id = $id")?
+        tx.run(sql"DELETE FROM owner_said WHERE root = $root AND title = ${title.n} AND folder = (SELECT folder FROM newcomer WHERE id = $id)")?
+    } }
     if tx.value<u64>(sql"SELECT count(*) FROM file WHERE title = ${title.n}")? == 0 {
         // What their names said about numbers was said of something else.
         tx.run(sql"DELETE FROM number WHERE title = ${title.n} AND catalogue = ''")?
         tx.run(sql"UPDATE title SET home_root = NULL, home_path = NULL WHERE id = ${title.n}")?
-    }
+    } else { follow_homes(mut tx, [title.n])? }
     drop_unlisted(mut tx, title.n)?
     tidy_newcomers(mut tx)?
     drop_empty(mut tx, [title.n])?
-    add_news(mut tx, [core.News { at: now, what: .Here, said: said.clone() }])?
+    made
+}
+/// All videos in the folders at the top that these are in: what belongs together shows only with the others there.
+fn all_beside(mut tx: native.Tx, root: str, videos: Vec<core.Entry>) -> Vec<core.Entry> needs { native.Db } fails { native.DbTrouble } {
+    let (tops, out): (Vec<str>, Vec<core.Entry>) = ([], [])
+    for v in videos {
+        let top = top_of(v.path)
+        if tops.contains(top) { continue }
+        tops.push(top.clone())
+        let (from, to) = ("$top/", "${top}0")
+        for r in tx.rows<SeenRow>(sql"SELECT path, bytes FROM file WHERE root = $root AND (path = $top OR (path >= $from AND path < $to)) UNION SELECT path, bytes FROM newcomer_file WHERE root = $root AND (path = $top OR (path >= $from AND path < $to))")? { out.push(core.Entry { path: r.path.clone(), bytes: r.bytes }) }
+    }
+    out
 }
 /// Some videos of a newcomer are something else than the rest, and are looked at by themselves from now on.
 pub fn part_newcomer(id: u64, name: str, paths: Vec<str>) -> Option<Newcomer> needs { native.Db } fails { native.DbTrouble } {

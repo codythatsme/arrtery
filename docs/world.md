@@ -115,7 +115,7 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 | `tomorrows-bread` | In cinemas; at home in nine days. Only a `CAM` post so far. |
 | `paper-astronaut` | Not out at all, and has no poster. |
 
-**Titles that only the lists know** are in [`namesakes.py`](../tools/world/namesakes.py): nobody posts them and `titles` does not list them, but `titles/<key>` does. There are two films called The Glass Orchard from 2016, one that everybody has seen and one of nine minutes, 25 called Moss, four shows that are hard to look up, and The Attic, which is not what people have in a folder of that name.
+**Titles that only the lists know** are in [`namesakes.py`](../tools/world/namesakes.py): nobody posts them and `titles` does not list them, but `titles/<key>` does. There are two films called The Glass Orchard from 2016, one that everybody has seen and one of nine minutes, 25 called Moss, four shows that are hard to look up, and The Attic, which is not what people have in a folder of that name. Larder and Cellar have an edition from elsewhere each, Harrow Lane and The Bake Marquee lack names that a show with a longer name has, and of the two Captain Gulls the old one has two seasons of 13 and the new one has one of 26.
 
 ## Where it differs from the real thing
 

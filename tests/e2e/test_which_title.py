@@ -112,7 +112,117 @@ class ByWhatThereIs(Names):
         self.assertEqual({(g["title"], g["year"]) for u in r["unclear"] if u["name"] == "Lamp Street" for g in u["guesses"]}, {("Lamp Street", 2019), ("Lamp Street", 2012)})
 
 
+class BesideEachOther(Names):
+    def test_a_foreign_edition_is_a_show_of_its_own(self):
+        """With and without a hyphen, by numbers alone, and with a list that does not say where either is from."""
+        bare = "{}/Season {{s:02d}}/{} - S{{s:02d}}E{{e:02d}}.mkv"
+        want = {}
+        for folder, key, title in (("Larder", "larder", ("Larder", 2024)), ("Cellar", "cellar", ("Cellar", 2023))):
+            want[folder] = {title: len(self.lay(self.tv, key, bare.format(folder, folder)))}
+        self.choose()
+        self.settled()
+        self.assertEqual((self.asked(), self.known()), ({}, want))
+        # Now there is something of that name that arrtery has.
+        for folder, key, title in (("Larder USA", "larder-usa", ("Larder: USA", 2025)), ("Cellar - USA", "cellar-usa", ("Cellar - USA", 2025))):
+            want[folder] = {title: len(self.lay(self.tv, key, bare.format(folder, folder)))}
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: len(self.known()) == 4 or self.asked(), what="the other two to be looked at")
+        self.settled()
+        self.assertEqual((self.asked(), self.recognition()["episodes"], self.known()), ({}, [], want))
+        # Whoever removes the one keeps the other.
+        self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Larder")["id"]))
+        self.assertEqual((os.path.exists(os.path.join(self.tv, "Larder")), len(os.listdir(os.path.join(self.tv, "Larder USA", "Season 01")))), (False, 9))
+
+    def test_the_edition_alone_is_no_question_either(self):
+        self.lay(self.tv, "cellar-usa", "Cellar USA/Season {s}/{e:02d} - Day {e}.mkv")
+        self.choose()
+        self.settled()
+        self.assertEqual((self.asked(), self.known()), ({}, {"Cellar USA": {("Cellar - USA", 2025): 9}}))
+
+    def test_a_name_that_happens_to_be_the_same_proves_nothing(self):
+        for name in ("Harrow Lane/Season 01/Harrow Lane - S01E01 - The Arrival.mkv", "Harrow Lane/Season 01/Harrow Lane - S01E02 - The Storm.mkv", "Harrow/Harrow - S01E03 - The Fog.mkv", "Love Pier/Season 01/Love Pier - S01E13 - The Reunion.mkv"):
+            self.put(self.tv, name, 70000)
+        for e in range(1, 13):
+            self.put(self.tv, "Love Pier/Season 01/Love Pier - S01E{:02d} - Episode {}.mkv".format(e, e), 70000)
+        self.lay(self.tv, "bake-marquee", under("The Bake Marquee"), seasons=[1])
+        for e, name in enumerate(("Dessert Week", "Caramel Week", "Final Showdown"), 1):
+            self.put(self.tv, "The Bake Marquee/Season 02/The Bake Marquee - S02E{:02d} - {}.mkv".format(e, name), 70000)
+        self.choose()
+        r = self.settled()
+        self.assertEqual(self.asked(), {"Harrow": "No show is called exactly “Harrow”.", "Love Pier": "There are 2 shows called “Love Pier”."})
+        self.assertEqual((self.known(), r["episodes"]), ({"Harrow Lane": {("Harrow Lane", 2025): 2}, "The Bake Marquee": {("The Bake Marquee", 2023): 7}}, []))
+        self.assertEqual(self.here("The Bake Marquee"), ["1x01", "1x02", "1x03", "1x04", "2x01", "2x02", "2x03"])
+
+    def test_ten_minutes_do_not_fill_eight_gigabytes(self):
+        """However many people know them, and whatever year is near."""
+        for name in ("The Pebble Road (2015)", "Gannet Bay (2016)"):
+            os.truncate(self.put(self.films, "{0}/{0}.mkv".format(name), 0), 8_000_000_000)
+        self.choose()
+        self.settled()
+        self.assertEqual((self.asked(), self.known()), ({"Gannet Bay (2016)": "The film called “Gannet Bay” is far too short for so large a video."}, {"The Pebble Road (2015)": {("The Pebble Road", 2015): 1}}))
+        self.assertEqual(self.title("The Pebble Road")["minutes"], 101)
+
+    def test_two_shows_of_one_length_that_the_list_cuts_in_two_ways(self):
+        self.lay(self.tv, "captain-gull-2019", "Captain Gull/Captain Gull - S01E{e:02d}.mkv")
+        self.choose()
+        self.settled()
+        self.assertEqual((self.asked(), self.known()), ({"Captain Gull": "There are 2 shows called “Captain Gull”."}, {}))
+
+
 class ByOthers(Names):
+    def connect(self):
+        k = self.world.key("plex")
+        return self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": k["address"], "token": k["token"]}})
+
+    def test_half_an_answer_is_not_lost_when_the_other_half_fails_once(self):
+        """The films came, and then it stumbled over the shows. Next time it says the same of the films, and that is no news to anybody."""
+        ferry = self.put(self.films, "The Quiet Ferry (2011)/film.mkv", 70000)
+        street = self.lay(self.tv, "lamp-street-il", "Lamp Street/Season {s}/{e:02d}.mkv")
+        self.world("library", films=self.films, tv=self.tv, takes={os.path.dirname(ferry): "quiet-ferry-two", os.path.join(self.tv, "Lamp Street"): "lamp-street-il"})
+        self.choose()
+        self.settled()
+        self.assertEqual(len(self.asked()), 2)
+        self.world("trouble", service="plex", how="error", times=1, only="/library/sections/2/all")
+        self.connect()
+        self.eventually(lambda: self.world.asked("plex", "/library/sections/2/all"), what="it to be asked for the shows")
+        self.eventually(lambda: self.known() == {"The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}, "Lamp Street": {("Lamp Street", 2012): len(street)}}, wait=30, what="both to be known")
+        self.assertEqual(self.asked(), {})
+
+    def test_what_was_only_likely_is_asked_when_somebody_knows_better_later(self):
+        """By numbers, by how many people know it, and by a year that is one off."""
+        self.lay(self.tv, "isle-of-hearts-2015", "Isle of Hearts/Season {s}/{e:02d}.mkv")
+        orchard = self.put(self.films, "The Glass Orchard (2016)/film.mkv", 70000)
+        bay = self.put(self.films, "Gannet Bay (2016)/film.mkv", 70000)
+        moor = self.lay(self.tv, "moor", under("Moor"))
+        self.choose()
+        self.settled()
+        before = self.known()
+        self.assertEqual(({k: list(v) for k, v in before.items()}, self.title("The Glass Orchard")["minutes"]), ({"Isle of Hearts": [("Isle of Hearts", 2015)], "The Glass Orchard (2016)": [("The Glass Orchard", 2016)], "Gannet Bay (2016)": [("Gannet Bay", 2017)], "Moor": [("Moor", 2017)]}, 116))
+        self.world("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Isle of Hearts"): "isle-of-hearts-2019", os.path.dirname(orchard): "glass-orchard-short", os.path.dirname(bay): "winter-crossing", os.path.join(self.tv, "Moor"): "moor"})
+        self.connect()
+        self.eventually(lambda: len(self.asked()) == 2, wait=30, what="the questions")
+        self.settled()
+        self.assertEqual(set(self.asked()), {"Isle of Hearts", "Gannet Bay (2016)"})
+        self.assertTrue(all("media server" in said for said in self.asked().values()), self.asked())
+        first = {u["name"]: (u["guesses"][0]["title"], u["guesses"][0]["year"]) for u in self.recognition()["unclear"]}
+        self.assertEqual(first, {"Isle of Hearts": ("Isle of Hearts", 2019), "Gannet Bay (2016)": ("The Winter Crossing", 2016)})
+        # Of two films with one name and one year it knows which file this is. And where both say the same nothing happens.
+        self.assertEqual((self.title("The Glass Orchard")["minutes"], self.known()["Moor"]), (9, {("Moor", 2017): len(moor)}))
+        self.assertTrue(any("because that was the likeliest, and Plex says that it is something else" in n["said"] for n in self.api("GET", "/api/news")["news"]))
+
+    def test_a_media_server_that_guesses_is_a_guess(self):
+        """No list knows any of these, and it took what looked most like them."""
+        for e in range(1, 7):
+            self.put(self.tv, "Tante Hilde kocht/Season 01/Tante Hilde kocht - S01E{:02d}.mkv".format(e), 70000)
+        runner, cobble = (self.put(self.films, "{0}/{0}.mkv".format(n), 70000) for n in ("Slate Runner 2 (2015)", "Cobble (2016)"))
+        self.world("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Tante Hilde kocht"): "hildegard", os.path.dirname(runner): "slate-runner", os.path.dirname(cobble): "cobble-nights"})
+        self.connect()
+        self.choose()
+        self.settled()
+        want = {"Tante Hilde kocht": "Hildegard", "Slate Runner 2 (2015)": "Slate Runner", "Cobble (2016)": "Cobble Nights"}
+        self.eventually(lambda: {u["name"]: u["guesses"][0]["title"] for u in self.recognition()["unclear"] if u["guesses"]} == want, wait=30, what="what it says to be the first guess")
+        self.assertEqual(self.known(), {})
+
     def questions(self):
         """Three that only a media server can answer, with what its owner put right there."""
         made = {"riksby": self.lay(self.tv, "riksby", under("The Ward (1994)")), "lamp-street-il": self.lay(self.tv, "lamp-street-il", "Lamp Street/Season {s}/{e:02d}.mkv"),

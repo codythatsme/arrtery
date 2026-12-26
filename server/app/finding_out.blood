@@ -6,8 +6,9 @@ namespace app
 /// Videos, and what is wondered about them. `own`: the folder is theirs alone.
 struct Wonder { kind: arrtery.Kind, root: str, folder: str, own: bool, videos: Vec<core.Entry>, guesses: Vec<core.Guess> }
 enum Finding {
-    /// `found`: whatever else came of looking for it. `like`: what the videos say of its episodes.
-    Is { of: arrtery.Name, facts: Option<arrtery.Facts>, guess: core.Guess, found: Vec<arrtery.Found>, like: core.Likeness }
+    /// `found`: whatever came of looking for it, that one first. `like`: what the videos say of its episodes. `by_odds`: it is only the
+    /// likeliest.
+    Is { of: arrtery.Name, facts: Option<arrtery.Facts>, guess: core.Guess, found: Vec<arrtery.Found>, like: core.Likeness, by_odds: bool }
     Open { said: str, likely: Vec<arrtery.Found> }
 }
 /// One of those a name could mean, as the list has it, with all it knows once it was asked.
@@ -22,7 +23,7 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
     for x in w.guesses {
         if x.ids.is_empty() { continue }
         let name = arrtery.Name { kind: w.kind, title: x.title.clone(), year: x.year, ids: x.ids.clone() }
-        if Catalogues.facts(lead, name)? is .Some(f) { return .Is { of: f.name.clone(), facts: .Some(f.clone()), guess: x.clone(), found: [], like: core.Likeness {} } }
+        if Catalogues.facts(lead, name)? is .Some(f) { return .Is { of: f.name.clone(), facts: .Some(f.clone()), guess: x.clone(), found: [], like: core.Likeness {}, by_odds: false } }
     }
     let sayings = core.sayings_of(w.videos)
     let known: Option<Vec<Met>> = .None
@@ -30,13 +31,19 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
     let guesses: Vec<core.Guess> = if w.guesses.is_empty() { [core.Guess { title: "" }] } else { w.guesses.clone() }
     for x in guesses {
         let f = Field { guess: x.clone() }
+        // "Larder USA" is asked for whole, and only then as "Larder" from there: it may be what a show is called.
+        if w.kind == .Show && x.country != "" && x.whole != "" { put_found(mut f, Catalogues.search(w.kind, x.whole)?) }
         if x.title != "" { put_found(mut f, Catalogues.search(w.kind, words_for(w.kind, x.title, x.year))?) }
-        // A film with its name and its year is what it says, whatever somebody else takes it for, as long as there is only one.
-        let double = w.kind == .Film && core.has_double(x, f.hopefuls)
-        if w.kind == .Film && !double && weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
+        // A film with its name and its year is what it says, whatever somebody else takes it for, as long as there is only one. One
+        // year off it is not that plain.
+        let open = w.kind == .Film && core.has_double(x, f.hopefuls)
+        if w.kind == .Film && !open && weigh_up(w, sayings, lead, mut f)? is .Sure { at } {
+            if !core.is_a_year_off(f.hopefuls[at], x) { return found_out(f, at) }
+            open = true
+        }
         if known is .None { known = .Some(vouchers(w, lead)?) }
-        if known is .Some(v) { for m in v { vouch(mut f, m) } }
-        if double && !f.hopefuls.any({ h => h.vouched }) && slip_of(w, lead)? is .Some(m) { vouch(mut f, m) }
+        if known is .Some(v) { for m in v { vouch(mut f, m, false) } }
+        if open && !f.hopefuls.any({ h => h.vouched }) && slip_of(w, lead)? is .Some(m) { vouch(mut f, m, true) }
         if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
         // What looked like a year may be part of the name.
         if x.whole != "" && x.year.is_some() {
@@ -49,7 +56,7 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
         for i in 0..fields.len() {
             let f = fields[i].clone()
             for h in mut f.hopefuls { h.vouched = false }
-            vouch(mut f, m)
+            vouch(mut f, m, true)
             if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
         }
     }
@@ -67,7 +74,7 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
         if f.guess.title == "" && f.all.is_empty() { continue }
         let .Ask { said: why, likely: some } = core.pick(w.kind, f.guess, f.hopefuls) else { continue }
         if f.guess.title != "" && (said == "" || (likely.is_empty() && !some.is_empty())) { said = why.clone() }
-        for i in some { if likely.len() < 6 && !likely.any({ l => l.name.ids == f.all[i].found.name.ids }) { likely.push(f.all[i].found.clone()) } }
+        for i in some { if likely.len() < MOST_OFFERED && !likely.any({ l => l.name.ids == f.all[i].found.name.ids }) { likely.push(f.all[i].found.clone()) } }
     }
     .Open { said: if said == "" { "The name does not say what this is. It may be a video of your own." } else { said }, likely }
 }
@@ -76,7 +83,12 @@ fn slip_of(w: Wonder, lead: str) -> Option<Met> needs { Catalogues, Slips } fail
     let ids = Slips.beside(w.kind, w.root, w.folder, w.own, w.videos.map({ v => v.path.clone() }))
     if ids.is_empty() { .None } else { told_of(w.kind, ids, lead)? }
 }
-fn found_out(f: Field, at: u64) -> Finding { .Is { of: f.all[at].found.name.clone(), facts: f.all[at].facts.clone(), guess: f.guess.clone(), found: f.all.map({ m => m.found.clone() }), like: f.hopefuls[at].like ?? core.Likeness {} } }
+fn found_out(f: Field, at: u64) -> Finding {
+    let found: Vec<arrtery.Found> = [f.all[at].found.clone()]
+    for i in 0..f.all.len() { if i != at { found.push(f.all[i].found.clone()) } }
+    let kind = f.all[at].found.name.kind
+    .Is { of: f.all[at].found.name.clone(), facts: f.all[at].facts.clone(), guess: f.guess.clone(), found, like: f.hopefuls[at].like ?? core.Likeness {}, by_odds: core.is_by_odds(kind, f.guess, f.hopefuls, at) }
+}
 /// A list gives a page of a name that many films have, and the one from 1977 may not be on it.
 fn words_for(kind: arrtery.Kind, title: str, year: Option<u32>) -> str { if kind == .Film && year is .Some(y) { "$title ($y)" } else { title.clone() } }
 fn put_found(mut f: Field, some: Vec<arrtery.Found>) -> () {
@@ -86,11 +98,16 @@ fn put_found(mut f: Field, some: Vec<arrtery.Found>) -> () {
         f.hopefuls.push(core.Hopeful { name: x.name.clone(), country: x.country.clone(), votes: x.votes })
     }
 }
-fn vouch(mut f: Field, m: Met) -> () {
-    if f.all.find_index({ x => x.found.name.ids.any({ p => m.found.name.ids.contains(p) }) }) is .Some(i) { f.hopefuls[i].vouched = true; return }
+/// `noted`: a file beside the videos says so, and not a media server.
+fn vouch(mut f: Field, m: Met, noted: bool) -> () {
+    if f.all.find_index({ x => x.found.name.ids.any({ p => m.found.name.ids.contains(p) }) }) is .Some(i) {
+        f.hopefuls[i].vouched = true
+        f.hopefuls[i].noted = noted
+        return
+    }
     f.all.push(m.clone())
     let aliases: Vec<str> = if m.facts is .Some(x) { x.aliases.map({ a => a.title.clone() }) } else { [] }
-    f.hopefuls.push(core.Hopeful { name: m.found.name.clone(), aliases, country: m.found.country.clone(), vouched: true })
+    f.hopefuls.push(core.Hopeful { name: m.found.name.clone(), aliases, country: m.found.country.clone(), vouched: true, noted })
 }
 
 /// The list in charge knows a show by the name it has at home, and somebody has it under the one it has here. The second list knows
@@ -121,8 +138,9 @@ fn weigh_up(w: Wonder, sayings: Vec<core.Saying>, lead: str, mut f: Field) -> co
         h.aliases = x.aliases.map({ a => a.title.clone() })
         if h.known_as != "" { h.aliases.push(h.known_as.clone()) }
         if h.country == "" { h.country = x.country.clone() }
-        if w.kind == .Film { h.misfit = !may_last(w.videos, x.minutes) } else {
+        if w.kind == .Film { h.lasts = may_last(w.videos, x.minutes) } else {
             let units = as_volume(x).units
+            h.over = x.ended
             h.years = core.years_of(units)
             h.like = .Some(like_either(units, x.name, sayings))
         }
@@ -131,19 +149,21 @@ fn weigh_up(w: Wonder, sayings: Vec<core.Saying>, lead: str, mut f: Field) -> co
     core.pick(w.kind, f.guess, f.hopefuls)
 }
 /// Two halves of a film are as large together as one, and of two copies of it each is as long as the film.
-fn may_last(videos: Vec<core.Entry>, minutes: u32) -> bool {
+fn may_last(videos: Vec<core.Entry>, minutes: u32) -> core.Lasts {
     let (largest, all, look): (u64, u64, Option<core.Look>) = (0, 0, .None)
     for v in videos { all = std.u64.saturating_add(all, v.bytes); if v.bytes > largest { largest = v.bytes; look = core.label_of(v.path).look } }
-    core.is_of_length(largest, minutes, look) || core.is_of_length(all, minutes, look)
+    let one = core.lasts(largest, minutes, look)
+    if one != .Fits && core.lasts(all, minutes, look) == .Fits { .Fits } else { one }
 }
 /// What the videos say of a show's episodes. Where the list in charge calls them all otherwise, another list may have the names in
-/// another language, or have them at all.
+/// another language, or have them at all. Where it has none, another one may say that they are others.
 fn like_either(units: Vec<core.Unit>, name: arrtery.Name, sayings: Vec<core.Saying>) -> core.Likeness needs { Catalogues } {
     let l = core.liken(units, sayings)
-    if !l.denies() || Catalogues.second() == "" { return l }
+    let silent = l.same == 0 && l.silent >= 2
+    if !(l.denies() || silent) || Catalogues.second() == "" { return l }
     let .Some(f) = Catalogues.facts(Catalogues.second(), name) ?? .None else { return l }
     let other = core.liken(as_volume(f).units, sayings)
-    if other.proves() { core.Likeness { there: l.there, missing: l.missing, ..other } } else { l }
+    if other.proves() || (silent && other.denies()) { core.Likeness { there: l.there, missing: l.missing, wide: l.wide, ..other } } else { l }
 }
 
 /// Those that media servers take these videos for. One that takes them for several things says nothing.

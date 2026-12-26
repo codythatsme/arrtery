@@ -5,7 +5,7 @@
 namespace core
 
 /// What a name on disk makes of the title it is about. `country`: where a show is from, when that stands there as "US". `whole`:
-/// all that stands there, where that is more than the title: "Slow Thunder 2099" may be what it is called.
+/// all that stands there, where that is more than the title: "Slow Thunder 2099" and "Larder USA" may be what it is called.
 @derive(Eq, Show) pub struct Guess { title: str, year: Option<u32> = .None, ids: Vec<arrtery.Pair> = [], country: str = "", whole: str = "" }
 fn Guess.names(g: Guess) -> Vec<str> { if g.whole == "" { [g.title.clone()] } else { [g.title.clone(), g.whole.clone()] } }
 
@@ -115,7 +115,7 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
             continue
         }
         // One of which nothing is left but signs is like no other.
-        let _ = names.insert(if plain == "" { "? $i" } else if kind == .Film && said[i].year is .Some(y) { "$plain $y" } else { plain })
+        let _ = names.insert(if plain == "" { "? $i" } else if kind == .Film && said[i].year is .Some(y) { "$plain $y" } else if said[i].country != "" { "$plain ${said[i].country}" } else { plain })
     }
     let one = pile.folder != "" && (names.len() <= 1 || ours > 0 || (kind == .Film && (own.year.is_some() || !own.ids.is_empty())) || !own.ids.is_empty())
     if one {
@@ -155,7 +155,11 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
 }
 const MOST_GUESSES: u64 = 4
 
-fn named(kind: arrtery.Kind, g: Guess) -> str { if kind == .Film && g.year is .Some(y) { "${plain_words(g.title)} $y" } else { plain_words(g.title) } }
+fn named(kind: arrtery.Kind, g: Guess) -> str {
+    let plain = plain_words(g.title)
+    // "Larder" and "Larder USA" are two shows.
+    if kind == .Film && g.year is .Some(y) { "$plain $y" } else if g.country != "" { "$plain ${std.text.lower(g.country)}" } else { plain }
+}
 
 /// "Harbour Lights" and "Harbour Lights (2021)" are one guess, and the fuller one goes first.
 fn complete(all: Vec<Guess>) -> Vec<Guess> {
@@ -219,6 +223,7 @@ pub fn guess_of(kind: arrtery.Kind, name: str, folder: bool) -> Guess {
         let whole = spaced(text[words[0].from..words[last - 1].to].clone())
         if plain_words(whole) != plain_words(g.title) { g.whole = whole }
     }
+    if g.country != "" && g.whole == "" { g.whole = with_country(text, words, g) }
     g
 }
 /// The title with the signs it has there. Where dots or lines stand for spaces nobody can tell what else they stand for.
@@ -239,6 +244,14 @@ fn country_behind(title: str, words: Vec<parse.Word>) -> Option<(str, str)> {
     let c = parse.country_at(words, i) ?? { return .None }
     if c.used != 1 { return .None }
     .Some((std.text.trim(title[..own[last - 1].to]), c.code))
+}
+/// "Larder USA" of "Larder USA - S01E02". "": the country stands in brackets, and then it is no part of the name.
+fn with_country(text: str, words: Vec<parse.Word>, g: Guess) -> str {
+    for i in 1..words.len() {
+        if words[i].bracket != 0 || !(parse.country_at(words, i) is .Some(c) && c.code == g.country && c.used == 1) { continue }
+        if plain_words(text[words[0].from..words[i - 1].to].clone()) == plain_words(g.title) { return spaced(text[words[0].from..words[i].to].clone()) }
+    }
+    ""
 }
 /// "(3) Slow Thunder" may be the third of somebody's collection, and "(700) Days of Drizzle" is not. Whoever looks it up tries both.
 fn without_counter(kind: arrtery.Kind, name: str, folder: bool) -> Option<Guess> {
@@ -306,6 +319,17 @@ fn id_in(text: str) -> Option<arrtery.Pair> {
     }
     .None
 }
+
+/// The numbers in the names of a video and its folders that were not there before somebody renamed them.
+pub fn numbers_put_there(was: str, now: str) -> Vec<arrtery.Pair> {
+    let out: Vec<arrtery.Pair> = []
+    let before: Vec<arrtery.Pair> = []
+    for s in was.split("/") { before.append_cloned(without_ids(s).1) }
+    for s in now.split("/") { for p in without_ids(s).1 { if !before.contains(p) && !out.contains(p) { out.push(p.clone()) } } }
+    out
+}
+/// Whether these numbers are of two titles: a list has one for each of them, and it is not the same.
+pub fn are_two(a: Vec<arrtery.Pair>, b: Vec<arrtery.Pair>) -> bool { !a.any({ p => b.contains(p) }) && a.any({ p => b.any({ x => x.key == p.key }) }) }
 
 /// The numbers in a small file that another program, or whoever made the copy, left beside a video. One about a single episode has
 /// the numbers of that episode, and one with two of a kind is about two things.
