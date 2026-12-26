@@ -26,7 +26,7 @@ pub struct Folio {
 @derive(sql.Row) struct FactsRow { title: u64, catalogue: str, name: str, year: Option<u32>, about: str, poster: str, language: str, country: str, minutes: u32, out: str, ended: bool, drawn: bool, namesake: bool }
 @derive(sql.Row) struct IdentRow { title: u64, catalogue: str, key: str, value: str }
 @derive(sql.Row) struct AliasRow { title: u64, name: str, season: Option<u32>, country: str }
-@derive(Copy, sql.Row) struct UnitRow { id: u64, title: u64, let_go: Option<u64> }
+@derive(Copy, sql.Row) struct UnitRow { id: u64, title: u64, let_go: Option<u64>, unlisted: bool }
 @derive(sql.Row) struct UnitFactsRow { unit: u64, title: u64, catalogue: str, name: str, airs: str, minutes: u32 }
 @derive(sql.Row) struct NumberRow { title: u64, unit: u64, catalogue: str, by: str, season: u32, episode: u32 }
 @derive(sql.Row) struct FileRow { id: u64, title: u64, root: str, path: str, bytes: u64, look: Option<str>, length_ms: u64, credits_ms: u64, post: str, crew: str, repack: u32, brought_by: Option<u64>, added: u64, absent_since: Option<u64>, absent_looks: u32 }
@@ -106,10 +106,10 @@ fn nameless(n: arrtery.Name) -> str {
 
 fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
     let place: Map<u64, (u64, u64)> = Map.new()
-    for r in tx.rows<UnitRow>(sql"SELECT id, title, let_go FROM unit WHERE ${among(sql"title", which)} ORDER BY id")? {
+    for r in tx.rows<UnitRow>(sql"SELECT id, title, let_go, unlisted FROM unit WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
         place.insert(r.id, (i, out[i].units.len()))
-        out[i].units.push(core.Unit { id: core.UnitId { n: r.id }, title: core.TitleId { n: r.title }, let_go: r.let_go })
+        out[i].units.push(core.Unit { id: core.UnitId { n: r.id }, title: core.TitleId { n: r.title }, let_go: r.let_go, unlisted: r.unlisted })
     }
     let best: Map<u64, u64> = Map.new()
     for r in tx.rows<UnitFactsRow>(sql"SELECT f.unit, u.title, f.catalogue, f.name, f.airs, f.minutes FROM unit u JOIN unit_facts f ON f.unit = u.id WHERE ${among(sql"u.title", which)}")? {
@@ -118,7 +118,7 @@ fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str
         if (best.get_cloned(r.unit) ?? 9) <= rank { continue }
         best.insert(r.unit, rank)
         let old = out[p.0].units[p.1].clone()
-        out[p.0].units[p.1] = core.Unit { name: r.name.clone(), out: core.Out.from_text(r.airs), day: arrtery.day_of(r.airs), minutes: r.minutes, ..old }
+        out[p.0].units[p.1] = core.Unit { name: r.name.clone(), out: core.Out.from_text(r.airs), day: arrtery.day_of(r.airs), minutes: r.minutes, unlisted: old.unlisted && r.catalogue == "", ..old }
     }
     // The numbers of the catalogue in charge are the ones people see. Those of others count too, under their own name.
     for r in tx.rows<NumberRow>(sql"SELECT title, unit, catalogue, by, season, episode FROM number WHERE ${among(sql"title", which)} ORDER BY title, catalogue, by, season, episode")? {

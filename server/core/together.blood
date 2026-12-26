@@ -88,9 +88,33 @@ const NO_EPISODE_SAID: str = "The name does not say which episode it is."
 fn alone_said(m: Match) -> Laid {
     match m.sure {
         .Certain | .Settled if !m.units.is_empty() => .Is { units: m.units.clone(), by_name: false }
-        .Unsure { said } | .No { said } => .Ask { said: if said == "" { NO_EPISODE_SAID } else { said.clone() }, likely: [], could_be: m.units.clone() }
+        .Unsure { said } | .No { said } => .Ask { said: if said == "" { NO_EPISODE_SAID } else { said.clone() }, likely: if m.two_ways { m.units.clone() } else { [] }, could_be: m.units.clone() }
         _ => .Ask { said: NO_EPISODE_SAID, likely: [], could_be: [] }
     }
+}
+
+/// The season that a video says it is of, by its own name or by the folder it is in.
+pub fn season_of_video(path: str) -> Option<u32> {
+    if season_named(path) is .Some(s) && s != NO_SEASON { return .Some(s) }
+    let folders = path.split("/")
+    let _ = folders.try_pop()
+    season_above(folders)
+}
+/// Under which number and name a video is kept that no list has.
+pub struct Claim { season: u32, episode: Option<u32>, name: str }
+pub fn claims_of(path: str, t: Title) -> Claim {
+    let (bare, _) = without_ids(without_ending(name_of(path)))
+    let r = parse.read(bare)
+    let folders = path.split("/")
+    let _ = folders.try_pop()
+    let (season, episode): (Option<u32>, Option<u32>) = match r.says {
+        .Episodes { season, episodes } => (.Some(season), episodes.get_cloned(0))
+        .Numbers { season, numbers, .. } => (season, numbers.get_cloned(0))
+        _ => (.None, .None)
+    }
+    if season is .None { season = season_above(folders) }
+    let name = r.behind_number()
+    Claim { season: season ?? 0, episode, name: if name != "" { name } else if episode is .Some(n) { "Episode $n" } else { bare } }
 }
 
 // ---- the list
