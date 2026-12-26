@@ -177,7 +177,14 @@ pub fn which(
         return episodes(m, l, title, false, tell, name);
     }
     let any = answer(l, "any", "Another episode", Some("Choose it from all there are"), move |m: &mut Model| m.any_of(title));
-    which_episode(l, could_be, tell, name, Some(any))
+    // Only of a video that is here: what somebody posts is looked for by what the list has.
+    let unlisted = name.contains('/').then(|| {
+        let (name, tell) = (name.to_owned(), tell.clone());
+        answer(l, "unlisted", "Not in the list", Some("It stays with the show under its own name"), move |m: &mut Model, tx: &mut Tx| {
+            tell(&name, vec![asks::UNLISTED], m, tx)
+        })
+    });
+    which_episode(l, could_be, tell, name, [Some(any), unlisted].into_iter().flatten().collect())
 }
 
 /// Every episode there is, without a guess in front.
