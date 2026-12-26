@@ -1,0 +1,171 @@
+"""Which title a folder is, when its name says less than it seems, or something else: every way in which
+a name was read wrongly or asked about without need. Whoever changes a rule sees here what it does to all the others."""
+import os
+import sqlite3
+import unicodedata
+import unittest
+
+from test_recognition import Library
+
+NAMED = "{t}/Season {s:02d}/{t} - S{s:02d}E{e:02d} - {q} WEBDL-1080p.mkv"
+
+
+def under(folder, own=None):
+    """The usual names below a folder that is called something else."""
+    return "{}/Season {{s:02d}}/{} - S{{s:02d}}E{{e:02d}} - {{q}} WEBDL-1080p.mkv".format(folder, own or folder.split(" (")[0])
+
+
+# What is in the folder, whose it is, and the title and year that arrtery should find.
+SHOWS = [
+    ("K.T. Moss", "kt-moss", ("K.T. Moss", 2018)),
+    ("Aunt Ida's Guild of L.A.M.P.S", "guild-of-lamps", ("Aunt Ida's Guild of L.A.M.P.S.", 2013)),
+    ("Regatta 9 - Race to the Pier", "regatta-nine", ("Regatta 9: Race to the Pier", 2019)),
+    ("Umbrella Slayer - Kasa no Yaiba", "umbrella-slayer", ("Umbrella Slayer", 2019)),
+    ("Lamp Street (US)", "lamp-street-us", ("Lamp Street", 2019)),
+    ("KWB Ruthless Gardeners", "ruthless-gardeners", ("Ruthless Gardeners", 2020)),
+    ("The Glass Parish", "glass-parish-2021", ("The Glass Parish", 2021)),
+    ("Isle of Hearts", "isle-of-hearts-2015", ("Isle of Hearts", 2015)),
+    ("Boatyard (2016)", "boatyard-2012", ("Boatyard", 2012)),
+    ("Moor", "moor", ("Moor", 2017)),
+    ("Slow Lamps 2099", "slow-lamps-2099", ("Slow Lamps 2099", 2025)),
+]
+FILMS = [
+    ("The Glass Orchard (2016)", "glass-orchard", ("The Glass Orchard", 2016)),
+    ("(700) Days of Drizzle (2009)", "days-of-drizzle", ("(700) Days of Drizzle", 2009)),
+    (unicodedata.normalize("NFD", "Déjà Lune (2022)"), "deja-lune", ("Déjà Lune", 2022)),
+    ("Fernside Story (2013)", "fernside-story", ("Fernside Story", 2014)),
+    ("Moss (1977)", "moss-1977", ("Moss", 1977)),
+    ("(3) Slow Thunder (2013)", "slow-thunder", ("Slow Thunder", 2013)),
+]
+
+
+class Names(Library):
+    maxDiff = None
+
+    def lay(self, folder, title, name, **more):
+        return self.world("files", folder=folder, title=title, **{"as": name}, **more)["made"]
+
+    def known(self):
+        """{folder at the top: (title, year)} of every video that arrtery put to a title, and how many videos that are."""
+        out = {}
+        with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
+            for path, name, year in db.execute("SELECT f.path, x.name, x.year FROM file f JOIN title t ON t.id = f.title JOIN facts x ON x.title = t.id AND x.catalogue = t.lead"):
+                out.setdefault(path.split("/")[0], {}).setdefault((name, year), []).append(path)
+        return {folder: {t: len(p) for t, p in found.items()} for folder, found in out.items()}
+
+    def asked(self):
+        r = self.recognition()
+        return {u["name"]: u["said"] for u in r["unclear"]}
+
+
+class ByWhatThereIs(Names):
+    def test_every_folder_is_what_it_is_and_nobody_is_asked(self):
+        want = {}
+        for folder, key, title in SHOWS:
+            want[folder] = {title: len(self.lay(self.tv, key, under(folder)))}
+        for folder, key, title in FILMS:
+            want[folder] = {title: len(self.lay(self.films, key, folder + "/" + folder + " 1080p.mkv"))}
+        self.choose()
+        r = self.settled(120)
+        self.assertEqual(self.asked(), {})
+        self.assertEqual(self.known(), want)
+        self.assertEqual((r["known"], r["of"], r["episodes"]), (sum(n for t in want.values() for n in t.values()),) * 2 + ([],))
+        # A few questions for each, and never more in ten seconds than it allows.
+        searches = self.world.asked("tvmaze", "/search/shows")
+        self.assertLessEqual(len(searches), 3 * len(SHOWS))
+        self.no_strangers()
+
+    def test_the_only_one_of_a_name_may_be_the_wrong_one(self):
+        """Two shows by the same makers lie in one folder, a season each, under a name that a third one has."""
+        first = self.lay(self.tv, "attic-fernside", under("The Attic"))
+        second = self.lay(self.tv, "attic-marsh", "The Attic/Season 02/The Attic - S02E{e:02d} - {q} WEBDL-1080p.mkv")
+        self.choose()
+        self.settled()
+        self.assertEqual((self.asked(), self.recognition()["episodes"]), ({}, []))
+        self.assertEqual(self.known(), {"The Attic": {("The Attic of Fernside House", 2018): len(first), ("The Attic of Marsh Manor", 2020): len(second)}})
+        self.assertEqual(self.here("The Attic of Marsh Manor"), ["1x{:02d}".format(e) for e in range(1, 10)])
+        # One more of the second comes, and nobody wonders whose it is.
+        os.remove(second[-1])
+        self.world("clock", advance="1m")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.put(self.tv, os.path.relpath(second[-1], self.tv), 70000)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: self.known().get("The Attic", {}).get(("The Attic of Marsh Manor", 2020)) == len(second), what="the last one to be known")
+
+    def test_what_nobody_can_know_is_asked(self):
+        self.lay(self.films, "quiet-ferry-one", "The Quiet Ferry (2011)/film.mkv")
+        self.lay(self.tv, "lamp-street-us", "Lamp Street/Season {s}/{e:02d}.mkv", seasons=[1])
+        self.lay(self.tv, "riksby", under("The Ward (1994)"))
+        self.choose()
+        r = self.settled()
+        self.assertEqual(self.known(), {})
+        self.assertEqual(self.asked(), {"The Quiet Ferry (2011)": "There are 2 films called “The Quiet Ferry” from 2011.", "Lamp Street": "There are 2 shows called “Lamp Street”.",
+                                        "The Ward (1994)": "The show called “The Ward” has episodes with other names than the ones here."})
+        self.assertEqual({(g["title"], g["year"]) for u in r["unclear"] if u["name"] == "Lamp Street" for g in u["guesses"]}, {("Lamp Street", 2019), ("Lamp Street", 2012)})
+
+
+class ByOthers(Names):
+    def questions(self):
+        """Three that only a media server can answer, with what its owner put right there."""
+        made = {"riksby": self.lay(self.tv, "riksby", under("The Ward (1994)")), "lamp-street-il": self.lay(self.tv, "lamp-street-il", "Lamp Street/Season {s}/{e:02d}.mkv"),
+                "quiet-ferry-two": self.lay(self.films, "quiet-ferry-two", unicodedata.normalize("NFD", "The Quiet Ferry (2011)") + "/film.mkv")}
+        self.world("library", films=self.films, tv=self.tv, films_as="/data/films", tv_as="/data/tv",
+                   takes={os.path.join(self.tv, "The Ward (1994)"): "riksby", os.path.join(self.tv, "Lamp Street"): "lamp-street-il", os.path.join(self.films, "The Quiet Ferry (2011)"): "quiet-ferry-two"})
+        return made
+
+    def answer(self, part, settings):
+        made = self.questions()
+        self.choose()
+        self.settled()
+        self.assertEqual((len(self.asked()), self.known()), (3, {}))
+        # Nobody does anything but connect it.
+        self.api("POST", "/api/connections", {"part": part, "settings": dict(settings, films_there="/data/films", tv_there="/data/tv")})
+        self.eventually(lambda: self.asked() == {}, wait=30, what="the questions to be answered")
+        self.assertEqual(self.known(), {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "Lamp Street": {("Lamp Street", 2012): len(made["lamp-street-il"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}})
+        self.assertEqual(self.title("The Quiet Ferry")["minutes"], 88)
+        self.no_strangers()
+
+    def test_plex_knows_and_its_owner_need_not_say_it_twice(self):
+        k = self.world.key("plex")
+        self.answer("plex", {"address": k["address"], "token": k["token"]})
+        # It is not asked again for what is known.
+        n = len(self.world.asked("plex", "/library/sections/2/all"))
+        self.world("clock", advance="2d")
+        self.never(lambda: len(self.world.asked("plex", "/library/sections/2/all")) > n, wait=3)
+
+    def test_jellyfin_does_too(self):
+        k = self.world.key("jellyfin")
+        self.answer("jellyfin", {"address": k["address"], "key": k["key"]})
+
+    def test_what_the_owner_says_and_what_the_episodes_are_called_weigh_more(self):
+        self.lay(self.tv, "lamp-street-us", under("Lamp Street"))
+        self.lay(self.tv, "isle-of-hearts-2005", "Isle of Hearts/Season {s}/{e:02d}.mkv", seasons=[1])
+        # Somebody has it all wrong there.
+        self.world("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Lamp Street"): "lamp-street-il", os.path.join(self.tv, "Isle of Hearts"): "isle-of-hearts-2019"})
+        self.choose()
+        self.settled()
+        self.assertEqual(self.known(), {"Lamp Street": {("Lamp Street", 2019): 16}})
+        q = next(u for u in self.recognition()["unclear"] if u["name"] == "Isle of Hearts")
+        first = next(g for g in q["guesses"] if g["year"] == 2005)
+        self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "show", "ids": first["ids"]})
+        self.eventually(lambda: "Isle of Hearts" in self.known())
+        k = self.world.key("plex")
+        self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": k["address"], "token": k["token"]}})
+        self.never(lambda: self.known() != {"Lamp Street": {("Lamp Street", 2019): 16}, "Isle of Hearts": {("Isle of Hearts", 2005): 6}}, wait=3)
+
+    def test_a_small_file_beside_the_videos_counts_too(self):
+        made = self.questions()
+        tvdb, imdb = self.world("titles/riksby")["tvdb"], self.world("titles/quiet-ferry-two")["imdb"]
+        self.put(self.films, "The Quiet Ferry (2011)/film.nfo", 0)
+        with open(os.path.join(self.films, "The Quiet Ferry (2011)/film.nfo"), "w", encoding="cp437") as f:
+            f.write("░░▒▒ A FERRY ▒▒░░\r\n https://www.imdb.com/title/{}/ \r\n".format(imdb))
+        with open(os.path.join(self.tv, "The Ward (1994)/tvshow.nfo"), "w") as f:
+            f.write('<?xml version="1.0"?><tvshow><title>Riksby</title><uniqueid type="tvdb" default="true">{}</uniqueid></tvshow>'.format(tvdb))
+        self.choose()
+        self.settled()
+        self.assertEqual(self.known(), {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}})
+        self.assertEqual(list(self.asked()), ["Lamp Street"])
+
+
+if __name__ == "__main__":
+    unittest.main()

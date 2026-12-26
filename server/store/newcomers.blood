@@ -568,6 +568,8 @@ fn unsure_said(all: Vec<Unsure>) -> str {
 fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let since = tx.value<u64>(sql"SELECT coalesce((SELECT n.found FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE f.root = ${v.root} AND f.path = ${v.path}), $now)")?
     forget_video(mut tx, v.root, v.path)?
+    // Whatever others take it for, it is known now.
+    tx.run(sql"DELETE FROM held WHERE root = ${v.root} AND path = ${core.nfc(v.path)}")?
     tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = ${v.path}")?
     // Filed by us since it was seen.
     if tx.value<u64>(sql"SELECT count(*) FROM file WHERE root = ${v.root} AND path = ${v.path}")? > 0 { return }

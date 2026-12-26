@@ -125,6 +125,10 @@ class Library:
         if m:
             code = (int(m.group(1)), int(m.group(2)))
             return next((u for u in title.units if (u.season, u.episode) == code or (code[0] == 0 and u.special and u.tmdb == code)), None)
+        # "Season 1/02.mkv"
+        m = re.search(r"/(?:Season|Series) (\d{1,2})/(\d{1,3})\b[^/]*$", path)
+        if m and not re.search(r"\d{4}[-. ]\d\d[-. ]\d\d", file):
+            return next((u for u in title.units if (u.season, u.episode) == (int(m.group(1)), int(m.group(2)))), None)
         m = re.search(r"(\d{4})[-. ](\d\d)[-. ](\d\d)", file)
         return next((u for u in title.units if m and u.day == "-".join(m.groups())), None)
 

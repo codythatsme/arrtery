@@ -79,29 +79,36 @@ fn stay_with(v: Visit, kit: arrtery.Kit) needs { Outside, Company, Catalogues, E
     } }
 }
 
-/// Two stay with a media server: one asks who is watching, and one reads what was watched before, which may take minutes.
-/// Each has a layer and a time of its own.
-fn watch_and_recall(v: Visit, kit: arrtery.Kit, hidden: Vec<str>) needs { Outside, Company, Minding, Bell, Now, native.Db, std.tasks.Tasks, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
+/// Three stay with a media server: one asks who is watching, one reads what was watched before, which may take minutes, and one what
+/// it takes our videos for, when arrtery does not know. Each has a layer and a time of its own.
+@derive(Copy, Eq) enum Duty { Watch, Recall, Learn }
+fn watch_and_recall(v: Visit, kit: arrtery.Kit, hidden: Vec<str>) needs { Outside, Company, Errands, Minding, Bell, Now, native.Db, std.tasks.Tasks, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
     provide { Recall.Kept } { scope {
-        let reader = fork { provide { Deadline.Given } { with_server(v, kit, hidden, false) ?? () } }
+        let reader = fork { provide { Deadline.Given } { with_server(v, kit, hidden, .Recall) ?? () } }
+        let learner = fork { provide { Deadline.Given } { with_server(v, kit, hidden, .Learn) ?? () } }
         let r: Result<(), native.DbTrouble> = .Ok(())
         let s: Option<arrtery.Snag> = .None
-        try { provide { Deadline.Given } { with_server(v, kit, hidden, true)? } } catch {
+        try { provide { Deadline.Given } { with_server(v, kit, hidden, .Watch)? } } catch {
             native.DbTrouble { why, said } => r = .Err(native.DbTrouble { why, said })
             arrtery.Snag { cause, said, until } => s = .Some(arrtery.Snag { cause, said, until })
         }
         Recall.stop()
         reader.join_ok()
+        learner.join_ok()
         if s is .Some(x) { fail x }
         r?
     } }
 }
-fn with_server(v: Visit, kit: arrtery.Kit, hidden: Vec<str>, watches: bool) needs { Outside, Deadline, Recall, Company, Minding, Bell, Now, native.Db, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
+fn with_server(v: Visit, kit: arrtery.Kit, hidden: Vec<str>, duty: Duty) needs { Outside, Deadline, Recall, Company, Errands, Minding, Bell, Now, native.Db, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
     match v.part {
-        "plex" => provide { plex.Server(kit) } { provide { DiscreetServer(hidden) } { if watches { watch_server(v)? } else { recall(v) } } }
-        "jellyfin" => provide { jellyfin.Server(kit) } { provide { DiscreetServer(hidden) } { if watches { watch_server(v)? } else { recall(v) } } }
+        "plex" => provide { plex.Server(kit) } { provide { DiscreetServer(hidden) } { do_duty(v, duty)? } }
+        "jellyfin" => provide { jellyfin.Server(kit) } { provide { DiscreetServer(hidden) } { do_duty(v, duty)? } }
         _ => fail unknown(v.part)
     }
+}
+
+fn do_duty(v: Visit, duty: Duty) needs { arrtery.MediaServer, Looking, Deadline, Recall, Company, Errands, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    match duty { .Watch => watch_server(v)?, .Recall => recall(v), .Learn => learn(v) }
 }
 
 /// The same for signing in elsewhere.

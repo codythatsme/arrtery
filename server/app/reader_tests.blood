@@ -5,8 +5,8 @@ namespace app
 layer PretendList(all: Vec<arrtery.Facts>, trouble: Option<arrtery.Snag>): arrtery.Catalogue {
     fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
         if trouble is .Some(s) { fail s.clone() }
-        // As catalogues do: every word is somewhere in one of its names.
-        let asked = core.plain_words(words).split(" ")
+        // As catalogues do: every word is somewhere in one of its names, and a year in brackets is none of them.
+        let asked = core.plain_words(words.split(" (")[0]).split(" ")
         let fits = all.filter({ f => f.name.kind == kind && asked.all({ w => " ${core.plain_words(f.name.title)} ${std.text.join(f.aliases.map({ a => core.plain_words(a.title) }), " ")}".contains(" $w") }) })
         fits.map({ f => arrtery.Found { name: f.name.clone(), about: f.about.clone() } })
     }
@@ -51,7 +51,7 @@ fn stock(root: str, paths: Vec<str>) needs { native.Db } fails { native.DbTroubl
     let _ = store.take_stock(core.Sweep { root: root.clone(), at: 50, seen, mark: .There }, [], store.files_in_root(root)?)?
 }
 /// Everything there is to recognise, one after the other.
-fn read_all() -> Reading needs { native.Db, Catalogues, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn read_all() -> Reading needs { native.Db, Catalogues, Slips, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let r = Reading {}
     for _ in 0u64..50 { if !read_one(mut r)? { break } }
     r
@@ -72,7 +72,7 @@ fn known(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbTr
 fn asked() -> Vec<str> needs { native.Db } fails { native.DbTrouble } { store.asked_newcomers(0, 20)?.map({ n => "${n.folder}: ${n.said} ${n.guesses.map({ g => g.year ?? 0 })}" }) }
 
 test "sure, or ask, with whatever helps" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Harbour Nine (2025)/a.mkv", "Harbour Nine/b.mkv", "Die letzte Glut (2017)/c.mkv", "Something {tmdb-4}/d.mkv", "Nobody Knows This (1999)/e.mkv"])?
         stock("tv", ["The Glass Parish/S01E02 - The Distant Signal.mkv", "Tin Orchard/Season 1/03.mkv", "Tin Orchard/Season 1/what.mkv"])?
@@ -93,7 +93,7 @@ test "sure, or ask, with whatever helps" {
     } }
 }
 test "the owner's word is taken, and what comes later to the same folder needs no word" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("tv", ["The Glass Parish/S01E01.mkv"])?
         let _ = read_all()?
@@ -109,7 +109,7 @@ test "the owner's word is taken, and what comes later to the same folder needs n
 }
 test "a catalogue that has trouble is left in peace, and nothing is asked of the owner for it" {
     let off = arrtery.Snag { cause: .Offline, said: "The list does not answer." }
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Ember (2017)/a.mkv", "Harbour Nine (2025)/b.mkv"])?
         provide { PretendList(known_things(), .Some(off.clone())), Catalogues.Only("list") } {
@@ -126,7 +126,7 @@ test "a catalogue that has trouble is left in peace, and nothing is asked of the
     } }
 }
 test "only what fails again and again waits by itself, and stopping is no failure" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Ember (2017)/a.mkv", "Harbour Nine (2025)/b.mkv"])?
         let .Some(first) = store.next_newcomer("films", 1_798_134_000)? else { return }
@@ -146,7 +146,7 @@ test "only what fails again and again waits by itself, and stopping is no failur
     } }
 }
 test "the first day ends when everything was looked at, once" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Ember (2017)/a.mkv", "Harbour Nine/b.mkv"])?
         let r = read_all()?
@@ -172,14 +172,14 @@ layer Grudge(all: Vec<arrtery.Facts>, about: str): arrtery.Catalogue {
     }
 }
 /// Goes on for so long, looking every quarter of an hour.
-fn read_from(mut r: Reading, at: u64, looks: u64) needs { native.Db, Catalogues, Errands, Doings, Bell, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn read_from(mut r: Reading, at: u64, looks: u64) needs { native.Db, Catalogues, Slips, Errands, Doings, Bell, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     for i in 0..looks { provide { Now.At(at + i * 900) } {
         for _ in 0u64..20 { if !read_one(mut r)? { break } }
         finish_first(mut r)?
     } }
 }
 test "one that a list always fails for is set aside, the first day ends without it, and it is tried again every day" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Doings.Remembered, Bell.Silent } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent } {
         furnish()?
         stock("tv", ["Tin Orchard/Season 1/Tin Orchard S01E01.mkv", "The Glass Parish (2008)/Season 1/The Glass Parish S01E01.mkv"])?
         stock("films", [])?
@@ -199,7 +199,7 @@ test "one that a list always fails for is set aside, the first day ends without 
     } }
 }
 test "a list that says nothing at all is not one title's fault" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Doings.Remembered, Bell.Silent } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent } {
         furnish()?
         stock("tv", ["Tin Orchard/Season 1/Tin Orchard S01E01.mkv"])?
         stock("films", [])?

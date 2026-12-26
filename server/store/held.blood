@@ -1,0 +1,184 @@
+/// What others say our videos are, and what the owner said: media servers know most files already, and somebody may have put right
+/// what they got wrong. It is evidence for whoever recognises them. What the owner said is no evidence, but the last word.
+namespace store
+
+priv const HEARSAY: str = "
+    -- What a media server takes a video for, as long as arrtery does not know it. `path` is composed, because not every disk and
+    -- every server spells an accent the same way.
+    CREATE TABLE held_title(
+        id INTEGER PRIMARY KEY,
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
+        name TEXT NOT NULL,
+        year INTEGER NOT NULL,                  -- 0: it does not say
+        ids TEXT NOT NULL,
+        UNIQUE (server, kind, name, year, ids)
+    ) STRICT;
+    CREATE TABLE held(
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,
+        title INTEGER NOT NULL REFERENCES held_title(id) ON DELETE CASCADE,
+        season INTEGER,
+        episodes TEXT NOT NULL,
+        called TEXT NOT NULL,                   -- the episode
+        since INTEGER NOT NULL,                 -- when it said so first
+        seen INTEGER NOT NULL,                  -- and last
+        PRIMARY KEY (server, root, path)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX held_path ON held(root, path);
+    CREATE INDEX held_of_title ON held(title);
+    ALTER TABLE server_state ADD COLUMN held INTEGER;       -- when it last said all of it. NULL: never
+
+    -- What the owner said a folder is. A newcomer is forgotten when all of it is known, and this is not.
+    CREATE TABLE owner_said(
+        root TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        name TEXT NOT NULL,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (root, folder, name)
+    ) STRICT, WITHOUT ROWID;
+
+    -- What was asked before is looked at once more, now that more is weighed than a name. It stays a question until then.
+    UPDATE newcomer SET tries = 1, next = 0 WHERE asked IS NOT NULL AND left IS NULL;
+"
+
+// ---- what media servers have
+
+@derive(sql.Row) struct OpenRow { newcomer: u64, root: str, path: str, found: u64 }
+fn open_videos_in(mut tx: native.Tx) -> Vec<OpenRow> needs { native.Db } fails { native.DbTrouble } {
+    tx.rows<OpenRow>(sql"SELECT f.newcomer, f.root, f.path, n.found FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.left IS NULL ORDER BY f.newcomer")?
+}
+/// It takes a while to say all it has, and the disk of whoever runs it works for it. So it is asked when there is something that
+/// nobody knows, and again only for what came since: once an hour, for a day at most.
+const HEARD_AGAIN: u64 = 3_600
+const HEARD_FOR: u64 = 86_400
+/// Whether this media server may know something that arrtery wonders about, and has not been asked for it.
+pub fn wants_held(server: u64, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.read { mut tx => wants_held_in(mut tx, server, now)? }?
+}
+fn wants_held_in(mut tx: native.Tx, server: u64, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let last = tx.value<Option<u64>>(sql"SELECT (SELECT held FROM server_state WHERE connection = $server)")?
+    if last is .Some(at) && now < at + HEARD_AGAIN && now >= at { return false }
+    let since = last ?? 0
+    let recent = tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.left IS NULL AND n.found + $HEARD_FOR > $since)")?
+    if !recent || last is .None { return recent }
+    let said = held_paths(mut tx, server)?
+    open_videos_in(mut tx)?.any({ o => o.found + HEARD_FOR > since && !said.contains("${o.root}/${core.nfc(o.path)}") })
+}
+fn held_paths(mut tx: native.Tx, server: u64) -> Set<str> needs { native.Db } fails { native.DbTrouble } {
+    let out: Set<str> = Set.new()
+    for p in tx.column<str>(sql"SELECT root || '/' || path FROM held WHERE server = $server")? { let _ = out.insert(p.clone()) }
+    out
+}
+
+/// Keeps one portion, without what arrtery knows already. Answers how much of it is below our folders.
+pub fn keep_held(server: u64, some: Vec<arrtery.Held>, now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    if some.is_empty() { return 0 }
+    native.write { mut tx =>
+        for h in some {
+            if h.name.title == "" && h.name.ids.is_empty() { continue }
+            let path = core.nfc(h.place.path)
+            if tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file WHERE root = ${h.place.root} AND path IN (${h.place.path}, $path))")? { continue }
+            let (kind, year, ids) = (kind_word(h.name.kind), h.name.year ?? 0, std.json.encode(pair_docs(h.name.ids)))
+            tx.run(sql"INSERT OR IGNORE INTO held_title(server, kind, name, year, ids) VALUES ($server, $kind, ${h.name.title}, $year, $ids)")?
+            let title = tx.value<u64>(sql"SELECT id FROM held_title WHERE server = $server AND kind = $kind AND name = ${h.name.title} AND year = $year AND ids = $ids")?
+            let episodes = std.json.encode(h.episodes)
+            tx.run(sql"INSERT INTO held(server, root, path, title, season, episodes, called, since, seen) VALUES ($server, ${h.place.root}, $path, $title, ${h.season}, $episodes, ${h.episode_title}, $now, $now)
+                ON CONFLICT(server, root, path) DO UPDATE SET since = CASE WHEN title = excluded.title AND season IS excluded.season AND episodes = excluded.episodes THEN since ELSE excluded.since END, title = excluded.title, season = excluded.season, episodes = excluded.episodes, called = excluded.called, seen = excluded.seen")?
+        }
+        some.len()
+    }?
+}
+/// It has said all of it, since `began`. What it did not mention any more is forgotten, and whatever is asked about something of
+/// which it said something new is looked at once more. Answers how many questions that are.
+pub fn all_held(server: u64, began: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        tx.run(sql"DELETE FROM held WHERE server = $server AND seen < $began")?
+        tx.run(sql"DELETE FROM held_title WHERE server = $server AND NOT EXISTS (SELECT 1 FROM held h WHERE h.title = held_title.id)")?
+        tx.run(sql"UPDATE server_state SET held = $began WHERE connection = $server")?
+        let new: Set<str> = Set.new()
+        for p in tx.column<str>(sql"SELECT root || '/' || path FROM held WHERE server = $server AND since >= $began")? { let _ = new.insert(p.clone()) }
+        let some: Vec<u64> = []
+        for o in open_videos_in(mut tx)? { if !some.contains(o.newcomer) && new.contains("${o.root}/${core.nfc(o.path)}") { some.push(o.newcomer) } }
+        let asked: u64 = 0
+        for id in some { asked += tx.run(sql"UPDATE newcomer SET tries = max(tries, 1), next = 0 WHERE id = $id AND asked IS NOT NULL")?.changed }
+        asked
+    }?
+}
+
+/// What one media server takes one video for.
+@derive(Eq, Show) pub struct Claim { server: u64, path: str, name: arrtery.Name, season: Option<u32>, episodes: Vec<u32>, called: str }
+@derive(sql.Row) struct ClaimRow { server: u64, kind: str, name: str, year: u32, ids: str, season: Option<u32>, episodes: str, called: str }
+/// `path` in the answer is as it was in the question.
+pub fn claims_about(root: str, paths: Vec<str>) -> Vec<Claim> needs { native.Db } fails { native.DbTrouble } {
+    native.read { mut tx =>
+        let out: Vec<Claim> = []
+        if tx.value<u64>(sql"SELECT count(*) FROM (SELECT 1 FROM held LIMIT 1)")? == 0 { return out }
+        for p in paths {
+            for r in tx.rows<ClaimRow>(sql"SELECT h.server, t.kind, t.name, t.year, t.ids, h.season, h.episodes, h.called FROM held h JOIN held_title t ON t.id = h.title WHERE h.root = $root AND h.path = ${core.nfc(p)} ORDER BY h.server")? {
+                let name = arrtery.Name { kind: kind_of(r.kind), title: r.name.clone(), year: if r.year == 0 { .None } else { .Some(r.year) }, ids: pairs_of(doc_of<Vec<PairDoc>>(r.ids, "what a media server has")?) }
+                out.push(Claim { server: r.server, path: p.clone(), name, season: r.season, episodes: doc_of<Vec<u32>>(r.episodes, "what a media server has")?, called: r.called.clone() })
+            }
+        }
+        out
+    }?
+}
+
+// ---- what the owner said
+
+/// The owner says that this folder, or what is called `name` in it, is this title.
+pub fn owner_says(root: str, folder: str, name: str, title: core.TitleId, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT INTO owner_said(root, folder, name, title, at) VALUES ($root, $folder, $name, ${title.n}, $now) ON CONFLICT(root, folder, name) DO UPDATE SET title = excluded.title, at = excluded.at")?
+}
+
+// ---- what was put to the wrong title
+
+/// Shows with videos that nobody but arrtery has put there, from this number on: the owner has neither asked for them, nor said
+/// what any of it is.
+pub fn shows_to_weigh(after: u64, most: u64) -> Vec<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    let found = native.column<u64>(sql"SELECT t.id FROM title t WHERE t.kind = 'show' AND t.id > $after AND t.removed IS NULL AND EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead AND f.fetched > 0) AND EXISTS (SELECT 1 FROM file f WHERE f.title = t.id)
+        AND NOT EXISTS (SELECT 1 FROM file f WHERE f.title = t.id AND f.brought_by IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM settled s WHERE s.title = t.id) AND NOT EXISTS (SELECT 1 FROM owner_said o WHERE o.title = t.id)
+        AND NOT EXISTS (SELECT 1 FROM newcomer n WHERE n.title = t.id AND n.told <> '') AND NOT EXISTS (SELECT 1 FROM want w WHERE w.title = t.id) ORDER BY t.id LIMIT $most")?
+    found.map({ n => core.TitleId { n } })
+}
+/// These files are not of this title after all. They are looked at again like any others that nobody knows, and the title goes when
+/// nothing else is known of it. Only what is still as it was: somebody may have said something meanwhile.
+pub fn put_back(title: core.TitleId, files: Vec<core.File>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx => put_back_in(mut tx, title, files, said, now)? }?
+}
+fn put_back_in(mut tx: native.Tx, title: core.TitleId, files: Vec<core.File>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let kind = kind_of(tx.value<str>(sql"SELECT kind FROM title WHERE id = ${title.n}")?)
+    let some = files.filter({ f => f.title == title })
+    for b in core.bands_of(kind, some.map({ f => core.Entry { path: f.place.path.clone(), bytes: f.bytes } })) {
+        let all = b.videos.clone()
+        all.append_cloned(b.beside)
+        for e in all {
+            let f = some.find({ x => x.place.path == e.path }) ?? continue
+            if tx.run(sql"DELETE FROM file WHERE id = ${f.id.n} AND title = ${title.n} AND brought_by IS NULL")?.changed == 0 { continue }
+            let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES (${f.place.root}, ${b.folder}, ${b.name}, ${f.added}) ON CONFLICT(root, folder, name) DO UPDATE SET title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
+            tx.run(sql"INSERT OR REPLACE INTO newcomer_file(root, path, bytes, newcomer) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, $id)")?
+            tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name IN (SELECT path FROM newcomer_file WHERE newcomer = $id)")?
+        }
+    }
+    if tx.value<u64>(sql"SELECT count(*) FROM file WHERE title = ${title.n}")? == 0 {
+        // What their names said about numbers was said of something else.
+        tx.run(sql"DELETE FROM number WHERE title = ${title.n} AND catalogue = ''")?
+        tx.run(sql"UPDATE title SET home_root = NULL, home_path = NULL WHERE id = ${title.n}")?
+    }
+    drop_empty(mut tx, [title.n])?
+    add_news(mut tx, [core.News { at: now, what: .Here, said: said.clone() }])?
+}
+/// Some videos of a newcomer are something else than the rest, and are looked at by themselves from now on.
+pub fn part_newcomer(id: u64, name: str, paths: Vec<str>) -> Option<Newcomer> needs { native.Db } fails { native.DbTrouble } {
+    let own = native.write { mut tx =>
+        let of = tx.first<PartRow>(sql"SELECT root, folder, found FROM newcomer WHERE id = $id")?
+        let .Some(n) = of else { return Option<u64>.None }
+        let new = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES (${n.root}, ${n.folder}, $name, ${n.found}) ON CONFLICT(root, folder, name) DO UPDATE SET asked = NULL, next = 0 RETURNING id")?
+        for p in paths { tx.run(sql"UPDATE newcomer_file SET newcomer = $new WHERE newcomer = $id AND path = $p")? }
+        Option.Some(new)
+    }?
+    if own is .Some(new) { get_newcomer(new)? } else { .None }
+}
+@derive(sql.Row) struct PartRow { root: str, folder: str, found: u64 }
