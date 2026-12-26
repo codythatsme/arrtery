@@ -173,8 +173,7 @@ impl Route {
         let path = url.split_once('#').map_or("", |(_, p)| p).trim_matches('/');
         let bits: Vec<&str> = path.split('/').filter(|bit| !bit.starts_with('+')).collect();
         match bits.as_slice() {
-            // It was called that before it asked about more than folders.
-            ["questions" | "unclear"] => Route::Questions,
+            ["questions"] => Route::Questions,
             ["watching", "who", id] => Route::Watching(id.parse().map_or(Whose::All, Whose::Person)),
             ["watching", "title", id] => Route::Watching(id.parse().map_or(Whose::All, Whose::Title)),
             ["watching", ..] => Route::Watching(Whose::All),
@@ -1373,7 +1372,6 @@ mod tests {
         assert_eq!(Route::read("https://home.example/"), Route::Home);
         assert_eq!(Route::read("https://home.example/#/title/x"), Route::Library);
         assert_eq!(Route::read("https://home.example/#/nowhere/12"), Route::Home);
-        assert_eq!(Route::read("https://home.example/#/unclear"), Route::Questions, "what somebody kept from an older arrtery");
     }
 
     #[test]
