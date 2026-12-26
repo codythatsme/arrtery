@@ -318,7 +318,7 @@ pub fn vanished(root: str) -> Vec<core.File> needs { native.Db } fails { native.
 
 /// Puts videos that no file explains with the others of their folder. Those that are not there any more are laid aside
 /// with what is known of them, as with files: a disk that comes back is not asked about again. They are forgotten after
-/// some looks and days, but never when the owner has said something about them.
+/// some looks and days, but never when the owner has said something about them. That goes with a video whose folder got another name.
 fn keep_fresh(mut tx: native.Tx, s: core.Sweep, fresh: Vec<core.Entry>, bands: Vec<core.Band>) -> u64 needs { native.Db } fails { native.DbTrouble } {
     let still: Map<str, u64> = Map.new()
     for e in fresh { still.insert(e.path.clone(), e.bytes) }
@@ -335,15 +335,47 @@ fn keep_fresh(mut tx: native.Tx, s: core.Sweep, fresh: Vec<core.Entry>, bands: V
             tx.run(sql"UPDATE newcomer_gone SET looks = looks + 1 WHERE root = ${s.root} AND path = ${g.path}")?
         }
     }
+    // Somebody may have said while the folders were gone through that a file is something else, so it is not among what was fresh then.
+    let there: Set<str> = Set.new()
+    for e in s.seen { let _ = there.insert(e.path.clone()) }
+    let known: Set<str> = Set.new()
     for p in tx.column<str>(sql"SELECT path FROM newcomer_file WHERE root = ${s.root}")? {
-        if still.contains(p) || core.is_below(p, s.blind) { continue }
+        let _ = known.insert(p.clone())
+        if there.contains(p) || core.is_below(p, s.blind) { continue }
         tx.run(sql"INSERT OR REPLACE INTO newcomer_gone(root, path, bytes, newcomer, since, looks) SELECT root, path, bytes, newcomer, ${s.at}, 1 FROM newcomer_file WHERE root = ${s.root} AND path = $p")?
         tx.run(sql"DELETE FROM newcomer_file WHERE root = ${s.root} AND path = $p")?
     }
     tx.run(sql"DELETE FROM newcomer_gone WHERE root = ${s.root} AND looks >= $SURE_AFTER_LOOKS AND since <= ${s.at - std.num.min(s.at, SURE_AFTER)} AND newcomer IN (SELECT id FROM newcomer WHERE left IS NULL AND told = '')")?
     let count = add_fresh(mut tx, s.root, bands, fresh, s.at)?
+    if count > 0 { keep_word(mut tx, s.root, known, s.at)? }
     tidy_newcomers(mut tx)?
     count
+}
+@derive(sql.Row) struct SpokenRow { newcomer: u64, path: str, bytes: u64 }
+/// What the owner said about videos that are not there any more holds for the same ones where they are now: whoever is asked what a
+/// folder is may give it a better name first. As with files, the size says which it is, or the size and the name.
+fn keep_word(mut tx: native.Tx, root: str, known: Set<str>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let gone = tx.rows<SpokenRow>(sql"SELECT g.newcomer, g.path, g.bytes FROM newcomer_gone g JOIN newcomer n ON n.id = g.newcomer WHERE g.root = $root AND g.bytes > 0 AND (n.isnt <> '[]' OR n.told <> '' OR n.left IS NOT NULL)")?
+    if gone.is_empty() { return }
+    let new = tx.rows<SpokenRow>(sql"SELECT newcomer, path, bytes FROM newcomer_file WHERE root = $root")?.filter({ v => !known.contains(v.path) })
+    let found: Vec<(u64, u64, u64)> = []              // of which newcomer, to which one, and how many
+    for g in gone {
+        let same = new.filter({ v => v.bytes == g.bytes })
+        if same.len() != 1 || gone.count({ x => x.bytes == g.bytes }) != 1 {
+            let name = core.name_of(g.path)
+            same.retain({ v => core.name_of(v.path) == name })
+            if same.len() != 1 || gone.count({ x => x.bytes == g.bytes && core.name_of(x.path) == name }) != 1 { continue }
+        }
+        let to = same[0].newcomer
+        if found.find_index({ x => x.0 == g.newcomer && x.1 == to }) is .Some(i) { found[i].2 += 1 } else { found.push((g.newcomer, to, 1)) }
+        tx.run(sql"DELETE FROM newcomer_gone WHERE root = $root AND path = ${g.path}")?
+    }
+    for (was, to, many) in found {
+        // What it is, or that it is to be left alone, was said of these and of nothing that is new beside them.
+        let all = tx.value<u64>(sql"SELECT count(*) FROM newcomer_file WHERE newcomer = $to")? == many
+        tx.run(sql"UPDATE newcomer SET isnt = o.isnt, told = CASE WHEN $all THEN o.told ELSE '' END, left = CASE WHEN $all THEN o.left END, said = o.said, guesses = o.guesses, tries = 1, next = 0,
+            asked = CASE WHEN o.isnt <> '[]' AND (o.told = '' OR NOT $all) AND (o.left IS NULL OR NOT $all) THEN $now END FROM newcomer o WHERE o.id = $was AND newcomer.id = $to AND newcomer.isnt = '[]' AND newcomer.told = '' AND newcomer.left IS NULL")?
+    }
 }
 /// What belongs together in the folders at the top that these are in. `seen`: everything in the same folders, because one file
 /// among others is not what it would be alone.
@@ -427,15 +459,30 @@ pub fn drawers(root: str) -> Vec<str> needs { native.Db } fails { native.DbTroub
 const MOST_DRAWERS: u64 = 100
 /// Whether some title has this folder for itself.
 pub fn is_home(root: str, folder: str) -> bool needs { native.Db } fails { native.DbTrouble } { native.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM title WHERE home_root = $root AND home_path = $folder)")? }
+/// Every video in a folder that we know, and whose it is.
+pub fn known_in(root: str, folder: str) -> Vec<(core.TitleId, str)> needs { native.Db } fails { native.DbTrouble } {
+    if folder == "" { return [] }
+    let found = native.rows<OwnedRow>(sql"SELECT DISTINCT title, path FROM file WHERE root = $root AND path >= ${"$folder/"} AND path < ${"${folder}0"}")?
+    found.filter({ r => r.path.starts_with("$folder/") }).map({ r => (core.TitleId { n: r.title }, r.path.clone()) })
+}
+pub fn owners_in(root: str, folder: str) -> Vec<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<core.TitleId> = []
+    for (t, _) in known_in(root, folder)? { if !out.contains(t) { out.push(t) } }
+    out
+}
 /// Whose folder this is, when everything we know in it is one title's.
 pub fn title_in_folder(root: str, folder: str) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
-    if folder == "" { return .None }
-    let found = native.rows<OwnedRow>(sql"SELECT DISTINCT title, path FROM file WHERE root = $root AND path >= ${"$folder/"} AND path < ${"${folder}0"}")?
-    let mine = found.filter({ r => r.path.starts_with("$folder/") })
-    if mine.is_empty() || mine.any({ r => r.title != mine[0].title }) { return .None }
-    .Some(core.TitleId { n: mine[0].title })
+    let all = owners_in(root, folder)?
+    if all.len() == 1 { .Some(all[0]) } else { .None }
 }
 @derive(sql.Row) struct OwnedRow { title: u64, path: str }
+/// Whether something of another title is in this folder as well: a video that we know, or one of which only the episode is in question.
+pub fn is_shared(root: str, folder: str, title: core.TitleId) -> bool needs { native.Db } fails { native.DbTrouble } { native.read { mut tx => is_shared_in(mut tx, root, folder, title.n)? }? }
+fn is_shared_in(mut tx: native.Tx, root: str, folder: str, title: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    if folder == "" { return true }
+    let (from, to) = ("$folder/", "${folder}0")
+    tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file WHERE root = $root AND path >= $from AND path < $to AND title <> $title) OR EXISTS (SELECT 1 FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE f.root = $root AND f.path >= $from AND f.path < $to AND n.left IS NULL AND n.title <> $title)")?
+}
 /// Nothing turned out to be of this title after all. True: it is gone.
 pub fn forget_if_nothing(title: core.TitleId) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
@@ -542,16 +589,21 @@ pub fn asked_videos() -> Vec<Lost> needs { native.Db } fails { native.DbTrouble 
 /// How many titles need a word: each folder that nobody can name, and each title of which some episodes are in question.
 pub fn asked_titles() -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT (SELECT count(*) FROM newcomer WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()}) + (SELECT count(DISTINCT n.title) FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.asked IS NOT NULL AND n.left IS NULL AND n.title IS NOT NULL)")? }
 
+/// What the owner had said about a newcomer when somebody began to look it up. Asking a list takes seconds, and whoever answers
+/// meanwhile has the last word: then what came of it is of no use, and it is taken up again. Without a word nothing was said at all.
+pub struct Heard { told: str = "", isnt: str = "" }
+pub fn Newcomer.heard(n: Newcomer) -> Heard { Heard { told: if n.told is .Some(w) { std.json.encode(w) } else { "" }, isnt: std.json.encode(pair_docs(n.isnt)) } }
+fn is_as_it_was(h: Heard) -> sql.Query { sql"told = ${h.told} AND (${h.isnt} = '' OR isnt = ${h.isnt}) AND left IS NULL" }
 /// Only the owner can say what it is.
-pub fn ask_newcomer(id: u64, said: str, guesses: Vec<GuessDoc>, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = native.run(sql"UPDATE newcomer SET asked = coalesce(asked, $now), said = $said, guesses = ${std.json.encode(guesses)}, tries = 0 WHERE id = $id")?
+pub fn ask_newcomer(id: u64, said: str, guesses: Vec<GuessDoc>, now: u64, heard: Heard = Heard {}) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"UPDATE newcomer SET asked = coalesce(asked, $now), said = $said, guesses = ${std.json.encode(guesses)}, tries = 0 WHERE id = $id AND ${is_as_it_was(heard)}")?
 }
 /// Nobody answered. This one waits until `next`, and behind those that do not wait.
-pub fn delay_newcomer(id: u64, next: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE newcomer SET next = $next, tries = tries + 1 WHERE id = $id")? }
+pub fn delay_newcomer(id: u64, next: u64, heard: Heard = Heard {}) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE newcomer SET next = $next, tries = tries + 1 WHERE id = $id AND ${is_as_it_was(heard)}")? }
 /// A list answers about others and never about this one. Nobody waits for it any longer: the owner can say what it is, and
 /// it is tried again at `next` all the same. Until somebody says something, `tries` is what tells it from a question.
-pub fn set_aside(id: u64, said: str, next: u64, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = native.run(sql"UPDATE newcomer SET asked = coalesce(asked, $now), said = $said, next = $next, tries = tries + 1 WHERE id = $id")?
+pub fn set_aside(id: u64, said: str, next: u64, now: u64, heard: Heard = Heard {}) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"UPDATE newcomer SET asked = coalesce(asked, $now), said = $said, next = $next, tries = tries + 1 WHERE id = $id AND ${is_as_it_was(heard)}")?
 }
 /// The owner says what it is. It is looked at again at once.
 pub fn tell_newcomer(id: u64, what: GuessDoc) -> bool needs { native.Db } fails { native.DbTrouble } {
@@ -583,9 +635,13 @@ fn leave_video(mut tx: native.Tx, v: VideoRow, now: u64) needs { native.Db } fai
 pub struct Placed { path: str, units: Vec<core.UnitId> }
 
 /// What was found out about a newcomer: whose it is, which videos are which units, and which of them only the owner can
-/// place. In one step, so that a video is a newcomer or a file and never both or neither.
-pub fn settle_newcomer(id: u64, title: core.TitleId, placed: Vec<Placed>, unsure: Vec<Unsure>, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    native.write { mut tx => settle_in(mut tx, id, title, placed, unsure, now)? }?
+/// place. In one step, so that a video is a newcomer or a file and never both or neither. False: the owner has said something since.
+pub fn settle_newcomer(id: u64, title: core.TitleId, placed: Vec<Placed>, unsure: Vec<Unsure>, now: u64, heard: Heard = Heard {}) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        if tx.value<u64>(sql"SELECT count(*) FROM newcomer WHERE id = $id AND ${is_as_it_was(heard)}")? == 0 { return false }
+        settle_in(mut tx, id, title, placed, unsure, now)?
+        true
+    }?
 }
 fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed>, unsure: Vec<Unsure>, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let folders: Vec<str> = []

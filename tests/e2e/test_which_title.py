@@ -153,6 +153,24 @@ class BesideEachOther(Names):
         self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Larder")["id"]))
         self.assertEqual((os.path.exists(os.path.join(self.tv, "Larder")), len(os.listdir(os.path.join(self.tv, "Larder USA", "Season 01")))), (False, 9))
 
+    def test_two_editions_in_one_folder(self):
+        """Together from the start, and one after the other. Whoever deletes the one keeps the other."""
+        for season in ("", "Season 01/"):
+            home = self.lay(self.tv, "larder", "Larder/" + season + "Larder.S{s:02d}E{e:02d}.mkv")
+            if season:
+                self.api("POST", "/api/recognition", {"do": "go"})
+                self.eventually(lambda: self.title("Larder") and self.title("Larder")["here"] == len(home), what="the first to be known")
+            other = self.lay(self.tv, "larder-usa", "Larder/" + season + "Larder.USA.S{s:02d}E{e:02d}.mkv")
+            if season:
+                self.api("POST", "/api/recognition", {"do": "go"})
+            else:
+                self.choose()
+            self.eventually(lambda: sum(n for t in self.known().values() for n in t.values()) == len(home + other), wait=30, what="both to be known")
+            self.assertEqual((self.asked(), self.known()), ({}, {"Larder": {("Larder", 2024): len(home), ("Larder: USA", 2025): len(other)}}))
+            self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Larder")["id"]))
+            self.assertEqual([os.path.exists(p) for p in home + other], [False] * len(home) + [True] * len(other))
+            self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Larder: USA")["id"]))
+
     def test_the_edition_alone_is_no_question_either(self):
         self.lay(self.tv, "cellar-usa", "Cellar USA/Season {s}/{e:02d} - Day {e}.mkv")
         self.choose()
@@ -249,6 +267,71 @@ class SomethingElse(Names):
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the number to count")
         self.assertTrue(any("has the number of something else than The Lodge Keeper (2014) in its name now" in n["said"] for n in self.api("GET", "/api/news")["news"]))
+
+    def test_a_number_counts_more_than_a_film_of_that_name_that_is_here(self):
+        """However well known the other one is. Whoever deletes that keeps this one."""
+        plain = self.put(self.films, "The Lodge Keeper (2014)/film.mkv", 70000)
+        self.choose()
+        self.settled()
+        number = "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.world("titles/lodge-keeper-lesser")["tmdb"])
+        path = self.put(self.films, number + "/film.mkv", 70001)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: len(self.known()) == 2, what="the other to be known")
+        both = {t["id"]: self.api("GET", "/api/titles/{}".format(t["id"])) for t in self.titles()}
+        self.assertEqual({t["minutes"]: [f["path"] for f in t["folders"]] for t in both.values()}, {100: [os.path.dirname(plain)], 92: [os.path.dirname(path)]})
+        self.api("DELETE", "/api/titles/{}?files=delete".format(next(i for i, t in both.items() if t["minutes"] == 100)))
+        self.assertEqual((os.path.exists(plain), os.path.exists(path)), (False, True))
+
+    def test_a_folder_that_gets_a_better_name_before_the_answer(self):
+        path = self.put(self.films, "The Lodge Keeper (2014)/film.mkv", 70000)
+        self.choose()
+        self.settled()
+        self.not_it(self.title("The Lodge Keeper"), os.path.dirname(path))
+        os.rename(os.path.dirname(path), os.path.join(self.films, "The Lodge Keeper (2014) [festival film]"))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: list(self.asked()) == ["The Lodge Keeper (2014) [festival film]"], what="the question to go with it")
+        self.never(lambda: self.title("The Lodge Keeper"), wait=2)
+        # With the number in it nobody has to be asked any more.
+        os.rename(os.path.join(self.films, "The Lodge Keeper (2014) [festival film]"), os.path.join(self.films, "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.world("titles/lodge-keeper-lesser")["tmdb"])))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the number to count")
+        self.assertEqual(self.asked(), {})
+
+    def test_what_is_said_of_one_of_two_shows_in_a_folder(self):
+        """The second season there is another show, and that is what they say something about. The first one stays what it is, also what comes later."""
+        first = self.lay(self.tv, "night-ferry", "The Night Ferry/The Night Ferry - S01E{e:02d} - {q}.mkv", seasons=[1])
+        second = self.lay(self.tv, "night-ferry-marsh", "The Night Ferry/The Night Ferry - S02E{e:02d} - {q}.mkv")
+        late = first.pop()
+        os.rename(late, os.path.join(self.world.home, "late.mkv"))
+        self.choose()
+        self.settled()
+        self.assertEqual(self.known(), {"The Night Ferry": {("The Night Ferry", 2016): len(first), ("The Night Ferry: Marsh Line", 2020): len(second)}})
+        marsh = self.title("The Night Ferry: Marsh Line")
+        self.assertEqual([f["videos"] for f in marsh["folders"]], [len(second)])
+        q = self.not_it(marsh, marsh["folders"][0]["path"])["id"]
+        self.assertEqual([(u["id"], u["videos"]) for u in self.recognition()["unclear"]], [(q, len(second))])
+        self.api("POST", "/api/recognition/{}".format(q), {"kind": "show", "ids": self.ids("harrow-lane", "tvmaze")})
+        self.eventually(lambda: self.title("Harrow Lane") and self.title("Harrow Lane")["here"] == len(second), what="it to be what they said")
+        os.rename(os.path.join(self.world.home, "late.mkv"), late)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: self.known()["The Night Ferry"] == {("The Night Ferry", 2016): len(first) + 1, ("Harrow Lane", 2025): len(second)}, what="the last one to be of the first show")
+        self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Harrow Lane")["id"]))
+        self.assertEqual([os.path.exists(p) for p in first + [late] + second], [True] * (len(first) + 1) + [False] * len(second))
+
+    def test_what_lies_loose_goes_together(self):
+        """All episodes of a show at the top of the folder are one thing to press, and a film in a drawer is called by its own name."""
+        shows = self.lay(self.tv, "moor", "Moor - S{s:02d}E{e:02d} - {q}.mkv")
+        film = self.put(self.films, "Kids/The Lodge Keeper (2014).mkv", 70000)
+        self.put(self.films, "Kids/Copperwing (2025).mkv", 70000)
+        self.choose()
+        self.settled()
+        moor, keeper = self.title("Moor"), self.title("The Lodge Keeper")
+        self.assertEqual([(f["path"], f["videos"]) for t in (moor, keeper) for f in t["folders"]], [(sorted(shows)[0], len(shows)), (film, 1)])
+        q = self.not_it(moor, moor["folders"][0]["path"])["id"]
+        k = self.not_it(keeper, film)["id"]
+        self.assertEqual({u["id"]: u["videos"] for u in self.recognition()["unclear"]}, {q: len(shows), k: 1})
+        self.assertEqual(self.asked()["The Lodge Keeper (2014).mkv"], "You said that “The Lodge Keeper (2014).mkv” is not The Lodge Keeper (2014).")
+        self.assertEqual(self.title("Copperwing")["here"], 1)
 
     def test_what_was_taken_out_and_is_wanted_again_is_one_question(self):
         self.lay(self.tv, "captain-gull-1998", "Captain Gull/Season {s}/{e:02d}.mkv")

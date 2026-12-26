@@ -96,6 +96,21 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
         }
     }
     let said = mains.map({ v => guess_of(kind, name_of(v.path), false) })
+    let editions = if kind == .Show && pile.folder != "" { editions_in(own, mains, said) } else { [] }
+    if !editions.is_empty() {
+        let first = out.len()
+        for c in editions {
+            let i = said.find_index({ g => g.country == c }) ?? continue
+            let theirs: Vec<Entry> = []
+            for k in 0..mains.len() { if said[k].country == c { theirs.push(mains[k].clone()) } }
+            out.push(Band { folder: pile.folder.clone(), name: named(kind, said[i]), guesses: [said[i].clone()], videos: theirs })
+        }
+        let rest: Vec<Entry> = []
+        for k in 0..mains.len() { if !editions.contains(said[k].country) { rest.push(mains[k].clone()) } }
+        if rest.is_empty() { out[first].beside.append_move(move beside); return }
+        mains = rest
+        said = mains.map({ v => guess_of(kind, name_of(v.path), false) })
+    }
     // A file that names no title, or its folder's, is the folder's. There may be ten thousand films in one folder, so nothing
     // here compares each of them with all the others.
     let names: Set<str> = Set.new()
@@ -116,7 +131,7 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
         // What the file says about the year or a number counts too, when the folder leaves it out.
         for g in said {
             // "01.mkv" and "film.mkv" say nothing beside a folder that has a name.
-            if g.ids.is_empty() && (g.title == "" || (guesses.len() > 0 && g.year is .None && !plain_words(g.title).contains(" "))) { continue }
+            if g.ids.is_empty() && g.country == "" && (g.title == "" || (guesses.len() > 0 && g.year is .None && !plain_words(g.title).contains(" "))) { continue }
             if guesses.any({ x => x == g }) || guesses.len() >= MOST_GUESSES { continue }
             guesses.push(g.clone())
         }
@@ -147,6 +162,47 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
     out.append_move(move bands)
 }
 const MOST_GUESSES: u64 = 4
+
+/// The countries of which there is a show of its own in this folder beside the one that the folder is about: "Larder" and "Larder USA"
+/// that both have a first episode. Where they have none in common it is one show, and somebody has written it in two ways.
+fn editions_in(own: Guess, videos: Vec<Entry>, said: Vec<Guess>) -> Vec<str> {
+    let mine = parse.plain_name(own.title)
+    if mine == "" { return [] }
+    let there: Vec<Edition> = []
+    for i in 0..videos.len() {
+        let g = said[i]
+        if g.title != "" && parse.plain_name(g.title) != mine { continue }
+        let from = if g.country == "" { own.country.clone() } else { g.country.clone() }
+        let at = there.find_index({ x => x.country == from }) ?? { there.push(Edition { country: from.clone(), episodes: Set.new() }); there.len() - 1 }
+        there[at].videos += 1
+        for (s, e) in label_of(videos[i].path).counted { let _ = there[at].episodes.insert("${s}x$e") }
+    }
+    let out: Vec<str> = []
+    let home = there.find_index({ x => x.country == own.country })
+    for x in there {
+        if x.country == own.country { continue }
+        // Two that both say another one are never one.
+        let .Some(h) = home else { if there.len() > 1 { out.push(x.country.clone()) }; continue }
+        let both = 0u64
+        for e in x.episodes.items_view() { if there[h].episodes.contains(e) { both += 1 } }
+        // One or two may be there twice, from somebody who writes the country and from somebody who does not.
+        if both >= TWICE_IS_ANOTHER || (both > 0 && there[h].videos >= x.videos) { out.push(x.country.clone()) }
+    }
+    out
+}
+/// Whether these are another edition than what is known in their folder already.
+pub fn is_other_edition(folder: str, these: Vec<Entry>, there: Vec<Entry>) -> bool {
+    if these.is_empty() || there.is_empty() { return false }
+    let all = these.clone()
+    all.append_cloned(there)
+    let said = all.map({ v => guess_of(.Show, name_of(v.path), false) })
+    let apart = editions_in(guess_of(.Show, name_of(folder), true), all, said)
+    let sides = said.map({ g => if apart.contains(g.country) { g.country.clone() } else { "" } })
+    !sides.slice(these.len(), sides.len()).contains(sides[0])
+}
+/// The videos in the folder of a show that say one country, or none.
+struct Edition { country: str, videos: u64 = 0, episodes: Set<str> }
+const TWICE_IS_ANOTHER: u64 = 3
 
 fn named(kind: arrtery.Kind, g: Guess) -> str {
     let plain = plain_words(g.title)
@@ -390,6 +446,8 @@ pub fn Callings.fit(c: Callings, g: Guess) -> bool {
     if g.country != "" && c.country != "" && g.country != c.country && !c.names.any({ n => same_name(g.whole, n) }) { return false }
     apart <= 1 && c.names.any({ n => g.names().any({ s => same_name(s, n) }) })
 }
+/// Whether it is called so, whatever year stands there.
+pub fn Callings.has_name(c: Callings, g: Guess) -> bool { c.names.any({ n => g.names().any({ s => same_name(s, n) }) }) }
 /// Whether something with this name may be about it, be it a folder or a video.
 pub fn Callings.are_like(c: Callings, name: str) -> bool {
     // There may be thousands of them, and to take a name apart is work.

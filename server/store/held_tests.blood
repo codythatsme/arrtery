@@ -40,7 +40,7 @@ test "a media server is asked when there is something nobody knows, and its word
         let _ = all_held(s, 2 * D)?
         assert !wants_held(s, 9 * D)?
         // What is known needs no word of anybody.
-        settle_newcomer(1, core.TitleId { n: 1 }, [Placed { path: "Harbour/S01E01.mkv", units: [core.UnitId { n: 1 }] }], [], 5_000)?
+        let _ = settle_newcomer(1, core.TitleId { n: 1 }, [Placed { path: "Harbour/S01E01.mkv", units: [core.UnitId { n: 1 }] }], [], 5_000)?
         assert claims_about("tv", ["Harbour/S01E01.mkv"])?.is_empty()
     } }
 }
@@ -103,6 +103,27 @@ test "what was asked before that step is looked at once more, and stays a questi
             native.run(sql"UPDATE newcomer SET tries = 0 WHERE asked IS NOT NULL")?
             migrate_by(STEPS, t.join("aside")?)?
             assert native.value<u64>(sql"SELECT tries FROM newcomer WHERE folder = 'Asked'")? == 1
+        }
+    }
+}
+test "what the owner has said outlives an update from the version that was looked at first" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
+        defer t.close()?
+        provide { native.Db.Open(t.join("a.db")?, .{}) } {
+            // Its database had these eighteen steps. They are never changed.
+            migrate_by(STEPS[..18], t.join("aside")?)?
+            native.run(sql"INSERT INTO title(id, kind, lead, added) VALUES (1, 'show', 'tvmaze', 1), (2, 'film', 'tmdb', 1)")?
+            native.run(sql"INSERT INTO owner_said(root, folder, name, title, at) VALUES ('tv', 'Harbour', '', 1, 5), ('tv', 'Harbour', 'Season 2', 1, 6)")?
+            native.run(sql"INSERT INTO settled(title, name, units, at) VALUES (1, 'Harbour/odd.mkv', '[3]', 7)")?
+            native.run(sql"INSERT INTO newcomer(id, root, folder, name, found, asked, left, told, isnt, said) VALUES (1, 'films', 'Asked', '', 1, 5, NULL, '', '[{\"key\":\"tmdb\",\"value\":\"7\"}]', 'You said so.'), (2, 'films', 'Alone', '', 1, NULL, 9, '', '[]', ''), (3, 'films', 'Told', '', 1, NULL, NULL, '{\"ids\":[],\"title\":\"Ember\",\"year\":null,\"about\":\"\",\"poster\":\"\"}', '[]', '')")?
+            native.run(sql"INSERT INTO connection(id, part, name, settings, place, since) VALUES (9, 'plex', 'Attic', '{\"films_there\":\"/data/films\"}', 9, 1)")?
+            migrate_by(STEPS, t.join("aside")?)?
+            assert owner_title("tv", "Harbour", "")? == .Some(core.TitleId { n: 1 }) && owner_title("tv", "Harbour", "Season 2")? == .Some(core.TitleId { n: 1 })
+            assert settled_names(core.TitleId { n: 1 })?.map({ s => "${s.name} ${s.units}" }) == ["Harbour/odd.mkv ${[core.UnitId { n: 3 }].to_vec()}"]
+            assert get_newcomer(1)? is .Some(a) && a.asked == .Some(5) && a.said == "You said so." && a.isnt == [arrtery.Pair { key: "tmdb", value: "7" }]
+            assert get_newcomer(3)? is .Some(b) && b.asked is .None && b.told is .Some(w) && w.title == "Ember" && native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE id = 2 AND left = 9")? == 1
+            assert connection(9)? is .Some(c) && c.settings.lookup("films_there") == .Some("/data/films") && c.found.len() == 0
         }
     }
 }
