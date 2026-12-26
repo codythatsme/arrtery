@@ -2,7 +2,7 @@
 
 What is new for whoever uses arrtery, the newest first. Notes for every commit are in the [releases](https://github.com/codythatsme/arrtery/releases).
 
-Before 1.0 a new middle number may change how something works, and says so here. Your data always comes along: arrtery brings its database forward by itself, and [puts a copy aside first](docs/install.md#going-back).
+Before 1.0 a new middle number may change how something works, and says so here.
 
 ## Not released yet
 

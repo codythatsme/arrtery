@@ -29,10 +29,10 @@ namespace store
     still: u64
     job: Option<JobDoc>
     hitch: Option<SnagDoc>
-    chosen: Option<bool>                  // not in orders from before there was such a thing
+    chosen: bool
     goes_by: Option<str>
-    begun: Option<bool>
-    instead: Option<Vec<OldDoc>>
+    begun: bool
+    instead: Vec<OldDoc>
     rivals: Option<Vec<u64>>
 }
 @derive(std.Json) struct OldDoc { file: u64, place: PlaceDoc, bytes: u64, look: Option<str> }
@@ -64,9 +64,9 @@ namespace store
     of: str
     over: bool
     replaces: Vec<FileDoc>
-    probe: Option<ProbeDoc> = .None
+    probe: Option<ProbeDoc>
 }
-@derive(std.Json) struct ProbeDoc { length_ms: u64, width: u32, height: u32, credits_ms: u64, codec: str, light: str, rate: Option<u32>, tracks: Vec<TrackDoc> }
+@derive(std.Json) struct ProbeDoc { length_ms: u64, width: u32, height: u32, credits_ms: u64, codec: str, light: str, rate: u32, tracks: Vec<TrackDoc> }
 
 /// SQLite's numbers have a sign, and some of ours use all 64 bits. These are the same bits.
 fn signed(n: u64) -> i64 {
@@ -250,7 +250,7 @@ fn order_doc(o: core.Order) -> OrderDoc {
         units: o.units.map({ u => u.n }), what: o.what.clone(), replaces: o.replaces, prints: o.prints.clone(), holds: o.holds, untold: o.untold, skip: o.skip.clone(), passwords: o.passwords.clone(),
         taken: o.taken.clone(), refused: o.refused.map({ r => RefusedDoc { name: r.name.clone(), fault: fault_doc(r.fault) } }), unsure: o.unsure.clone(), filled: o.filled.map({ u => u.n }),
         absent: o.absent, together: o.together, looked: o.looked, moved: o.moved, still: o.still, job: if o.job is .Some(j) { .Some(job_doc(j)) } else { .None }, hitch: if o.hitch is .Some(h) { .Some(snag_doc(h)) } else { .None },
-        chosen: .Some(o.chosen), goes_by: if o.goes_by == "" { .None } else { .Some(o.goes_by.clone()) }, begun: .Some(o.begun), instead: .Some(old_docs(o.instead)), rivals: if o.rivals.is_empty() { .None } else { .Some(o.rivals.map({ x => x.n })) }
+        chosen: o.chosen, goes_by: if o.goes_by == "" { .None } else { .Some(o.goes_by.clone()) }, begun: o.begun, instead: old_docs(o.instead), rivals: if o.rivals.is_empty() { .None } else { .Some(o.rivals.map({ x => x.n })) }
     }
 }
 fn old_docs(all: Vec<core.Old>) -> Vec<OldDoc> { all.map({ x => OldDoc { file: x.file.n, place: place_doc(x.place), bytes: x.bytes, look: look_word(x.look) } }) }
@@ -282,7 +282,7 @@ fn OrderRow.order(r: OrderRow) -> core.Order fails { native.DbTrouble } {
         urgency: urgency_of(r.urgency), made: unsigned(r.made), stage: stage_of(r.stage, r.how)?, untold: d.untold, skip: d.skip.clone(), passwords: d.passwords.clone(), taken: d.taken.clone(),
         refused: d.refused.map({ x => core.Refused { name: x.name.clone(), fault: x.fault.fault() } }), unsure: d.unsure.clone(), filled: unit_ids(d.filled), absent: d.absent, together: d.together,
         looked: d.looked, moved: d.moved, still: d.still, job: if d.job is .Some(j) { .Some(j.job()?) } else { .None }, hitch: if d.hitch is .Some(h) { .Some(h.snag()) } else { .None }, ended: unsigned(r.ended),
-        chosen: d.chosen ?? false, begun: d.begun ?? false, goes_by: text_or_none(d.goes_by), instead: if d.instead is .Some(x) { olds_of(x) } else { [] }, rivals: if d.rivals is .Some(x) { x.map({ n => core.OrderId { n } }) } else { [] }
+        chosen: d.chosen, begun: d.begun, goes_by: text_or_none(d.goes_by), instead: olds_of(d.instead), rivals: if d.rivals is .Some(x) { x.map({ n => core.OrderId { n } }) } else { [] }
     }
 }
 @derive(sql.Row) struct NotedRow { title: u64, grabber: Option<u64>, season: Option<u32>, crew: str, how: str, at: i64, prints: str, units: str, filled: str }
@@ -297,13 +297,13 @@ fn NotedRow.tried(r: NotedRow) -> core.Tried fails { native.DbTrouble } {
 
 fn probe_doc(p: core.Probe) -> ProbeDoc {
     ProbeDoc {
-        length_ms: p.length_ms, width: p.width, height: p.height, credits_ms: p.credits_ms, codec: p.codec.clone(), light: p.light.clone(), rate: .Some(p.rate)
+        length_ms: p.length_ms, width: p.width, height: p.height, credits_ms: p.credits_ms, codec: p.codec.clone(), light: p.light.clone(), rate: p.rate
         tracks: p.tracks.map({ t => TrackDoc { language: t.language.clone(), kind: track_word(t.kind), for_deaf: t.for_deaf, foreign_only: t.foreign_only, pictures: .Some(t.pictures) } })
     }
 }
 fn ProbeDoc.probe(d: ProbeDoc) -> core.Probe {
     core.Probe {
-        length_ms: d.length_ms, width: d.width, height: d.height, credits_ms: d.credits_ms, codec: d.codec.clone(), light: d.light.clone(), rate: d.rate ?? 0
+        length_ms: d.length_ms, width: d.width, height: d.height, credits_ms: d.credits_ms, codec: d.codec.clone(), light: d.light.clone(), rate: d.rate
         tracks: d.tracks.map({ t => core.Inside { language: t.language.clone(), kind: track_of(t.kind), for_deaf: t.for_deaf, foreign_only: t.foreign_only, pictures: t.pictures ?? false } })
     }
 }

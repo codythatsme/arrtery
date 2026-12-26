@@ -17,7 +17,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] In Settings every connection, folder, quality and language can be changed, added and removed, with the forms of setup. Each amber notice leads to the thing it is about, and what setup lets people do later has a place there
 - [x] The first day says how far it is: "412 of 1,596 recognised"
 - [x] One product: from nothing to an evening on the sofa in a real browser, with an old and untidy library of 60 films and 12 shows, a restart in the middle of setup, and the questions only the owner can answer (`tests/e2e/test_first_run.py`). Every video is taken for what it is, or asked about (`tests/e2e/test_household.py`)
-- [x] A name that several titles have, or the wrong one, is settled by what the files say, by how many people know a film and by what a media server knows, also when that is connected later. What was asked or put to the wrong title before is looked at again, and never what the owner said (`tests/e2e/test_which_title.py`)
+- [x] A name that several titles have, or the wrong one, is settled by what the files say, by how many people know a film and by what a media server knows, also when that is connected later, and never against what the owner said (`tests/e2e/test_which_title.py`)
 - [x] What was taken for the wrong title all the same is put right on its page (`SomethingElse` in `test_which_title.py`, and in a real browser in `test_in_a_browser.py`), also while another copy is on its way (`test_choosing.py`)
 - [x] `./dev run` gives a newcomer the same, and says what to type
 
@@ -56,13 +56,13 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 6. Something a stranger can install
 - [x] One folder and one archive with everything in it, everybody's licences, and what it was made from (`test_release.py`, `tests/tools/test_licences.py`)
-- [x] A script that installs it, a newer one beside it, and nothing when anything is wrong (`tests/tools/test_install.py`)
+- [x] A script that installs it, a newer one in its place, and nothing when anything is wrong (`tests/tools/test_install.py`)
 - [x] At the machine: check, backup, restore, a new password, a service (`test_commands.py`)
 - [x] A backup every day, in a folder of the owner's choice, and back into an empty one
-- [x] The database of an old version comes along, with a way back (`test_updating.py`)
+- [x] One schema, laid out in one step, and a database laid out otherwise is left as it is (`schema_tests.blood`, `test_commands.py`)
 - [x] A plain page when the app cannot load (`test_plain.py`)
 - [x] Beside other programs: told to only look, arrtery changes nothing anywhere and says what it would do, and every change on disk and every request is held against that (`test_only_looking.py`)
-- [x] Nothing but the archive, and no compiler near it: a first run, a restart, a backup, another machine, a forgotten password, and a database from milestone 1 (`Unpacked` in `test_release.py`)
+- [x] Nothing but the archive, and no compiler near it: a first run, a restart, a backup, another machine and a forgotten password (`Unpacked` in `test_release.py`)
 - [x] The image, the example for Docker with everything in it, the unit with a film fetched inside of it, processors from 2006 and of a Raspberry Pi 3, and the examples for Caddy, nginx and HAProxy, on Linux x86-64 and arm64 (`./dev machine`, in CI when something of theirs changed)
 - [ ] A release from a tag: archives for three systems that run on other distributions, and a draft (`release.yml`). Written, and not run yet. Until it was, that an archive runs on Debian 12, Ubuntu 22.04, Fedora and Rocky Linux is what it is built for and nothing that was seen
 
@@ -81,7 +81,6 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - Of two films with one name from one year the one is taken that thirty times as many people know. Whoever has the other one says so on its page. A media server that is connected later and knows better is heard, and how long the video really runs is not: only its size is held against the length of the film.
 - What media servers say about shows that nothing but their name decided is not listened to later, only about those of which several could be meant.
 - A show whose episodes the list has in another language than somebody's files, and that is the only one of its name, is taken by its name. Names in two languages are told apart by their small words, in eight languages.
-- What the owner said a folder is, is remembered since this version. Of one that they had answered for before, and that has just the name of the show they chose, nobody knows any more that they did. It is only looked at again when none of its episodes is called as the show's are.
 - Which episode a video in a folder is, is read from its name and those beside it, never from what is in it. A whole season without names that somebody counted from another list than ours is believed, unless the second list disagrees or the numbers do not go together. The same goes for a season whose names nobody has, or has in another language, and whose list counts one more in front: arrtery takes it by its numbers and does not say that it had nothing else.
 - A run of three episodes or more that is in a show's folder twice, once with a country in the names and once without, is taken for two editions when the list has two. One that is there once is not, and then the country counts for all of it.
 - Two seasons without names of which the first has one more here than in the list and the second one less look the same as a list that cuts them otherwise. Once all of it is out the second one is asked about, though it may only lack its last episode.
@@ -99,7 +98,6 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - Subtitles that fit are never traded for ones that fit better, only when somebody says that they are wrong.
 - Whether Plex tells `pt-BR` from `pt` in the name of a file is not in what we could read of its documentation. Emby's names `zh-CN` and `zh-TW`, and Jellyfin's `en_us`.
 - Where the lists of OpenSubtitles and of arrtery count episodes differently, those of the wrong number are refused by the episode's name, but those of the right one are not looked for under their number there.
-- Every video is looked into once more after this version arrives, because until now it was not written down how fast it runs and which subtitles in it are drawn. Until that is done nobody looks for its subtitles.
 - Two people who are taken for one because they have one name cannot be told apart again, only the other way round, under Settings.
 - qBittorrent and Transmission were only met as pretend ones, written from their documentation. What a real one does differently shows when somebody connects it.
 - What a site says beside an offer, such as that a torrent is freeleech or which tracker it is from, is known (`Offer.notes`) and shown nowhere yet.

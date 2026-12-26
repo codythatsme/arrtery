@@ -1,45 +1,893 @@
+/// Everything arrtery keeps, in one schema. Facts only: whether something is missing, on its way or here is asked of these
+/// by `core.status`, and is in no column.
+///
+/// What a catalogue said is kept with that catalogue's name, so that all of one can be taken out in one step:
+/// `forget_catalogue`. Where the name is '', it is what the disk or a person said. Numbers of 64 bits that may be
+/// anything at all, such as the size a grabber claims, are kept as the same 64 bits with a sign: see `signed`.
 namespace store
 
-/// Step n takes a database from version n to n + 1. A step that has been in a release is never changed: add another.
-/// They stand beside the queries that use them.
-priv const STEPS: [str; 22] = [
-    "CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;"
-    SIGN_IN_AND_SETTINGS
-    LIBRARY
-    CARE
-    FETCHING
-    INSIDES
-    COMPANY
-    PAUSES
-    SECOND_LOOKS
-    COUNTS
-    SUBTITLES
-    TAKEN_OUT
-    BLINDS
-    UNREAD
-    HEARSAY
-    TOGETHER
-    PAPER
-    SECOND_THOUGHTS
-    SAMPLES
-    BY_THEIR_NAME
-    DOUBTS
-    THERE
-]
+priv const SCHEMA: str = "
+    CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
 
-/// Brings the database to today's version, all of it or none. One that has something in it is first copied to
-/// `<aside>.<its version>`.
-pub fn migrate(aside: str) needs { native.Db } fails { native.DbTrouble } { migrate_by(STEPS, aside)? }
+    -- ---- who may come in. Only a fingerprint of a token is kept, so a copy of the database opens no door.
 
-priv fn migrate_by(steps: [str], aside: str) needs { native.Db } fails { native.DbTrouble } {
-    let have = native.version()?.to_u64()
-    if have > steps.len {
-        fail native.DbTrouble { why: .Refused, said: "This database was last used by a newer arrtery. Update arrtery, or restore the copy it made before it changed the database." }
+    CREATE TABLE owner(
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        name TEXT NOT NULL,
+        password TEXT NOT NULL,
+        made INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE session(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mark BLOB NOT NULL,
+        made INTEGER NOT NULL,
+        seen INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE api_key(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        mark BLOB NOT NULL,
+        made INTEGER NOT NULL,
+        used INTEGER,
+        read_only INTEGER NOT NULL DEFAULT 0    -- 1: it opens what may be looked at, and changes nothing
+    ) STRICT;
+
+    -- ---- the folders arrtery looks after
+
+    CREATE TABLE root(
+        id TEXT PRIMARY KEY,                    -- 'films' or 'tv'
+        path TEXT NOT NULL,
+        mark TEXT NOT NULL DEFAULT '',          -- what is in the small file we left at its top. '': we never left one
+        swept INTEGER NOT NULL DEFAULT 0,       -- when it was last gone through to the end
+        away TEXT NOT NULL DEFAULT '',          -- why nothing there was believed the last time
+        since INTEGER NOT NULL DEFAULT 0,       -- when that began, or ended
+        free INTEGER,
+        total INTEGER,
+        -- The path it had when it was last gone through to the end. Another one now: what is in it was not looked at yet.
+        known TEXT NOT NULL DEFAULT '',
+        -- When that path was first gone through. What was there by then was there before arrtery, and is not news.
+        came INTEGER NOT NULL DEFAULT 0,
+        -- A folder or link in it that leads nowhere just now, and behind which something of ours is.
+        blind TEXT NOT NULL DEFAULT '',
+        odd INTEGER NOT NULL DEFAULT 0,         -- 1: what is in it looks like the other kind
+        sure TEXT NOT NULL DEFAULT '',          -- the path of which the owner said that it is right all the same
+        again INTEGER NOT NULL DEFAULT 0        -- 1: something in it changed that we did not do
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE root_count(                    -- how many videos were in it, whatever they are
+        root TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        videos INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    -- Folders that could not be read, links that lead nowhere and videos that are listed and cannot be asked about. Nobody
+    -- knows what is in them, whether or not we ever had something there. A look at a root that finds them again keeps their
+    -- number small. Whatever is asked for may be in one of them, so the owner is asked. It is forgotten when the folder can be
+    -- read again.
+    CREATE TABLE blind(
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,
+        since INTEGER NOT NULL,
+        asked INTEGER,
+        answer INTEGER,                         -- 1: go on as if it was not there. 0: wait until it can be read
+        PRIMARY KEY (root, path)
+    ) STRICT, WITHOUT ROWID;
+
+    -- ---- connections
+
+    CREATE TABLE connection(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        part TEXT NOT NULL,
+        name TEXT NOT NULL,
+        settings TEXT NOT NULL,
+        place INTEGER NOT NULL,
+        cause TEXT NOT NULL DEFAULT '',
+        said TEXT NOT NULL DEFAULT '',
+        until INTEGER NOT NULL DEFAULT 0,
+        since INTEGER NOT NULL,
+        seen INTEGER NOT NULL DEFAULT 0,
+        hints TEXT NOT NULL DEFAULT '[]'
+    ) STRICT;
+
+    -- Who was being asked something when arrtery ended, how many times in a row, by which arrtery, and when.
+    CREATE TABLE asking(
+        connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
+        times INTEGER NOT NULL,
+        version TEXT NOT NULL,
+        at INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+
+    -- One row for each source that was asked something.
+    CREATE TABLE source(
+        connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
+        mark TEXT NOT NULL DEFAULT '',          -- its own bookmark: what came after it is new
+        looked INTEGER NOT NULL DEFAULT 0,      -- when it was last asked for what is new
+        per_day INTEGER NOT NULL DEFAULT 0,     -- how many questions it allows. 0: it does not say
+        used INTEGER NOT NULL DEFAULT 0,
+        renews INTEGER NOT NULL DEFAULT 0       -- when its next day begins
+    ) STRICT;
+
+    -- What arrtery remembers of a media server. When it answered last, up to when its own history was read, from which change on
+    -- it is told of files, and when it last said what all of them are. For which folders and which typed names all its files were
+    -- looked through last, when that was, and how often in a row it told nothing new. 1 in `doubted`: what was found may not hold
+    -- any more.
+    CREATE TABLE server_state(
+        connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
+        looked INTEGER NOT NULL DEFAULT 0,
+        past INTEGER,                           -- NULL: never
+        places INTEGER NOT NULL,
+        held INTEGER,                           -- NULL: never
+        sought TEXT NOT NULL DEFAULT '',
+        sought_at INTEGER NOT NULL DEFAULT 0,
+        sought_times INTEGER NOT NULL DEFAULT 0,
+        doubted INTEGER NOT NULL DEFAULT 0,
+        lost TEXT NOT NULL DEFAULT ''           -- what the owner is told as long as none of its files is one of ours. '': nothing
+    ) STRICT;
+    -- What media servers call our folders, where arrtery found that out by itself: `core.Bearings` says how. `ours`: where the
+    -- folder was when that was found out. Of any other place it says nothing.
+    CREATE TABLE folder_there(
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        root TEXT NOT NULL,
+        ours TEXT NOT NULL,
+        theirs TEXT NOT NULL,
+        PRIMARY KEY (server, root)
+    ) STRICT, WITHOUT ROWID;
+
+    -- When a list of wishes was looked at for the first time, and what the owner said about what was on it by then: see
+    -- core.Beginning.
+    CREATE TABLE list_state(
+        connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
+        how TEXT NOT NULL DEFAULT '',
+        began INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+
+    -- How many questions a subtitle site allows a day, and how many are left.
+    CREATE TABLE allowance(
+        connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
+        per_day INTEGER NOT NULL,
+        remains INTEGER NOT NULL,
+        renews INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    ) STRICT;
+
+    -- ---- titles and their units
+
+    CREATE TABLE title(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
+        lead TEXT NOT NULL,                     -- the catalogue whose facts are shown, and whose numbers name the files
+        added INTEGER NOT NULL,
+        home_root TEXT,                         -- the folder its files go in. Chosen once
+        home_path TEXT,
+        look TEXT,                              -- only when the owner chose for this title alone
+        size TEXT,
+        removed INTEGER,                        -- when the owner took it out. It goes for good once no order of it runs
+        changed INTEGER NOT NULL DEFAULT 1,     -- goes up with every change around it, so that what was worked out can be kept until then
+        reads TEXT,                             -- the languages for this title alone, as a list. NULL: the usual ones
+        -- 1: its videos were put to its episodes since its list changed or the owner said what one of them is. 0: they are looked
+        -- at again.
+        laid INTEGER NOT NULL DEFAULT 0,
+        -- 1: a video was put to it by what is only the likeliest: how many people know a film, or which numbers a show has. What a
+        -- media server says about it later is still listened to.
+        by_odds INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+
+    CREATE TABLE facts(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        name TEXT NOT NULL,
+        year INTEGER,
+        words TEXT NOT NULL,                    -- the name as it is looked for: core.plain_words
+        sorted TEXT NOT NULL,                   -- and as it is put in order
+        about TEXT NOT NULL DEFAULT '',
+        poster TEXT NOT NULL DEFAULT '',        -- where the picture is
+        language TEXT NOT NULL DEFAULT '',
+        country TEXT NOT NULL DEFAULT '',
+        minutes INTEGER NOT NULL DEFAULT 0,
+        out TEXT NOT NULL DEFAULT '',           -- of a film
+        ended INTEGER NOT NULL DEFAULT 0,
+        namesake INTEGER NOT NULL DEFAULT 0,    -- the catalogue has another one of this name
+        fetched INTEGER NOT NULL DEFAULT 0,     -- when it said all this. 0: it was not asked yet
+        due INTEGER NOT NULL DEFAULT 0,         -- when to ask again
+        drawn INTEGER NOT NULL DEFAULT 0,       -- it is animated
+        PRIMARY KEY (title, catalogue)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX facts_due ON facts(due) WHERE catalogue <> '';
+
+    CREATE TABLE later(                         -- a catalogue did not answer about this one
+        title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL
+    ) STRICT;
+
+    CREATE TABLE ident(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        key TEXT NOT NULL,                      -- 'tmdb', 'tvmaze', 'tvdb', 'imdb'
+        value TEXT NOT NULL,
+        PRIMARY KEY (title, catalogue, key, value)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX ident_value ON ident(key, value);
+
+    CREATE TABLE alias(
+        id INTEGER PRIMARY KEY,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        name TEXT NOT NULL,
+        season INTEGER,
+        country TEXT NOT NULL DEFAULT '',
+        words TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX alias_title ON alias(title);
+
+    CREATE TABLE poster(
+        title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        address TEXT NOT NULL,                  -- where it was fetched from
+        file TEXT NOT NULL DEFAULT '',          -- its name in the posters folder. '': it could not be had
+        kind TEXT NOT NULL DEFAULT '',
+        at INTEGER NOT NULL
+    ) STRICT;
+
+    -- A unit is only a number and whose it is. What it is called and how it is counted hangs on it, and may change.
+    CREATE TABLE unit(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        let_go INTEGER,
+        -- 1: made for a video that no list had. All that is known of it is what the disk says, and it goes with its video.
+        unlisted INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE INDEX unit_title ON unit(title);
+
+    CREATE TABLE unit_facts(
+        unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        airs TEXT NOT NULL DEFAULT '',          -- a day, or a moment with its zone
+        minutes INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (unit, catalogue)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX unit_airs ON unit_facts(airs) WHERE airs <> '';
+
+    CREATE TABLE unit_ident(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
+        PRIMARY KEY (title, catalogue, key, value)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX unit_ident_unit ON unit_ident(unit);
+
+    CREATE TABLE number(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        by TEXT NOT NULL CHECK (by IN ('aired', 'absolute', 'scene')),
+        season INTEGER NOT NULL,
+        episode INTEGER NOT NULL,
+        unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
+        PRIMARY KEY (title, catalogue, by, season, episode)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX number_unit ON number(unit);
+
+    -- Episodes that a catalogue had in its list and has not any more.
+    CREATE TABLE unit_absent(
+        unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        since INTEGER NOT NULL,
+        looks INTEGER NOT NULL,
+        PRIMARY KEY (unit, catalogue)
+    ) STRICT, WITHOUT ROWID;
+
+    -- Whether another list was asked how it counts a show, and until when nobody asks it again. 'believed': most of what
+    -- it has is what we have, so it is about the same show.
+    CREATE TABLE second(
+        title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        asked INTEGER NOT NULL,
+        due INTEGER NOT NULL,
+        believed INTEGER NOT NULL
+    ) STRICT;
+    -- Its numbers, apart from those of the list in charge, which name the files. There are none when all are the same.
+    CREATE TABLE counted(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        by TEXT NOT NULL CHECK (by IN ('aired', 'absolute')),
+        season INTEGER NOT NULL,
+        episode INTEGER NOT NULL,
+        unit INTEGER REFERENCES unit(id) ON DELETE CASCADE,     -- NULL: nobody can say which of ours it is, and it is not the one that has this number in ours
+        PRIMARY KEY (title, catalogue, by, season, episode)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX counted_unit ON counted(unit) WHERE unit IS NOT NULL;
+
+    -- How the makers of posts have counted a season so far: core.Heard.
+    CREATE TABLE heard(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        crew TEXT NOT NULL,
+        season INTEGER NOT NULL,
+        ways TEXT NOT NULL,
+        PRIMARY KEY (title, crew, season)
+    ) STRICT, WITHOUT ROWID;
+
+    -- ---- files
+
+    CREATE TABLE file(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,                     -- as the disk spells it
+        bytes INTEGER NOT NULL,
+        look TEXT,
+        length_ms INTEGER NOT NULL DEFAULT 0,
+        credits_ms INTEGER NOT NULL DEFAULT 0,
+        post TEXT NOT NULL DEFAULT '',
+        crew TEXT NOT NULL DEFAULT '',          -- who made it
+        repack INTEGER NOT NULL DEFAULT 0,
+        brought_by INTEGER,                     -- an order. It stays when the order is forgotten
+        added INTEGER NOT NULL,
+        absent_since INTEGER,                   -- it was not seen the last time, and since then
+        absent_looks INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (root, path)
+    ) STRICT;
+    CREATE INDEX file_title ON file(title);
+    CREATE INDEX file_added ON file(added);
+
+    CREATE TABLE file_unit(
+        file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,                    -- the first, the second
+        unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
+        PRIMARY KEY (file, at)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX file_unit_unit ON file_unit(unit);
+
+    CREATE TABLE track(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('subtitles', 'sound')),
+        language TEXT NOT NULL,
+        root TEXT,                              -- NULL: inside the file
+        path TEXT,
+        for_deaf INTEGER NOT NULL DEFAULT 0,
+        foreign_only INTEGER NOT NULL DEFAULT 0,
+        pictures INTEGER NOT NULL DEFAULT 0     -- drawn, not written
+    ) STRICT;
+    CREATE INDEX track_file ON track(file);
+    CREATE INDEX track_beside ON track(root) WHERE root IS NOT NULL;
+
+    -- What opening a video showed, beyond what `file` and `track` have of it. A file with a row here was opened, and is not
+    -- again for as long as it is the same size.
+    CREATE TABLE inside(
+        file INTEGER PRIMARY KEY REFERENCES file(id) ON DELETE CASCADE,
+        bytes INTEGER NOT NULL,                 -- how large it was. Of another size it is another file
+        tries INTEGER NOT NULL,                 -- how often somebody began to open it
+        at INTEGER NOT NULL DEFAULT 0,          -- when that was done. 0: it never was
+        trouble TEXT NOT NULL DEFAULT '',       -- why it does not open
+        width INTEGER NOT NULL DEFAULT 0,
+        height INTEGER NOT NULL DEFAULT 0,
+        codec TEXT NOT NULL DEFAULT '',
+        light TEXT NOT NULL DEFAULT '',
+        rate INTEGER NOT NULL DEFAULT 0         -- pictures in a thousand seconds. 0: it does not say
+    ) STRICT;
+
+    -- Copies that were not believed because of how long they run, and only because of that: see core.agrees.
+    CREATE TABLE measured(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        units TEXT NOT NULL,
+        post TEXT NOT NULL,
+        length_ms INTEGER NOT NULL,
+        PRIMARY KEY (title, units, post)
+    ) STRICT, WITHOUT ROWID;
+
+    -- Subtitles that lie in a root, as they were seen the last time.
+    CREATE TABLE caption(root TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (root, path)) STRICT, WITHOUT ROWID;
+
+    -- Files that came or went. Media servers are told, and asked whether they have noticed.
+    CREATE TABLE place_changed(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,
+        gone INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        UNIQUE (root, path)
+    ) STRICT;
+    CREATE TABLE told(
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        place INTEGER NOT NULL REFERENCES place_changed(id) ON DELETE CASCADE,
+        times INTEGER NOT NULL,                 -- how often it was told
+        looks INTEGER NOT NULL,                 -- and how often it was asked since
+        next INTEGER NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (server, place)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX told_place ON told(place);
+
+    -- ---- people: whoever watches something, and whoever asks for something. They are one list, because they are the same
+    -- people, and each connection has a name of its own for them.
+
+    CREATE TABLE requester(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        trusted INTEGER NOT NULL DEFAULT 0,
+        owner INTEGER NOT NULL DEFAULT 0        -- the one who signs in. There is one
+    ) STRICT;
+    INSERT INTO requester(name, trusted, owner) VALUES ('', 1, 1);
+    CREATE TABLE requester_key(
+        connection INTEGER NOT NULL,
+        key TEXT NOT NULL,                      -- what that connection calls them
+        requester INTEGER NOT NULL REFERENCES requester(id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (connection, key)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX requester_key_requester ON requester_key(requester);
+
+    CREATE TABLE want(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        who INTEGER NOT NULL REFERENCES requester(id) ON DELETE CASCADE,
+        part TEXT NOT NULL CHECK (part IN ('all', 'new', 'season', 'one')),
+        season INTEGER,
+        unit INTEGER REFERENCES unit(id) ON DELETE CASCADE,
+        answer TEXT NOT NULL CHECK (answer IN ('asked', 'approved', 'declined')),
+        at INTEGER NOT NULL,
+        key TEXT NOT NULL DEFAULT '',
+        early INTEGER NOT NULL DEFAULT 0,       -- look for it at once, though it is not out
+        back INTEGER NOT NULL DEFAULT 1,        -- 0: it does not bring back what the owner had let go of before
+        CHECK ((part = 'season') = (season IS NOT NULL) AND (part = 'one') = (unit IS NOT NULL))
+    ) STRICT;
+    CREATE INDEX want_title ON want(title);
+    CREATE INDEX want_asked ON want(at) WHERE answer = 'asked';
+    CREATE UNIQUE INDEX want_key ON want(key) WHERE key <> '';
+
+    -- What is on somebody's list, and what came of it. It outlives the title: what the owner took out must not come
+    -- back only because the list still has it.
+    CREATE TABLE wish(
+        key TEXT PRIMARY KEY,                   -- the part it came through, and what that calls it
+        connection INTEGER NOT NULL,
+        who INTEGER NOT NULL REFERENCES requester(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
+        name TEXT NOT NULL,
+        year INTEGER,
+        ids TEXT NOT NULL,
+        fleeting INTEGER NOT NULL,
+        standing TEXT NOT NULL CHECK (standing IN ('nameless', 'taken', 'at_hand', 'removed', 'gone')),
+        want INTEGER,                           -- the Want it became
+        made INTEGER NOT NULL DEFAULT 0,        -- 1: its title is here only because of it
+        verdict TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('', 'declined', 'removed')),    -- what the owner did about it, for should it come back
+        said INTEGER NOT NULL DEFAULT 0,        -- 1: the owner was told that a title they took out is still on this list
+        heard INTEGER NOT NULL,
+        missed INTEGER NOT NULL DEFAULT 0,
+        since INTEGER NOT NULL DEFAULT 0,
+        tries INTEGER NOT NULL DEFAULT 0,       -- how often its name was looked up
+        next INTEGER NOT NULL DEFAULT 0,
+        -- When it was taken off its list, and the Want that stayed: lists have slips, and it may be there again tomorrow.
+        off INTEGER NOT NULL DEFAULT 0,
+        was INTEGER,
+        passed INTEGER NOT NULL DEFAULT 0       -- 1: it was on the list already when that was looked at first, and is left alone
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX wish_connection ON wish(connection);
+    CREATE INDEX wish_who ON wish(who);
+    CREATE INDEX wish_want ON wish(want) WHERE want IS NOT NULL;
+
+    -- A title that was taken out. It outlives the title and everybody's wish for it: whoever asks next, the owner is asked.
+    -- Until they want it themselves.
+    CREATE TABLE taken_out(
+        kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
+        key TEXT NOT NULL,                      -- the number of a catalogue
+        value TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (kind, key, value)
+    ) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE play(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server INTEGER NOT NULL,
+        stream TEXT NOT NULL,
+        person TEXT NOT NULL,                   -- the server's own name for them
+        person_name TEXT NOT NULL,
+        unit INTEGER REFERENCES unit(id) ON DELETE SET NULL,
+        showing TEXT NOT NULL,                  -- as the server put it: see ShowingDoc
+        began INTEGER NOT NULL,
+        seen INTEGER NOT NULL,
+        is_on INTEGER NOT NULL,
+        watched_ms INTEGER NOT NULL,
+        at_ms INTEGER NOT NULL,
+        reached_ms INTEGER NOT NULL,
+        length_ms INTEGER NOT NULL,
+        credits_ms INTEGER NOT NULL,
+        paused INTEGER NOT NULL,
+        video TEXT NOT NULL,
+        sound TEXT NOT NULL,
+        why TEXT NOT NULL,
+        most_kbps INTEGER NOT NULL,
+        player TEXT NOT NULL,
+        address TEXT NOT NULL,
+        away INTEGER NOT NULL,
+        captions TEXT NOT NULL,
+        finished INTEGER NOT NULL DEFAULT 0     -- 1: the media server says that they saw it to the end, wherever arrtery was then
+    ) STRICT;
+    CREATE INDEX play_unit ON play(unit);
+    CREATE INDEX play_began ON play(began);
+    CREATE INDEX play_seen ON play(server, seen);
+    CREATE INDEX play_person ON play(server, person, began);
+    CREATE INDEX play_loose ON play(id) WHERE unit IS NULL;
+
+    -- ---- looking for things and fetching them
+
+    CREATE TABLE hunt(
+        unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE,
+        looked INTEGER NOT NULL,
+        tries INTEGER NOT NULL,
+        found INTEGER NOT NULL,
+        asks INTEGER NOT NULL,
+        said TEXT NOT NULL DEFAULT '',          -- why the best of what was found will not do
+        until INTEGER NOT NULL DEFAULT 0,       -- when it will, if nothing better comes
+        turn INTEGER NOT NULL DEFAULT 0,        -- something good was found, and waits for room
+        -- While arrtery only looks: how large the copy is that it would have ordered, of which `said` speaks. 0: none.
+        would INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+
+    -- Here, and the owner wants another copy. The row goes when one has come.
+    CREATE TABLE again(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
+
+    -- What the owner picked, until there is an order for it: nothing that was said is lost when arrtery is stopped.
+    CREATE TABLE pick(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        units TEXT NOT NULL,
+        source INTEGER NOT NULL,
+        offer TEXT NOT NULL,                    -- see OfferDoc
+        at INTEGER NOT NULL,
+        instead TEXT NOT NULL DEFAULT '[]',     -- the files it would take the place of, as they were when it was picked: see OldDoc
+        -- One that cannot be had just now waits, and says for what.
+        tries INTEGER NOT NULL DEFAULT 0,
+        next INTEGER NOT NULL DEFAULT 0,
+        said TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+
+    -- How some people write a title, as the owner said: core.Habit.
+    CREATE TABLE habit(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        crew TEXT NOT NULL,
+        how TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (title, crew)
+    ) STRICT, WITHOUT ROWID;
+
+    -- Jobs nobody ordered about which the owner has said something, so that they are not shown again.
+    CREATE TABLE stray(grabber INTEGER NOT NULL, job TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (grabber, job)) STRICT, WITHOUT ROWID;
+
+    -- A better copy of something that is here. Nothing is replaced before the owner says yes.
+    CREATE TABLE suggestion(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        units TEXT NOT NULL,
+        source INTEGER NOT NULL,
+        offer TEXT NOT NULL,
+        look TEXT,
+        why TEXT NOT NULL,
+        made INTEGER NOT NULL,
+        answer INTEGER,                         -- 1: yes, 0: no
+        answered INTEGER NOT NULL DEFAULT 0,
+        instead TEXT NOT NULL DEFAULT '[]'      -- the files it would take the place of, as they were when it was suggested: see OldDoc
+    ) STRICT;
+    CREATE INDEX suggestion_title ON suggestion(title);
+
+    -- Until when a title rests because so many copies of it were no good, so that it is said once.
+    CREATE TABLE rested(title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE, until INTEGER NOT NULL) STRICT;
+    -- When the owner said to go on with a unit, though so many copies of it were no good.
+    CREATE TABLE pardon(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
+
+    -- The ledger. An order's number is never used twice, not even when the database was put back to an older day.
+    CREATE TABLE counter(name TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+    CREATE TABLE orders(
+        id INTEGER PRIMARY KEY,
+        rev INTEGER NOT NULL,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        grabber INTEGER NOT NULL,
+        source INTEGER NOT NULL,
+        stage TEXT NOT NULL CHECK (stage IN ('asked', 'held', 'leaving', 'closed')),
+        how TEXT NOT NULL DEFAULT '',           -- how it ended, once it is leaving or closed
+        post TEXT NOT NULL,
+        season INTEGER,
+        crew TEXT NOT NULL,
+        look TEXT,
+        urgency TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        made INTEGER NOT NULL,
+        ended INTEGER NOT NULL,
+        rest TEXT NOT NULL                      -- all else, which nobody looks for: see OrderDoc
+    ) STRICT;
+    CREATE INDEX orders_running ON orders(id) WHERE stage <> 'closed';
+    CREATE INDEX orders_title ON orders(title);
+    -- How the last orders at a grabber ended, and what of all of them was no good.
+    CREATE INDEX orders_ended ON orders(grabber, ended) WHERE stage IN ('leaving', 'closed');
+    CREATE INDEX orders_wasted ON orders(ended) WHERE how IN ('bad damaged', 'bad unfit');
+
+    CREATE TABLE parcel(
+        orders INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+        body BLOB NOT NULL,
+        rest TEXT NOT NULL
+    ) STRICT;
+
+    -- Posts that were no good before there was an order for them.
+    CREATE TABLE noted(
+        id INTEGER PRIMARY KEY,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        grabber INTEGER,
+        season INTEGER,
+        crew TEXT NOT NULL,
+        how TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        prints TEXT NOT NULL,
+        units TEXT NOT NULL,
+        filled TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX noted_title ON noted(title);
+
+    CREATE TABLE filing(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        orders INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        parcel TEXT NOT NULL,
+        to_root TEXT NOT NULL,
+        to_path TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0,
+        rest TEXT NOT NULL                      -- see FilingDoc
+    ) STRICT;
+    CREATE INDEX filing_orders ON filing(orders);
+    CREATE INDEX filing_open ON filing(to_root, to_path) WHERE done = 0;
+
+    -- ---- what the videos are
+
+    -- Names nobody could settle, and what the owner said about them.
+    CREATE TABLE unsure(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        said TEXT NOT NULL,                     -- why it is not clear
+        units TEXT NOT NULL,                    -- which it could be, the likeliest first
+        at INTEGER NOT NULL,
+        likely TEXT NOT NULL DEFAULT '[]',      -- what it would be, if one had to say
+        UNIQUE (title, name)
+    ) STRICT;
+    CREATE TABLE settled(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        units TEXT NOT NULL,                    -- []: it is nothing of this title
+        at INTEGER NOT NULL,
+        PRIMARY KEY (title, name)
+    ) STRICT, WITHOUT ROWID;
+
+    -- Videos in a root that no File explains, by the folder they are in.
+    CREATE TABLE newcomer(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        root TEXT NOT NULL,
+        folder TEXT NOT NULL,                   -- below the root. '': they lie at its top
+        name TEXT NOT NULL,                     -- the title they seem to be, when a folder holds several
+        found INTEGER NOT NULL,
+        next INTEGER NOT NULL DEFAULT 0,        -- when to look it up. Later than now after a catalogue did not answer
+        tries INTEGER NOT NULL DEFAULT 0,
+        title INTEGER REFERENCES title(id) ON DELETE SET NULL,  -- known, and it is about the episodes
+        asked INTEGER,                          -- since when only the owner can say what it is
+        said TEXT NOT NULL DEFAULT '',          -- why
+        guesses TEXT NOT NULL DEFAULT '[]',     -- what it could be, the likeliest first: see GuessDoc
+        told TEXT NOT NULL DEFAULT '',          -- what the owner said it is: see GuessDoc
+        left INTEGER,                           -- when the owner said to leave it alone
+        -- What the owner said that it is not: see PairDoc. Then nobody but them says what it is.
+        isnt TEXT NOT NULL DEFAULT '[]',
+        UNIQUE (root, folder, name)
+    ) STRICT;
+    CREATE INDEX newcomer_open ON newcomer(next) WHERE asked IS NULL AND left IS NULL;
+    CREATE TABLE newcomer_file(
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        newcomer INTEGER NOT NULL REFERENCES newcomer(id) ON DELETE CASCADE,
+        PRIMARY KEY (root, path)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX newcomer_file_newcomer ON newcomer_file(newcomer);
+    -- Videos of newcomers that could not be seen last time. Not seen is not gone, and an answer is not asked for twice.
+    CREATE TABLE newcomer_gone(
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        newcomer INTEGER NOT NULL REFERENCES newcomer(id) ON DELETE CASCADE,
+        since INTEGER NOT NULL,
+        looks INTEGER NOT NULL,
+        PRIMARY KEY (root, path)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX newcomer_gone_newcomer ON newcomer_gone(newcomer);
+    -- Samples, trailers and the like. They were looked at once, and nobody is asked about them.
+    CREATE TABLE aside(root TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (root, path)) STRICT, WITHOUT ROWID;
+
+    -- What a media server takes a video for, as long as arrtery does not know it. `path` is composed, because not every disk and
+    -- every server spells an accent the same way.
+    CREATE TABLE held_title(
+        id INTEGER PRIMARY KEY,
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
+        name TEXT NOT NULL,
+        year INTEGER NOT NULL,                  -- 0: it does not say
+        ids TEXT NOT NULL,
+        UNIQUE (server, kind, name, year, ids)
+    ) STRICT;
+    CREATE TABLE held(
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,
+        title INTEGER NOT NULL REFERENCES held_title(id) ON DELETE CASCADE,
+        season INTEGER,
+        episodes TEXT NOT NULL,
+        called TEXT NOT NULL,                   -- the episode
+        since INTEGER NOT NULL,                 -- when it said so first
+        seen INTEGER NOT NULL,                  -- and last
+        PRIMARY KEY (server, root, path)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX held_path ON held(root, path);
+    CREATE INDEX held_of_title ON held(title);
+
+    -- What the owner said a folder is. A newcomer is forgotten when all of it is known, and this is not.
+    CREATE TABLE owner_said(
+        root TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        name TEXT NOT NULL,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (root, folder, name)
+    ) STRICT, WITHOUT ROWID;
+
+    -- What was only the likeliest, and a media server says otherwise. It is weighed before anything is done or said about it.
+    CREATE TABLE doubt(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        folder TEXT NOT NULL,                   -- or the video itself, when it lies loose among others
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        PRIMARY KEY (title, folder)
+    ) STRICT, WITHOUT ROWID;
+
+    -- ---- subtitles: who wants which, what is remembered of looking for them, and which of those beside a video are arrtery's own
+
+    -- What came of looking for one file, by who was asked. It goes with the file.
+    CREATE TABLE quest(
+        file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
+        language TEXT NOT NULL,
+        foreign_only INTEGER NOT NULL,
+        connection INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        looked INTEGER NOT NULL,
+        tries INTEGER NOT NULL,
+        next INTEGER NOT NULL,
+        said TEXT NOT NULL,                     -- why there are none
+        PRIMARY KEY (file, language, foreign_only, connection)
+    ) STRICT, WITHOUT ROWID;
+
+    -- What the owner said about subtitles for a file. 'look': look now. 'take': these, whatever they are. 'leave': they threw
+    -- them away, and get others only when they ask.
+    CREATE TABLE text_wish(
+        file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
+        language TEXT NOT NULL,
+        foreign_only INTEGER NOT NULL,
+        what TEXT NOT NULL CHECK (what IN ('look', 'take', 'leave')),
+        connection INTEGER NOT NULL DEFAULT 0,
+        caption TEXT NOT NULL DEFAULT '',       -- see CaptionDoc
+        at INTEGER NOT NULL,
+        PRIMARY KEY (file, language, foreign_only)
+    ) STRICT, WITHOUT ROWID;
+
+    -- Not again for this file, and why.
+    CREATE TABLE spurned(
+        file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
+        connection INTEGER NOT NULL,
+        key TEXT NOT NULL,
+        said TEXT NOT NULL,
+        PRIMARY KEY (file, connection, key)
+    ) STRICT, WITHOUT ROWID;
+
+    -- What arrtery put beside a video, written down before it is there. It outlives the record of the video, because
+    -- somebody has to look after it then.
+    CREATE TABLE placed(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file INTEGER NOT NULL,
+        units TEXT NOT NULL,
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,
+        print TEXT NOT NULL,                    -- of what was written. Anything else there is somebody else's
+        language TEXT NOT NULL,
+        foreign_only INTEGER NOT NULL,
+        for_deaf INTEGER NOT NULL,
+        connection INTEGER NOT NULL,
+        key TEXT NOT NULL,
+        name TEXT NOT NULL,                     -- what they were made for, as their site says
+        video TEXT NOT NULL,                    -- the path of the video, how large it is and how long it runs, as they were made for
+        video_bytes INTEGER NOT NULL,
+        video_ms INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (root, path)
+    ) STRICT;
+
+    -- ---- what happened, and what is worth telling
+
+    CREATE TABLE news(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        what TEXT NOT NULL,
+        said TEXT NOT NULL,
+        title INTEGER,                          -- it may be gone, and the news stays
+        units TEXT NOT NULL DEFAULT '[]'
+    ) STRICT;
+
+    -- What is worth telling somebody who is not looking. `key` is what it is about, so that nothing is told twice.
+    CREATE TABLE notice(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        key TEXT NOT NULL UNIQUE,
+        topic TEXT NOT NULL CHECK (topic IN ('needs', 'asked', 'ready')),
+        what TEXT NOT NULL,
+        part TEXT NOT NULL DEFAULT '',
+        who TEXT NOT NULL DEFAULT '',
+        at INTEGER NOT NULL,
+        -- Of what is ready: 'first' or 'all' of something larger. Of what is wrong: 'word' when nobody has to do anything.
+        extent TEXT NOT NULL DEFAULT '',
+        place TEXT NOT NULL DEFAULT ''          -- where in the app it is, for the link in a message
+    ) STRICT;
+    CREATE TABLE notified(
+        connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
+        upto INTEGER NOT NULL
+    ) STRICT;
+
+    -- ---- what a title's status is worked out from moves its `changed` on. Its units, names and numbers are written together
+    -- with its facts, and the units of a file together with the file, so those need no triggers of their own.
+
+    CREATE TRIGGER facts_in AFTER INSERT ON facts BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER facts_new AFTER UPDATE ON facts BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER facts_out AFTER DELETE ON facts BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
+    CREATE TRIGGER unit_new AFTER UPDATE ON unit BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER file_in AFTER INSERT ON file BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER file_new AFTER UPDATE ON file BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER file_out AFTER DELETE ON file BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
+    CREATE TRIGGER want_in AFTER INSERT ON want BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER want_new AFTER UPDATE ON want BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER want_out AFTER DELETE ON want BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
+    CREATE TRIGGER orders_in AFTER INSERT ON orders BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER orders_new AFTER UPDATE ON orders BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER noted_in AFTER INSERT ON noted BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER filing_in AFTER INSERT ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM orders WHERE id = NEW.orders); END;
+    CREATE TRIGGER filing_new AFTER UPDATE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM orders WHERE id = NEW.orders); END;
+    CREATE TRIGGER filing_out AFTER DELETE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM orders WHERE id = OLD.orders); END;
+    CREATE TRIGGER hunt_in AFTER INSERT ON hunt BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER hunt_new AFTER UPDATE ON hunt BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER again_in AFTER INSERT ON again BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER again_out AFTER DELETE ON again BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = OLD.unit); END;
+    CREATE TRIGGER pick_in AFTER INSERT ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER pick_new AFTER UPDATE ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER pick_out AFTER DELETE ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
+    CREATE TRIGGER pardon_in AFTER INSERT ON pardon BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER pardon_new AFTER UPDATE ON pardon BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER second_in AFTER INSERT ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER second_new AFTER UPDATE ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER second_out AFTER DELETE ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
+
+    -- ---- and what follows from something else
+
+    CREATE TRIGGER again_over AFTER INSERT ON file_unit BEGIN DELETE FROM again WHERE unit = NEW.unit; END;
+    -- Whoever ends a Want without saying more has taken its title out.
+    CREATE TRIGGER want_ended AFTER DELETE ON want BEGIN UPDATE wish SET standing = 'removed', want = NULL, verdict = 'removed', said = 0 WHERE want = OLD.id; END;
+"
+
+/// Whether there is nothing in it yet, not even a table.
+pub fn is_empty() -> bool needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 }
+
+/// Gives an empty database all of the schema, or nothing of it. One that has anything in it is left as it is.
+pub fn lay_out() needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx => if tx.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 { tx.script(SCHEMA)? } }?
+}
+
+/// Whether this database has the tables, columns, indexes and triggers that `lay_out` gives one, written as it writes them:
+/// it is held against one that is laid out just now.
+pub fn is_laid_out() -> bool needs { native.Db, native.C } fails { native.DbTrouble } {
+    let fresh = provide { native.Db.Memory } {
+        lay_out()?
+        layout()?
     }
-    if have == steps.len { return }
-    if have > 0 { native.backup("$aside.$have")? }
-    native.reshape { mut tx =>
-        for i in have..steps.len { tx.script(steps[i])? }
-        tx.set_version(steps.len.to_u32())?
-    }?
+    layout()? == fresh
+}
+/// What SQLite keeps of its own, such as how full the tables are, is left out.
+@derive(Eq, sql.Row) priv struct Piece { kind: str, name: str, of: str, text: Option<str> }
+priv fn layout() -> Vec<Piece> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<Piece>(sql"SELECT type AS kind, name, tbl_name AS of, sql AS text FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")?
 }

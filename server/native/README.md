@@ -44,7 +44,7 @@ let id = native.write { mut tx =>
 }?
 ```
 
-- `rows`, `one`, `first`, `value` and `column` read on their own connections and never wait for a write. `run` is one change by itself. `write` is several or none. `read` is several questions with one answer behind them. `reshape` is a `write` for migrations that rebuild a table.
+- `rows`, `one`, `first`, `value` and `column` read on their own connections and never wait for a write. `run` is one change by itself. `write` is several or none. `read` is several questions with one answer behind them.
 - Inside a transaction, ask through its `tx`. Asking beside it does not see what it changed; a second `write` in there waits for itself and fails as `Busy` after ten seconds.
 - `write` returns what its last line gives, so a last line like `tx.run(…)?` makes it a `Done`. Write `let _ =` in front when nobody wants it.
 - A list goes in as `sql"… WHERE id IN ${sql.list(ids)}"`. An empty list is `Wrong`, so check first.

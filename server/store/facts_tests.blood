@@ -42,7 +42,7 @@ fn put(t: core.TitleId, unit: u64, path: str) -> u64 needs { native.Db } fails {
 
 test "a title is made once, whoever asks and by whatever number" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(new_show(), 10)?
         assert add_title(NewTitle { ids: pairs(["tvdb 5", "tvmaze 77"]), ..new_show() }, 20)? == t
         // A film may have the same number and is something else.
@@ -53,7 +53,7 @@ test "a title is made once, whoever asks and by whatever number" {
 }
 test "facts are kept whole and read back" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(new_show(), 10)?
         let facts = arrtery.Facts { poster: "https://pictures.example/1.jpg", ..a_show(["tvmaze 77", "tvdb 5"], a_list(["1x1 Pilot 2025-01-01 #11", "1x2 Low Water 2025-01-08 #12", "0x1 The Making #13"])?) }
         assert keep_facts(t, "tvmaze", facts, true, 1_000)? == .Some(t)
@@ -69,7 +69,7 @@ test "facts are kept whole and read back" {
 }
 test "a list that is counted anew never gives a file another episode" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(new_show(), 10)?
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot #11", "1x2 Glass #12", "1x3 Salt #13"])?), false, 1_000)?
         let _ = put(t, 2, "Harbour Lights/S01E02.mkv")?
@@ -89,7 +89,7 @@ test "a list that is counted anew never gives a file another episode" {
 }
 test "a second catalogue adds a way of counting, and takes nothing away" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(new_show(), 10)?
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot 2025-01-09 #11", "1x2 The Copper Kettle 2025-01-16 #12", "2x1 Salt 2026-01-01 #13"])?), false, 1_000)?
         let other = a_show(["tmdb 900"], a_list(["0x1 Pilot 2025-01-09", "1x1 The Copper Kettle 2025-01-16", "1x2 Salt 2026-01-01", "1x3 Nobody Else Has This 2027-01-01"])?)
@@ -104,7 +104,7 @@ test "a second catalogue adds a way of counting, and takes nothing away" {
 }
 test "everything one catalogue said goes in one step, and what is ours stays" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "Ember", year: .Some(2017), ids: pairs(["imdb tt5"]) }, 10)?
         let asked = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "", ids: pairs(["tmdb 8"]) }, 10)?
         for x in [(t, "Ember!", "7"), (asked, "Tin Orchard", "8")] {
@@ -127,7 +127,7 @@ test "everything one catalogue said goes in one step, and what is ours stays" {
 }
 test "what was asked for by its number has its name in the news as soon as somebody says it" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "", ids: pairs(["tmdb 8", "imdb tt5"]) }, 10)?
         let other = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "", ids: pairs(["tmdb 80"]) }, 10)?
         tell([core.News { at: 10, what: .Asked, said: "You asked for A film (tmdb 8).", title: .Some(t) }, core.News { at: 10, what: .Asked, said: "You asked for A film (tmdb 80).", title: .Some(other) }])?
@@ -138,7 +138,7 @@ test "what was asked for by its number has its name in the news as soon as someb
 }
 test "a title is due when it was never asked about, or its time has come, and not while its catalogue is away" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(new_show(), 10)?
         let u = add_title(NewTitle { kind: .Show, lead: "tvmaze", name: "Ember", ids: pairs(["tvmaze 5"]) }, 11)?
         assert due_titles(20, 10)?.map({ d => (d.title, d.fetched, d.catalogue.clone()) }) == [(t, 0, "tvmaze"), (u, 0, "tvmaze")]
@@ -152,7 +152,7 @@ test "a title is due when it was never asked about, or its time has come, and no
 }
 test "a picture is fetched once, again when it is another one, and after a week when it could not be had" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(new_show(), 10)?
         let facts = arrtery.Facts { poster: "https://pictures.example/a.jpg", ..a_show([], []) }
         let _ = keep_facts(t, "tvmaze", facts, false, 1_000)?
@@ -169,7 +169,7 @@ test "a picture is fetched once, again when it is another one, and after a week 
 }
 test "titles are found by the word they begin with, in any of their names" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let t = add_title(NewTitle { kind: .Show, lead: "tvmaze", name: "The Harbour Lights" }, 10)?
         let u = add_title(NewTitle { kind: .Show, lead: "tvmaze", name: "Harbourmaster" }, 10)?
         let _ = keep_facts(u, "tvmaze", arrtery.Facts { aliases: [arrtery.Alias { title: "Der Hafenmeister" }], ..a_show([], []) }, false, 1_000)?
@@ -181,7 +181,7 @@ test "titles are found by the word they begin with, in any of their names" {
 /// What a show with two episodes comes to when its list has only the first of them on these days. `what` was there of the
 /// second by then.
 fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
-    migrate("/nowhere/aside")?
+    lay_out()?
     let t = add_title(new_show(), 10)?
     let whole = a_list(["1x1 Pilot #11", "1x2 Glass #12"]) ?? []
     let _ = keep_facts(t, "tvmaze", a_show([], whole), false, 1_000)?

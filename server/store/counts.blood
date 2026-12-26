@@ -1,56 +1,6 @@
 /// How others count the episodes of a show, and how those who post them do.
 namespace store
 
-priv const COUNTS: str = "
-    ALTER TABLE facts ADD COLUMN drawn INTEGER NOT NULL DEFAULT 0;      -- it is animated
-
-    -- Whether another list was asked how it counts a show, and until when nobody asks it again. 'believed': most of what
-    -- it has is what we have, so it is about the same show.
-    CREATE TABLE second(
-        title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE,
-        catalogue TEXT NOT NULL,
-        asked INTEGER NOT NULL,
-        due INTEGER NOT NULL,
-        believed INTEGER NOT NULL
-    ) STRICT;
-    -- Its numbers, apart from those of the list in charge, which name the files. There are none when all are the same.
-    CREATE TABLE counted(
-        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        catalogue TEXT NOT NULL,
-        by TEXT NOT NULL CHECK (by IN ('aired', 'absolute')),
-        season INTEGER NOT NULL,
-        episode INTEGER NOT NULL,
-        unit INTEGER REFERENCES unit(id) ON DELETE CASCADE,     -- NULL: nobody can say which of ours it is, and it is not the one that has this number in ours
-        PRIMARY KEY (title, catalogue, by, season, episode)
-    ) STRICT, WITHOUT ROWID;
-    CREATE INDEX counted_unit ON counted(unit) WHERE unit IS NOT NULL;
-    CREATE TRIGGER second_in AFTER INSERT ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
-    CREATE TRIGGER second_new AFTER UPDATE ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
-    CREATE TRIGGER second_out AFTER DELETE ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
-
-    -- How the makers of posts have counted a season so far: core.Heard.
-    CREATE TABLE heard(
-        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        crew TEXT NOT NULL,
-        season INTEGER NOT NULL,
-        ways TEXT NOT NULL,
-        PRIMARY KEY (title, crew, season)
-    ) STRICT, WITHOUT ROWID;
-
-    -- When a list of wishes was looked at for the first time, and what the owner said about what was on it by then: see
-    -- core.Beginning. Those that were connected before this was asked have begun.
-    CREATE TABLE list_state(
-        connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
-        how TEXT NOT NULL DEFAULT '',
-        began INTEGER NOT NULL DEFAULT 0
-    ) STRICT;
-    INSERT INTO list_state(connection, began) SELECT id, 1 FROM connection;
-    -- 1: it was on the list already when that was looked at first, and is left alone.
-    ALTER TABLE wish ADD COLUMN passed INTEGER NOT NULL DEFAULT 0;
-    -- Where in the app it is, for the link in a message.
-    ALTER TABLE notice ADD COLUMN place TEXT NOT NULL DEFAULT '';
-"
-
 /// What another list said of a show. No facts: it does not know it.
 pub struct Second { catalogue: str, facts: Option<arrtery.Facts> }
 

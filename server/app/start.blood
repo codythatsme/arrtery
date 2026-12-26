@@ -36,7 +36,7 @@ fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { Hi
     } }
     try {
         provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.Lines(s.reach, s.paper), native.Disk.Real, http.SseHub.Memory(.{}), Tries.Remembered } {
-            move_on(s.home)?
+            ready_database(s.home)?
             // The inner ones stand before everything else: whatever is to be changed anywhere comes by them. (Blood 0.0.19 loses its
             // way when there are more than so many in one list.)
             provide { Modest, Strings.In(s.strings), DiskOfTheWorld(s.room), Looking.Said(s.only_look) } {
@@ -65,6 +65,12 @@ fn take_home(home: str) -> std.os.Fd needs { std.sys.Fs } fails { Hitch } {
         std.sys.IoError { kind: .WouldBlock, .. } => fail Hitch { said: "Another arrtery is using $home. Stop that one first." }
         e => fail Hitch { said: "arrtery cannot use its folder $home: ${e.kind}." }
     }
+}
+
+/// Lays out an empty database. Anything else is left as it is: this arrtery would not know what is in it.
+fn ready_database(home: str) needs { native.Db, native.C } fails { Hitch, native.DbTrouble } {
+    if !store.is_empty()? && !store.is_laid_out()? { fail Hitch { said: "$home/arrtery.db is not a database that this arrtery can use, and nothing in it was changed." } }
+    store.lay_out()?
 }
 
 /// A phone far from home may need minutes for the app's five megabytes, and what it asks for must not be cut off:

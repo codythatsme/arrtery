@@ -12,8 +12,6 @@ pub fn pace(development: bool) -> u64 { if development { 5 } else { 300 } }
 struct Reading {
     films: Rest = Rest {}
     shows: Rest = Rest {}
-    balks: u64 = 0                        // the show that could not be weighed last time
-    balked: u32 = 0                       // and how often that was
     wondered: u32 = 0                     // how often nobody could say anything about what a media server doubts
     ring: Vec<str> = []                   // what open pages have still to hear of
     rung: u64 = 0
@@ -32,7 +30,6 @@ pub fn read_library(development: bool, home: str) needs { native.Db, Catalogues,
             // What somebody has just asked for goes before what has been lying in a folder for years.
             if refresh_one(mut r, store.beginnings(.None, Now.seconds())?)? { continue }
             // Whose videos are is found out before anybody wonders which episodes they are.
-            if weigh_again(mut r)? { continue }
             if weigh_doubt(mut r)? { continue }
             if read_one(mut r)? { continue }
             // It asks nobody, so there is nobody to be spared.
@@ -489,87 +486,6 @@ fn bring_in(name: arrtery.Name, g: core.Guess, home: Option<arrtery.Place>, foun
     let ids = if g.ids.is_empty() { name.ids.clone() } else { g.ids.clone() }
     let id = store.add_title(store.NewTitle { kind: name.kind, lead: lead.clone(), name: g.title.clone(), year: g.year, ids, home: home.clone() }, now)?
     store.keep_facts_with(id, lead, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), second_opinion(id, name, f.name)?, now)?
-}
-
-// ---- what was put to the wrong title before
-
-/// Goes up when more is weighed than before: then everything that arrtery put to a show by itself is held against it once more.
-const RULES: u64 = 1
-const WEIGHED: str = "recognition.weighed"
-const WEIGHED_AT_ONCE: u64 = 20
-const ALL_WEIGHED: u64 = std.u64.MAX >> 1
-/// The last title of which that was done.
-fn weighed_up_to() -> u64 needs { native.Db } fails { native.DbTrouble } {
-    let bits = (store.setting(WEIGHED)? ?? "").split(" ")
-    if bits.len() != 2 || bits[0] != "$RULES" { 0 } else if bits[1] == "done" { ALL_WEIGHED } else { std.num.parse_u64(bits[1]) ?? 0 }
-}
-/// Shows whose videos are all called otherwise than their episodes: a name was all that was gone by. True: go on at once.
-fn weigh_again(mut r: Reading) -> bool needs { native.Db, Catalogues, Slips, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
-    let last = weighed_up_to()?
-    if last == ALL_WEIGHED || (store.setting(store.PAUSED)? ?? "") != "" || Now.seconds() < r.shows.until { return false }
-    let some = store.shows_to_weigh(last, WEIGHED_AT_ONCE)?
-    for id in some {
-        try { weigh_one(mut r, id)? } catch {
-            arrtery.Snag { cause, said, until } => {
-                if is_stopping(said) { return true }
-                let snag = arrtery.Snag { cause, said, until }
-                r.balked = if r.balks == id.n { r.balked + 1 } else { 1 }
-                r.balks = id.n
-                // Asking about this one fails and about others it does not. It stays what it is, and holds up nobody.
-                if !is_left_alone(snag) && (cause is .Setup | .Login || r.balked <= PATIENT_WITH_ONE || !answers_others(.Show)?) {
-                    if last > 0 { store.set(WEIGHED, "$RULES $last")? }
-                    no_answer(mut r, .Show, snag, Now.seconds())
-                    return false
-                }
-            }
-            _ => ?
-        }
-        last = id.n
-    }
-    store.set(WEIGHED, if some.is_empty() { "$RULES done" } else { "$RULES $last" })?
-    !some.is_empty()
-}
-fn weigh_one(mut r: Reading, id: core.TitleId) needs { native.Db, Catalogues, Slips, Errands, Now } fails { native.DbTrouble, arrtery.Snag } {
-    let f = store.folio(id)? ?? return
-    let root = store.root_of(.Show)
-    // Those that nobody could put to an episode say as much about whose they are.
-    let all = files_in(f, root, "")
-    all.append_move(store.videos_waiting(id)?)
-    let folders: Vec<str> = []
-    for x in all { let h = core.home_around(.Show, x.path); if !folders.contains(h) { folders.push(h) } }
-    for h in folders {
-        let videos = all.filter({ x => core.home_around(.Show, x.path) == h })
-        let guesses = guesses_of(.Show, videos)
-        // Until lately nobody wrote down what the owner said. But what arrtery took by itself has the name that stands there.
-        if !core.is_taken_by_name(f.title, guesses) { continue }
-        let sayings = core.sayings_of(videos)
-        let parts: Vec<(Option<u32>, Vec<core.Entry>)> = []
-        let all_of_it = core.liken(f.units, sayings)
-        if all_of_it.denies() || (all_of_it.same == 0 && all_of_it.silent >= ENOUGH_FOR_A_SEASON) { parts.push((.None, videos.clone())) } else {
-            // One season of it may be a show of its own: see `part_off`.
-            for x in sayings {
-                if x.season is .None || parts.any({ p => p.0 == x.season }) { continue }
-                let these: Vec<core.Entry> = []
-                for i in 0..videos.len() { if sayings[i].season == x.season { these.push(videos[i].clone()) } }
-                parts.push((x.season, these))
-            }
-            parts.retain({ p => p.1.len() >= ENOUGH_FOR_A_SEASON && core.liken(f.units, core.sayings_of(p.1)).doubts() })
-        }
-        for (season, these) in parts {
-            // Before it is taken away it has to be plain that it is something else, or, when it is all there is, that nobody can say.
-            let now_it_is = find_out(Wonder { kind: .Show, root: root.clone(), folder: h.clone(), own: season is .None, videos: these.clone(), guesses: guesses.clone() })?
-            let own = core.liken(f.units, core.sayings_of(these))
-            // A list that does not have their names says nothing against them, and neither do two that are called otherwise there.
-            let denied = season is .None && own.denies() && own.against() >= ENOUGH_FOR_A_SEASON
-            let other = match now_it_is { .Is { of, like, .. } => !of.ids.any({ p => f.title.name.ids.contains(p) }) && (denied || like.displaces(own)), .Open { .. } => denied }
-            if !other { continue }
-            let what = if h == "" { "${these.len()} videos" } else { "“${core.name_of(h)}”" }
-            if season is .Some(k) { what = if k == 0 { "the specials in $what" } else { "season $k in $what" } }
-            let _ = store.put_back(id, root, these, "arrtery had taken $what for ${core.with_year(f.title.name)}, and its episodes are called otherwise. It looks again.", Now.seconds())?
-            r.tell(["recognition", "overview", "titles", "title:${id.n}", "news"])
-            Errands.wake(.Reader)
-        }
-    }
 }
 
 /// A media server says that something is not what arrtery took for the likeliest. Whoever weighs both comes to the same as before more
