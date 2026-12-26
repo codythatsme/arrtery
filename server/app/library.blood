@@ -385,8 +385,8 @@ fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Erra
         let units = x.units ?? []
         if x.name == "" || x.name.len() > 1_000 { fail bad("name", "Say which name.") }
         if units.is_empty() && x.never != .Some(true) { fail bad("units", "Say which episodes it is, or never.") }
-        // Nothing is kept when one of them cannot be.
-        if units.any({ n => !f.units.any({ u => u.id.n == n }) }) { fail bad("units", "Those are not episodes of this title.") }
+        // Nothing is kept when one of them cannot be. What no list has is no episode that another video could be.
+        if units.any({ n => !f.units.any({ u => u.id.n == n && !u.unlisted }) }) { fail bad("units", "Those are not episodes of this title.") }
         // A file as a title shows it, with the folder it is in.
         let name = if roots.find({ r => x.name.starts_with("${r.path}/") }) is .Some(r) { x.name[r.path.len() + 1..].clone() } else { x.name.clone() }
         mine.push((name, if x.never == .Some(true) { [] } else { units.map({ n => core.UnitId { n } }) }))
