@@ -329,7 +329,7 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
         let tell = move |_: &str, units, m: &mut Model, tx: &mut Tx| m.answer_question(&id, Answer::Is(units), tx);
         match &q.title {
             Some(t) => naming::which(m, l, t.id, &q.could_be, tell, ""),
-            None => super::title::which_episode(l, &q.could_be, tell, "", None),
+            None => super::title::which_episode(l, &q.could_be, tell, "", vec![]),
         }
     };
     match q.kind {
