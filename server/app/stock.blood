@@ -18,6 +18,9 @@ pub fn keep_stock(id: str) needs { Stocking } {
     let wait: u64 = 200
     // How often in a row what could not be read was tried again, and when that was.
     let (tries, tried) = (0u64, 0u64)
+    // Others may put things there all evening, and each may be a reason to look at everything. The disk rests three times as long
+    // as that took.
+    let rested: u64 = 0
     let top = TopOf {}
     while Errands.rest(hand, wait) {
         wait = 2_000
@@ -40,13 +43,14 @@ pub fn keep_stock(id: str) needs { Stocking } {
                 tried = Now.running()
                 again = can_be_read(r, store.blinds(id)?)
             }
-            let due = Errands.was_woken(hand) || new || look.again || again || match last {
+            let due = Errands.was_woken(hand) || new || (look.again && Now.running() >= rested) || again || match last {
                 .Some(l) => l.0 != r.path || Now.running() >= l.1 + GONE_THROUGH_EVERY
                 .None => true
             }
             if !due { continue }
             // Whatever changes from here on is for the next time.
             store.gone_through(id)?
+            let began = Now.running()
             let whole = go_through(r) { =>
                 try {
                     serve_peeks(r, mut top)?
@@ -56,6 +60,7 @@ pub fn keep_stock(id: str) needs { Stocking } {
             if !whole { continue }
             Peeks.swept(id)
             last = .Some((r.path.clone(), Now.running()))
+            rested = Now.running() + std.num.min((Now.running() - began) * 3, 1_800)
             if !again { tries = 0 }
         } catch { native.DbTrouble { said, .. } => {
             problem("Going through the folder with your ${what_is_in(id)}: $said")

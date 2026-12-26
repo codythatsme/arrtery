@@ -50,7 +50,7 @@ fn drop_peeks(move a: std.sync.Mutex<Vec<Peeked>>) { let _ = std.sync.Mutex.into
 
 // ---- the look itself
 
-/// The names at the top of a root and in its drawers, with those in front, for as long as they are asked for again and again.
+/// The names at the top of a root and in its drawers, for as long as they are asked for again and again.
 struct TopOf { path: str = "", at: u64 = 0, names: Vec<str> = [] }
 const TOP_GOOD: u64 = 20
 
@@ -81,55 +81,56 @@ fn is_strange_there(r: store.Root, t: core.TitleId, mut top: TopOf) -> bool need
     let now = Now.running()
     if top.path != r.path || now < top.at || now >= top.at + TOP_GOOD {
         // A disk that is away is somebody else's to say.
-        let l = std.sys.Fs.list_lossless(r.path) catch { std.sys.IoError { .. } => return false }
-        top = TopOf { path: r.path.clone(), at: now, names: l.entries.filter({ e => !is_noise(e.name) }).map({ e => e.name.clone() }) }
-        for d in store.drawers(r.id)? {
-            // One that cannot be read just now is not news here: whatever may be in it is held back for that.
-            let some = std.sys.Fs.list_lossless(joined(r.path, d)) catch { std.sys.IoError { .. } => continue }
-            for e in some.entries { if !is_noise(e.name) { top.names.push("$d/${e.name}") } }
-        }
+        let drawers = store.drawers(r.id)?
+        top = TopOf { path: r.path.clone(), at: now, names: names_in(r.path, drawers) catch { std.sys.IoError { .. } => return false } }
     }
-    let halls = homes_in(f, r.id)
     // Nobody knows yet where another program would put it, but it is called what it is called.
-    for n in top.names { if !halls.contains(n) && is_about(f, core.name_of(n)) { halls.push(n.clone()) } }
+    let halls = core.halls_of(f.title, f.around.files, r.id, top.names)
     for h in halls {
         let books: Map<str, u64> = Map.new()
         for b in store.on_the_books(r.id, h)? { books.insert(core.nfc(b.path), b.bytes) }
-        for (path, bytes) in videos_at(r.path, h) {
-            let known = books.lookup(core.nfc(path)) ?? { return true }
+        for v in hoard_in(r, h)?.videos {
+            let known = books.lookup(core.nfc(if v.path == "" { h } else { "$h/${v.path}" })) ?? { return true }
             // Another copy in the same place.
-            if known != 0 && known != bytes { return true }
+            if known != 0 && known != v.bytes { return true }
         }
     }
     false
 }
-/// The folders in a root in which a title has something, and the one it was given. A video that lies at the top has none.
-fn homes_in(f: store.Folio, root: str) -> Vec<str> {
-    let out: Vec<str> = []
-    if f.title.home is .Some(h) && h.root == root { out.push(h.path.clone()) }
-    for x in f.around.files {
-        if x.place.root != root { continue }
-        let h = core.home_around(f.title.name.kind, x.place.path)
-        if h != "" && !out.contains(h) { out.push(h) }
+/// The names at the top of a root and in these drawers of it, with the path to each.
+fn names_in(root: str, drawers: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.sys.Fs.list_lossless(root)?.entries.filter({ e => !is_noise(e.name) }).map({ e => e.name.clone() })
+    for d in drawers {
+        // One that cannot be read just now is not news here: whatever may be in it is held back for that.
+        let some = std.sys.Fs.list_lossless(joined(root, d)) catch { std.sys.IoError { .. } => continue }
+        for e in some.entries { if !is_noise(e.name) { out.push("$d/${e.name}") } }
     }
     out
 }
-fn is_about(f: store.Folio, name: str) -> bool {
-    let names: Vec<str> = [f.title.name.title.clone()]
-    for a in f.title.aliases { names.push(a.title.clone()) }
-    for folder in [true, false] {
-        let g = core.guess_of(f.title.name.kind, name, folder)
-        let apart = if g.year is .Some(a) && f.title.name.year is .Some(b) { if a > b { a - b } else { b - a } } else { 0 }
-        if apart <= 1 && names.any({ n => core.same_name(g.title, n) }) { return true }
+/// The videos in a folder of a root, or the one that lies there under that very name, as they are found when all of the root is
+/// gone through. That follows links, and none that leads to where it was already: a second way to a video that is on the books
+/// never gets there, and is no news.
+fn hoard_in(r: store.Root, hall: str) -> core.Hoard needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+    let path = joined(r.path, hall)
+    let own = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, .. } => return if kind is .NotFound | .NotDir { core.Hoard {} } else { core.Hoard { dark: [""] } } }
+    let there = if own.kind != .Symlink { own } else { follow(path) catch { std.sys.IoError { .. } => return core.Hoard { dark: [""] } } }
+    if there.kind == .File && !core.is_video(hall) { return core.Hoard {} }
+    let out = if there.kind == .File { core.Hoard { videos: [core.Entry { path: "", bytes: there.len }] } } else {
+        let w = walk(path) { _ => true }
+        core.Hoard { videos: w.videos.clone(), dark: w.blind.clone() }
     }
-    false
+    let known: Set<str> = Set.new()
+    for b in store.on_the_books(r.id, hall)? { let _ = known.insert(core.nfc(b.path)) }
+    let top = std.sys.Fs.resolve(r.path) ?? r.path.clone()
+    let once: Vec<core.Entry> = []
+    for v in out.videos {
+        let below = if v.path == "" { hall.clone() } else { "$hall/${v.path}" }
+        if known.contains(core.nfc(below)) || !is_second_way(r, top, below, v.bytes)? { once.push(v.clone()) }
+    }
+    core.Hoard { videos: once, dark: out.dark.clone() }
 }
-/// Every video in a folder of a root, or the one that lies there under that very name.
-fn videos_at(root: str, hall: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
-    let path = joined(root, hall)
-    match (try follow(path)) {
-        .Ok(s) => if s.kind == .File { return if core.is_video(hall) { [(hall.clone(), s.len)] } else { [] } }
-        .Err(_) => return []
-    }
-    walk(path) { _ => true }.videos.map({ v => ("$hall/${v.path}", v.bytes) })
+fn is_second_way(r: store.Root, top: str, below: str, bytes: u64) -> bool needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+    let real = std.sys.Fs.resolve(joined(r.path, below)) ?? { return false }
+    if real == joined(top, below) { return false }
+    store.videos_named(r.id, core.name_of(real), bytes)?.any({ p => (std.sys.Fs.resolve(joined(r.path, p)) ?? "") == real })
 }
