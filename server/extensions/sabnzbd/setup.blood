@@ -50,15 +50,15 @@ fn hints_from(config: std.json.Value, kit: arrtery.Kit, category: str) -> Vec<st
     let out: Vec<str> = []
     let misc = part(config, "misc")
     let complete = text(misc, "complete_dir")
-    if complete != "" && finished_folder(kit, complete) is .None { out.push("SABnzbd puts what is finished into $complete, and arrtery does not know that folder. $SAY_WHERE") }
+    if complete != "" && finished_folder(kit, complete) is .None { out.push("Cannot find SABnzbd's folder $complete. $SAY_WHERE") }
 
     let ours = std.json.Value.Null
     for x in list(config, "categories") { if std.text.eq_ignore_ascii_case(text(x, "name"), category) { ours = x.clone() } }
     let folder = text(ours, "dir")
     if folder.ends_with("*") {
-        out.push("In SABnzbd the folder of the category “$category” ends in *, so downloads do not get folders of their own and nobody can tell which file came with which. Take the * away under Config, Categories.")
+        out.push("Remove the * from the folder of category “$category”: SABnzbd, Config, Categories.")
     } else if is_absolute(folder) && place_of(kit, complete, "${folder}/x") is .None {
-        out.push("In SABnzbd the category “$category” has a folder of its own, $folder, and arrtery does not know it. Leave it empty under Config, Categories.")
+        out.push("Clear the folder $folder of category “$category”: SABnzbd, Config, Categories.")
     }
 
     let sorts = list(config, "sorters").any({ x =>
@@ -69,16 +69,16 @@ fn hints_from(config: std.json.Value, kit: arrtery.Kit, category: str) -> Vec<st
     for (on, cats) in [("enable_tv_sorting", "tv_categories"), ("enable_movie_sorting", "movie_categories"), ("enable_date_sorting", "date_categories")] {
         if is_on(misc, on) && covers(false, listed(misc, cats), category) { sorts = true }
     }
-    if sorts { out.push("SABnzbd sorts the category “$category” by itself (Config, Sorting). It then renames the folder by which arrtery knows its download. Take that category out there. arrtery gives everything its name and place.") }
+    if sorts { out.push("Take category “$category” out of sorting: SABnzbd, Config, Sorting.") }
 
     let keeps = text(misc, "history_retention_option")
     let n = count(misc, "history_retention_number")
     if keeps == "all-delete" || (keeps == "number-delete" && n < 50) || (keeps == "days-delete" && n < 3) {
-        out.push("SABnzbd forgets finished downloads so soon (Config, Switches, History Retention) that arrtery may never hear of them. Let it keep them for a week, or for good.")
+        out.push("SABnzbd forgets finished downloads too soon. Set Config, Switches, History Retention to a week or more.")
     }
-    if whole(text(misc, "no_smart_dupes")) > 0 { out.push("SABnzbd refuses a second download of the same episode or film (Config, Switches, Smart duplicate detection). When one upload is broken arrtery tries another of the same, so switch that off.") }
-    if whole(text(misc, "no_dupes")) > 0 { out.push("SABnzbd refuses what it has had before (Config, Switches, Identical download detection). arrtery sees to that by itself, and sometimes means it, so switch that off.") }
-    if text(misc, "fail_hopeless_jobs") == "0" { out.push("SABnzbd goes on downloading what can no longer be completed. Switch on “Abort jobs that cannot be completed” under Config, Switches, and arrtery can try another upload much sooner.") }
+    if whole(text(misc, "no_smart_dupes")) > 0 { out.push("Turn off Smart duplicate detection, which blocks retries: SABnzbd, Config, Switches.") }
+    if whole(text(misc, "no_dupes")) > 0 { out.push("Turn off Identical download detection, which blocks retries: SABnzbd, Config, Switches.") }
+    if text(misc, "fail_hopeless_jobs") == "0" { out.push("Turn on “Abort jobs that cannot be completed”: SABnzbd, Config, Switches.") }
     out
 }
 fn is_absolute(path: str) -> bool { path.starts_with("/") || path.starts_with("\\\\") || (path.len() > 1 && path.byte(1) == ':') }
@@ -92,7 +92,7 @@ fn covers(strict: bool, categories: Vec<str>, ours: str) -> bool {
     if categories.is_empty() { return !strict }
     categories.any({ c => std.text.eq_ignore_ascii_case(c, ours) })
 }
-const SAY_WHERE: str = "Say in the settings of SABnzbd here where arrtery finds it."
+const SAY_WHERE: str = "Set it under SABnzbd."
 
 /// The category to give a download. It is made the first time it is needed, in a folder of its own beside the others.
 /// "*", which is SABnzbd's word for none, when it cannot be: then only the overview there is poorer.

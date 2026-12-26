@@ -196,7 +196,7 @@ class TheLibrary(Disasters):
         offers = self.eventually(lambda: (lambda o: not o["looking"] and o["offers"])(self.api("GET", "/api/units/{}/offers".format(unit))))
         refused = self.api("POST", "/api/orders", {"unit": unit, "offer": offers[0]["id"]}, status=422)["error"]
         self.assertEqual(refused["code"], "no_room")
-        self.assertIn("This one takes", refused["said"])
+        self.assertIn(" needed", refused["said"])
         self.assertEqual(self.parcels(), {})
         # Somebody makes room. Then a copy finds no more all the same: somebody else was faster.
         self.server.env["ARRTERY_ROOM"] = "900"
@@ -245,7 +245,7 @@ class TheRest(Disasters):
     def test_the_site_is_down_for_a_day(self):
         self.world("trouble", service="newznab", how="away")
         a = self.ask("copperwing")
-        self.assertIn("Nobody can be asked right now", self.eventually(lambda: "Nobody can be asked" in self.said(a) and self.said(a), wait=30))
+        self.eventually(lambda: "is not responding" in self.said(a), wait=30)
         for _ in range(4):
             self.world("clock", advance="6h")
             time.sleep(1)

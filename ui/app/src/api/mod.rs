@@ -29,11 +29,11 @@ pub enum Failure {
 impl Failure {
     pub fn said(&self) -> String {
         match self {
-            Failure::Away => "arrtery is not answering. Check that it is running and that you are on the same network.".into(),
-            Failure::SignedOut => "You have been signed out. Sign in again to carry on.".into(),
+            Failure::Away => "arrtery is not responding".into(),
+            Failure::SignedOut => "Signed out. Sign in again.".into(),
             Failure::No { said, .. } => said.clone(),
             Failure::Garbled(_) => {
-                "arrtery sent something this page does not understand. Reload the page. If that does not help, update arrtery.".into()
+                "Unreadable answer. Reload the page, or update arrtery.".into()
             }
         }
     }
@@ -203,6 +203,6 @@ mod tests {
         assert!(matches!(read::<Session>(reply(500, "oh no")), Err(Failure::Garbled(_))));
         let wrong = read::<Session>(reply(401, include_str!("../../../../contract/error.json"))).unwrap_err();
         assert_eq!(wrong.field(), Some("password"));
-        assert_eq!(wrong.said(), "That name and password do not go together.");
+        assert_eq!(wrong.said(), "Wrong name or password");
     }
 }

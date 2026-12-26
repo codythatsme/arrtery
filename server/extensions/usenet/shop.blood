@@ -63,14 +63,14 @@ fn look(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, bell: std.syn
 pub layer OnTrial(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Line, std.sys.Clock } {
     fn look() -> arrtery.View fails { arrtery.Snag } { try_out(servers_in(kit))? }
     fn files(id: str) -> Vec<arrtery.File> { [] }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Setup, said: "It is only tried out." } }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Setup, said: "Test only" } }
     fn drop(id: str, when: arrtery.When) -> () {}
 }
 /// While arrtery only looks. What was on its way stays as it was left, and nobody is asked for anything.
 pub layer AtRest: arrtery.Grabber {
     fn look() -> arrtery.View { arrtery.View { jobs: [], room: ROOM } }
     fn files(id: str) -> Vec<arrtery.File> { [] }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Paused, said: "Nothing is fetched for now." } }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Paused, said: "Downloads are paused" } }
     fn drop(id: str, when: arrtery.When) -> () {}
 }
 fn try_out(servers: Vec<Server>) -> arrtery.View needs { arrtery.Line, std.sys.Clock } fails { arrtery.Snag } {
@@ -80,7 +80,7 @@ fn try_out(servers: Vec<Server>) -> arrtery.View needs { arrtery.Line, std.sys.C
         match (try dial(s, GREETING_MS, true)) {
             .Ok(c) => c.leave()
             // Every connection taken shows that it knows us.
-            .Err(b) => if b.why == .Crowded { hints.push("${s.address} knows you, and all connections of your account are in use just now. arrtery fetches as soon as one is free.") } else { fail b.at_the_form() }
+            .Err(b) => if b.why == .Crowded { hints.push("All connections at ${s.address} are in use, waiting") } else { fail b.at_the_form() }
         }
     }
     arrtery.View { jobs: [], room: ROOM, hints }
@@ -90,13 +90,13 @@ fn files(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, id: str) -> 
     open_book(own_of(kit), board)?
     let k: Option<Kept> = board.with { mut b => if b.by_id(id) is .Some(i) && b.jobs[i].stage is .Done { .Some(b.jobs[i].kept.clone()) } else { .None } }
     let k = k ?? return []
-    let at = kit.place("$work/${k.folder}") ?? { fail arrtery.Snag { cause: .Setup, said: "arrtery does not know the folder $work." } }
+    let at = kit.place("$work/${k.folder}") ?? { fail arrtery.Snag { cause: .Setup, said: "Cannot find folder $work" } }
     // What a person added is theirs, so it is copied.
     [arrtery.File { name: k.folder.clone(), bytes: k.size, hold: if at.belongs(id) && !is_by_hand(id) { .Yours { at } } else { .Lent { at } } }]
 }
 
 fn put(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, o: arrtery.Order) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
-    if o.parcel.kind != nzb.KIND { fail arrtery.Fault { flaw: .Unfit, said: "This is not something that is fetched from Usenet." } }
+    if o.parcel.kind != nzb.KIND { fail arrtery.Fault { flaw: .Unfit, said: "Not an NZB" } }
     open_book(own, board)?
     let had: Option<u64> = board.with { mut b => if b.by_id(o.id) is .Some(i) { .Some(b.jobs[i].key) } else { .None } }
     if had is .Some(key) { change(own, board, key, o)? } else { add(own, board, o)? }
@@ -105,7 +105,7 @@ fn put(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, o: 
 fn urgency(u: arrtery.Urgency) -> u64 { match u { .Now => 0, .Soon => 1, .Whenever => 2 } }
 fn add(own: str, board: std.sync.Mutex<Board>, o: arrtery.Order) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
     let l = nzb.read(o.parcel.body)
-    if !l.whole || l.root != "nzb" || l.articles.is_empty() { fail arrtery.Fault { flaw: .Damaged, said: "Its list of articles is broken." } }
+    if !l.whole || l.root != "nzb" || l.articles.is_empty() { fail arrtery.Fault { flaw: .Damaged, said: "Damaged NZB" } }
     let words = o.parcel.passwords.filter({ w => w != "" })
     if nzb.password_in(o.title) is .Some(w) && !words.contains(w) { words.push(w) }
     for w in l.passwords { if !words.contains(w) { words.push(w.clone()) } }
@@ -372,7 +372,7 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
 fn disk_trouble() -> Option<arrtery.Snag> needs { arrtery.Bench } {
     match (try arrtery.Bench.room(.Work)) {
         .Err(e) => .Some(e.clone())
-        .Ok(r) => if left_on(r) == 0 { .Some(arrtery.Snag { cause: .Storage, said: "The disk where downloads are kept is full. arrtery leaves the last bit of it alone." }) } else { .None }
+        .Ok(r) => if left_on(r) == 0 { .Some(arrtery.Snag { cause: .Storage, said: "The downloads disk is full. Make room to resume." }) } else { .None }
     }
 }
 /// Whether it takes a megabyte.
@@ -399,7 +399,7 @@ fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock
             if !(b.jobs[i].stage is .Looking | .Fetching) { continue }
             let need = b.jobs[i].all - std.num.min(b.jobs[i].all, b.jobs[i].got)
             if need <= left { left -= need; continue }
-            b.jobs[i].short = .Some(arrtery.Snag { cause: .Storage, said: "There is not enough room for it. ${(need - left) / 1_000_000_000 + 1} GB more are needed where downloads are kept." })
+            b.jobs[i].short = .Some(arrtery.Snag { cause: .Storage, said: "${(need - left) / 1_000_000_000 + 1} GB more needed on the downloads disk" })
             b.jobs[i].short_until = now + 30
         }
     } }
@@ -462,7 +462,7 @@ fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench, std
                 if std.mem.take(mut p) is .Some(post) { b.jobs[i].opened(post, servers) }
                 // One that nobody has touched yet may lack something again after a power cut, and is looked at like any other.
                 if b.jobs[i].kept.stage is "mending" | "placing" && b.jobs[i].kept.touched { b.jobs[i].stage = .Mending { doing: "Checking what came" }; b.jobs[i].look = .None }
-            } else { b.jobs[i].fail_with(.Unclear, "The list of its articles is gone from arrtery's own folder.") }
+            } else { b.jobs[i].fail_with(.Unclear, "NZB file is gone") }
         } } }
     }
 }

@@ -52,7 +52,7 @@ fn activity_answers(route: u32, req: http.Request) -> Option<http.Response> need
 }
 
 fn unit_in(req: http.Request) -> (core.UnitId, store.Folio) needs { native.Db } fails { native.DbTrouble, No } {
-    let nobody = No { status: 404, code: "nothing", said: "arrtery does not have this one." }
+    let nobody = No { status: 404, code: "nothing", said: "Not in library" }
     let unit = core.UnitId { n: number_from(req.param(0) ?? "") ?? { fail nobody } }
     let t = store.title_of(unit)? ?? { fail nobody }
     (unit, store.folio(t)? ?? { fail nobody })
@@ -136,7 +136,7 @@ fn rate_of(o: core.Order) -> Option<u64> needs { Desks } {
 /// What an order waits for.
 fn snag_on(o: core.Order, a: core.Around, ahead: u64) -> Option<arrtery.Snag> needs { Looking } {
     if o.is_lost() { return .None }
-    if Looking.only() { return .Some(arrtery.Snag { cause: .Paused, said: "arrtery only looks for now. This goes on as soon as it may do more." }) }
+    if Looking.only() { return .Some(arrtery.Snag { cause: .Paused, said: "Only looking" }) }
     if o.stage == .Asked {
         if a.desks.find({ d => d.id == o.grabber }) is .Some(d) && d.snag is .Some(s) { return .Some(s.clone()) }
         if o.hitch is .Some(h) { return .Some(h.clone()) }
@@ -145,7 +145,7 @@ fn snag_on(o: core.Order, a: core.Around, ahead: u64) -> Option<arrtery.Snag> ne
     if o.job is .Some(j) && j.state is .Waiting { on } { return .Some(if on.cause == .Turn { arrtery.Snag { cause: .Turn, said: things_ahead(ahead) } } else { on.clone() }) }
     o.hitch.clone()
 }
-fn things_ahead(n: u64) -> str { if n == 0 { "It is next." } else if n == 1 { "One thing is ahead of it." } else { "$n things are ahead of it." } }
+fn things_ahead(n: u64) -> str { if n == 0 { "Next" } else { "$n ahead" } }
 
 /// What is being looked for, what is due first at the top. Episodes of one season about which the same is true are one
 /// line, and no title has more than a few, so that a show of years leaves room for the others. `more`: titles beyond these.
@@ -186,7 +186,7 @@ fn piles_of(f: store.Folio, a: core.Around, now: u64) -> Vec<Pile> {
     }
     piles.sort_by({ (a: Pile, b: Pile) -> Ordering => (a.next_try ?? std.u64.MAX).cmp(b.next_try ?? std.u64.MAX) })
     if piles.len() <= PILES { return piles }
-    let rest = Pile { season: .None, gist: "", said: "Each for a reason of its own. The page of the show has them.", next_try: piles[PILES - 1].next_try, units: [] }
+    let rest = Pile { season: .None, gist: "", said: "Several reasons", next_try: piles[PILES - 1].next_try, units: [] }
     for p in piles.slice(PILES - 1, piles.len()) { rest.units.append_cloned(p.units) }
     piles.truncate(PILES - 1)
     piles.push(move rest)
@@ -214,10 +214,10 @@ fn fair_share<T: std.Clone>(titles: Vec<Vec<(u64, T)>>, most: u64) -> Vec<(u64, 
 fn drop_order(req: http.Request) -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {
     may_act()?
     let text = req.param(0) ?? ""
-    let nobody = No { status: 404, code: "nothing", said: "That is not being fetched any more." }
+    let nobody = No { status: 404, code: "nothing", said: "No longer downloading" }
     let id = core.OrderId { n: if text.starts_with("o") { number_from(text[1..]) ?? { fail nobody } } else { fail nobody } }
     let then = asked_in(req)?.lookup("then") ?? "next"
-    if then != "next" && then != "stop" { fail bad("then", "It is next or stop.") }
+    if then != "next" && then != "stop" { fail bad("then", "Expected \"next\" or \"stop\"") }
     let o = core.Ledger.get(id)? ?? { fail nobody }
     if !o.is_live() { fail nobody }
     let open = o.units.filter({ u => !o.filled.contains(u) })
@@ -263,7 +263,7 @@ fn offers(req: http.Request) -> http.Response needs { Asking } fails { native.Db
         let coming = f.around.orders.any({ o => o.is_live() && o.units.contains(unit) && o.prints.contains(print) })
         let here = !coming && b.is_our_copy(c, unit)
         let word = if coming { "coming" } else if here { "here" } else if v.good() { if rest.is_empty() { "best" } else { "fine" } } else if v.no.all({ n => n is .Waiting { .. } }) { "fine" } else { "no" }
-        let said = if coming { "It is on its way." } else if here { "This is the copy you have." } else { reasons(v) }
+        let said = if coming { "Already downloading" } else if here { "Your copy" } else { reasons(v) }
         let x = OfferSaid { id: offer_id(c.source, c.offer.key), name: c.offer.title.clone(), look: if c.read.look is .Some(k) { .Some(look_said(.Some(k))) } else { .None }, bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }, source: name_in(a.names, c.source), way: if parts.len() > 1 { some_text(way_of(c.offer.kind)) } else { .None }, verdict: word, said }
         if coming || here { top.push(x) } else { rest.push(x) }
     }
@@ -282,7 +282,7 @@ fn choosing_board(f: store.Folio, a: core.Around, all: Vec<store.Linked>, unit: 
 /// Everything that speaks for it or against it, as sentences.
 fn reasons(v: core.Verdict) -> str {
     let all = if v.good() { v.why.map({ w => w.said() }) } else { v.no.map({ n => n.said() }) }
-    if all.is_empty() { "It fits what you asked for." } else { std.text.join(all.slice(0, std.num.min(all.len(), 3)), " ") }
+    if all.is_empty() { "Fits your settings" } else { std.text.join(all.slice(0, std.num.min(all.len(), 3)), " ") }
 }
 
 @derive(std.Json) struct PickAsked { unit: u64, offer: str }
@@ -290,16 +290,16 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
     may_act()?
     let p = body_of<PickAsked>(req)?
     let unit = core.UnitId { n: p.unit }
-    let t = store.title_of(unit)? ?? { fail No { status: 404, code: "nothing", said: "arrtery does not have this one.", field: "unit" } }
-    let f = store.folio(t)? ?? { fail No { status: 404, code: "nothing", said: "arrtery does not have this one.", field: "unit" } }
+    let t = store.title_of(unit)? ?? { fail No { status: 404, code: "nothing", said: "Not in library", field: "unit" } }
+    let f = store.folio(t)? ?? { fail No { status: 404, code: "nothing", said: "Not in library", field: "unit" } }
     let all = store.connections()?
     let ab = abroad()?
     let a = ab.around(f.title.name.kind, f.around)
     let now = Now.seconds()
     let .Some(o) = Finds.of(t.n, now).find({ o => offer_id(o.source, o.offer.key) == p.offer }) else {
-        fail No { status: 409, code: "gone", said: "arrtery does not know that copy any more. Look again, and choose from what is there now.", field: "offer" }
+        fail No { status: 409, code: "gone", said: "No longer available. Search again.", field: "offer" }
     }
-    if ab.desks.is_empty() { fail No { status: 409, code: "no_downloader", said: "There is nothing to download with yet. Connect a downloader in Settings." } }
+    if ab.desks.is_empty() { fail No { status: 409, code: "no_downloader", said: "No downloader" } }
     let read = lexicon_of(f)?.read(o.offer.title, o.offer.posted)
     let board = board_of(f, a, all, Purpose { all: [] }, now)?
     if board.no_room_for(core.Candidate { source: o.source, offer: o.offer.clone(), read: read.clone() }) is .Some(full) { fail No { status: 422, code: "no_room", said: full.said, field: "offer" } }
@@ -307,7 +307,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
     if read.sure is .Certain | .Settled {
         // The rest of a season comes along when somebody is waiting for it.
         for u in purpose(f, a, now).units() { if u != unit && read.units.contains(u) { units.push(u) } }
-    } else if !settle_match(f, o.offer.title, [unit], now)? { fail bad("unit", "That is not an episode of this title.") }
+    } else if !settle_match(f, o.offer.title, [unit], now)? { fail bad("unit", "Not an episode of this title") }
     store.pick(t, units, o.source, o.offer, board.instead_of_picked(units, read.look), now)?
     Calls.wake(SEEK_NOW)
     Bell.changed(["orders", "title:${t.n}", "offers:${unit.n}"])
@@ -319,8 +319,8 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
 fn another(req: http.Request) -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {
     may_act()?
     let (unit, f) = unit_in(req)?
-    if f.units.any({ u => u.id == unit && u.unlisted }) { fail No { status: 409, code: "unlisted", said: "No list of episodes has this one, so nobody could find another copy of it." } }
-    if !not_this_copy(f, unit)? { fail No { status: 409, code: "nothing_yet", said: "There is no copy of this yet." } }
+    if f.units.any({ u => u.id == unit && u.unlisted }) { fail No { status: 409, code: "unlisted", said: "Unlisted episodes cannot be searched" } }
+    if !not_this_copy(f, unit)? { fail No { status: 409, code: "nothing_yet", said: "No copy yet" } }
     Bell.changed(["titles", "orders", "title:${f.title.id.n}", "offers:${unit.n}"])
     done()
 }
@@ -379,7 +379,7 @@ fn strays() -> http.Response needs { Asking } fails { native.DbTrouble } {
         let m = meant_by(j.title, known)?
         out.push(StraySaid {
             id: "${t.id}-${j.id}", name: j.title.clone(), bytes: j.bytes, grabber: name_in(names, core.ConnectionId { n: t.id }), title: if m is .Some(x) { .Some(title_ref(x.f)) } else { .None }, label: if m is .Some(x) { label_for(x.f, x.units) } else { .None }
-            said: if m is .Some(x) { if x.here { "You have this already." } else { "Nobody ordered this here. It can be put in its place all the same." } } else { "arrtery cannot tell what this is." }, can_file: m is .Some(x) && !x.here
+            said: if m is .Some(x) { if x.here { "Already in library" } else { "Not in library" } } else { "Not recognised" }, can_file: m is .Some(x) && !x.here
             // Something to begin with, for whoever says what it is.
             guess: if m is .Some(_) { .None } else { some_text(core.guess_of(.Film, j.title, true).title) }
         })
@@ -388,7 +388,7 @@ fn strays() -> http.Response needs { Asking } fails { native.DbTrouble } {
 }
 @derive(std.Json) struct StrayAsked { @std.Json(rename: "do") what: str, units: Option<Vec<u64>> }
 fn answer_stray(req: http.Request) -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {
-    let nobody = No { status: 404, code: "nothing", said: "That is not there any more." }
+    let nobody = No { status: 404, code: "nothing", said: "No longer there" }
     let id = ""
     std.enc.push_percent_decode_lossy(mut id, req.param(0) ?? "")
     let at = id.find("-") catch { _ => fail nobody }
@@ -398,7 +398,7 @@ fn answer_stray(req: http.Request) -> http.Response needs { Asking, core.Ledger 
     let j = t.strays.find({ j => j.id == job }) ?? { fail nobody }
     let a = body_of<StrayAsked>(req)?
     let now = Now.seconds()
-    if a.what == "file" { may_act()?; file_stray(core.ConnectionId { n: desk }, j, a.units ?? [], now)? } else if a.what != "forget" { fail bad("do", "It is file or forget.") }
+    if a.what == "file" { may_act()?; file_stray(core.ConnectionId { n: desk }, j, a.units ?? [], now)? } else if a.what != "forget" { fail bad("do", "Expected \"file\" or \"forget\"") }
     store.settle_stray(desk, job, now)?
     t.strays.retain({ x => x.id != job })
     Desks.put(t)
@@ -409,18 +409,18 @@ fn answer_stray(req: http.Request) -> http.Response needs { Asking, core.Ledger 
 /// `units`: what the owner says it is, when its name does not.
 fn file_stray(desk: core.ConnectionId, j: arrtery.Job, units: Vec<u64>, now: u64) needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {
     let said = units.map({ n => core.UnitId { n } })
-    let unclear = No { status: 422, code: "unclear", said: "arrtery cannot tell what this is. Say which film or episode it is.", field: "units" }
+    let unclear = No { status: 422, code: "unclear", said: "Not recognised. Choose a film or episode.", field: "units" }
     let m: Meant = if said.get_cloned(0) is .Some(first) {
-        let t = store.title_of(first)? ?? { fail bad("units", "arrtery does not have this one.") }
-        let f = store.folio(t)? ?? { fail bad("units", "arrtery does not have this one.") }
-        if !settle_match(f, j.title, said, now)? { fail bad("units", "Those are not of one title.") }
+        let t = store.title_of(first)? ?? { fail bad("units", "Not in library") }
+        let f = store.folio(t)? ?? { fail bad("units", "Not in library") }
+        if !settle_match(f, j.title, said, now)? { fail bad("units", "Episodes must belong to one title") }
         Meant { units: said.clone(), here: said.all({ u => f.around.files.any({ x => x.units.contains(u) }) }), f }
     } else { meant_by(j.title, store.all_names()?)? ?? { fail unclear } }
-    if m.here { fail No { status: 409, code: "here", said: "You have this already." } }
+    if m.here { fail No { status: 409, code: "here", said: "Already in library" } }
     let missing = m.units.filter({ u => !m.f.around.files.any({ x => x.units.contains(u) }) })
     let ab = abroad()?
     let b = board_of(m.f, ab.around(m.f.title.name.kind, m.f.around), [], Purpose { all: [] }, now)?
-    if core.adopt(b, desk, j, missing)? is .None { fail No { status: 409, code: "coming", said: "It is being put in its place already." } }
+    if core.adopt(b, desk, j, missing)? is .None { fail No { status: 409, code: "coming", said: "Already filing" } }
 }
 
 // ---- what only the owner can say
@@ -438,17 +438,17 @@ fn questions() -> http.Response needs { Asking, core.Ledger } fails { native.DbT
             .Vanished { grabber, orders } => {
                 let who = name_in(names, grabber)
                 let mine = running.filter({ o => orders.contains(o.id) })
-                out.push(QuestionSaid { id: "d${grabber.n}", kind: "downloads", said: if mine.len() == 1 { "It was on its way, and when $who answered again there was nothing left in it. Did you remove it? If not, arrtery fetches it again." } else { "Everything arrtery had in $who is gone at once. Did you remove it? If not, arrtery fetches it again." }, title: .None, label: .None, name: .Some(who), files: mine.slice(0, std.num.min(mine.len(), 4)).map({ o => o.post.clone() }), count: mine.len(), could_be: [] })
+                out.push(QuestionSaid { id: "d${grabber.n}", kind: "downloads", said: "No longer in $who", title: .None, label: .None, name: .Some(who), files: mine.slice(0, std.num.min(mine.len(), 4)).map({ o => o.post.clone() }), count: mine.len(), could_be: [] })
             }
             .Password { order, post } => {
                 let .Some(o) = running.find({ o => o.id == order }) else { continue }
                 let .Some(f) = store.folio(o.title)? else { continue }
-                out.push(QuestionSaid { id: "p${order.n}", kind: "password", said: "It is locked, and nobody says how to open it. Sometimes the site it came from does. If there is another copy, arrtery tries that one meanwhile.", title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(post.clone()), files: [], count: 1, could_be: [], order: .Some("o${order.n}") })
+                out.push(QuestionSaid { id: "p${order.n}", kind: "password", said: "May be on the site it came from", title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(post.clone()), files: [], count: 1, could_be: [], order: .Some("o${order.n}") })
             }
             .Which { order, file } => {
                 let .Some(o) = running.find({ o => o.id == order }) else { continue }
                 let .Some(f) = store.folio(o.title)? else { continue }
-                out.push(QuestionSaid { id: "e${order.n}-${short_for(file)}", kind: "episode", said: "This video came with a download and does not say which episode it is.", title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(core.name_of(file)), files: [], count: 1, could_be: named_units(f, o.units.filter({ u => !o.filled.contains(u) })), order: .Some("o${order.n}") })
+                out.push(QuestionSaid { id: "e${order.n}-${short_for(file)}", kind: "episode", said: "No episode in the name", title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(core.name_of(file)), files: [], count: 1, could_be: named_units(f, o.units.filter({ u => !o.filled.contains(u) })), order: .Some("o${order.n}") })
             }
         }
     }
@@ -456,7 +456,7 @@ fn questions() -> http.Response needs { Asking, core.Ledger } fails { native.DbT
     for r in store.roots()? {
         let gone = store.vanished(r.id)?
         if gone.is_empty() { continue }
-        out.push(QuestionSaid { id: "f${r.id}", kind: "files", said: "${gone.len()} videos vanished from ${r.path} at once. Did you remove them? Until you say so, arrtery keeps them on its books and fetches nothing in their place.", title: .None, label: .None, name: .Some(r.path.clone()), files: gone.slice(0, std.num.min(gone.len(), 4)).map({ f => core.name_of(f.place.path) }), count: gone.len(), could_be: [] })
+        out.push(QuestionSaid { id: "f${r.id}", kind: "files", said: "${gone.len()} ${if gone.len() == 1 { "video" } else { "videos" }} missing from ${r.path}", title: .None, label: .None, name: .Some(r.path.clone()), files: gone.slice(0, std.num.min(gone.len(), 4)).map({ f => core.name_of(f.place.path) }), count: gone.len(), could_be: [] })
     }
     out.append_move(unread_folders()?)
     for n in store.asked_names()? {
@@ -482,7 +482,7 @@ fn spoilt() -> Vec<QuestionSaid> needs { Asking } fails { native.DbTrouble } {
         // Which ones they were, the last first. What exactly was wrong with each is in the news.
         let names: Vec<str> = []
         for o in store.spoilt_posts(f.title.id, 4)? { names.push(o.clone()) }
-        out.push(QuestionSaid { id: "w$t", kind: "spoilt", said: "${x.copies} copies of it came, and none of them was what it said. The next one may be no better. arrtery tries it by itself after a while, or now if you say so.", title: .Some(title_ref(f)), label: label_for(f, r.units), name: .None, files: names, count: x.copies, could_be: [] })
+        out.push(QuestionSaid { id: "w$t", kind: "spoilt", said: "${x.copies} bad copies", title: .Some(title_ref(f)), label: label_for(f, r.units), name: .None, files: names, count: x.copies, could_be: [] })
     }
     out
 }
@@ -497,8 +497,7 @@ fn unread_folders() -> Vec<QuestionSaid> needs { native.Db } fails { native.DbTr
         for t in waits.slice(0, std.num.min(waits.len(), 3)) { if store.folio(t)? is .Some(f) { names.push(f.title.name.title.clone()) } }
         let rest = waits.len() - names.len()
         let which = if rest > 0 { "${std.text.join(names, ", ")} and $rest more" } else if names.len() > 1 { "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}" } else { std.text.join(names, "") }
-        let it = if open.len() == 1 { "this folder" } else { "these folders" }
-        out.push(QuestionSaid { id: "b${r.id}", kind: "unread", said: "arrtery cannot read $it, so it does not know whether $which ${if waits.len() == 1 { "is" } else { "are" }} in there already. Until it can, or you say so, none of that is fetched.", title: .None, label: .None, name: .Some(r.path.clone()), files: open.slice(0, std.num.min(open.len(), 4)), count: open.len(), could_be: [] })
+        out.push(QuestionSaid { id: "b${r.id}", kind: "unread", said: "May hold $which", title: .None, label: .None, name: .Some(r.path.clone()), files: open.slice(0, std.num.min(open.len(), 4)), count: open.len(), could_be: [] })
     }
     out
 }
@@ -512,18 +511,18 @@ fn named_units(f: store.Folio, units: Vec<core.UnitId>) -> Vec<UnitNamed> {
 
 @derive(std.Json) struct QuestionAnswer { removed: Option<bool>, password: Option<str>, units: Option<Vec<u64>>, never: Option<bool>, go_on: Option<bool> }
 fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {
-    let nobody = No { status: 404, code: "nothing", said: "That is not in question any more." }
+    let nobody = No { status: 404, code: "nothing", said: "Already settled" }
     let id = req.param(0) ?? ""
     let a = body_of<QuestionAnswer>(req)?
     let now = Now.seconds()
     let rest = arrtery.cut(id, 1, id.len())
     if id.starts_with("d") {
         let desk = core.ConnectionId { n: number_from(rest) ?? { fail nobody } }
-        let removed = a.removed ?? { fail bad("removed", "Say whether you removed them.") }
+        let removed = a.removed ?? { fail bad("removed", "\"removed\" is required") }
         if core.answer_lost(desk, removed, now)? == 0 { fail nobody }
         Calls.wake("grabber ${desk.n}")
     } else if id.starts_with("f") {
-        let removed = a.removed ?? { fail bad("removed", "Say whether you removed them.") }
+        let removed = a.removed ?? { fail bad("removed", "\"removed\" is required") }
         if store.root(rest)? is .None || store.answer_vanished(rest, removed, now)? == 0 { fail nobody }
     } else if id.starts_with("p") {
         let order = core.OrderId { n: number_from(rest) ?? { fail nobody } }
@@ -537,14 +536,14 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Ledg
         let o = core.Ledger.get(order)? ?? { fail nobody }
         let file = o.unsure.find({ x => bits.len() == 2 && short_for(x) == bits[1] }) ?? { fail nobody }
         let f = store.folio(o.title)? ?? { fail nobody }
-        if !settle_match(f, file, units_said(a)?, now)? { fail bad("units", "Those are not episodes of this title.") }
+        if !settle_match(f, file, units_said(a)?, now)? { fail bad("units", "Not episodes of this title") }
         Calls.wake("grabber ${o.grabber.n}")
     } else if id.starts_with("w") {
         let n = number_from(rest) ?? { fail nobody }
-        let on = a.go_on ?? { fail bad("go_on", "Say whether to go on.") }
+        let on = a.go_on ?? { fail bad("go_on", "\"go_on\" is required") }
         if n == 0 {
             if !store.thrown(now)?.too_much() { fail nobody }
-            if !on { fail bad("go_on", "Stop what you do not want on its own page.") }
+            if !on { fail bad("go_on", "Stop titles on their own page.") }
             store.go_on_with_all(now)?
         } else {
             let f = store.folio(core.TitleId { n })? ?? { fail nobody }
@@ -554,7 +553,7 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Ledg
             Bell.changed(["title:$n"])
         }
     } else if id.starts_with("b") {
-        let on = a.go_on ?? { fail bad("go_on", "Say whether to go on.") }
+        let on = a.go_on ?? { fail bad("go_on", "\"go_on\" is required") }
         // While something is asked the answer is to that. Otherwise it is what they think now of what they said before.
         if !store.answer_unread(rest, on, !unread_folders()?.any({ q => q.id == id }))? { fail nobody }
         for name in [SEEK_NOW, SEEK_LATER] { Calls.wake(name) }
@@ -563,7 +562,7 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Ledg
         let n = number_from(rest) ?? { fail nobody }
         let q = store.asked_names()?.find({ x => x.id == n }) ?? { fail nobody }
         let f = store.folio(q.title)? ?? { fail nobody }
-        if !settle_match(f, q.name, units_said(a)?, now)? { fail bad("units", "Those are not episodes of this title.") }
+        if !settle_match(f, q.name, units_said(a)?, now)? { fail bad("units", "Not episodes of this title") }
         Bell.changed(["title:${q.title.n}"])
     } else { fail nobody }
     Bell.changed(["questions", "titles", "overview"])
@@ -573,7 +572,7 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Ledg
 fn units_said(a: QuestionAnswer) -> Vec<core.UnitId> fails { No } {
     if a.never == .Some(true) { return [] }
     let units = a.units ?? []
-    if units.is_empty() { fail bad("units", "Say which episodes it is, or never.") }
+    if units.is_empty() { fail bad("units", "\"units\" or \"never\" is required") }
     units.map({ n => core.UnitId { n } })
 }
 /// Keeps what the owner says a name means, and what that says about all that the same people write. What was found is read
@@ -627,9 +626,9 @@ fn suggestions() -> http.Response needs { Asking } fails { native.DbTrouble } {
 fn answer_suggestion(req: http.Request) -> http.Response needs { Asking } fails { native.DbTrouble, No } {
     let id = number_from(req.param(0) ?? "") ?? 0
     let a = body_of<SuggestionAnswer>(req)?
-    if a.what != "yes" && a.what != "no" { fail bad("do", "It is yes or no.") }
+    if a.what != "yes" && a.what != "no" { fail bad("do", "Expected \"yes\" or \"no\"") }
     if a.what == "yes" { may_act()? }
-    let t = store.answer_suggestion(id, a.what == "yes", Now.seconds())? ?? { fail No { status: 404, code: "nothing", said: "That is settled already." } }
+    let t = store.answer_suggestion(id, a.what == "yes", Now.seconds())? ?? { fail No { status: 404, code: "nothing", said: "Already settled" } }
     Calls.wake(SEEK_NOW)
     Bell.changed(["suggestions", "orders", "title:${t.n}"])
     done()

@@ -173,7 +173,7 @@ test "a person's own torrent stays as it is, also when an order asks for the sam
                 close_memory(move memory)
                 assert off? == 204
                 let said = try { arrtery.Grabber.put(arrtery.Order { id: "k3-2", title: "x", parcel: half })?; "taken" } catch { arrtery.Fault { flaw, said } => "$flaw $said", arrtery.Snag { said, .. } => said }
-                assert said.starts_with("Flaw.Unclear Somebody added this") && !there(base)?.contains("tagged")
+                assert said.starts_with("Flaw.Unclear Added by someone else") && !there(base)?.contains("tagged")
             }
         }
     }
@@ -185,7 +185,7 @@ test "what a magnet link leads to is looked at before all of it is fetched" {
         provide { native.Curl(.OnlyThisMachine, "") } {
             world.tell(base, "qbittorrent", "{\"seconds\": 600}")?
             // Packed files, and a clip that says it is the film.
-            for (trouble, bytes, words) in [("locked", "40000000", "packed files"), ("fake", "4000000000", "offered with 4 GB")] { provide { Qbittorrent(kit_for(base)) } {
+            for (trouble, bytes, words) in [("locked", "40000000", "Packed files"), ("fake", "4000000000", "Offered as 4 GB")] { provide { Qbittorrent(kit_for(base)) } {
                 world.tell(base, "posts/new", "{\"name\": \"Copperwing.2025.$trouble.1080p\", \"title\": \"copperwing\", \"bytes\": $bytes, \"posted\": \"2026-12-01\", \"trouble\": \"$trouble\"}")?
                 let p = world.handed_out(base, "2", "Copperwing.2025.$trouble.1080p") ?? fail snag(.Unclear, "no parcel")
                 p.bytes = std.num.parse_u64(bytes)?
@@ -207,7 +207,7 @@ test "whatever is in the way is said, and nothing in it is blamed on a torrent" 
         provide { native.Curl(.OnlyThisMachine, "") } {
             world.tell(base, "qbittorrent", "{\"seconds\": 6, \"queueing_enabled\": true, \"max_active_downloads\": 1, \"temp_path_enabled\": true, \"start_paused_enabled\": true, \"torrent_stop_condition\": \"MetadataReceived\"}")?
             provide { Qbittorrent(kit_for(base)) } {
-                assert arrtery.Grabber.look()?.hints.any({ h => h.contains("no more than 1 at once") })
+                assert arrtery.Grabber.look()?.hints.any({ h => h.contains("Do not count slow torrents") })
                 for (id, name) in [("k3-1", "first"), ("k3-2", "second"), ("k3-3", "third")] { arrtery.Grabber.put(order(base, id, "1", name)?)? }
                 assert cause(mine("k3-2")?.state) == "Cause.Turn" && arrtery.Grabber.look()?.room < ROOMY
                 // Finished in one folder, it moves to another. Until it is there nobody takes it.
@@ -259,7 +259,7 @@ test "signing in: once, again when that is forgotten, and never five times with 
                     assert arrtery.Grabber.look()?.jobs == []
                 }
                 provide { Qbittorrent(with(kit_for(base), "password", "wrong")) } {
-                    for _ in 0..9 { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains("does not accept this name with this password") }
+                    for _ in 0..9 { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains("wrong name or password") }
                 }
                 // Had it tried nine times, this one would be shut out.
                 provide { Qbittorrent(kit_for(base)) } { let _ = arrtery.Grabber.look()? }

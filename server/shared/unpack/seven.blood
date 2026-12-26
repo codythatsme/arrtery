@@ -18,7 +18,7 @@ struct Batch {
 @derive(Copy) struct Part { size: u64, sum: Option<u32> }
 struct Inside { name: str, about: u64, empty: bool = false, folder: bool = false }
 
-fn bad_header() -> Trouble { damaged("What it says of itself makes no sense.", "") }
+fn bad_header() -> Trouble { damaged("Invalid header", "") }
 
 /// A yes or no for each of `n`.
 fn Header.bits(mut h: Header, n: u64) -> Vec<bool> {
@@ -56,7 +56,7 @@ fn blocks_in(mut h: Header, most: u64) -> Vec<Batch> fails { Trouble } {
                 if h.num(1) != 11 { fail bad_header() }
                 let n = h.big()
                 if h.num(1) != 0 || n > h.left() { fail bad_header() }
-                if n > plus(most, most) { fail too_much("There are more than $most files in it.") }
+                if n > plus(most, most) { fail too_much("More than $most files") }
                 let next: u64 = 0
                 for _ in 0..n {
                     let b = block_in(mut h)?
@@ -170,7 +170,7 @@ fn parts_in(mut h: Header, mut out: Vec<Batch>) -> () fails { Trouble } {
                 if kind != 9 { fail bad_header() }
                 n = h.big()
                 if h.short { fail bad_header() }
-                if n > still { fail unsafely("It says that more is in it than there is room for.") }
+                if n > still { fail unsafely("Invalid header") }
             }
             still -= n
             out[i].parts.push(Part { size: n, sum: if many[i] == 1 { out[i].sum } else { .None } })
@@ -210,7 +210,7 @@ fn list_in(mut h: Header, most: u64) -> List fails { Trouble } {
             5 => {
                 let n = h.big()
                 if n > h.left() { fail bad_header() }
-                if n > plus(most, most) { fail too_much("There are more than $most files in it.") }
+                if n > plus(most, most) { fail too_much("More than $most files") }
                 out.files = [Inside { name: "", about: 0 } for _ in 0..n]
                 files_in(mut h, mut out.files)?
             }
@@ -286,8 +286,8 @@ fn of_wide(name: [u16]) -> str {
 /// Why something is not taken out, going by what systems note about files. Windows has its own bits, Unix puts its own above.
 fn no_file(about: u64) -> str {
     let unix = if about & 0x8000 != 0 { about >> 28 } else { 0 }
-    if about & 0x400 != 0 || unix == 0xA { return "It is a link." }
-    if unix != 0 && unix != 8 && unix != 4 { return "It is a device, not a file." }
+    if about & 0x400 != 0 || unix == 0xA { return "Link" }
+    if unix != 0 && unix != 8 && unix != 4 { return "Device file" }
     ""
 }
 
@@ -303,7 +303,7 @@ fn Batch.is_plain(b: Batch) -> bool {
 
 /// Undoes all of it. `from` is how much of what lies there as it is can be left out.
 fn unblock(mut f: Feed, b: Batch, mut ring: Ring, mut d: Drain, mut w: Work, memory: u64, from: u64) -> () needs { Folder } fails { Trouble } {
-    if b.odd { fail foreign("It is packed with BCJ2, as only programs are.") }
+    if b.odd { fail foreign("BCJ2 compression") }
     let i: u64 = 0
     if b.is_locked() {
         let about = b.coders[0].about.clone()
@@ -321,7 +321,7 @@ fn unblock(mut f: Feed, b: Batch, mut ring: Ring, mut d: Drain, mut w: Work, mem
     }
     let how = b.coders[i]
     if i + 1 < b.coders.len() {
-        if i + 2 < b.coders.len() { fail foreign("It is packed in more than one way at once.") }
+        if i + 2 < b.coders.len() { fail foreign("Combined compression") }
         let c = b.coders[i + 1]
         d.branch = .Some(Branch.new(match how_named(c.method) {
             "x86" => .X86
@@ -379,23 +379,23 @@ fn unseven(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder }
     let files = w.jobs[j].files.clone()
     let end = files[files.len() - 1].name.clone()
     let all = joined(files)?
-    if all.size < 32 { fail damaged("It ends too early.", end) }
+    if all.size < 32 { fail damaged("Truncated", end) }
     let head = all.read(files, 0, 32)?
-    if kind_of(head) != .Some(.Seven) { fail damaged("It does not begin like a 7z archive.", files[0].name) }
-    if crc(0, head.view_of()[12..32]) != le(head, 8, 4).to_u32() { fail damaged("Its beginning is damaged.", files[0].name) }
+    if kind_of(head) != .Some(.Seven) { fail damaged("Not a 7z archive", files[0].name) }
+    if crc(0, head.view_of()[12..32]) != le(head, 8, 4).to_u32() { fail damaged("Damaged header", files[0].name) }
     let (at, n) = (plus(32, le(head, 12, 8)), le(head, 20, 8))
     if n == 0 { return }
-    if n > MOST_SAID { fail unsafely("It says far too much of itself.") }
+    if n > MOST_SAID { fail unsafely("Oversized header") }
     if plus(at, n) > all.size { fail cut_off(files) }
     let said = all.read(files, at, n)?
-    if crc(0, said) != le(head, 28, 4).to_u32() { fail damaged("Its list of files is damaged.", end) }
+    if crc(0, said) != le(head, 28, 4).to_u32() { fail damaged("Damaged file list", end) }
     let f = Feed.new(files)
     let depth: u64 = 0
     let h = Header.of(said)
     while h.num(1) == 0x17 {
         depth += 1
         let blocks = blocks_in(mut h, t.files)?
-        if depth > 4 || blocks.len() != 1 || blocks[0].size > MOST_SAID { fail unsafely("It says far too much of itself.") }
+        if depth > 4 || blocks.len() != 1 || blocks[0].size > MOST_SAID { fail unsafely("Oversized header") }
         h = Header.of(each_password(mut f, all, blocks[0], mut ring, mut w, j, t)?)
     }
     if byte_at(h.bytes, 0) != 1 { fail bad_header() }
@@ -405,7 +405,7 @@ fn unseven(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder }
 /// The end of it lies beyond the last file there is.
 fn cut_off(files: Vec<File>) -> Trouble {
     let end = files[files.len() - 1].name
-    if files.len() > 1 { Trouble { what: .Missing, said: "What comes after $end is not there.", file: end.clone() } } else { damaged("It ends too early.", end) }
+    if files.len() > 1 { Trouble { what: .Missing, said: "Volumes after $end are missing", file: end.clone() } } else { damaged("Truncated", end) }
 }
 /// What an archive says of itself may be packed and locked as well. A password that opens it fits.
 fn each_password(mut f: Feed, all: Joined, b: Batch, mut ring: Ring, mut w: Work, j: u64, t: Terms) -> Vec<u8> needs { Folder } fails { Trouble } {
@@ -422,7 +422,7 @@ fn each_password(mut f: Feed, all: Joined, b: Batch, mut ring: Ring, mut w: Work
             if b.is_locked() { ring.fits = true }
             return out
         }
-        if !b.is_locked() { fail damaged("Its list of files is damaged.", "") }
+        if !b.is_locked() { fail damaged("Damaged file list", "") }
         if !ring.next() { fail wrong_password() }
     }
 }

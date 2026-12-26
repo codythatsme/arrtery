@@ -6,14 +6,14 @@ const KINDS: [str; 6] = [GUESS, "Discord", "Slack, Mattermost or similar", "ntfy
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "webhook", name: "Messages", role: .Notifier
-        about: "Tells you in Discord, Slack, ntfy, Gotify or a program of your own when something happens."
+        about: "Discord, Slack, ntfy, Gotify or a webhook"
         settings: [
             arrtery.Setting {
                 key: "address", leads: true, label: "Address", input: .Secret, needed: true
-                help: "Discord: in the settings of a channel, under Integrations, Webhooks. Slack: an incoming webhook. ntfy: the address of your topic, such as https://ntfy.sh/our-films. Gotify: the address of your server. Whoever has this address can write there, so it is kept like a password."
+                help: "Discord: channel settings, Integrations, Webhooks. Slack: incoming webhook. ntfy: https://ntfy.sh/our-films. Gotify: server address."
             }
-            arrtery.Setting { key: "kind", label: "What is it", help: "", input: .Choice { of: KINDS.to_vec() } }
-            arrtery.Setting { key: "key", label: "Key", help: "Gotify: the token of an application you made there for arrtery. ntfy: an access token, if your topic is protected. The others need none.", input: .Secret }
+            arrtery.Setting { key: "kind", label: "Service", input: .Choice { of: KINDS.to_vec() } }
+            arrtery.Setting { key: "key", label: "Key", help: "Gotify: application token. ntfy: access token, if protected.", input: .Secret }
         ]
     }]
 }
@@ -21,13 +21,13 @@ pub fn parts() -> Vec<arrtery.Part> {
 pub layer Webhook(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
     fn tell(note: arrtery.Note) -> () fails { arrtery.Snag } {
         let address = kit.setting("address").trim()
-        if !address.starts_with("https://") && !address.starts_with("http://") { fail snag(.Setup, "That is not a web address. It should begin with https://.") }
+        if !address.starts_with("https://") && !address.starts_with("http://") { fail snag(.Setup, "Enter an address that begins with https://") }
         let kind = kind_of(kit.setting("kind"), address)
         let a = arrtery.Web.send(letter(kind, address, kit.setting("key").trim(), note)?)?
         if a.status < 200 || a.status > 299 { fail refusal(kind, a.status) }
         // An address that has moved answers a POST by sending us on, and what is there then says a friendly hello.
         // Nobody got the message.
-        if !arrived(kind, a) { fail snag(.Setup, "Something answers at that address, but not the way ${name(kind)} does. Is it the right address, and does it begin with https:// if it should?") }
+        if !arrived(kind, a) { fail snag(.Setup, "That is not ${name(kind)}. Check the address.") }
     }
 }
 
@@ -56,10 +56,10 @@ fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause,
 fn refusal(kind: Kind, status: u32) -> arrtery.Snag {
     let who = name(kind)
     match status {
-        401 | 403 => snag(.Login, if kind is .Gotify | .Ntfy { "$who does not take this key, or wants one." } else { "$who does not take messages at this address any more. Make a new one there, and copy it here." })
-        404 | 410 => snag(.Setup, "$who does not know this address. Make a new one there, and copy it here.")
-        429 => snag(.Offline, "$who has had enough messages for now. It takes them again by itself.")
-        _ => if status >= 500 { snag(.Offline, "$who had trouble of its own (error $status).") } else { snag(.Unclear, "$who did not take the message ($status).") }
+        401 | 403 => snag(.Login, if kind is .Gotify | .Ntfy { "$who rejects the token." } else { "That address no longer works. Create a new one at $who." })
+        404 | 410 => snag(.Setup, "Unknown address. Create a new one at $who.")
+        429 => snag(.Offline, "$who is limiting messages, retrying")
+        _ => if status >= 500 { snag(.Offline, "$who has a problem (error $status)") } else { snag(.Unclear, "$who refused the message ($status)") }
     }
 }
 
@@ -106,12 +106,12 @@ fn letter(kind: Kind, address: str, key: str, note: arrtery.Note) -> arrtery.Ask
             // JSON goes to the root, with the topic in it. At the topic's own address it would be taken for the text.
             let at = address.rfind("/") ?? 0
             let topic = address[at + 1..].clone()
-            if topic.is_empty() || at < (address.find("://") ?? 0) + 3 { fail snag(.Setup, "The address for ntfy has the topic at its end, such as https://ntfy.sh/our-films.") }
+            if topic.is_empty() || at < (address.find("://") ?? 0) + 3 { fail snag(.Setup, "End the ntfy address with a topic, such as https://ntfy.sh/our-films.") }
             if !key.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer $key" }) }
             (address[..at].clone(), std.json.encode(Ntfy { topic, title: note.subject.clone(), message: cut(words, 1_000), priority: match note.weight { .Quiet => 2, .Normal => 3, .Urgent => 5 }, click: link }))
         }
         .Gotify => {
-            if key.is_empty() { fail snag(.Setup, "Gotify wants a key: the token of an application you made there for arrtery.") }
+            if key.is_empty() { fail snag(.Setup, "Gotify needs an application token.") }
             headers.push(arrtery.Pair { key: "X-Gotify-Key", value: key.clone() })
             let base = arrtery.address(address, "/message")
             let click: Option<Click> = if link is .Some(l) { .Some(Click { url: l.clone() }) } else { .None }

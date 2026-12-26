@@ -8,8 +8,8 @@ use crate::look::{Look, icons, motion, type_};
 use crate::model::{Corner, Model, Route};
 use rune::{El, Tx, col, row, text};
 
-const WHAT: &str = "Only look for now";
-const MEANS: &str = "For when other programs look after the same folders. arrtery then changes nothing: no file, no download, no message. It says what it would do, and you let it when you like what you see.";
+const WHAT: &str = "Only looking";
+const MEANS: &str = "Changes, downloads and sends nothing";
 /// What asks whether they mean it.
 const SURE: &str = "looking";
 
@@ -54,8 +54,8 @@ pub fn view(m: &Model, l: &Look) -> Page {
     let body = match &m.looking.value {
         None => missing(l, m.looking.failed.as_ref()),
         Some(s) if s.fixed => {
-            let how = "It was started with --only-look. To have it do more, start it without that.";
-            let begins = s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then it begins at once"), begins));
+            let how = "Started with --only-look. Restart without it to turn this off.";
+            let begins = s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then downloads"), begins));
             col().w_full().gap(20.0).child(notice(l, "fixed", None, how)).child_if(shut(l, s)).child_if(begins)
         }
         Some(s) => {
@@ -63,24 +63,23 @@ pub fn view(m: &Model, l: &Look) -> Page {
             let sure = (m.only_looks() && asked && (s.begins.is_some() || s.shut.is_some())).then(|| {
                 let only_new = m.desk.only_new;
                 let texts = s.subtitles.then(|| {
-                    let help = "What is here already gets none by itself. You can ask for them on its page.";
                     let turn = move |m: &mut Model| m.desk.only_new = !only_new;
-                    switch(l, "only-new", "Subtitles only for what is new", help, only_new, turn)
+                    switch(l, "only-new", "Subtitles for new files only", "", only_new, turn)
                 });
                 col()
                     .key("sure")
                     .w_full()
                     .gap(14.0)
                     .child_if(shut(l, s))
-                    .child_if(s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then it begins at once"), begins)))
+                    .child_if(s.begins.as_ref().map(|begins| notice(l, "begins", Some("Downloads at once"), begins)))
                     .child_if(texts)
                     .child(
                         row()
                             .w_full()
                             .gap(10.0)
                             .wrap()
-                            .child(Button::new("begin", "Let it begin", Loud::Main).small().go(l, turn))
-                            .child(Button::new("not-yet", "Not yet", Loud::Soft).small().go(l, |m: &mut Model| m.desk.sure = None)),
+                            .child(Button::new("begin", "Start", Loud::Main).small().go(l, turn))
+                            .child(Button::new("not-yet", "Cancel", Loud::Soft).small().go(l, |m: &mut Model| m.desk.sure = None)),
                     )
             });
             col().w_full().gap(20.0).child(switch(l, "only-look", WHAT, MEANS, m.only_looks(), turn_with_care)).child_if(sure)
@@ -88,13 +87,8 @@ pub fn view(m: &Model, l: &Look) -> Page {
     };
     Page {
         key: "looking".into(),
-        ask: if m.only_looks() { "arrtery only looks." } else { "arrtery does its work." }.into(),
-        why: if m.only_looks() {
-            "What it would do is on the page of each title, and in the news under Activity. What it knows is its own, and is kept."
-        } else {
-            "It fetches what is asked for, files it, and tells your media server."
-        }
-        .into(),
+        ask: WHAT.into(),
+        why: String::new(),
         body,
         main: None,
         skip: None,
@@ -103,15 +97,15 @@ pub fn view(m: &Model, l: &Look) -> Page {
 
 /// While it only looks nobody has to allow it to write. Whoever lets it do more hears of it before.
 fn shut(l: &Look, s: &crate::api::types::OnlyLook) -> Option<El> {
-    s.shut.as_ref().map(|said| notice(l, "shut", Some("It may not write everywhere yet"), said))
+    s.shut.as_ref().map(|said| notice(l, "shut", Some("No permission to write"), said))
 }
 
-const SAID: &str = "arrtery only looks, and changes nothing";
+pub const SAID: &str = "Only looking, changes nothing";
 
 /// Among the links at the top of a wide window.
 pub fn mark(m: &Model, l: &Look) -> Option<El> {
     m.only_looks().then(|| {
-        leads(l)
+        leads()
             .h(34.0)
             .px(12.0)
             .radius(17.0)
@@ -119,14 +113,14 @@ pub fn mark(m: &Model, l: &Look) -> Option<El> {
             .mr(6.0)
             .fill(l.c.wash)
             .child(sign(&icons::EYE, 18.0, l.c.amber))
-            .child(text("Only looks").font(type_::SMALL_STRONG).color(l.c.ink))
+            .child(text(WHAT).font(type_::SMALL_STRONG).color(l.c.ink))
     })
 }
 /// A line above the page on a phone.
 pub fn line(m: &Model, l: &Look) -> Option<El> {
     m.only_looks().then(|| {
-        let words = l.small_strong(format!("{SAID}.")).grow(1.0).shrink();
-        leads(l)
+        let words = l.small_strong(SAID).grow(1.0).shrink();
+        leads()
             .w(l.width)
             .min_h(44.0)
             .px(l.margin())
@@ -137,11 +131,11 @@ pub fn line(m: &Model, l: &Look) -> Option<El> {
             .child(words)
     })
 }
-fn leads(l: &Look) -> El {
+fn leads() -> El {
     row()
         .key("only-looks")
         .role("link")
-        .label(if l.wide { format!("Only looks. {SAID}") } else { format!("{SAID}.") })
+        .label(SAID)
         .items_center()
         .focusable(true)
         .press_scale(0.98)

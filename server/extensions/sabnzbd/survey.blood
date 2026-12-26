@@ -48,7 +48,7 @@ fn slots(c: Client, what: str, more: Vec<arrtery.Pair>) -> (std.json.Value, Vec<
         let top = part(v, what)
         // "history": false. Nothing has happened there since we last asked.
         if top.as_bool() == .Some(false) { return (top, []) }
-        if !top.is_object() || top.get_view("slots") is .None { fail snag(.Unclear, "SABnzbd did not show its $what. It says: “${text(v, "error")}”") }
+        if !top.is_object() || top.get_view("slots") is .None { fail snag(.Unclear, "SABnzbd did not show its $what: “${text(v, "error")}”") }
         let some = list(top, "slots")
         let n = some.len()
         all.append_cloned(some)
@@ -66,10 +66,10 @@ fn stuck_by(q: std.json.Value, full_before: bool) -> Option<arrtery.Snag> {
     let free = std.num.min(number(q, "diskspace1"), number(q, "diskspace2"))
     // It stops by itself when half a gigabyte is left, unless told otherwise.
     if text(q, "diskspace1") != "" && free < (if paused { 0.6 } else { 0.1 }) { return .Some(snag(.Storage, "SABnzbd's disk is full.")) }
-    if is_on(q, "have_quota") && number_of(text(q, "left_quota").split(" ")[0]) <= 0.0 { return .Some(snag(.Offline, "The amount SABnzbd may download is used up. It is under Quota in Config, Switches there.")) }
+    if is_on(q, "have_quota") && number_of(text(q, "left_quota").split(" ")[0]) <= 0.0 { return .Some(snag(.Offline, "SABnzbd's quota is used up. See Config, Switches, Quota.")) }
     if !paused { return .None }
-    if full_before { return .Some(snag(.Paused, "SABnzbd stopped when its disk was full. There is room again: tell it to go on. With “Auto resume” under Config, Folders it does so by itself.")) }
-    .Some(snag(.Paused, "SABnzbd is paused. Somebody has to tell it to go on."))
+    if full_before { return .Some(snag(.Paused, "SABnzbd stopped when its disk was full. Resume it.")) }
+    .Some(snag(.Paused, "SABnzbd is paused. Resume it there."))
 }
 fn number(v: std.json.Value, key: str) -> f64 { number_of(text(v, key)) }
 fn number_of(t: str) -> f64 { std.num.parse_f64(t.trim()) ?? 0.0 }
@@ -93,10 +93,10 @@ fn queued(slot: std.json.Value, stuck: Option<arrtery.Snag>) -> Entry {
             e.state = .Failed { fault: arrtery.Fault { flaw: .Unfit, said: in_words(.Unfit, "") } }
         } else if labels.any({ l => l.contains("DUPLICATE") || l.contains("ALTERNATIVE") }) {
             e.twice = true
-            e.state = waits(.Setup, "SABnzbd holds it back as a duplicate. That is switched off in SABnzbd under Config, Switches.")
+            e.state = waits(.Setup, "Paused by SABnzbd as a duplicate. Turn that off under Config, Switches.")
         } else if labels.any({ l => l.contains("TOO LARGE") }) {
-            e.state = waits(.Setup, "SABnzbd holds it back because it is large. The limit is size_limit under Config, Special there.")
-        } else { e.state = waits(.Paused, "Somebody paused this one in SABnzbd.") }
+            e.state = waits(.Setup, "Paused by SABnzbd for its size. The limit is size_limit under Config, Special.")
+        } else { e.state = waits(.Paused, "Paused in SABnzbd") }
         return e
     }
     // "Force" is the one kind that goes on when everything else is paused.
@@ -107,8 +107,8 @@ fn queued(slot: std.json.Value, stuck: Option<arrtery.Snag>) -> Entry {
         }
     }
     e.state = match status {
-        "Queued" => waits(.Turn, "Others go first in SABnzbd.")
-        "Propagating" => waits(.Supply, "It was posted a moment ago, and SABnzbd waits until all servers have it.")
+        "Queued" => waits(.Turn, "Queued in SABnzbd")
+        "Propagating" => waits(.Supply, "Just posted, waiting until servers have it")
         "Grabbing" => works("Fetching the list of articles")
         "Checking" => works("Checking whether all of it is there")
         "Fetching" => works("Fetching what is needed for repairs")
@@ -158,9 +158,9 @@ fn finished(slot: std.json.Value, stuck: Option<arrtery.Snag>, theirs: Vec<(str,
         }
         .Room => {
             e.room = true
-            e.state = waits(.Storage, "SABnzbd could not write it. It says: “${said.trim()}”")
+            e.state = waits(.Storage, "SABnzbd could not write: “${said.trim()}”")
         }
-        .Twice => e.state = waits(.Setup, "SABnzbd refused it for looking like something it has had. That is switched off in SABnzbd under Config, Switches. It says: “${said.trim()}”")
+        .Twice => e.state = waits(.Setup, "Rejected by SABnzbd as a duplicate: “${said.trim()}”. Turn that off under Config, Switches.")
         // Scripts run last, when everything is unpacked and in its place.
         .Script => {
             e.script = true

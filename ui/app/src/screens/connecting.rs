@@ -15,7 +15,7 @@ pub const OWN: &str = "usenet";
 /// What a connection is called beside others. arrtery's own way to Usenet is called after that unless somebody gives it a name,
 /// and next to SABnzbd, which fetches from there too, nobody would guess what it is.
 pub fn called(part: &str, name: &str) -> String {
-    if part == OWN && name == "Usenet" { format!("arrtery, from {name}") } else { name.to_owned() }
+    if part == OWN && name == "Usenet" { format!("arrtery ({name})") } else { name.to_owned() }
 }
 
 impl Model {
@@ -55,45 +55,13 @@ pub fn list(m: &Model, l: &Look, role: Role) -> El {
                             .shrink()
                             .gap(2.0)
                             .child(text(name).font(type_::HEADING).color(l.c.ink))
-                            .child(l.soft(part.about.clone())),
+                            .child_if((!part.about.is_empty()).then(|| l.soft(part.about.clone()))),
                     )
                     .child(sign(&icons::ONWARD, 22.0, l.c.soft)),
             )
             .child(hair(l));
     }
     list
-}
-
-/// What it asks for, and what is true once it works, in words that fit what it is: a program, an account, a place to
-/// write to.
-fn sentences(part: &Part) -> (String, String) {
-    let name = &part.name;
-    match part.role {
-        _ if part.id == OWN => ("Your account at a news server.".into(), format!("arrtery fetches from {name} by itself.")),
-        Role::Notifier => ("Where should messages go?".into(), "arrtery can send you messages.".into()),
-        Role::Subtitles => (format!("Your account at {name}."), format!("Your account at {name} is connected.")),
-        Role::Requests => ("Hear what people would like.".into(), "arrtery hears what people would like.".into()),
-        Role::Catalogue => (format!("Your key for {name}."), format!("{name} knows your key.")),
-        // "Your" fits before the rest of them: a program, or "Newznab site".
-        _ => (format!("Connect your {name}."), format!("Your {name} is connected.")),
-    }
-}
-
-/// Why somebody is asked what downloads.
-pub fn who_fetches(m: &Model) -> &'static str {
-    if m.parts_for(Role::Grabber).iter().any(|p| p.id == OWN) {
-        "arrtery decides what to get. It can fetch from Usenet by itself, or leave that to a program you have."
-    } else {
-        "arrtery decides what to get. This is the program that fetches it."
-    }
-}
-
-/// What somebody should know who sees this form for the first time.
-fn why(part: &Part) -> String {
-    if part.id == OWN {
-        return "A news server is where everything on Usenet lies. You rent a way in, by the month or by the gigabyte, and get an address, a name and a password for it. It is another one than the site that you search.".into();
-    }
-    part.about.clone()
 }
 
 /// The main button, with why it did not work right above it.
@@ -106,15 +74,12 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
     let name = form.part.name.clone();
     let done = form.done.is_some();
     if let Some(on) = form.asks {
-        let whose = match on.yours {
-            0 => String::new(),
-            yours if yours == on.count => "All of them are yours, and what you ask for needs nobody's yes. ".into(),
-            yours => format!("{} of them are yours, and what you ask for needs nobody's yes. ", words::thousands(yours as i64)),
-        };
+        let mut there = vec![format!("{} on the list", words::count(on.count as i64, "title"))];
+        there.extend((on.yours > 0 && on.yours < on.count).then(|| format!("{} yours", words::thousands(on.yours as i64))));
         return Page {
             key: format!("{}-begins", form.part.id),
-            ask: format!("{} titles are on the list already.", words::thousands(on.count as i64)),
-            why: format!("{whose}What should arrtery go by?"),
+            ask: name,
+            why: words::side_by_side(&there),
             body: form::beginning(l, on),
             main: None,
             skip: None,
@@ -123,23 +88,21 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
     if let Some(waits) = &form.waits {
         return Page {
             key: format!("{}-waits", form.part.id),
-            ask: "There is much to fetch already.".into(),
+            ask: "Waiting to download".into(),
             why: waits.clone(),
             body: form::whether_to_begin(l),
             main: None,
             skip: None,
         };
     }
-    let (ask, why) = if done {
-        (sentences(&form.part).1, String::new())
-    } else if form.asks_door() || !form.picks.is_empty() {
-        // Nobody should have to sign in somewhere without knowing what for.
-        (format!("Sign in to {}.", house(&form.part)), if form.picks.is_empty() { form.part.about.clone() } else { String::new() })
-    } else {
-        (sentences(&form.part).0, why(&form.part))
+    // Whoever has a site to search easily takes that account for this one.
+    let why = match (done, form.part.id == OWN) {
+        (true, _) => "Connected",
+        (false, true) => "News server account, not a search site",
+        (false, false) => "",
     };
     // Once it works, the form has nothing left to ask.
-    let body = if done && form.tried.is_none() { col().w_full().child(l.soft("Carry on, or change it.")) } else { form::view(l, form) };
+    let body = if done && form.tried.is_none() { col().w_full() } else { form::view(l, form) };
     let main = if done {
         Some(onward)
     } else if form.asks_door() {
@@ -147,19 +110,19 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
     } else if !form.picks.is_empty() {
         None
     } else {
-        let words = if form.busy { format!("Asking {name}") } else { "Connect".into() };
+        let words = if form.busy { "Connecting" } else { "Connect" };
         let main = Button::new("main", words, Loud::Main).full(true).busy(form.busy).go(l, form::connect).default_button();
         Some(with_trouble(l, form, main))
     };
     let other = if done {
-        Some(Button::new("change", "Change it", Loud::Plain).full(true).go(l, |m: &mut Model| {
+        Some(Button::new("change", "Change", Loud::Plain).full(true).go(l, |m: &mut Model| {
             if let Some(form) = &mut m.form {
                 form.done = None;
                 form.tried = None;
             }
         }))
     } else if form.asks_door() {
-        Some(Button::new("by-hand", "Fill it in by hand instead", Loud::Plain).full(true).go(l, |m: &mut Model| {
+        Some(Button::new("by-hand", "Enter by hand", Loud::Plain).full(true).go(l, |m: &mut Model| {
             if let Some(form) = &mut m.form {
                 form.by_hand = true;
                 form.door = Doorway::Shut;
@@ -168,7 +131,7 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
     } else {
         later
     };
-    Page { key: format!("{:?}-{}", form.part.role, form.part.id), ask, why, body, main, skip: other }
+    Page { key: format!("{:?}-{}", form.part.role, form.part.id), ask: name, why: why.into(), body, main, skip: other }
 }
 
 /// To the other page and back. While that one is open there is nothing to press here.

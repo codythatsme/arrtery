@@ -25,7 +25,7 @@ class Services(E2E):
         self.assertTrue(t["ok"], t)
         t = self.tried("jellyfin", address=s["address"], key="wrong")
         self.assertEqual((t["ok"], t["field"]), (False, "key"))
-        self.assertIn("Make a new one", t["said"])
+        self.assertIn("Create one", t["said"])
         c = self.connect("jellyfin", address=s["address"], key=s["key"])
         self.assertEqual((c["role"], c["settings"]["key"]), ("media_server", {"set": True}))
         self.no_strangers()
@@ -60,7 +60,7 @@ class Services(E2E):
         self.world("trouble", service="hook", how="refuse")
         t = self.tried("webhook", address=hook, kind="Discord")
         self.assertFalse(t["ok"])
-        self.assertIn("Make a new one", t["said"])
+        self.assertIn("Create one", t["said"])
         self.never(lambda: len(self.world.asked("hook")) > 2, wait=3)
         self.assertNotIn("s3cret-address", self.server.tail(1000) + json.dumps([t, c]))
 

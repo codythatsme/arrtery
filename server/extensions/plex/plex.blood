@@ -5,26 +5,25 @@ pub fn parts() -> Vec<arrtery.Part> {
     [
         arrtery.Part {
             id: "plex", name: "Plex", role: .MediaServer, sign_in: true
-            about: "Signs in through plex.tv and finds your server."
             settings: [
-                arrtery.Setting { key: "address", leads: true, label: "Address", help: "Where Plex answers, such as http://192.0.2.10:32400. Signing in fills this in for you.", needed: true }
-                arrtery.Setting { key: "token", label: "Token", help: "Signing in fills this in for you.", input: .Secret, needed: true }
-                arrtery.Setting { key: "trust", leads: true, label: "Trust this certificate", help: "Only for an address of your own with https, when testing says that nobody vouches for it. The test names what to put here." }
+                arrtery.Setting { key: "address", leads: true, label: "Address", help: "Such as http://192.0.2.10:32400", needed: true }
+                arrtery.Setting { key: "token", label: "Token", help: "Filled in when you sign in", input: .Secret, needed: true }
+                arrtery.Setting { key: "trust", leads: true, label: "Trust this certificate", help: "Only if the test asks for it" }
             ]
         }
         arrtery.Part {
             id: "plex.watchlist", name: "Plex watchlists", role: .Requests, sign_in: true
-            about: "What you and your friends put on a watchlist in Plex becomes a request here."
+            about: ""
             settings: [
-                arrtery.Setting { key: "token", label: "Token", help: "Signing in fills this in for you.", input: .Secret, needed: true }
-                arrtery.Setting { key: "alone", label: "Only my own watchlist", help: "Leave this off to hear what your friends would like as well. They have to let you see their watchlist: in Plex, under Account, Privacy.", input: .Switch }
-                arrtery.Setting { key: "feed", leads: true, label: "Address of your friends' feed", help: "Leave this empty unless arrtery says that it cannot read your friends' watchlists. With Plex Pass, Plex shows this address in its settings, under Watchlist. It does not say who wants what.", input: .Secret }
+                arrtery.Setting { key: "token", label: "Token", help: "Filled in when you sign in", input: .Secret, needed: true }
+                arrtery.Setting { key: "alone", label: "Only my own watchlist", help: "Friends must share theirs: Plex, Account, Privacy", input: .Switch }
+                arrtery.Setting { key: "feed", leads: true, label: "Friends' feed address", help: "Only if friends' lists cannot be read. Plex Pass: Settings, Watchlist", input: .Secret }
             ]
         }
     ]
 }
 
-const SIGN_IN_AGAIN: str = "Plex does not accept this token. Signing in at Plex gives you a new one."
+const SIGN_IN_AGAIN: str = "Plex rejects this token. Sign in again."
 
 /// Every request says who asks, always in the same words, or Plex lists a new device each time. JSON has to be asked
 /// for: they send XML otherwise.
@@ -50,17 +49,17 @@ fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause,
 fn refusal(status: u32, who: str) -> arrtery.Snag {
     match status {
         401 | 498 => snag(.Login, SIGN_IN_AGAIN)
-        403 => snag(.Login, "$who says that this account may not do that. Sign in with the account that owns the server.")
-        429 => snag(.Offline, "$who asks arrtery to be slower.")
+        403 => snag(.Login, "No permission at $who. Sign in with the owner's account.")
+        429 => snag(.Offline, "$who is limiting requests, retrying")
         // It says so to every question while it starts, and while it changes its database, which can take a while.
-        503 => snag(.Offline, "$who is starting, or is busy with its own database. It comes back by itself.")
-        _ => if status >= 500 { snag(.Offline, "$who had trouble of its own (error $status).") } else { snag(.Unclear, "$who gave an answer that arrtery does not understand ($status).") }
+        503 => snag(.Offline, "$who is starting or busy, retrying")
+        _ => if status >= 500 { snag(.Offline, "$who has a problem (error $status)") } else { snag(.Unclear, "$who sent an unknown answer ($status)") }
     }
 }
 
 /// The document in an answer.
 fn document(a: arrtery.Answer, who: str) -> std.json.Doc fails { arrtery.Snag } {
-    std.json.Doc.parse_bytes(a.body) catch { _ => fail if who == "Plex" { not_plex() } else { snag(.Setup, "$who sent something that arrtery cannot read.") } }
+    std.json.Doc.parse_bytes(a.body) catch { _ => fail if who == "Plex" { not_plex() } else { snag(.Setup, "$who sent an unreadable answer") } }
 }
 
 /// Outside names of a film or show: `Guid: [{"id": "tmdb://9000001"}]`.

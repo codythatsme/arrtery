@@ -33,14 +33,14 @@ test "an offer says who has it, what its site asks and where it is from, and no 
         assert p.offers.len() == 2 && !std.text.show(p.offers).contains("s3cret") && !p.more.contains("s3cret")
         let (a, b) = (p.offers[0].clone(), p.offers[1].clone())
         assert a.kind == torrents.FILE && a.bytes == 4_000_000_000 && a.posted == 1_798_135_200 && a.copies == .Some(12)
-        assert a.notes == [arrtery.Pair { key: "Site", value: "Tide Pool" }, arrtery.Pair { key: "Freeleech", value: "What you download does not count there." }]
+        assert a.notes == [arrtery.Pair { key: "Site", value: "Tide Pool" }, arrtery.Pair { key: "Freeleech", value: "Freeleech" }]
         assert a.key.ends_with(" $HASH1 Copperwing.2025.1080p.WEB-DL-KITE")
         assert b.kind == torrents.MAGNET && b.bytes == 77 && b.copies == .Some(0) && b.notes[0].value == "Open Quay"
     } }
 }
 test "half of it counts, and what a site asks for goes with the parcel" {
     let r = sites.Raw { title: "A", link: "https://x.example/a", attrs: [arrtery.Pair { key: "downloadvolumefactor", value: "0.5" }, arrtery.Pair { key: "uploadvolumefactor", value: "2" }, arrtery.Pair { key: "minimumratio", value: "1" }, arrtery.Pair { key: "minimumseedtime", value: "3600" }] }
-    assert notes_of(r).map({ n => n.value.clone() }) == ["Only 50% of what you download counts there.", "What you share counts more than once there."]
+    assert notes_of(r).map({ n => n.value.clone() }) == ["50% counts as downloaded", "Extra upload credit"]
     for (kind, ratio, seconds, both) in [("", true, true, false), ("either", true, true, false), ("both", true, true, true), ("ratio", true, false, false), ("seedtime", false, true, false)] {
         let x = sites.Raw { attrs: r.attrs.clone(), ..r.clone() }
         x.attrs.push(arrtery.Pair { key: "seedtype", value: kind.clone() })
@@ -92,9 +92,9 @@ test "what is no torrent, or not the one that was promised, is the post's fault,
         (200, b"d8:announce3:abce", "Flaw.Damaged")
         (200, b"", "Flaw.Damaged")
         (404, b"", "Flaw.Missing")
-        (200, torrent("Copperwing.2025.exe", 4_000_000_000), "Flaw.Unfit It holds a program")
-        (200, torrent("Copperwing.2025.rar", 4_000_000_000), "Flaw.Unfit It holds packed files")
-        (200, torrent("Copperwing.2025.mkv", 90_000_000), "Flaw.Unfit It was offered with 4 GB")
+        (200, torrent("Copperwing.2025.exe", 4_000_000_000), "Flaw.Unfit Program")
+        (200, torrent("Copperwing.2025.rar", 4_000_000_000), "Flaw.Unfit Packed files")
+        (200, torrent("Copperwing.2025.mkv", 90_000_000), "Flaw.Unfit Offered as 4 GB")
         (200, b"<!DOCTYPE html><html>Checking your browser</html>", "Cause.Offline")
         (200, b"<error code=\"429\" description=\"Request limit reached s3cret\"/>", "Cause.Offline")
         (429, b"", "Cause.Offline")
@@ -128,7 +128,7 @@ test "after a restart it is found again by what it was called" {
 test "somebody who pasted the address of the program and not of a site in it hears how it should look" {
     for (body, status) in [("<!doctype html><html></html>", 200u32), ("", 404)] {
         provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { status, ..told("t=caps", body) }]) } { provide { Torznab(kit()) } {
-            assert (try arrtery.Source.find(newest(), "")) is .Err(x) && x.cause == .Setup && x.said.contains("ends with the number of an indexer")
+            assert (try arrtery.Source.find(newest(), "")) is .Err(x) && x.cause == .Setup && x.said.contains("end the address with an indexer's number")
         } }
     }
 }

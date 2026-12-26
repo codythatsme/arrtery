@@ -50,7 +50,7 @@ fn lost(e: arrtery.Snag) -> Barrier { Barrier { why: .Lost, said: e.said.clone()
 fn Caller.within(mut c: Caller, ns: u64) needs { std.sys.Clock } { c.until = std.sys.Clock.now() + ns }
 /// Waits for more, and puts it behind what is there.
 fn Caller.hear(mut c: Caller, wait_ms: u64, who: str) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
-    if std.sys.Clock.now() >= c.until { fail Barrier { why: .Away, said: "$who sends so little that nothing gets here." } }
+    if std.sys.Clock.now() >= c.until { fail Barrier { why: .Away, said: "$who is too slow" } }
     if c.from == c.to { c.from = 0; c.to = 0 }
     if c.to == EAR && c.from > 0 {
         c.ear.copy_within(0, c.from, c.to - c.from)
@@ -59,7 +59,7 @@ fn Caller.hear(mut c: Caller, wait_ms: u64, who: str) needs { arrtery.Line, std.
     }
     let room = c.ear.items.slice_mut(c.to, EAR)
     let n = arrtery.Line.receive(c.wire, mut room, std.num.min(wait_ms, left_ms(c.until))) catch { e => fail lost(e) }
-    if n == 0 { fail Barrier { why: .Lost, said: "$who took a question and said nothing for ${wait_ms / 1_000} seconds." } }
+    if n == 0 { fail Barrier { why: .Lost, said: "$who did not answer for ${wait_ms / 1_000} seconds" } }
     c.to += n
 }
 /// Nothing is expected of it just now. Whether it hangs up all the same. What it says instead is kept.
@@ -79,10 +79,10 @@ fn Caller.reply(mut c: Caller, wait_ms: u64, s: Server) -> Reply needs { arrtery
             let line = c.ear.view_of()[c.from..end]
             let r = read_reply(line)
             c.from = end + 1
-            let .Some(said) = r else { fail Barrier { why: .Wrong, said: "What answers at ${s.address} is no news server. Is the address right?" } }
+            let .Some(said) = r else { fail Barrier { why: .Wrong, said: "${s.address} is not a news server. Check the address." } }
             return said
         }
-        if c.to - c.from >= LONGEST_LINE { fail Barrier { why: .Wrong, said: "What answers at ${s.address} is no news server. Is the address right?" } }
+        if c.to - c.from >= LONGEST_LINE { fail Barrier { why: .Wrong, said: "${s.address} is not a news server. Check the address." } }
         c.hear(wait_ms, s.address)?
     }
 }

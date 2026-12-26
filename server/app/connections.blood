@@ -111,27 +111,27 @@ struct Typed { part: arrtery.Part, name: str, settings: Map<str, str>, id: Optio
 /// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
 fn read_typed(req: http.Request, of: Option<u64>) -> Typed needs { native.Db, Doors, Now, Brought } fails { native.DbTrouble, No } {
     let v = body_of<std.json.Value>(req)?
-    if !v.is_object() { fail bad("", "arrtery does not understand that request.") }
-    let part_id = (v.get_view("part") ?? { fail bad("part", "Say which part it is.") }).as_str() ?? ""
+    if !v.is_object() { fail bad("", "Invalid request") }
+    let part_id = (v.get_view("part") ?? { fail bad("part", "\"part\" is required") }).as_str() ?? ""
     let part = parts_with(OwnKeys { tmdb: Brought.tmdb(), opensubtitles: Brought.opensubtitles() }).find({ p => p.id == part_id }) ?? { fail bad("part", "arrtery knows nothing called \"$part_id\".") }
     let id = of
-    if id is .None && v.get_view("id") is .Some(x) && !x.is_null() { id = .Some(x.as_u64() ?? { fail bad("id", "That is not a number.") }) }
+    if id is .None && v.get_view("id") is .Some(x) && !x.is_null() { id = .Some(x.as_u64() ?? { fail bad("id", "Not a number") }) }
     let kept: Option<Map<str, str>> = .None
     if id is .Some(n) {
-        let c = store.connection(n)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }
-        if c.connection.part != part.id { fail bad("part", "That connection is something else.") }
+        let c = store.connection(n)? ?? { fail No { status: 404, code: "nothing", said: "No longer connected" } }
+        if c.connection.part != part.id { fail bad("part", "Wrong kind of connection") }
         kept = .Some(c.settings.clone())
     }
     let given: Map<str, std.json.Value> = Map.new()
-    if v.get_view("settings") is .Some(s) { given = std.json.decode<Map<str, std.json.Value>>(s.encode()) catch { std.json.Bad { .. } => fail bad("settings", "Settings are names with values.") } }
+    if v.get_view("settings") is .Some(s) { given = std.json.decode<Map<str, std.json.Value>>(s.encode()) catch { std.json.Bad { .. } => fail bad("settings", "\"settings\" must be an object") } }
     let earned: Option<arrtery.Earned> = .None
     if v.get_view("ticket") is .Some(t) && !t.is_null() { earned = .Some(Doors.earned(t.as_str() ?? "", part.id, given, Now.running()) ?? { fail door_gone() }) }
     let name = if v.get_view("name") is .Some(n) { (n.as_str() ?? "").trim() } else { "" }
-    if !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "That name is too long.") }
+    if !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Name too long") }
     let begin: Option<core.Beginning> = .None
     if v.get_view("begin") is .Some(x) && !x.is_null() {
-        if !(part.role is .Requests) { fail bad("begin", "Only a list of wishes begins somewhere.") }
-        begin = .Some(core.Beginning.from_text(x.as_str() ?? "") ?? { fail bad("begin", "It is all, new, none or usual.") })
+        if !(part.role is .Requests) { fail bad("begin", "\"begin\" is only for watchlists") }
+        begin = .Some(core.Beginning.from_text(x.as_str() ?? "") ?? { fail bad("begin", "Expected \"all\", \"new\", \"none\" or \"usual\"") })
     }
     let earned_name = if earned is .Some(e) { e.name.clone() } else { "" }
     Typed { settings: checked(part, given, kept, if earned is .Some(e) { e.settings.clone() } else { [] })?, part, name, id, earned_name, begin }
@@ -157,14 +157,14 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
                 .Number { value: n } => { value = .Some(n.text.clone()) }
                 .Str { value: t } => { if !t.trim().is_empty() { value = .Some(t.trim()) } }
                 // {"set": true} is what we say ourselves. Whoever sends it back means "as it was".
-                .Object { .. } => { if !(s.input is .Secret) { fail bad(b.key, "${s.label} is not filled in as it should be.") } }
-                .List { .. } => fail bad(b.key, "${s.label} is not filled in as it should be.")
+                .Object { .. } => { if !(s.input is .Secret) { fail bad(b.key, "${s.label} is not valid") } }
+                .List { .. } => fail bad(b.key, "${s.label} is not valid")
             }
         }
         // An address that came from here, with its password still hidden.
         if value is .Some(v) && password_in(v) is .Some(at) && arrtery.cut(v, at.0, at.1) == HIDDEN {
             let was = if kept is .Some(k) { k.lookup(b.key) ?? "" } else { "" }
-            if where_to(s.key, without_password(was)) != where_to(s.key, v) { fail No { status: 400, code: "say_again", said: "The password in that address has to be filled in again. arrtery sends it only where you meant it to go.", field: b.key.clone() } }
+            if where_to(s.key, without_password(was)) != where_to(s.key, v) { fail No { status: 400, code: "say_again", said: "Enter the password in that address again", field: b.key.clone() } }
             let is = password_in(was) ?? (0, 0)
             value = .Some("${v[..at.0]}${was[is.0..is.1]}${v[at.1..]}")
         }
@@ -177,25 +177,25 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
             }
         }
         let .Some(text) = value else {
-            if s.needed { fail bad(b.key, "${s.label} is still empty.") }
+            if s.needed { fail bad(b.key, "Enter ${s.label}") }
             continue
         }
-        if text.len() > LONGEST_SETTING || !one_line(text) { fail bad(b.key, "${s.label} has something in it that does not belong there.") }
+        if text.len() > LONGEST_SETTING || !one_line(text) { fail bad(b.key, "${s.label} is not valid") }
         let fits_input = match s.input {
             .Text | .Secret => true
             .Number => (try std.num.parse_f64(text)) is .Ok(n) && std.f64.is_finite(n)
             .Switch => text == "true" || text == "false"
             .Choice { of } => of.contains(text)
         }
-        if !fits_input { fail bad(b.key, "${s.label} is not filled in as it should be.") }
+        if !fits_input { fail bad(b.key, "${s.label} is not valid") }
         if s.key == "port" && s.input is .Number && !(whole_number(text) >= 1 && whole_number(text) <= 65_535) { fail bad(b.key, "A port is a number from 1 to 65535.") }
         out.insert(b.key.clone(), text)
     }
     if kept is .Some(k) { for b in held {
         if kept_for(part, b, out, k) is .Some(old) { out.insert(b.key.clone(), old) }
-        else if b.of.needed && !k.contains(b.key) { fail bad(b.key, "${b.of.label} is still empty.") }
+        else if b.of.needed && !k.contains(b.key) { fail bad(b.key, "Enter ${b.of.label}") }
         else if k.contains(b.key) && elsewhere(part, b.n, b.n, out, k) is .Some(label) {
-            fail No { status: 400, code: "say_again", said: "“$label” is another one, so “${b.of.label}” has to be filled in again. arrtery sends it only where you meant it to go.", field: b.key.clone() }
+            fail No { status: 400, code: "say_again", said: "New “$label”: enter “${b.of.label}” again", field: b.key.clone() }
         }
     } }
     out
@@ -350,12 +350,12 @@ fn alone(part: arrtery.Part, all: Map<str, str>, n: u64) -> Map<str, str> {
 /// In words that fit what it is: nobody talks to a "Newznab site", or to messages.
 fn it_works(p: arrtery.Part) -> str {
     match p.role {
-        .Source => "arrtery can search there."
-        .Requests => "arrtery can see what people would like."
-        .Subtitles => "arrtery can look for subtitles there."
-        .Notifier => "A message is on its way to you. Look whether it arrives."
-        .Catalogue => "arrtery can look things up at ${p.name}."
-        .Grabber { .. } | .MediaServer => if fetches_itself(p.id) { "arrtery can fetch from there." } else { "arrtery can talk to ${p.name}." }
+        .Source => "Connected"
+        .Requests => "Connected"
+        .Subtitles => "Connected"
+        .Notifier => "Test message sent"
+        .Catalogue => "Connected"
+        .Grabber { .. } | .MediaServer => if fetches_itself(p.id) { "Connected" } else { "Connected" }
     }
 }
 
@@ -367,10 +367,10 @@ fn nowhere(part: arrtery.Part, puts: arrtery.Place) -> Option<str> needs { nativ
     let path = "$top/${puts.path}"
     if (try follow(path)) is .Ok(s) && s.kind == .Dir {
         if native.Disk.may_write(path) ?? true { return .None }
-        return .Some("${part.name} puts what is finished into $path, and arrtery may not move anything out of there. Give the user it runs as permission to read and write in that folder.")
+        return .Some("No permission to move files out of $path")
     }
-    let how = if part.settings.find({ x => x.key == "folder" }) is .Some(x) { " If ${part.name} runs in a container or on another machine, fill in “${x.label}”." } else { "" }
-    .Some("${part.name} puts what is finished into $path, and there is no such folder on the machine arrtery runs on.$how")
+    let how = if part.settings.find({ x => x.key == "folder" }) is .Some(x) { " Fill in “${x.label}”." } else { "" }
+    .Some("${part.name} saves to $path, which is not on the server.$how")
 }
 
 /// `n`: of which of several, from 1.
@@ -384,7 +384,7 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag, n:
         .Login => match secret {
             .Some(x) => {
                 // More than one sentence of ours has said already what to do. What others say is behind a “.
-                if !x.help.is_empty() && !s.said.split("“")[0].replace(" It says: ", "").contains(". ") { hints.push(x.help.clone()) }
+                if !x.help.is_empty() && !s.said.split("“")[0].trim().contains(". ") { hints.push(x.help.clone()) }
                 .Some(x.key.clone())
             }
             .None => .None
@@ -393,8 +393,8 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag, n:
             .Some(x) => {
                 let to = settings.lookup("address") ?? ""
                 if s.cause == .Offline && s.until == 0 {
-                    hints.push("Check that it is running, and that the address and the number behind the colon are right.")
-                    if to.contains("localhost") || to.contains("127.0.0.1") { hints.push("localhost means the machine arrtery itself runs on. In a container that is the container.") }
+                    hints.push("Check that it is running, and its address and port.")
+                    if to.contains("localhost") || to.contains("127.0.0.1") { hints.push("localhost is the server itself, or its container.") }
                 }
                 .Some(x.key.clone())
             }
@@ -410,12 +410,12 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag, n:
 
 pub fn connect(req: http.Request) -> http.Response needs { native.Db, Doors, Now, Bell, Minding, Brought } fails { native.DbTrouble, No } {
     let t = read_typed(req, .None)?
-    if t.id is .Some(_) { fail bad("id", "To change a connection, send this with PUT to its own address.") }
+    if t.id is .Some(_) { fail bad("id", "To change a connection, use PUT /api/connections/ID") }
     let all = store.connections()?
     let same = all.filter({ c => c.connection.part == t.part.id })
     // An answer that got lost is asked for again, and that must not connect it twice.
     if same.find({ c => c.settings == t.settings }) is .Some(c) { return answer(said(c, store.lists_begun()?)) }
-    if t.part.role is .Catalogue && !same.is_empty() { fail No { status: 409, code: "connected", said: "${t.part.name} is connected already. Change that one instead." } }
+    if t.part.role is .Catalogue && !same.is_empty() { fail No { status: 409, code: "connected", said: "${t.part.name} is already connected" } }
     let id = if t.part.role is .Requests { store.connect_list(t.part.id, call_it(t, all), t.settings, t.begin ?? .Careful, Now.seconds())? } else { store.connect(t.part.id, call_it(t, all), t.settings, Now.seconds())? }
     // From this moment on it is told of every file, however long it takes until it answers for the first time.
     if t.part.role is .MediaServer { let _ = store.server_state(id)? }
@@ -440,14 +440,14 @@ fn kept_now(id: u64) -> http.Response needs { native.Db, Bell, Minding } fails {
     store.asked(id)?
     Minding.look(id)
     Bell.changed(["connections", "health"])
-    let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }
+    let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "No longer connected" } }
     answer(said(c, store.lists_begun()?))
 }
 
 /// A catalogue stays, because without one nothing has a name. It forgets what was filled in.
 pub fn disconnect(req: http.Request, home: str) -> http.Response needs { native.Db, Now, Bell, Minding } fails { native.DbTrouble, No } {
     let id = number_in(req)?
-    let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }
+    let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "No longer connected" } }
     if part_of(c.connection.part) is .Some(p) && p.role is .Catalogue {
         store.reconnect(id, p.name, Map.new(), Now.seconds())?
         Minding.look(id)
@@ -465,13 +465,13 @@ pub fn put_in_order(req: http.Request) -> http.Response needs { native.Db, Bell 
     let role = ""
     for i in 0..ids.len() {
         let id = ids[i]
-        let c = all.find({ x => x.connection.id.n == id }) ?? { fail bad("ids", "$id is not connected any more.") }
-        for j in 0..i { if ids[j] == id { fail bad("ids", "$id is in there twice.") } }
+        let c = all.find({ x => x.connection.id.n == id }) ?? { fail bad("ids", "$id is no longer connected") }
+        for j in 0..i { if ids[j] == id { fail bad("ids", "$id is listed twice") } }
         let r = said(c, []).role
-        if i > 0 && r != role { fail bad("ids", "Only things of one kind can be put in order.") }
+        if i > 0 && r != role { fail bad("ids", "Connections must be of one kind") }
         role = r
     }
-    if all.count({ x => said(x, []).role == role }) != ids.len() { fail bad("ids", "Name all of that kind, so that it is clear where each goes.") }
+    if all.count({ x => said(x, []).role == role }) != ids.len() { fail bad("ids", "All connections of that kind are required") }
     store.order_connections(ids)?
     Bell.changed(["connections"])
     answer(Nothing {})

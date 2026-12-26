@@ -67,7 +67,7 @@ pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: V
             }
             .Program => {
                 programs = true
-                r.ignored.push(Ignored { path: p.path.clone(), why: "A program. It is never opened." })
+                r.ignored.push(Ignored { path: p.path.clone(), why: "Program" })
             }
             .Packed => packed = true
             .Disc => discs = true
@@ -76,14 +76,14 @@ pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: V
         }
     }
     if videos.is_empty() {
-        r.fault = if programs { unfit("It holds a program and no video.") } else if packed { unfit("It holds packed files and no video.") } else if discs { unfit("It is a copy of a disc, not a video.") } else { unfit("It holds no video.") }
+        r.fault = if programs { unfit("Program, no video") } else if packed { unfit("Packed files, no video") } else if discs { unfit("Disc copy, not a video") } else { unfit("No video") }
         return r
     }
     let all = siblings.map({ s => Entry { path: s.path.clone(), bytes: s.bytes } })
     for i in videos { all.push(Entry { path: pieces[i].path.clone(), bytes: pieces[i].bytes }) }
     let mains: Vec<u64> = []
     for i in videos {
-        if is_extra(Entry { path: pieces[i].path.clone(), bytes: pieces[i].bytes }, all, biggest, t) { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "A sample or an extra." }) } else { mains.push(i) }
+        if is_extra(Entry { path: pieces[i].path.clone(), bytes: pieces[i].bytes }, all, biggest, t) { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "Sample or extra" }) } else { mains.push(i) }
     }
     // The biggest first, so that of two files for one unit the better one is met first.
     mains.sort_by({ (a: u64, b: u64) -> Ordering => {
@@ -94,7 +94,7 @@ pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: V
     let others = siblings.filter({ s => !is_extra(Entry { path: s.path.clone(), bytes: s.bytes }, all, biggest, t) })
     let alone = mains.len() == 1 && others.is_empty()
     if t.name.kind == .Film { sort_film(mut r, ordered, needed, others, pieces, mains) } else { sort_show(mut r, ordered, needed, alone, pieces, mains) }
-    if r.fault is .None && r.take.is_empty() && r.unsure.is_empty() { r.fault = unfit("It holds nothing that is missing.") }
+    if r.fault is .None && r.take.is_empty() && r.unsure.is_empty() { r.fault = unfit("Nothing that is missing") }
     for p in pieces { if sort_of(p.path) == .Captions { sort_captions(mut r, p, alone) } }
     r
 }
@@ -103,7 +103,7 @@ fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, others: V
     if mains.is_empty() { return }
     let parts = mains.count({ i => part_of(pieces[i].path) > 0 }) + others.count({ s => part_of(s.path) > 0 })
     if parts > 1 {
-        r.fault = unfit("The film is in $parts pieces.")
+        r.fault = unfit("Film is split into $parts files")
         return
     }
     let first = pieces[mains[0]]
@@ -112,15 +112,15 @@ fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, others: V
         return
     }
     if !ordered.any({ u => needed.contains(u) }) {
-        r.ignored.push(Ignored { path: first.path.clone(), why: "The film is here already." })
+        r.ignored.push(Ignored { path: first.path.clone(), why: "Film is already here" })
         return
     }
     if others.any({ s => s.bytes > first.bytes }) {
-        r.ignored.push(Ignored { path: first.path.clone(), why: "Smaller than the film itself." })
+        r.ignored.push(Ignored { path: first.path.clone(), why: "Smaller than the film" })
         return
     }
     r.take.push(Taking { path: first.path.clone(), units: ordered.clone(), bytes: first.bytes })
-    for i in mains { if i != mains[0] { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "Smaller than the film itself." }) } }
+    for i in mains { if i != mains[0] { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "Smaller than the film" }) } }
 }
 /// "film.cd2.avi" is part 2. 0: a whole one.
 fn part_of(path: str) -> u64 {
@@ -150,11 +150,11 @@ fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, alone: bo
             continue
         }
         if holds.all({ u => had.contains(u) }) {
-            r.ignored.push(Ignored { path: p.path.clone(), why: "A bigger file has the same episode." })
+            r.ignored.push(Ignored { path: p.path.clone(), why: "Larger file has the same episode" })
             continue
         }
         if !holds.any({ u => needed.contains(u) && !had.contains(u) }) {
-            r.ignored.push(Ignored { path: p.path.clone(), why: "Nobody is waiting for this one." })
+            r.ignored.push(Ignored { path: p.path.clone(), why: "Not requested" })
             continue
         }
         had.append_cloned(holds)
@@ -162,7 +162,7 @@ fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, alone: bo
     }
     // Nobody needs to be asked about what is left over when everything has come.
     if !ordered.any({ u => needed.contains(u) && !had.contains(u) }) {
-        for path in std.mem.replace(mut r.unsure, []) { r.ignored.push(Ignored { path: path.clone(), why: "Everything that was ordered is here without it." }) }
+        for path in std.mem.replace(mut r.unsure, []) { r.ignored.push(Ignored { path: path.clone(), why: "Not needed" }) }
     }
 }
 
@@ -181,13 +181,13 @@ fn sort_captions(mut r: Sorted, p: Piece, alone: bool) -> () {
     let tail = behind(name, stem) ?? name.clone()
     let language = language_behind(tail)
     if of == "" || language == "" {
-        r.ignored.push(Ignored { path: p.path.clone(), why: if of == "" { "Subtitles for nothing that was taken." } else { "Subtitles that do not say their language." } })
+        r.ignored.push(Ignored { path: p.path.clone(), why: if of == "" { "Subtitles without a video" } else { "Subtitle language unknown" } })
         return
     }
     let deaf = has_word(tail, "sdh") || has_word(tail, "cc") || has_word(tail, "hi")
     let foreign = has_word(tail, "forced") || has_word(tail, "foreign")
     if r.captions.any({ c => c.of == of && c.language == language && c.for_deaf == deaf && c.foreign_only == foreign }) {
-        r.ignored.push(Ignored { path: p.path.clone(), why: "There are others in the same language." })
+        r.ignored.push(Ignored { path: p.path.clone(), why: "Same language already there" })
         return
     }
     r.captions.push(Beside { path: p.path.clone(), of, language, for_deaf: deaf, foreign_only: foreign })
@@ -311,10 +311,10 @@ pub fn doubt(t: Title, units: Vec<Unit>, o: Order, bytes: u64, p: Probe) -> Opti
     not_as_promised(t, units, o, bytes, p)
 }
 fn broken(bytes: u64, p: Probe) -> Option<arrtery.Fault> {
-    if p.width == 0 || p.height == 0 { return .Some(arrtery.Fault { flaw: .Damaged, said: "It has no picture." }) }
-    if p.length_ms == 0 { return .Some(arrtery.Fault { flaw: .Damaged, said: "It does not say how long it is, so it is cut short." }) }
+    if p.width == 0 || p.height == 0 { return .Some(arrtery.Fault { flaw: .Damaged, said: "No picture" }) }
+    if p.length_ms == 0 { return .Some(arrtery.Fault { flaw: .Damaged, said: "Incomplete, length unknown" }) }
     // Some programs count a little wrong. A hundredth of a film is a minute.
-    if p.missing > bytes / 100 { return .Some(arrtery.Fault { flaw: .Damaged, said: "The end of it is missing: ${said_bytes(p.missing)}." }) }
+    if p.missing > bytes / 100 { return .Some(arrtery.Fault { flaw: .Damaged, said: "Incomplete, ${said_bytes(p.missing)} missing" }) }
     .None
 }
 /// Whether it runs for another time than the lists say, by so much that it can hardly be the same thing.
@@ -327,8 +327,8 @@ fn wrong_length(t: Title, units: Vec<Unit>, p: Probe) -> Option<arrtery.Fault> {
     // Of two episodes one is exactly half, and it is never both of them.
     let short = if units.len() > 1 { minutes * 3 < long.least * 2 } else { minutes * 2 < long.least }
     if known || t.name.kind == .Film {
-        if short { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.least}.") }
-        if minutes > long.most * 5 / 2 + 10 { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.most}.") }
+        if short { return unfit("Runs ${said_minutes(minutes)}, expected about ${long.least}") }
+        if minutes > long.most * 5 / 2 + 10 { return unfit("Runs ${said_minutes(minutes)}, expected about ${long.most}") }
     }
     .None
 }
@@ -336,16 +336,16 @@ fn wrong_length(t: Title, units: Vec<Unit>, p: Probe) -> Option<arrtery.Fault> {
 fn not_as_promised(t: Title, units: Vec<Unit>, o: Order, bytes: u64, p: Probe) -> Option<arrtery.Fault> {
     if !p.stands_in {
         let minutes = p.length_ms / 60_000
-        if bytes / std.num.max(p.length_ms / 1000, 1) < LEAST_BYTES_PER_SECOND { return unfit("At ${said_bytes(bytes)} for ${said_minutes(minutes)} it cannot be a real picture.") }
+        if bytes / std.num.max(p.length_ms / 1000, 1) < LEAST_BYTES_PER_SECOND { return unfit("Too small, ${said_bytes(bytes)} for ${said_minutes(minutes)}") }
         // A post of forty billion bytes with a tiny video in it is a trick.
         let share = std.u64.saturating_mul(o.bytes / std.num.max(o.holds, 1), std.num.max(units.len(), 1))
-        if bytes < share / 3 { return unfit("It is ${said_bytes(bytes)}, much smaller than the upload said.") }
+        if bytes < share / 3 { return unfit("Only ${said_bytes(bytes)}, much smaller than announced") }
     }
     if o.look is .Some(says) && Look.from_picture(p.width, p.height) is .Some(is_really) && step_of(is_really) < step_of(says) {
-        return unfit("It says ${says.text()} and is only ${is_really.text()}.")
+        return unfit("Named ${says.text()}, is only ${is_really.text()}")
     }
     // Films from before there was sound may really have none.
-    if p.silent && !(t.name.year is .Some(y) && y < 1930) { return unfit("There is nothing to hear in it.") }
+    if p.silent && !(t.name.year is .Some(y) && y < 1930) { return unfit("No sound") }
     .None
 }
 fn said_minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } }

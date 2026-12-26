@@ -23,7 +23,7 @@ fn end_of(all: Joined, files: Vec<File>) -> End needs { Folder } fails { Trouble
     let last = files[files.len() - 1].name
     let n = least(all.size, 65_557)
     let b = all.read(files, all.size - n, n)?
-    let i = if n < 22 { fail damaged("It ends too early.", last) } else { n - 21 }
+    let i = if n < 22 { fail damaged("Truncated", last) } else { n - 21 }
     while i > 0 {
         i -= 1
         if le(b, i, 4) != 0x0605_4B50 || i + 22 + le(b, i + 20, 2) > n { continue }
@@ -38,7 +38,7 @@ fn end_of(all: Joined, files: Vec<File>) -> End needs { Folder } fails { Trouble
         }
         return e
     }
-    fail Trouble { what: if files.len() > 1 { .Missing } else { .Damaged }, said: "The list of what is in it is not there.", file: last.clone() }
+    fail Trouble { what: if files.len() > 1 { .Missing } else { .Damaged }, said: "File list missing", file: last.clone() }
 }
 /// Where a file of the set begins. Sets that were cut by zip programs count from there, others from the very beginning.
 fn Joined.start_of(j: Joined, disk: u64, files: u64) -> u64 {
@@ -54,9 +54,9 @@ fn called_first(files: Vec<File>) -> str { "${without_end(files[files.len() - 1]
 fn list_of(all: Joined, files: Vec<File>, most: u64) -> Vec<Zipped> needs { Folder } fails { Trouble } {
     let e = end_of(all, files)?
     let cut = e.disk > 0 && e.disk < files.len()
-    if e.last > 0 && e.last + 1 != files.len() { fail Trouble { what: .Missing, said: "Some of its files are not there.", file: called_first(files) } }
-    if e.size > MOST_SAID { fail unsafely("It says far too much of itself.") }
-    if e.count > plus(most, most) { fail too_much("There are more than $most files in it.") }
+    if e.last > 0 && e.last + 1 != files.len() { fail Trouble { what: .Missing, said: "A volume is missing", file: called_first(files) } }
+    if e.size > MOST_SAID { fail unsafely("Oversized header") }
+    if e.count > plus(most, most) { fail too_much("More than $most files") }
     let from = plus(if cut { all.start_of(e.disk, files.len()) } else { 0 }, e.at)
     if plus(from, e.size) > all.size { fail cut_off(files) }
     let h = Header.of(all.read(files, from, e.size)?)
@@ -126,7 +126,7 @@ fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
     order.sort_by({ (a: u64, b: u64) -> std.Ordering => list[a].at.cmp(list[b].at) })
     let end: u64 = 0
     for i in order {
-        if list[i].at < end { fail unsafely("Two files in it lie on top of each other.") }
+        if list[i].at < end { fail unsafely("Overlapping files") }
         end = plus(plus(list[i].at, 30), list[i].packed)
     }
     let f = Feed.new(files)
@@ -134,11 +134,11 @@ fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
     for z in list {
         if z.name.ends_with("/") || (z.size == 0 && (z.name.ends_with("\\") || z.about & 16 != 0)) { continue }
         let kind = z.about >> 28
-        let why = if !z.unix || kind is 0 | 8 { "" } else if kind == 0xA { "It is a link." } else if kind == 4 { continue } else { "It is a device, not a file." }
+        let why = if !z.unix || kind is 0 | 8 { "" } else if kind == 0xA { "Link" } else if kind == 4 { continue } else { "Device file" }
         let to = plan.target(mut w, z.name, .Some(z.size), if z.checked { .Crc { want: z.sum } } else { .Nothing }, why)
         if !to.wanted { continue }
         let (locked, begun) = (z.flags & 1 != 0, ring.now)
-        if z.flags & 0x40 != 0 { fail foreign("It is locked in a way of PKWARE's own.") }
+        if z.flags & 0x40 != 0 { fail foreign("PKWARE encryption") }
         loop {
             let d = Drain.new(j, t)
             d.start([to.clone()])
@@ -155,7 +155,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
     let name = f.files[f.files.len() - 1].name.clone()
     if plus(z.at, 30) > all.size { fail cut_off(f.files) }
     let here = all.read(f.files, z.at, 30)?
-    if le(here, 0, 4) != 0x0403_4B50 { fail damaged("${z.name} does not begin where it should.", name) }
+    if le(here, 0, 4) != 0x0403_4B50 { fail damaged("Invalid position of ${z.name}", name) }
     let from = z.at + 30 + le(here, 26, 2) + le(here, 28, 2)
     let packed = all.pieces(from, z.packed)
     if packed.is_empty() && z.packed > 0 { fail cut_off(f.files) }
@@ -174,7 +174,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
     }
     if !ring.any() { fail no_password() }
     if z.strong == 0 {
-        if z.packed < 12 { fail damaged("It ends too early.", name) }
+        if z.packed < 12 { fail damaged("Truncated", name) }
         // Twelve bytes stand in front, of which the last is known.
         let check = if z.flags & 8 != 0 { le(here, 10, 2) >> 8 } else { (z.sum >> 24).to_u64() }
         loop {
@@ -189,7 +189,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
         return unzip_how(mut f, z, mut d, mut w, memory)?
     }
     let size = 8 + z.strong * 8
-    if z.packed < size / 2 + 12 { fail damaged("It ends too early.", name) }
+    if z.packed < size / 2 + 12 { fail damaged("Truncated", name) }
     let front = all.read(f.files, from, size / 2 + 2)?
     let secret = ring.checked(.Zip { size }, front.view_of()[0..size / 2], front.view_of()[size / 2..])?
     f.start(all.pieces(from + size / 2 + 2, z.packed - size / 2 - 12))
@@ -203,7 +203,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
         f.more()?
     }
     let end = all.read(f.files, from + z.packed - 10, 10)?
-    if f.seal is .Some(s) && s.says() != end { fail damaged("The checksum of ${z.name} is wrong.", name) }
+    if f.seal is .Some(s) && s.says() != end { fail damaged("Wrong checksum for ${z.name}", name) }
     d.finish(mut w)?
 }
 fn unzip_how(mut f: Feed, z: Zipped, mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
@@ -222,9 +222,9 @@ fn unzip_how(mut f: Feed, z: Zipped, mut d: Drain, mut w: Work, memory: u64) -> 
             f.at += 9
             unlzma(mut f, front.view_of()[4..], mut d, mut w, memory)?
         }
-        93 => fail foreign("It is packed as Zstandard.")
-        98 => fail foreign("It is packed as PPMd.")
-        _ => fail foreign("It is packed in a way that arrtery does not know.")
+        93 => fail foreign("Zstandard compression")
+        98 => fail foreign("PPMd compression")
+        _ => fail foreign("Unknown compression")
     }
     if !d.waits { d.finish(mut w)? }
 }

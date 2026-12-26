@@ -28,7 +28,7 @@ fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk,
     if store.roots()?.find({ r => r.path == top }) is .Some(r) {
         let g = look_at(r.path, what_is_in(r.id))
         if g.snag is .Some(s) { fail s.clone() }
-        if r.mark != "" && g.mark != r.mark { fail arrtery.Snag { cause: .Storage, said: "The disk with your ${what_is_in(r.id)} is not there, or it is another one. $WAITS" } }
+        if r.mark != "" && g.mark != r.mark { fail arrtery.Snag { cause: .Storage, said: "Disk for ${what_is_in(r.id)} not found. $WAITS" } }
     }
     let _ = native.Disk.folder(path) catch { t => fail in_words(t, "downloads") }
     path
@@ -42,7 +42,7 @@ fn be_sure_of(path: str, g: Ground) needs { native.Db, std.sys.Fs, std.sys.Rando
     let mark = store.setting(place_key(path))? ?? ""
     match judge(mark, g) {
         .Ours => {}
-        .Other => fail arrtery.Snag { cause: .Storage, said: if g.mark != "" { "The folder where files are while they come, $path, is on another disk than before. $WAITS" } else { "The folder where files are while they come, $path, is empty, and it was not. Is its disk connected? $WAITS If somebody emptied it, make a folder in it, whatever it is called, and arrtery goes on." } }
+        .Other => fail arrtery.Snag { cause: .Storage, said: if g.mark != "" { "$path is on a different disk than before. $WAITS" } else { "$path is suddenly empty. Reconnect its disk, or if you emptied it, create any folder in it." } }
         // Somebody tidied up, and what else is there says that it is the right one.
         .Lost => { let _ = leave_mark(path, mark) }
         .Unmarked => {
@@ -95,7 +95,7 @@ fn clear_up(ids: Vec<u64>, home: str) needs { native.C, native.Db, native.Disk, 
 fn clear_once(id: u64, left: str, home: str) needs { native.C, native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
     let l = std.json.decode<Left>(left) catch { _ => { store.cleared(id)?; return } }
     // Of a disk that is away nobody can say that there is nothing left on it.
-    let away = arrtery.Snag { cause: .Storage, said: "The disk with ${l.path} is not there." }
+    let away = arrtery.Snag { cause: .Storage, said: "${l.path} not found. Is its disk connected?" }
     if store.setting(place_key(l.path))? is .Some(mark) && read_mark(l.path) != mark { fail away }
     if l.own && store.roots()?.find({ r => r.path == above_of(l.path) }) is .Some(r) && r.mark != "" && read_mark(r.path) != r.mark { fail away }
     clear_after(id, l.part, l.path, home)?
@@ -114,25 +114,25 @@ fn fitness_of(named: str, home: str) -> Fitness needs { native.Db, native.Disk, 
     let path = workplace(named, home)?
     let own = named.trim() == ""
     if !own {
-        if !path.starts_with("/") { return Fitness { no: "That is not a whole path. It should look like /media/downloads." } }
+        if !path.starts_with("/") { return Fitness { no: "Enter a full path, such as /media/downloads" } }
         for r in store.roots()? {
             // Whatever lies in there is taken for something of the library, half downloads as well.
-            if is_within(path, r.path) || is_within(r.path, path) { return Fitness { no: "That is where your ${what_is_in(r.id)} are. Choose a folder beside it, or leave this empty." } }
+            if is_within(path, r.path) || is_within(r.path, path) { return Fitness { no: "That is your ${what_is_in(r.id)} folder. Choose another, or leave this empty." } }
         }
-        if is_within(path, home) || is_within(home, path) { return Fitness { no: "That is where arrtery keeps what it knows. Choose another folder." } }
+        if is_within(path, home) || is_within(home, path) { return Fitness { no: "That is arrtery's own folder. Choose another." } }
     }
     // One that arrtery makes itself is made when it is needed, and lies on the same disk as the folder around it.
     let at = if own { above_of(path) } else { path.clone() }
     let g = look_at(at, "downloads")
-    if g.snag is .Some(s) { return Fitness { no: if s.cause == .Storage && !own { "There is no folder $path on the machine arrtery runs on. Make it first, or leave this empty." } else { s.said.clone() } } }
-    if !g.writable { return Fitness { no: "arrtery may not write in $at. Give the user it runs as permission to." } }
+    if g.snag is .Some(s) { return Fitness { no: if s.cause == .Storage && !own { "No folder $path on the server. Create it, or leave this empty." } else { s.said.clone() } } }
+    if !g.writable { return Fitness { no: "No permission to write in $at" } }
     let hints: Vec<str> = []
     if g.doubt != "" { hints.push(g.doubt.clone()) }
     let left = core.Space { free: g.free ?? ROOMY * 9, total: g.total }.left()
-    if g.total > 0 && left < ROOMY { hints.push("There is room for ${left / 1_000_000_000} GB in $at. While something is unpacked it is there twice, so what is larger than half of that waits until there is more room.") }
+    if g.total > 0 && left < ROOMY { hints.push("${left / 1_000_000_000} GB free in $at, enough for downloads up to half that size") }
     if turns(g.disk) {
         let mates = store.roots()?.filter({ r => (try follow(r.path)) is .Ok(s) && s.dev == g.disk }).map({ r => what_is_in(r.id) })
-        if !mates.is_empty() { hints.push("Files come in on the disk that your ${std.text.join(mates, " and ")} are on, and it is a turning one. That works. But while something is unpacked, a film that somebody watches from it may stutter. If you have a faster disk with enough room, name a folder on it under “Where files are while they come”.") }
+        if !mates.is_empty() { hints.push("Hard disk shared with your ${std.text.join(mates, " and ")}: playback may stutter while unpacking. A faster disk can be set under “Folder for unfinished downloads”.") }
     }
     Fitness { no: "", hints }
 }

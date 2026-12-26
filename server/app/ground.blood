@@ -4,7 +4,7 @@
 namespace app
 
 /// The file at the top of every folder arrtery looks after. A disk that goes away takes it along, and the empty folder
-/// it leaves behind does not have it. docs/architecture.md, "Folders that come and go", has the whole story.
+/// it leaves behind does not have it.
 pub const MARK_FILE: str = ".arrtery-folder"
 
 pub struct Ground {
@@ -25,14 +25,14 @@ pub fn look_at(path: str, what: str) -> Ground needs { native.Disk, std.sys.Fs }
 }
 
 /// The same words for everything that goes away and comes back.
-const WAITS: str = "Nothing is deleted. arrtery waits for it to come back."
+const WAITS: str = "Reconnect it to resume."
 
 fn gone(kind: std.sys.IoKind, path: str, what: str) -> arrtery.Snag {
     match kind {
-        .NotFound => arrtery.Snag { cause: .Storage, said: "The disk with your $what is not there. $WAITS" }
-        .Denied => arrtery.Snag { cause: .Setup, said: "arrtery may not look into $path. Give the user it runs as permission to read and write there." }
-        .NotDir => arrtery.Snag { cause: .Setup, said: "$path is not a folder." }
-        _ => arrtery.Snag { cause: .Storage, said: "The disk with your $what does not answer. $WAITS" }
+        .NotFound => arrtery.Snag { cause: .Storage, said: "Disk for $what not found. $WAITS" }
+        .Denied => arrtery.Snag { cause: .Setup, said: "No permission to read $path" }
+        .NotDir => arrtery.Snag { cause: .Setup, said: "$path is not a folder" }
+        _ => arrtery.Snag { cause: .Storage, said: "Disk for $what is not responding. $WAITS" }
     }
 }
 
@@ -43,12 +43,12 @@ fn look_closer(path: str, what: str) -> Ground needs { native.Disk, std.sys.Fs }
     let levels = levels_to(path)?
     let missing = unmounted(levels, empty, std.sys.Fs.read_text("/etc/fstab") ?? "")
     if missing is .Some(m) && m.sure {
-        return Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said: "The disk or share that belongs at ${m.at} is not connected. $WAITS" }) }
+        return Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said: "Nothing is mounted at ${m.at}. $WAITS" }) }
     }
     let (free, total): (Option<u64>, u64) = match (try native.Disk.room(path)) { .Ok(r) => (.Some(r.free), r.total), .Err(_) => (.None, 0) }
     Ground {
         there: true, writable: native.Disk.may_write(path) ?? false, free, total, disk: levels[levels.len() - 1].disk, empty, mark: read_mark(path)
-        doubt: if missing is .Some(m) { "Nothing seems to be connected at ${m.at}. If your $what are on another disk or machine, connect that first. Otherwise everything new goes onto the disk that arrtery itself runs from." } else { "" }
+        doubt: if missing is .Some(m) { "Nothing is mounted at ${m.at}, new $what go to the system disk" } else { "" }
     }
 }
 

@@ -4,7 +4,6 @@
 use super::naming;
 use super::questions::{Sheet, about};
 use crate::api::types::*;
-use crate::form::Maybe;
 use crate::look::parts::{Button, Loud, hair, sign};
 use crate::look::{Look, icons, motion};
 use crate::model::Model;
@@ -14,6 +13,10 @@ use rune::{El, Tx, col, row};
 /// The question about one season of a show.
 pub fn key(title: u64, season: Option<u32>) -> String {
     format!("videos-{title}-{}", season.map_or_else(|| "none".into(), |s| s.to_string()))
+}
+/// What is the matter with so many videos.
+pub fn unclear(videos: u64) -> &'static str {
+    if videos == 1 { "Episode unclear" } else { "Episodes unclear" }
 }
 /// "season 2", as it stands within a sentence.
 pub fn season_of(season: Option<u32>) -> Option<String> {
@@ -40,9 +43,9 @@ fn short(name: &str, title: &str) -> String {
 fn in_words(units: &[&UnitName]) -> (String, String) {
     let names: Vec<String> = units.iter().map(|u| u.title.clone().unwrap_or_else(|| words::label(&u.label))).collect();
     let places: Vec<String> = units.iter().map(|u| words::label(&u.label)).collect();
-    let here = if units.iter().all(|u| u.here) { ". You have this one already" } else { "" };
-    let place = words::listed(&places);
-    (words::listed(&names), if names == places { here.trim_start_matches(". ").to_owned() } else { format!("{place}{here}") })
+    let here = units.iter().all(|u| u.here).then(|| "In library".to_owned());
+    let place = (names != places).then(|| words::listed(&places));
+    (words::listed(&names), words::side_by_side(&place.into_iter().chain(here).collect::<Vec<_>>()))
 }
 
 /// More than these are folded away: with forty of them nobody finds the button.
@@ -67,7 +70,7 @@ pub fn sheet(m: &Model, l: &Look, t: &TitleRef, d: &Doubts) -> Sheet {
     let head = named(&t.title, d.season);
     let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| m.settle_matches(id, vec![(name.to_owned(), units)], tx);
     let one = |v: &Unsure, said: &str| Sheet {
-        ask: "Which episode is this?".into(),
+        ask: unclear(1).into(),
         what: about(l, Some((m, t)), &icons::FOLDER, &head, said, std::slice::from_ref(&v.name), 1),
         body: vec![naming::which(m, l, id, &v.could_be, tell, &v.name)],
         never: None,
@@ -76,7 +79,7 @@ pub fn sheet(m: &Model, l: &Look, t: &TitleRef, d: &Doubts) -> Sheet {
         [v] if v.likely.len() < 2 => return one(v, &v.said),
         [v, rest @ ..] if d.alike => {
             let more = words::count(rest.len() as i64, "more video");
-            return one(v, &format!("{} The same is true of {more} beside it, and what you say here is for all of them.", d.said));
+            return one(v, &format!("{}\nApplies to {more} too", d.said));
         }
         _ => {}
     }
@@ -87,48 +90,28 @@ pub fn sheet(m: &Model, l: &Look, t: &TitleRef, d: &Doubts) -> Sheet {
     let known: Vec<(String, Vec<u64>)> = all.iter().filter_map(|v| Some((v.name.clone(), m.taken_for(v)?))).collect();
     let open = m.hand.is_open("all-videos") || many <= AT_ONCE + 2;
     let shown = all.iter().take(if open { many } else { AT_ONCE }).map(|v| video(m, l, t, v));
-    let list = col().key("videos").role("list").label("What each of them is").w_full().children(shown.collect::<Vec<_>>()).child(hair(l));
+    let list = col().key("videos").role("list").label("Videos").w_full().children(shown.collect::<Vec<_>>()).child(hair(l));
     let mut body = vec![list];
     if !open {
-        let more = Button::new("all-videos", format!("Show all {}", words::thousands(many as i64)), Loud::Soft).small();
+        let more = Button::new("all-videos", format!("All {}", words::thousands(many as i64)), Loud::Soft).small();
         body.push(row().w_full().child(more.go(l, |m: &mut Model| m.hand.turn("all-videos"))));
     }
-    if known.is_empty() {
-        body.push(l.soft("Press one to say which episode it is. You can stop at any time: what you have said is kept."));
-    } else {
+    if !known.is_empty() {
         let left = many - known.len();
-        let words = match (left, known.len()) {
-            (0, 2) => "Yes, both of them".to_owned(),
-            (0, n) => format!("Yes, all {n}"),
-            (_, 1) => "Take this one".to_owned(),
-            (_, n) => format!("Take these {n}"),
-        };
+        let words = if left == 0 { "Confirm all".to_owned() } else { format!("Confirm {}", known.len()) };
         let go = Button::new("main", words, Loud::Main)
             .full(!l.wide)
             .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, known.clone(), tx));
-        let rest = (left > 0).then(|| {
-            let one = if left == 1 { "The other one stays".to_owned() } else { format!("The other {left} stay") };
-            l.small(format!("{one} in question. Press it to say what it is, now or another time."))
-        });
-        body.push(col().w_full().gap(10.0).child(row().w_full().child(go)).child_if(rest));
+        body.push(row().w_full().child(go));
     }
     let names: Vec<(String, Vec<u64>)> = d.videos.iter().map(|v| (v.name.clone(), vec![])).collect();
-    let never = Button::new("never", "Leave them all alone", Loud::Plain)
+    let never = Button::new("never", "Ignore all", Loud::Plain)
         .small()
-        .label(format!("Leave all {many} alone. They stay where they are, and arrtery does not count them"))
+        .label(format!("Ignore all {many}"))
         .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, names.clone(), tx));
-    let likely = d.videos.iter().filter(|v| !v.likely.is_empty()).count();
     Sheet {
-        ask: if likely * 2 > many { "Is this what they are?" } else { "Which episodes are these?" }.into(),
-        what: about(
-            l,
-            Some((m, t)),
-            &icons::FOLDER,
-            &head,
-            &format!("{} It is about {}.", d.said, words::count(many as i64, "video")),
-            &[],
-            0,
-        ),
+        ask: unclear(many as u64).into(),
+        what: about(l, Some((m, t)), &icons::FOLDER, &head, &d.said, &[], 0),
         body,
         never: Some(never),
     }
@@ -147,14 +130,14 @@ fn video(m: &Model, l: &Look, t: &TitleRef, v: &Unsure) -> El {
     };
     let all_of_it = m.title.get(&id).and_then(|t| t.value.as_ref());
     let (first, second) = match chosen {
-        Some(units) if units.is_empty() => ("Left alone".to_owned(), "It is none of them".to_owned()),
+        Some(units) if units.is_empty() => ("Ignored".to_owned(), String::new()),
         Some(units) if named.len() < units.len() => {
             let found = all_of_it.into_iter().flat_map(|t| &t.seasons).flat_map(|s| s.units.iter().map(move |u| (s.number, u)));
             let named: Vec<(u32, &Unit)> = found.filter(|(_, u)| units.contains(&u.id)).collect();
             let place = named.first().and_then(|(s, u)| Some(format!("{}, episode {}", words::capital(&season_of(Some(*s))?), u.episode?)));
             (words::listed(&named.iter().map(|(_, u)| u.title.clone()).collect::<Vec<_>>()), place.unwrap_or_default())
         }
-        _ if named.is_empty() => ("Nobody can tell".to_owned(), "Press to say which one it is".to_owned()),
+        _ if named.is_empty() => ("Unknown".to_owned(), String::new()),
         _ => in_words(&named),
     };
     let unknown = chosen.is_none() && v.likely.is_empty();
@@ -164,7 +147,7 @@ fn video(m: &Model, l: &Look, t: &TitleRef, v: &Unsure) -> El {
         .key("open")
         .role("button")
         .expanded(open)
-        .label(format!("{file}: {first}. {second}"))
+        .label(if second.is_empty() { format!("{file}: {first}") } else { format!("{file}: {first}, {second}") })
         .w_full()
         .min_h(56.0)
         .gap(12.0)

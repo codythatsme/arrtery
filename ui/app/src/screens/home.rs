@@ -1,4 +1,4 @@
-//! The front page. It opens with one sentence about tonight, and only then the rest.
+//! The front page. It opens with the title that matters most now and how it is, and only then the rest.
 
 use super::shell::scroller;
 use crate::api::types::*;
@@ -9,35 +9,38 @@ use crate::model::{Model, Route, Whose};
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
 
-/// What the page opens with, and the title it is about.
-fn opening(m: &Model, now: i64) -> (String, Option<TitleRef>) {
+/// What the page opens with: a title and how it is, or else the library. And whose poster stands beside it.
+struct Opening {
+    head: String,
+    state: Option<&'static str>,
+    about: Option<TitleRef>,
+    /// What brings it. How far that is stands under the title, and not a second time further down.
+    order: Option<String>,
+}
+fn opening(m: &Model, now: i64) -> Opening {
+    let title = |t: &TitleRef, state| Opening { head: t.title.clone(), state: Some(state), about: Some(t.clone()), order: None };
     let fresh = m.overview.value.as_ref().and_then(|o| o.fresh.first());
-    if let Some(f) = fresh.filter(|f| now - f.at < 3 * 86_400) {
-        let words = if f.found {
-            "Your library is here.".into()
-        } else if f.label.is_some() && f.recent {
-            format!("A new episode of {} is ready.", f.title.title)
-        } else {
-            format!("{} is ready to watch.", f.title.title)
-        };
-        return (words, Some(f.title.clone()));
+    if let Some(f) = fresh.filter(|f| now - f.at < 3 * 86_400 && !f.found) {
+        return title(&f.title, if f.label.is_some() && f.recent { "New episode" } else { "Ready to watch" });
     }
-    if let Some(s) = m.now.value.as_ref().and_then(|n| n.sittings.first()) {
-        return (format!("{} is watching {}.", s.who.name, s.title.title), Some(s.title.clone()));
+    if fresh.is_none_or(|f| now - f.at >= 3 * 86_400) {
+        if let Some(s) = m.now.value.as_ref().and_then(|n| n.sittings.first()) {
+            return title(&s.title, "Playing");
+        }
+        if let Some(o) = m.moving().find(|o| m.question_about(o).is_none()) {
+            return Opening { state: None, order: Some(o.key()), ..title(&o.title, "") };
+        }
     }
-    if let Some(o) = m.moving().find(|o| m.question_about(o).is_none()) {
-        return (format!("{} is on its way.", o.title.title), Some(o.title.clone()));
-    }
-    match &m.overview.value {
-        Some(o) if o.films.count + o.shows.count == 0 => ("Nothing here yet.".into(), None),
-        Some(_) => ("All is quiet.".into(), fresh.map(|f| f.title.clone())),
-        None => (String::new(), None),
-    }
+    let head = match &m.overview.value {
+        Some(o) if o.films.count + o.shows.count == 0 => "Library empty",
+        Some(_) => "Library",
+        None => "",
+    };
+    Opening { head: head.into(), state: None, about: fresh.map(|f| f.title.clone()), order: None }
 }
 
 pub fn view(m: &Model, l: &Look, now: i64) -> El {
-    let (words, about) = opening(m, now);
-    let day = words::part_of_day(m.clock, now);
+    let Opening { head, state, about, order } = opening(m, now);
 
     let failed = m.overview.failed.as_ref().filter(|_| m.overview.value.is_none()).map(|why| notice(l, "failed", None, &why.said()));
     let trouble = super::settings::trouble(m, l);
@@ -67,7 +70,9 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         })
     };
 
-    let words = col().key("opening").w_full().gap(if l.wide { 14.0 } else { 6.0 }).child(l.small_strong(day)).child(l.voice(words));
+    let words = col().key("opening").w_full().gap(8.0).child(l.voice(head)).child_if(state.map(|state| l.strong(state)));
+    let coming = m.moving().find(|o| Some(o.key()) == order).map(|o| super::activity::state(l, o, false, false).max_w(460.0));
+    let words = words.child_if(coming);
     let trouble = any.then_some(trouble.key("notices"));
     let wants = asked(m, l);
     // On a desk there is room beside the poster for the one thing that waits for an answer.
@@ -77,7 +82,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let beside_now = if l.wide && beside.is_none() && about.is_some() { super::watching::now(m, l, now, there) } else { None };
     let watching = if beside_now.is_none() { super::watching::now(m, l, now, l.inside()).map(|w| w.px(l.margin())) } else { None };
     let beside = beside.or(beside_now);
-    // The sentence comes before the picture: a poster takes a third of the window, and stands beside the words when a
+    // The words come before the picture: a poster takes a third of the window, and stands beside the words when a
     // phone is held sideways.
     let art_w = 188.0_f32.min(l.height / 3.0 / 1.5).max(72.0);
     let sideways = !l.wide && l.width > l.height && l.width >= 560.0;
@@ -90,12 +95,12 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
                 .gap(40.0)
                 .pt(10.0)
                 .child_if(trouble)
-                .child(col().w_full().gap(14.0).child(words).child(facts(m, l)))
+                .child(col().w_full().gap(14.0).child(words).child_if(facts(m, l)))
                 .child_if(beside),
         )
     } else if sideways {
         row().key("hero").w_full().px(l.margin()).pt(20.0).gap(28.0).items_start().child_if(art(128.0)).child(
-            col().key("beside").grow(1.0).shrink().gap(18.0).child_if(trouble).child(words).child(facts(m, l)).child_if(wants.take()),
+            col().key("beside").grow(1.0).shrink().gap(18.0).child_if(trouble).child(words).child_if(facts(m, l)).child_if(wants.take()),
         )
     } else {
         col()
@@ -107,12 +112,12 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
             .child_if(trouble)
             .child_if(art(art_w).map(|a| row().key("art").w_full().justify_center().child(a)))
             .child(words)
-            .child(facts(m, l))
+            .child_if(facts(m, l))
             // The one thing that waits for an answer comes before everything that is only nice to know.
             .child_if(wants.take().map(|w| w.pt(22.0)))
     };
 
-    let moving = moving(m, l);
+    let moving = moving(m, l, order.as_deref());
     let soon = soon(m, l, now);
     let weeks = weeks(m, l).or_else(|| watched(m, l));
     // With nothing on one side the other would hang in half the page.
@@ -145,28 +150,12 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 }
 
 /// One quiet line of numbers.
-fn facts(m: &Model, l: &Look) -> El {
-    let Some(o) = &m.overview.value else { return col() };
-    if o.films.count + o.shows.count == 0 {
-        return l.soft("What is in your folders shows up here as soon as arrtery knows what it is.").max_w(560.0);
-    }
+fn facts(m: &Model, l: &Look) -> Option<El> {
+    let o = m.overview.value.as_ref().filter(|o| o.films.count + o.shows.count > 0)?;
     let kinds = [(o.films.count, "film"), (o.shows.count, "show")];
-    // Nothing going on is how it should be, and worth a sentence.
-    let still = m.now.value.as_ref().is_some_and(|n| n.sittings.is_empty())
-        && m.orders.value.is_some()
-        && m.moving().next().is_none()
-        && m.wants.value.is_some()
-        && m.wanted().next().is_none()
-        // Something above this waits for a word, or for somebody to mend it.
-        && m.asked().is_empty()
-        && super::settings::trouble(m, l).is_none();
     let mut facts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|(n, one)| words::count(*n as i64, one)).collect();
     facts.extend(o.free_bytes.map(|b| format!("{} free", words::space(b))));
-    let facts = l.soft(facts.join(" · "));
-    if !still {
-        return facts;
-    }
-    col().w_full().gap(4.0).child(l.body("Nobody is watching, nothing is on its way, and nobody waits for an answer.")).child(facts)
+    Some(l.soft(facts.join(" · ")))
 }
 
 fn section(l: &Look, words: &str) -> El {
@@ -180,7 +169,7 @@ fn asked(m: &Model, l: &Look) -> Option<El> {
     }
     let most = if l.wide { 2 } else { 3 };
     let shown = wants.iter().take(most).map(|w| super::requests::want(m, l, w));
-    let mut out = section(l, "Waiting for your yes");
+    let mut out = section(l, "Requests");
     out = if l.wide {
         out.child(row().key("wants").w_full().gap(40.0).children(shown.map(|w| w.grow(1.0).flex_basis(0.0).shrink()).collect::<Vec<_>>()))
     } else {
@@ -198,8 +187,8 @@ fn asked(m: &Model, l: &Look) -> Option<El> {
     Some(out)
 }
 
-fn moving(m: &Model, l: &Look) -> Option<El> {
-    let all: Vec<&Order> = m.moving().collect();
+fn moving(m: &Model, l: &Look, above: Option<&str>) -> Option<El> {
+    let all: Vec<&Order> = m.moving().filter(|o| Some(o.key().as_str()) != above).collect();
     if all.is_empty() {
         return None;
     }
@@ -217,7 +206,7 @@ fn moving(m: &Model, l: &Look) -> Option<El> {
 
 fn fresh(m: &Model, l: &Look, now: i64) -> Option<El> {
     let o = m.overview.value.as_ref()?;
-    // The first one is the sentence at the top already.
+    // The first one is at the top already.
     let rest: Vec<&Fresh> = o.fresh.iter().skip(usize::from(o.fresh.first().is_some_and(|f| now - f.at < 3 * 86_400))).collect();
     if rest.is_empty() {
         return None;
@@ -225,7 +214,8 @@ fn fresh(m: &Model, l: &Look, now: i64) -> Option<El> {
     // Five across on a desk, and on a phone two and a bit, so it is plain that there are more.
     let w = if l.wide { ((l.inside() - 4.0 * 22.0) / 5.0).min(224.0) } else { 128.0 };
     // What was there before arrtery came is not new.
-    let heading = if rest.iter().all(|f| f.found) { "From your library" } else { "New here" };
+    let found = rest.iter().all(|f| f.found);
+    let heading = if found { "From your library" } else { "New" };
     let mut line =
         row().key("fresh-row").role("list").label(heading).w_full().gap(if l.wide { 22.0 } else { 14.0 }).px(l.margin()).scroll_x();
     for f in rest {
@@ -253,7 +243,8 @@ fn fresh(m: &Model, l: &Look, now: i64) -> Option<El> {
             ),
         );
     }
-    Some(col().key("fresh").w_full().gap(16.0).child(row().px(l.margin()).child(l.heading(heading))).child(line))
+    let heading = (!found).then(|| row().px(l.margin()).child(l.heading(heading)));
+    Some(col().key("fresh").w_full().gap(16.0).child_if(heading).child(line))
 }
 
 fn soon(m: &Model, l: &Look, now: i64) -> Option<El> {
@@ -305,7 +296,7 @@ fn soon(m: &Model, l: &Look, now: i64) -> Option<El> {
     Some(out)
 }
 
-/// Two weeks of watching: a sentence, and one bar a day. Today is still running, so it has the accent.
+/// Two weeks of watching: how long it was, and one bar a day. Today is still running, so it has the accent.
 fn weeks(m: &Model, l: &Look) -> Option<El> {
     let o = m.overview.value.as_ref()?;
     let most = o.days.iter().map(|d| d.minutes).max().filter(|m| *m > 0)?;
@@ -344,11 +335,11 @@ fn weeks(m: &Model, l: &Look) -> Option<El> {
             .key("weeks")
             .w_full()
             .gap(14.0)
-            .child(l.heading(format!("{} watched in two weeks", words::count(i64::from((total + 30) / 60), "hour"))))
+            .child(l.heading(format!("{} watched", words::count(i64::from((total + 30) / 60), "hour"))))
             .child(
                 col()
                     .role("img")
-                    .label(format!("Minutes watched on each of {} days. The most was {} in one day.", o.days.len(), words::length(most)))
+                    .label(format!("Watched on each of {} days, at most {}", o.days.len(), words::length(most)))
                     .w_full()
                     .gap(6.0)
                     .child(bars)
@@ -360,13 +351,13 @@ fn weeks(m: &Model, l: &Look) -> Option<El> {
 
 fn more_watched(l: &Look) -> El {
     let open = |m: &mut Model, tx: &mut Tx| m.go(Route::Watching(Whose::All), tx);
-    Button::new("watched", "Who watched what", Loud::Soft).small().go(l, open)
+    Button::new("watched", "History", Loud::Soft).small().go(l, open)
 }
 /// Two weeks without a play have no chart. What was watched before them is still worth finding.
 fn watched(m: &Model, l: &Look) -> Option<El> {
     let server = m.health.value.as_ref()?.connections.iter().any(|c| c.role == Role::MediaServer);
     let known = m.overview.value.as_ref().is_some_and(|o| o.films.count + o.shows.count > 0);
     let on = m.now.value.as_ref().is_some_and(|n| !n.sittings.is_empty());
-    let heading = if on { "Nothing else watched in two weeks" } else { "Nothing watched in two weeks" };
+    let heading = if on { "Nothing else lately" } else { "Nothing watched lately" };
     (server && known).then(|| col().key("weeks").w_full().gap(14.0).child(l.heading(heading)).child(row().child(more_watched(l))))
 }

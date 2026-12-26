@@ -39,7 +39,7 @@ fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sy
     if memory.with({ mut m => m.newer }) != newer { return listen(c, memory)? }
     let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }
     let f = facts_in(doc.root())
-    if f.get("torrents") is .None { fail snag(.Unclear, "Transmission did not say what it has.") }
+    if f.get("torrents") is .None { fail snag(.Unclear, "Transmission returned no list") }
     let all = arrtery.gather(f, "torrents", { t => Torrent.read(t) })
     // It has no word for a full disk: each torrent stops with an error when its turn comes. So while something is still to
     // come, whether there is room is worth another question.
@@ -72,19 +72,19 @@ fn is_full(c: Client, memory: std.sync.Mutex<Memory>) -> bool needs { arrtery.We
 
 fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: snag(cause, said) } }
 fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
-fn full() -> arrtery.Snag { snag(.Storage, "Transmission's disk is full, or not there.") }
+fn full() -> arrtery.Snag { snag(.Storage, "Transmission's disk is full or missing") }
 
 /// What is going on with it, in words. They change only when something does.
 fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Snag>) -> arrtery.State {
     let done = t.known && t.left == 0 && t.bytes > 0
     if t.status == 1 || t.status == 2 { return works("Checking what is there") }
     if done && (t.error != 3 || t.status != 0) { return .Done }
-    if t.status == 0 && t.error != 3 { return waits(.Paused, "Somebody stopped this one in Transmission.") }
+    if t.status == 0 && t.error != 3 { return waits(.Paused, "Stopped in Transmission") }
     if stands is .Some(s) { return .Waiting { on: s.clone() } }
-    if t.error == 3 { return waits(.Storage, "Transmission stopped this one. It says: “${t.said.trim()}”") }
-    if t.status == 3 { return waits(.Turn, "Others go first in Transmission.") }
-    if !t.known { return waits(.Supply, "It came as a magnet link, and nobody has said yet what is in it.") }
-    if nowhere { waits(.Supply, "Nobody who has it is there right now.") } else { works("Downloading") }
+    if t.error == 3 { return waits(.Storage, "Stopped by Transmission: “${t.said.trim()}”") }
+    if t.status == 3 { return waits(.Turn, "Queued in Transmission") }
+    if !t.known { return waits(.Supply, "Reading magnet link") }
+    if nowhere { waits(.Supply, "No sources online") } else { works("Downloading") }
 }
 
 // ---- how long to share

@@ -6,7 +6,7 @@ use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
 use crate::look::charts::{days, share};
-use crate::look::parts::{Button, Loud, back, beat, chip, chips, empty, halted, poster, progress, sign};
+use crate::look::parts::{Button, Loud, back, beat, chip, chips, empty, facts, halted, poster, progress, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route, Whose};
 use crate::words;
@@ -64,13 +64,13 @@ impl Model {
 /// How a stream gets to them, in words. Converting is hard work for the server, so it says why.
 fn delivery(video: Delivery, sound: Delivery, why: Option<&str>) -> String {
     let what = match (video, sound) {
-        (Delivery::Converted, Delivery::Converted) => "Picture and sound are converted",
-        (Delivery::Converted, _) => "The picture is converted",
-        (_, Delivery::Converted) => "The sound is converted",
-        (Delivery::Remuxed, _) | (_, Delivery::Remuxed) => "Repacked on the way, and nothing is lost",
-        _ => "Played as it is",
+        (Delivery::Converted, Delivery::Converted) => "Converting picture and sound",
+        (Delivery::Converted, _) => "Converting picture",
+        (_, Delivery::Converted) => "Converting sound",
+        (Delivery::Remuxed, _) | (_, Delivery::Remuxed) => "Repacking",
+        _ => "Original",
     };
-    why.map_or_else(|| format!("{what}."), |why| format!("{what}. {why}"))
+    why.map_or_else(|| what.to_owned(), |why| format!("{what} · {why}"))
 }
 
 /// "Living room (Apple TV)" as people at home call it. What kind of thing it is stands with the rest.
@@ -98,19 +98,19 @@ fn sitting(m: &Model, l: &Look, s: &Sitting, now: i64, w: f32) -> El {
     let left = (s.length_ms - at).div_ceil(60_000);
     let state = match (s.paused, s.length_ms) {
         (true, 0) => "Paused".to_owned(),
-        (true, _) => format!("Paused, {} left", words::length(left as u32)),
+        (true, _) => format!("Paused · {} left", words::length(left as u32)),
         (false, 0) => "Playing".into(),
         (false, _) => format!("{} left", words::length(left as u32)),
     };
     let part = at as f32 / s.length_ms.max(1) as f32;
-    let bar = if s.paused { halted } else { progress }(l, "progress", part, "How far");
+    let bar = if s.paused { halted } else { progress }(l, "progress", part, "Watched");
     let mut line = row().w_full().gap(8.0).items_center();
     if !s.paused {
         line = line.child(beat(l));
     } else {
         line = line.child(sign(&icons::PAUSE, 14.0, l.c.soft));
     }
-    let place = if s.away { format!("{}, away from home", room(&s.player)) } else { room(&s.player).to_owned() };
+    let place = if s.away { format!("{} · away from home", room(&s.player)) } else { room(&s.player).to_owned() };
     let mut words = col()
         .grow(1.0)
         .shrink()
@@ -125,10 +125,13 @@ fn sitting(m: &Model, l: &Look, s: &Sitting, now: i64, w: f32) -> El {
         .child(line.pt(2.0).child(l.small(format!("{state} · {place}")).grow(1.0).shrink()))
         .child(el().h(4.0))
         // The words above say how far it is, to whoever listens.
-        .child(bar.a11y_hidden())
-        .child(el().h(4.0))
+        .child(bar.a11y_hidden());
+    // Played as it is goes without saying, until somebody wants to know everything.
+    if open || (s.video, s.sound) != (Delivery::Direct, Delivery::Direct) {
         // Three lines say enough in passing. All of it is there when it is unfolded.
-        .child(l.small(delivery(s.video, s.sound, s.why.as_deref())).max_lines(if open { 12 } else { 3 }));
+        let how = l.small(delivery(s.video, s.sound, s.why.as_deref())).max_lines(if open { 12 } else { 3 });
+        words = words.child(el().h(4.0)).child(how);
+    }
     let mine = key.clone();
     let face = row()
         .key("face")
@@ -150,25 +153,22 @@ fn sitting(m: &Model, l: &Look, s: &Sitting, now: i64, w: f32) -> El {
         );
     let mut out = col().key(key).role("listitem").w(w).child(face);
     if open {
-        let subtitles = s.captions.as_ref().map_or_else(|| "No subtitles".to_owned(), |c| format!("{} subtitles", words::language(c)));
-        let speed = (s.kbps > 0).then(|| format!("{} Mbit a second", words::plain_number(s.kbps as f64 / 1000.0)));
-        let mut facts = col().key("facts").w_full().pl(88.0).pt(10.0).gap(3.0).transition(Transition::opacity());
-        for fact in [Some(s.player.clone()), Some(subtitles), speed, (!s.address.is_empty()).then(|| format!("From {}", s.address))]
-            .into_iter()
-            .flatten()
-        {
-            facts = facts.child(l.small(fact));
-        }
+        let subtitles = s.captions.as_ref().map_or_else(|| "None".to_owned(), |c| words::language(c));
+        let mut lines = vec![("Player", s.player.clone()), ("Subtitles", subtitles)];
+        lines.extend((s.kbps > 0).then(|| ("Speed", format!("{} Mbit/s", words::plain_number(s.kbps as f64 / 1000.0)))));
+        lines.extend((!s.address.is_empty()).then(|| ("Address", s.address.clone())));
+        let mut under = col().key("under").w_full().pl(88.0).pt(10.0).gap(3.0).transition(Transition::opacity());
+        under = under.child(facts(l, lines));
         // What was never in the library has no page here.
         if s.title.id > 0 {
             let id = s.title.id;
-            let page = Button::new("page", "Open its page", Loud::Soft)
+            let page = Button::new("page", "Open", Loud::Soft)
                 .small()
-                .label(format!("Open its page: {}", s.title.title))
+                .label(format!("Open {}", s.title.title))
                 .go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx));
-            facts = facts.child(row().pt(8.0).child(page));
+            under = under.child(row().pt(8.0).child(page));
         }
-        out = out.child(facts);
+        out = out.child(under);
     }
     out
 }
@@ -194,27 +194,22 @@ pub fn view(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
     let none = m.plays.value.as_ref().is_some_and(|p| p.plays.is_empty());
     let people = m.people.value.as_ref().map(|p| p.people.as_slice()).unwrap_or_default();
     let named = |id: u64| people.iter().find(|p| p.id == id).map(|p| p.name.clone());
-    let four = "in four weeks";
-    let voice = match (whose, &m.totals.value) {
-        _ if unbuilt => "This comes later.".into(),
-        (Whose::Title(id), _) => m.title.get(&id).and_then(|t| t.value.as_ref()).map(|t| t.title.title.clone()).unwrap_or_default(),
-        (_, None) => String::new(),
-        (Whose::All, Some(_)) if none => "Nobody has watched anything yet.".into(),
-        (Whose::All, Some(t)) if t.minutes == 0 => format!("Nothing was watched {four}."),
-        (Whose::All, Some(t)) => format!("{} watched {four}.", words::capital(&long(t.minutes))),
-        (Whose::Person(id), Some(t)) => {
-            let who = named(id).unwrap_or_else(|| "They".into());
-            if t.minutes == 0 { format!("{who} watched nothing {four}.") } else { format!("{who} watched {} {four}.", long(t.minutes)) }
-        }
+    let voice = match whose {
+        Whose::Title(id) => m.title.get(&id).and_then(|t| t.value.as_ref()).map(|t| t.title.title.clone()).unwrap_or_default(),
+        Whose::Person(id) => named(id).unwrap_or_else(|| "History".into()),
+        Whose::All => "History".into(),
     };
-    let mut out = col().w_full().gap(if l.wide { 44.0 } else { 36.0 }).child(l.voice(voice));
-    if unbuilt {
-        return page(out.child(l.soft("What was watched, and by whom, will show up here.")));
-    }
-    if none && whose == Whose::All {
-        return page(
-            out.child(l.soft("When somebody plays something from your library, it shows up here, with who it was and how far they got.")),
-        );
+    let much = match (whose, &m.totals.value) {
+        _ if unbuilt => Some("Nothing watched yet".to_owned()),
+        (Whose::Title(_), _) | (_, None) => None,
+        (Whose::All, Some(_)) if none => Some("Nothing watched yet".into()),
+        (_, Some(t)) if t.minutes == 0 => Some("Nothing in four weeks".into()),
+        (_, Some(t)) => Some(format!("{} in four weeks", long(t.minutes))),
+    };
+    let head = col().w_full().gap(8.0).child(l.voice(voice)).child_if(much.map(|much| l.soft(much)));
+    let mut out = col().w_full().gap(if l.wide { 44.0 } else { 36.0 }).child(head);
+    if unbuilt || none && whose == Whose::All {
+        return page(out);
     }
     if !matches!(whose, Whose::Title(_)) && people.len() > 1 {
         let to = |key: String, words: &str, to: Whose| {
@@ -311,7 +306,7 @@ fn by_title(m: &Model, l: &Look, t: &PlayTotals) -> Option<El> {
 /// One sitting after the other, under the day it was.
 fn history(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
     let out = col().key("history").w_full().gap(20.0);
-    let out = if let Whose::Title(_) = whose { out } else { out.child(l.heading("What was watched")) };
+    let out = if let Whose::Title(_) = whose { out } else { out.child(l.heading("Watched")) };
     let Some(all) = &m.plays.value else {
         return out.child(match m.plays.failed.as_ref() {
             None => soon(l),
@@ -319,7 +314,7 @@ fn history(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
         });
     };
     if all.plays.is_empty() {
-        return out.child(empty(l, "Not watched yet", "When somebody plays it, it shows up here."));
+        return out.child(empty(l, "Not watched yet"));
     }
     let mut out = out;
     let mut under = String::new();
@@ -337,7 +332,7 @@ fn history(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
     }
     out = out.child(list);
     if all.next.is_some() {
-        let more = Button::new("more", "Further back", Loud::Soft).small().busy(m.plays.asking);
+        let more = Button::new("more", "Older", Loud::Soft).small().busy(m.plays.asking);
         out = out.child(row().child(more.go(l, move |m: &mut Model| m.more_plays(whose))));
     }
     out
@@ -345,9 +340,9 @@ fn history(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
 
 fn play(m: &Model, l: &Look, p: &Play, whose: Whose) -> El {
     let far = match (p.ended, p.finished, p.percent) {
-        (None, ..) => "still watching".to_owned(),
-        (_, true, _) => "to the end".into(),
-        (_, _, Some(percent)) => format!("{percent}% of it"),
+        (None, ..) => "watching now".to_owned(),
+        (_, true, _) => "finished".into(),
+        (_, _, Some(percent)) => format!("{percent}%"),
         (_, _, None) => String::new(),
     };
     let mut facts = vec![p.who.name.clone(), words::time(p.began, m.clock), far, room(&p.player).to_owned()];

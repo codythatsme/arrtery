@@ -58,7 +58,7 @@ fn is_new_there(at: arrtery.Place) -> bool needs { native.Db } fails { native.Db
 pub const PAUSED: str = "recognition.paused"
 /// Why nobody finds out what new videos are that may be of this title. "": somebody does.
 pub fn recognition_rests(title: core.TitleId) -> str needs { native.Db } fails { native.DbTrouble } {
-    if (setting(PAUSED)? ?? "") != "" { return "You stopped recognising what is in your folders. It goes on when you say so." }
+    if (setting(PAUSED)? ?? "") != "" { return "recognising is paused" }
     native.column<str>(sql"SELECT c.said FROM connection c JOIN title t ON t.lead = c.part WHERE t.id = ${title.n} AND c.cause IN ('setup', 'login')")?.get_cloned(0) ?? ""
 }
 
@@ -180,7 +180,7 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
         if !f.ask.is_empty() && many > 0 {
             out.asked = true
             if f.missed.any({ m => m.absent.looks == SURE_AFTER_LOOKS }) {
-                add_news(mut tx, [core.News { at: s.at, what: .Question, said: "${f.ask.len()} files are missing from ${folder_word(s.root)} at once. Did you remove them? Nothing happens to them until you say so." }])?
+                add_news(mut tx, [core.News { at: s.at, what: .Question, said: "${f.ask.len()} files missing from ${folder_word(s.root)}" }])?
             }
         }
         follow_homes(mut tx, out.titles)?
@@ -203,7 +203,7 @@ fn look_by_number(mut tx: native.Tx, root: str, videos: Vec<(u64, core.Entry)>, 
         let mine = videos.filter({ v => v.0 == t }).map({ v => v.1.clone() })
         let .Some(f) = folios_in(mut tx, .These { ids: [t] })?.get_cloned(0) else { continue }
         let _ = put_back_in(mut tx, core.TitleId { n: t }, root, mine, .None, now)?
-        add_news(mut tx, [core.News { at: now, what: .Here, said: "“${core.name_of(core.home_around(kind_of_root(root), mine[0].path))}” has the number of something else than ${core.with_year(f.title.name)} in its name now. arrtery looks at it again." }])?
+        add_news(mut tx, [core.News { at: now, what: .Here, said: "“${core.name_of(core.home_around(kind_of_root(root), mine[0].path))}” is no longer ${core.with_year(f.title.name)}, checking again" }])?
     }
 }
 /// As `core` has it: seen missing this often by a healthy root, it is not a slip.
@@ -230,13 +230,13 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
     tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
     for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
     no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))?
-    add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” was removed from its folder. It is not fetched again unless somebody asks.", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
+    add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” removed from its folder", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
     drop_unlisted(mut tx, f.title)?
 }
 
 /// One line a day for all copies that somebody else traded, because some programs do that all the time.
 fn tell_traded(mut tx: native.Tx, root: str, n: u64, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let behind = " in ${folder_word(root)} gave way to other copies of the same."
+    let behind = " replaced in ${folder_word(root)}"
     let before = tx.first<LineRow>(sql"SELECT id, said FROM news WHERE at > ${now - std.num.min(now, 86_400)} AND at <= $now AND said LIKE ${"%$behind"} ORDER BY id DESC LIMIT 1")?
     let all = n
     if before is .Some(b) {
@@ -646,8 +646,8 @@ fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed
     tidy_newcomers(mut tx)?
 }
 fn unsure_said(all: Vec<Unsure>) -> str {
-    if all.len() == 1 { return "One video does not say which episode it is." }
-    "${all.len()} videos do not say which episodes they are."
+    if all.len() == 1 { return "1 video without an episode number" }
+    "${all.len()} videos without episode numbers"
 }
 
 /// A newcomer becomes a file. It has been here since somebody first saw it, however long it took to find out what it is.

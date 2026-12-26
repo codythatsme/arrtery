@@ -126,7 +126,7 @@ fn House.open(h: House, name: str) -> Probe {
     if h.known.find({ k => k.0 == name }) is .Some(k) { return k.1.clone() }
     if h.brief.contains(name) { Probe { length_ms: 2 * MIN, ..h.probe.clone() } } else { h.probe.clone() }
 }
-fn off() -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "It is not there." } }
+fn off() -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "It does not exist" } }
 layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
     fn list(at: arrtery.Place) -> Option<Vec<Entry>> fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(at, false) }
@@ -716,7 +716,7 @@ test "what is here is a better witness than two fakes that run equally long" {
     let (h, o) = a_house_of_films([.P720], [1])
     h.probe.length_ms = 15 * MIN
     for post in ["one", "two", "three"] {
-        assert h.takes_film(Order { post: post.clone(), ..o.clone() }) is .Bad { fault } && fault.said == "It runs for 15 minutes and should run for about 120."
+        assert h.takes_film(Order { post: post.clone(), ..o.clone() }) is .Bad { fault } && fault.said == "Runs 15 minutes, expected about 120"
     }
     assert h.at_root("films") == ["Paper Lanterns (2024)/720p 0.mkv"]
     // Longer than it should be is no better.
@@ -739,7 +739,7 @@ test "a folder with a dot in its name is no paper" {
     assert h.useless(o, ["H.720p", "H.S01E02.1080p.x264", "read.me", "about.nfo", "cover.jpg"]) == ["about.nfo", "cover.jpg"]
 }
 test "what the owner says a download is counts more than what it is called, when there is one video in it" {
-    let other = Match { sure: .No { said: "It is something else." } }
+    let other = Match { sure: .No { said: "Something else" } }
     let h = a_house()
     h.answers.push(("job/Anything.S09E09.mkv", other.clone()))
     h.put("done", "job/Anything.S09E09.mkv", 2 * GIG)
@@ -796,7 +796,7 @@ test "half a film never takes the place of a whole one, also when the books do n
         h.known = [("720p 0.mkv", a_film_of(126, .P720, "en"))]
         h.probe = a_film_of(65, .P1080, "en")
         for post in ["one", "two"] {
-            assert h.takes_film(Order { post: post.clone(), ..o.clone() }) is .Bad { fault } && fault.flaw == .Unfit && fault.said == "It runs for 65 minutes, and the copy you have for 126."
+            assert h.takes_film(Order { post: post.clone(), ..o.clone() }) is .Bad { fault } && fault.flaw == .Unfit && fault.said == "Runs 65 minutes, yours 126"
         }
         assert h.at_root("films") == ["Paper Lanterns (2024)/720p 0.mkv"] && h.films.len() == 1
         // The owner picked it. They hear what is the matter with it, and get it when they pick the very same one again.
@@ -808,7 +808,7 @@ test "half a film never takes the place of a whole one, also when the books do n
 test "a copy that nobody here understands does not take the place of one that they do" {
     let (h, o) = a_house_of_films([.P720], [1])
     h.probe = a_film_of(119, .P1080, "it")
-    assert h.takes_film(o) is .Bad { fault } && fault.said == "It is spoken in Italian, and the copy you have in English."
+    assert h.takes_film(o) is .Bad { fault } && fault.said == "Audio: Italian, yours English"
     assert h.at_root("films") == ["Paper Lanterns (2024)/720p 0.mkv"]
     // The other way round it is welcome.
     h.known = [("720p 0.mkv", a_film_of(119, .P720, "it"))]
@@ -848,7 +848,7 @@ test "when another program gave the folder of a show another name, nothing is pu
     h.things = [Thing { at: place("tv", "Harbour Lights (2021) {tvdb-1}/Season 01/a.mkv"), bytes: 5, holds: 1 }]
     h.put("done", "job/H.S01E02.mkv", 2 * GIG)
     let r = h.take(an_order([u(102)]), "job", place("done", "job"), true, .None)
-    assert r is .Stuck { snag } && snag.cause == .Storage && snag.said.starts_with("The folder “Harbour Lights (2021)” is not where it was.") && h.looks == ["tv"]
+    assert r is .Stuck { snag } && snag.cause == .Storage && snag.said.starts_with("Folder “Harbour Lights (2021)” not found, searching for it") && h.looks == ["tv"]
     assert h.at_root("tv").len() == 1 && h.at_root("done") == ["job/H.S01E02.mkv"]
     // It was looked for and is nowhere: the owner has deleted all of it, and wants this one.
     h.films[0].absent = .Some(Absence { since: 5, looks: 1 })
@@ -910,7 +910,7 @@ test "what cannot be read holds back only what may be in it" {
         h.put("done", "job/H.S01E02.mkv", 2 * GIG)
         let r = h.take(an_order([u(102)]), "job", place("done", "job"), true, .None)
         let said = if r is .Stuck { snag } { snag.said.clone() } else { "" }
-        assert "$dark: $said" == "$dark: ${if waits { "It may be in “$dark” in your folder already, which arrtery cannot read. arrtery waits until it can." } else { "" }}"
+        assert "$dark: $said" == "$dark: ${if waits { "May already be in “$dark”, which is unreadable. Waiting." } else { "" }}"
         // Nobody goes through all of a library again and again because of it.
         assert "$dark ${h.looks.is_empty()}" == "$dark ${known || !waits}"
         if !waits { continue }

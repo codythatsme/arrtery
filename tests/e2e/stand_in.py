@@ -63,7 +63,7 @@ class H(http.server.BaseHTTPRequestHandler):
             state["owner"] = body
         elif self.path == "/api/session" and self.command == "POST":
             if body != state["owner"]:
-                return self.refuse(401, "wrong", "That name and password do not go together.")
+                return self.refuse(401, "wrong", "Wrong name or password")
         elif not signed_in:
             return self.refuse(401, "sign_in", "Please sign in.")
         elif self.path == "/api/session" and self.command == "DELETE":

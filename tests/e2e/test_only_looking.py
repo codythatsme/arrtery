@@ -87,7 +87,7 @@ class Watched(Library):
         tried = self.api("POST", "/api/connections/try", {"part": "webhook", "settings": {"address": w.address + "/hook/phone", "kind": "Something else"}})
         self.assertTrue(tried["ok"])
         if self.api("GET", "/api/looking")["only"]:
-            self.assertIn("sent no message", " ".join(tried["hints"]))
+            self.assertIn("no test message sent", " ".join(tried["hints"]))
         for part, settings in (("webhook", {"address": w.address + "/hook/phone", "kind": "Something else"}), ("jellyfin", {k: w.key("jellyfin")[k] for k in ("address", "key")}), ("plex", {k: w.key("plex")[k] for k in ("address", "token")}),
                                ("opensubtitles", {k: w.key("opensubtitles")[k] for k in ("name", "password")}), ("plex.watchlist", {"token": w.key("plex")["token"]})):
             self.ids[part] = self.api("POST", "/api/connections", {"part": part, "settings": settings})["id"]
@@ -111,7 +111,7 @@ class OnlyLooking(Watched):
         film, show = self.ask_for("copperwing"), self.ask_for("sable-junction", want="season", season=1)
         self.world("watchlist", who="rowan", title="marrow-and-tin")
         said = self.would(film)
-        self.assertRegex(said, r"^arrtery would have asked SABnzbd for this copy: “Copperwing\.2025\..*”, \d.* GB\.$")
+        self.assertRegex(said, r"^Would download with SABnzbd: “Copperwing\.2025\..*”, \d.* GB\.$")
         self.would(show, "1x01")
         self.eventually(lambda: self.title("Marrow & Tin"), wait=40, what="the watchlist to be read")
         # It is in the news once, however often it was worked out.
@@ -177,7 +177,7 @@ class OnlyLooking(Watched):
         self.assertEqual(said(), first)
         self.assertEqual({u["next_try"] for u in self.units(show).values() if u["status"] == "wanted"}, {None})
         self.assertEqual(len(lines()), 2, lines())
-        self.assertRegex(next(x for x in lines() if "Sable" in x), r"^arrtery would have asked for 3 copies of Sable Junction, \d.* GB in all\.$")
+        self.assertRegex(next(x for x in lines() if "Sable" in x), r"^Would download 3 copies of Sable Junction, \d.* GB in all\.$")
         # Another choice is worked out anew, and takes the place of what was said.
         self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
         self.eventually(lambda: said() != first and all("arrtery would have asked" in (x or "") for x in said().values()), wait=60, what="other copies")
@@ -230,7 +230,7 @@ class OnlyLooking(Watched):
         self.settled()
         had = self.texts()
         videos = len([p for p in self.picture() if p.endswith((".mkv", ".mp4", ".avi"))])
-        looking = self.eventually(lambda: (lambda s: s["begins"] and "others yet" not in s["begins"] and "still to look" not in s["begins"] and s)(self.api("GET", "/api/looking")), wait=90, what="every video to be looked into")
+        looking = self.eventually(lambda: (lambda s: s["begins"] and "not checked yet" not in s["begins"] and s)(self.api("GET", "/api/looking")), wait=90, what="every video to be looked into")
         self.assertRegex(looking["begins"], r"^arrtery begins to put subtitles beside {} videos that are here already, \d+ in all\. ".format(videos))
         self.assertIs(looking["subtitles"], True)
         self.assertEqual(self.api("PUT", "/api/looking", {"only": False, "only_new": True}), NOTHING_BEGINS)

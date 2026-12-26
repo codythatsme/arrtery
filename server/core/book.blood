@@ -156,7 +156,7 @@ fn give_back(s: Spell, now: u64) -> () needs { Ledger } fails { arrtery.Snag } {
         ids.push(p.id)
     }
     if ids.is_empty() { return }
-    Ledger.excuse(ids, now, [News { at: now, what: .Back, said: "Downloads come through again. ${ids.len()} that failed before were probably not to blame, so arrtery tries them again." }])?
+    Ledger.excuse(ids, now, [News { at: now, what: .Back, said: "Downloads work again, retrying ${ids.len()}" }])?
 }
 
 /// Sorts out the jobs that no running order explains.
@@ -226,14 +226,14 @@ fn told_people(o: Order, what: What, said: str, now: u64) -> Vec<News> {
 }
 /// "Harbour Lights, season 1, episode 2 is ready to watch." Of several, how many.
 fn said_ready(o: Order, new: u64) -> str {
-    if o.units.len() < 2 { return "{it} is ready to watch." }
-    if new >= o.units.len() { "{it} are ready to watch." } else if new == 1 { "One of {it} is ready to watch." } else { "$new of {it} are ready to watch." }
+    if o.units.len() < 2 { return "{it}: ready to watch" }
+    if new >= o.units.len() { "{it}: ready to watch" } else if new == 1 { "One of {it}: ready to watch" } else { "{it}: $new ready to watch" }
 }
 /// What was deleted is always said by name.
 fn said_gone(gone: Vec<str>) -> str {
     if gone.is_empty() { return "" }
     let names = std.text.join(gone.slice(0, std.num.min(gone.len(), 4)).map({ g => "“$g”" }), ", ")
-    if gone.len() == 1 { " It took the place of $names, which was deleted." } else if gone.len() <= 4 { " These made way and were deleted: $names." } else { " ${gone.len()} older copies made way and were deleted: $names and others." }
+    if gone.len() == 1 { " · replaced and deleted $names" } else if gone.len() <= 4 { " · replaced and deleted $names" } else { " · replaced and deleted ${gone.len()} copies: $names and more" }
 }
 
 /// Writes down what was in the way.
@@ -356,7 +356,7 @@ fn miss(mut o: Order, v: arrtery.View, together: bool, me: str, now: u64) -> () 
     o.absent += 1
     o.looked = now
     let ask = o.together && o.absent == GONE_AFTER
-    keep(mut o, if ask { told_people(o, .Question, "{it} vanished from the downloader, and nothing else is left there. Did you remove it?", now) } else { quiet() })?
+    keep(mut o, if ask { told_people(o, .Question, "{it}: vanished from the downloader", now) } else { quiet() })?
 }
 
 /// One look at a job the grabber still has.
@@ -380,7 +380,7 @@ fn hold(mut o: Order, seen: Option<arrtery.Job>, stuck: Option<arrtery.Snag>, to
     if o.is_locked() && !was_locked {
         // They are asked once for all copies of the same thing.
         let asked = Ledger.running(.None)?.any({ x => x.id != o.id && x.is_live() && x.is_locked() && shares_unit(x, o.units) })
-        keep(mut o, if asked { quiet() } else { told_people(o, .Question, "A copy of {it} is locked, and nobody says what its password is.", now) })?
+        keep(mut o, if asked { quiet() } else { told_people(o, .Question, "{it}: password needed", now) })?
         return
     }
     if o.untold {
@@ -472,11 +472,11 @@ fn take(mut o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_
     for r in h.refused {
         if o.refused.any({ x => x.name == r.name }) { continue }
         o.refused.push(r.clone())
-        news.append_cloned(told_people(o, .Trouble, "“${name_of(r.name)}” came with {it} and is no good, so it stays out. ${r.fault.said}", now))
+        news.append_cloned(told_people(o, .Trouble, "{it}: “${name_of(r.name)}” rejected · ${r.fault.said}", now))
     }
     for x in h.unsure {
         o.unsure.push(x.clone())
-        if !had.contains(x) { news.append_cloned(told_people(o, .Question, "“${name_of(x)}” came with {it} and does not say which episode it is.", now)) }
+        if !had.contains(x) { news.append_cloned(told_people(o, .Question, "{it}: episode unclear, “${name_of(x)}”", now)) }
     }
     // While there is a question the file is asked for again at every look, and finds the answer when there is one.
     if h.unsure.is_empty() { o.taken.push(name.clone()) } else if before.0 == o.unsure && before.1 == o.refused.len() && before.2 == o.filled.len() { return true }
@@ -540,11 +540,11 @@ fn news_of(o: Order, how: End, now: u64) -> Vec<News> {
     match how {
         .Bad { .. } | .Stalled | .Removed => {
             // What exactly was wrong with it, so that somebody can tell a fake from a mistake of ours.
-            let why = if how is .Bad { .. } && o.refused.get_view(0) is .Some(r) { " ${r.fault.said}" } else { "" }
+            let why = if how is .Bad { .. } && o.refused.get_view(0) is .Some(r) { " · ${r.fault.said}" } else { "" }
             // Where whoever fetched it could not use it, only they know why.
             let theirs = match how { .Bad { flaw: .Unfit } if why == "" => said_there(o), _ => "" }
             let said = if theirs == "" { how.said() } else { theirs }
-            told_people(o, .SetAside, "A copy of {it} came to nothing. $said$why It is set aside, and arrtery looks for another.", now)
+            told_people(o, .SetAside, "{it}: copy failed, trying another · $said$why", now)
         }
         .Filed | .Beaten | .Cancelled | .Unplaced | .Excused => quiet()
     }
@@ -554,7 +554,7 @@ fn close(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrter
     let news = if o.is_live() { news_of(o, how, now) } else { quiet() }
     if o.unsure.len() > 0 {
         let names = std.text.join(o.unsure.map({ x => "“${name_of(x)}”" }), ", ")
-        news.append_cloned(told_people(o, .LetGo, "$names came with {it} and went unused. Nobody said which episode it is.", now))
+        news.append_cloned(told_people(o, .LetGo, "{it}: $names unused, episode unclear", now))
     }
     // Settled is when it was given up. Told so twice, the hunt for another would begin twice.
     if o.is_live() { o.ended = now }

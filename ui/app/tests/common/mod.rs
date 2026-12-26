@@ -39,8 +39,11 @@ pub fn sees(rt: &Runtime<Model>, words: &str) -> bool {
 pub fn see(rt: &Runtime<Model>, words: &str) {
     assert!(sees(rt, words), "{words:?} is not on screen:\n{}", proof::tree(rt));
 }
+fn names(rt: &Runtime<Model>) -> Vec<String> {
+    rt.elements().into_iter().filter_map(|e| e.accessible_name).collect()
+}
 fn named(rt: &Runtime<Model>, name: &str) -> ElementInfo {
-    rt.elements().into_iter().find(|e| e.accessible_name.as_deref() == Some(name)).unwrap_or_else(|| panic!("nothing is called {name:?}"))
+    rt.elements().into_iter().find(|e| e.accessible_name.as_deref() == Some(name)).unwrap_or_else(|| panic!("nothing is called {name:?}: {:#?}", names(rt)))
 }
 pub fn disabled(rt: &Runtime<Model>, name: &str) -> bool {
     named(rt, name).disabled

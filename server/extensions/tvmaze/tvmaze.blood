@@ -6,7 +6,7 @@ const SITE: str = "https://api.tvmaze.com"
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "tvmaze", name: "TVmaze", role: .Catalogue,
-        about: "Names, dates and episodes for shows.",
+        about: "Shows",
         credit: .Some(arrtery.Credit { said: "Facts about shows come from TVmaze, under CC BY-SA 4.0.", link: "https://www.tvmaze.com" }),
     }]
 }
@@ -135,16 +135,16 @@ fn read<T: std.Json>(path: str, calls: u64) -> Option<T> needs { Pace } fails { 
         let a = Pace.send(arrtery.Ask { url: "$SITE$path", wait_ms: PATIENCE_MS, changes: false }, calls)?
         match a.status {
             200 => {
-                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TVmaze answered something that cannot be read." } }
+                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TVmaze sent an unreadable answer" } }
                 return .Some(v)
             }
             404 => { return .None }
             // They ask for a few seconds of quiet. Everybody else waits as well, or it would never end.
             429 => Pace.rest(seconds_in(a))
-            _ => fail arrtery.Snag { cause: .Offline, said: "TVmaze has trouble of its own just now (error ${a.status})." }
+            _ => fail arrtery.Snag { cause: .Offline, said: "TVmaze has a problem (error ${a.status}), retrying" }
         }
     }
-    fail arrtery.Snag { cause: .Offline, said: "TVmaze is getting more questions from this address than it takes. arrtery asks again later." }
+    fail arrtery.Snag { cause: .Offline, said: "TVmaze's request limit is reached, retrying" }
 }
 fn seconds_in(a: arrtery.Answer) -> u64 {
     let said = std.num.parse_u64(a.header("Retry-After") ?? "") ?? 5

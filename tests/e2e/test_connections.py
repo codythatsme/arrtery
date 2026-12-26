@@ -74,8 +74,8 @@ class Trying(Connecting):
             self.assertEqual((t["ok"], t["field"], t["hints"]), (True, None, []), t)
         for b, field, words in (
                 (dict(site, settings=dict(site["settings"], key="wrong")), "key", "does not accept the key"),
-                (body("torznab", "key", address=base + "/torznab"), "address", "ends with the number of an indexer"),
-                (dict(qbit, settings=dict(qbit["settings"], password="wrong")), "password", "does not accept this name with this password"),
+                (body("torznab", "key", address=base + "/torznab"), "address", "end the address with an indexer's number"),
+                (dict(qbit, settings=dict(qbit["settings"], password="wrong")), "password", "wrong name or password"),
                 (dict(qbit, settings=dict(qbit["settings"], address=base + "/sabnzbd")), "address", "is not qBittorrent"),
                 # Most need neither name nor password, so nobody was asked for one. Now that is the thing to fill in.
                 (body("transmission", "address"), "password", "wants a name and a password")):
@@ -83,7 +83,7 @@ class Trying(Connecting):
             self.assertEqual((t["ok"], t["field"]), (False, field), t)
             self.assertIn(words, t["said"])
         self.world("qbittorrent", folder_as="/downloads")
-        self.assertIn("“Where arrtery finds what is finished”", self.tried(qbit)["hints"][0])
+        self.assertIn("“Finished downloads folder”", self.tried(qbit)["hints"][0])
         self.assertEqual(self.tried(dict(qbit, settings=dict(qbit["settings"], folder=self.world.home + "/torrents/qbittorrent")))["hints"], [])
 
     def test_a_grabber_with_other_names_for_folders(self):
@@ -109,12 +109,12 @@ class Trying(Connecting):
         self.addCleanup(os.chmod, done, 0o755)
         t = self.tried(self.client())
         self.assertEqual((t["ok"], len(t["hints"])), (True, 1), t)
-        self.assertIn("may not move anything out of there", t["hints"][0])
+        self.assertIn("No permission to move files out of", t["hints"][0])
 
     def test_what_is_wrong_is_said_under_its_field(self):
         t = self.tried(self.site(key="wrong"))
         self.assertEqual((t["ok"], t["field"]), (False, "key"))
-        self.assertIn("You find the key on your profile page at the site.", t["hints"])
+        self.assertIn("On your profile page at the site", t["hints"])
         t = self.tried(self.site(address="http://127.0.0.1:9"))
         self.assertEqual((t["ok"], t["field"]), (False, "address"))
         self.assertTrue(any("running" in h for h in t["hints"]))
@@ -468,7 +468,7 @@ class Hostile(Secrets):
             began = time.monotonic()
             t = self.tried({"part": part, "settings": {"key": self.world.key("tmdb")["key"]} if part == "tmdb" else {}})
             self.assertFalse(t["ok"])
-            self.assertIn("asks again later", t["said"])
+            self.assertIn("request limit is reached", t["said"])
             self.assertLess(time.monotonic() - began, 22)
         began = time.monotonic()
         self.api("GET", "/api/find/show/tvmaze:1", status=503)

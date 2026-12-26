@@ -20,7 +20,7 @@ FILM = "a.film.mkv"
 ROOM = {"more than there is room for": 1_000_500_000}
 
 
-NOTHING_SAYS = "failed Flaw.Missing: Some of it is missing, and nothing says how to repair it."
+NOTHING_SAYS = "failed Flaw.Missing: Incomplete, no repair files"
 
 
 def film(seed, n=40_000):
@@ -69,26 +69,26 @@ def oddities():
         "a set of something else": (volumes + set_of(volumes, 1) + set_of([("other.mkv", b)], 1, base="other"), [], *done((FILM, a))),
         "a set of something else, and a piece is gone": (volumes + set_of(volumes, 3) + set_of([("other.mkv", b)], 1, base="other"), ["1.1"], *done((FILM, a))),
         # And what does matter.
-        "a volume nobody posted": (volumes[:2] + volumes[3:] + set_of(volumes, 1), [], "failed Flaw.Missing: Not all of it was posted. One of its files is not there. It is x.part03.rar.", {}),
-        "a film that was broken when it was posted": ([(FILM, a[:9_000] + b"?" * 9_000 + a[18_000:])] + set_of([(FILM, a)], 1), [], "failed Flaw.Damaged: It was broken when it was posted, and 4 more pieces would be needed to repair it than there are.", {}),
+        "a volume nobody posted": (volumes[:2] + volumes[3:] + set_of(volumes, 1), [], "failed Flaw.Missing: Incomplete when posted · A volume is missing (x.part03.rar)", {}),
+        "a film that was broken when it was posted": ([(FILM, a[:9_000] + b"?" * 9_000 + a[18_000:])] + set_of([(FILM, a)], 1), [], "failed Flaw.Damaged: Damaged when posted, 4 repair blocks short", {}),
         # The set describes what is in the archives.
         "a set of the film inside": (volumes + set_of([(FILM, a)], 1), [], *done((FILM, a))),
         # With enough in the only file of it to put the film together out of them.
         "a set of the film inside, and enough of it": (volumes + set_of([(FILM, a)], 9, cut=[(0, 9)])[1:], [], *done((FILM, a))),
         # It comes to three megabytes, and there is half of one.
         "more than there is room for": ([(n, bytes(r)) for n, r in archives.zipped([(FILM, a[:200] + bytes(3_000_000))], "x")], [],
-                                        "waiting Cause.Storage: There is not enough room to unpack it. 1 GB more are needed where downloads are kept.", {}),
+                                        "waiting Cause.Storage: 1 GB more needed to unpack", {}),
         # What a disk refuses is not the disk's fault.
         "volumes with long names": ([(long + n[1:], d) for n, d in volumes], [], *done((FILM, a))),
         "volumes with long Cyrillic names": ([(cyrillic + n[1:], d) for n, d in volumes], [], *done((FILM, a))),
         "six hundred folders": ([(FILM, a)] + set_of([("d/" * 600 + FILM, a)]), [], *done(("d/" * 7 + FILM, a))),
         "a film where another has its folder": ([("x.mkv", a), ("b.mkv", b)] + set_of([("x.mkv", a), ("x.mkv/b.mkv", b)]), [], "done", None),
         "a path as long as no disk takes": (rar([(deep, a)]), [], *done(("d" * 199 + "/" + "d" * 199 + "/" + FILM, a))),
-        "more to repair than there is memory for": ([(FILM, bytes(len(much)))] + all_wrong, [], "failed Flaw.Damaged: 9001 pieces of it are missing, and to work out as many takes more memory than arrtery takes for it.", {}),
+        "more to repair than there is memory for": ([(FILM, bytes(len(much)))] + all_wrong, [], "failed Flaw.Damaged: 9001 blocks missing, too many to repair", {}),
         # Beside a film nobody misses it.
         "subtitles behind a lock": (volumes + rar([("a.film.srt", text)], "x.subs", 0, password="lantern"), [], *done((FILM, a))),
         "subtitles behind a lock, and the film as it is": ([(FILM, a)] + rar([("a.film.srt", text)], "x.subs", 0, password="lantern"), [], *done((FILM, a))),
-        "a film behind a lock": (rar([(FILM, a)], password="lantern"), [], "failed Flaw.Locked: It is locked, and nobody said with which password.", {}),
+        "a film behind a lock": (rar([(FILM, a)], password="lantern"), [], "failed Flaw.Locked: Password needed", {}),
         # A hole that no set speaks of. Whoever plays it finds noughts in it, and it says how long it is all the same.
         "an episode with a hole, and the index of its set is gone": (each, ["2.4", "3.0"], *done(*season)),
         "archives of an episode with a hole, and the index of its set is gone": (packed, ["1.1", "{}.0".format(len(second) + 0)], *done(("e1.mkv", a), ("e2.mkv", b))),
@@ -96,7 +96,7 @@ def oddities():
         "a film with a hole beside archives that have a set": (volumes + set_of(volumes, 9) + [("b.film.mkv", b)], ["{}.4".format(len(volumes) + len(set_of(volumes, 9)))], NOTHING_SAYS, {}),
         "a film with a hole, and a set about its subtitles": ([(FILM, a), ("a.film.srt", words)] + set_of([("a.film.srt", words)], 9, base="a.film.srt"), ["0.4"], NOTHING_SAYS, {}),
         "subtitles with a hole beside a film that is whole": ([(FILM, a), ("a.film.srt", words)] + set_of([(FILM, a)], 9), ["1.1"], *done((FILM, a))),
-        "a film with a hole, too little to repair it, and enough for its subtitles": ([(FILM, a), ("a.film.srt", words)] + set_of([(FILM, a)], 1) + set_of([("a.film.srt", words)], 9, base="a.film.srt"), ["0.4"], "failed Flaw.Missing: 1 more pieces would be needed to repair it, and nobody has them.", {}),
+        "a film with a hole, too little to repair it, and enough for its subtitles": ([(FILM, a), ("a.film.srt", words)] + set_of([(FILM, a)], 1) + set_of([("a.film.srt", words)], 9, base="a.film.srt"), ["0.4"], "failed Flaw.Missing: Incomplete, 1 repair blocks short", {}),
         "a set of the film inside, enough of it, and a hole in an archive": (volumes + set_of([(FILM, a)], 9, cut=[(0, 9)]), ["1.1"], NOTHING_SAYS, {}),
         # The subject is a riddle that ends like an archive, and nothing at all came of one of them.
         "a volume that is gone, and only its set knows its name": ([("0c81f3e2d190bc.part{}.rar".format(i + 1), d) for i, (_, d) in enumerate(volumes)] + set_of(volumes, 9), ["2.{}".format(i) for i in range(4)], *done((FILM, a))),
@@ -106,7 +106,7 @@ def oddities():
         # Nothing is wrong with the film.
         "a film that is whole, and the only file that describes it is not": ([(FILM, a)] + set_of([(FILM, a)]), ["1.0"], *done((FILM, a))),
         "programs beside a film": ([(FILM, a), ("codec.exe", b"MZ" + bytes(500)), ("play me.lnk", bytes(80))], [], *done((FILM, a))),
-        "a program and no film": ([("a.film.exe", b"MZ" + bytes(500))], [], "failed Flaw.Unfit: There is a program in it, and no video.", {}),
+        "a program and no film": ([("a.film.exe", b"MZ" + bytes(500))], [], "failed Flaw.Unfit: Program, no video", {}),
     }
     return out
 

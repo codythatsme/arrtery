@@ -182,7 +182,7 @@ test "a person's own torrent stays as it is, also when an order asks for the sam
                 close_memory(move memory)
                 assert off?.len() > 0
                 let said = try { arrtery.Grabber.put(arrtery.Order { id: "k3-2", title: "x", parcel: half })?; "taken" } catch { arrtery.Fault { flaw, said } => "$flaw $said", arrtery.Snag { said, .. } => said }
-                assert said.starts_with("Flaw.Unclear Somebody added this") && !there(base)?.contains("tagged")
+                assert said.starts_with("Flaw.Unclear Added by someone else") && !there(base)?.contains("tagged")
             }
         }
     }
@@ -194,7 +194,7 @@ test "what a magnet link leads to is looked at before all of it is fetched" {
         provide { native.Curl(.OnlyThisMachine, "") } {
             world.tell(base, "transmission", "{\"seconds\": 600}")?
             // Packed files, and a clip that says it is the film.
-            for (trouble, bytes, words) in [("locked", "40000000", "packed files"), ("fake", "4000000000", "offered with 4 GB")] { provide { Transmission(kit_for(base)) } {
+            for (trouble, bytes, words) in [("locked", "40000000", "Packed files"), ("fake", "4000000000", "Offered as 4 GB")] { provide { Transmission(kit_for(base)) } {
                 world.tell(base, "posts/new", "{\"name\": \"Copperwing.2025.$trouble.1080p\", \"title\": \"copperwing\", \"bytes\": $bytes, \"posted\": \"2026-12-01\", \"trouble\": \"$trouble\"}")?
                 let p = world.handed_out(base, "2", "Copperwing.2025.$trouble.1080p") ?? fail snag(.Unclear, "no parcel")
                 p.bytes = std.num.parse_u64(bytes)?
@@ -216,7 +216,7 @@ test "whatever is in the way is said, and nothing in it is blamed on a torrent" 
         provide { native.Curl(.OnlyThisMachine, "") } {
             world.tell(base, "transmission", "{\"seconds\": 6, \"queue_stalled_enabled\": false, \"download_queue_size\": 1, \"incomplete_dir_enabled\": true}")?
             provide { Transmission(kit_for(base)) } {
-                assert arrtery.Grabber.look()?.hints.any({ h => h.contains("no more than 1 at once") })
+                assert arrtery.Grabber.look()?.hints.any({ h => h.contains("queue-stalled-enabled") })
                 for (id, name) in [("k3-1", "first"), ("k3-2", "second"), ("k3-3", "third")] { arrtery.Grabber.put(order(base, id, "1", name)?)? }
                 assert cause(mine("k3-2")?.state) == "Cause.Turn" && arrtery.Grabber.look()?.room < ROOMY
                 later(base, "12s")
@@ -258,17 +258,17 @@ test "a number that has run out, a wrong password, and one that asks for none" {
                     assert arrtery.Grabber.look()?.jobs == []
                 }
                 let before = count(world.look(base, "requests?service=transmission")?, "\"path\"")
-                provide { Transmission(with(kit_for(base), "password", "wrong")) } { for _ in 0..9 { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains("does not accept this name with this password") } }
+                provide { Transmission(with(kit_for(base), "password", "wrong")) } { for _ in 0..9 { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains("wrong name or password") } }
                 assert count(world.look(base, "requests?service=transmission")?, "\"path\"") == before + 1
                 let nameless = kit_for(base)
                 let _ = nameless.settings.remove("name")
                 let _ = nameless.settings.remove("password")
-                provide { Transmission(nameless) } { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains("wants a name") }
+                provide { Transmission(nameless) } { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains("needs a name") }
                 world.tell(base, "transmission", "{\"open\": true}")?
                 provide { Transmission(nameless) } { let _ = arrtery.Grabber.look()? }
             }
             world.tell(base, "transmission", "{\"version\": \"2.94\"}")?
-            provide { Transmission(kit_for(base)) } { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Setup && s.said.contains("too old") }
+            provide { Transmission(kit_for(base)) } { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Setup && s.said.contains("3.0 or newer") }
             for (address, c) in [("$base/newznab", arrtery.Cause.Setup), ("$base/hook/x", .Setup), ("http://127.0.0.1:9", .Offline)] { provide { Transmission(with(kit_for(base), "address", address)) } { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == c } }
         }
     }

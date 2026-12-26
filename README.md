@@ -24,8 +24,6 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 **It does not panic.** A disk that is unplugged is not a deleted library. A film that turns out to be fake is thrown out, and the next one is tried. A power cut in the middle of anything loses nothing.
 
-**It talks like a person.** *The disk with your films is not there. Nothing is deleted. arrtery waits for it to come back.*
-
 **It keeps to itself.** No account, no statistics. It speaks to what you connect, and to the two sites that know names and posters.
 
 ## What you need
@@ -69,7 +67,6 @@ You need Python 3.11 or newer, [rustup](https://rustup.rs) and Node 22 or newer.
 | For everybody | For whoever builds things |
 |---|---|
 | [What is new](CHANGELOG.md) | [Helping](CONTRIBUTING.md) |
-| [What is planned](docs/plan.md) | [Architecture](docs/architecture.md), [the words we use](GLOSSARY.md), [decisions](docs/adr/) |
 | [Security](SECURITY.md) | [HTTP API](docs/api.md), for a screen on the wall or a home that dims the lights |
 | | [Writing an extension](docs/extensions.md) |
 

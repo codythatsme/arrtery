@@ -1,5 +1,5 @@
 /// `core.Disk` over the folders arrtery looks after and the one where a grabber leaves what it has fetched. This is
-/// where files are really moved. docs/architecture.md, "Moving files", says what is promised and why it holds.
+/// where files are really moved.
 ///
 /// What is at a place is believed at once. That nothing is there is believed only when the disk is, because an empty
 /// folder is what a disk leaves behind.
@@ -64,7 +64,7 @@ fn joined(top: str, below: str) -> str { if below == "" { top.clone() } else if 
 fn above_of(path: str) -> str { std.path.parent(path) ?? "/" }
 
 fn spot(at: arrtery.Place) -> Spot needs { native.Db, Puts, std.sys.Random } fails { arrtery.Snag } {
-    if !at.sound() { fail arrtery.Snag { cause: .Setup, said: "“${at.path}” is no place for a file." } }
+    if !at.sound() { fail arrtery.Snag { cause: .Setup, said: "“${at.path}” is not a valid path" } }
     // What a grabber may put into one of our folders is still a grabber's.
     for p in Puts.folders() {
         if p.root == at.root && at.path.starts_with("${p.path}/") { return Spot { root: .None, top: joined(top_of_root(at.root)?, p.path), below: at.path[p.path.len() + 1..].clone(), whose: "downloads" } }
@@ -72,7 +72,7 @@ fn spot(at: arrtery.Place) -> Spot needs { native.Db, Puts, std.sys.Random } fai
     if at.root == arrtery.MACHINE {
         // Some let nobody read where they put things. A folder with the number of one of our orders is ours wherever it is.
         if own_folder_in(at.path) is .Some(n) { return Spot { root: .None, top: "/${arrtery.cut(at.path, 0, n)}", below: arrtery.cut(at.path, n, at.path.len()), whose: "downloads" } }
-        fail arrtery.Snag { cause: .Setup, said: "“/${at.path}” is not in the folder where the downloader says it puts things, so arrtery does not touch it. Check in the downloader where finished downloads go." }
+        fail arrtery.Snag { cause: .Setup, said: "“/${at.path}” is outside the downloader's folder. Check where it puts finished downloads." }
     }
     let .Some(r) = root_called(at.root)? else { fail no_root(at.root) }
     Spot { top: r.path.clone(), root: .Some(r), below: at.path.clone(), whose: what_is_in(at.root) }
@@ -92,7 +92,7 @@ fn own_folder_in(path: str) -> Option<u64> needs { native.Db, std.sys.Random } {
     .None
 }
 fn root_called(id: str) -> Option<store.Root> needs { native.Db } fails { arrtery.Snag } { store.root(id) catch { t => fail t.snag() } }
-fn no_root(id: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "There is no folder for your ${what_is_in(id)} yet. Choose one in Settings." } }
+fn no_root(id: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "No folder for ${what_is_in(id)}" } }
 fn top_of_root(id: str) -> str needs { native.Db } fails { arrtery.Snag } {
     if id == arrtery.MACHINE { return "/" }
     let .Some(r) = root_called(id)? else { fail no_root(id) }
@@ -112,10 +112,10 @@ fn Spot.stands(s: Spot) needs { native.Disk, Roots, std.sys.Fs } fails { arrtery
         if mark == r.mark { return }
         // Whoever looks after the folder finds out what that means, and may put our file back.
         Roots.look(r.id)
-        fail arrtery.Snag { cause: .Storage, said: "The disk with your ${s.whose} is not there, or it is another one. $WAITS" }
+        fail arrtery.Snag { cause: .Storage, said: "Disk for ${s.whose} not found. $WAITS" }
     }
     let there = std.sys.Fs.list(r.path) catch { std.sys.IoError { kind, .. } => fail gone(kind, r.path, s.whose) }
-    if r.videos > 0 && !there.any({ e => !is_noise(e.name) }) { fail arrtery.Snag { cause: .Storage, said: "The folder with your ${s.whose} is empty, and it was not before. $WAITS" } }
+    if r.videos > 0 && !there.any({ e => !is_noise(e.name) }) { fail arrtery.Snag { cause: .Storage, said: "Folder for ${s.whose} is suddenly empty. Is its disk connected?" } }
 }
 /// Fails when a link on the way leads out of a grabber's folder: nobody knows what is behind it. In our own folders links
 /// are the owner's, who has several disks, and they are followed as everywhere.
@@ -123,7 +123,7 @@ fn Spot.straight(s: Spot) needs { std.sys.Fs } fails { arrtery.Snag } {
     if s.root.is_some() { return }
     let top = std.sys.Fs.resolve(s.top) catch { std.sys.IoError { kind, .. } => fail gone(kind, s.top, s.whose) }
     let real = std.sys.Fs.resolve(s.folder()) ?? return
-    if real != top && !real.starts_with(if top == "/" { "/" } else { "$top/" }) { fail arrtery.Snag { cause: .Setup, said: "“${s.below}” in the folder with finished downloads leads somewhere else, and arrtery does not follow it." } }
+    if real != top && !real.starts_with(if top == "/" { "/" } else { "$top/" }) { fail arrtery.Snag { cause: .Setup, said: "“${s.below}” is a link out of the downloads folder" } }
 }
 
 // ---- looking
@@ -217,14 +217,14 @@ fn half_name(me: str, from: str, to: str) -> str {
 /// In one step where one disk can do it, and otherwise as a copy that gets its name when it is whole and safe. At any
 /// moment `to` is what it was before, or all of `from`.
 priv fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hands } fails { arrtery.Snag } {
-    let .Some(r) = to.root else { fail arrtery.Snag { cause: .Setup, said: "arrtery puts nothing into a downloader's folder." } }
+    let .Some(r) = to.root else { fail arrtery.Snag { cause: .Setup, said: "Cannot write to a downloader's folder" } }
     from.straight()?
     to.stands()?
     let there = from.path()
     let here = to.path()
     // A rename would take a link along as it is, and then something in the library leads who knows where.
     let what = std.sys.Fs.stat(there) catch { std.sys.IoError { kind, .. } => fail gone(kind, there, from.whose) }
-    if what.kind != .File { fail arrtery.Snag { cause: .Setup, said: "“${from.below}” is not a plain file, so arrtery leaves it where it is." } }
+    if what.kind != .File { fail arrtery.Snag { cause: .Setup, said: "“${from.below}” is not a regular file" } }
     let folder = to.folder()
     if over && !gives_way(r, to)? { return false }
     make_folders(r.path, core.folder_of(to.below), to.whose)?
@@ -281,7 +281,7 @@ priv fn copy_over(there: str, here: str, folder: str, bytes: u64, to: Spot, over
         // The owner may have chosen another folder in all that time. Then it belongs there, and is still where it was.
         if !(root_called(r.id)? is .Some(now) && now.path == r.path) {
             let _ = native.Disk.remove(half)?
-            fail arrtery.Snag { cause: .Storage, said: "Another folder was chosen for your $whose while this was on its way. It goes there instead." }
+            fail arrtery.Snag { cause: .Storage, said: "Going to the new $whose folder" }
         }
         // Or have said that what lies there is something else than it was taken for.
         if over && !gives_way(r, to)? {
@@ -337,13 +337,13 @@ fn make_folders(top: str, below: str, whose: str) needs { native.Disk } fails { 
 /// What the disk said, for people. Its own words name paths that nobody knows.
 fn in_words(t: native.DiskTrouble, whose: str) -> arrtery.Snag {
     let said = match t.why {
-        .Full => "The disk with your $whose became full on the way. Nothing is lost. Make some room, and it goes on by itself."
-        .Refused => if whose == "downloads" { "arrtery may not take what was downloaded. Give the user it runs as permission to read and write where the downloader puts it. (${t.said})" } else { "arrtery may not write into the folder with your $whose. Give the user it runs as permission to read and write there. (${t.said})" }
-        .Away => "The disk with your $whose does not answer. $WAITS"
-        .TooLarge => "The disk with your $whose takes no file larger than 4 GB, because it is formatted as FAT32. Any newer format takes them."
-        .Busy => "Somebody is using a file in the folder with your $whose just now, and the disk does not let go of it. arrtery tries again."
+        .Full => "Disk for $whose is full. Make room to resume."
+        .Refused => if whose == "downloads" { "No permission to move downloads. (${t.said})" } else { "No permission to write in the $whose folder. (${t.said})" }
+        .Away => "Disk for $whose is not responding. $WAITS"
+        .TooLarge => "Disk for $whose is FAT32 and holds no file over 4 GB. Reformat it."
+        .Busy => "A file in the $whose folder is in use, retrying"
         .Stopped => "arrtery was stopping."
-        .Changed => "The file was still changing while arrtery copied it. It tries again."
+        .Changed => "The file is still changing, retrying"
         .Missing | .Taken | .Apart | .Unfit | .Unclear => t.said.clone()
     }
     arrtery.Snag { cause: t.snag().cause, said }

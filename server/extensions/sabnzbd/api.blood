@@ -59,7 +59,7 @@ fn Client.send(c: Client, kind: arrtery.Pair, body: Vec<u8>, changes: bool) -> s
     let ask = arrtery.Ask { method: "POST", url: c.api.clone(), headers: [kind.clone()], body: body.clone(), most: 67_108_864, trust: c.trust.clone(), changes }
     let a = try { arrtery.Web.send(ask)? } catch { arrtery.Snag { cause, said, until } => {
         // SABnzbd makes its own certificate, and nobody vouches for those.
-        if said.contains("sha256//") { fail arrtery.Snag { cause, said: "$said. If this is your own SABnzbd, copy that into “Trust this certificate” here, all of it from sha256 to =", until } }
+        if said.contains("sha256//") { fail arrtery.Snag { cause, said: "$said. If it is yours, copy sha256… into “Trust this certificate”.", until } }
         fail arrtery.Snag { cause, said, until }
     } }
     let said = std.text.from_utf8_lossy(a.body.view_of()[0..std.num.min(a.body.len(), 600)])
@@ -69,24 +69,24 @@ fn Client.send(c: Client, kind: arrtery.Pair, body: Vec<u8>, changes: bool) -> s
     if text(v, "error").contains("API Key") { fail c.refusal(403, text(v, "error")) }
     v
 }
-fn Client.stranger(c: Client) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "What answers at ${c.host} is not SABnzbd. Its address looks like http://192.0.2.10:8080, sometimes with /sabnzbd behind it." } }
+fn Client.stranger(c: Client) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "That is not SABnzbd. Its address looks like http://192.0.2.10:8080, sometimes with /sabnzbd." } }
 
-const REFUSED: str = "SABnzbd does not accept this API key."
-const WHERE: str = "In SABnzbd it is under Config, General."
+const REFUSED: str = "SABnzbd rejects this API key."
+const WHERE: str = "Find it under Config, General."
 fn Client.refusal(c: Client, status: u32, said: str) -> arrtery.Snag {
     let small = std.text.lower(said)
     match status {
         403 => {
-            if small.contains("api key") { return arrtery.Snag { cause: .Login, said: if c.key.is_empty() { "SABnzbd wants its API key. $WHERE" } else { "$REFUSED $WHERE" } } }
+            if small.contains("api key") { return arrtery.Snag { cause: .Login, said: if c.key.is_empty() { "SABnzbd needs its API key. $WHERE" } else { "$REFUSED $WHERE" } } }
             if small.contains("hostname") {
-                return arrtery.Snag { cause: .Setup, said: "SABnzbd does not know that it is called “${c.host.split(":")[0]}”. In SABnzbd, add that name to host_whitelist under Config, Special. Or use its number for an address." }
+                return arrtery.Snag { cause: .Setup, said: "SABnzbd blocks the name “${c.host.split(":")[0]}”. Add it to host_whitelist under Config, Special, or enter the IP address." }
             }
             // It is as short when api_warnings is off: then it refuses a wrong key without a word.
-            arrtery.Snag { cause: .Setup, said: "SABnzbd turns arrtery away and does not say why. Look at the API key first, and then at “External internet access”: both are in SABnzbd under Config, General. arrtery needs “API (no Config)” or more." }
+            arrtery.Snag { cause: .Setup, said: "SABnzbd refuses access. Under Config, General, check the API key and set “External internet access” to “API (no Config)” or more." }
         }
-        401 => arrtery.Snag { cause: .Setup, said: "What answers at ${c.host} wants a name and a password, and SABnzbd itself does not. It may be another program, or one in front of SABnzbd. Give arrtery an address that leads straight to it." }
+        401 => arrtery.Snag { cause: .Setup, said: "${c.host} asks for a password, which SABnzbd does not. Enter SABnzbd's own address, not a proxy's." }
         404 | 405 => c.stranger()
-        _ => arrtery.Snag { cause: .Offline, said: "SABnzbd has trouble of its own just now (error $status). It may be starting." }
+        _ => arrtery.Snag { cause: .Offline, said: "SABnzbd has a problem (error $status). It may be starting." }
     }
 }
 /// SABnzbd has two keys, and the wrong one of them adds downloads and answers no question. Asking to add nothing at all
@@ -94,5 +94,5 @@ fn Client.refusal(c: Client, status: u32, said: str) -> arrtery.Snag {
 fn Client.explain(c: Client, s: arrtery.Snag) -> arrtery.Snag needs { arrtery.Web } {
     if !s.said.starts_with(REFUSED) { return s.clone() }
     let half = try c.ask("addurl", [])
-    if half is .Ok(_) { arrtery.Snag { cause: .Login, said: "That is SABnzbd's NZB key, which can only add downloads. arrtery needs the API key beside it. $WHERE" } } else { s.clone() }
+    if half is .Ok(_) { arrtery.Snag { cause: .Login, said: "That is the NZB key. Use the API key. $WHERE" } } else { s.clone() }
 }

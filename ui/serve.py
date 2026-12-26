@@ -174,7 +174,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits[1] == "events":
             return self.events()
         if self.command != "GET" and self.headers.get("X-Arrtery") != "1":
-            return self.refuse(403, "no_header", "This request did not come from the app.")
+            return self.refuse(403, "no_header", "Not from the app")
         with LOCK:
             self.world.asked.append(f"{self.command} {self.path}")
             self.api(bits[1:], dict(urllib.parse.parse_qsl(url.query)), ask)
@@ -248,7 +248,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(dict(example("state.json" if w.signed_in else "state.signed_out.json"), setup=w.setup))
         if bits == ["setup", "owner"]:
             if w.setup != "owner":
-                return self.refuse(409, "owned", "Somebody has set this up already.")
+                return self.refuse(409, "owned", "Already set up")
             w.setup, w.signed_in = "folders", True
             return self.json({"name": ask["name"]})
         if bits == ["session"]:
@@ -260,7 +260,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             w.signed_in = True
             return self.json({"name": ask["name"]})
         if not w.signed_in:
-            return self.refuse(401, "signed_out", "Sign in first.")
+            return self.refuse(401, "signed_out", "Not signed in")
         if bits == ["setup", "step"]:
             w.setup = ask["at"]
             if w.setup == "done":
@@ -268,7 +268,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({})
         if bits == ["owner"]:
             if way == "PUT" and "wrong" in ask["password"]:
-                return self.refuse(422, "wrong_password", "That is not the password you have now.", "password")
+                return self.refuse(422, "wrong_password", "Wrong current password", "password")
             if way == "PUT":
                 w.keys = [] if ask.get("end_keys") else w.keys
                 return self.json({"name": "Robin", "keys": len(w.keys)})
@@ -315,7 +315,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if way == "POST" and bits[0] == "titles" and bits[2:] == ["not-it"]:
             page = example("title.film.json" if bits[1] == "14" else "title.json")
             w.unclear = [{"id": 90, "kind": page["kind"], "name": ask["path"].rsplit("/", 1)[-1], "path": ask["path"], "videos": next(f["videos"] for f in page["folders"] if f["path"] == ask["path"]), "files": [], "folder": None,
-                          "said": "You said that “{}” is not {} ({}).".format(ask["path"].rsplit("/", 1)[-1], page["title"], page["year"]), "guesses": w.find("moth", page["kind"])}]
+                          "said": "Marked as not {} ({})".format(page["title"], page["year"]), "guesses": w.find("moth", page["kind"])}]
             return self.json({"id": 90})
         if bits == ["find"]:
             return self.json({"looking": False, "found": w.find(query.get("words", ""), query.get("kind")), "snag": None})
@@ -333,7 +333,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits == ["browse"] and way == "POST":
             made = [n.strip() for n in ask["names"]]
             if any("/" in n or n.startswith(".") for n in made):
-                return self.refuse(422, "bad_name", f"A folder cannot be called “{made[0]}”. Take letters and numbers.", "names")
+                return self.refuse(422, "bad_name", f"“{made[0]}” is no folder name. Use letters and numbers.", "names")
             w.made.setdefault(ask["path"], []).extend(n for n in made if n not in w.made.get(ask["path"], []))
             query = {"path": ask["path"]}
         if bits == ["browse"]:
@@ -357,7 +357,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(w.languages)
         if bits == ["titles"] and way == "POST":
             new = next(f for f in w.find("", None) if f["ids"] == ask["ids"])
-            card = dict(w.cards["titles"][0], id=900 + len(w.cards["titles"]), status="wanted", said="Looking for it", here=0, **{k: new[k] for k in ("kind", "title", "year", "poster")})
+            card = dict(w.cards["titles"][0], id=900 + len(w.cards["titles"]), status="wanted", said="Searching", here=0, **{k: new[k] for k in ("kind", "title", "year", "poster")})
             w.cards["titles"].insert(0, card)
             w.cards["total"] += 1
             return self.json({"id": card["id"]})
@@ -416,7 +416,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits[0] == "posters":
             picture = CONTRACT / "posters" / f"{int(bits[1])}.webp"
             if not picture.exists():
-                return self.refuse(404, "no_poster", "There is no poster.")
+                return self.refuse(404, "no_poster", "No poster")
             return self.send(200, picture.read_bytes(), "image/webp", Cache_Control="private, max-age=86400")
         if bits == ["wants"]:
             return self.json({"wants": w.wants})
@@ -456,7 +456,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for row in example("index.json"):
             if "when" not in row and row["ask"].split("?")[0] == f"{way} /api/{'/'.join(bits)}":
                 return self.json(example(row["answer"]))
-        self.refuse(404, "nothing", "There is nothing here.")
+        self.refuse(404, "nothing", "Not found")
 
     def connections(self, bits, ask):
         w = self.world
@@ -467,7 +467,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if any("wrong" in str(v) for v in given.values()):
                 return self.json(example("try.failed.json"))
             part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
-            return self.json({"ok": True, "said": f"arrtery can talk to {part['name']}.", "hints": [], "field": None, "list": None, "waits": None, "name": "Example Index" if part["role"] == "source" else None})
+            return self.json({"ok": True, "said": "Connected", "hints": [], "field": None, "list": None, "waits": None, "name": "Example Index" if part["role"] == "source" else None})
         if bits == ["door"]:
             w.knocks = 0
             return self.json(example("door.json"))

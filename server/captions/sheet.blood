@@ -21,17 +21,17 @@ pub const LARGEST: u64 = 8_388_608
 
 /// From bytes to cues. It fails when there is not one cue in them.
 pub fn open(bytes: [u8], language: str) -> Sheet fails { Unreadable } {
-    if bytes.len > LARGEST { fail Unreadable { said: "It is far too large for subtitles." } }
+    if bytes.len > LARGEST { fail Unreadable { said: "Too large for subtitles" } }
     read(decode(bytes, language)?)?
 }
 pub fn read(text: str) -> Sheet fails { Unreadable } {
     let lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     let first = ""
     for l in lines { if first == "" { first = bare(l) } }
-    if first.starts_with("<!") || std.text.ascii_lower_str(first).starts_with("<html") || first.starts_with("{\"") { fail Unreadable { said: "It is a page of a site, and not subtitles." } }
+    if first.starts_with("<!") || std.text.ascii_lower_str(first).starts_with("<html") || first.starts_with("{\"") { fail Unreadable { said: "Web page, not subtitles" } }
     // Somebody in a film may say "Dialogue:" too.
     let s = if lines.any({ l => bare(l).starts_with("Dialogue:") }) && !lines.any({ l => l.contains("-->") && times_in(l) is .Some(_) }) { read_ass(lines) } else { read_cues(lines, first.starts_with("WEBVTT")) }
-    if s.cues.is_empty() { fail Unreadable { said: "There are no subtitles in it." } }
+    if s.cues.is_empty() { fail Unreadable { said: "No subtitles inside" } }
     s
 }
 /// Without what stands around it, a mark at its very beginning included.

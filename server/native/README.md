@@ -57,7 +57,7 @@ let id = native.write { mut tx =>
 
 ## Lines and the bench
 
-For engines, which fetch by themselves (docs/architecture.md, "Engines"). A `Line` is one connection that stays open, protected by TLS or not. It goes through libcurl as well, so certificates, `Reach`, `Trust` and `hang_up` mean the same as for a request, and a snag has the same words. A call to C that waits keeps a processor from everybody else, and two of those are enough to stop a small server. So nothing in `c/line.c` waits: `line.blood` asks it for what is there and waits with Blood's own `Poll`, which lends its place to others and ends when the task is cancelled. For the same reason the bench uses Blood's file calls and not `c/disk.c`.
+For engines, which fetch by themselves. A `Line` is one connection that stays open, protected by TLS or not. It goes through libcurl as well, so certificates, `Reach`, `Trust` and `hang_up` mean the same as for a request, and a snag has the same words. A call to C that waits keeps a processor from everybody else, and two of those are enough to stop a small server. So nothing in `c/line.c` waits: `line.blood` asks it for what is there and waits with Blood's own `Poll`, which lends its place to others and ends when the task is cancelled. For the same reason the bench uses Blood's file calls and not `c/disk.c`.
 
 A Mac allows 256 open files, and a connection takes up to four. The first line raises that to 1024.
 

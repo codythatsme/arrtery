@@ -83,26 +83,26 @@ test "the nearer to this very file, the better" {
 test "never for another episode, another season or another cut" {
     let (show, film) = (a_reel(.Show), a_reel(.Film))
     let year = film.title.name.year ?? 0
-    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-OTHER")) == "They are for S01E03."
-    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-HARBR")) == "They are for S01E03, and the same people called yours S01E02."
-    assert verdict(show, a_caption("Harbour.Lights.S02.1080p.WEB.H264-HARBR")) == "They are for another season."
+    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-OTHER")) == "For S01E03"
+    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-HARBR")) == "For S01E03, yours is S01E02"
+    assert verdict(show, a_caption("Harbour.Lights.S02.1080p.WEB.H264-HARBR")) == "For another season"
     assert verdict(show, a_caption("Harbour.Lights.S01.1080p.WEB.H264-HARBR")) == "Upload"
     // By its number it fits. By its name it is another one, and two lists count differently.
-    assert verdict(show, arrtery.Caption { episode: "High Water", ..a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-HARBR") }) == "They are for the episode “High Water”."
+    assert verdict(show, arrtery.Caption { episode: "High Water", ..a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-HARBR") }) == "For episode “High Water”"
     assert verdict(show, arrtery.Caption { episode: "Low Water!", ..a_caption("x") }) == "Unsaid" && verdict(show, arrtery.Caption { episode: "Something else", ..a_caption("x") }) == "Unsaid"
-    assert verdict(film, a_caption("Paper.Lanterns.$year.EXTENDED.1080p.BluRay.x264-HARBR")) == "They are for the extended cut, and yours does not say that it is."
+    assert verdict(film, a_caption("Paper.Lanterns.$year.EXTENDED.1080p.BluRay.x264-HARBR")) == "For the extended cut"
     let long = Reel { post: "Paper.Lanterns.$year.EXTENDED.1080p.BluRay.x264-HARBR", ..a_reel(.Film) }
-    assert verdict(long, a_caption("Paper.Lanterns.$year.Extended.720p.BluRay.x264-OTHER")) == "Origin" && verdict(long, a_caption("Paper.Lanterns.$year.1080p.BluRay.x264-HARBR")).starts_with("Yours is the extended cut")
-    assert verdict(film, a_caption("Paper.Lanterns.1971.1080p.BluRay.x264-HARBR")) == "They are for a film from 1971." && verdict(film, a_caption("Paper.Lanterns.S01E02.WEB")) == "They are for an episode of a show."
+    assert verdict(long, a_caption("Paper.Lanterns.$year.Extended.720p.BluRay.x264-OTHER")) == "Origin" && verdict(long, a_caption("Paper.Lanterns.$year.1080p.BluRay.x264-HARBR")).starts_with("May not fit yours, the extended cut")
+    assert verdict(film, a_caption("Paper.Lanterns.1971.1080p.BluRay.x264-HARBR")) == "For a film from 1971" && verdict(film, a_caption("Paper.Lanterns.S01E02.WEB")) == "For a show"
     // A film may be called what looks like a season.
     let season = Reel { title: Title { name: arrtery.Name { title: "Cartwheel Season", ..film.title.name.clone() }, ..film.title.clone() }, post: "Cartwheel.Season.${film.title.name.year ?? 0}.REPACK.1080p.WEB-DL.H.264-HARBR", ..film.clone() }
-    assert verdict(season, a_caption("Cartwheel.Season.${film.title.name.year ?? 0}.1080p.WEB-DL.H.264-HARBR")) == "Crew" && verdict(season, a_caption("Cartwheel.Season.3.1080p.WEB")) == "They are for an episode of a show."
+    assert verdict(season, a_caption("Cartwheel.Season.${film.title.name.year ?? 0}.1080p.WEB-DL.H.264-HARBR")) == "Crew" && verdict(season, a_caption("Cartwheel.Season.3.1080p.WEB")) == "For a show"
     // Whoever knows the very file need not be asked what its name says.
     assert verdict(film, arrtery.Caption { exact: true, ..a_caption("Paper.Lanterns.$year.EXTENDED") }) == "Exact"
 }
 test "the same people made it, and it is for something else" {
     let film = a_reel(.Film)
-    assert verdict(film, a_caption("Another.Film.1080p.BluRay.x264-HARBR")) == "They are for “Another Film”." && verdict(a_reel(.Show), a_caption("Copper.Kettle.S01E02.1080p.WEB.H264-HARBR")) == "They are for “Copper Kettle”."
+    assert verdict(film, a_caption("Another.Film.1080p.BluRay.x264-HARBR")) == "For “Another Film”" && verdict(a_reel(.Show), a_caption("Copper.Kettle.S01E02.1080p.WEB.H264-HARBR")) == "For “Copper Kettle”"
     // Near in every way but its name, and so not the same upload.
     assert verdict(film, a_caption("Paper.Lanterns.and.Glass.1080p.BluRay.x264-HARBR")) == "Crew" && verdict(film, a_caption("Paper.Lanterns.1080p.BluRay.x264-HARBR")) == "Upload"
     // It goes by another name elsewhere, or nobody can compare the letters, or it is no name at all.
@@ -118,7 +118,7 @@ test "people who do not count the pilot call the second episode the first, in th
         if other { r.units[0].numbers.push(Number { by: .Other { name: "elsewhere" }, season: 1, episode: 1 }) }
         let (right, next) = (a_caption("Harbour.Lights.S01E01.720p.WEB.H264-HARBR"), a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-HARBR"))
         assert verdict(r, right) == "Crew" && verdict(r, a_caption("Harbour.Lights.S01E01.1080p.WEB.H264-HARBR.en")) == "Upload"
-        assert verdict(r, next) == "They are for S01E02, and the same people called yours S01E01." && best_key(r, .Either, [next, right.clone()]) == right.key
+        assert verdict(r, next) == "For S01E02, yours is S01E01" && best_key(r, .Either, [next, right.clone()]) == right.key
         // Of others nobody knows how they count, and the number is all there is.
         assert verdict(r, a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-OTHER")) == "Origin"
     }
@@ -127,7 +127,7 @@ test "a file with two episodes wants subtitles for both" {
     let r = Reel { post: "Harbour.Lights.S01E02E03.1080p.WEB.H264-HARBR", ..a_reel(.Show) }
     r.units.push(an_episode(r.title, 1, 3))
     assert verdict(r, a_caption("Harbour.Lights.S01E02E03.1080p.WEB.H264-HARBR")) == "Upload"
-    assert verdict(r, a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-HARBR")) == "They are for one episode, and your file holds 2." && verdict(r, a_caption("Harbour Lights")).starts_with("They do not say")
+    assert verdict(r, a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-HARBR")) == "For one episode, your file has 2" && verdict(r, a_caption("Harbour Lights")).starts_with("May not cover")
 }
 test "what somebody cannot use, does not want, or has said is wrong" {
     let r = a_reel(.Show)
@@ -137,9 +137,9 @@ test "what somebody cannot use, does not want, or has said is wrong" {
     assert best_key(r, .Either, [deaf.clone(), plain.clone()]) == plain.key && best_key(r, .Rather, [plain.clone(), deaf.clone()]) == "deaf" && best_key(r, .Never, [deaf.clone()]) == ""
     // One that surely fits goes before one that only may, whoever it is for, but not for somebody who cannot hear.
     assert best_key(r, .Either, [web.clone(), deaf.clone()]) == "deaf" && best_key(r, .Rather, [plain.clone(), arrtery.Caption { for_deaf: true, key: "w", ..web.clone() }]) == "w"
-    assert verdict(r, arrtery.Caption { kind: "sub", ..plain.clone() }).contains("cannot read") && verdict(r, arrtery.Caption { foreign_only: true, ..plain.clone() }).starts_with("They are only for") && verdict(r, arrtery.Caption { language: "nl", ..plain.clone() }) == "nothing"
-    let f = choose_captions(r, Need { language: "en" }, .Either, BY, [plain.clone(), web.clone()], [Spurned { source: BY, key: plain.key.clone(), said: "You said that they are wrong." }, Spurned { source: ConnectionId { n: 8 }, key: web.key.clone(), said: "" }])
-    assert f[0].at == 1 && f[0].good() && f[1].no == [Unlike.Wrong { said: "You said that they are wrong." }]
+    assert verdict(r, arrtery.Caption { kind: "sub", ..plain.clone() }).contains("Unsupported format") && verdict(r, arrtery.Caption { foreign_only: true, ..plain.clone() }).starts_with("Foreign parts only") && verdict(r, arrtery.Caption { language: "nl", ..plain.clone() }) == "nothing"
+    let f = choose_captions(r, Need { language: "en" }, .Either, BY, [plain.clone(), web.clone()], [Spurned { source: BY, key: plain.key.clone(), said: "Marked wrong" }, Spurned { source: ConnectionId { n: 8 }, key: web.key.clone(), said: "" }])
+    assert f[0].at == 1 && f[0].good() && f[1].no == [Unlike.Wrong { said: "Marked wrong" }]
     assert choose_captions(r, Need { language: "en", foreign_only: true }, .Either, BY, [plain], [])[0].no == [Unlike.Whole]
 }
 fn best_key(r: Reel, deaf: Deaf, all: Vec<arrtery.Caption>) -> str {
@@ -159,8 +159,8 @@ test "what came is looked at before it is believed" {
     let r = a_reel(.Film)
     assert judged(r, a_script(900, 5_600_000), 0, .Origin) == "1/1" && judged(r, a_script(900, HUNDRED + 9_000), 0, .Origin) == "1/1"
     for (s, said) in [
-        (a_script(0, 0), "There is nothing in them but advertisements."), (a_script(12, 5_600_000), "There are only 12 lines in 100 minutes."), (a_script(400, 2_460_000), "They stop after 41 minutes, and yours runs for 100 minutes.")
-        (a_script(900, 6_900_000), "They go on for 15 minutes after yours is over, so they are for something else."), (Script { halves: true, ..a_script(900, 5_600_000) }, "They begin anew in the middle, as for a film on two discs."), (Script { stranger: "es", ..a_script(900, 5_600_000) }, "They are in Spanish.")
+        (a_script(0, 0), "Only advertisements"), (a_script(12, 5_600_000), "Only 12 lines in 100 minutes"), (a_script(400, 2_460_000), "End after 41 minutes, yours is 100 minutes")
+        (a_script(900, 6_900_000), "15 minutes longer than yours"), (Script { halves: true, ..a_script(900, 5_600_000) }, "Split in two parts"), (Script { stranger: "es", ..a_script(900, 5_600_000) }, "Language is Spanish")
     ] { assert judged(r, s, 0, .Exact) == said }
     // Of what is only for some of it there may be one line at the beginning.
     assert judge_script(r, Need { language: "en", foreign_only: true }, a_script(1, 60_000), 0, .Origin) == .Good { by: (1, 1) }
@@ -175,12 +175,12 @@ test "a film at television's speed: mended when it is certain, and never on a gu
     assert judged(tv, for_film, 23_976, .Origin) == "23976/25000" && judged(tv, for_film, 0, .Unsaid) == "23976/25000"
     // The lists say that this copy is as long as it should be, so those are for a longer cut.
     tv.title.minutes = 100
-    assert judged(tv, for_film, 0, .Unsaid) == "They go on for 2 minutes after yours is over, so they are for something else." && judged(tv, for_film, 24_000, .Unsaid) == "23976/25000"
+    assert judged(tv, for_film, 0, .Unsaid) == "2 minutes longer than yours" && judged(tv, for_film, 24_000, .Unsaid) == "23976/25000"
     // Made for this upload they are right, whatever anybody says of the speed.
-    assert judged(tv, a_script(900, 5_600_000), 23_976, .Upload) == "1/1" && judged(tv, a_script(900, 5_600_000), 23_976, .Origin).contains("another speed")
+    assert judged(tv, a_script(900, 5_600_000), 23_976, .Upload) == "1/1" && judged(tv, a_script(900, 5_600_000), 23_976, .Origin).contains("another playback speed")
     let film = Reel { rate: 23_976, ..a_reel(.Film) }
     let for_tv = a_script(900, 5_370_000)
-    assert judged(film, for_tv, 25_000, .Origin).contains("another speed") && judged(film, for_tv, 0, .Origin) == "1/1" && judged(film, for_tv, 23_976, .Origin) == "1/1"
+    assert judged(film, for_tv, 25_000, .Origin).contains("another playback speed") && judged(film, for_tv, 0, .Origin) == "1/1" && judged(film, for_tv, 23_976, .Origin) == "1/1"
     film.credits_ms = 5_620_000
     assert judged(film, for_tv, 25_000, .Origin) == "25000/23976"
     // Nobody hears seven seconds in two hours, and lists mix them up.
@@ -212,5 +212,5 @@ test "some of the day is kept for what comes tonight" {
 fn of_day(left: u64) -> Option<arrtery.Allowance> { .Some(arrtery.Allowance { left, per_day: 20, renews: 500 }) }
 test "how long it takes, in words" {
     assert how_long(0, 20) == "" && how_long(9, 20).contains("about a day") && how_long(100, 20).contains("about 7 days") && how_long(300, 20).contains("about 3 weeks") && how_long(1_240, 20).contains("about 2 months") && how_long(40_000, 20).contains("takes years")
-    assert how_long(5, 0).contains("polite")
+    assert how_long(5, 0) == "takes some days"
 }

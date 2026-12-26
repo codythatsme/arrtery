@@ -51,7 +51,7 @@ class Unreadable(Neighbours):
         for root, name in (("films", film), ("tv", show + "/Season 02")):
             said = self.eventually(lambda: self.health(root)["snag"], what="a word about " + name)["said"]
             self.assertIn("could not be read, so arrtery does not know what is in it: “{}”".format(name), said)
-        self.eventually(lambda: [n for n in self.news() if "went through your folders" in n and "2 folders or videos could not be read" in n])
+        self.eventually(lambda: [n for n in self.news() if "Library read" in n and "2 folders or videos could not be read" in n])
         # Somebody asks for them, and for something else.
         ids = [self.ask_for("slow-thunder"), self.ask_for("sable-junction")]
         self.ready(self.ask_for("copperwing"))
@@ -73,13 +73,13 @@ class Unreadable(Neighbours):
         self.world("shelve", folder=self.films, titles=["gravelmouth"], kind="film")
         kids = self.shut(self.films, "Kids")
         self.look_again()
-        self.assertIn("Nothing that may be in it is fetched", self.eventually(lambda: self.health("films")["snag"])["said"])
+        self.assertIn("Titles that may be there wait.", self.eventually(lambda: self.health("films")["snag"])["said"])
         id = self.ask_for("slow-thunder")
         q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], what="a question")[0]
         self.assertEqual((q["files"], q["count"], q["id"]), (["Kids"], 1, "bfilms"))
         self.assertEqual(set(q), set(next(x for x in json.loads((ROOT / "contract" / "questions.json").read_text())["questions"] if x["kind"] == "unread")))
         self.assertIn("whether Slow Thunder is in there already", q["said"])
-        self.assertIn("It may be in “Kids” in your folder", self.units(id)[""]["said"])
+        self.assertIn("Folder “Kids” is unreadable", self.units(id)[""]["said"])
         self.assertEqual(len([n for n in self.news() if "cannot read “Kids”" in n]), 1)
         self.never(lambda: self.added(), wait=4)
         # It can be read again: that is the answer, and nobody has to give one.
@@ -262,8 +262,8 @@ class Beside(Neighbours):
         for _ in range(12):
             self.a_later_look()
         self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "files"], [])
-        self.assertTrue([n for n in self.news() if n == "{} videos in the folder with shows gave way to other copies of the same.".format(len(old))], self.news())
-        self.assertEqual([n for n in self.news() if "was removed from its folder" in n], ["“{}” was removed from its folder. It is not fetched again unless somebody asks.".format(os.path.basename(gone))])
+        self.assertTrue([n for n in self.news() if n == "{} videos replaced in the folder with shows".format(len(old))], self.news())
+        self.assertEqual([n for n in self.news() if "removed from its folder" in n], ["“{}” removed from its folder".format(os.path.basename(gone))])
 
     def test_a_show_whose_folder_got_another_name_is_not_torn_in_two(self):
         self.usenet.set(seconds=1)
@@ -286,7 +286,7 @@ class Beside(Neighbours):
         for p in self.world("posts?title=" + title):
             self.world("posts/" + p["id"], sites="")
         id = self.ask_for(title, **want)
-        self.eventually(lambda: self.units(id)["1x08"]["said"] == "Nobody has it right now.", what="it to be looked for")
+        self.eventually(lambda: self.units(id)["1x08"]["said"] == "None available", what="it to be looked for")
         return id
 
     def test_a_show_that_another_program_files_stays_in_its_folder(self):

@@ -263,7 +263,7 @@ impl Model {
         }
         let name = self.setup.name.text.trim().to_owned();
         let wrong = if name.is_empty() {
-            Some(("name", "What should arrtery call you?".to_owned()))
+            Some(("name", "Enter your name".to_owned()))
         } else {
             too_short(&self.setup.password.text).map(|said| ("password", said))
         };
@@ -339,8 +339,7 @@ impl Model {
 
 /// What is wrong with a new password, if anything.
 pub fn too_short(password: &str) -> Option<String> {
-    (password.chars().count() < LEAST_PASSWORD)
-        .then(|| format!("Make it at least {LEAST_PASSWORD} characters. A short sentence works well."))
+    (password.chars().count() < LEAST_PASSWORD).then(|| format!("At least {LEAST_PASSWORD} characters"))
 }
 
 pub fn view(m: &Model, l: &Look) -> El {
@@ -428,8 +427,8 @@ fn head(m: &Model, l: &Look, at: Step, width: f32) -> El {
 fn onward(l: &Look, m: &Model, words: &str) -> El {
     Button::new("main", words, Loud::Main).full(true).busy(m.draft.busy).go(l, |m: &mut Model| m.setup_onward()).default_button()
 }
-fn skip(l: &Look, words: &str) -> El {
-    Button::new("skip", words, Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_onward())
+fn skip(l: &Look) -> El {
+    Button::new("skip", "Skip", Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_onward())
 }
 
 fn page(m: &Model, l: &Look, at: Step) -> Page {
@@ -440,27 +439,11 @@ fn page(m: &Model, l: &Look, at: Step) -> Page {
             None if m.setup.naming => naming(m, l),
             None => folders(m, l),
         },
-        Step::MediaServer => connection(
-            m,
-            l,
-            Role::MediaServer,
-            "What do you watch with?",
-            "arrtery tells it about new files, and learns what has been watched.",
-            "I don’t have one yet",
-        ),
-        Step::Source => connection(
-            m,
-            l,
-            Role::Source,
-            "Where should arrtery look?",
-            "It searches a site you have an account with. Without one it can look after what you have, but not find anything new.",
-            "Do this later",
-        ),
-        Step::Grabber => connection(m, l, Role::Grabber, "What does the downloading?", connecting::who_fetches(m), "Do this later"),
+        Step::MediaServer => connection(m, l, Role::MediaServer, "Media server"),
+        Step::Source => connection(m, l, Role::Source, "Search sites"),
+        Step::Grabber => connection(m, l, Role::Grabber, "Downloader"),
         Step::Quality => quality(m, l),
-        Step::Subtitles if m.setup.from_where => {
-            connection(m, l, Role::Subtitles, "Where do subtitles come from?", "Only for what has none inside already.", "Do this later")
-        }
+        Step::Subtitles if m.setup.from_where => connection(m, l, Role::Subtitles, "Subtitle source"),
         Step::Subtitles => languages(m, l),
         Step::Done => done(m, l),
     }
@@ -474,27 +457,27 @@ fn owner(m: &Model, l: &Look) -> Page {
         .w_full()
         .gap(22.0)
         .role("form")
-        .label("Make your sign-in")
-        .child(Field::new("name", "Your name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
+        .label("Create sign-in")
+        .child(Field::new("name", "Name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
             l,
             |m| Some(&mut m.setup.name),
             |_, tx| to_field("password", tx),
             None,
         ))
         .child(
-            Field::new("password", "A password", &s.password)
+            Field::new("password", "Password", &s.password)
                 .secret(s.shown)
                 .autofill(Autofill::NewPassword)
-                .help("At least 8 characters. A short sentence is easy to remember.")
+                .help(format!("At least {LEAST_PASSWORD} characters"))
                 .wrong(wrong("password"))
                 .build(l, |m| Some(&mut m.setup.password), send, Some(|m| m.setup.shown = !m.setup.shown)),
         );
     Page {
         key: "owner".into(),
-        ask: "Welcome. Let’s make this yours.".into(),
-        why: "Only you sign in here. It takes about five minutes, and you can stop at any point.".into(),
+        ask: "Create sign-in".into(),
+        why: String::new(),
         body,
-        main: Some(Button::new("main", "Start", Loud::Main).full(true).busy(m.draft.busy).go(l, send).default_button()),
+        main: Some(Button::new("main", "Continue", Loud::Main).full(true).busy(m.draft.busy).go(l, send).default_button()),
         skip: None,
     }
 }
@@ -504,8 +487,8 @@ fn folders(m: &Model, l: &Look) -> Page {
     let (tv, films) = (found.is_some_and(|f| f.tv.is_some()), found.is_some_and(|f| f.films.is_some()));
     Page {
         key: "folders".into(),
-        ask: "Where do your shows and films live?".into(),
-        why: "Choose the folders your files are in now, or empty ones to start fresh. arrtery moves nothing that is already there.".into(),
+        ask: "Folders".into(),
+        why: String::new(),
         // It comes first, because it has to be said before anything is chosen.
         body: col().w_full().gap(20.0).child(looking::first(m, l)).child(choices::folders(m, l)),
         main: Some(
@@ -516,23 +499,18 @@ fn folders(m: &Model, l: &Look) -> Page {
                 .go(l, |m: &mut Model| m.setup_onward())
                 .default_button(),
         ),
-        skip: (tv != films).then(|| {
-            l.small(if films { "No shows? Then leave that one empty." } else { "No films? Then leave that one empty." })
-                .w_full()
-                .align(rune::Align::Center)
-                .py(12.0)
-        }),
+        skip: None,
     }
 }
 
 /// What films are called. Nobody would guess that this needs a key, or miss it before the library stays without names.
 fn naming(m: &Model, l: &Look) -> Page {
     let Some(form) = &m.form else { return folders(m, l) };
-    let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l, "Do this later")));
+    let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l)));
     if form.done.is_some() {
         return page;
     }
-    let get = Button::new("get-key", "Get a key at themoviedb.org", Loud::Soft).small().glyph(&icons::AWAY).go(
+    let get = Button::new("get-key", "Get a free key", Loud::Soft).small().glyph(&icons::AWAY).go(
         l,
         |_: &mut Model, tx: &mut Tx| {
             let _ = tx.open_url(THEIR_KEYS);
@@ -540,22 +518,22 @@ fn naming(m: &Model, l: &Look) -> Page {
     );
     Page {
         key: "naming".into(),
-        ask: "What are your films called?".into(),
-        why: "arrtery looks up names, dates and posters at TMDB, and needs a key of yours for that. Shows work without one.".into(),
+        ask: "TMDB key".into(),
+        why: "Needed for film names and posters".into(),
         body: col().w_full().gap(20.0).child(row().child(get)).child(page.body),
         ..page
     }
 }
 
-fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str) -> Page {
+fn connection(m: &Model, l: &Look, role: Role, ask: &str) -> Page {
     match &m.form {
         Some(form) => {
-            let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l, later)));
+            let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l)));
             // Usenet and torrents go together, and nobody would guess that there is room for both.
             if form.done.is_none() || !matches!(role, Role::Source | Role::Grabber) {
                 return page;
             }
-            let words = if role == Role::Source { "Add another site" } else { "Add another program" };
+            let words = if role == Role::Source { "Add another site" } else { "Add another downloader" };
             let another = Button::new("another", words, Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_another());
             // A second account fills the gaps of the first.
             let more = (form.part.id == connecting::OWN)
@@ -565,10 +543,10 @@ fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str
         None => Page {
             key: format!("{role:?}"),
             ask: ask.into(),
-            why: why.into(),
+            why: String::new(),
             body: connecting::list(m, l, role),
             main: None,
-            skip: Some(skip(l, if m.setup.another { "That is all of them" } else { later })),
+            skip: Some(skip(l)),
         },
     }
 }
@@ -576,8 +554,8 @@ fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str
 fn quality(m: &Model, l: &Look) -> Page {
     Page {
         key: "quality".into(),
-        ask: "How good should it look?".into(),
-        why: "Sharper and bigger copies look better and fill your disk sooner. You can choose differently for one film later.".into(),
+        ask: "Quality".into(),
+        why: String::new(),
         body: choices::quality(m, l),
         main: Some(
             Button::new("main", "Continue", Loud::Main)
@@ -594,11 +572,11 @@ fn quality(m: &Model, l: &Look) -> Page {
 fn languages(m: &Model, l: &Look) -> Page {
     Page {
         key: "languages".into(),
-        ask: "Which subtitles do you like to have?".into(),
-        why: "arrtery adds them to everything that does not have them yet. Choose as many as you want, or none.".into(),
+        ask: "Subtitles".into(),
+        why: String::new(),
         body: choices::languages(m, l),
         main: Some(
-            Button::new("main", choices::with_languages(m, "Continue"), Loud::Main)
+            Button::new("main", "Continue", Loud::Main)
                 .full(true)
                 .busy(m.draft.busy)
                 .go(l, |m: &mut Model| m.setup_keep_languages())
@@ -610,87 +588,64 @@ fn languages(m: &Model, l: &Look) -> Page {
 
 fn done(m: &Model, l: &Look) -> Page {
     let videos: u64 = m.folders.value.iter().flat_map(|f| [&f.tv, &f.films]).flatten().map(|f| f.videos).sum();
-    // One that nobody gave a name is called by its kind, which takes a "your": "Your Newznab site".
     let connected = |role| {
         let all = m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == role);
-        let names: Vec<String> = all
-            .map(|c| match m.part(&c.part) {
-                Some(p) if p.name == c.name && p.id == connecting::OWN => "arrtery itself".into(),
-                Some(p) if p.name == c.name => format!("Your {}", c.name),
-                _ => c.name.clone(),
-            })
-            .collect();
-        (!names.is_empty()).then_some(names)
+        let names: Vec<String> =
+            all.map(|c| if c.part == connecting::OWN { "arrtery".into() } else { connecting::called(&c.part, &c.name) }).collect();
+        (!names.is_empty()).then(|| words::listed(&names))
     };
-    let mut list = col().w_full().gap(14.0);
-    let mut line = |good: bool, words: String| {
-        let (glyph, colour) = if good { (&icons::CHECK, l.c.ink) } else { (&icons::CLOCK, l.c.soft) };
-        let words = if good { l.body(words) } else { l.soft(words) };
-        list = std::mem::replace(&mut list, col())
-            .child(row().w_full().gap(12.0).child(sign(glyph, 24.0, colour)).child(words.grow(1.0).shrink()));
+    let mut list = col().role("list").label("Set up").w_full().gap(14.0);
+    // What is there, or in soft letters what is not.
+    let mut line = |what: &'static str, there: Result<String, String>| {
+        let (glyph, colour) = if there.is_ok() { (&icons::CHECK, l.c.ink) } else { (&icons::CLOCK, l.c.soft) };
+        let words = match there {
+            Ok(words) => l.body(words),
+            Err(words) => l.soft(words),
+        };
+        list = std::mem::replace(&mut list, col()).child(
+            row()
+                .key(what)
+                .role("listitem")
+                .w_full()
+                .gap(12.0)
+                .child(sign(glyph, 24.0, colour))
+                .child(l.soft(what).w(112.0).nowrap())
+                .child(words.grow(1.0).shrink()),
+        );
     };
-    line(
-        true,
-        if videos > 0 {
-            format!("{} found. arrtery is working out what they are.", words::count(videos as i64, "video"))
-        } else {
-            "Your folders are ready, and empty.".into()
-        },
-    );
-    if m.films_need_a_key().is_some() && m.folder(Kind::Film).is_some() {
-        line(false, "Your films stay without names until you give arrtery a key for TMDB. Go back to the folders to do that.".into());
+    let nameless = m.films_need_a_key().is_some() && m.folder(Kind::Film).is_some();
+    line("Files", Ok(if videos > 0 { words::count(videos as i64, "video") } else { "None yet".into() }));
+    if nameless {
+        line("Films", Err("TMDB key missing".into()));
     }
-    for (role, one, several, no) in [
-        (
-            Role::MediaServer,
-            "hears about new files at once.",
-            "hear about new files at once.",
-            "Nothing tells your media server about new files yet.",
-        ),
-        (Role::Source, "is where arrtery looks.", "are where arrtery looks.", "arrtery cannot find anything new yet."),
-        (Role::Grabber, "does the downloading.", "do the downloading.", "Nothing can be downloaded yet."),
-    ] {
-        match connected(role) {
-            Some(names) => line(true, format!("{} {}", words::listed(&names), if names.len() == 1 { one } else { several })),
-            None => line(false, format!("{no} Go back to connect one.")),
-        }
+    for (what, role) in [("Media server", Role::MediaServer), ("Search sites", Role::Source), ("Downloader", Role::Grabber)] {
+        line(what, connected(role).ok_or_else(|| "None yet".into()));
     }
-    if let (Some(c), Some(read)) = (m.connected(Role::Subtitles), Some(m.chosen_languages()).filter(|l| !l.is_empty())) {
-        let read: Vec<String> = read.iter().map(|c| words::language(c)).collect();
-        line(true, format!("Subtitles in {} come from {}.", words::listed(&read), c.name));
-    }
-    if !m.chosen_languages().is_empty() && m.connected(Role::Subtitles).is_none() {
-        // One that nobody can use yet is not a thing to go back for.
+    let read: Vec<String> = m.chosen_languages().iter().map(|c| words::language(c)).collect();
+    if !read.is_empty() {
+        let read = words::listed(&read);
+        // Whether anybody can use one yet.
         let not_yet = m.parts.value.iter().flat_map(|p| &p.parts).filter(|p| p.role == Role::Subtitles).find_map(|p| p.not_yet.clone());
         let usable = !m.parts_for(Role::Subtitles).is_empty();
         line(
-            false,
-            match not_yet.filter(|_| !usable) {
-                Some(why) => format!("Subtitles are not looked for yet. {}", why.trim_start_matches("Not yet: ")),
-                None => "Nothing looks for subtitles yet. Go back to connect something.".into(),
+            "Subtitles",
+            match (m.connected(Role::Subtitles), not_yet.filter(|_| !usable)) {
+                (Some(c), _) => Ok(format!("{read} · {}", c.name)),
+                (None, Some(why)) => Err(why),
+                (None, None) => Err(format!("{read} · no source yet")),
             },
-        );
-    }
-    if m.only_looks() {
-        line(
-            true,
-            "arrtery only looks for now, and changes nothing. It says what it would do, and Settings has the switch for that.".into(),
         );
     }
     Page {
         key: "done".into(),
-        ask: if m.films_need_a_key().is_some() && m.folder(Kind::Film).is_some() {
-            "Almost everything.".into()
-        } else {
-            "That’s everything.".into()
-        },
+        ask: if nameless { "Almost ready" } else { "Ready" }.into(),
         why: String::new(),
         body: col()
             .w_full()
             .gap(28.0)
             .child_if(choices::odd(m, l))
             .child(list)
-            .child(l.small("Settings has a place for more sites and programs, for messages, and for people who ask for things.")),
+            .child_if(m.only_looks().then(|| l.body(looking::SAID))),
         main: Some(
             Button::new("main", "Open arrtery", Loud::Main)
                 .full(true)
@@ -707,41 +662,32 @@ fn done(m: &Model, l: &Look) -> Page {
 fn picture(m: &Model, l: &Look, at: Step) -> El {
     let has = |role| m.connected(role).map(|c| connecting::called(&c.part, &c.name));
     let folders = m.folders.value.as_ref().and_then(|f| f.tv.as_ref().or(f.films.as_ref())).map(|f| f.path.clone());
-    let ours = m.parts_for(Role::Grabber).iter().any(|p| p.id == connecting::OWN);
     let quality = m.draft.quality.is_some() || at.place() > Step::Quality.place();
-    let nodes: [(Step, &'static Icon, &str, &str, Option<String>); 6] = [
-        (Step::Source, &icons::FIND, "Find", "on a site you belong to", has(Role::Source)),
+    let nodes: [(Step, &'static Icon, &str, Option<String>); 6] = [
+        (Step::Source, &icons::FIND, "Find", has(Role::Source)),
         (
             Step::Quality,
             &icons::EYE,
             "Choose",
-            "the copy that suits you",
             quality.then(|| {
                 m.chosen_quality()
                     .map_or(String::new(), |(tv, _)| format!("{} {}", words::look(tv.look), words::size(tv.size).to_lowercase()))
             }),
         ),
-        (
-            Step::Grabber,
-            &icons::FETCH,
-            "Download",
-            if ours { "by itself, or with a program" } else { "with a program for that" },
-            has(Role::Grabber),
-        ),
-        (Step::Folders, &icons::FOLDER, "File", "under the right name", folders),
+        (Step::Grabber, &icons::FETCH, "Download", has(Role::Grabber)),
+        (Step::Folders, &icons::FOLDER, "File", folders),
         (
             Step::Subtitles,
             &icons::WORDS,
-            "Add subtitles",
-            "in your languages",
+            "Subtitles",
             (at == Step::Done)
                 .then(|| words::listed(&m.chosen_languages().iter().map(|c| words::language(c)).collect::<Vec<_>>()))
                 .filter(|s| !s.is_empty()),
         ),
-        (Step::MediaServer, &icons::SCREEN, "Watch", "in the app you know", has(Role::MediaServer)),
+        (Step::MediaServer, &icons::SCREEN, "Watch", has(Role::MediaServer)),
     ];
     let mut list = col().role("list").label("How arrtery works").gap(0.0);
-    for (i, (step, glyph, what, how, with)) in nodes.into_iter().enumerate() {
+    for (i, (step, glyph, what, with)) in nodes.into_iter().enumerate() {
         let (now, set) = (step == at, with.is_some());
         let (fill, ink, edge) = if now {
             (l.c.pulse, if l.dark { l.c.bg } else { l.c.raised }, l.c.pulse)
@@ -758,12 +704,11 @@ fn picture(m: &Model, l: &Look, at: Step) -> El {
                     ),
                 );
         }
-        let second = with.unwrap_or_else(|| how.to_owned());
         list = list.child(
             row()
                 .key(format!("node{i}"))
                 .role("listitem")
-                .label(format!("{what}: {second}"))
+                .label(with.as_ref().map_or_else(|| what.to_owned(), |with| format!("{what}: {with}")))
                 .gap(18.0)
                 .items_center()
                 .child(
@@ -781,7 +726,7 @@ fn picture(m: &Model, l: &Look, at: Step) -> El {
                         .gap(1.0)
                         .w(230.0)
                         .child(text(what).font(type_::STRONG).color(if now || set { l.c.ink } else { l.c.soft }))
-                        .child(text(second).font(type_::SMALL).color(l.c.soft).truncate_middle()),
+                        .child_if(with.map(|with| text(with).font(type_::SMALL).color(l.c.soft).truncate_middle())),
                 ),
         );
     }

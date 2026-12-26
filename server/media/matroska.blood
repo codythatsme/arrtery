@@ -64,9 +64,9 @@ struct Matroska {
 
 fn look_matroska(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
     let m = Matroska { v: Video { wrap: .Matroska } }
-    let .Some(head) = element_at(mut w, 0)? else { fail NoVideo { said: "Its beginning cannot be read." } }
-    let .Some(s) = element_at(mut w, head.end())? else { fail NoVideo { said: "It ends before the film begins." } }
-    if s.id != SEGMENT { fail NoVideo { said: "What should be in it is not there." } }
+    let .Some(head) = element_at(mut w, 0)? else { fail NoVideo { said: "Start cannot be read" } }
+    let .Some(s) = element_at(mut w, head.end())? else { fail NoVideo { said: "Incomplete, no video data" } }
+    if s.id != SEGMENT { fail NoVideo { said: "Incomplete, parts missing" } }
     let end = if s.open { w.size } else { std.num.min(s.end(), w.size) }
     if !s.open && s.end() > w.size { m.v.missing = s.end() - w.size }
     each_in<Unread>(mut w, s.body, end) { mut w, e =>
@@ -80,7 +80,7 @@ fn look_matroska(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread
         if m.seen.contains(id) || !(id == INFO || id == TRACKS || id == CHAPTERS) || at >= end { continue }
         if element_at(mut w, at)? is .Some(e) && e.id == id { m.read_part(mut w, e, s.body)? }
     }
-    if !m.seen.contains(TRACKS) { fail NoVideo { said: "It does not say what is in it, so it is not whole." } }
+    if !m.seen.contains(TRACKS) { fail NoVideo { said: "Incomplete, no index" } }
     if m.v.length_ms == 0 { m.v.length_ms = last_cluster(mut w, s.body, end, m.unit_ns)? }
     m.v
 }

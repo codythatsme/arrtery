@@ -178,7 +178,7 @@ impl Model {
 
 /// What was changed is kept: back to where they came from, and one word about it.
 fn saved(m: &mut Model, tx: &mut Tx) {
-    m.say("Saved.", tx);
+    m.say("Saved", tx);
     m.go_up(tx);
 }
 
@@ -216,21 +216,31 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
             Some((kind, slot)) => choices::pick(m, l, *kind, slot),
             None => Page {
                 key: "folders".into(),
-                ask: "Where your shows and films live.".into(),
-                why: "Another folder moves nothing and deletes nothing. arrtery looks through the new one, and forgets what it knew of the old.".into(),
-                body: col().w_full().gap(28.0).child(choices::folders(m, l)).child_if(taste::replaced(m, l)).child_if(taste::folder_ways(m, l)),
+                ask: "Folders".into(),
+                why: String::new(),
+                body: col()
+                    .w_full()
+                    .gap(28.0)
+                    .child(choices::folders(m, l))
+                    .child_if(taste::replaced(m, l))
+                    .child_if(taste::folder_ways(m, l)),
                 main: None,
                 skip: None,
             },
         },
         Corner::Quality => Page {
             key: "quality".into(),
-            ask: "How good it should look.".into(),
-            why: "This is for what comes from now on. What you have stays as it is, and one title can always differ: open it and choose there.".into(),
+            ask: "Quality".into(),
+            why: "New downloads only".into(),
             body: choices::quality(m, l),
-            main: Some(save(l, m, m.draft.quality.is_some_and(|new| m.quality.value.as_ref().is_some_and(|q| new != (q.tv, q.films))), |m, _| {
-                m.keep_quality(saved);
-            })),
+            main: Some(save(
+                l,
+                m,
+                m.draft.quality.is_some_and(|new| m.quality.value.as_ref().is_some_and(|q| new != (q.tv, q.films))),
+                |m, _| {
+                    m.keep_quality(saved);
+                },
+            )),
             skip: None,
         },
         Corner::Languages => taste::languages(m, l),
@@ -250,6 +260,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
 struct Piece<'a> {
     id: u64,
     name: String,
+    part: &'a str,
     role: Role,
     snag: Option<&'a Snag>,
 }
@@ -261,12 +272,16 @@ fn pieces(m: &Model) -> Option<Vec<Piece<'_>>> {
                 .iter()
                 .map(|c| {
                     let now = health.and_then(|h| h.connections.iter().find(|h| h.id == c.id));
-                    Piece { id: c.id, name: called(&c.part, &c.name), role: c.role, snag: now.map_or(c.snag.as_ref(), |h| h.snag.as_ref()) }
+                    let snag = now.map_or(c.snag.as_ref(), |h| h.snag.as_ref());
+                    Piece { id: c.id, name: called(&c.part, &c.name), part: &c.part, role: c.role, snag }
                 })
                 .collect(),
         ),
         (None, Some(h)) => Some(
-            h.connections.iter().map(|c| Piece { id: c.id, name: called(&c.part, &c.name), role: c.role, snag: c.snag.as_ref() }).collect(),
+            h.connections
+                .iter()
+                .map(|c| Piece { id: c.id, name: called(&c.part, &c.name), part: &c.part, role: c.role, snag: c.snag.as_ref() })
+                .collect(),
         ),
         (None, None) => None,
     }
@@ -285,12 +300,10 @@ struct Step<'a> {
     glyph: &'static Icon,
     name: &'static str,
     lines: Vec<Line<'a>>,
-    /// What is not possible while there is nobody for this.
-    without: Option<&'static str>,
     add: Option<(&'static str, Role)>,
 }
 
-/// The one sentence, and whatever needs a look.
+/// How all of it is, in a few words.
 fn state(m: &Model, all: Option<&[Piece]>) -> String {
     let Some(all) = all else { return "Settings".into() };
     let broken = all.iter().filter(|p| p.snag.is_some_and(|s| words::needs_you(s.cause))).count()
@@ -299,30 +312,29 @@ fn state(m: &Model, all: Option<&[Piece]>) -> String {
         + m.health.value.iter().filter(|h| h.backups.snag.is_some()).count();
     match broken {
         0 => {}
-        1 => return "One thing needs a look.".into(),
-        n => return format!("{} things need a look.", words::number(n)),
+        n => return words::count(n as i64, "problem"),
     }
     let has = |role| all.iter().any(|p| p.role == role);
     if !has(Role::Source) {
-        return "arrtery cannot find anything new yet.".into();
+        return "No search site".into();
     }
     if !has(Role::Grabber) {
-        return "Nothing can be downloaded yet.".into();
+        return "No downloader".into();
     }
-    "Everything works.".into()
+    "All working".into()
 }
 
 fn steps<'a>(m: &'a Model, all: &[Piece<'a>]) -> Vec<Step<'a>> {
-    let who = |role: Role, second: &str| {
+    let who = |role: Role| {
         all.iter()
             .filter(|p| p.role == role)
-            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: second.to_owned(), snag: p.snag })
+            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: String::new(), snag: p.snag })
             .collect::<Vec<_>>()
     };
     let mut choose = Vec::new();
     if let Some(q) = &m.quality.value {
         for (kind, c) in [("Shows", q.tv), ("Films", q.films)] {
-            let gb = gb_of(q, c).map(|gb| format!(", {}", words::an_hour(gb))).unwrap_or_default();
+            let gb = gb_of(q, c).map(|gb| format!(" · {}", words::an_hour(gb))).unwrap_or_default();
             choose.push(Line { to: Corner::Quality, name: kind.into(), second: format!("{}{gb}", look_and_size(c)), snag: None });
         }
         let second = m.advanced.value.as_ref().map_or_else(String::new, taste::in_short);
@@ -331,7 +343,7 @@ fn steps<'a>(m: &'a Model, all: &[Piece<'a>]) -> Vec<Step<'a>> {
     let roots = m.health.value.iter().flat_map(|h| &h.roots).map(|r| Line {
         to: Corner::Folders,
         name: words::root(&r.id, &r.path),
-        second: r.free_bytes.map_or_else(|| r.path.clone(), |b| format!("{}, {} free", r.path, words::space(b))),
+        second: r.free_bytes.map_or_else(|| r.path.clone(), |b| format!("{} · {} free", r.path, words::space(b))),
         snag: r.snag.as_ref(),
     });
     let mut subtitles = Vec::new();
@@ -340,38 +352,14 @@ fn steps<'a>(m: &'a Model, all: &[Piece<'a>]) -> Vec<Step<'a>> {
         let second = if names.is_empty() { "None".to_owned() } else { words::listed(&names) };
         subtitles.push(Line { to: Corner::Languages, name: "Languages".into(), second, snag: None });
     }
-    subtitles.extend(who(Role::Subtitles, "Looks for them"));
+    subtitles.extend(who(Role::Subtitles));
     vec![
-        Step {
-            glyph: &icons::FIND,
-            name: "Find",
-            lines: who(Role::Source, "arrtery looks here"),
-            without: Some("Without a site to search, nothing new turns up."),
-            add: Some(("Add a site", Role::Source)),
-        },
-        Step { glyph: &icons::EYE, name: "Choose", lines: choose, without: None, add: None },
-        Step {
-            glyph: &icons::FETCH,
-            name: "Download",
-            lines: who(Role::Grabber, "Fetches what was chosen"),
-            without: Some("Without a downloader, nothing is fetched."),
-            add: Some(("Add a downloader", Role::Grabber)),
-        },
-        Step { glyph: &icons::FOLDER, name: "File", lines: roots.collect(), without: None, add: None },
-        Step {
-            glyph: &icons::WORDS,
-            name: "Add subtitles",
-            lines: subtitles,
-            without: None,
-            add: Some(("Add a place to look", Role::Subtitles)),
-        },
-        Step {
-            glyph: &icons::SCREEN,
-            name: "Watch",
-            lines: who(Role::MediaServer, "Plays your library"),
-            without: Some("Without one, nobody is told about new files."),
-            add: Some(("Add a media server", Role::MediaServer)),
-        },
+        Step { glyph: &icons::FIND, name: "Find", lines: who(Role::Source), add: Some(("Add a site", Role::Source)) },
+        Step { glyph: &icons::EYE, name: "Choose", lines: choose, add: None },
+        Step { glyph: &icons::FETCH, name: "Download", lines: who(Role::Grabber), add: Some(("Add a downloader", Role::Grabber)) },
+        Step { glyph: &icons::FOLDER, name: "File", lines: roots.collect(), add: None },
+        Step { glyph: &icons::WORDS, name: "Subtitles", lines: subtitles, add: Some(("Add a source", Role::Subtitles)) },
+        Step { glyph: &icons::SCREEN, name: "Watch", lines: who(Role::MediaServer), add: Some(("Add a media server", Role::MediaServer)) },
     ]
 }
 
@@ -394,7 +382,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     for (i, step) in steps.into_iter().enumerate() {
         flow = flow.child(if across { beside(m, l, &step, i == last, now) } else { below(m, l, &step, i == last, now) });
     }
-    let flow = flow.key("flow").w_full().role("list").label("From finding to watching");
+    let flow = flow.key("flow").w_full().role("list").label("Steps");
     let page = col()
         .w_full()
         .px(l.margin())
@@ -420,7 +408,7 @@ pub fn trouble(m: &Model, l: &Look) -> Option<El> {
         Some(leads(l, &format!("trouble-{}", c.id), &headed(c, snag), &snag.said, Route::Setting(Corner::Connection(c.id))))
     });
     let backups =
-        health.backups.snag.iter().map(|s| leads(l, "trouble-backups", "There is no new backup", &s.said, Route::Setting(Corner::Backups)));
+        health.backups.snag.iter().map(|s| leads(l, "trouble-backups", "Backup failed", &s.said, Route::Setting(Corner::Backups)));
     let all: Vec<El> = roots.chain(connections).chain(backups).collect();
     (!all.is_empty()).then(|| col().key("trouble").w_full().max_w(720.0).gap(10.0).children(all))
 }
@@ -428,7 +416,7 @@ pub fn trouble(m: &Model, l: &Look) -> Option<El> {
 /// What a notice about a connection is headed with. The name of a catalogue says nothing to somebody who never chose it.
 fn headed(c: &HealthOf, snag: &Snag) -> String {
     match (c.role, snag.cause, c.part.as_str()) {
-        (Role::Catalogue, Cause::Setup, "tmdb") => "Films need a key".into(),
+        (Role::Catalogue, Cause::Setup, "tmdb") => "TMDB key missing".into(),
         _ => called(&c.part, &c.name),
     }
 }
@@ -444,7 +432,7 @@ pub fn why_unnamed(m: &Model, kind: Option<Kind>) -> Option<(Route, String)> {
         .map(|(c, s)| {
             // The whole of it stands where this leads.
             let why = if c.part == "tmdb" && s.cause == Cause::Setup {
-                "Films need a key before arrtery can tell which is which.".into()
+                "TMDB key missing".into()
             } else {
                 s.said.clone()
             };
@@ -521,11 +509,6 @@ fn lines(m: &Model, l: &Look, step: &Step, now: i64) -> El {
     for (i, one) in step.lines.iter().enumerate() {
         out = out.child(line(m, l, one, i, now));
     }
-    if step.lines.is_empty()
-        && let Some(without) = step.without
-    {
-        out = out.child(l.small(without).py(4.0));
-    }
     if let Some((words, role)) = step.add {
         if !m.parts_for(role).is_empty() {
             out = out.child(add(l, words, role));
@@ -577,12 +560,12 @@ fn line(m: &Model, l: &Look, one: &Line, i: usize, now: i64) -> El {
         }
         // The whole of it is said at the top of the page. What mends itself is said only here.
         Some(s) if words::needs_you(s.cause) || matches!(one.to, Corner::Folders) => {
-            about = about.child(l.small("Needs a look"));
-            said.push_str("Needs a look");
+            about = about.child(l.small("Problem"));
+            said.push_str("Problem");
             sign(&icons::NOTICE, 20.0, l.c.amber)
         }
         Some(s) => {
-            let until = s.until.map_or_else(String::new, |at| format!(" Goes on {}.", words::until(at, m.clock, now)));
+            let until = s.until.map_or_else(String::new, |at| format!(" · resumes {}", words::until(at, m.clock, now)));
             said = format!("{}{until}", s.said);
             about = about.child(l.small(said.clone()));
             sign(&icons::CLOCK, 20.0, l.c.soft)
@@ -593,7 +576,7 @@ fn line(m: &Model, l: &Look, one: &Line, i: usize, now: i64) -> El {
     let key = if i > 0 && matches!(to, Corner::Quality | Corner::Folders) { format!("{}-{i}", to.word()) } else { to.word() };
     col().key(key).w_full().child(
         face(l)
-            .label(format!("{}. {said}", one.name))
+            .label(if said.is_empty() { one.name.clone() } else { format!("{}. {said}", one.name) })
             .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(to), tx))
             .child(about)
             .child(mark),
@@ -602,10 +585,10 @@ fn line(m: &Model, l: &Look, one: &Line, i: usize, now: i64) -> El {
 
 /// What is not on that way: who asks, where names come from, and the owner.
 fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
-    let some = |roles: &[Role], second: &str| {
+    let some = |roles: &[Role]| {
         all.iter()
             .filter(|p| roles.contains(&p.role))
-            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: second.to_owned(), snag: p.snag })
+            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: String::new(), snag: p.snag })
             .collect::<Vec<_>>()
     };
     let part = |words: &'static str, list: Vec<Line>, roles: &[(&'static str, Role)]| {
@@ -624,11 +607,19 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
     if let Some(people) = &m.requesters.value
         && !people.requesters.is_empty()
     {
-        asking.push(Line { to: Corner::People, name: "Who may ask".into(), second: people::in_short(&people.requesters), snag: None });
+        asking.push(Line { to: Corner::People, name: "People".into(), second: people::in_short(&people.requesters), snag: None });
     }
-    asking.extend(some(&[Role::Requests], "What they would like comes from here"));
+    asking.extend(some(&[Role::Requests]));
     let missing_requests = !all.iter().any(|p| p.role == Role::Requests);
-    let mut names = some(&[Role::Catalogue], "Names, dates and posters");
+    // Nobody chose these, so each says what it is for.
+    let mut names: Vec<Line> = all
+        .iter()
+        .filter(|p| p.role == Role::Catalogue)
+        .map(|p| {
+            let second = m.part(p.part).map(|part| part.about.clone()).unwrap_or_default();
+            Line { to: Corner::Connection(p.id), name: p.name.clone(), second, snag: p.snag }
+        })
+        .collect();
     // These work without anybody doing anything. A key of one's own is a choice.
     let connected = |part: &str| m.connections.value.iter().flat_map(|c| &c.connections).any(|c| c.part == part);
     names.extend(m.parts_for(Role::Catalogue).into_iter().filter(|p| !connected(&p.id)).map(|p| Line {
@@ -637,18 +628,18 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
         second: p.about.clone(),
         snag: None,
     }));
-    let mut telling = some(&[Role::Notifier, Role::Other], "arrtery writes to you here");
+    let mut telling = some(&[Role::Notifier, Role::Other]);
     if let Some(a) = m.address.value.as_ref().filter(|_| !telling.is_empty()) {
-        telling.push(Line { to: Corner::Address, name: "Where links lead".into(), second: address::in_short(a), snag: None });
+        telling.push(Line { to: Corner::Address, name: "Address".into(), second: address::in_short(a), snag: None });
     }
 
-    let named = m.owner.value.as_ref().map_or_else(|| "Your password".to_owned(), |o| format!("You sign in as {}", o.name));
+    let named = m.owner.value.as_ref().map_or_else(String::new, |o| o.name.clone());
     let keys = m.keys.value.as_ref().map_or_else(String::new, |k| match k.keys.len() {
-        0 => "For programs that talk to arrtery".into(),
-        n => words::count(n as i64, "program") + " may talk to arrtery",
+        0 => String::new(),
+        n => words::count(n as i64, "key"),
     });
     let version = m.server.value.as_ref().map(|s| format!("arrtery {}", s.version)).unwrap_or_default();
-    let newer = m.updates.value.as_ref().and_then(|u| u.newest.as_ref()).map(|n| format!(". {} is out", n.version)).unwrap_or_default();
+    let newer = m.updates.value.as_ref().and_then(|u| u.newest.as_ref()).map(|n| format!(" · {} available", n.version)).unwrap_or_default();
     let version = version + &newer;
     let backups = m.health.value.as_ref().map(|h| &h.backups);
     let you = vec![
@@ -660,21 +651,16 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
             second: backups.map_or_else(String::new, |b| upkeep::in_short(b, m, now)),
             snag: backups.and_then(|b| b.snag.as_ref()),
         },
-        Line {
-            to: Corner::Looking,
-            name: "Only look".into(),
-            second: if m.only_looks() { "On. arrtery changes nothing" } else { "Off. arrtery does its work" }.into(),
-            snag: None,
-        },
+        Line { to: Corner::Looking, name: "Only looking".into(), second: if m.only_looks() { "On" } else { "Off" }.into(), snag: None },
         Line { to: Corner::About, name: "About".into(), second: version, snag: None },
     ];
-    let people: &[(&str, Role)] = if missing_requests { &[("Connect their watchlists", Role::Requests)] } else { &[] };
-    let mut parts = vec![part("People", asking, people), part("Names and posters", names, &[])];
+    let people: &[(&str, Role)] = if missing_requests { &[("Connect watchlists", Role::Requests)] } else { &[] };
+    let mut parts = vec![part("Requests", asking, people), part("Names and posters", names, &[])];
     if !telling.is_empty() || !m.parts_for(Role::Notifier).is_empty() {
-        parts.push(part("Messages to you", telling, &[("Send me messages", Role::Notifier)]));
+        parts.push(part("Messages", telling, &[("Add a receiver", Role::Notifier)]));
     }
     parts.push(
-        part("You", you, &[])
+        part("arrtery", you, &[])
             .child(row().pt(8.0).child(Button::new("sign-out", "Sign out", Loud::Soft).small().go(l, |m: &mut Model| m.sign_out()))),
     );
     if l.wide {

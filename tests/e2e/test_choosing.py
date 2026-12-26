@@ -38,7 +38,7 @@ class Unsure(Fetching):
         q = self.eventually(self.questions, wait=40)
         self.assertEqual(len(q), 1, q)
         self.assertEqual(self.units(id)[""]["status"], "wanted")
-        self.assertIn("only you can say", self.units(id)[""]["said"])
+        self.assertIn("needs your answer", self.units(id)[""]["said"])
         # It is the other one. Then nothing is fetched, and nobody is asked again.
         self.api("POST", "/api/titles/{}/match".format(id), {"name": q[0]["name"], "never": True})
         self.never(lambda: self.questions() or self.orders()["now"], wait=4)
@@ -74,7 +74,7 @@ class There(Fetching):
         self.world("trouble", method="DELETE")
         self.ready(id)
         self.eventually(lambda: self.recognition()["unclear"])
-        self.eventually(lambda: "Only you can say so" in (self.units(other)[""]["said"] or ""))
+        self.eventually(lambda: "needs your answer" in (self.units(other)[""]["said"] or ""))
         self.never(lambda: self.orders()["now"], wait=3)
         self.assertEqual(self.usenet.given(), {})
         # It is the older one of that name. So this one is not here.
@@ -93,7 +93,7 @@ class Two(Fetching):
             self.world("posts/" + p["id"], trouble="dead")
         self.world("posts/new", name="Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-TWICE", title="slow-thunder", group="TWICE", bytes=6400000000, posted="2026-06-01", trouble="dead")
         id = self.ask_for("slow-thunder")
-        self.eventually(lambda: "none of them will do" in (self.units(id)[""]["said"] or ""), wait=60)
+        self.eventually(lambda: "all rejected" in (self.units(id)[""]["said"] or ""), wait=60)
         added = self.usenet.given()
         self.assertEqual([times for post, times in added.items() if "TWICE" in post], [1], added)
         # Both had it, and both were asked for it: only opened does it show that they are the same.
@@ -166,7 +166,7 @@ class Choosing(Fetching):
             self.eventually(lambda: len(self.on_disk(self.films)) == 2 and self.orders()["now"] == [], wait=60, what="the new one to be there as well")
             self.assertEqual(os.stat(path).st_ino, had)
             self.assertEqual([u["path"] for u in self.recognition()["unclear"]], [os.path.dirname(path)])
-            self.assertEqual([n for n in self.news() if "took the place of" in n], [])
+            self.assertEqual([n for n in self.news() if "replaced and deleted" in n], [])
             self.api("DELETE", "/api/titles/{}?files=delete".format(t["id"]))
             os.remove(path)
             self.api("POST", "/api/recognition", {"do": "go"})
@@ -183,7 +183,7 @@ class Choosing(Fetching):
         # And now nothing any more.
         self.api("DELETE", "/api/orders/{}?then=stop".format(two["id"]))
         self.never(lambda: self.orders()["now"], wait=3)
-        self.assertEqual((self.units(id)[""]["status"], self.units(id)[""]["said"]), ("unwanted", "You let it go."))
+        self.assertEqual((self.units(id)[""]["status"], self.units(id)[""]["said"]), ("unwanted", "Removed"))
         self.eventually(lambda: not self.usenet.queue())
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "all"})
         self.assertEqual(self.eventually(lambda: self.orders()["now"])[0]["title"]["id"], id)

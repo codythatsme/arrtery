@@ -80,7 +80,7 @@ fn signing_in_says_what_is_wrong_and_then_opens_the_app() {
     ]);
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "button", "Sign in");
-    see(&rt, "Fill in your name first.");
+    see(&rt, "Enter your name.");
     assert_eq!(focus(&rt), "Name", "the keyboard is where something is missing");
     assert!(sent(&stage, Method::Post).is_empty(), "nothing is sent while something is missing");
 
@@ -89,13 +89,13 @@ fn signing_in_says_what_is_wrong_and_then_opens_the_app() {
         m.sign_in.password = TextEdit::new("nope");
     });
     press(&mut rt, "button", "Sign in");
-    see(&rt, "That name and password do not go together.");
+    see(&rt, "Wrong name or password");
     assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap()["name"], "Robin");
 
     stage.say("POST /api/session", Says::File("session.json"));
     stage.say("GET /api/state", state(Step::Done, true));
     press(&mut rt, "button", "Sign in");
-    see(&rt, "Salt and Satellites is ready to watch.");
+    see(&rt, "Ready to watch");
     assert!(rt.state.sign_in.password.text.is_empty(), "the password is not kept");
 }
 
@@ -105,23 +105,23 @@ fn an_answer_that_says_signed_out_leads_to_the_sign_in() {
     let mut rt = open(&stage, Route::Home);
     stage.say("GET /api/titles", no(401, "signed_out", "Sign in first."));
     press(&mut rt, "link", "Library");
-    see(&rt, "Good to see you.");
+    see(&rt, "Sign in");
 }
 
 #[test]
 fn yes_and_no_go_to_the_server_and_come_back_when_it_refuses() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Requests);
-    press(&mut rt, "button", "Yes to Moth Season");
-    see(&rt, "Moth Season is on the list.");
-    see(&rt, "Noor asked for something.");
+    press(&mut rt, "button", "Approve Moth Season");
+    see(&rt, "Approved");
+    see(&rt, "1 request");
     let post = &sent(&stage, Method::Post)[0];
     assert_eq!((post.path.as_str(), &post.body.as_ref().unwrap()["do"]), ("/api/wants/71", &"approve".into()));
 
-    stage.say("POST /api/wants/70", no(422, "full", "There is no room for this one."));
-    press(&mut rt, "button", "No to The Night Gardeners, season 1");
-    see(&rt, "There is no room for this one.");
-    see(&rt, "Noor asked for something.");
+    stage.say("POST /api/wants/70", no(422, "full", "Not enough room"));
+    press(&mut rt, "button", "Decline The Night Gardeners, season 1");
+    see(&rt, "Not enough room");
+    see(&rt, "Noor · 2 hours ago");
 }
 
 #[test]
@@ -130,11 +130,11 @@ fn setup_carries_on_where_it_stopped() {
         Stage::new(&[("GET /api/state", state(Step::Grabber, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
     let mut rt = open(&stage, Route::Home);
     see(&rt, "5 of 7");
-    see(&rt, "What does the downloading?");
+    see(&rt, "Downloader");
     press(&mut rt, "button", "Back");
-    see(&rt, "Where should arrtery look?");
-    press(&mut rt, "button", "Do this later");
-    see(&rt, "What does the downloading?");
+    see(&rt, "Search sites");
+    press(&mut rt, "button", "Skip");
+    see(&rt, "Downloader");
     let posts = sent(&stage, Method::Post);
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].body.as_ref().unwrap()["at"], "grabber", "going back does not make the server forget how far we were");
@@ -144,9 +144,9 @@ fn setup_carries_on_where_it_stopped() {
 fn a_connection_done_before_is_shown_and_can_be_changed_without_its_secret() {
     let stage = Stage::new(&[("GET /api/state", state(Step::Grabber, true))]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "Your SABnzbd is connected.");
-    press(&mut rt, "button", "Change it");
-    see(&rt, "Connect your SABnzbd.");
+    see(&rt, "Connected");
+    press(&mut rt, "button", "Change");
+    see(&rt, "SABnzbd");
     press(&mut rt, "button", "Connect");
     assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap()["id"], 3, "a try can use the secret the server has");
     let put = &sent(&stage, Method::Put)[0];
@@ -167,7 +167,7 @@ fn a_connection_is_tried_before_it_is_kept() {
     rt.click("sabnzbd");
     settle(&mut rt);
     press(&mut rt, "button", "Connect");
-    see(&rt, "Address is still empty.");
+    see(&rt, "Enter address");
     assert!(sent(&stage, Method::Post).is_empty());
 
     let fill = |rt: &mut Runtime<Model>, key: &str, words: &str| {
@@ -176,7 +176,7 @@ fn a_connection_is_tried_before_it_is_kept() {
     fill(&mut rt, "address", "http://192.0.2.10:8080");
     fill(&mut rt, "key", "wrong");
     press(&mut rt, "button", "Connect");
-    see(&rt, "SABnzbd answered, but it does not accept this key. Copy the API Key, not the NZB Key just below it.");
+    see(&rt, "SABnzbd rejects this API key. Find it under Config, General.");
     // What is in a secret box is not told by its name either, so it is known by where it is.
     assert!(rt.elements().iter().any(|e| e.focused && e.path.contains("/key/box/")), "the keyboard is where it is wrong");
     assert_eq!(
@@ -187,11 +187,11 @@ fn a_connection_is_tried_before_it_is_kept() {
 
     stage.say("POST /api/connections/try", Says::File("try.json"));
     press(&mut rt, "button", "Connect");
-    see(&rt, "arrtery can talk to SABnzbd 4.5.");
+    see(&rt, "Connected");
     let posts: Vec<_> = sent(&stage, Method::Post).into_iter().map(|p| p.path).collect();
     assert_eq!(posts, ["/api/connections/try", "/api/connections/try", "/api/connections"]);
     press(&mut rt, "button", "Continue");
-    see(&rt, "How good should it look?");
+    see(&rt, "Quality");
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn the_form_is_drawn_from_the_parts_own_settings() {
     rt.click("sabnzbd");
     settle(&mut rt);
     assert!(!sees(&rt, "Category"), "what nobody has to touch is folded away");
-    press(&mut rt, "button", "More choices");
+    press(&mut rt, "button", "More");
     see(&rt, "Category");
     press(&mut rt, "radio", "Always first");
     let new = rt.state.form.as_ref().unwrap().connection();
@@ -238,7 +238,7 @@ fn signing_in_elsewhere_keeps_the_ticket_and_never_sees_the_secret() {
     stage.say("POST /api/connections/door/t-5d0c2f", Says::File("door.passed.json"));
     rt.update(|m, _| arrtery_app::form::look_through(m, "t-5d0c2f".into()));
     settle(&mut rt);
-    see(&rt, "Your Plex is connected.");
+    see(&rt, "Connected");
     let kept = sent(&stage, Method::Post).into_iter().find(|p| p.path == "/api/connections").unwrap().body.unwrap();
     assert_eq!(kept["ticket"], "t-5d0c2f");
     assert!(kept["settings"].get("token").is_none(), "{kept}");
@@ -253,14 +253,14 @@ fn look_and_size_are_shown_in_gigabytes_and_kept() {
     settle(&mut rt);
     see(&rt, "about 9 GB an hour");
     // Both are on one disk, which can be filled only once.
-    see(&rt, "Your disk has room for about 230 hours of shows, or 150 hours of films.");
-    see(&rt, "How sharp");
-    see(&rt, "How big");
+    see(&rt, "Room for about 230 hours of shows or 150 hours of films");
+    see(&rt, "Resolution");
+    see(&rt, "File size");
     see(&rt, "about 14 GB an hour");
     press(&mut rt, "button", "Continue");
     let put = sent(&stage, Method::Put).remove(0).body.unwrap();
     assert_eq!(put, serde_json::json!({"tv": {"look": "4k", "size": "standard"}, "films": {"look": "1080p", "size": "best"}}));
-    see(&rt, "Which subtitles do you like to have?");
+    see(&rt, "Subtitles");
 }
 
 #[test]
@@ -278,8 +278,8 @@ fn no_subtitles_at_all_skips_where_they_come_from() {
         "PUT /api/languages",
         Says::Body(200, r#"{"subtitles":[],"sound":null,"deaf":"either","foreign":false,"only_new":false}"#.into()),
     );
-    press(&mut rt, "button", "Continue without subtitles");
-    see(&rt, "That’s everything.");
+    press(&mut rt, "button", "Continue");
+    see(&rt, "Ready");
 }
 
 /// What the server says changed is fetched again, and only that, and only when it is on screen.
@@ -329,7 +329,7 @@ fn a_failure_keeps_what_was_on_screen_and_says_so() {
     settle(&mut rt);
     see(&rt, "Paper Harbour");
     assert_eq!(rt.state.titles.failed, Some(Failure::Away));
-    see(&rt, "Not everything here could be fetched just now. Trying again.");
+    see(&rt, "Some of this could not be loaded");
     // What was found for other words is not what they looked for.
     rt.update(|m, _| {
         m.shelf.words = "zebra".into();
@@ -337,7 +337,7 @@ fn a_failure_keeps_what_was_on_screen_and_says_so() {
     });
     settle(&mut rt);
     assert!(!sees(&rt, "Paper Harbour"));
-    see(&rt, "arrtery is not answering.");
+    see(&rt, "arrtery is not responding");
     stage.say("GET /api/titles", Says::File("titles.json"));
     rt.update(|m, _| {
         m.shelf.words.clear();
@@ -345,7 +345,7 @@ fn a_failure_keeps_what_was_on_screen_and_says_so() {
     });
     settle(&mut rt);
     see(&rt, "Paper Harbour");
-    assert!(!sees(&rt, "could be fetched"));
+    assert!(!sees(&rt, "could not be loaded"));
 }
 
 #[test]
@@ -354,16 +354,16 @@ fn a_server_that_is_gone_is_said_on_every_screen_until_it_is_back() {
     let mut rt = open(&stage, Route::Home);
     rt.update(|m, _| m.heard(Some(Event::lost())));
     settle(&mut rt);
-    assert!(!sees(&rt, "is not answering"), "a restart takes a moment, and nobody has to hear of it");
+    assert!(!sees(&rt, "is not responding"), "a restart takes a moment, and nobody has to hear of it");
     rt.update(|m, _| m.still_lost());
     settle(&mut rt);
-    see(&rt, "arrtery is not answering. This is from 19:40. Trying again.");
-    see(&rt, "Salt and Satellites is ready to watch.");
+    see(&rt, "Not connected · from 19:40");
+    see(&rt, "Ready to watch");
     press(&mut rt, "link", "Settings");
-    see(&rt, "arrtery is not answering. This is from 19:40. Trying again.");
+    see(&rt, "Not connected · from 19:40");
     rt.update(|m, _| m.heard(None));
     settle(&mut rt);
-    assert!(!sees(&rt, "is not answering"));
+    assert!(!sees(&rt, "is not responding"));
 }
 
 #[test]
@@ -371,14 +371,14 @@ fn a_sign_out_that_did_not_work_says_so() {
     let stage = Stage::new(&[("DELETE /api/session", Says::Nothing)]);
     let mut rt = open(&stage, Route::Settings);
     press(&mut rt, "button", "Sign out");
-    see(&rt, "You are still signed in. arrtery is not answering.");
+    see(&rt, "Still signed in. arrtery is not responding");
 }
 
 #[test]
 fn trouble_with_a_download_is_said_before_how_long_it_takes() {
     let stage = Stage::new(&[("GET /api/orders", Says::Body(200, proof::full_disk()))]);
     let rt = open(&stage, Route::Activity);
-    see(&rt, "The disk for shows is full. Nothing is lost.");
+    see(&rt, "Disk for shows is full. Make room to resume.");
     assert!(!sees(&rt, "4 minutes left"));
 }
 
@@ -386,20 +386,20 @@ fn trouble_with_a_download_is_said_before_how_long_it_takes() {
 fn a_question_about_a_name_can_be_answered() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Title(12));
-    see(&rt, "Which episode is this?");
+    see(&rt, "Episode unclear");
     stage.say("POST /api/titles/12/match", no(422, "gone", "That upload is gone."));
     // Whoever remembers the story and not the number finds it by its name.
     see(&rt, "Return Passage");
     press_starting(&mut rt, "button", "None of these");
     see(&rt, "That upload is gone.");
-    see(&rt, "Which episode is this?");
+    see(&rt, "Episode unclear");
     stage.say("POST /api/titles/12/match", Says::File("done.json"));
     let mut settled: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(proof::contract().join("title.json")).unwrap()).unwrap();
     settled["unsure"] = serde_json::json!([]);
     stage.say("GET /api/titles/12", Says::Body(200, settled.to_string()));
-    press(&mut rt, "button", "Return Passage. Season 2, episode 1. You have this one already, and keep both");
-    assert!(!sees(&rt, "Which episode is this?"));
+    press(&mut rt, "button", "Return Passage. Season 2, episode 1 · In library, keeps both");
+    assert!(!sees(&rt, "Episode unclear"));
     let bodies: Vec<_> = sent(&stage, Method::Post).into_iter().map(|p| p.body.unwrap()).collect();
     assert_eq!((&bodies[0]["never"], &bodies[1]["units"]), (&true.into(), &serde_json::json!([1210])));
 }
@@ -437,16 +437,16 @@ fn in_setup_each_question_has_the_keyboard_when_it_comes() {
         Stage::new(&[("GET /api/state", state(Step::Folders, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "button", "Change the folder for shows");
-    assert_eq!(focus(&rt), "Which folder holds your shows?");
+    assert_eq!(focus(&rt), "Shows folder");
     key(&mut rt, Key::Tab);
     settle(&mut rt);
     stage.say("GET /api/browse", Says::Body(200, r#"{"path":"/media/tv","up":"/media","folders":[]}"#.into()));
     rt.update(|m, _| m.pick(Kind::Show, Some("/media/tv".into())));
     settle(&mut rt);
-    assert_eq!(focus(&rt), "Which folder holds your shows?", "another folder is another question");
+    assert_eq!(focus(&rt), "Shows folder", "another folder is another question");
     press(&mut rt, "button", "Use /media/tv");
     press(&mut rt, "button", "Continue");
-    assert_eq!(focus(&rt), "What do you watch with?");
+    assert_eq!(focus(&rt), "Media server");
     assert_eq!(rt.state.tab_name(), "Setting up, 3 of 7 · arrtery");
 }
 
@@ -473,7 +473,7 @@ fn choosing_a_folder_begins_where_the_other_one_is() {
     let (stage, mut rt) = begin(&format!(r#"{{"tv":{tv},"films":null}}"#));
     assert_eq!(looked(&stage), "/api/browse?path=%2Fsrv%2Fmedia", "beside the other one");
     // The disk it was on is gone. That must not be the end of choosing another.
-    let gone = r#"{"error":{"code":"nothing","said":"There is no folder /srv/media/tv."}}"#;
+    let gone = r#"{"error":{"code":"nothing","said":"No folder /srv/media/tv"}}"#;
     stage.say("GET /api/browse", Says::Body(404, gone.into()));
     rt.update(|m, _| m.pick(Kind::Show, None));
     settle(&mut rt);
@@ -485,11 +485,11 @@ fn choosing_a_folder_begins_where_the_other_one_is() {
 fn after_a_reload_what_was_connected_is_known() {
     let stage = Stage::new(&[("GET /api/state", state(Step::MediaServer, true)), ("GET /api/parts", Says::Nothing)]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "What do you watch with?");
+    see(&rt, "Media server");
     stage.say("GET /api/parts", Says::File("parts.json"));
     rt.update(|m, _| m.setup_begin(Step::MediaServer));
     settle(&mut rt);
-    see(&rt, "Your Plex is connected.");
+    see(&rt, "Connected");
 }
 
 #[test]
@@ -497,12 +497,12 @@ fn back_from_a_form_leads_to_the_list_it_was_chosen_from() {
     let stage =
         Stage::new(&[("GET /api/state", state(Step::Source, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "Where should arrtery look?");
+    see(&rt, "Search sites");
     rt.click("newznab");
     settle(&mut rt);
-    see(&rt, "Connect your Newznab site.");
+    see(&rt, "Newznab site");
     press(&mut rt, "button", "Back");
-    see(&rt, "Where should arrtery look?");
+    see(&rt, "Search sites");
 }
 
 /// The bar of a desk has a ground of its own as soon as something is under it.
@@ -556,6 +556,6 @@ fn a_season_can_be_chosen_and_the_busy_one_comes_first() {
     let mut rt = open(&stage, Route::Title(12));
     see(&rt, "A Ship Without Lights");
     press(&mut rt, "radio", "Season 1");
-    see(&rt, "All 9 episodes are here");
+    see(&rt, "9 of 9 here");
     see(&rt, "Fog Signal");
 }

@@ -77,7 +77,7 @@ class Finding(Reading):
         s = self.world.key("plex")
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": s["address"], "token": s["token"]}})
         # Without somebody to ask, that is what the page says.
-        self.eventually(lambda: "Nothing is connected" in self.lacks("Copperwing")["nl"], what="the page to say why")
+        self.eventually(lambda: "No subtitle source" in self.lacks("Copperwing")["nl"], what="the page to say why")
         self.site()
         stem = COPPER + " 1080p"
         self.comes(COPPER, stem + ".en.srt", stem + ".nl.srt")
@@ -127,9 +127,9 @@ class Finding(Reading):
         self.known()
         self.site()
         self.comes(SLOW, SLOW + " 1080p.de.srt")
-        self.eventually(lambda: len(self.lacks("Copperwing")) == 4 and all("no good" in s for s in self.lacks("Copperwing").values()), what="the page to say why")
-        for name, language, why in (("Copperwing", "nl", "They are in Spanish."), ("Copperwing", "es", "They stop after "), ("Copperwing", "de", "nothing in them but advertisements"), ("Copperwing", "fr", "not subtitles"),
-                                    ("Slow Thunder", "nl", "after yours is over"), ("Slow Thunder", "es", "begin anew in the middle"), ("Slow Thunder", "fr", "does not have these subtitles any more")):
+        self.eventually(lambda: len(self.lacks("Copperwing")) == 4 and all("Rejected from" in s for s in self.lacks("Copperwing").values()), what="the page to say why")
+        for name, language, why in (("Copperwing", "nl", "Language is Spanish"), ("Copperwing", "es", "End after "), ("Copperwing", "de", "Only advertisements"), ("Copperwing", "fr", "did not send subtitles"),
+                                    ("Slow Thunder", "nl", "longer than yours"), ("Slow Thunder", "es", "Split in two parts"), ("Slow Thunder", "fr", "no longer has these")):
             self.assertIn(why, self.eventually(lambda: self.lacks(name).get(language), what="a word about " + language))
         self.assertEqual(self.beside(COPPER), [])
         # Advertisements from an uploader are gone. What the site itself says is between it and the people who use it.
@@ -140,7 +140,7 @@ class Finding(Reading):
         n = len(self.fetched())
         unit = self.title("Copperwing")["unit"]["id"]
         self.api("POST", "/api/units/{}/subtitles".format(unit), {"do": "look"})
-        self.eventually(lambda: "none that are for this copy" in self.lacks("Copperwing")["nl"], what="another look")
+        self.eventually(lambda: "for this copy" in self.lacks("Copperwing")["nl"], what="another look")
         self.assertEqual(len(self.fetched()), n)
         self.no_strangers()
 
@@ -149,7 +149,7 @@ class Finding(Reading):
         self.wants("nl")
         self.known()
         self.site()
-        self.eventually(lambda: self.lacks("Copperwing").get("nl") == "OpenSubtitles has none yet.", what="the page to say so")
+        self.eventually(lambda: self.lacks("Copperwing").get("nl") == "None at OpenSubtitles yet", what="the page to say so")
         x = self.file("Copperwing")["lacks"][0]
         # It was here before arrtery, so it can wait for a week. A film that came tonight cannot.
         self.assertGreater(x["next_try"], self.world("clock")["now"] + 6 * 86400)
@@ -173,9 +173,9 @@ class InTheWay(Reading):
         self.api("POST", "/api/units/{}/subtitles".format(self.title(missing)["unit"]["id"]), {"do": "look"})
         snag = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == site)["snag"], what="Settings to say so")
         self.assertEqual(snag["cause"], "offline")
-        self.assertIn("may fetch no more today", snag["said"])
+        self.assertIn("Daily limit reached", snag["said"])
         x = self.file(missing)["lacks"][0]
-        self.assertIn("may fetch no more today", x["said"])
+        self.assertIn("Daily limit reached", x["said"])
         self.assertGreater(x["next_try"], self.world("clock")["now"])
         n = len(self.fetched())
         self.world("clock", advance="25h")
@@ -261,14 +261,14 @@ class Deciding(Reading):
         self.api("POST", "/api/tracks/{}".format(track()), {"do": "wrong"})
         self.comes(COPPER, stem + ".en.sdh.srt")
         _, all_ = self.texts()
-        self.assertIn("You said that they are wrong.", [f["said"] for f in all_["found"]])
+        self.assertIn("Marked wrong", [f["said"] for f in all_["found"]])
         # And those too. Now there is nothing left, and nothing comes back by itself.
         self.api("POST", "/api/tracks/{}".format(track()), {"do": "wrong"})
-        self.eventually(lambda: "none that are for this copy" in self.lacks("Copperwing").get("en", ""), what="the page to say so")
+        self.eventually(lambda: "for this copy" in self.lacks("Copperwing").get("en", ""), what="the page to say so")
         self.assertEqual(self.beside(COPPER), [])
         # Whoever wants them all the same gets them.
         _, all_ = self.texts()
-        chosen = next(f for f in all_["found"] if f["said"] == "You said that they are wrong." and not f["for_deaf"])
+        chosen = next(f for f in all_["found"] if f["said"] == "Marked wrong" and not f["for_deaf"])
         self.api("POST", "/api/units/{}/subtitles".format(unit), {"do": "take", "id": chosen["id"], "language": "en"})
         self.comes(COPPER, stem + ".en.srt")
         self.assertEqual(self.api("POST", "/api/tracks/99999", {"do": "wrong"}, status=404)["error"]["code"], "nothing")
@@ -305,7 +305,7 @@ class Deciding(Reading):
         self.eventually(lambda: ask("")["unseen"] == 0, what="every video to be opened")
         o = ask("?subtitles=en,nl")
         self.assertGreater(o["files"], 50)
-        self.assertIn("Nothing is connected", o["said"])
+        self.assertIn("No subtitle source", o["said"])
         self.wants()
         self.site()
         o = self.eventually(lambda: (lambda o: o if o["per_day"] else None)(ask("?subtitles=nl")), what="the allowance to be known")
@@ -313,7 +313,7 @@ class Deciding(Reading):
         self.assertRegex(o["said"], r"^Your account may fetch 20 a day, so that takes about \d days\.")
         # Only for what is new: then what is here is left alone, and says so.
         self.wants("nl", only_new=True)
-        self.eventually(lambda: "It was here before" in self.lacks("Copperwing").get("nl", ""), what="the page to say so")
+        self.eventually(lambda: "Not searched, older file" in self.lacks("Copperwing").get("nl", ""), what="the page to say so")
         self.assertEqual(self.api("GET", "/api/languages")["only_new"], True)
         self.assertEqual(self.fetched(), [])
         self.api("PUT", "/api/languages", {"subtitles": ["nl"], "sound": None, "deaf": "loud"}, status=400)
@@ -343,7 +343,7 @@ class Following(Reading):
     def test_thrown_away_by_hand_they_stay_away(self):
         os.remove(os.path.join(self.films, COPPER, COPPER + " 1080p.nl.srt"))
         self.go_through()
-        self.eventually(lambda: "You removed them" in self.lacks("Copperwing").get("nl", ""), what="the page to say so")
+        self.eventually(lambda: "Removed by you" in self.lacks("Copperwing").get("nl", ""), what="the page to say so")
         self.world("clock", advance="30d")
         self.assertEqual(self.beside(COPPER), [])
         self.api("POST", "/api/units/{}/subtitles".format(self.title("Copperwing")["unit"]["id"]), {"do": "look"})
@@ -422,7 +422,7 @@ class Sharing(Reading):
         # And one of each title before the second of any, so the films had a share as well.
         self.assertGreaterEqual(len(texts(self.films)), 3)
         waiting = next(u for u in episodes() if u["file"]["lacks"])
-        self.assertEqual(waiting["file"]["lacks"][0]["said"], "Not looked for yet. New ones and what you watch go first.")
+        self.assertEqual(waiting["file"]["lacks"][0]["said"], "Queued")
         # What comes now does not have to wait for tomorrow.
         self.world("shelve", folder=self.films, titles=["two-moons"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
@@ -452,7 +452,7 @@ class Tonight(Fetching):
         # The site knows this very file, whatever it is called.
         unit = self.units(id)[""]["id"]
         found = self.eventually(lambda: self.api("GET", "/api/units/{}/subtitles?language=nl".format(unit))["found"], what="the list")
-        self.assertEqual((found[0]["verdict"], found[0]["said"]), ("here", "Made for this very file."))
+        self.assertEqual((found[0]["verdict"], found[0]["said"]), ("here", "For this exact file"))
         fetched = lambda: len([q for q in self.world.asked("opensubtitles", path="/download") if q["method"] == "POST"])
         self.assertEqual(fetched(), 1)
         # Another copy that runs just as long is cut alike, so what was made for the first one goes with it.
@@ -472,7 +472,7 @@ class Tonight(Fetching):
         lack = lambda: self.units(id)[""]["file"]["lacks"][0]
         x = self.eventually(lambda: lack() if lack()["next_try"] else None, wait=90, what="a first look")
         now = self.world("clock")["now"]
-        self.assertEqual(x["said"], "OpenSubtitles has none yet.")
+        self.assertEqual(x["said"], "None at OpenSubtitles yet")
         # Somebody is making them just now, so it is worth looking again tonight.
         self.assertLess(x["next_try"], now + 2 * 3600)
         self.world("subtitles", unit="copperwing", language="nl", trouble="fine")

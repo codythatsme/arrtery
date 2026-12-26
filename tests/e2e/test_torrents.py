@@ -83,7 +83,7 @@ class Alone(Torrents):
             self.world("clock", advance="8d")
             self.never(troubled, wait=2)
         self.assertEqual(there(), 2)
-        self.assertNotIn("only looks for now, and changes nothing. ", self.server.tail(400))
+        self.assertNotIn("Only looking", self.server.tail(400))
         self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem:" in line or "Transmission" in line or "qBittorrent" in line], [])
         self.api("PUT", "/api/looking", {"only": False})
         self.eventually(lambda: there() == 0, what="both to be cleared away")
@@ -163,7 +163,7 @@ class Alone(Torrents):
         self.only("copperwing", {"trouble": "dead", "seeds": 200}, {"bytes": 4 * GB})
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.torrent("-G0"))
-        self.eventually(lambda: "Nobody who has it is there" in (self.units(id)[""]["said"] or ""))
+        self.eventually(lambda: "No sources online" in (self.units(id)[""]["said"] or ""))
         self.never(lambda: self.torrent("-G1"), wait=2)
         # After ten minutes another one is tried beside it, and whichever comes first is kept.
         self.world("clock", advance="11m")
@@ -182,7 +182,7 @@ class Alone(Torrents):
             if not self.torrents():
                 break
         self.assertTrue(350 <= minutes <= 660, minutes)         # six hours, and a tired machine may miss some of its looks
-        self.assertIn("Nothing moved for too long.", " ".join(self.news()))
+        self.assertIn("Stalled", " ".join(self.news()))
         self.assertEqual(self.units(id)[""]["status"], "wanted")
 
     def test_what_a_person_added_can_be_filed_and_stays_theirs(self):

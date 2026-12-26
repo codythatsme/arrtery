@@ -15,24 +15,24 @@ test "each of the eight has its moment, and says why" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
     let a = around(t)
-    assert status(t, e, Around {}, JAN) == Status { is: .Unwanted, said: "Nobody asked for it." }
+    assert status(t, e, Around {}, JAN) == Status { is: .Unwanted, said: "Not requested" }
     let later = a_unit(t, 9, .At { secs: JAN + 5 * DAY })
-    assert status(t, later, a, JAN) == Status { is: .NotOut, said: "Comes out on 20 January 2027.", next_try: .Some(JAN + 5 * DAY) }
-    assert status(t, a_unit(t, 9, .Unknown), a, JAN) == Status { is: .NotOut, said: "Nobody knows yet when it comes out." }
+    assert status(t, later, a, JAN) == Status { is: .NotOut, said: "Out on 20 January 2027", next_try: .Some(JAN + 5 * DAY) }
+    assert status(t, a_unit(t, 9, .Unknown), a, JAN) == Status { is: .NotOut, said: "No release date" }
     assert status(t, e, a, JAN).is == .Wanted
     a.orders = [Order { units: [e.id], ..a_plain_order("p", 0, src(1)) }]
-    assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Next in line." }
+    assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Next" }
     a.orders = [a_live([e.id], .Some(.Working { doing: "Fetching" }))]
     assert status(t, e, a, JAN) == Status { is: .Fetching, said: "Fetching, 25%" }
     a.orders = [a_live([e.id], .Some(.Done))]
-    assert status(t, e, a, JAN) == Status { is: .Filing, said: "It is finished and being checked." }
+    assert status(t, e, a, JAN) == Status { is: .Filing, said: "Checking" }
     a.files = [a_file(1, [e.id], .P1080)]
-    assert status(t, e, a, JAN) == Status { is: .Here, said: "Here in 1080p." }
+    assert status(t, e, a, JAN) == Status { is: .Here, said: "In library, 1080p" }
     a.files[0].absent = .Some(Absence { since: JAN, looks: 1 })
     assert status(t, e, a, JAN).is == .Suspect
     a.files[0].absent = .None
     a.away = ["tv"]
-    assert status(t, e, a, JAN) == Status { is: .Suspect, said: "The folder it is in is away. Nothing is lost." }
+    assert status(t, e, a, JAN) == Status { is: .Suspect, said: "Folder missing" }
 }
 test "trouble on the way is said, and so is what the owner can do about it" {
     let t = a_show(1)
@@ -41,17 +41,17 @@ test "trouble on the way is said, and so is what the owner can do about it" {
     a.orders = [a_live([e.id], .Some(.Waiting { on: snag(.Paused, "The queue is paused.") }))]
     assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Downloader: The queue is paused." }
     a.orders = [a_live([e.id], .Some(.Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } }))]
-    assert status(t, e, a, JAN).said == "It needs a password." && questions(a.orders).len() == 1
+    assert status(t, e, a, JAN).said == "Password needed" && questions(a.orders).len() == 1
     a.orders[0].untold = true
-    assert status(t, e, a, JAN).said == "Trying your password." && questions(a.orders).is_empty()
+    assert status(t, e, a, JAN).said == "Trying your password" && questions(a.orders).is_empty()
     a.orders[0].absent = 1
-    assert status(t, e, a, JAN).said == "Downloader does not show it any more. Looking again."
+    assert status(t, e, a, JAN).said == "Gone from Downloader, checking again"
     a.orders[0].absent = 3
     a.orders[0].together = true
-    assert status(t, e, a, JAN).said == "Everything in Downloader vanished at once. Did you remove it?"
+    assert status(t, e, a, JAN).said == "Vanished from Downloader"
     a.orders = [a_live([e.id], .Some(.Done))]
-    a.orders[0].hitch = .Some(snag(.Storage, "The library is not there."))
-    assert status(t, e, a, JAN) == Status { is: .Filing, said: "It is finished, and waits: The library is not there." }
+    a.orders[0].hitch = .Some(snag(.Storage, "The library does not exist"))
+    assert status(t, e, a, JAN) == Status { is: .Filing, said: "Downloaded, waiting: The library does not exist" }
 }
 test "what is wanted and not found says when it will be tried again" {
     let t = a_show(1)
@@ -59,14 +59,14 @@ test "what is wanted and not found says when it will be tried again" {
     let a = around(t)
     a.hunts = [Hunt { unit: e.id, looked: JAN, tries: 4 }]
     let s = status(t, e, a, JAN + 5)
-    assert s.is == .Wanted && s.said == "Nobody has it right now." && s.next_try is .Some(n) && n > JAN + 3 * HOUR
+    assert s.is == .Wanted && s.said == "None available" && s.next_try is .Some(n) && n > JAN + 3 * HOUR
     a.hunts[0].found = 3
-    assert status(t, e, a, JAN + 5).said == "3 uploads were found, and none of them will do."
+    assert status(t, e, a, JAN + 5).said == "3 copies found, all rejected"
     a.hunts[0].asks = 1
-    assert status(t, e, a, JAN + 5).said == "Something was found, and only you can say whether it is this."
+    assert status(t, e, a, JAN + 5).said == "Found, needs your answer"
     // An order that came to nothing since then is a reason to look at once.
     a.tried = [Tried { units: [e.id], ..a_try(.Bad { flaw: .Missing }, "k", 1, JAN + 3) }]
-    assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Looking for it now.", next_try: .Some(JAN + 5) }
+    assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Searching", next_try: .Some(JAN + 5) }
     a.tried[0].end = .Beaten
     assert status(t, e, a, JAN + 5).next_try is .Some(n) && n > JAN + 3 * HOUR
 }
@@ -100,17 +100,17 @@ test "a show is as its episodes are" {
     let a = around(t)
     a.files = [a_file(1, [u(101)], .P1080), a_file(2, [u(102)], .P1080)]
     let s = summary(t, units, a, JAN)
-    assert s.is == .Wanted && s.units == 3 && s.here == 2 && s.said == "2 of 3 here, 1 still to be found."
+    assert s.is == .Wanted && s.units == 3 && s.here == 2 && s.said == "2 of 3 here, 1 missing"
     a.orders = [a_live([u(103)], .Some(.Working { doing: "Fetching" }))]
     assert summary(t, units, a, JAN).is == .Fetching
     a.files.push(a_file(3, [u(103)], .P1080))
     let all = summary(t, units, a, JAN)
-    assert all.is == .Here && all.said == "All 3 episodes are here."
+    assert all.is == .Here && all.said == "3 of 3 here"
     a.files[0].absent = .Some(Absence { since: 5, looks: 1 })
     assert summary(t, units, a, JAN).is == .Suspect
-    assert summary(t, [], a, JAN).said == "No episodes are known yet."
+    assert summary(t, [], a, JAN).said == "No episodes yet"
     let nobody = summary(t, units, Around {}, JAN)
-    assert nobody.is == .Unwanted && nobody.said == "Nobody asked for it."
+    assert nobody.is == .Unwanted && nobody.said == "Not requested"
 }
 test "a file that waits to be put in its place says what for" {
     let t = a_film(1)
@@ -118,16 +118,16 @@ test "a file that waits to be put in its place says what for" {
     let a = around(t)
     a.filing = [x.id]
     a.orders = [a_live([x.id], .Some(.Done))]
-    assert status(t, x, a, JAN) == Status { is: .Filing, said: "Being put in its place." }
-    a.orders[0].hitch = .Some(snag(.Storage, "The disk is full."))
-    assert status(t, x, a, JAN) == Status { is: .Filing, said: "It is finished, and waits: The disk is full." }
+    assert status(t, x, a, JAN) == Status { is: .Filing, said: "Filing" }
+    a.orders[0].hitch = .Some(snag(.Storage, "Disk is full"))
+    assert status(t, x, a, JAN) == Status { is: .Filing, said: "Downloaded, waiting: Disk is full" }
 }
 test "a film is as its one unit is" {
     let t = a_film(1)
     let x = a_unit(t, 1, .At { secs: 5 })
     let a = around(t)
     let s = summary(t, [x.clone()], a, JAN)
-    assert s.is == .Wanted && s.said == "Looking for it now." && s.next_try == .Some(JAN)
+    assert s.is == .Wanted && s.said == "Searching" && s.next_try == .Some(JAN)
 }
 test "the words are the ones the app knows" {
     let all: Vec<str> = []
@@ -193,34 +193,34 @@ test "an episode that nobody can have yet is no gap, and a show that has everyth
     // Nobody asked for any of it. The first season was there before arrtery.
     let a = Around { files: [a_file(1, [units[0].id], .P1080), a_file(2, [units[1].id], .P1080)] }
     let s = status(t, units[2], a, JAN)
-    assert s.is == .NotOut && s.said == "Comes out on ${units[2].out.said()}." && s.next_try is .None
+    assert s.is == .NotOut && s.said == "Out on ${units[2].out.said()}" && s.next_try is .None
     let whole = summary(t, units, a, JAN)
-    assert whole.is == .Here && whole.said == "Everything that is out is here. Season 2 begins on ${units[2].out.said()}."
+    assert whole.is == .Here && whole.said == "Up to date · season 2 from ${units[2].out.said()}"
     units[2].out = .At { secs: JAN - DAY }
-    assert status(t, units[2], a, JAN) == Status { is: .Unwanted, said: "Nobody asked for it." }
+    assert status(t, units[2], a, JAN) == Status { is: .Unwanted, said: "Not requested" }
     a.files.push(a_file(3, [units[2].id], .P1080))
-    assert summary(t, units, a, JAN).said == "Everything that is out is here. The next episode comes out on ${units[3].out.said()}."
+    assert summary(t, units, a, JAN).said == "Up to date · next episode ${units[3].out.said()}"
     // What somebody gave up stays that, and what waits for a yes as well.
     units[3].let_go = .Some(JAN - 5)
-    assert status(t, units[3], a, JAN).said == "You let it go."
+    assert status(t, units[3], a, JAN).said == "Removed"
     units[3].let_go = .None
     a.wants = [Want { answer: .Asked, ..a_want(t, .All, JAN) }]
-    assert status(t, units[3], a, JAN).said == "Waiting for a yes."
+    assert status(t, units[3], a, JAN).said == "Needs approval"
 }
 test "a copy the owner chose is waited for, and nothing else is fetched in its place" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
     let a = Around { wants: [a_want(t, .All, JAN - DAY)], picks: [Picked { units: [e.id], said: "It has trouble of its own.", next: JAN + 60 }], ..around(t) }
-    assert status(t, e, a, JAN) == Status { is: .Wanted, said: "The copy you chose cannot be had just now: It has trouble of its own.", next_try: .Some(JAN + 60) }
+    assert status(t, e, a, JAN) == Status { is: .Wanted, said: "Your copy is unavailable: It has trouble of its own.", next_try: .Some(JAN + 60) }
     assert needed(t, [e.clone()], a, JAN).is_empty()
     a.files = [a_file(1, [e.id], .P720)]
-    assert status(t, e, a, JAN).said == "Here. The copy you chose cannot be had just now: It has trouble of its own."
+    assert status(t, e, a, JAN).said == "In library · Your copy is unavailable: It has trouble of its own."
     a.picks[0].said = ""
-    assert status(t, e, a, JAN).said == "Here. The copy you chose is asked for now."
+    assert status(t, e, a, JAN).said == "In library · Requesting your copy"
 }
 test "of looking for another copy it is said what came of it" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
-    let a = Around { files: [a_file(1, [e.id], .P1080)], again: [e.id], hunts: [Hunt { unit: e.id, looked: JAN, found: 1, said: "It is only SD, and yours is 1080p." }] }
-    assert status(t, e, a, JAN).said == "Here. No other copy will do so far. It is only SD, and yours is 1080p. You can choose one yourself."
+    let a = Around { files: [a_file(1, [e.id], .P1080)], again: [e.id], hunts: [Hunt { unit: e.id, looked: JAN, found: 1, said: "SD, yours is 1080p" }] }
+    assert status(t, e, a, JAN).said == "In library · no other copy fits · SD, yours is 1080p"
 }

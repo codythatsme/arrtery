@@ -1,6 +1,6 @@
-//! What other people would like, for a thumb: yes, yes but other than usual, or no. And who they are.
+//! What other people would like, for a thumb: approve, approve other than usual, or decline. And who they are.
 
-use super::choices::{gb_of, look_and_size, weigh};
+use super::choices::{gb_of, weigh};
 use super::hand::refused;
 use super::page::missing;
 use super::settings::people;
@@ -9,9 +9,9 @@ use crate::api::Failure;
 use crate::api::asks::{self, Only};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, calm, chip, chips, empty, hair, poster, sign};
+use crate::look::parts::{Button, Loud, chip, chips, hair, poster, sign};
 use crate::look::{Look, icons, motion, type_};
-use crate::model::{Model, Route};
+use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Transition, Tx, col, el, row, text};
 
@@ -25,19 +25,9 @@ impl Model {
         let Some(want) = self.wanted().find(|w| w.id == id) else { return };
         let usual = self.usual(want.title.kind);
         let quality = self.hand.quality.get(&id).copied().filter(|q| Some(*q) != usual);
-        let what = words::in_full(&want.title, want.label.as_deref());
         let only = self.hand.only.get(&id).copied().filter(|_| yes);
-        let part = match only {
-            Some(Only::New) => ": new episodes only",
-            Some(Only::Latest) => ": the latest season",
-            None => "",
-        };
-        let said = match (yes, quality) {
-            (true, Some(q)) => format!("{what} is on the list{part}, in {}.", look_and_size(q)),
-            (true, None) => format!("{what} is on the list{part}."),
-            (false, _) => format!("Said no to {what}."),
-        };
-        self.settle::<Wants>(want.key(), said, asks::answer_want(id, yes, quality, only), |_| {}, tx);
+        let said = if yes { "Approved" } else { "Declined" };
+        self.settle::<Wants>(want.key(), said.into(), asks::answer_want(id, yes, quality, only), |_| {}, tx);
     }
     /// What it takes in the look and size it would get. The server says it for the usual ones.
     fn takes(&self, w: &Want) -> Option<u64> {
@@ -57,44 +47,22 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let wants: Vec<&Want> = m.wanted().collect();
     let unbuilt = m.wants.failed.as_ref().is_some_and(Failure::unbuilt);
     let voice = match wants.as_slice() {
-        [] if unbuilt => "Requests come later.".into(),
-        [] if m.wants.value.is_none() => String::new(),
-        [] => "Nobody is waiting for an answer.".into(),
-        [one] => format!("{} asked for something.", one.who.name),
-        many => {
-            let mut who: Vec<String> = Vec::new();
-            for w in many {
-                if !who.contains(&w.who.name) {
-                    who.push(w.who.name.clone());
-                }
-            }
-            if who.len() > 3 {
-                format!("{} people asked for something.", who.len())
-            } else {
-                format!("{} asked for something.", words::listed(&who))
-            }
-        }
+        [] if m.wants.value.is_none() && !unbuilt => String::new(),
+        [] => "No requests".into(),
+        some => words::count(some.len() as i64, "request"),
     };
     let mut left = col().key("wants").w_full().max_w(720.0).gap(if l.wide { 36.0 } else { 28.0 });
     if m.wants.value.is_none() {
-        left = left.child(if unbuilt {
-            calm(
-                l,
-                "unbuilt",
-                "This part of arrtery is not built yet",
-                "What friends would like to see will wait here for your yes. There is nothing you need to do.",
-            )
-        } else {
-            missing(l, m.wants.failed.as_ref())
-        });
+        left = left.child_if((!unbuilt).then(|| missing(l, m.wants.failed.as_ref())));
     } else if wants.is_empty() {
-        left = left.child(empty(
-            l,
-            "When somebody asks, it shows up here",
-            "Friends ask by adding things to a watchlist that arrtery is connected to.",
-        ));
+        // Until something is connected nobody can ask.
+        let can = m.health.value.as_ref().is_none_or(|h| h.connections.iter().any(|c| c.role == Role::Requests));
+        left = left.child_if((!can).then(|| {
+            let connect = Button::new("connect", "Connect watchlists", Loud::Main).small();
+            row().w_full().child(connect.go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Connect(Role::Requests)), tx)))
+        }));
     } else {
-        let mut list = col().role("list").label("Waiting for your yes").w_full().gap(if l.wide { 32.0 } else { 26.0 });
+        let mut list = col().role("list").label("Requests").w_full().gap(if l.wide { 32.0 } else { 26.0 });
         for (i, w) in wants.into_iter().enumerate() {
             if i > 0 {
                 list = list.child(hair(l));
@@ -118,29 +86,20 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     scroller(l, whole.child(l.voice(voice)).child(page))
 }
 
-/// The people who ask, and whether they get it without a yes. It is what somebody wants to change right after the third
-/// yes to the same person.
+/// The people who ask, and whether they get it without being approved. It is what somebody wants to change right after
+/// the third approval of the same person.
 fn who(m: &Model, l: &Look) -> Option<El> {
     let all = m.requesters.value.as_ref().filter(|r| !r.requesters.is_empty())?;
-    let why = "What they ask for waits here for your yes. For people you trust, arrtery can take it as said.";
-    Some(
-        col()
-            .key("people")
-            .w_full()
-            .max_w(720.0)
-            .gap(16.0)
-            .child(col().w_full().gap(4.0).child(l.heading("Who may ask")).child(l.small(why)))
-            .child(people::rows(l, all, &|_| None)),
-    )
+    Some(col().key("people").w_full().max_w(720.0).gap(16.0).child(l.heading("People")).child(people::rows(l, all, &|_| None)))
 }
 
-/// "Film", "Season 2 of a show".
+/// "Film", "Season 2".
 fn sort_of(w: &Want) -> String {
     match (&w.label, w.title.kind) {
         (_, Kind::Film) => "Film".into(),
         (Some(label), _) => words::label(label),
-        (None, _) if w.part == Extent::New => "Show, new episodes".into(),
-        (None, _) => "Show, all of it".into(),
+        (None, _) if w.part == Extent::New => "New episodes".into(),
+        (None, _) => "Show".into(),
     }
 }
 
@@ -153,12 +112,12 @@ fn all_of_a_show(w: &Want) -> bool {
 pub fn want(m: &Model, l: &Look, w: &Want) -> El {
     let id = w.id;
     let mut facts = vec![sort_of(w)];
-    facts.extend(m.takes(w).map(|b| format!("about {}", words::space(b))));
+    facts.extend(m.takes(w).map(|b| format!("About {}", words::space(b))));
     let name = words::in_full(&w.title, w.label.as_deref());
     let button = |key: &'static str, words: &'static str, loud: Loud, yes: bool| {
         Button::new(key, words, loud)
             .small()
-            .label(format!("{words} to {name}"))
+            .label(format!("{words} {name}"))
             .go(l, move |m: &mut Model, tx: &mut Tx| m.answer(id, yes, tx))
     };
     row().key(w.key()).w_full().gap(16.0).items_center().child(poster(&m.posters, l, &w.title, 76.0, 114.0, 8.0)).child(
@@ -166,12 +125,12 @@ pub fn want(m: &Model, l: &Look, w: &Want) -> El {
             .grow(1.0)
             .shrink()
             .gap(2.0)
-            .child(l.small(format!("{} would like", w.who.name)))
+            .child(l.small(w.who.name.clone()))
             .child(text(w.title.title.clone()).font(type_::STRONG).color(l.c.ink).wrap_anywhere())
-            .child(l.small(facts.join(", ")))
+            .child(l.small(facts.join(" · ")))
             .child_if(refused(m, l, &w.key()))
             .child(el().h(8.0))
-            .child(row().gap(8.0).child(button("yes", "Yes", Loud::Main, true)).child(button("no", "No", Loud::Soft, false))),
+            .child(row().w_full().flex_wrap().gap(8.0).child(button("yes", "Approve", Loud::Main, true)).child(button("no", "Decline", Loud::Soft, false))),
     )
 }
 
@@ -181,7 +140,7 @@ fn room(m: &Model, l: &Look, w: &Want) -> Option<El> {
     let about = format!("About {}", words::space(takes));
     let Some(free) = m.folder(w.title.kind).and_then(|f| f.free_bytes) else { return Some(l.small(about)) };
     if takes > free {
-        let said = text(format!("{about}, and only {} free", words::space(free)));
+        let said = text(format!("{about} · only {} free", words::space(free)));
         let said = said.font(type_::SMALL_STRONG).color(l.c.amber).wrap_anywhere().grow(1.0).shrink();
         return Some(row().key("room").w_full().gap(6.0).child(sign(&icons::NOTICE, 18.0, l.c.amber)).child(said));
     }
@@ -207,10 +166,10 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
         .grow(1.0)
         .shrink()
         .gap(6.0)
-        .child(l.small(format!("{} asked {}", w.who.name, words::ago(w.at, m.clock, now))))
+        .child(l.small(format!("{} · {}", w.who.name, words::ago(w.at, m.clock, now))))
         .child(l.heading(w.title.title.clone()))
         .child(l.small(facts.join(" · ")))
-        // How much a yes to it means.
+        // How much approving it means.
         .child_if(w.much.clone().map(|much| l.small_strong(much)))
         .child(text(w.about.clone()).font(type_::BODY).color(l.c.soft).wrap_anywhere().max_lines(if l.wide { 3 } else { 4 }))
         .child_if(room(m, l, w));
@@ -226,9 +185,9 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
         if all_of_a_show(w) {
             let on = m.hand.only.get(&id).copied();
             let choices = [
-                ("all", "Everything", None),
-                ("new", "Only new episodes", Some(Only::New)),
-                ("latest", "Only the latest season", Some(Only::Latest)),
+                ("all", "All", None),
+                ("new", "New only", Some(Only::New)),
+                ("latest", "Latest season", Some(Only::Latest)),
             ];
             let some = choices.map(|(key, words, only)| {
                 chip(l, key, words, on == only, move |m: &mut Model| match only {
@@ -237,13 +196,13 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
                 })
             });
             under = under.child(
-                col().key("much").w_full().gap(10.0).pt(4.0).child(l.heading("How much of it")).child(chips("How much of it", some)),
+                col().key("much").w_full().gap(10.0).pt(4.0).child(l.heading("Episodes")).child(chips("Episodes", some)),
             );
         }
         under = under.child(col().key("choice").w_full().pt(4.0).pb(8.0).transition(Transition::opacity()).child(weigh(
             l,
             q,
-            "Just for this one",
+            "Quality",
             now,
             None,
             move |m: &mut Model, now| {
@@ -251,25 +210,20 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
             },
         )));
     }
-    let own = m.hand.quality.get(&id).copied().filter(|q| Some(*q) != usual);
-    let mut yes = vec!["Yes".to_owned()];
-    yes.extend(m.hand.only.get(&id).map(|only| if *only == Only::New { "only new episodes".into() } else { "the latest season".into() }));
-    yes.extend(own.map(|q| format!("in {}", look_and_size(q))));
-    let yes = yes.join(", ");
     let wide = |b: El| if l.wide { b } else { b.grow(1.0) };
-    let say = |key: &'static str, words: String, loud: Loud, yes: bool| {
-        let label = format!("{words} to {name}");
+    let say = |key: &'static str, words: &'static str, loud: Loud, yes: bool| {
+        let label = format!("{words} {name}");
         let button = Button::new(key, words, loud).label(label);
         wide(if l.wide { button.small() } else { button }.go(l, move |m: &mut Model, tx: &mut Tx| m.answer(id, yes, tx)))
     };
-    let mut ways = row().key("ways").w_full().flex_wrap().gap(10.0).items_center().child(say("yes", yes, Loud::Main, true)).child(say(
+    let mut ways = row().key("ways").w_full().flex_wrap().gap(10.0).items_center().child(say("yes", "Approve", Loud::Main, true)).child(say(
         "no",
-        "No".into(),
+        "Decline",
         Loud::Soft,
         false,
     ));
     let other = (usual.is_some() && !open).then(|| {
-        let words = if all_of_a_show(w) { "Less of it, smaller or sharper" } else { "Smaller or sharper" };
+        let words = if all_of_a_show(w) { "Episodes and quality" } else { "Quality" };
         Button::new("other", words, Loud::Plain).small().label(format!("{words}: {name}")).go(l, move |m: &mut Model| m.hand.turn(&choice))
     });
     if l.wide {

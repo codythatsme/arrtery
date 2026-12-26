@@ -116,21 +116,21 @@ fn is_nameless(name: str) -> bool { name.starts_with("episode ") || name.starts_
 pub fn Unlike.said(u: Unlike) -> str {
     match u {
         .Wrong { said } | .OtherTitle { said } | .OtherEpisode { said } | .OtherCut { said } => said.clone()
-        .Partly => "They are only for what is said in another language."
-        .Whole => "They are for everything that is said, and not only for what is in another language."
-        .ForDeaf => "They also say what can be heard, and you would rather have none like that."
-        .Unreadable { kind } => "They are a “$kind” file, which arrtery cannot read."
-        .Waits => "They were made for another kind of copy. Better ones often come in the first days, so arrtery waits a little."
+        .Partly => "Foreign parts only"
+        .Whole => "Full subtitles, not only foreign parts"
+        .ForDeaf => "With sound descriptions, which you avoid"
+        .Unreadable { kind } => "Unsupported format: $kind"
+        .Waits => "For another version, waiting for better"
     }
 }
 pub fn Near.said(n: Near) -> str {
     match n {
-        .Exact => "Made for this very file."
-        .Upload => "Made for the same upload."
-        .Crew => "Made for another copy by the same people."
-        .Origin => "Made for the same kind of copy."
-        .Unsaid => "Nobody says which copy they were made for."
-        .Elsewhere => "Made for another kind of copy, so the words may come too soon or too late."
+        .Exact => "For this exact file"
+        .Upload => "For this upload"
+        .Crew => "Same uploader"
+        .Origin => "For this kind of copy"
+        .Unsaid => "Version unknown"
+        .Elsewhere => "For another version, timing may be off"
     }
 }
 
@@ -220,12 +220,12 @@ fn squeezed(name: str) -> str {
 fn same_origin(a: parse.Origin, b: parse.Origin) -> bool { a == b || (a is .Web | .WebRip && b is .Web | .WebRip) }
 
 fn other_title(r: Reel, says: parse.Read) -> Option<str> {
-    if is_strange(r.title, says) { return .Some("They are for “${says.title}”.") }
+    if is_strange(r.title, says) { return .Some("For “${says.title}”") }
     if r.title.name.kind == .Film {
         // "Cartwheel Season 2008" is a film from that year, and no season of anything.
         let year = says.says is .Seasons { first, .. } && r.title.name.year == .Some(first)
-        if says.says is .Episodes { .. } | .Seasons { .. } && !year { return .Some("They are for an episode of a show.") }
-        if says.year is .Some(y) && r.title.name.year is .Some(own) && far_from(y.to_u64(), own.to_u64()) > 1 { return .Some("They are for a film from $y.") }
+        if says.says is .Episodes { .. } | .Seasons { .. } && !year { return .Some("For a show") }
+        if says.year is .Some(y) && r.title.name.year is .Some(own) && far_from(y.to_u64(), own.to_u64()) > 1 { return .Some("For a film from $y") }
     }
     .None
 }
@@ -245,24 +245,24 @@ fn other_episode(r: Reel, own: parse.Read, c: arrtery.Caption, says: parse.Read)
     if r.title.name.kind == .Film { return .None }
     let name = plain_words(c.episode)
     // Lists do not all count alike, and a name that is clearly another episode's outweighs a number that fits.
-    if name != "" && r.others.contains(name) && !r.units.any({ u => plain_words(u.name) == name }) { return .Some("They are for the episode “${c.episode}”.") }
+    if name != "" && r.others.contains(name) && !r.units.any({ u => plain_words(u.name) == name }) { return .Some("For episode “${c.episode}”") }
     // The same people count one way, whatever the lists say. What they call by the number of this file is for it, and what
     // they call by another one is not.
     if same_crew(own, says) && own.says is .Episodes { season, episodes } && says.says is .Episodes { season: other, episodes: those } && episodes.len() == 1 && r.units.len() == 1 {
         if season == other && episodes == those { return .None }
-        return .Some("They are for S${two(other)}E${two(those.get_cloned(0) ?? 0)}, and the same people called yours S${two(season)}E${two(episodes.get_cloned(0) ?? 0)}.")
+        return .Some("For S${two(other)}E${two(those.get_cloned(0) ?? 0)}, yours is S${two(season)}E${two(episodes.get_cloned(0) ?? 0)}")
     }
     match says.says {
         .Episodes { season, episodes } => {
             let holds = episodes.all({ e => r.units.any({ u => u.numbers.any({ n => n.season == season && n.episode == e }) }) })
-            if !holds { return .Some("They are for S${two(season)}E${two(episodes.get_cloned(0) ?? 0)}.") }
-            if episodes.len() < r.units.len() { return .Some("They are for one episode, and your file holds ${r.units.len()}.") }
+            if !holds { return .Some("For S${two(season)}E${two(episodes.get_cloned(0) ?? 0)}") }
+            if episodes.len() < r.units.len() { return .Some("For one episode, your file has ${r.units.len()}") }
         }
-        .Seasons { first, last } => if !r.units.any({ u => u.numbers.any({ n => n.by != .Absolute && n.season >= first && n.season <= last }) }) { return .Some("They are for another season.") }
-        .Numbers { numbers, .. } => if !numbers.any({ e => r.units.any({ u => u.numbers.any({ n => n.episode == e }) }) }) { return .Some("They are for another episode.") }
-        .Days { days } => if !days.any({ d => r.units.any({ u => u.day == "" || u.day == "${d.year}-${two(d.month)}-${two(d.day)}" }) }) { return .Some("They are for another day.") }
+        .Seasons { first, last } => if !r.units.any({ u => u.numbers.any({ n => n.by != .Absolute && n.season >= first && n.season <= last }) }) { return .Some("For another season") }
+        .Numbers { numbers, .. } => if !numbers.any({ e => r.units.any({ u => u.numbers.any({ n => n.episode == e }) }) }) { return .Some("For another episode") }
+        .Days { days } => if !days.any({ d => r.units.any({ u => u.day == "" || u.day == "${d.year}-${two(d.month)}-${two(d.day)}" }) }) { return .Some("For another day") }
         // Whoever gives no number for a file with two in it means one of them.
-        _ => if r.units.len() > 1 { return .Some("They do not say that they are for all ${r.units.len()} episodes in your file.") }
+        _ => if r.units.len() > 1 { return .Some("May not cover all ${r.units.len()} episodes in your file") }
     }
     .None
 }
@@ -282,7 +282,7 @@ fn other_cut(r: Reel, title: str) -> Option<str> {
     let own = if cut_in(r.post, r.title.name.title) != "" { cut_in(r.post, r.title.name.title) } else { cut_in(r.name, r.title.name.title) }
     let theirs = cut_in(title, r.title.name.title)
     if own == theirs { return .None }
-    .Some(if theirs == "" { "Yours is $own, and they do not say that they are for it." } else { "They are for $theirs, and yours does not say that it is." })
+    .Some(if theirs == "" { "May not fit yours, $own" } else { "For $theirs" })
 }
 
 // ---- believing
@@ -303,23 +303,23 @@ fn other_cut(r: Reel, title: str) -> Option<str> {
 const AFTER_THE_END: u64 = 10_000
 /// Whether subtitles that were fetched are what they should be. `rate`: what they were made for, as far as their site knows.
 pub fn judge_script(r: Reel, n: Need, s: Script, rate: u32, near: Near) -> Judged {
-    if s.cues == 0 { return .Bad { said: "There is nothing in them but advertisements." } }
-    if s.stranger != "" { return .Bad { said: "They are in ${language_named(s.stranger)}." } }
-    if s.halves { return .Bad { said: "They begin anew in the middle, as for a film on two discs." } }
+    if s.cues == 0 { return .Bad { said: "Only advertisements" } }
+    if s.stranger != "" { return .Bad { said: "Language is ${language_named(s.stranger)}" } }
+    if s.halves { return .Bad { said: "Split in two parts" } }
     let by = (1u64, 1u64)
     let long = r.length_ms
     if long == 0 { return .Good { by } }
     match speed_of(r, s, rate, near) {
         .Same => {}
         .Other { times } => by = times
-        .Unclear => return .Bad { said: "They were made for a copy that runs at another speed, and nobody can say whether they fit yours." }
+        .Unclear => return .Bad { said: "Made for another playback speed" }
     }
     let last = s.last_ms * by.0 / by.1
-    if last > long + AFTER_THE_END { return .Bad { said: "They go on for ${said_minutes(std.num.max((last - long) / 60_000, 1))} after yours is over, so they are for something else." } }
+    if last > long + AFTER_THE_END { return .Bad { said: "${said_minutes(std.num.max((last - long) / 60_000, 1))} longer than yours" } }
     if n.foreign_only { return .Good { by } }
     // Credits take a tenth of a film at the most, and of an episode with a look at the next one a little more.
-    if long >= 600_000 && last * 4 < long * 3 { return .Bad { said: "They stop after ${said_minutes(last / 60_000)}, and yours runs for ${said_minutes(long / 60_000)}." } }
-    if s.cues < 3 || s.cues * 300_000 < long { return .Bad { said: "There ${if s.cues == 1 { "is only one line" } else { "are only ${s.cues} lines" }} in ${said_minutes(long / 60_000)}." } }
+    if long >= 600_000 && last * 4 < long * 3 { return .Bad { said: "End after ${said_minutes(last / 60_000)}, yours is ${said_minutes(long / 60_000)}" } }
+    if s.cues < 3 || s.cues * 300_000 < long { return .Bad { said: "Only ${s.cues} ${if s.cues == 1 { "line" } else { "lines" }} in ${said_minutes(long / 60_000)}" } }
     .Good { by }
 }
 
@@ -414,8 +414,8 @@ pub fn may_fetch(a: Option<arrtery.Allowance>, t: Haste, now: u64) -> bool {
 /// How long it takes for so many subtitles, in words, when so many may be fetched in a day. Each language of a video is one.
 pub fn how_long(texts: u64, per_day: u64) -> str {
     if texts == 0 { return "" }
-    if per_day == 0 { return "That takes some days: arrtery is polite to those it asks." }
+    if per_day == 0 { return "takes some days" }
     let days = texts / std.num.max(per_day - per_day / 4, 1) + 1
     let long = if days <= 1 { "about a day" } else if days < 14 { "about $days days" } else if days < 60 { "about ${days / 7} weeks" } else if days < 700 { "about ${days / 30} months" } else { "years" }
-    "Your account may fetch $per_day a day, so that takes $long. New ones and what you watch go first."
+    "takes $long at $per_day a day"
 }

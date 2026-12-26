@@ -6,14 +6,14 @@ const KIND: str = "application/x-nzb"
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "sabnzbd", name: "SABnzbd", role: .Grabber { accepts: [KIND.clone()] },
-        about: "Downloads from Usenet. Already running somewhere? Point arrtery at it.",
+        about: "Usenet",
         settings: [
-            arrtery.Setting { key: "address", leads: true, label: "Address", help: "Where SABnzbd answers, such as http://192.0.2.10:8080", needed: true },
-            arrtery.Setting { key: "key", label: "API key", help: "In SABnzbd: Config, General, API Key.", input: .Secret, needed: true },
-            arrtery.Setting { key: "category", label: "Category", help: "The label its downloads get. Leave it empty for arrtery." },
-            arrtery.Setting { key: "priority", label: "When several things are waiting", input: .Choice { of: [BY_NEED.clone(), FIRST.clone(), LAST.clone()] } },
-            arrtery.Setting { key: "folder", label: "Where arrtery finds what is finished", help: "Only when SABnzbd runs in a container or on another machine. It puts finished downloads into a folder: this is that folder as arrtery sees it." },
-            arrtery.Setting { key: "trust", leads: true, label: "Trust this certificate", help: "Only for a server of your own at an https address, when testing says that nobody vouches for it. The test names what to put here." },
+            arrtery.Setting { key: "address", leads: true, label: "Address", help: "Such as http://192.0.2.10:8080", needed: true },
+            arrtery.Setting { key: "key", label: "API key", help: "SABnzbd: Config, General, API Key", input: .Secret, needed: true },
+            arrtery.Setting { key: "category", label: "Category", help: "Usually arrtery" },
+            arrtery.Setting { key: "priority", label: "Queue priority", input: .Choice { of: [BY_NEED.clone(), FIRST.clone(), LAST.clone()] } },
+            arrtery.Setting { key: "folder", label: "Finished downloads folder", help: "If in a container or on another machine: the path as arrtery sees it" },
+            arrtery.Setting { key: "trust", leads: true, label: "Trust this certificate", help: "Only if the test asks for it" },
         ],
     }]
 }
@@ -67,7 +67,7 @@ fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.
     }
     jobs.append_cloned(missed)
     let hints = s.hints.clone()
-    if script { hints.push("A script that SABnzbd runs after a download says that it failed. arrtery takes the files all the same. The script is under Config, Categories there.") }
+    if script { hints.push("SABnzbd's post-processing script failed, files used anyway. See Config, Categories.") }
     if v.warnings { hints.append_cloned(login_trouble(c)?) }
     arrtery.View { jobs, room: ROOM - std.num.min(ROOM, busy), snag: v.stuck.clone(), hints, puts: finished_folder(kit, s.complete) }
 }
@@ -76,7 +76,7 @@ fn login_trouble(c: Client) -> Vec<str> needs { arrtery.Web } fails { arrtery.Sn
     for w in list(c.ask("warnings", [])?, "warnings") {
         let said = text(w, "text")
         let small = std.text.lower(said)
-        if small.contains("login failed") || small.contains("authentication failed") || small.contains("too many connections") { return ["SABnzbd has trouble with one of its news servers. It says: “${said.trim()}”"] }
+        if small.contains("login failed") || small.contains("authentication failed") || small.contains("too many connections") { return ["SABnzbd news server problem: “${said.trim()}”"] }
     }
     []
 }

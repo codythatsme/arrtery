@@ -25,7 +25,7 @@ pub layer Lines.Kept: Lines needs { Calls, std.sys.Clock } {
     defer drop_queue(move queue)
     fn ask(source: u64, what: ToSource, rank: u64) -> FromSource {
         let ticket: u64 = queue.with { mut q => stand(mut q, source, what, rank) }
-        if ticket == 0 { return .Snag { snag: arrtery.Snag { cause: .Offline, said: "Nobody looks after that source just now." } } }
+        if ticket == 0 { return .Snag { snag: arrtery.Snag { cause: .Offline, said: "Site is not connected" } } }
         let name = "answer $ticket"
         let end = std.sys.Clock.now() + LONGEST_LINE_S * 1_000_000_000
         Calls.wake("source $source")
@@ -37,7 +37,7 @@ pub layer Lines.Kept: Lines needs { Calls, std.sys.Clock } {
         }
         queue.with { mut q => q.all.retain({ s => s.ticket != ticket }) }
         Calls.leave(name)
-        got ?? .Snag { snag: arrtery.Snag { cause: .Offline, said: if Calls.open() { "That took too long, so arrtery gave up." } else { "arrtery is stopping." } } }
+        got ?? .Snag { snag: arrtery.Snag { cause: .Offline, said: if Calls.open() { "Timed out" } else { "arrtery is stopping." } } }
     }
     fn next(source: u64) -> Option<(u64, ToSource)> { queue.with { mut q => take_next(mut q, source) } }
     fn answer(ticket: u64, a: FromSource) {
@@ -80,7 +80,7 @@ fn open_line(mut q: Queue, source: u64, on: bool) -> Vec<u64> {
     let out: Vec<u64> = []
     for s in mut q.all {
         if s.source != source || s.answer is .Some(_) { continue }
-        s.answer = .Some(.Snag { snag: arrtery.Snag { cause: .Offline, said: "The source was changed or disconnected while it was asked." } })
+        s.answer = .Some(.Snag { snag: arrtery.Snag { cause: .Offline, said: "Site was changed during the search" } })
         out.push(s.ticket)
     }
     out
@@ -104,4 +104,4 @@ pub layer Sources.Lined(rank: u64): core.Sources needs { Lines } {
         }
     }
 }
-fn out_of_turn() -> arrtery.Snag { arrtery.Snag { cause: .Unclear, said: "The answer was to another question." } }
+fn out_of_turn() -> arrtery.Snag { arrtery.Snag { cause: .Unclear, said: "Unexpected answer" } }

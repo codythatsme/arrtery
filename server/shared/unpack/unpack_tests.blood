@@ -27,7 +27,7 @@ test "a film in two volumes comes out, and its checksum is where it ends" {
         assert o.why() == "" && o.bytes(o.names()) == film() && o.names().ends_with("film.mkv")
         assert o.work.files()[0].sort == .Video && o.shelf.wrong.is_empty() && o.work.bytes == film().len()
     }
-    for all in [volumes(1), volumes4(1)] { assert open_all(all, []).why().contains("film.mkv is wrong") }
+    for all in [volumes(1), volumes4(1)] { assert open_all(all, []).why().starts_with("What.Damaged: Wrong checksum for ") && open_all(all, []).why().ends_with("film.mkv") }
 }
 test "names that say nothing are put in order by what is in the files" {
     let (v, w) = (volumes(crc(0, film())), volumes4(crc(0, film())))
@@ -40,20 +40,20 @@ test "the volume that is damaged or not there is named" {
     let v = volumes(crc(0, film()))
     let hurt = v[0].bytes.clone()
     hurt[20_000] = hurt[20_000] ^ 1
-    assert open_all([held("x.part1.rar", hurt), held("x.part2.rar", v[1].bytes.clone())], []).why() == "What.Damaged: Its checksum is wrong. (x.part1.rar)"
-    assert open_all([held("x.part1.rar", v[0].bytes.slice(0, 20_000)), held("x.part2.rar", v[1].bytes.clone())], []).why() == "What.Damaged: It ends too early. (x.part1.rar)"
-    assert open_all([held("x.part1.rar", v[0].bytes.clone())], []).why() == "What.Missing: One of its files is not there. (x.part2.rar)"
-    assert open_all([held("x.part2.rar", v[1].bytes.clone())], []).why() == "What.Missing: One of its files is not there. (x.part1.rar)"
+    assert open_all([held("x.part1.rar", hurt), held("x.part2.rar", v[1].bytes.clone())], []).why() == "What.Damaged: Wrong checksum (x.part1.rar)"
+    assert open_all([held("x.part1.rar", v[0].bytes.slice(0, 20_000)), held("x.part2.rar", v[1].bytes.clone())], []).why() == "What.Damaged: Truncated (x.part1.rar)"
+    assert open_all([held("x.part1.rar", v[0].bytes.clone())], []).why() == "What.Missing: A volume is missing (x.part2.rar)"
+    assert open_all([held("x.part2.rar", v[1].bytes.clone())], []).why() == "What.Missing: A volume is missing (x.part1.rar)"
     let w = volumes4(1)
-    assert open_all([held("x.rar", w[0].bytes.clone())], []).why() == "What.Missing: One of its files is not there. (x.r00)"
-    assert open_all([held("x.r00", w[1].bytes.clone())], []).why() == "What.Missing: One of its files is not there. (x.rar)"
+    assert open_all([held("x.rar", w[0].bytes.clone())], []).why() == "What.Missing: A volume is missing (x.r00)"
+    assert open_all([held("x.r00", w[1].bytes.clone())], []).why() == "What.Missing: A volume is missing (x.rar)"
     let there: Vec<(str, str)> = [
         ("a.part01.rar a.part02.rar a.part04.rar", "a.part03.rar"), ("a.rar a.r00 a.r02", "a.r01"), ("A.7z.001 A.7z.003", "A.7z.002"), ("a.z01 a.z03 a.zip", "a.z02")
         ("a.mkv.001 a.mkv.003", "a.mkv.002")
     ]
     for (names, gone) in there {
         let all = names.split(" ").map({ n => held(n, if n.contains(".7z") { b"7z\xBC\xAF\x27\x1C\x00\x04" } else if n.contains(".z") { b"PK\x03\x04" } else if n.contains(".mkv") { [1, 2, 3] } else { b"Rar!\x1A\x07\x00" }) })
-        assert open_all(all, []).why() == "What.Missing: One of its files is not there. ($gone)"
+        assert open_all(all, []).why() == "What.Missing: A volume is missing ($gone)"
     }
 }
 test "names that lead somewhere else" {
@@ -71,14 +71,14 @@ test "names that lead somewhere else" {
     assert std.text.join(given, "|") == "a.mkv|A (2).MKV|a (3).mkv|b/c|b (2)|d|d_e|é|E\u{301} (2)|第一話|第二話"
 }
 test "links, devices and folders stay in there, and programs are told apart" {
-    let ways: Vec<(u64, u64, str)> = [(0xA1FF, 1, "It is a link."), (0x61B0, 1, "It is a device, not a file."), (0x11B0, 1, "It is a device, not a file."), (0x420, 0, "It is a link.")]
+    let ways: Vec<(u64, u64, str)> = [(0xA1FF, 1, "Link"), (0x61B0, 1, "Device file"), (0x11B0, 1, "Device file"), (0x420, 0, "Link")]
     for (about, system, why) in ways {
         let o = open_one("x.rar", cat([front5(0, []), One { about, system, ..as_it_is("a", txt("/etc/passwd")) }.five(txt("/etc/passwd")), as_it_is("b.txt", txt("b")).five(txt("b")), end5(false)]))
         assert o.why() == "" && o.names() == "b.txt" && o.work.left == [Left { name: "a", why: why.clone() }]
     }
     let points = cat([vint(5), vint(1), vint(0), vint(1), txt("b")])
     let o = open_one("x.rar", cat([front5(0, []), One { extra: cat([vint(points.len()), points]), ..as_it_is("a", []) }.five([]), end5(false)]))
-    assert o.why() == "" && o.names() == "" && o.work.left[0].why == "It only points to another file."
+    assert o.why() == "" && o.names() == "" && o.work.left[0].why == "Reference to another file"
     o = open_one("x.zip", zip([Zipped1 { about: 0xA1FF_0000, ..stored("a", txt("/etc")) }, stored("film.mkv", txt("MZ and more")), stored("setup.EXE", txt("hello")), stored("x.sh", []), stored("a.txt", txt("#!/bin/sh"))]))
     assert open_one("y.zip", zip([stored("0f3a", film())])).work.files()[0].sort == .Video
     assert o.names() == "film.mkv|setup.EXE|x.sh|a.txt" && o.work.files().all({ m => m.sort == .Runs }) && o.work.left.len() == 1
@@ -99,7 +99,7 @@ test "no more comes out than was agreed on" {
     // One that says it is small and is not.
     let packed = std.compress.deflate.deflate(much)
     o = open_one("x.zip", zip([Zipped1 { name: "a", data: packed, how: 8, size: 100, sum: crc(0, much.view_of()[0..100]) }]))
-    assert o.why().starts_with("What.Damaged: There is more in it") && o.shelf.put <= 100
+    assert o.why().starts_with("What.Damaged: More data than announced") && o.shelf.put <= 100
     // One whose size nobody knows goes on until it is too much.
     o = open_with(Shelf { came: [held("x.rar", cat([front5(0, []), head5(2, 0, cat([vint(12), vint(0), vint(0), little(0, 4), vint(0), vint(1), vint(1), txt("a")]), [], much), end5(false)]))] }, "", Terms { bytes: 1_000 })
     assert o.why().starts_with("What.TooMuch") && o.shelf.put == 0
@@ -110,18 +110,18 @@ test "archives that lie about themselves" {
     // Two files in the same place, as small zips have it that come to petabytes.
     let a = stored("a", txt("0123456789"))
     let o = open_one("x.zip", zip([a.clone(), Zipped1 { at: .Some(0), ..stored("b", txt("0123456789")) }]))
-    assert o.why() == "What.Unsafe: Two files in it lie on top of each other."
+    assert o.why() == "What.Unsafe: Overlapping files"
     // Fewer bytes than it says, more, and more than there is in the volume.
-    assert open_one("x.rar", cat([front5(0, []), One { size: 20, ..as_it_is("a", txt("abc")) }.five(txt("abc")), end5(false)])).why() == "What.Damaged: Some of a is not there."
-    assert open_one("x.rar", cat([front5(0, []), One { size: 2, ..as_it_is("a", txt("abc")) }.five(txt("abc")), end5(false)])).why().contains("wrong")
-    assert open_one("x.rar", cat([front5(0, []), head5_of(2, 0, cat([vint(0), vint(9), vint(0), vint(0), vint(1), vint(1), txt("a")]), [], .Some(1 << 40), txt("abc"))])).why().contains("too early")
+    assert open_one("x.rar", cat([front5(0, []), One { size: 20, ..as_it_is("a", txt("abc")) }.five(txt("abc")), end5(false)])).why() == "What.Damaged: a is incomplete"
+    assert open_one("x.rar", cat([front5(0, []), One { size: 2, ..as_it_is("a", txt("abc")) }.five(txt("abc")), end5(false)])).why().contains("Wrong checksum")
+    assert open_one("x.rar", cat([front5(0, []), head5_of(2, 0, cat([vint(0), vint(9), vint(0), vint(0), vint(1), vint(1), txt("a")]), [], .Some(1 << 40), txt("abc"))])).why().contains("Truncated")
     // A window of four gigabytes, and a lock that would take days.
-    assert open_one("x.rar", cat([front5(4, []), One { method: 3, window: 15, ..as_it_is("a", txt("abcdefgh")) }.five(txt("abcdefgh")), end5(false)])).why().starts_with("What.TooMuch: It wants 4096 MB")
+    assert open_one("x.rar", cat([front5(4, []), One { method: 3, window: 15, ..as_it_is("a", txt("abcdefgh")) }.five(txt("abcdefgh")), end5(false)])).why().starts_with("What.TooMuch: Needs 4096 MB")
     let lock = cat([vint(1), vint(0), vint(0), little(30, 1), little(0, 8), little(0, 8), little(0, 8), little(0, 8)])
-    assert open_all([held("x.rar", cat([front5(0, []), One { extra: cat([vint(lock.len()), lock]), ..as_it_is("a", little(0, 8)) }.five(little(0, 8)), end5(false)]))], ["x"]).why() == "What.Unsafe: Its lock would take hours to open."
+    assert open_all([held("x.rar", cat([front5(0, []), One { extra: cat([vint(lock.len()), lock]), ..as_it_is("a", little(0, 8)) }.five(little(0, 8)), end5(false)]))], ["x"]).why() == "What.Unsafe: Encryption too slow to open"
     // A copy of what was never there.
-    assert open_one("x.rar", cat([front5(4, []), One { method: 3, solid: true, ..as_it_is("a", txt("abcdefgh")) }.five(txt("abcdefgh")), end5(false)])).why().contains("copies from what is not there")
-    assert open_one("x.rar", b"Rar!\x1A\x07\x01\x00").why().contains("too early")
+    assert open_one("x.rar", cat([front5(4, []), One { method: 3, solid: true, ..as_it_is("a", txt("abcdefgh")) }.five(txt("abcdefgh")), end5(false)])).why().contains("Damaged data")
+    assert open_one("x.rar", b"Rar!\x1A\x07\x01\x00").why().contains("Truncated")
     assert open_one("x.rar", txt("<html>Not found</html>")).work.jobs.is_empty()
 }
 test "archives inside are opened too, but not without end" {
@@ -150,7 +150,7 @@ test "files cut in pieces" {
     let two = zip([Zipped1 { at: .Some(0), ..stored("a.txt", txt("hello")) }, stored("film.mkv", film())])
     let end = two.len() - 22
     two[end + 4] = 1
-    assert open_one("a.zip", two).why() == "What.Missing: Some of its files are not there. (a.z01)"
+    assert open_one("a.zip", two).why() == "What.Missing: A volume is missing (a.z01)"
     o = open_all([held("film.1080", txt("abc")), held("film.2160", txt("def")), held("Show.S01", txt("x"))], [])
     assert o.why() == "" && o.work.jobs.is_empty()
     let rar = rar5([("film.mkv", film())])
@@ -222,7 +222,7 @@ test "locks of one post take minutes to open, and not days" {
     let words = [ "word $i" for i in 0..50u64 ]
     // Each file wants fifty keys of its own, 1.6 thousand million rounds in all.
     let o = open_with(Shelf { came: [held("x.rar", out)], rounds: 200_000 }, "", terms(words))
-    assert o.why() == "What.Unsafe: Its locks would take hours to open."
+    assert o.why() == "What.Unsafe: Encryption too slow to open"
     // The same key is only made once.
     let same = cat([front5(0, []), locked5(1, 14), locked5(1, 14), locked5(1, 14), end5(false)])
     assert open_with(Shelf { came: [held("x.rar", same)], rounds: 50 << 14 }, "", terms(words)).why().starts_with("What.Locked")
