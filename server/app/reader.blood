@@ -288,24 +288,30 @@ fn give_part(n: store.Newcomer, season: u32, these: Vec<core.Entry>, title: core
     true
 }
 const A_WEEK: u64 = 7 * 86_400
-/// These have nothing but numbers, and the list has no such season of `t`. When it has a show that goes by the same name, is no older
-/// and long enough, that may be it, and only the owner can say so. False: there is none.
+/// These have nothing but numbers, and the list has no such season of `t`. It may be a show of its own there: one that goes by the same
+/// name, is no older and long enough. Only the owner can say so. False: the list has none, and is not through with `t` either, so it is
+/// late, or nobody has this season.
 fn ask_whose_season(n: store.Newcomer, season: u32, these: Vec<core.Entry>, t: core.Title) -> bool needs { native.Db, Catalogues, Now } fails { native.DbTrouble, arrtery.Snag } {
     let lead = Catalogues.lead(.Show)
     let last: u32 = 0
     for x in core.sayings_of(these) { for e in x.episodes { last = std.num.max(last, e) } }
+    let guesses = guesses_of(.Show, n.videos).filter({ g => g.title != "" })
+    // Of a name that many have one page of the list may be too short.
+    let words = guesses.map({ g => g.title.clone() })
+    words.push(core.counted_on(t.name.title, season))
     let some: Vec<arrtery.Found> = []
     let asked: u64 = 0
-    for g in guesses_of(.Show, n.videos) {
-        if g.title == "" { continue }
-        for x in Catalogues.search(.Show, g.title)? {
-            if asked >= MOST_OFFERED || !core.may_go_on_as(t, g, x.name) || some.any({ o => o.name.ids == x.name.ids }) { continue }
+    for w in words {
+        if w == "" { continue }
+        for x in Catalogues.search(.Show, w)? {
+            if asked >= MOST_OFFERED || !guesses.any({ g => core.may_go_on_as(t, g, x.name) }) || some.any({ o => o.name.ids == x.name.ids }) { continue }
             asked += 1
             let .Some(f) = Catalogues.facts(lead, x.name)? else { continue }
             if f.episodes.count({ e => e.season > 0 }) >= last.to_u64() { some.push(x.clone()) }
         }
     }
-    if some.is_empty() { return false }
+    let own = Catalogues.facts(lead, t.name)?
+    if some.is_empty() && !(own is .Some(f) && f.ended) { return false }
     let takes = vouchers(Wonder { kind: .Show, root: n.root.clone(), folder: n.folder.clone(), own: false, videos: these.clone(), guesses: [] }, lead)?
     // What a media server says first, and then the one that has the number of this season in its name.
     let rank = some.map({ x => if takes.any({ v => v.met is .Some(m) && m.found.name.ids.any({ p => x.name.ids.contains(p) }) }) { 0u32 } else if core.has_number(x.name.title, season) { 1 } else { 2 } })
@@ -313,7 +319,7 @@ fn ask_whose_season(n: store.Newcomer, season: u32, these: Vec<core.Entry>, t: c
     for r in 0u32..3 { for i in 0..some.len() { if rank[i] == r { likely.push(store.guess_doc(some[i])) } } }
     likely.truncate(MOST_OFFERED - 1)
     // Or it belongs to that one all the same, and the list does not know it yet.
-    likely.push(store.guess_doc(if Catalogues.facts(lead, t.name)? is .Some(f) { arrtery.Found { name: f.name.clone(), about: f.about.clone(), poster: f.poster.clone() } } else { arrtery.Found { name: t.name.clone() } }))
+    likely.push(store.guess_doc(if own is .Some(f) { arrtery.Found { name: f.name.clone(), about: f.about.clone(), poster: f.poster.clone() } } else { arrtery.Found { name: t.name.clone() } }))
     let .Some(part) = store.part_newcomer(n.id, part_name(season), these.map({ e => e.path.clone() }))? else { return false }
     let said = "The list has no season $season of “${core.with_year(t.name)}”. It may be a show of its own there.${said_there(takes)}"
     store.ask_newcomer(part.id, said, likely, Now.seconds())?

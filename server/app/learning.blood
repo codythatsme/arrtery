@@ -80,14 +80,15 @@ fn settle_names(v: Visit, b: core.Bearings) -> bool needs { native.Db, Bell, Now
     let (found, ours): (Vec<arrtery.Root>, Vec<core.Naming>) = ([], [])
     let roots = store.roots()?
     for r in roots {
-        let typed = name_typed(v.settings, r.id)
-        let until_now = v.found.lookup(r.id) ?? r.path
-        ours.push(core.Naming { root: r.id.clone(), called: if typed != "" { typed.clone() } else { until_now.clone() }, typed: typed != "" })
+        let (called, typed) = (name_typed(v.settings, r.id), true)
+        if called == "" { called = v.found.lookup(r.id) ?? r.path; typed = false }
         match b.of(r.id) {
             .Is { at } => found.push(arrtery.Root { id: r.id.clone(), theirs: at.clone() })
-            // It may be about to look at everything anew, and then only a few files are there.
-            _ => if b.has(r.id, until_now) || (b.are_few() && v.found.contains(r.id)) { found.push(arrtery.Root { id: r.id.clone(), theirs: until_now }) }
+            // A few files are enough for a name that is there already. And it may be about to look at everything anew, and then there are
+            // only a few of all.
+            _ => if b.has(r.id, called) || (b.are_few() && v.found.contains(r.id)) { found.push(arrtery.Root { id: r.id.clone(), theirs: called.clone() }) }
         }
+        ours.push(core.Naming { root: r.id.clone(), called, typed })
     }
     let was = store.lost_there(v.id)?
     let lost = b.lost(v.name, ours)
