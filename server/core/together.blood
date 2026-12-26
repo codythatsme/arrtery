@@ -78,8 +78,14 @@ pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool) -> Vec<Laid> {
         else if mine[i].is_empty() || clues[mine[i][0]].from == 0 && clues[mine[i][0]].how == .Open { out.push(alone_said(read[i])) }
         else { out.push(r.verdict(mine[i], clues, read[i], listed)) }
     }
+    for i in 0..all.len() { if out[i] is .Unlisted && is_elsewhere(all[i].path, l.volume.title) { out[i] = .Ask { said: "Its name says another title.", likely: [], could_be: [] } } }
     for i in 0..all.len() { if all[i].heard != "" && !(out[i] is .Is { .. }) && r.heard_of(all[i], out) is .Some(u) { out[i] = .Is { units: [u], by_name: true } } }
     out
+}
+/// Whether its name says a title, and not this one: something of another show has got into the folder.
+fn is_elsewhere(path: str, t: Title) -> bool {
+    let g = guess_of(.Show, name_of(path), false)
+    g.title != "" && kinship(Hopeful { name: t.name.clone(), aliases: t.aliases.map({ a => a.title.clone() }) }, g) == .Not
 }
 /// What a media server calls it settles what nothing here does. Others count in many ways, and names are not counted. It does so only
 /// when its own name is no other episode's, when no other video is that one, and when the name is not one that every season could have.

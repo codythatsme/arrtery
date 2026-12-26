@@ -346,12 +346,14 @@ fn put_id(mut out: Vec<arrtery.Pair>, key: str, value: str) -> () {
     if id_in("$key-$value") is .Some(p) && (std.num.parse_u64(value.replace("tt", "")) ?? 0) > 0 && !out.contains(p) { out.push(p) }
 }
 
-/// "Quiet Harbour, The (2010)" as "The Quiet Harbour (2010)".
+/// "Quiet Harbour, The (2010)" as "The Quiet Harbour (2010)". In "Harbour - S01E02 - Salt, The Tide" it belongs to what follows.
 fn article_first(name: str) -> str {
     for a in ["The", "A", "An"] {
         let at = name.find(", $a") ?? continue
         let behind = at + 2 + a.len()
         if at == 0 || (behind < name.len() && !(name.byte(behind) is 32 | 40 | 91)) { continue }
+        let next = parse.words(name[behind..]).get_cloned(0)
+        if next is .Some(w) && !w.gap.contains("-") && w.bracket == 0 && !std.text.is_ascii_digit(w.text.byte(0)) && !(parse.read(w.text).says is .Episodes { .. } | .Seasons { .. }) { continue }
         return "$a ${name[..at]}${name[behind..]}"
     }
     name.clone()
