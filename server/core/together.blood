@@ -23,8 +23,8 @@ pub struct Lying {
 
 /// One episode in the list, in the order they were shown, the specials at the end.
 struct Spot { unit: UnitId, season: u32, episode: u32, name: parse.Called, day: str }
-/// The list, and where in it each number and each name is.
-struct Listing { spots: Vec<Spot> = [], specials: u64 = 0, numbers: Map<str, u64>, names: Map<str, Vec<u64>> }
+/// The list, and where in it each number and each name is. `cuts`: seasons that begin somewhere else here, and where: see `cuts_in`.
+struct Listing { spots: Vec<Spot> = [], specials: u64 = 0, numbers: Map<str, u64>, names: Map<str, Vec<u64>>, cuts: Map<u32, u64> }
 
 @derive(Copy, Eq, Show) enum How {
     Open                                  // nothing but its number says what it is
@@ -60,6 +60,7 @@ pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool) -> Vec<Laid> {
     let clues: Vec<Clue> = []
     for i in 0..all.len() { r.clues_in(i, all[i], mut clues) }
     r.settle(mut clues)
+    r.cuts = r.cuts_in(clues)
 
     // What a name says by itself, for whatever nothing else was found out about.
     let alone: Vec<Match> = []
@@ -78,10 +79,18 @@ pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool) -> Vec<Laid> {
         else if mine[i].is_empty() || clues[mine[i][0]].from == 0 && clues[mine[i][0]].how == .Open { out.push(alone_said(read[i])) }
         else { out.push(r.verdict(mine[i], clues, read[i], listed)) }
     }
+    // Counted on from a season that is longer here than in the list, and somebody else is that one by their own number.
+    for i in 0..clues.len() {
+        let s = clues[i]
+        let x = s.file
+        if s.how != .Open || !s.numbered.is_empty() || !(out[x] is .Is { units, .. } && all[x].known.is_empty() && clues.any({ o => o.file != x && o.season != s.season && o.numbered.any({ p => units.contains(r.spots[p].unit) }) && out[o.file] is .Is { units: theirs, .. } && theirs.any({ u => units.contains(u) }) })) { continue }
+        out[x] = .Ask { said: r.why(clues, s, []), likely: [], could_be: out[x].units() }
+    }
     for i in 0..all.len() { if out[i] is .Unlisted && is_elsewhere(all[i].path, l.volume.title) { out[i] = .Ask { said: "Its name says another title.", likely: [], could_be: [] } } }
     for i in 0..all.len() { if all[i].heard != "" && !(out[i] is .Is { .. }) && r.heard_of(all[i], out) is .Some(u) { out[i] = .Is { units: [u], by_name: true } } }
     out
 }
+fn Laid.units(x: Laid) -> Vec<UnitId> { if x is .Is { units, .. } { units.clone() } else { [] } }
 /// Whether its name says a title, and not this one: something of another show has got into the folder.
 fn is_elsewhere(path: str, t: Title) -> bool {
     let g = guess_of(.Show, name_of(path), false)
@@ -142,7 +151,7 @@ pub fn disk_name_of(path: str) -> DiskName {
 // ---- the list
 
 fn listing_of(v: Volume) -> Listing {
-    let r = Listing { numbers: Map.new(), names: Map.new() }
+    let r = Listing { numbers: Map.new(), names: Map.new(), cuts: Map.new() }
     let title = parse.Called.of(v.title.name.title).words
     for special in [false, true] {
         let some = v.units.filter({ u => u.number(.Aired) is .Some(n) && (n.season == 0) == special })
@@ -637,6 +646,39 @@ fn Listing.count_on(r: Listing, mut clues: Vec<Clue>) -> () {
     }
 }
 
+/// Seasons that begin somewhere else in the list than here, though it has as many episodes in all: 12 and 14 there are 13 and 13 here.
+/// Nothing but the counts shows it, and a number in the second season is another episode than the list has under it. Not when a name
+/// in it goes with its number, and only where nothing is missing here. With each, where in the list its first episode would be.
+fn Listing.cuts_in(r: Listing, clues: Vec<Clue>) -> Map<u32, u64> {
+    let out: Map<u32, u64> = Map.new()
+    let (seen, many, highest): (Set<str>, Map<u32, u64>, Map<u32, u32>) = (Set.new(), Map.new(), Map.new())
+    let (last, level): (u32, Vec<u32>) = (0, [])
+    for s in clues {
+        let season = s.season ?? 0
+        if season == 0 || season >= BY_THE_YEAR || s.from == 0 { continue }
+        last = std.num.max(last, season)
+        if s.how == .Agrees && !level.contains(season) { level.push(season) }
+        for n in s.from..=s.to { if seen.insert("${season}x$n") { many.insert(season, (many.get_cloned(season) ?? 0) + 1) } }
+        highest.insert(season, std.num.max(highest.get_cloned(season) ?? 0, s.to))
+    }
+    let (here, there, off): (u64, u64, Vec<(u32, u64)>) = (0, 0, [])
+    for season in 1..=last {
+        let theirs = r.spots.count({ x => x.season == season })
+        let own = many.get_cloned(season) ?? 0
+        // As many as the highest number says: none is missing.
+        if theirs == 0 || own == 0 || own != (highest.get_cloned(season) ?? 0).to_u64() { return out }
+        if here != there { off.push((season, here)) }
+        here += own
+        there += theirs
+        // Both are at the same place again, so whatever was off before that was only cut otherwise.
+        if here == there {
+            for o in off { if !level.contains(o.0) { out.insert(o.0, o.1) } }
+            off = []
+        }
+    }
+    out
+}
+
 /// What lies between two that are known, as far from the one as from the other, is what lies between them in the list.
 fn Listing.fill_between(r: Listing, mut clues: Vec<Clue>) -> () {
     let found: Vec<(u64, u64)> = []
@@ -724,7 +766,7 @@ fn Listing.verdict(r: Listing, mine: Vec<u64>, clues: Vec<Clue>, alone: Match, l
 /// Whether nothing beside it says that its number means something else.
 fn Listing.number_stands(r: Listing, clues: Vec<Clue>, i: u64) -> bool {
     let s = clues[i]
-    if s.numbered.is_empty() || is_taken(clues, i, s.numbered) || is_claimed(clues, i, s.numbered, false) { return false }
+    if s.numbered.is_empty() || is_taken(clues, i, s.numbered) || is_claimed(clues, i, s.numbered, false) || r.cuts.contains(s.season ?? 0) { return false }
     let before = r.neighbour(clues, i, false, false)
     let behind = r.neighbour(clues, i, true, false)
     if s.season == .Some(0) {
@@ -763,6 +805,10 @@ fn Listing.likeliest(r: Listing, clues: Vec<Clue>, i: u64) -> Vec<u64> {
     if before is .Some(a) && behind is .Some(b) && a.1 < b.1 && b.1 - a.1 < 12 { for p in a.1 + 1..b.1 { if !is_claimed(clues, i, [p], false) { free.push(p) } } }
     if !free.is_empty() { return free }
     if s.season == .Some(0) { return [] }
+    if r.cuts.get_cloned(s.season ?? 0) is .Some(first) && s.from > 0 {
+        let p = first + s.from.to_u64() - 1
+        return if p < r.specials && !is_claimed(clues, i, [p], false) { [p] } else { [] }
+    }
     // The last ones of a season of which those before are known: as far off as they are.
     if if before is .Some(_) { before } else { behind } is .Some((n, q, _)) && before.is_some() != behind.is_some() {
         let p = s.from.to_i64() + shift(n, q)
@@ -829,5 +875,6 @@ fn Listing.why(r: Listing, clues: Vec<Clue>, s: Clue, likely: Vec<u64>) -> str {
     if s.maybe.len() > 1 { return "The list has more than one episode with this name." }
     if s.maybe.len() == 1 { return "Its name is that of another episode than its number." }
     if s.numbered.is_empty() { return "The list of episodes has no such number." }
+    if r.cuts.contains(s.season ?? 0) { return "The list has as many episodes, and begins this season with another one." }
     "The numbers here are not those of the list, and it has no episode with this name."
 }
