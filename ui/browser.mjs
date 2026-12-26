@@ -350,7 +350,7 @@ const plays = {
     const before = await known();
     await p.until('more to be recognised', async () => (await known()) > before + 100);
     await p.picture('first-day');
-    await p.press('Seven titles need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
+    await p.press('Six titles need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
     await p.see('Which film is this?');
     await p.press('Harbour Nine 2017 The last harbour pilot has a ship nobody ordered.', 'button');
     await p.see('Which show is this?');
@@ -360,6 +360,20 @@ const plays = {
     await p.press('Grandmother Versus the Moon 2024', 'button');
     await p.see('holiday 2019');
     await p.picture('unclear');
+    await p.press('Ask me later', 'button');
+    await p.see('the boat.mp4');
+    await p.press('Ask me later', 'button');
+    // A season whose numbers are not those of the list is one question, and one press.
+    await p.see('Season 2 of Kitchen for Strangers');
+    await p.see('Burnt Sugar');
+    await p.picture('season');
+    await p.press('Take these 7', 'button');
+    // The one that nobody could guess is what is left of it.
+    await p.see('Which episode is this?');
+    await p.press('Last Orders. Season 2, episode 8. Not here yet', 'button');
+    await p.see('Season 1 of Kitchen for Strangers');
+    const told = (await p.dev('asked')).filter((a) => a.startsWith('POST /api/titles/24/match'));
+    equal(told.length, 2, 'eight videos in two goes');
     await p.press('Home', 'link');
     await p.until('the day to pass', async () => (await p.words()).includes('Salt and Satellites is ready to watch.'), 45000);
     const asked = await p.dev('asked');
@@ -952,7 +966,7 @@ if (real) {
     await p.press('Sign in', 'button');
     await p.see('need a word from you');
     await album(p, 'home');
-    await p.press(await named(p, 'Four titles need a word from you'), 'link');
+    await p.press(await named(p, 'Four titles need a word from you', 'link'), 'link');
     const asked = [];
     for (let i = 0; i < 3; i++) {
       await p.see('Which film is this?');
@@ -978,7 +992,7 @@ if (real) {
     await album(p, 'library');
     await p.type('Search for a film or show', 'kettle');
     await p.press(await named(p, 'Kettle & Co.'), 'link');
-    await p.press(await named(p, 'One video needs a word from you'), 'link');
+    await p.press(await named(p, 'One video needs a word from you', 'link'), 'link');
     await p.see('Which episode is this?');
     await album(p, 'which-episode');
     await p.press('None of these. arrtery leaves it alone', 'button');
