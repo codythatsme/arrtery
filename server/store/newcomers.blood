@@ -436,6 +436,21 @@ pub fn title_in_folder(root: str, folder: str) -> Option<core.TitleId> needs { n
     .Some(core.TitleId { n: mine[0].title })
 }
 @derive(sql.Row) struct OwnedRow { title: u64, path: str }
+/// The same of one season in it, which may be a show of its own.
+pub fn title_of_season(root: str, folder: str, season: u32) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    if folder == "" { return .None }
+    let found = native.rows<OwnedRow>(sql"SELECT DISTINCT title, path FROM file WHERE root = $root AND path >= ${"$folder/"} AND path < ${"${folder}0"}")?
+    let mine = found.filter({ r => r.path.starts_with("$folder/") && core.season_of_video(r.path) == .Some(season) })
+    if mine.is_empty() || mine.any({ r => r.title != mine[0].title }) { .None } else { .Some(core.TitleId { n: mine[0].title }) }
+}
+/// Nothing turned out to be of this title after all. True: it is gone.
+pub fn forget_if_nothing(title: core.TitleId) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        if tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM newcomer WHERE title = ${title.n}) OR EXISTS (SELECT 1 FROM owner_said WHERE title = ${title.n})")? { return false }
+        drop_empty(mut tx, [title.n])?
+        tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${title.n}")? == 0
+    }?
+}
 
 fn forget_video(mut tx: native.Tx, root: str, path: str) needs { native.Db } fails { native.DbTrouble } {
     tx.run(sql"DELETE FROM newcomer_file WHERE root = $root AND path = $path")?

@@ -85,4 +85,10 @@ SHOWS = [
     dict(key="captain-gull-1998", title="Captain Gull", minutes=24, language="ja", country="JP", genres=["Anime"], type="Animation", anime=True, network="Tokai Eight", seasons=[13, 13], first=["1998-04-03", "1998-10-02"], every=7, status="Ended", about="He wants his hat back."),
     dict(key="captain-gull-2019", title="Captain Gull", minutes=24, language="ja", country="JP", genres=["Anime"], type="Animation", anime=True, network="Tokai Eight", seasons=[26], first=["2019-04-05"], every=7, status="Ended", about="He has a new hat."),
     dict(key="hildegard", title="Hildegard", minutes=40, language="de", country="DE", genres=["Drama"], network="Kanal Fjord", seasons=[8], first=["2020-01-06"], every=7, status="Ended", about="She does not cook."),
+    # A long name, of which people have the beginning on their folder, and another show that begins so too.
+    dict(key="the-tin", title="The Tin: Where Ida Moor Kept Her Buttons", minutes=48, genres=["Crime"], type="Documentary", network="Meridian Six", seasons=[5], first=["2012-06-03"], every=7, status="Ended", about="Five evenings about a tin."),
+    dict(key="tin-whistles", title="The Tin Whistles", minutes=25, genres=["Comedy"], network="Northern Four", seasons=[6], first=["2009-03-01"], every=7, status="Ended", about="A band without a drummer."),
+    # What everybody else calls the second season is a show of its own on this list, and none of them has a name for an episode.
+    dict(key="quiet-boxer-1", title="Quiet Boxer: Round 1", minutes=45, genres=["Drama"], web="Fernway+", seasons=[7], first=["2019-03-08"], every=0, status="Ended", numbered=True, about="Nobody hears him coming."),
+    dict(key="quiet-boxer-2", title="Quiet Boxer: Round 2", minutes=45, genres=["Drama"], web="Fernway+", seasons=[7], first=["2023-05-12"], every=0, status="Ended", numbered=True, about="Nobody ever did."),
 ]

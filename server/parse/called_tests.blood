@@ -21,6 +21,15 @@ test "parts are written in many ways" {
     assert Called.of("Low Water: Episode II").part == 2
     assert Called.of("Chapter 5: Low Water").words == ["low", "water"]
 }
+test "a counting word in front is no part of the name" {
+    for name in ["Kapitel 3. Low Water", "Ep. 3 - Low Water", "Part 3: Low Water", "Teil 3 – Low Water", "Chapitre III : Low Water", "Capítulo 3 Low Water", "Kapitel.3.Low.Water", "Del 3 (Low Water)"] {
+        assert "$name: ${Called.of(name).words} ${Called.of(name).count}" == "$name: [low, water] 3"
+        assert counted_in_front(name) is .Some((n, rest)) && n == 3 && words(rest).map({ w => w.text.clone() }) == ["low", "water"]
+    }
+    // "Of the 5th of May" is no fifth part, and what has no name behind it is only a number.
+    assert Called.of("Del 5 de Mayo").words.len() == 4 && counted_in_front("Del 5 de Mayo") is .None && counted_in_front("Chapter 3") is .None && counted_in_front("Low Water") is .None
+    for name in ["Kapitel 5", "Teil V", "Aflevering 5"] { assert Called.of(name).is_none() == (name != "Teil V") }
+}
 test "two people write one name differently" {
     let pairs: Vec<(str, str)> = [
         ("N.E. Keepers Race", "NE Keepers Race"), ("B.E.L.L", "BELL"), ("Salt & Sand", "Salt and Sand"), ("Brûme", "Brume"), ("New Keepers", "The New Keepers"), ("Sotto l’acqua", "Sotto l'acqua"),

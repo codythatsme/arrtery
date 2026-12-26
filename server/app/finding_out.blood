@@ -11,8 +11,12 @@ enum Finding {
     Is { of: arrtery.Name, facts: Option<arrtery.Facts>, guess: core.Guess, found: Vec<arrtery.Found>, like: core.Likeness, by_odds: bool }
     Open { said: str, likely: Vec<arrtery.Found> }
 }
-/// One of those a name could mean, as the list has it, with all it knows once it was asked.
-struct Met { found: arrtery.Found, facts: Option<arrtery.Facts> = .None }
+/// One of those a name could mean, as the list has it, with all it knows once it was asked. `called`: what a media server calls it, when
+/// its numbers lead to this one and to no other. `by`: the numbers it was found by.
+struct Met { found: arrtery.Found, facts: Option<arrtery.Facts> = .None, called: str = "", by: Vec<arrtery.Pair> = [] }
+/// What a media server takes the videos for, and which one of the list that is. `.None`: the list does not know its numbers.
+struct Voucher { server: str, name: arrtery.Name, met: Option<Met> }
+fn Voucher.means(v: Voucher) -> str { if v.met is .Some(m) { core.with_year(m.found.name) } else { "“${core.with_year(v.name)}”, which the list does not have" } }
 /// What came of one guess. `hopefuls` stand beside `all`.
 struct Field { guess: core.Guess, all: Vec<Met> = [], hopefuls: Vec<core.Hopeful> = [] }
 
@@ -26,7 +30,7 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
         if Catalogues.facts(lead, name)? is .Some(f) { return .Is { of: f.name.clone(), facts: .Some(f.clone()), guess: x.clone(), found: [], like: core.Likeness {}, by_odds: false } }
     }
     let sayings = core.sayings_of(w.videos)
-    let known: Option<Vec<Met>> = .None
+    let known: Option<Vec<Voucher>> = .None
     let fields: Vec<Field> = []
     let guesses: Vec<core.Guess> = if w.guesses.is_empty() { [core.Guess { title: "" }] } else { w.guesses.clone() }
     for x in guesses {
@@ -42,7 +46,7 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
             open = true
         }
         if known is .None { known = .Some(vouchers(w, lead)?) }
-        if known is .Some(v) { for m in v { vouch(mut f, m, false) } }
+        if known is .Some(all) { for v in all { if v.met is .Some(m) { vouch(mut f, m, false) } } }
         if open && !f.hopefuls.any({ h => h.vouched }) && slip_of(w, lead)? is .Some(m) { vouch(mut f, m, true) }
         if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
         // What looked like a year may be part of the name.
@@ -76,7 +80,21 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
         if f.guess.title != "" && (said == "" || (likely.is_empty() && !some.is_empty())) { said = why.clone() }
         for i in some { if likely.len() < MOST_OFFERED && !likely.any({ l => l.name.ids == f.all[i].found.name.ids }) { likely.push(f.all[i].found.clone()) } }
     }
-    .Open { said: if said == "" { "The name does not say what this is. It may be a video of your own." } else { said }, likely }
+    if said == "" { said = "The name does not say what this is. It may be a video of your own." }
+    .Open { said: "$said${if known is .Some(all) { said_there(all) } else { "" }}", likely }
+}
+/// What media servers take it for, for whoever has to say what it is. It is the first of the guesses, as long as the list has it.
+fn said_there(all: Vec<Voucher>) -> str {
+    let out = ""
+    let told: Vec<str> = []
+    for v in all {
+        let what = v.means()
+        if told.contains(what) { continue }
+        let who = all.filter({ x => x.means() == what }).map({ x => x.server.clone() })
+        out.push(" ${std.text.join(who, " and ")} ${if who.len() == 1 { "says" } else { "say" }} that it is $what.")
+        told.push(what)
+    }
+    out
 }
 /// What a small file beside the videos says that they are.
 fn slip_of(w: Wonder, lead: str) -> Option<Met> needs { Catalogues, Slips } fails { arrtery.Snag } {
@@ -98,16 +116,19 @@ fn put_found(mut f: Field, some: Vec<arrtery.Found>) -> () {
         f.hopefuls.push(core.Hopeful { name: x.name.clone(), country: x.country.clone(), votes: x.votes })
     }
 }
-/// `noted`: a file beside the videos says so, and not a media server.
+/// `noted`: a file beside the videos says so, and not a media server. One that a media server calls just as it stands here goes by that
+/// name as well, whatever the list calls it.
 fn vouch(mut f: Field, m: Met, noted: bool) -> () {
+    let called = if f.guess.names().any({ n => core.same_name(n, m.called) }) { m.called.clone() } else { "" }
     if f.all.find_index({ x => x.found.name.ids.any({ p => m.found.name.ids.contains(p) }) }) is .Some(i) {
         f.hopefuls[i].vouched = true
         f.hopefuls[i].noted = noted
+        if called != "" { f.hopefuls[i].called_there = called }
         return
     }
     f.all.push(m.clone())
     let aliases: Vec<str> = if m.facts is .Some(x) { x.aliases.map({ a => a.title.clone() }) } else { [] }
-    f.hopefuls.push(core.Hopeful { name: m.found.name.clone(), aliases, country: m.found.country.clone(), vouched: true, noted })
+    f.hopefuls.push(core.Hopeful { name: m.found.name.clone(), aliases, country: m.found.country.clone(), vouched: true, noted, called_there: called })
 }
 
 /// The list in charge knows a show by the name it has at home, and somebody has it under the one it has here. The second list knows
@@ -166,9 +187,9 @@ fn like_either(units: Vec<core.Unit>, name: arrtery.Name, sayings: Vec<core.Sayi
     if other.proves() || (silent && other.denies()) { core.Likeness { there: l.there, missing: l.missing, wide: l.wide, ..other } } else { l }
 }
 
-/// Those that media servers take these videos for. One that takes them for several things says nothing.
-fn vouchers(w: Wonder, lead: str) -> Vec<Met> needs { native.Db, Catalogues } fails { native.DbTrouble, arrtery.Snag } {
-    let out: Vec<Met> = []
+/// What media servers take these videos for. One that takes them for several things says nothing.
+fn vouchers(w: Wonder, lead: str) -> Vec<Voucher> needs { native.Db, Catalogues } fails { native.DbTrouble, arrtery.Snag } {
+    let out: Vec<Voucher> = []
     let claims = store.claims_about(w.root, w.videos.map({ v => v.path.clone() }))?
     let servers: Vec<u64> = []
     for c in claims { if !servers.contains(c.server) { servers.push(c.server) } }
@@ -176,21 +197,25 @@ fn vouchers(w: Wonder, lead: str) -> Vec<Met> needs { native.Db, Catalogues } fa
         let theirs = claims.filter({ c => c.server == s && c.name.kind == w.kind })
         let .Some(first) = theirs.get_view(theirs.len() / 2) else { continue }
         let name = first.name.clone()
-        if name.ids.is_empty() || theirs.count({ c => c.name.ids == name.ids }) * 10 < theirs.len() * 9 || out.any({ m => m.found.name.ids.any({ p => name.ids.contains(p) }) }) { continue }
-        if told_of(w.kind, name.ids, lead)? is .Some(m) { out.push(m) }
+        if name.ids.is_empty() || theirs.count({ c => c.name.ids == name.ids }) * 10 < theirs.len() * 9 { continue }
+        let met = told_of(w.kind, name.ids, lead)?
+        if met is .Some(m) && core.are_one(m.found.name.ids, m.by) { met = .Some(Met { called: name.title.clone(), ..m.clone() }) }
+        out.push(Voucher { server: if store.connection(s)? is .Some(c) { c.connection.name.clone() } else { "Your media server" }, name, met })
     }
     out
 }
 /// What the list in charge has under one of these numbers. Where it knows none of them, another list may know what others call it.
 fn told_of(kind: arrtery.Kind, ids: Vec<arrtery.Pair>, lead: str) -> Option<Met> needs { Catalogues } fails { arrtery.Snag } {
     let facts = Catalogues.facts(lead, arrtery.Name { kind, title: "", ids: ids.clone() })?
+    let by = ids.clone()
     if facts is .None && kind == .Show && Catalogues.second() != "" {
         let other = Catalogues.facts(Catalogues.second(), arrtery.Name { kind, title: "", ids: ids.clone() }) ?? .None
         let more: Vec<arrtery.Pair> = if other is .Some(o) { o.name.ids.filter({ p => !ids.contains(p) }) } else { [] }
-        if !more.is_empty() { facts = Catalogues.facts(lead, arrtery.Name { kind, title: "", ids: more })? }
+        if !more.is_empty() { facts = Catalogues.facts(lead, arrtery.Name { kind, title: "", ids: more.clone() })? }
+        by.append_move(move more)
     }
     let .Some(f) = facts else { return .None }
-    .Some(Met { found: arrtery.Found { name: f.name.clone(), about: f.about.clone(), poster: f.poster.clone(), country: f.country.clone() }, facts: .Some(f) })
+    .Some(Met { found: arrtery.Found { name: f.name.clone(), about: f.about.clone(), poster: f.poster.clone(), country: f.country.clone() }, facts: .Some(f), by })
 }
 /// Facts as a title with units, before either is in the database.
 fn as_volume(f: arrtery.Facts) -> core.Volume {

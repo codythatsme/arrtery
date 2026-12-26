@@ -14,6 +14,7 @@ pub struct Lying {
     alone: bool = false                   // there is no other video in its folder
     known: Vec<UnitId> = []               // what it is, by the owner's word, or because it was fetched as that
     heard: str = ""                       // what a media server calls the episode it takes this for. "": none says
+    apart: bool = false                   // the owner has said of its season alone that it is this show, so it has a number of its own there
 }
 @derive(Eq, Show) pub enum Laid {
     Is { units: Vec<UnitId>, by_name: bool }                          // `by_name`: whatever its number says
@@ -60,6 +61,8 @@ pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool) -> Vec<Laid> {
     let clues: Vec<Clue> = []
     for i in 0..all.len() { r.clues_in(i, all[i], mut clues) }
     r.settle(mut clues)
+    let one = r.only_season()
+    if one is .Some(n) { r.count_apart(mut clues, all, n) }
     r.cuts = r.cuts_in(clues)
 
     // What a name says by itself, for whatever nothing else was found out about.
@@ -86,6 +89,7 @@ pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool) -> Vec<Laid> {
         if s.how != .Open || !s.numbered.is_empty() || !(out[x] is .Is { units, .. } && all[x].known.is_empty() && clues.any({ o => o.file != x && o.season != s.season && o.numbered.any({ p => units.contains(r.spots[p].unit) }) && out[o.file] is .Is { units: theirs, .. } && theirs.any({ u => units.contains(u) }) })) { continue }
         out[x] = .Ask { said: r.why(clues, s, []), likely: [], could_be: out[x].units() }
     }
+    if one is .None { for i in 0..all.len() { if all[i].apart && !mine[i].is_empty() && mine[i].all({ s => clues[s].how == .Open || clues[s].name.is_none() }) { out[i] = r.as_first_season(mine[i], clues) } } }
     for i in 0..all.len() { if out[i] is .Unlisted && is_elsewhere(all[i].path, l.volume.title) { out[i] = .Ask { said: "Its name says another title.", likely: [], could_be: [] } } }
     for i in 0..all.len() { if all[i].heard != "" && !(out[i] is .Is { .. }) && r.heard_of(all[i], out) is .Some(u) { out[i] = .Is { units: [u], by_name: true } } }
     out
@@ -644,6 +648,33 @@ fn Listing.count_on(r: Listing, mut clues: Vec<Clue>) -> () {
         for n in 0..=(s.to - s.from).to_u64() { s.at.push(first + n) }
         s.how = .Between
     }
+}
+
+/// The one season that the list has, but for specials.
+fn Listing.only_season(r: Listing) -> Option<u32> {
+    if r.specials == 0 || r.spots[r.specials - 1].season != r.spots[0].season { .None } else { .Some(r.spots[0].season) }
+}
+/// Somebody has said that a season here is this show by itself. The list counts it from the beginning, and has no other.
+fn Listing.count_apart(r: Listing, mut clues: Vec<Clue>, all: Vec<Lying>, season: u32) -> () {
+    for i in 0..clues.len() {
+        let s = clues[i].clone()
+        if s.how != .Open || !all[s.file].apart || s.from == 0 || !s.maybe.is_empty() { continue }
+        let there = r.numbered(Clue { season: .Some(season), numbered: [], ..s.clone() }).numbered
+        if there.is_empty() || is_taken(clues, i, there) { continue }
+        clues[i].at = there
+        clues[i].how = .Between
+    }
+}
+/// Where the list has several, nobody knows whether the second one here is the first one there.
+fn Listing.as_first_season(r: Listing, mine: Vec<u64>, clues: Vec<Clue>) -> Laid {
+    let (likely, could): (Vec<UnitId>, Vec<UnitId>) = ([], [])
+    for i in mine {
+        let s = clues[i]
+        for p in r.numbered(Clue { season: .Some(r.spots[0].season), numbered: [], ..s.clone() }).numbered { likely.push(r.spots[p].unit) }
+        for p in s.numbered { could.push(r.spots[p].unit) }
+    }
+    for u in likely { if !could.contains(u) { could.push(u) } }
+    .Ask { said: "The list has several seasons of this show, and counts them from its own beginning.", likely, could_be: could }
 }
 
 /// Seasons that begin somewhere else in the list than here, though it has as many episodes in all: 12 and 14 there are 13 and 13 here.

@@ -244,3 +244,84 @@ test "what was put to the wrong title before is moved by a whole season of names
         assert now == ["The Attic of Fernside House 2018", "The Bake Marquee 2023"]
     } }
 }
+
+/// "Attic" has it all, and takes what is in this folder for the one with that number.
+fn attic_says(folder: str, title: str, id: str, episodes: Vec<(u32, u32)>) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let s = store.connect("a", "Attic", Map.new(), 1)?
+    let _ = store.server_state(s)?
+    let all: Vec<arrtery.Held> = []
+    for (season, e) in episodes { all.push(arrtery.Held { place: arrtery.Place { root: "tv", path: "$folder/$folder - S0${season}E0$e - Episode $e.mkv" }, name: arrtery.Name { kind: .Show, title: title.clone(), ids: [arrtery.Pair { key: "list", value: id.clone() }] }, season: .Some(season), episodes: [e], episode_title: "Episode $e" }) }
+    let _ = store.keep_held(s, all, 60)?
+    let _ = store.all_held(s, 60)?
+    s
+}
+/// Two seasons of so many, and nothing but numbers.
+fn two_seasons(folder: str, each: u32) -> (Vec<str>, Vec<(u32, u32)>) {
+    let (paths, numbers): (Vec<str>, Vec<(u32, u32)>) = ([], [])
+    for s in 1u32..=2 { for e in 1..=each { paths.push("$folder/$folder - S0${s}E0$e - Episode $e.mkv"); numbers.push((s, e)) } }
+    (paths, numbers)
+}
+fn piers() -> Vec<arrtery.Facts> {
+    [numbered(listed(.Show, "Quill Marsh: Pier 1", 2022, "30"), 4), numbered(listed(.Show, "Quill Marsh: Pier 2", 2025, "31"), 4), numbered(listed(.Show, "Quill Marsh in Short", 2024, "32"), 2), numbered(listed(.Show, "Quill Marsh: The First Years", 1999, "33"), 9)]
+}
+test "a counting word in front of its names does not make a show a question" {
+    let list: Vec<arrtery.Facts> = [with_episodes(listed(.Show, "The Ferry: What Ida Moor Saw at Night", 2012, "40"), FERNSIDE), with_episodes(listed(.Show, "The Ferry Boys", 2011, "41"), ["Rope", "Tar", "Nets"])]
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        let there: Vec<str> = []
+        for i in 0..FERNSIDE.len { there.push("The Ferry/The Ferry - S01E0${i + 1} - Chapter ${i + 1} - ${FERNSIDE[i]}.mkv") }
+        stock("tv", there)?
+        let _ = read_all()?
+        assert asked()? == [] && known(.Show)?.len() == 6 && known(.Show)?[5].ends_with("Chapter 6 - The Copper Kettle.mkv > 1x6")
+    } }
+}
+test "a show that a media server calls as the folder is called is that one, and a season that is another show is asked about" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(piers(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        let (paths, numbers) = two_seasons("Quill Marsh", 4)
+        stock("tv", paths)?
+        let _ = read_all()?
+        assert asked()?.map({ q => q.split(" [")[0].clone() }) == ["Quill Marsh: No show is called exactly “Quill Marsh”."]
+        let _ = attic_says("Quill Marsh", "Quill Marsh", "30", numbers)?
+        let _ = read_all()?
+        // The first season is known. Of the second one the likeliest is the one with that number, and the last guess is that it is of the first show all the same.
+        assert known(.Show)?.len() == 4 && known(.Show)?.all({ k => k.starts_with("Quill Marsh: Pier 1 2022: Quill Marsh/Quill Marsh - S01E0") })
+        assert asked()? == ["Quill Marsh: The list has no season 2 of “Quill Marsh: Pier 1 (2022)”. It may be a show of its own there. Attic says that it is Quill Marsh: Pier 1 (2022). [2025, 2022]"]
+        // Looked at once more, it is the same question.
+        let q = store.asked_newcomers(0, 5)?[0]
+        native.run(sql"UPDATE newcomer SET tries = 1, next = 0")?
+        let _ = read_all()?
+        assert asked()?.len() == 1 && store.asked_newcomers(0, 5)?[0].id == q.id && store.asked_newcomers(0, 5)?[0].said == q.said && known(.Show)?.len() == 4
+        // What the owner says of it holds for that season alone, and for what comes later.
+        assert store.tell_newcomer(q.id, q.guesses[0])?
+        let _ = read_all()?
+        assert asked()? == [] && known(.Show)?.len() == 8 && known(.Show)?[4] == "Quill Marsh: Pier 2 2025: Quill Marsh/Quill Marsh - S02E01 - Episode 1.mkv > 1x1"
+        paths.push("Quill Marsh/Quill Marsh - S02E04 - Episode 4 720p.mkv")
+        stock("tv", paths)?
+        let _ = read_all()?
+        assert asked()? == [] && known(.Show)?.any({ k => k == "Quill Marsh: Pier 2 2025: Quill Marsh/Quill Marsh - S02E04 - Episode 4 720p.mkv > 1x4" })
+    } }
+}
+test "a season that nobody has is no question, and what the owner said of all of it is not asked again" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(piers(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        // Four of them, and nothing else: whoever says what they are says it of them.
+        let (paths, _) = two_seasons("Quill Marsh", 4)
+        stock("tv", paths.slice(4, 8))?
+        let _ = read_all()?
+        let q = store.asked_newcomers(0, 5)?
+        let first = q[0].guesses.find({ g => g.year == .Some(2022) }) ?? { return assert false }
+        assert store.tell_newcomer(q[0].id, first)?
+        let _ = read_all()?
+        assert asked()? == [] && known(.Show)?.len() == 4 && known(.Show)?[0].starts_with("Quill Marsh: Pier 1 2022: ")
+    } }
+    // Without another show that it could be, it is only a season that the list does not have yet.
+    let alone: Vec<arrtery.Facts> = [numbered(listed(.Show, "Tin Orchard", 2020, "12"), 4), numbered(listed(.Show, "Tin Orchard: The First Years", 1999, "13"), 9), numbered(listed(.Show, "Tin Orchard in Short", 2024, "14"), 2)]
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(alone, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        let (paths, _) = two_seasons("Tin Orchard", 4)
+        stock("tv", paths)?
+        let _ = read_all()?
+        assert asked()? == [] && known(.Show)?.len() == 8
+    } }
+}
