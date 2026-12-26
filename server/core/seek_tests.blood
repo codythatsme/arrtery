@@ -18,6 +18,17 @@ test "something just asked for, or just aired, is looked for at once" {
     assert Hunt { unit: e.id, looked: JAN - DAY, tries: 40 }.due(since, 0) == JAN
     assert Hunt { unit: e.id, looked: JAN - DAY, tries: 40 }.after(since, 0, 0, JAN).tries == 1
 }
+test "what was worked out on paper is not looked for again, until something changes" {
+    let h = Hunt { unit: u(7), looked: JAN, tries: 1, would: 5 * GIG, said: "arrtery would have asked." }
+    assert h.is_on_paper() && h.due(JAN - 1, 0) == NEVER
+    // Somebody asked anew, or likes something else.
+    assert h.due(JAN + 60, 0) == JAN + 60 && Hunt { looked: 0, ..h.clone() }.due(JAN - 1, 0) == JAN - 1 && !(Hunt { looked: 0, ..h.clone() }).is_on_paper()
+    assert !h.after(JAN - 1, 3, 0, JAN + 60).is_on_paper()
+    let s = a_show(1)
+    let e = an_episode(s, 1, 1)
+    let said = status(s, e, Around { wants: [a_want(s, .All, JAN - DAY)], hunts: [Hunt { unit: e.id, ..h }] }, JAN + 9)
+    assert said.said == "arrtery would have asked." && said.next_try is .None
+}
 test "the gaps grow from minutes to a week, and it never stops" {
     let h = Hunt { unit: u(7) }
     let now = JAN

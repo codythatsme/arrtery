@@ -143,13 +143,17 @@ pub fn sought() -> Vec<Sought> needs { native.Db } fails { native.DbTrouble } {
         (EXISTS (SELECT 1 FROM want w WHERE w.title = t.id AND w.answer = 'approved') AND EXISTS (SELECT 1 FROM unit u WHERE u.title = t.id AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)))
         OR t.id IN (SELECT u.title FROM again a JOIN unit u ON u.id = a.unit)) ORDER BY t.id")?
 }
+priv const PAPER: str = "
+    -- While arrtery only looks: how large the copy is that it would have ordered, of which `said` speaks. 0: none.
+    ALTER TABLE hunt ADD COLUMN would INTEGER NOT NULL DEFAULT 0;
+"
 pub fn keep_hunts(all: Vec<core.Hunt>) needs { native.Db } fails { native.DbTrouble } {
     if all.is_empty() { return }
     native.write { mut tx =>
         for h in all {
             // A unit may have gone while somebody was asked about it.
-            tx.run(sql"INSERT INTO hunt(unit, looked, tries, found, asks, said, until, turn) SELECT id, ${h.looked}, ${h.tries}, ${h.found}, ${h.asks}, ${h.said}, ${h.until}, ${h.turn} FROM unit WHERE id = ${h.unit.n}
-                ON CONFLICT(unit) DO UPDATE SET looked = excluded.looked, tries = excluded.tries, found = excluded.found, asks = excluded.asks, said = excluded.said, until = excluded.until, turn = excluded.turn")?
+            tx.run(sql"INSERT INTO hunt(unit, looked, tries, found, asks, said, until, turn, would) SELECT id, ${h.looked}, ${h.tries}, ${h.found}, ${h.asks}, ${h.said}, ${h.until}, ${h.turn}, ${h.would} FROM unit WHERE id = ${h.unit.n}
+                ON CONFLICT(unit) DO UPDATE SET looked = excluded.looked, tries = excluded.tries, found = excluded.found, asks = excluded.asks, said = excluded.said, until = excluded.until, turn = excluded.turn, would = excluded.would")?
         }
     }?
 }

@@ -2,6 +2,7 @@
 recorded, tried or done, and everything it asks anybody. It says what it would do, and does none of it."""
 import json
 import os
+import sqlite3
 import time
 import unittest
 
@@ -152,6 +153,44 @@ class OnlyLooking(Watched):
         # What was there is as it was.
         after = self.picture()
         self.assertEqual({p: v for p, v in after.items() if p in before and os.path.isfile(p)}, {p: v for p, v in before.items() if os.path.isfile(p)})
+
+    def test_what_it_says_of_a_show_in_a_week_is_what_it_then_does(self):
+        """Episodes are looked for each at its own time. Worked out one by one there is no season left that a pack would be good for."""
+        self.only(True)
+        self.choose()
+        for s in ("newznab", "sabnzbd"):
+            self.ids[s] = self.connect(s, s)
+        show, film = self.ask_for("sable-junction"), self.ask_for("copperwing")
+
+        def said():
+            return {k: u["said"] for k, u in self.units(show).items() if u["status"] == "wanted"}
+
+        def lines():
+            return [n["said"] for n in self.api("GET", "/api/news")["news"] if "arrtery would have asked" in n["said"]]
+        first = self.eventually(lambda: (lambda s: len(s) == 30 and all("arrtery would have asked" in (x or "") for x in s.values()) and s)(said()), wait=60, what="a word about each episode")
+        copies = {x.split("“")[1].split("”")[0] for x in first.values()}
+        self.assertEqual(len(copies), 3, copies)
+        self.would(film)
+        for _ in range(28):
+            self.world("clock", advance="6h")
+            time.sleep(0.4)
+        self.assertEqual(said(), first)
+        self.assertEqual({u["next_try"] for u in self.units(show).values() if u["status"] == "wanted"}, {None})
+        self.assertEqual(len(lines()), 2, lines())
+        self.assertRegex(next(x for x in lines() if "Sable" in x), r"^arrtery would have asked for 3 copies of Sable Junction, \d.* GB in all\.$")
+        # Another choice is worked out anew, and takes the place of what was said.
+        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
+        self.eventually(lambda: said() != first and all("arrtery would have asked" in (x or "") for x in said().values()), wait=60, what="other copies")
+        self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
+        self.eventually(lambda: said() == first, wait=60, what="the same copies again")
+        self.assertEqual(len(lines()), 2, lines())
+        self.only(False)
+
+        def ordered():
+            with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
+                return {post for post, in db.execute("SELECT post FROM orders WHERE title = ?", (show,))}
+        self.ready(show, "3x01")
+        self.assertEqual(ordered(), copies)
 
     def test_a_folder_it_may_not_write_in_is_no_trouble_until_it_is_to_do_more(self):
         self.only(True)

@@ -11,7 +11,12 @@ namespace core
     said: str = ""                        // why the best of them will not do, or not yet
     until: u64 = 0                        // when it will, if nothing better comes. 0: never
     turn: bool = false                    // something good was found, and waits for room in the line
+    would: u64 = 0                        // while arrtery only looks: how large the copy is that it would have ordered. 0: none
 }
+/// Whether that is settled. Nobody looks for it again then, as nobody does for what is on its way, until something is to be worked out
+/// anew: the owner likes something else, or arrtery may do more.
+pub fn Hunt.is_on_paper(h: Hunt) -> bool { h.would > 0 && h.looked > 0 }
+pub const NEVER: u64 = std.u64.MAX
 
 /// Minutes, hours, a day, a week, and then every week for good.
 const GAPS: [u64; 10] = [10 * MINUTE, 30 * MINUTE, HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 4 * DAY, 7 * DAY]
@@ -38,6 +43,7 @@ pub fn look_done(tried: Vec<Tried>, unit: UnitId, now: u64) -> u64 { if failed_a
 pub fn Hunt.due(h: Hunt, since: u64, failed_at: u64) -> u64 {
     if h.looked == 0 || h.looked < since { return since }
     if failed_since(h, failed_at) { return failed_at }
+    if h.is_on_paper() { return NEVER }
     let g = gap(std.num.max(h.tries, 1))
     let next = h.looked + g + jitter(h.unit, h.tries, g / 5)
     if h.until > h.looked { std.num.min(next, h.until) } else { next }

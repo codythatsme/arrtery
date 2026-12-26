@@ -197,8 +197,16 @@ pub fn news(before: u64, most: u64) -> Vec<Line> needs { native.Db } fails { nat
     let top = if before == 0 { 9_000_000_000_000_000_000 } else { before }
     native.rows<Line>(sql"SELECT n.id, n.at, n.what, n.said, t.id AS title FROM news n LEFT JOIN title t ON t.id = n.title AND t.removed IS NULL WHERE n.id < $top ORDER BY n.id DESC LIMIT $most")?
 }
-pub fn said_before(title: core.TitleId, what: core.What, said: str) -> bool needs { native.Db } fails { native.DbTrouble } {
-    native.column<u64>(sql"SELECT id FROM news WHERE title = ${title.n} AND what = ${what_word(what)} AND said = $said LIMIT 1")?.len() > 0
+/// One line of this kind for a title, and never a second one: it says all there is to say, and takes the place of what was said before.
+/// False: that was just this.
+pub fn tell_once(n: core.News) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let id = if n.title is .Some(t) { t.n } else { 0 }
+    native.write { mut tx =>
+        if tx.value<u64>(sql"SELECT count(*) FROM news WHERE title = $id AND what = ${what_word(n.what)} AND said = ${n.said}")? == 1 { return false }
+        tx.run(sql"DELETE FROM news WHERE title = $id AND what = ${what_word(n.what)}")?
+        add_news(mut tx, [n.clone()])?
+        true
+    }?
 }
 pub fn tell(all: Vec<core.News>) needs { native.Db } fails { native.DbTrouble } { native.write { mut tx => add_news(mut tx, all)? }? }
 

@@ -32,7 +32,7 @@ pub struct Folio {
 @derive(sql.Row) struct FileRow { id: u64, title: u64, root: str, path: str, bytes: u64, look: Option<str>, length_ms: u64, credits_ms: u64, post: str, crew: str, repack: u32, brought_by: Option<u64>, added: u64, absent_since: Option<u64>, absent_looks: u32 }
 @derive(Copy, sql.Row) struct FileUnitRow { file: u64, unit: u64 }
 @derive(sql.Row) struct WantRow { id: u64, title: u64, who: u64, part: str, season: Option<u32>, unit: Option<u64>, answer: str, at: u64, key: str, early: bool, back: bool }
-@derive(sql.Row) struct HuntRow { unit: u64, title: u64, looked: u64, tries: u32, found: u32, asks: u32, said: str, until: u64, turn: bool }
+@derive(sql.Row) struct HuntRow { unit: u64, title: u64, looked: u64, tries: u32, found: u32, asks: u32, said: str, until: u64, turn: bool, would: u64 }
 @derive(Copy, sql.Row) struct AgainRow { unit: u64, title: u64 }
 @derive(Copy, sql.Row) struct PardonRow { unit: u64, title: u64, at: u64 }
 @derive(sql.Row) struct PickedRow { title: u64, units: str, said: str, next: u64 }
@@ -191,9 +191,9 @@ fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.tried.push(r.tried()?)
     }
-    for r in tx.rows<HuntRow>(sql"SELECT h.unit, u.title, h.looked, h.tries, h.found, h.asks, h.said, h.until, h.turn FROM hunt h JOIN unit u ON u.id = h.unit WHERE ${among(sql"u.title", which)}")? {
+    for r in tx.rows<HuntRow>(sql"SELECT h.unit, u.title, h.looked, h.tries, h.found, h.asks, h.said, h.until, h.turn, h.would FROM hunt h JOIN unit u ON u.id = h.unit WHERE ${among(sql"u.title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
-        out[i].around.hunts.push(core.Hunt { unit: core.UnitId { n: r.unit }, looked: r.looked, tries: r.tries, found: r.found, asks: r.asks, said: r.said.clone(), until: r.until, turn: r.turn })
+        out[i].around.hunts.push(core.Hunt { unit: core.UnitId { n: r.unit }, looked: r.looked, tries: r.tries, found: r.found, asks: r.asks, said: r.said.clone(), until: r.until, turn: r.turn, would: r.would })
     }
     for r in tx.rows<AgainRow>(sql"SELECT a.unit, u.title FROM again a JOIN unit u ON u.id = a.unit WHERE ${among(sql"u.title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
