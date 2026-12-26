@@ -206,12 +206,13 @@ pub fn all_names() -> Vec<Called> needs { native.Db } fails { native.DbTrouble }
     native.rows<Called>(sql"SELECT f.title, f.words FROM facts f JOIN title t ON t.id = f.title WHERE t.removed IS NULL UNION SELECT a.title, a.words FROM alias a JOIN title t ON t.id = a.title WHERE t.removed IS NULL")?
 }
 
-/// A folder or video in a root of which nobody knows yet what it is. `asked`: only the owner can say.
-@derive(Eq, Show) pub struct Stranger { id: u64, called: str, asked: bool }
-@derive(sql.Row) struct StrangerRow { id: u64, folder: str, name: str, path: str, asked: bool }
+/// A folder or video in a root of which nobody knows yet what it is. `asked`: only the owner can say. `isnt`: the numbers of what they said
+/// that it is not.
+@derive(Eq, Show) pub struct Stranger { id: u64, called: str, asked: bool, isnt: Vec<arrtery.Pair> = [] }
+@derive(sql.Row) struct StrangerRow { id: u64, folder: str, name: str, path: str, asked: bool, isnt: str }
 pub fn strangers(root: str) -> Vec<Stranger> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<StrangerRow>(sql"SELECT n.id, n.folder, n.name, min(f.path) AS path, n.asked IS NOT NULL AS asked FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.root = $root AND n.left IS NULL AND n.title IS NULL GROUP BY n.id ORDER BY n.id")?
-        .map({ r => Stranger { id: r.id, called: core.name_of(if r.folder == "" || r.name != "" { r.path } else { r.folder }), asked: r.asked } })
+    native.rows<StrangerRow>(sql"SELECT n.id, n.folder, n.name, min(f.path) AS path, n.asked IS NOT NULL AS asked, n.isnt FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.root = $root AND n.left IS NULL AND n.title IS NULL GROUP BY n.id ORDER BY n.id")?
+        .map({ r => Stranger { id: r.id, called: core.name_of(if r.folder == "" || r.name != "" { r.path } else { r.folder }), asked: r.asked, isnt: pairs_of(std.json.decode<Vec<PairDoc>>(r.isnt) ?? []) } })
 }
 
 /// Nobody has found out anything about it since.
