@@ -6,6 +6,7 @@ import os
 import random
 import re
 import subprocess
+import time
 
 from . import boxes, library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab, transmission, upload
 from .catalogue import PEOPLE
@@ -463,9 +464,14 @@ def requests(world, method, rest, ask):
 
 
 def is_ours(pid):
-    """A number typed wrong must not end somebody else's program."""
-    command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout if pid > 1 else ""
-    return "arrtery" in command or "tests/e2e/stand_in" in command
+    """A number typed wrong must not end somebody else's program. One that has just begun may still be on its way to being arrtery."""
+    for again in range(10 if pid > 1 else 0):
+        if again:
+            time.sleep(0.05)
+        command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+        if "arrtery" in command or "tests/e2e/stand_in" in command:
+            return True
+    return False
 
 
 def guard(world, method, rest, ask):
