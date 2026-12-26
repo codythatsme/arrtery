@@ -261,9 +261,11 @@ class Server:
         if self.world:
             try:
                 self.world("guard", pid=self.running.pid, folder=os.path.dirname(self.home))
-            except AssertionError:
-                if self.alive():        # otherwise it ended at once, which is said better below
-                    raise
+            except AssertionError as why:
+                try:
+                    self.running.process.wait(1)        # it ends at once, or is about to, which is said better below
+                except subprocess.TimeoutExpired:
+                    raise why from None
         end = time.monotonic() + wait
         while time.monotonic() < end:
             if not self.running.alive():
