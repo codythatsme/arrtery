@@ -8,17 +8,57 @@ runs it by itself.
 
 It lives in that arrtery's own pretend world for a moment: an owner, a key, three connections, two films, a show and a folder
 that nobody can name. The world's address and the folders become @WORLD@ and @MEDIA@, so that the test can put its own there.
+
+    git archive 74410d9 | tar x -C /somewhere       and the same again, but for the packages
+    tests/e2e/old/make.py /somewhere names-only > tests/e2e/old/names-only.sql
+
+This one is about folders that need more than a name (`lay_what_a_name_does_not_say` in test_updating.py), as the last arrtery left
+them that went by names alone. What is in them is in the pretend world of today.
 """
 import os
 import re
 import sqlite3
 import sys
 
-there = os.path.abspath(sys.argv[1])
-sys.path.insert(0, os.path.join(there, "tests", "e2e"))
+there, names_only = os.path.abspath(sys.argv[1]), sys.argv[2:] == ["names-only"]
+if names_only:
+    os.environ["ARRTERY_BIN"] = os.path.join(there, "out", "arrtery")
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+else:
+    sys.path.insert(0, os.path.join(there, "tests", "e2e"))
 from harness import E2E     # noqa: E402
 
 out = []
+
+
+def keep(test, *about):
+    test.server.stop()
+    c = sqlite3.connect(os.path.join(test.server.home, "arrtery.db"))
+    version = c.execute("PRAGMA user_version").fetchone()[0]
+    out.extend("-- " + line for line in about)
+    for line in c.iterdump():
+        line = line.replace(os.path.dirname(test.films), "@MEDIA@").replace(test.world.address, "@WORLD@")
+        out.append(re.sub(r"(?m)^(INSERT .*)$", r"\1 -- check: invented", line))
+    out.append("PRAGMA user_version = {};".format(version))
+    c.close()
+
+
+class Lately(E2E):
+    def test_ago(self):
+        from test_updating import lay_what_a_name_does_not_say, say_what_it_is
+        self.owner()
+        tmdb = next(c for c in self.api("GET", "/api/connections")["connections"] if c["part"] == "tmdb")
+        self.api("PUT", "/api/connections/{}".format(tmdb["id"]), {"part": "tmdb", "settings": {"key": self.world.key("tmdb")["key"]}})
+        lay_what_a_name_does_not_say(self)
+        self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
+        self.settled()
+        say_what_it_is(self)
+        self.api("POST", "/api/setup/step", {"at": "done"})
+        self.settled()
+        keep(self, "A database as arrtery made it at commit 74410d9, before it weighed more than names. See make.py beside this file.", "Its owner is rowan, with the password: correct horse battery")
+
+    def settled(self):
+        self.eventually(lambda: not (r := self.api("GET", "/api/recognition"))["busy"] and not r["first"], wait=60)
 
 
 class Long(E2E):
@@ -38,22 +78,12 @@ class Long(E2E):
         self.api("POST", "/api/setup/step", {"at": "done"})
         self.eventually(lambda: (r := self.api("GET", "/api/recognition"))["unclear"] and not r["busy"] and not r["first"], wait=60)
         self.eventually(lambda: all(t["poster"] for t in self.api("GET", "/api/titles")["titles"]), wait=60)
-        self.server.stop()
-        c = sqlite3.connect(os.path.join(self.server.home, "arrtery.db"))
-        version = c.execute("PRAGMA user_version").fetchone()[0]
-        out.append("-- A database as arrtery made it at commit fb21699 (milestone 1). See make.py beside this file.")
-        out.append("-- Its owner is rowan, with the password: correct horse battery")
-        out.append("-- Its key for a script: {}".format(key))
-        for line in c.iterdump():
-            line = line.replace(os.path.dirname(self.films), "@MEDIA@").replace(self.world.address, "@WORLD@")
-            out.append(re.sub(r"(?m)^(INSERT .*)$", r"\1 -- check: invented", line))
-        out.append("PRAGMA user_version = {};".format(version))
-        c.close()
+        keep(self, "A database as arrtery made it at commit fb21699 (milestone 1). See make.py beside this file.", "Its owner is rowan, with the password: correct horse battery", "Its key for a script: {}".format(key))
 
 
 if __name__ == "__main__":
     import unittest
-    r = unittest.TextTestRunner(stream=sys.stderr).run(Long("test_ago"))
+    r = unittest.TextTestRunner(stream=sys.stderr).run((Lately if names_only else Long)("test_ago"))
     if not r.wasSuccessful():
         sys.exit(1)
     text = "\n".join(out) + "\n"

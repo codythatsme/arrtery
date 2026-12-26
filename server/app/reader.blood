@@ -237,9 +237,10 @@ fn part_off(n: store.Newcomer, title: core.TitleId) needs { native.Db, Catalogue
     for k in seasons {
         let these: Vec<core.Entry> = []
         for i in 0..n.videos.len() { if sayings[i].season == .Some(k) { these.push(n.videos[i].clone()) } }
-        if these.len() < ENOUGH_FOR_A_SEASON || !core.liken(f.units, core.sayings_of(these)).denies() { continue }
+        let own = core.liken(f.units, core.sayings_of(these))
+        if these.len() < ENOUGH_FOR_A_SEASON || !own.doubts() { continue }
         let .Is { of, facts, guess, found, like } = find_out(Wonder { kind: .Show, root: n.root.clone(), folder: n.folder.clone(), own: false, videos: these.clone(), guesses: guesses_of(.Show, n.videos) })? else { continue }
-        if !like.proves() || of.ids.any({ p => f.title.name.ids.contains(p) }) { continue }
+        if !like.is_nearer(own) || of.ids.any({ p => f.title.name.ids.contains(p) }) { continue }
         let .Some(id) = bring_in(of, guess, .None, found, Catalogues.lead(.Show), facts)? else { continue }
         let .Some(part) = store.part_newcomer(n.id, if k == 0 { "Specials" } else { "Season $k" }, these.map({ e => e.path.clone() }))? else { continue }
         store.give_title(part.id, id)?
@@ -405,12 +406,12 @@ fn weigh_one(mut r: Reading, id: core.TitleId) needs { native.Db, Catalogues, Sl
                 for i in 0..videos.len() { if sayings[i].season == x.season { these.push(videos[i].clone()) } }
                 parts.push((x.season, these))
             }
-            parts.retain({ p => p.1.len() >= ENOUGH_FOR_A_SEASON && core.liken(f.units, core.sayings_of(p.1)).denies() })
+            parts.retain({ p => p.1.len() >= ENOUGH_FOR_A_SEASON && core.liken(f.units, core.sayings_of(p.1)).doubts() })
         }
         for (season, these) in parts {
             // Before it is taken away it has to be plain that it is something else, or, when it is all there is, that nobody can say.
             let now_it_is = find_out(Wonder { kind: .Show, root: root.clone(), folder: h.clone(), own: season is .None, videos: these.clone(), guesses: guesses.clone() })?
-            let other = match now_it_is { .Is { of, like, .. } => !of.ids.any({ p => f.title.name.ids.contains(p) }) && (season is .None || like.proves()), .Open { .. } => season is .None }
+            let other = match now_it_is { .Is { of, like, .. } => !of.ids.any({ p => f.title.name.ids.contains(p) }) && (season is .None || like.is_nearer(core.liken(f.units, core.sayings_of(these)))), .Open { .. } => season is .None }
             if !other { continue }
             let what = if h == "" { "${these.len()} videos" } else { "“${core.name_of(h)}”" }
             if season is .Some(k) { what = if k == 0 { "the specials in $what" } else { "season $k in $what" } }
