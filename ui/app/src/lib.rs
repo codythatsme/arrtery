@@ -9,12 +9,12 @@ pub const CHECKOUT: Option<&str> = option_env!("ARRTERY_CHECKOUT");
 
 pub mod api;
 pub mod form;
-pub mod theme;
 pub mod model;
 pub mod posters;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod proof;
 pub mod screens;
+pub mod theme;
 pub mod words;
 
 use api::{Api, Line};

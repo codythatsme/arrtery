@@ -3,9 +3,9 @@
 use crate::api::Failure;
 use crate::api::asks::{self, NewConnection};
 use crate::api::types::*;
+use crate::model::{Model, show_field, to_field};
 use crate::theme::parts::{Button, Field, Loud, answer, answers, chip, chips, hair, notice, sign};
 use crate::theme::{Theme, icons, type_};
-use crate::model::{Model, show_field, to_field};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row, text};
 use std::collections::{BTreeMap, BTreeSet};

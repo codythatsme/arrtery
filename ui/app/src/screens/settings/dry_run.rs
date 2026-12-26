@@ -3,15 +3,15 @@
 use super::super::page::{Page, missing};
 use crate::api::asks;
 use crate::form::{Maybe, switch};
+use crate::model::{Corner, Model, Route};
 use crate::theme::parts::{Button, Loud, notice, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Corner, Model, Route};
 use rune::{El, Tx, col, row, text};
 
 const WHAT: &str = "Dry run";
 const MEANS: &str = "Changes, downloads and sends nothing";
 /// What asks whether they mean it.
-const SURE: &str = "looking";
+const SURE: &str = "dry-run";
 
 impl Model {
     pub fn dry_run_on(&self) -> bool {
@@ -27,8 +27,8 @@ fn turn(m: &mut Model) {
     let Some(server) = &mut m.server.value else { return };
     let was = server.dry_run.replace(only);
     m.tell(
-        asks::dry_run(only, only_new),
-        |m, new, _| m.looking.value = Some(new),
+        asks::set_dry_run(only, only_new),
+        |m, new, _| m.dry_run.value = Some(new),
         move |m| {
             if let Some(s) = &mut m.server.value {
                 s.dry_run = was;
@@ -38,7 +38,7 @@ fn turn(m: &mut Model) {
 }
 /// The same, but whoever lets it begin with a lot is told first what that is.
 fn turn_with_care(m: &mut Model) {
-    if m.dry_run_on() && m.looking.value.as_ref().is_some_and(|s| s.begins.is_some() || s.shut.is_some()) {
+    if m.dry_run_on() && m.dry_run.value.as_ref().is_some_and(|s| s.begins.is_some() || s.shut.is_some()) {
         m.desk.sure = if m.desk.sure.is_some() { None } else { Some(SURE.into()) };
     } else {
         turn(m);
@@ -51,8 +51,8 @@ pub fn first(m: &Model, l: &Theme) -> El {
 }
 
 pub fn view(m: &Model, l: &Theme) -> Page {
-    let body = match &m.looking.value {
-        None => missing(l, m.looking.failed.as_ref()),
+    let body = match &m.dry_run.value {
+        None => missing(l, m.dry_run.failed.as_ref()),
         Some(s) if s.fixed => {
             let how = "Set by --dry-run";
             let begins = s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then downloads"), begins));
@@ -85,7 +85,7 @@ pub fn view(m: &Model, l: &Theme) -> Page {
             col().w_full().gap(20.0).child(switch(l, "only-look", WHAT, MEANS, m.dry_run_on(), turn_with_care)).child_if(sure)
         }
     };
-    Page { key: "looking".into(), ask: WHAT.into(), why: String::new(), body, main: None, skip: None }
+    Page { key: "dry-run".into(), ask: WHAT.into(), why: String::new(), body, main: None, skip: None }
 }
 
 /// While it only looks nobody has to allow it to write. Whoever lets it do more hears of it before.
@@ -133,5 +133,5 @@ fn leads() -> El {
         .focusable(true)
         .press_scale(0.98)
         .motion(motion::TOUCH)
-        .on_press(|m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Looking), tx))
+        .on_press(|m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::DryRun), tx))
 }

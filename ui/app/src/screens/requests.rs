@@ -9,9 +9,9 @@ use crate::api::Failure;
 use crate::api::asks::{self, Only};
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Corner, Model, Route};
 use crate::theme::parts::{Button, Loud, chip, chips, hair, poster, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Transition, Tx, col, el, row, text};
 

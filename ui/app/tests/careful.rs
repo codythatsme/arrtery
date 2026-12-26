@@ -443,7 +443,8 @@ fn tab_enters_a_group_at_the_chosen_answer() {
     let mut rt = stage.app(Route::Setting(Corner::Quality)).headless_runtime(DESK, Env::new(false, 1.0));
     settle(&mut rt);
     let q = rt.state.quality.value.clone().unwrap();
-    let chosen = [words::resolution(q.tv.resolution), words::size(q.tv.size), words::resolution(q.films.resolution), words::size(q.films.size)];
+    let chosen =
+        [words::resolution(q.tv.resolution), words::size(q.tv.size), words::resolution(q.films.resolution), words::size(q.films.size)];
     assert_ne!(chosen[0], "720p", "the first answer is not the one that is chosen, or this proves nothing");
     let mut met = Vec::new();
     for _ in 0..30 {

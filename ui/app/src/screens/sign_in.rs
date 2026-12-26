@@ -1,7 +1,7 @@
 use crate::api::Failure;
+use crate::model::{Model, to_field};
 use crate::theme::parts::{Button, Field, Loud, notice, sign};
 use crate::theme::{Theme, icons};
-use crate::model::{Model, to_field};
 use rune::{Autofill, El, ScrollSpec, Tx, col};
 
 pub fn view(m: &Model, l: &Theme) -> El {

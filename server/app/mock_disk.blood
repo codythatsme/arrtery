@@ -57,7 +57,7 @@ pub layer MockServerDisk(free_gb: u64): native.Disk needs { native.Disk, FaultIn
         FaultInjection.passes("after disk.copy")
     }
 }
-/// The same for the bench of an engine, whose folder is `work`. It has the room that the disks above have. It is full or slow
+/// The same for the workspace of an engine, whose folder is `work`. It has the room that the disks above have. It is full or slow
 /// when a test says so, and each step that a crash could tear apart has a name.
 pub layer MockServerBench(work: str): arrtery.Workspace needs { arrtery.Workspace, native.Disk, FaultInjection, std.sys.Clock } {
     fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } { arrtery.Workspace.open(at, bytes)? }
@@ -66,9 +66,9 @@ pub layer MockServerBench(work: str): arrtery.Workspace needs { arrtery.Workspac
     fn write(s: arrtery.OpenFile, at: u64, bytes: [u8]) -> () fails { arrtery.Problem } {
         if FaultInjection.full() { fail arrtery.Problem { cause: .Storage, said: "Disk is full" } }
         drag_along()
-        FaultInjection.passes("before bench.write")
+        FaultInjection.passes("before workspace.write")
         arrtery.Workspace.write(s, at, bytes)?
-        FaultInjection.passes("after bench.write")
+        FaultInjection.passes("after workspace.write")
     }
     fn read(s: arrtery.OpenFile, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Problem } {
         drag_along()
@@ -76,21 +76,21 @@ pub layer MockServerBench(work: str): arrtery.Workspace needs { arrtery.Workspac
     }
     fn cut(s: arrtery.OpenFile, bytes: u64) -> () fails { arrtery.Problem } { arrtery.Workspace.cut(s, bytes)? }
     fn settle(s: arrtery.OpenFile) -> () fails { arrtery.Problem } {
-        FaultInjection.passes("before bench.settle")
+        FaultInjection.passes("before workspace.settle")
         arrtery.Workspace.settle(s)?
-        FaultInjection.passes("after bench.settle")
+        FaultInjection.passes("after workspace.settle")
     }
     fn close(s: arrtery.OpenFile) -> () { arrtery.Workspace.close(s) }
     fn list(at: arrtery.WorkPath) -> Vec<arrtery.DirEntry> fails { arrtery.Problem } { arrtery.Workspace.list(at)? }
     fn rename(from: arrtery.WorkPath, to: arrtery.WorkPath) -> () fails { arrtery.Problem } {
-        FaultInjection.passes("before bench.rename")
+        FaultInjection.passes("before workspace.rename")
         arrtery.Workspace.rename(from, to)?
-        FaultInjection.passes("after bench.rename")
+        FaultInjection.passes("after workspace.rename")
     }
     fn remove(at: arrtery.WorkPath) -> () fails { arrtery.Problem } {
-        FaultInjection.passes("before bench.remove")
+        FaultInjection.passes("before workspace.remove")
         arrtery.Workspace.remove(at)?
-        FaultInjection.passes("after bench.remove")
+        FaultInjection.passes("after workspace.remove")
     }
     fn room(shelf: arrtery.WorkArea) -> arrtery.DiskSpace fails { arrtery.Problem } {
         let real = arrtery.Workspace.room(shelf)?

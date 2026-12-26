@@ -223,7 +223,7 @@ class Contract(Theirs):
                 body = {"unit": have["id"], "offer": o[0]["id"]}
             with self.subTest(row["ask"], when=row.get("when")):
                 a = self.api.ask(method, path, body)
-                if "untracked_downloads" in path and method == "POST":
+                if "untracked-downloads" in path and method == "POST":
                     self.assertIn(a.status, (200, 404, 409), a)     # there is one, and it is here already
                     continue
                 self.assertEqual(a.status, 200, a)

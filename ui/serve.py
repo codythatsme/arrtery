@@ -429,12 +429,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             w.downloads["now"] = [o for o in w.downloads["now"] if o["id"] != bits[1]]
             w.questions = [q for q in w.questions if q["download"] != bits[1]]
             return self.json({})
-        if bits[0] in ("untracked_downloads", "questions", "suggestions"):
-            all = getattr(w, bits[0])
+        if bits[0] in ("untracked-downloads", "questions", "suggestions"):
+            name = bits[0].replace("-", "_")
+            all = getattr(w, name)
             if way == "POST":
                 all[:] = [x for x in all if str(x["id"]) != urllib.parse.unquote(bits[1])]
                 return self.json({})
-            return self.json({bits[0]: all})
+            return self.json({name: all})
         if bits == ["plays"] and "after" in query:
             # There is a second page, and then no more.
             old = example("plays.json")["plays"]

@@ -52,7 +52,7 @@ fn lay_in(mut tx: native.Tx, title: core.TitleId, l: EpisodeAssignment, now: u64
     }
     let root = root_of(.Show)
     for f in folders { match_captions(mut tx, root, f)? }
-    let asked = tx.column<str>(sql"SELECT name FROM unsure WHERE title = ${title.n}")?
+    let asked = tx.column<str>(sql"SELECT name FROM unclear_name WHERE title = ${title.n}")?
     for u in l.unsure {
         // It was taken for an episode that it is not.
         if same.get_cloned(u.name) is .Some(i) { wonder_about(mut tx, title.n, files[i])? }
@@ -61,7 +61,7 @@ fn lay_in(mut tx: native.Tx, title: core.TitleId, l: EpisodeAssignment, now: u64
         put_unsure(mut tx, title.n, u, now)?
     }
     let still = l.unsure.map({ u => u.name.clone() })
-    for name in asked { if name.contains("/") && !still.contains(name) { tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = $name")? } }
+    for name in asked { if name.contains("/") && !still.contains(name) { tx.run(sql"DELETE FROM unclear_name WHERE title = ${title.n} AND name = $name")? } }
     if !folders.is_empty() || !out.moved.is_empty() { follow_homes(mut tx, [title.n])? }
     drop_unlisted(mut tx, title.n)?
     tx.run(sql"UPDATE unmatched_folder SET asked = coalesce(asked, $now), guesses = '[]', said = ${unsure_said(l.unsure)}, tries = 0 WHERE title = ${title.n} AND left IS NULL")?
@@ -89,14 +89,14 @@ fn unlisted_unit(mut tx: native.Tx, title: u64, x: Unlisted) -> u64 needs { nati
 @derive(sql.Row) struct UnlistedRow { id: u64, name: str, season: u32, episode: u32 }
 /// Those whose video is gone. What somebody has watched stays, so that it still says what it was.
 fn drop_unlisted(mut tx: native.Tx, title: u64) needs { native.Db } fails { native.DbError } {
-    let _ = tx.run(sql"DELETE FROM unit WHERE title = $title AND unlisted = 1 AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM play p WHERE p.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM settled s, json_each(s.units) e WHERE s.title = $title AND e.value = unit.id)")?
+    let _ = tx.run(sql"DELETE FROM unit WHERE title = $title AND unlisted = 1 AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM play p WHERE p.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM name_answer s, json_each(s.units) e WHERE s.title = $title AND e.value = unit.id)")?
 }
 
 /// A file is another episode than it was taken for. It stays the same file, with all that is known of it.
 fn set_units(mut tx: native.Tx, title: u64, f: core.File, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     forget_numbers(mut tx, title, f)?
     // Subtitles that arrtery put beside it were for what it was taken for. They fit no video any more, and go: see `adrift`.
-    if !units.any({ u => f.units.contains(u) }) { tx.run(sql"UPDATE placed SET video_bytes = 0, video_ms = 0 WHERE file = ${f.id.n} AND done = 1")? }
+    if !units.any({ u => f.units.contains(u) }) { tx.run(sql"UPDATE placed_subtitle SET video_bytes = 0, video_ms = 0 WHERE file = ${f.id.n} AND done = 1")? }
     tx.run(sql"DELETE FROM file_unit WHERE file = ${f.id.n}")?
     for i in 0..units.len() { tx.run(sql"INSERT INTO file_unit(file, at, unit) VALUES (${f.id.n}, $i, ${units[i].n})")? }
     keep_numbers(mut tx, title, f.place.path, units)?

@@ -342,7 +342,7 @@ class Secrets(Connecting):
             if not leads or not secrets or p["role"] == "catalogue":
                 continue
             values = {"address": "http://127.0.0.1:9/one", "feed": "http://127.0.0.1:9/feed", "trust": "sha256//" + "A" * 43 + "=", "port": "8443"}
-            full = {s["key"]: values.get(s["key"]) or (s["of"][0] if s["of"] else "false" if s["input"] == "switch" else "1" if s["input"] == "number" else "kept-" + s["key"]) for s in p["settings"]}
+            full = {s["key"]: values.get(s["key"]) or (s["options"][0]["id"] if s["options"] else "false" if s["input"] == "switch" else "1" if s["input"] == "number" else "kept-" + s["key"]) for s in p["settings"]}
             c = self.connect({"part": p["id"], "settings": full})
             for lead in leads:
                 asks = {k: v for k, v in full.items() if k not in secrets}
@@ -587,7 +587,7 @@ class Tastes(Connecting):
         new = {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "4k", "size": "best"}}
         got = self.api("PUT", "/api/quality", new)
         self.assertEqual({k: got[k] for k in new}, new)
-        for bad, field in (({"resolution": "8k", "size": "best"}, "films"), ({"resolution": "4k", "size": "huge"}, "films"), ({"look": "SD", "size": "best"}, "films")):
+        for bad, field in (({"resolution": "8k", "size": "best"}, "films"), ({"resolution": "4k", "size": "huge"}, "films"), ({"resolution": "SD", "size": "best"}, "films")):
             self.assertEqual(self.api("PUT", "/api/quality", dict(new, films=bad), status=400)["error"]["field"], field)
         self.api("PUT", "/api/quality", {"tv": new["tv"]}, status=400)
         self.server.restart()

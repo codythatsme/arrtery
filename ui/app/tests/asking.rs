@@ -198,7 +198,11 @@ fn a_film_is_asked_for_with_one_press_and_the_usual_look() {
     see(&rt, "1080p, best · about 21 GB");
     press(&mut rt, "button", "Get Grandmother Versus the Moon");
     let body = sent(&stage, Method::Post).remove(0).body.unwrap();
-    assert_eq!(body, json!({"kind": "film", "ids": [{"key": "tmdb", "value": "9000041"}], "monitor": "all"}), "what is as usual is not said");
+    assert_eq!(
+        body,
+        json!({"kind": "film", "ids": [{"key": "tmdb", "value": "9000041"}], "monitor": "all"}),
+        "what is as usual is not said"
+    );
 }
 
 #[test]
@@ -361,7 +365,10 @@ fn one_title_can_have_a_look_of_its_own_and_the_usual_again() {
     press(&mut rt, "radio", "720p");
     press(&mut rt, "button", "Save");
     let put = sent(&stage, Method::Put).remove(0);
-    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/titles/31/quality", json!({"own": {"resolution": "720p", "size": "standard"}})));
+    assert_eq!(
+        (put.path.as_str(), put.body.unwrap()),
+        ("/api/titles/31/quality", json!({"own": {"resolution": "720p", "size": "standard"}}))
+    );
     press_starting(&mut rt, "link", "Quality");
     press(&mut rt, "radio", "Default");
     press(&mut rt, "button", "Save");

@@ -86,7 +86,7 @@ class Post:
         return self.upload().nzb()
 
     def about(self, now):
-        return {"id": self.id, "name": self.name, "title": self.title.key, "units": [u.key for u in self.units], "look": self.height,
+        return {"id": self.id, "name": self.name, "title": self.title.key, "units": [u.key for u in self.units], "resolution": self.height,
                 "source": self.source, "group": self.group, "bytes": self.bytes, "posted": int(self.posted), "out": self.posted <= now,
                 "trouble": self.trouble, "password": self.password, "tells": self.tells, "seeds": self.seeds, "sites": list(self.sites), "whole": self.whole, "harm": self.harm.about()}
 

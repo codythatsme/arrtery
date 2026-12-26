@@ -1,9 +1,9 @@
 namespace core
 
-test "the ledger in memory keeps the laws" {
+test "the ledger in memory keeps the rules" {
     let p = std.sync.Shared.new_mutex(MemoryDownloads {})
     defer std.sync.Shared.release_mutex(move p)
-    provide { DownloadStore.Memory(p) } { ledger_laws()? }
+    provide { DownloadStore.Memory(p) } { download_store_rules()? }
 }
 
 /// A store with a hole in it: whatever is written, at first or later, loses one thing.
@@ -13,7 +13,7 @@ fn lose(mut o: Download, n: u64) -> () {
         1 => o.what = ""
         2 => o.replaces = false
         3 => o.source = ConnectionId { n: 0 }
-        4 => o.post = "Law"
+        4 => o.post = "Rule"
         5 => o.prints.truncate(1)
         6 => o.season = .None
         7 => o.group = ""
@@ -56,7 +56,7 @@ layer Leaky(p: std.sync.Shared<std.sync.Mutex<MemoryDownloads>>, n: u64, later: 
     fn get(id: DownloadId) -> Option<Download> { std.sync.Shared.with_mutex(p) { mut p => p.downloads.find({ o => o.id == id }) } }
     fn payload(id: DownloadId) -> arrtery.Payload {
         let found = std.sync.Shared.with_mutex(p) { mut p => p.payloads.find({ x => x.0 == id }) }
-        if found is .Some(x) { x.1.clone() } else { law_payload("") }
+        if found is .Some(x) { x.1.clone() } else { sample_payload("") }
     }
     fn save(download: Download, news: Vec<News>) -> bool {
         let o = download.clone()
@@ -70,12 +70,12 @@ layer Leaky(p: std.sync.Shared<std.sync.Mutex<MemoryDownloads>>, n: u64, later: 
     fn excuse(ids: Vec<DownloadId>, now: u64, news: Vec<News>) -> () { std.sync.Shared.with_mutex(p) { mut p => p.excuse(ids, now, news) } }
     fn take_up(id: DownloadId, downloader: ConnectionId, now: u64) -> bool { std.sync.Shared.with_mutex(p) { mut p => p.take_up(id, downloader, now) } }
 }
-test "a store that forgets any one thing about a download breaks a law" {
+test "a store that forgets any one thing about a download breaks a rule" {
     let unnoticed: Vec<(u64, bool)> = []
     for later in [false, true] { for n in 0..=LOSSES {
         let p = std.sync.Shared.new_mutex(MemoryDownloads {})
         let whole = true
-        provide { Leaky(p, n, later) } { try { ledger_laws()? } catch { BrokenRule { .. } | arrtery.Problem { .. } => whole = false } }
+        provide { Leaky(p, n, later) } { try { download_store_rules()? } catch { BrokenRule { .. } | arrtery.Problem { .. } => whole = false } }
         std.sync.Shared.release_mutex(move p)
         if whole { unnoticed.push((n, later)) }
     } }

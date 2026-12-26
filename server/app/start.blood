@@ -35,11 +35,11 @@ fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { St
         Site.of(s.web, Listing { scripts: [], files: [] }, "")
     } }
     try {
-        provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.TcpClient(s.reach, s.paper), native.Disk.Real, http.SseHub.Memory(.{}), LoginLimits.Remembered } {
+        provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate), native.Disk.Real, http.SseHub.Memory(.{}), LoginLimits.Remembered } {
             ready_database(s.home)?
             // The inner ones stand before everything else: whatever is to be changed anywhere comes by them. (Blood 0.0.19 loses its
             // way when there are more than so many in one list.)
-            provide { SmallBuffers, FaultInjection.In(s.strings), MockServerDisk(s.room), DryRun.Said(s.dry_run) } {
+            provide { SmallBuffers, FaultInjection.In(s.faults), MockServerDisk(s.room), DryRun.Said(s.dry_run) } {
                 provide { ReadOnlyFs(s.home), ReadOnlyDisk(s.home), ReadOnlyWeb, ReadOnlyTcp } { serve(s, site, signals)? }
             }
         }
@@ -105,7 +105,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     // One, because each needs 64 MB and all of a processor.
     let secret_pool = workers(1, 24)?
     defer secret_pool.release()
-    let asks: std.sync.Channel<bench.Ask> = std.sync.Channel.new(16)
+    let asks: std.sync.Channel<dev_requests.Ask> = std.sync.Channel.new(16)
     defer std.sync.Channel.release(move asks)
     let config = http.Config { write_ms: SLOWEST_MS, queue_at_cap: true }
     let began = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
@@ -118,7 +118,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     }
     defer handle.release()
     log_info("arrtery $VERSION${if s.development { " (development)" } else { "" }} listening at ${whereabouts(s.address, handle.port(), native.my_address())}, data in ${s.home}")
-    if DryRun.only() { log_info("$ONLY_LOOKS${if DryRun.fixed() { ", set by --dry-run" } else { "" }}") }
+    if DryRun.only() { log_info("$DRY_RUN_TEXT${if DryRun.fixed() { ", set by --dry-run" } else { "" }}") }
     if ownerless { log_info("No owner yet. Open that address in a browser within an hour. After that, restart arrtery first.") }
     let keys = keys_for(s.mock, s.keyless)
     provide { ToMock(s.mock), BundledKeys.These(keys), Now.Of(s.clock_file), ChangeFeed.At(handle), Pages.Listening, Roots.Watched, PendingSignIns.Kept, CrashGuard.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), LibrarySignals.Handed, FolderChecks.Kept, Searches.Remembered, LibraryProgressStore.Remembered, TaskSignals.Kept, DownloaderStates.Kept, SourceQueues.Kept, OfferCache.Kept, SubtitleOffers.Kept, ActiveStreams.Kept, store.TitleSummaries.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), ApiHandler(site, ServerContext { home: s.home.clone(), mock: s.mock.clone(), media: s.media.clone(), build: build_said(details(myself()), native.about()), how_to_update: how_to_update(std.sys.Env.snapshot()) }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), LaneWorkers(.Slow, slow_pool), LaneWorkers(.Secret, secret_pool), PublicPages(site, s.development), http.Ticker.None, http.PipeLane.None } {
@@ -133,7 +133,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             let working = fork { pool.run() }
             let slowly = fork { slow_pool.run() }
             let secretly = fork { secret_pool.run() }
-            let asking = fork { bench.work(asks) }
+            let asking = fork { dev_requests.work(asks) }
             let shows = fork { watch("tv") }
             let films = fork { watch("films") }
             let crash_guard = fork { mind(s.home) }

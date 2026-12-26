@@ -24,7 +24,7 @@ pub fn begin_run(now: u64) needs { native.Db } fails { native.DbError } {
 /// And when it stops because somebody wants it to.
 pub fn end_run() needs { native.Db } fails { native.DbError } {
     set("running", "")?
-    let _ = native.run(sql"DELETE FROM asking")?
+    let _ = native.run(sql"DELETE FROM crash_guard")?
     let _ = native.run(sql"DELETE FROM setting WHERE name LIKE 'opening %' OR name LIKE 'about %'")?
 }
 
@@ -44,7 +44,7 @@ pub fn opened(path: str) needs { native.Db } fails { native.DbError } { if setti
 /// Until when this one is left alone, because arrtery ended too often while it asked it something. 0: it may be asked.
 /// `version`: another arrtery may be able to read what this one could not.
 pub fn alone_until(connection: u64, version: str, now: u64) -> u64 needs { native.Db } fails { native.DbError } {
-    let until = native.column<u64>(sql"SELECT at + CASE WHEN times > $ENDINGS THEN 86400 ELSE 3600 END FROM asking WHERE connection = $connection AND times >= $ENDINGS AND version = $version")?
+    let until = native.column<u64>(sql"SELECT at + CASE WHEN times > $ENDINGS THEN 86400 ELSE 3600 END FROM crash_guard WHERE connection = $connection AND times >= $ENDINGS AND version = $version")?
     let end = until.get_cloned(0) ?? 0
     // Somebody may have set the clock back.
     if now < end && end <= now + 86_400 { end } else { 0 }
@@ -52,7 +52,7 @@ pub fn alone_until(connection: u64, version: str, now: u64) -> u64 needs { nativ
 /// Say so before, and `asked` afterwards.
 pub fn asking(connection: u64, version: str, now: u64) needs { native.Db } fails { native.DbError } {
     if !is_wary(now)? { return }
-    let _ = native.run(sql"INSERT INTO asking(connection, times, version, at) SELECT id, 1, $version, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET times = CASE WHEN version = excluded.version THEN times + 1 ELSE 1 END, version = excluded.version, at = excluded.at")?
+    let _ = native.run(sql"INSERT INTO crash_guard(connection, times, version, at) SELECT id, 1, $version, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET times = CASE WHEN version = excluded.version THEN times + 1 ELSE 1 END, version = excluded.version, at = excluded.at")?
 }
 /// The same for one question among many, such as what a catalogue says of one title. Three ends about the same are the
 /// fault of that one, and three about different ones that of whoever was asked. Answers until when it is better not asked,
@@ -80,5 +80,5 @@ pub fn asked_about(connection: u64, what: str) needs { native.Db } fails { nativ
     if setting("about $what")? is .Some(_) { unset("about $what")? }
 }
 pub fn asked(connection: u64) needs { native.Db } fails { native.DbError } {
-    if native.value<u64>(sql"SELECT count(*) FROM asking WHERE connection = $connection")? > 0 { let _ = native.run(sql"DELETE FROM asking WHERE connection = $connection")? }
+    if native.value<u64>(sql"SELECT count(*) FROM crash_guard WHERE connection = $connection")? > 0 { let _ = native.run(sql"DELETE FROM crash_guard WHERE connection = $connection")? }
 }

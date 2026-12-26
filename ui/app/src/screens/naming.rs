@@ -7,9 +7,9 @@ use super::title::which_episode;
 use super::unclear::{guess, search};
 use crate::api::asks::{self, Monitor};
 use crate::api::types::*;
+use crate::model::{Model, Route};
 use crate::theme::parts::{answer, answers, back, chip, chips, dots, notice, sign, subject};
 use crate::theme::{Theme, icons};
-use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row};
 
@@ -106,7 +106,11 @@ pub fn view(m: &Model, l: &Theme) -> El {
     let Some(it) = m.untracked_download() else {
         let gone = m.untracked_downloads.value.is_some();
         let page = col().gap(20.0).child(way);
-        return sheet(if gone { page.child(l.voice("Download gone")) } else { page.child(missing(l, m.untracked_downloads.failed.as_ref())) });
+        return sheet(if gone {
+            page.child(l.voice("Download gone"))
+        } else {
+            page.child(missing(l, m.untracked_downloads.failed.as_ref()))
+        });
     };
     let what = subject(
         l,
@@ -114,7 +118,10 @@ pub fn view(m: &Model, l: &Theme) -> El {
         col().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!("{} · {}", words::space(it.bytes), it.downloader))),
     );
     let (ask, body) = match m.naming.title {
-        Some(id) => ("Choose episode", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_untracked_download(units, tx), "")),
+        Some(id) => (
+            "Choose episode",
+            episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_untracked_download(units, tx), ""),
+        ),
         None => ("Not recognised", look_up(m, l)),
     };
     sheet(

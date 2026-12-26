@@ -188,7 +188,7 @@ class DryRuning(Watched):
 
         def ordered():
             with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
-                return {post for post, in db.execute("SELECT post FROM downloads WHERE title = ?", (show,))}
+                return {post for post, in db.execute("SELECT post FROM download WHERE title = ?", (show,))}
         self.ready(show, "3x01")
         self.assertEqual(ordered(), copies)
 
@@ -246,7 +246,7 @@ class DryRuning(Watched):
         self.everything()
         self.settled()
         self.usenet.set(seconds=5)
-        self.server.pull("apart", "slow 4000")      # what is there has to be copied, and that takes a while
+        self.server.inject("apart", "slow 4000")      # what is there has to be copied, and that takes a while
         film, other = self.ask_for("copperwing"), self.ask_for("moth-department", monitor="season", season=1)
         self.eventually(lambda: any(o["status"] == "filing" for o in self.downloads()["now"]) and self.downloads()["now"], wait=60, what="something to be copied")
         self.only(True)
@@ -263,7 +263,7 @@ class DryRuning(Watched):
         for o in self.downloads()["now"]:
             self.assertEqual(o["problem"]["said"], "Dry run")
             self.assertEqual(self.api.ask("DELETE", "/api/downloads/{}".format(o["id"])).json["error"]["code"], "dry_run")
-        self.server.pull()
+        self.server.inject()
         self.only(False)
         self.ready(film)
         self.ready(other, "1x01")

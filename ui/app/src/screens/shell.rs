@@ -2,9 +2,9 @@
 
 use super::{activity, asking, home, keeping, library, naming, questions, requests, settings, subtitles, title, watching};
 use crate::form::Maybe;
+use crate::model::{Model, Route};
 use crate::theme::parts::{hair, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Icon, ScrollSpec, Transition, Tx, col, el, row, text};
 
@@ -28,7 +28,7 @@ fn waiting(m: &Model, route: &Route) -> usize {
 
 pub fn view(m: &Model, l: &Theme, now: i64) -> El {
     // What is wrong goes first. That it only looks stands in the bar of a wide window as well.
-    let old = old(m, l).or_else(|| if l.wide { None } else { settings::looking::line(m, l) });
+    let old = old(m, l).or_else(|| if l.wide { None } else { settings::dry_run::line(m, l) });
     // On a phone that line stands above the page and keeps clear of the notch, so the page need not.
     let below = Theme { safe: [if old.is_some() { 0.0 } else { l.safe[0] }, l.safe[1], l.safe[2], l.safe[3]], ..l.clone() };
     let l = if l.wide { l } else { &below };
@@ -146,7 +146,7 @@ fn top(m: &Model, l: &Theme) -> El {
             );
         }
         if *route == Route::Settings {
-            bar = bar.child(el().grow(1.0)).child_if(settings::looking::mark(m, l));
+            bar = bar.child(el().grow(1.0)).child_if(settings::dry_run::mark(m, l));
         }
         bar = bar.child(link);
     }

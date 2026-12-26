@@ -89,11 +89,11 @@ class Alone(Torrents):
         self.eventually(lambda: there() == 0, what="both to be cleared away")
 
     def test_on_another_disk_it_is_copied_and_shared_all_the_same(self):
-        self.server.pull("apart")
+        self.server.inject("apart")
         # Small enough to be copied on any machine.
         self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "1080p", "size": "standard"}})
         self.mock("posts", title="kettle-and-co", sites=[])
-        self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E01.720p.WEB-DL.H.264-SMALL", group="KITE", units=["kettle-and-co/s01e01"], look=720, bytes=230_000_000)
+        self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E01.720p.WEB-DL.H.264-SMALL", group="KITE", units=["kettle-and-co/s01e01"], resolution=720, bytes=230_000_000)
         id = self.ask_for("kettle-and-co", monitor="none")
         self.eventually(lambda: self.units(id))
         self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": self.units(id)["1x01"]["id"]})
@@ -143,7 +143,7 @@ class Alone(Torrents):
 
     def test_a_better_copy_takes_its_place_while_the_old_one_is_still_shared(self):
         self.api("PUT", "/api/advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": None, "replace_by_itself": True})
-        self.only("copperwing", {"group": "SOFT", "look": 720, "bytes": 2600000000, "name": "Copperwing.2025.720p.WEB-DL.DDP5.1.H.264-SOFT"})
+        self.only("copperwing", {"group": "SOFT", "resolution": 720, "bytes": 2600000000, "name": "Copperwing.2025.720p.WEB-DL.DDP5.1.H.264-SOFT"})
         id = self.ask_for("copperwing")
         self.ready(id)
         self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) - 720p.mkv"])
@@ -186,7 +186,7 @@ class Alone(Torrents):
         self.assertEqual(self.units(id)[""]["status"], "wanted")
 
     def test_what_a_person_added_can_be_filed_and_stays_theirs(self):
-        post = self.mock("posts?title=slow-thunder&look=1080&group=HARBR")[0]
+        post = self.mock("posts?title=slow-thunder&resolution=1080&group=HARBR")[0]
         # Somebody asked for it, and it is not to be had anywhere else.
         self.mock("posts", title="slow-thunder", sites=[])
         id = self.ask_for("slow-thunder")

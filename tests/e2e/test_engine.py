@@ -55,7 +55,7 @@ class TheDisk(Ours):
 
     def pulled(self, title, leaves, ends, when, drag=""):
         """The disk goes away when `when()` is so, and arrtery is ended as well when it `ends`. Some hours later it is back."""
-        self.server.pull(*([drag] if drag else []))
+        self.server.inject(*([drag] if drag else []))
         p = self.show(title)
         self.mock("articles/" + p["id"], lacks=1)
         id = self.ask_for(title)
@@ -65,7 +65,7 @@ class TheDisk(Ours):
             self.server.restart()
         self.assertEqual(self.eventually(lambda: self.problem(), wait=20)["cause"], "storage")
         self.assertIn("disk", self.eventually(lambda: "disk" in self.said(id).lower() and self.said(id).lower()))
-        self.server.pull()
+        self.server.inject()
         for _ in range(3):
             self.mock("clock", advance="2h")
             time.sleep(0.7)
@@ -137,14 +137,14 @@ class Ending(Ours):
         asked = []
         for n, words in enumerate(self.MOMENTS):
             with self.subTest(words):
-                self.server.pull("drag 100")
+                self.server.inject("drag 100")
                 p = self.show(FILMS[n])
                 self.mock("articles/" + p["id"], lacks=1)
                 asked.append((self.ask_for(FILMS[n]), p["id"]))
                 self.eventually(lambda: words in str(self.downloads()["now"]), wait=40, every=0.05)
                 self.stop()
                 self.server.start()
-        self.server.pull()
+        self.server.inject()
         for id, post in asked:
             self.is_what_was_posted(self.ready(id)["file"]["path"], post)
         self.assertEqual(self.blamed(), [])
@@ -196,7 +196,7 @@ class Large(Ours):
         (post,) = self.mock("posts/{}?nzb=1".format(p["id"]))
         self.usenet.set(seconds=2)
         # Repairing and unpacking take a second or two each then, and are met as well.
-        self.server.pull("drag 5")
+        self.server.inject("drag 5")
         by_hand = os.path.join(self.usenet.folder, "add")
         os.makedirs(by_hand, exist_ok=True)
         with open(os.path.join(by_hand, "A large one.nzb"), "w") as f:
@@ -214,7 +214,7 @@ class Large(Ours):
                     self.server.kill()
                 ends += 1
                 self.server.start()
-            self.server.pull()
+            self.server.inject()
             try:
                 (film,) = self.eventually(done, wait=40)
             except AssertionError:

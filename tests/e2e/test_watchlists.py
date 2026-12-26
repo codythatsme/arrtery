@@ -299,7 +299,7 @@ class Shapes(Watchlists):
             if not path.startswith(("/api/now", "/api/plays", "/api/people", "/api/requests", "/api/requesters", "/api/overview")) or "same_as" in row.get("body", {}):
                 continue
             with self.subTest(row["ask"], when=row.get("when")):
-                a = self.api.ask(method, path.replace("/71", "/{}".format(request["id"])).replace("/69", "/{}".format(show["id"])).replace("/requesters/3", "/requesters/{}".format(want["who"]["id"])), row.get("body"))
+                a = self.api.ask(method, path.replace("/71", "/{}".format(request["id"])).replace("/69", "/{}".format(show["id"])).replace("/requesters/3", "/requesters/{}".format(request["who"]["id"])), row.get("body"))
                 self.assertEqual(a.status, 200, a)
                 self.fits(a.json, json.loads((ROOT / "contract" / row["answer"]).read_text()), row["ask"])
                 seen += 1

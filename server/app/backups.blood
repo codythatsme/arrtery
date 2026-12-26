@@ -193,8 +193,8 @@ fn quoted(path: str) -> str {
 }
 
 /// Whether arrtery only looks, going by this database. `.None`: it cannot be read.
-fn only_looks_in(db: str) -> Option<bool> needs { std.sys.Host, native.C } {
-    provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { .Some(store.setting(ONLY_LOOK)? is .Some(_)) } catch { native.DbError { .. } => .None }
+fn dry_run_in(db: str) -> Option<bool> needs { std.sys.Host, native.C } {
+    provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { .Some(store.setting(DRY_RUN)? is .Some(_)) } catch { native.DbError { .. } => .None }
 }
 /// Puts one back. Everything is made ready and proven beside the old database before anything of that is touched, and what
 /// was there stays under another name.
@@ -207,7 +207,7 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
     if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail StartupError { said: "That is the database in use." } }
     // Whoever wanted nothing touched still wants that. It is no fact that an older database knows better.
     let there = std.sys.Fs.exists(db) ?? true
-    let looked: Option<bool> = if there { only_looks_in(db) } else { .Some(false) }
+    let looked: Option<bool> = if there { dry_run_in(db) } else { .Some(false) }
     let aside = provide { native.Disk.Real, Now.Of("") } {
         // What an earlier attempt left behind would be taken for a part of this one.
         for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }
@@ -222,8 +222,8 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         let held = provide { native.Db.Open(fresh, .{}) } {
             let keys = store.settle_restored(pictures)?
             let h = store.holds()?
-            let looked_then = store.setting(ONLY_LOOK)? is .Some(_)
-            if looked == .Some(true) && !looked_then { store.set(ONLY_LOOK, "yes")? }
+            let looked_then = store.setting(DRY_RUN)? is .Some(_)
+            if looked == .Some(true) && !looked_then { store.set(DRY_RUN, "yes")? }
             say("$file: ${h.titles} titles, ${h.files} videos, ${h.connections} connections")
             if store.owner()? is .Some(o) { say("Sign in as ${o.name} with the password from the backup. All browsers are signed out.") }
             if !keys.is_empty() { say("API keys from the backup work again, including any revoked since: ${std.text.join(keys, ", ")}") }

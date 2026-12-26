@@ -45,9 +45,9 @@ class Keeping(Careful):
     """What is here and good stays."""
     BOTH = ("Slow Thunder (2013)/Slow Thunder (2013) - 720p.mkv", "Slow Thunder (2013)/Slow Thunder (2013) - 2160p.mkv")
 
-    def new_copy(self, look="1080p", group="NEW", **more):
+    def new_copy(self, resolution="1080p", group="NEW", **more):
         """Somebody uploads one, and arrtery hears of it by itself."""
-        self.mock("posts/new", **dict(dict(name="Slow.Thunder.2013.{}.WEB-DL.DDP5.1.H.264-{}".format(look, group), title="slow-thunder", group=group, bytes=6400000000), **more))
+        self.mock("posts/new", **dict(dict(name="Slow.Thunder.2013.{}.WEB-DL.DDP5.1.H.264-{}".format(resolution, group), title="slow-thunder", group=group, bytes=6400000000), **more))
         asked = len(self.mock.asked("newznab"))
         self.mock("clock", advance="4h")
         self.eventually(lambda: len(self.mock.asked("newznab")) > asked)
@@ -85,7 +85,7 @@ class Keeping(Careful):
         self.eventually(lambda: [n for n in self.news() if "replaced and deleted “Slow Thunder (2013) - 720p.mkv”" in n])
 
     def test_another_copy_is_not_a_lesser_one_and_the_owner_may_still_pick_it(self):
-        self.posts("slow-thunder", {}, dict(name="Slow.Thunder.2013.480p.HDTV.x264-OLD", group="OLD", look=480, bytes=1700000000))
+        self.posts("slow-thunder", {}, dict(name="Slow.Thunder.2013.480p.HDTV.x264-OLD", group="OLD", resolution=480, bytes=1700000000))
         id = self.ask_for("slow-thunder")
         u = self.ready(id)
         self.assertEqual(u["file"]["resolution"], "1080p")

@@ -302,7 +302,7 @@ class Backups(Commands):
         self.sign_in()
         self.assertEqual([k["name"] for k in self.api("GET", "/api/keys")["keys"]], ["Later"])
 
-    def test_one_from_before_does_not_end_only_looking(self):
+    def test_one_from_before_does_not_end_dry_run(self):
         """Whoever turned that on since wants nothing touched, whatever arrtery did when the backup was made."""
         self.owner()
         early, late = os.path.join(self.folder, "early.db"), os.path.join(self.folder, "late.db")

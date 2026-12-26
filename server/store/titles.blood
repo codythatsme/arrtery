@@ -181,13 +181,13 @@ fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.requests.push(r.request())
     }
-    for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM downloads WHERE ${among(sql"title", which)} ORDER BY id")? {
+    for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
         let o = r.download()?
         if o.tried() is .Some(t) { out[i].around.tried.push(t.clone()) }
         if o.is_open() { out[i].around.downloads.push(o) }
     }
-    for r in tx.rows<NotedRow>(sql"SELECT title, downloader, season, crew, how, at, prints, units, filled FROM noted WHERE ${among(sql"title", which)} ORDER BY id")? {
+    for r in tx.rows<NotedRow>(sql"SELECT title, downloader, season, crew, how, at, prints, units, filled FROM rejected_post WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.tried.push(r.tried()?)
     }
@@ -195,7 +195,7 @@ fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.search_records.push(core.SearchRecord { unit: core.UnitId { n: r.unit }, looked: r.looked, tries: r.tries, found: r.found, asks: r.asks, said: r.said.clone(), until: r.until, turn: r.turn, would: r.would })
     }
-    for r in tx.rows<AgainRow>(sql"SELECT a.unit, u.title FROM again a JOIN unit u ON u.id = a.unit WHERE ${among(sql"u.title", which)}")? {
+    for r in tx.rows<AgainRow>(sql"SELECT a.unit, u.title FROM replace_request a JOIN unit u ON u.id = a.unit WHERE ${among(sql"u.title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.again.push(core.UnitId { n: r.unit })
     }
@@ -207,7 +207,7 @@ fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.picks.push(core.Picked { units: unit_ids_in(r.units)?, said: r.said.clone(), next: r.next })
     }
-    for r in tx.rows<FilingRow>(sql"SELECT f.id, f.downloads, f.payload, f.to_root, f.to_path, f.done, f.rest FROM filing f JOIN downloads o ON o.id = f.downloads WHERE f.done = 0 AND o.stage <> 'closed' AND ${among(sql"o.title", which)}")? {
+    for r in tx.rows<FilingRow>(sql"SELECT f.id, f.download, f.payload, f.to_root, f.to_path, f.done, f.rest FROM filing f JOIN download o ON o.id = f.download WHERE f.done = 0 AND o.stage <> 'closed' AND ${among(sql"o.title", which)}")? {
         if r.filing()?.file is .Some(f) {
             let i = at.get_cloned(f.title.n) ?? continue
             out[i].around.filing.append_cloned(f.units)
@@ -262,8 +262,8 @@ pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Pl
         for p in tx.rows<PlaceRow>(sql"SELECT t.root, t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.path IS NOT NULL")? { out.push(arrtery.Place { root: p.root.clone(), path: p.path.clone() }) }
         tx.run(sql"DELETE FROM file WHERE title = ${title.n}")?
         for id in tx.column<u64>(sql"SELECT id FROM unmatched_folder WHERE title = ${title.n}")? { tx.run(sql"UPDATE unmatched_folder SET title = NULL, asked = NULL, left = $now WHERE id = $id")? }
-        for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM downloads WHERE title = ${title.n} AND stage IN ('asked', 'held')")? {
-            tx.run(sql"UPDATE downloads SET rev = rev + 1, stage = 'leaving', how = 'beaten', ended = $now WHERE id = ${r.id}")?
+        for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE title = ${title.n} AND stage IN ('asked', 'held')")? {
+            tx.run(sql"UPDATE download SET rev = rev + 1, stage = 'leaving', how = 'beaten', ended = $now WHERE id = ${r.id}")?
         }
         note_taken_out(mut tx, title, now)?
         tx.run(sql"UPDATE title SET removed = $now, home_root = NULL, home_path = NULL WHERE id = ${title.n}")?
@@ -280,7 +280,7 @@ fn leave_file(mut tx: native.Tx, f: core.File, now: u64) needs { native.Db } fai
 pub fn purge_removed() -> Vec<str> needs { native.Db } fails { native.DbError } {
     if native.value<u64>(sql"SELECT count(*) FROM title WHERE removed IS NOT NULL")? == 0 { return [] }
     native.write { mut tx =>
-        let gone = sql"SELECT t.id FROM title t WHERE t.removed IS NOT NULL AND NOT EXISTS (SELECT 1 FROM downloads o WHERE o.title = t.id AND o.stage <> 'closed')"
+        let gone = sql"SELECT t.id FROM title t WHERE t.removed IS NOT NULL AND NOT EXISTS (SELECT 1 FROM download o WHERE o.title = t.id AND o.stage <> 'closed')"
         let pictures = tx.column<str>(sql"SELECT file FROM poster WHERE file <> '' AND title IN ($gone)")?
         tx.run(sql"DELETE FROM title WHERE id IN ($gone)")?
         pictures
@@ -331,7 +331,7 @@ fn request_in(mut tx: native.Tx, title: core.TitleId, ask: MonitorChange, now: u
             if ask == .All { tx.run(sql"UPDATE request SET answer = 'approved', at = $at, back = 1 WHERE title = ${title.n} AND answer = 'asked'")? }
             if ask == .Nothing {
                 tx.run(sql"DELETE FROM pick WHERE title = ${title.n}")?
-                tx.run(sql"DELETE FROM again WHERE unit IN (SELECT id FROM unit WHERE title = ${title.n})")?
+                tx.run(sql"DELETE FROM replace_request WHERE unit IN (SELECT id FROM unit WHERE title = ${title.n})")?
                 return true
             }
             let part = if ask == .All { "all" } else { "new" }

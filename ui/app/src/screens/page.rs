@@ -3,9 +3,9 @@
 
 use super::shell::{TOP, scroller};
 use crate::form::Maybe;
+use crate::model::Model;
 use crate::theme::parts::{back, hair, notice};
 use crate::theme::{Theme, motion};
-use crate::model::Model;
 use rune::{El, IntoPressHandler, Transition, col, row};
 
 pub struct Page {

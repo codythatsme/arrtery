@@ -664,7 +664,7 @@ fn whoever_moves_from_one_downloader_to_another_is_told_what_to_wait_for() {
 
 /// One switch, with what it starts said before it is turned back, and a word on every page while it is on.
 #[test]
-fn only_looking_is_one_switch_and_is_said_everywhere() {
+fn dry_run_is_one_switch_and_is_said_everywhere() {
     let stage = Stage::new(&[
         ("GET /api/state", Says::File("state.dry-run.json")),
         ("GET /api/dry-run", Says::File("dry-run.on.json")),
@@ -677,7 +677,7 @@ fn only_looking_is_one_switch_and_is_said_everywhere() {
         see(&rt, "Dry run");
     }
     press_starting(&mut rt, "link", "Dry run");
-    assert_eq!(rt.state.route, Route::Setting(Corner::Looking));
+    assert_eq!(rt.state.route, Route::Setting(Corner::DryRun));
     see(&rt, "Changes, downloads and sends nothing");
     assert!(!sees(&rt, "No permission to write"), "that matters to nobody while it only looks");
     press_starting(&mut rt, "switch", "Dry run");

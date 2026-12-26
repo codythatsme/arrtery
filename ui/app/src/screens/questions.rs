@@ -10,9 +10,9 @@ use super::videos;
 use crate::api::asks::{self, Answer};
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Model, Route, to_field};
 use crate::theme::parts::{Button, Field, Loud, answer, answers, back, leads, poster, sign, subject};
 use crate::theme::{Theme, icons, motion};
-use crate::model::{Model, Route, to_field};
 use crate::words;
 use rune::{El, Icon, TextEdit, Transition, Tx, col, row};
 
@@ -280,7 +280,15 @@ pub fn view(m: &Model, l: &Theme) -> El {
 }
 
 /// What a question is about: its picture or a sign, what it is called, what is unclear, and the first few names of `count`.
-pub fn about(l: &Theme, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, head: &str, said: &str, names: &[String], count: u64) -> El {
+pub fn about(
+    l: &Theme,
+    art: Option<(&Model, &TitleRef)>,
+    glyph: &'static Icon,
+    head: &str,
+    said: &str,
+    names: &[String],
+    count: u64,
+) -> El {
     let art = match art {
         Some((m, title)) => poster(&m.posters, l, title, 64.0, 96.0, 8.0),
         None => sign(glyph, 28.0, l.c.soft),

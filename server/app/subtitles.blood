@@ -38,7 +38,7 @@ struct MissingSubtitleContext {
     only: bool                            // arrtery only looks
     reads: core.SubtitleSettings
     only_from: u64
-    sites: Vec<core.Connection>           // that have subtitles, in the owner's download
+    sites: Vec<core.Connection>           // that have subtitles, in the owner's order
     subtitle_searches: Vec<store.SubtitleSearch>
     answers: Vec<store.SubtitleAnswer>
     opened: Vec<u64>                      // files that somebody has looked into
@@ -207,7 +207,7 @@ fn say_of_texts(req: http.Request) -> http.Response needs { native.Db, DryRun, S
             let w = missing_context(s.title.title.id)?
             let tracks = store.tracks_of(s.title.title.id.n)?.filter({ t => t.file == s.file.id.n }).map({ t => t.track() })
             let needs: Vec<core.Need> = if a.language is .Some(_) { [need_in(a.language, a.foreign_only ?? false, s)?] } else { core.lacks(w.reads, tracks) }
-            for n in needs { store.say_of_text(store.SubtitleAnswer { file: s.file.id, need: n.clone(), word: .Look, at: now })? }
+            for n in needs { store.say_of_text(store.SubtitleAnswer { file: s.file.id, need: n.clone(), word: .Search, at: now })? }
         }
         "take" => {
             let need = need_in(a.language, a.foreign_only ?? false, s)?
@@ -238,7 +238,7 @@ fn say_of_track(req: http.Request) -> http.Response needs { native.Db, native.Di
         _ => ?
     }
     if !gone { fail ApiError { status: 422, code: "not_ours", said: "Changed since. Remove the file yourself." } }
-    store.say_of_text(store.SubtitleAnswer { file: p.file, need: p.need.clone(), word: .Look, at: now })?
+    store.say_of_text(store.SubtitleAnswer { file: p.file, need: p.need.clone(), word: .Search, at: now })?
     SubtitleOffers.hurry()
     if store.title_with(p.file)? is .Some(t) { ChangeFeed.changed(["title:${t.n}"]) }
     done()

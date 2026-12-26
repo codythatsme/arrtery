@@ -23,9 +23,9 @@ pub mod videos;
 mod watching;
 
 use crate::api::types::Step;
+use crate::model::{Model, Route};
 use crate::theme::parts::{beat, notice, sign};
 use crate::theme::{Theme, icons};
-use crate::model::{Model, Route};
 use rune::{Cx, El, Transition, col, row};
 
 pub fn view(m: &Model, cx: &mut Cx<Model>) -> El {

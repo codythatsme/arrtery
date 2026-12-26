@@ -29,7 +29,7 @@ class Evening(Fetching):
 
     def by_hand(self, title):
         """Downloads something without arrtery. Answers the name it was posted under."""
-        post = self.mock("posts", title=title, look=1080, group="HARBR")[0]
+        post = self.mock("posts", title=title, resolution=1080, group="HARBR")[0]
         site = self.mock.key("newznab")
         guid = hashlib.sha1(("newznab" + post["id"]).encode()).hexdigest()[:32]
         self.assertTrue(self.at_the_client(mode="addurl", name="{}/api?t=get&id={}&apikey={}".format(site["address"], guid, site["key"]))["nzo_ids"])

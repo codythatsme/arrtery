@@ -27,19 +27,19 @@ layer Rig(s: std.sync.Shared<std.sync.Mutex<Scene>>): trial.Stage, trial.House, 
     fn heard() -> Vec<str> { std.sync.Shared.with_mutex(s) { mut c => std.mem.take(mut c.letters) } }
 }
 
-/// The law that was broken, or nothing.
+/// The rule that was broken, or nothing.
 fn judged(role: str, fault: Bug) -> str {
     let s = std.sync.Shared.new_mutex(Scene { fault })
     let r = try { provide { MediaServer(s), Requests(s), Subtitles(s), Notifier(s), Rig(s) } {
         match role { "media" => trial.media_server()?, "requests" => trial.requests()?, "subtitles" => trial.subtitles()?, _ => trial.notifier()? }
     } }
     std.sync.Shared.release_mutex(move s)
-    match r { .Ok(_) => "", .Err(b) => b.law.clone() }
+    match r { .Ok(_) => "", .Err(b) => b.rule.clone() }
 }
-test "what exists only in memory keeps the laws" {
+test "what exists only in memory keeps the rules" {
     for role in ["media", "requests", "subtitles", "notifier"] { assert judged(role, .None) == "" }
 }
-test "each mistake breaks the law it should: media servers, watchlists, subtitles, messages" {
+test "each mistake breaks the rule it should: media servers, watchlists, subtitles, messages" {
     let want: Vec<(str, Bug, str)> = [
         ("media", .Short, "all who are watching, or a failure")
         ("media", .Blind, "a server that cannot be reached says so")

@@ -7,9 +7,9 @@ use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::Session;
 use crate::form::{Maybe, switch};
+use crate::model::{Corner, Model, Route, to_field};
 use crate::theme::parts::{Button, Field, Loud, hair};
 use crate::theme::{Theme, type_};
-use crate::model::{Corner, Model, Route, to_field};
 use crate::words;
 use rune::{Autofill, El, TextEdit, Tx, col, row, text};
 

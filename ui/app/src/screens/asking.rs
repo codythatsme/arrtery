@@ -7,9 +7,9 @@ use super::title::{TEXT, art, back};
 use crate::api::asks::{self, Monitor};
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Model, Route};
 use crate::theme::parts::{Button, Loud, chip, chips, dots, empty, glow, hair, leads, notice, poster, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row, text};
 
@@ -303,9 +303,8 @@ fn asking(m: &Model, l: &Theme, whole: &FoundWhole, now: i64) -> El {
     let monitor = m.asking.monitor.unwrap_or(Monitor::All);
     let seasons: Vec<&FoundSeason> = whole.seasons.iter().filter(|s| s.number > 0).collect();
     if f.kind == Kind::Show {
-        let answer = |key: String, words: String, is: Monitor| {
-            chip(l, key, words, monitor == is, move |m: &mut Model| m.asking.monitor = Some(is))
-        };
+        let answer =
+            |key: String, words: String, is: Monitor| chip(l, key, words, monitor == is, move |m: &mut Model| m.asking.monitor = Some(is));
         let mut answers = vec![answer("all".into(), "All".into(), Monitor::All)];
         if !whole.ended {
             answers.push(answer("new".into(), "New only".into(), Monitor::New));

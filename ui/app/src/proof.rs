@@ -258,7 +258,8 @@ fn setup(name: &'static str, step: Step) -> Scene {
 
 /// The downloads of the examples, with the disk full under the first.
 pub fn full_disk() -> String {
-    let mut downloads: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("downloads.json")).unwrap()).unwrap();
+    let mut downloads: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(contract().join("downloads.json")).unwrap()).unwrap();
     downloads["now"][0]["problem"] = serde_json::json!({"cause": "storage", "said": "Disk for shows is full", "until": null});
     downloads.to_string()
 }
@@ -927,9 +928,9 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-languages-new", Route::Setting(Corner::Languages)).act(|m, _| m.draft.languages = Some(vec!["en".into(), "nl".into(), "fr".into()])),
         Scene::new("settings-languages-more", Route::Setting(Corner::Languages)).act(|m, _| m.hand.turn("finer")).tall(1900.0, 1500.0),
         Scene::new("settings-advanced", Route::Setting(Corner::Advanced)),
-        Scene::new("settings-looking", Route::Setting(Corner::Looking)),
-        Scene::new("settings-looking-only", Route::Setting(Corner::Looking)).with("GET /api/state", Says::File("state.dry-run.json")).with("GET /api/dry-run", Says::File("dry-run.on.json")).act(|m, _| m.desk.sure = Some("looking".into())),
-        Scene::new("settings-looking-fixed", Route::Setting(Corner::Looking)).with("GET /api/state", Says::File("state.dry-run.json")).with("GET /api/dry-run", Says::File("dry-run.fixed.json")),
+        Scene::new("settings-dry-run", Route::Setting(Corner::DryRun)),
+        Scene::new("settings-dry-run-only", Route::Setting(Corner::DryRun)).with("GET /api/state", Says::File("state.dry-run.json")).with("GET /api/dry-run", Says::File("dry-run.on.json")).act(|m, _| m.desk.sure = Some("dry-run".into())),
+        Scene::new("settings-dry-run-fixed", Route::Setting(Corner::DryRun)).with("GET /api/state", Says::File("state.dry-run.json")).with("GET /api/dry-run", Says::File("dry-run.fixed.json")),
         Scene::new("only-looks", Route::Activity).with("GET /api/state", Says::File("state.dry-run.json")).with("GET /api/news", Says::Body(200, would_have())),
         Scene::new("settings-people", Route::Setting(Corner::People)),
         Scene::new("settings-people-same", Route::Setting(Corner::People)).act(|m, _| m.desk.sure = Some("same-5".into())).tall(1000.0, 800.0),

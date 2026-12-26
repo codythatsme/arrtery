@@ -4,9 +4,9 @@
 use super::naming;
 use super::questions::{Sheet, about};
 use crate::api::types::*;
+use crate::model::Model;
 use crate::theme::parts::{Button, Loud, hair, sign};
 use crate::theme::{Theme, icons, motion};
-use crate::model::Model;
 use crate::words;
 use rune::{El, Tx, col, row};
 

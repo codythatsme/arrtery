@@ -199,7 +199,7 @@ fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, al
         ask_about_dark(f, s.dark, dark, now)?
     }
     // Of what arrtery would have ordered nobody looks for another copy, as nobody does for what is on its way.
-    if DryRun.only() { mine = mine.among(mine.units().filter({ u => !is_on_paper(f, u) })) }
+    if DryRun.only() { mine = mine.among(mine.units().filter({ u => !found_in_dry_run(f, u) })) }
     if mine.is_empty() {
         if fresh { improve(f, ab, all, now)? }
         return DueSearches { next }
@@ -237,9 +237,9 @@ fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, al
     DueSearches { next: if due.is_empty() { next } else { now }, due }
 }
 /// Whether it was worked out which copy arrtery would have ordered, since somebody asked for this unit.
-fn is_on_paper(f: store.TitleRecord, id: core.UnitId) -> bool {
+fn found_in_dry_run(f: store.TitleRecord, id: core.UnitId) -> bool {
     let (.Some(h), .Some(u)) = (f.around.search_records.find({ h => h.unit == id }), f.units.find({ u => u.id == id })) else { return false }
-    h.is_on_paper() && h.looked >= (core.hunted_since(f.title, u, f.around.requests) ?? 0)
+    h.found_in_dry_run() && h.looked >= (core.hunted_since(f.title, u, f.around.requests) ?? 0)
 }
 /// Something in the folders that nobody knows yet and that may be this very title. Before that is settled nothing of it is
 /// fetched: on the first day most of what people ask for is there already. Not what the owner has said that it is not.
@@ -770,11 +770,11 @@ fn is_same_upload(a: arrtery.Offer, b: arrtery.Offer) -> bool {
 
 // ---- a look that somebody watches
 
-const LOOK: str = "look"
+const SEARCH_ONE: str = "search one"
 
 /// Fills the page on which the owner chooses for themselves, as fast as the sources answer.
 pub fn fill_pages() needs { Seeking } {
-    while TaskSignals.rest(LOOK, 60_000) {
+    while TaskSignals.rest(SEARCH_ONE, 60_000) {
         while OfferCache.next_look() is .Some(unit) {
             if !TaskSignals.open() { return }
             let problem: Option<arrtery.Problem> = try { look_for_page(core.UnitId { n: unit })? } catch {

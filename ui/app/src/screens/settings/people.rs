@@ -4,9 +4,9 @@ use super::super::page::{Page, missing};
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Corner, Model, Route};
 use crate::theme::parts::{Button, Loud, chip, chips, empty, hair};
 use crate::theme::{Theme, icons};
-use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row};
 
