@@ -24,7 +24,7 @@ pub fn contract() -> PathBuf {
     std::env::var_os("ARRTERY_CONTRACT").map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../contract"), PathBuf::from)
 }
 
-/// What the pretend server says instead of the usual example.
+/// What the mock server says instead of the usual example.
 #[derive(Clone)]
 pub enum Says {
     File(&'static str),
@@ -513,8 +513,7 @@ fn two_grabbers() -> String {
     all.to_string()
 }
 const NOT_THIS_PASSWORD: &str = r#"{"ok":false,"said":"news.example.com: wrong name or password. Reason: “Authentication failed”.","hints":["In the provider's welcome email or account page"],"field":"password","list":null,"waits":null,"name":null}"#;
-const THERE_IT_IS: &str =
-    r#"{"ok":true,"said":"Connected","hints":[],"field":null,"list":null,"waits":null,"name":null}"#;
+const THERE_IT_IS: &str = r#"{"ok":true,"said":"Connected","hints":[],"field":null,"list":null,"waits":null,"name":null}"#;
 fn news_server(m: &mut Model, _: &mut Tx) {
     let form = m.form.as_mut().unwrap();
     for (key, words) in [("address", "news.example.com"), ("name", "robin"), ("password", "tide 42")] {

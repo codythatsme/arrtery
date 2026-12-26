@@ -51,12 +51,12 @@ class Theirs(Fetching):
     """What the client has besides our orders, and what it loses."""
     def by_hand(self, name, **more):
         """Somebody adds a download to the client themselves."""
-        p = self.world("posts/new", **dict(dict(name=name, title="copperwing", group="THEIRS", bytes=6000000000, posted="2026-06-01"), **more))
-        c = self.world.key("sabnzbd")
-        site = self.world.key("newznab")
-        listed = call(self.world.port, "GET", "/newznab/api?" + urllib.parse.urlencode({"t": "search", "q": name, "apikey": site["key"]})).body.decode()
+        p = self.mock("posts/new", **dict(dict(name=name, title="copperwing", group="THEIRS", bytes=6000000000, posted="2026-06-01"), **more))
+        c = self.mock.key("sabnzbd")
+        site = self.mock.key("newznab")
+        listed = call(self.mock.port, "GET", "/newznab/api?" + urllib.parse.urlencode({"t": "search", "q": name, "apikey": site["key"]})).body.decode()
         link = listed.split("<link>")[-1].split("</link>")[0].replace("&amp;", "&")
-        a = call(self.world.port, "POST", "/sabnzbd/api", urllib.parse.urlencode({"mode": "addurl", "output": "json", "apikey": c["key"], "name": link, "nzbname": name}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        a = call(self.mock.port, "POST", "/sabnzbd/api", urllib.parse.urlencode({"mode": "addurl", "output": "json", "apikey": c["key"], "name": link, "nzbname": name}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         self.assertTrue(a.json["status"], a)
         return p
 
@@ -66,7 +66,7 @@ class Theirs(Fetching):
     @a_program
     def test_a_key_that_may_only_look_hears_no_path_in_what_is_said_of_trouble(self):
         """The downloader names a folder that is not here. The owner has to read which, and a screen on the wall has not."""
-        self.world("sab", downloads_as="/srv/My Downloads")
+        self.mock("sab", downloads_as="/srv/My Downloads")
         id = self.ask_for("copperwing")
         said = self.eventually(lambda: (lambda o: o and o[0]["snag"] and "/srv/My Downloads/complete" in o[0]["snag"]["said"] and o[0]["snag"]["said"])(self.orders()["now"]), wait=60, what="a word about the folder")
         wall = Client(self.server)
@@ -127,8 +127,8 @@ class Theirs(Fetching):
         self.usenet.set(seconds=600)
         a, b = self.ask_for("copperwing"), self.ask_for("slow-thunder")
         self.eventually(lambda: len(self.usenet.queue()) == 2)
-        c = self.world.key("sabnzbd")
-        call(self.world.port, "POST", "/sabnzbd/api", urllib.parse.urlencode({"mode": "queue", "name": "delete", "value": "all", "output": "json", "apikey": c["key"]}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        c = self.mock.key("sabnzbd")
+        call(self.mock.port, "POST", "/sabnzbd/api", urllib.parse.urlencode({"mode": "queue", "name": "delete", "value": "all", "output": "json", "apikey": c["key"]}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         # They are missed one after the other, and asked about as one.
         q = self.eventually(lambda: [x for x in self.api("GET", "/api/questions")["questions"] if x["count"] == 2], wait=60)
         self.assertEqual([(x["kind"], x["count"], x["name"]) for x in q], [("downloads", 2, "SABnzbd")])
@@ -141,13 +141,13 @@ class Theirs(Fetching):
         self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
 
     def test_videos_gone_at_once_are_one_too(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "seven-umbrellas", "gravelmouth"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "seven-umbrellas", "gravelmouth"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
         self.settled()
         for f in self.on_disk(self.films)[:2]:
             os.remove(os.path.join(self.films, f))
         for _ in range(6):
-            self.world("clock", advance="1d")
+            self.mock("clock", advance="1d")
             self.api("POST", "/api/recognition", {"do": "go"})
             time.sleep(1.5)
         q = self.eventually(lambda: [x for x in self.api("GET", "/api/questions")["questions"] if x["kind"] == "files"], wait=30)
@@ -181,17 +181,17 @@ class Contract(Theirs):
         # Something to say for every address: a locked upload, one that is on its way, one that nobody has, a season with a
         # riddle, a stray and a better copy.
         for t in ("slow-thunder", "gravelmouth", "halvorsens-hage"):
-            self.world("posts", title=t, trouble="dead")
-        for p in self.world("posts?title=slow-thunder&group=HARBR"):
-            self.world("posts/" + p["id"], trouble="locked", password="sesame")
+            self.mock("posts", title=t, trouble="dead")
+        for p in self.mock("posts?title=slow-thunder&group=HARBR"):
+            self.mock("posts/" + p["id"], trouble="locked", password="sesame")
         units = ["halvorsens-hage/s01e{:02d}".format(i) for i in range(1, 7)]
-        self.world("posts/new", title="halvorsens-hage", name="Halvorsens.Hage.S01.NORWEGIAN.1080p.WEB.H264-RIDDLE", group="MOSSY", units=units, bytes=14000000000, posted="2024-01-01")
+        self.mock("posts/new", title="halvorsens-hage", name="Halvorsens.Hage.S01.NORWEGIAN.1080p.WEB.H264-RIDDLE", group="MOSSY", units=units, bytes=14000000000, posted="2024-01-01")
         self.by_hand("Copperwing.2025.2160p.WEB-DL.H.265-THEIRS")
         film = self.ask_for("copperwing")
         have = self.ready(film)
         name = self.eventually(lambda: [x["name"] for x in self.api("GET", "/api/units/{}/offers".format(have["id"]))["offers"] if x["verdict"] == "here"])[0]
-        self.world("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
-        self.world("clock", advance="4h")
+        self.mock("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
+        self.mock("clock", advance="4h")
         lost, show = self.ask_for("gravelmouth"), self.ask_for("halvorsens-hage")
         self.ask_for("slow-thunder")
         questions = self.eventually(lambda: len({q["kind"] for q in self.api("GET", "/api/questions")["questions"]}) == 2 and self.api("GET", "/api/questions")["questions"], wait=60)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Not arrtery: the few answers of docs/api.md that the harness itself needs, to prove the harness works.
 
-It asks the world for the queue twice a second, and writes what it is told to a file before it acts.
+It asks the mock server for the queue twice a second, and writes what it is told to a file before it acts.
 """
 import http.server
 import json
@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.request
 
-HOME, WORLD = os.environ["ARRTERY_HOME"], os.environ.get("ARRTERY_WORLD")
+HOME, MOCK = os.environ["ARRTERY_HOME"], os.environ.get("ARRTERY_MOCK")
 os.makedirs(HOME, exist_ok=True)
 FILE = os.path.join(HOME, "state.json")
 state = json.load(open(FILE)) if os.path.exists(FILE) else {"owner": None, "sessions": [], "count": 0}
@@ -92,10 +92,10 @@ class H(http.server.BaseHTTPRequestHandler):
 
 
 def ask():
-    while WORLD:
+    while MOCK:
         state["count"] += 1
         save()
-        urllib.request.urlopen(WORLD + "/sabnzbd/api?mode=queue&apikey=pretend-sabnzbd-key&asking={}".format(state["count"]), timeout=5).read()
+        urllib.request.urlopen(MOCK + "/sabnzbd/api?mode=queue&apikey=mock-sabnzbd-key&asking={}".format(state["count"]), timeout=5).read()
         time.sleep(0.5)
 
 

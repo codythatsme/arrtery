@@ -23,16 +23,16 @@ class Reading(Library):
     def setUp(self):
         super().setUp()
         if self.films_there:
-            self.world("shelve", folder=self.films, titles=list(self.films_there), kind="film")
+            self.mock("shelve", folder=self.films, titles=list(self.films_there), kind="film")
         if self.shows_there:
-            self.world("shelve", folder=self.tv, titles=list(self.shows_there), kind="show")
+            self.mock("shelve", folder=self.tv, titles=list(self.shows_there), kind="show")
 
     def known(self):
         self.choose()
         return self.settled()
 
     def site(self):
-        s = self.world.key("opensubtitles")
+        s = self.mock.key("opensubtitles")
         return self.api("POST", "/api/connections", {"part": "opensubtitles", "settings": {"name": s["name"], "password": s["password"]}})["id"]
 
     def wants(self, *languages, **more):
@@ -65,16 +65,16 @@ class Reading(Library):
         return next(p for p in glob.glob(os.path.join(glob.escape(self.films), glob.escape(name), "*.mkv")))
 
     def fetched(self):
-        return [q for q in self.world.asked("opensubtitles", path="/download") if q["method"] == "POST"]
+        return [q for q in self.mock.asked("opensubtitles", path="/download") if q["method"] == "POST"]
 
 
 class Finding(Reading):
     def test_what_is_missing_comes_and_everybody_hears_of_it(self):
-        self.world("library", films=self.films, tv=self.tv)
-        self.world("subtitles", unit="copperwing", language="nl", trouble="old")
+        self.mock("library", films=self.films, tv=self.tv)
+        self.mock("subtitles", unit="copperwing", language="nl", trouble="old")
         self.wants("en", "nl")
         self.known()
-        s = self.world.key("plex")
+        s = self.mock.key("plex")
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": s["address"], "token": s["token"]}})
         # Without somebody to ask, that is what the page says.
         self.eventually(lambda: "No subtitle source" in self.lacks("Copperwing")["nl"], what="the page to say why")
@@ -88,10 +88,10 @@ class Finding(Reading):
         self.assertNotIn("\r", dutch)
         self.assertTrue(dutch.startswith("1\n00:00:00,500 --> "), dutch[:60])
         # What people see of the library changed, so the media server is told of the folder.
-        self.eventually(lambda: [q for q in self.world.asked("plex", path="/refresh") if COPPER.split(" (")[0] in q["path"] + str(q.get("query", ""))], what="the media server to be told")
+        self.eventually(lambda: [q for q in self.mock.asked("plex", path="/refresh") if COPPER.split(" (")[0] in q["path"] + str(q.get("query", ""))], what="the media server to be told")
         # Both languages of a film are one question.
         self.eventually(lambda: self.subtitles("Slow Thunder") == [("en", True), ("nl", True)], what="the other film")
-        films = [q for q in self.world.asked("opensubtitles", path="/subtitles") if "moviehash" in str(q)]
+        films = [q for q in self.mock.asked("opensubtitles", path="/subtitles") if "moviehash" in str(q)]
         self.assertEqual(len(films), 2, films)
         self.assertEqual(len(self.fetched()), 4)
         # Once it is here, nobody is asked again.
@@ -118,11 +118,11 @@ class Finding(Reading):
 
     def test_what_came_is_looked_at_before_it_is_believed(self):
         for language, how in (("nl", "tongue"), ("es", "short"), ("de", "empty"), ("fr", "page")):
-            self.world("subtitles", unit="copperwing", language=language, trouble=how)
-        self.world("subtitles", unit="slow-thunder", language="nl", trouble="long")
-        self.world("subtitles", unit="slow-thunder", language="es", trouble="halves")
-        self.world("subtitles", unit="slow-thunder", language="de", trouble="adverts")
-        self.world("subtitles", unit="slow-thunder", language="fr", trouble="gone")
+            self.mock("subtitles", unit="copperwing", language=language, trouble=how)
+        self.mock("subtitles", unit="slow-thunder", language="nl", trouble="long")
+        self.mock("subtitles", unit="slow-thunder", language="es", trouble="halves")
+        self.mock("subtitles", unit="slow-thunder", language="de", trouble="adverts")
+        self.mock("subtitles", unit="slow-thunder", language="fr", trouble="gone")
         self.wants("nl", "es", "de", "fr")
         self.known()
         self.site()
@@ -145,46 +145,46 @@ class Finding(Reading):
         self.no_strangers()
 
     def test_when_somebody_has_uploaded_some_at_last(self):
-        self.world("subtitles", all=1, trouble="missing")
+        self.mock("subtitles", all=1, trouble="missing")
         self.wants("nl")
         self.known()
         self.site()
         self.eventually(lambda: self.lacks("Copperwing").get("nl") == "None at OpenSubtitles yet", what="the page to say so")
         x = self.file("Copperwing")["lacks"][0]
         # It was here before arrtery, so it can wait for a week. A film that came tonight cannot.
-        self.assertGreater(x["next_try"], self.world("clock")["now"] + 6 * 86400)
-        self.world("subtitles", all=1, trouble="fine")
-        self.world("clock", advance="12d")
+        self.assertGreater(x["next_try"], self.mock("clock")["now"] + 6 * 86400)
+        self.mock("subtitles", all=1, trouble="fine")
+        self.mock("clock", advance="12d")
         self.comes(COPPER, COPPER + " 1080p.nl.srt")
 
 
 class InTheWay(Reading):
     def test_the_day_is_used_up_and_the_next_one_comes(self):
-        self.world("limits", service="opensubtitles", downloads=1)
+        self.mock("limits", service="opensubtitles", downloads=1)
         self.wants("nl")
         self.known()
         # A day's allowance is twenty there, and five of those are kept for what comes tonight.
-        self.world("limits", service="opensubtitles", downloads=6)
+        self.mock("limits", service="opensubtitles", downloads=6)
         site = self.site()
         self.eventually(lambda: len(self.beside(COPPER) + self.beside(SLOW)) == 1, what="the first")
         missing = "Copperwing" if not self.beside(COPPER) else "Slow Thunder"
         # Somebody asks for it, and the rest of the day is for that.
-        self.world("limits", service="opensubtitles", downloads=0)
+        self.mock("limits", service="opensubtitles", downloads=0)
         self.api("POST", "/api/units/{}/subtitles".format(self.title(missing)["unit"]["id"]), {"do": "look"})
         snag = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == site)["snag"], what="Settings to say so")
         self.assertEqual(snag["cause"], "offline")
         self.assertIn("Daily limit reached", snag["said"])
         x = self.file(missing)["lacks"][0]
         self.assertIn("Daily limit reached", x["said"])
-        self.assertGreater(x["next_try"], self.world("clock")["now"])
+        self.assertGreater(x["next_try"], self.mock("clock")["now"])
         n = len(self.fetched())
-        self.world("clock", advance="25h")
+        self.mock("clock", advance="25h")
         self.eventually(lambda: self.subtitles(missing) == [("nl", True)], wait=40, what="the next day")
         self.assertLessEqual(len(self.fetched()), n + 2)
 
     def test_a_video_that_somebody_traded_holds_up_no_other(self):
         """Another program replaced one of them, and nobody has gone through the folders since."""
-        self.world("shelve", folder=self.films, titles=["gravelmouth", "marrow-and-tin", "slow-thunder-2"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["gravelmouth", "marrow-and-tin", "slow-thunder-2"], kind="film")
         self.known()
         # Before arrtery has looked into one nobody looks for its subtitles, and so nobody misses it.
         self.eventually(lambda: all(self.api("GET", "/api/titles/{}".format(t["id"]))["unit"]["file"]["tracks"] for t in self.titles()), what="all of them to be looked into")
@@ -196,7 +196,7 @@ class InTheWay(Reading):
         self.wants("en")
         self.eventually(lambda: all(self.beside(n) for n in names[3:]), wait=40, what="subtitles beside the others")
         # Those go on where they went.
-        self.world("clock", advance="20m")
+        self.mock("clock", advance="20m")
         self.eventually(lambda: all(self.beside(n) for n in names), wait=60, what="subtitles beside all of them")
 
     def test_a_site_that_is_away_is_waited_for(self):
@@ -204,13 +204,13 @@ class InTheWay(Reading):
         self.known()
         site = self.site()
         self.eventually(lambda: self.beside(COPPER) and self.beside(SLOW), what="both")
-        self.world("trouble", service="opensubtitles", how="away")
-        self.world("shelve", folder=self.films, titles=["two-moons"], kind="film")
+        self.mock("trouble", service="opensubtitles", how="away")
+        self.mock("shelve", folder=self.films, titles=["two-moons"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
         snag = lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == site)["snag"]
         self.eventually(snag, what="Settings to say so")
         self.eventually(lambda: self.title("Two Moons over Kessel")["unit"]["file"]["lacks"][0]["said"] == snag()["said"], what="the page to say the same")
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         self.eventually(lambda: ("nl", True) in self.subtitles("Two Moons over Kessel"), wait=40, what="them to come")
         self.eventually(lambda: snag() is None, what="all to be well")
         self.no_strangers()
@@ -226,7 +226,7 @@ class InTheWay(Reading):
         self.comes(SLOW, SLOW + " 1080p.nl.srt")
         for place, key, name in (("before disk.rename", "two-moons", "Two Moons over Kessel"), ("after disk.rename", "marrow-and-tin", "Marrow & Tin")):
             self.server.pull("die " + place)
-            self.world("shelve", folder=self.films, titles=[key], kind="film")
+            self.mock("shelve", folder=self.films, titles=[key], kind="film")
             self.api("POST", "/api/recognition", {"do": "go"})
             self.server.wait_dead()
             self.server.pull()
@@ -298,7 +298,7 @@ class Deciding(Reading):
         self.assertEqual(self.title("Copperwing")["languages"], {"subtitles": ["en"], "own": False})
 
     def test_what_another_language_would_mean(self):
-        self.world("shelve", folder=self.films, titles="all", kind="film")
+        self.mock("shelve", folder=self.films, titles="all", kind="film")
         self.wants("en")
         self.known()
         ask = lambda q: self.api("GET", "/api/languages/outlook" + q)
@@ -344,7 +344,7 @@ class Following(Reading):
         os.remove(os.path.join(self.films, COPPER, COPPER + " 1080p.nl.srt"))
         self.go_through()
         self.eventually(lambda: "Removed by you" in self.lacks("Copperwing").get("nl", ""), what="the page to say so")
-        self.world("clock", advance="30d")
+        self.mock("clock", advance="30d")
         self.assertEqual(self.beside(COPPER), [])
         self.api("POST", "/api/units/{}/subtitles".format(self.title("Copperwing")["unit"]["id"]), {"do": "look"})
         self.comes(COPPER, COPPER + " 1080p.nl.srt")
@@ -352,7 +352,7 @@ class Following(Reading):
     def test_somebody_put_another_cut_in_its_place(self):
         with open(self.video(COPPER), "rb") as f:
             old = f.read()
-        two = self.world("shelve", folder=self.films, titles=["slow-thunder"], kind="film")["made"][0]
+        two = self.mock("shelve", folder=self.films, titles=["slow-thunder"], kind="film")["made"][0]
         shutil.move(two, self.video(COPPER))
         with open(self.video(COPPER), "ab") as f:
             f.write(bytes(1000))
@@ -375,7 +375,7 @@ class Following(Reading):
         self.api("POST", "/api/titles/{}/not-it".format(t["id"]), {"path": os.path.join(self.films, COPPER)})
         self.eventually(lambda: self.beside(COPPER) == [], what="arrtery's own to go")
         q, = self.recognition()["unclear"]
-        self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "film", "ids": [{"key": "tmdb", "value": str(self.world("titles/marrow-and-tin")["tmdb"])}]})
+        self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "film", "ids": [{"key": "tmdb", "value": str(self.mock("titles/marrow-and-tin")["tmdb"])}]})
         self.eventually(lambda: self.title("Marrow & Tin"), what="the film to be what they said")
         self.never(lambda: ("nl", False) in self.subtitles("Marrow & Tin"), wait=2)
 
@@ -386,7 +386,7 @@ class Following(Reading):
         self.known()
         self.assertEqual(self.beside(COPPER), [COPPER + " 1080p.nl.srt"])
         self.eventually(lambda: not self.api("GET", "/api/find?words=copperwing")["looking"], what="it to be found again")
-        self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": str(self.world("titles/copperwing")["tmdb"])}], "want": "all"})
+        self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": str(self.mock("titles/copperwing")["tmdb"])}], "want": "all"})
         t = self.eventually(lambda: (self.title("Copperwing") or {}).get("status") == "here" and self.title("Copperwing")["id"], what="it to be back")
         self.api("DELETE", "/api/titles/{}?files=delete".format(t))
         self.assertFalse(os.path.exists(os.path.join(self.films, COPPER)))
@@ -398,11 +398,11 @@ class Sharing(Reading):
     shows_there = ("kettle-and-co", "paper-comets")
 
     def test_who_goes_first_and_what_is_kept_for_tonight(self):
-        films = [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["key"] != "two-moons"][:30]
-        self.world("shelve", folder=self.films, titles=films, kind="film")
-        self.world("library", films=self.films, tv=self.tv)
-        self.world("watched", who="imke", unit="kettle-and-co/s01e02", at="2026-12-20T20:00:00Z")
-        s = self.world.key("plex")
+        films = [t["key"] for t in self.mock("titles") if t["kind"] == "film" and t["key"] != "two-moons"][:30]
+        self.mock("shelve", folder=self.films, titles=films, kind="film")
+        self.mock("library", films=self.films, tv=self.tv)
+        self.mock("watched", who="imke", unit="kettle-and-co/s01e02", at="2026-12-20T20:00:00Z")
+        s = self.mock.key("plex")
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": s["address"], "token": s["token"]}})
         self.known()
         episodes = lambda: [u for x in self.title("Kettle & Co.")["seasons"] for u in x["units"]]
@@ -424,7 +424,7 @@ class Sharing(Reading):
         waiting = next(u for u in episodes() if u["file"]["lacks"])
         self.assertEqual(waiting["file"]["lacks"][0]["said"], "Queued")
         # What comes now does not have to wait for tomorrow.
-        self.world("shelve", folder=self.films, titles=["two-moons"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["two-moons"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: ("es", True) in self.subtitles("Two Moons over Kessel"), wait=40, what="tonight's film")
         self.assertEqual(len(self.fetched()), 16)
@@ -434,18 +434,18 @@ class Tonight(Fetching):
     """What arrtery fetches itself."""
     def begin(self, *languages):
         self.api("PUT", "/api/languages", {"subtitles": list(languages), "sound": None})
-        s = self.world.key("opensubtitles")
+        s = self.mock.key("opensubtitles")
         self.api("POST", "/api/connections", {"part": "opensubtitles", "settings": {"name": s["name"], "password": s["password"]}})
 
     def mine(self, id):
         return sorted(t["language"] for t in self.units(id)[""]["file"]["tracks"] if t["ours"])
 
     def test_a_film_that_came_a_moment_ago_and_another_copy_of_it(self):
-        self.world("posts", title="copperwing", words="repack", sites="")
+        self.mock("posts", title="copperwing", words="repack", sites="")
         self.begin("nl")
         id = self.ask_for("copperwing")
         self.ready(id)
-        # The site is asked about this very file, and for that the pretend one first makes every upload there is of it.
+        # The site is asked about this very file, and for that the mock one first makes every upload there is of it.
         self.eventually(lambda: self.mine(id) == ["nl"], wait=90, what="its subtitles")
         there = ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv", "Copperwing (2025)/Copperwing (2025) - 1080p.nl.srt"]
         self.assertEqual(self.on_disk(self.films), there)
@@ -453,10 +453,10 @@ class Tonight(Fetching):
         unit = self.units(id)[""]["id"]
         found = self.eventually(lambda: self.api("GET", "/api/units/{}/subtitles?language=nl".format(unit))["found"], what="the list")
         self.assertEqual((found[0]["verdict"], found[0]["said"]), ("here", "For this exact file"))
-        fetched = lambda: len([q for q in self.world.asked("opensubtitles", path="/download") if q["method"] == "POST"])
+        fetched = lambda: len([q for q in self.mock.asked("opensubtitles", path="/download") if q["method"] == "POST"])
         self.assertEqual(fetched(), 1)
         # Another copy that runs just as long is cut alike, so what was made for the first one goes with it.
-        self.world("posts", title="copperwing", words="repack", sites="newznab")
+        self.mock("posts", title="copperwing", words="repack", sites="newznab")
         size = lambda: self.units(id)[""]["file"]["bytes"]
         was = size()
         self.api("POST", "/api/units/{}/another".format(unit))
@@ -465,18 +465,18 @@ class Tonight(Fetching):
         self.assertEqual(fetched(), 1)
 
     def test_nobody_has_any_yet_on_the_first_evening(self):
-        self.world("subtitles", unit="copperwing", language="nl", trouble="missing")
+        self.mock("subtitles", unit="copperwing", language="nl", trouble="missing")
         self.begin("nl")
         id = self.ask_for("copperwing")
         self.ready(id)
         lack = lambda: self.units(id)[""]["file"]["lacks"][0]
         x = self.eventually(lambda: lack() if lack()["next_try"] else None, wait=90, what="a first look")
-        now = self.world("clock")["now"]
+        now = self.mock("clock")["now"]
         self.assertEqual(x["said"], "None at OpenSubtitles yet")
         # Somebody is making them just now, so it is worth looking again tonight.
         self.assertLess(x["next_try"], now + 2 * 3600)
-        self.world("subtitles", unit="copperwing", language="nl", trouble="fine")
-        self.world("clock", advance="2h")
+        self.mock("subtitles", unit="copperwing", language="nl", trouble="fine")
+        self.mock("clock", advance="2h")
         self.eventually(lambda: self.mine(id) == ["nl"], wait=40, what="them to come")
 
 

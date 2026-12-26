@@ -65,10 +65,10 @@ class Asking(Library):
 
     def test_a_number_too_large_is_nonsense_everywhere(self):
         """The largest there are, one above what the database holds, and one that no longer is a number to anybody."""
-        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing"], kind="film")
         self.choose()
         self.settled()
-        id, site = self.title("Copperwing")["id"], self.world.key("newznab")
+        id, site = self.title("Copperwing")["id"], self.mock.key("newznab")
         for n in (18446744073709551615, 9223372036854775808, 9000000000000001, 10 ** 30):
             for method, path, body, fine in (
                 ("GET", "news?after={}", None, {400}), ("GET", "titles?after={}-60", None, {400}), ("GET", "titles?after=1-{}", None, {400}), ("GET", "titles/{}", None, {404}), ("DELETE", "titles/{}", None, {404}),
@@ -99,7 +99,7 @@ class Asking(Library):
         return sorted(os.path.relpath(os.path.join(d, f), folder) for d, _, files in os.walk(folder) for f in files if not f.startswith("."))
 
     def test_what_is_not_the_titles_stays_when_it_is_deleted(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
         self.put(self.films, "Copperwing (2025)/family letters.txt", 5)
         self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.nl.srt", 5)
         for f in ("Two Moons over Kessel (2022).mkv", "Two Moons over Kessel (2022).en.srt", "Two Moons over Kessel (2022) and other stories.en.srt", "Two Moonshots.en.srt", "loose.txt"):
@@ -114,7 +114,7 @@ class Asking(Library):
         self.assertTrue(os.path.isdir(self.films))
 
     def test_a_video_that_somebody_replaced_is_not_deleted(self):
-        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing"], kind="film")
         self.choose()
         self.settled()
         self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 777)
@@ -125,7 +125,7 @@ class Asking(Library):
         self.assertTrue(self.title("Copperwing"), "it is still there, and can be taken out again")
 
     def test_nothing_is_deleted_while_the_disk_is_away(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "marrow-and-tin"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "marrow-and-tin"], kind="film")
         self.choose()
         self.settled()
         id = self.title("Copperwing")["id"]
@@ -134,7 +134,7 @@ class Asking(Library):
         os.makedirs(self.films)
         # Something of the same name where the disk was, which nobody has looked at.
         self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.mkv", os.path.getsize(os.path.join(away, "Copperwing (2025)", "Copperwing (2025) 1080p.mkv")))
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="2m")
         self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False)
         before = self.on_disk(self.films) + self.on_disk(away)
         self.assertEqual(self.api("DELETE", "/api/titles/{}?files=delete".format(id), status=409)["error"]["code"], "away")
@@ -142,7 +142,7 @@ class Asking(Library):
         self.assertTrue(self.title("Copperwing"))
 
     def test_taking_out(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
         self.put(self.films, "Copperwing (2025)/notes.txt", 5)
         self.put(self.films, "Slow Thunder (2013)/Slow Thunder (2013) 1080p.en.srt", 5)
         self.choose()
@@ -155,7 +155,7 @@ class Asking(Library):
         self.assertTrue(os.path.exists(os.path.join(self.films, "Copperwing (2025)", "Copperwing (2025) 1080p.mkv")))
         self.assertFalse(os.path.exists(os.path.join(self.films, "Slow Thunder (2013)")))
         # It does not come back by itself, and does when it is asked for.
-        self.world("clock", advance="7h")
+        self.mock("clock", advance="7h")
         self.never(self.titles, wait=1.5)
         film = next(x for x in self.find("copperwing")["found"] if x["title"] == "Copperwing")
         self.assertIsNone(film["id"])
@@ -163,7 +163,7 @@ class Asking(Library):
         self.eventually(lambda: self.title("Copperwing")["status"] == "here", what="its file to be found again")
 
     def test_a_poster_is_sent_once(self):
-        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing"], kind="film")
         self.choose()
         self.settled()
         address = self.eventually(lambda: self.title("Copperwing")["poster"])
@@ -171,13 +171,13 @@ class Asking(Library):
         self.assertEqual((a.status, a.headers["Content-Type"], a.body[:2]), (200, "image/jpeg", b"\xff\xd8"))
         b = self.api.ask("GET", address, headers={"If-None-Match": a.headers["ETag"]})
         self.assertEqual((b.status, b.body), (304, b""))
-        self.assertEqual(len(self.world.asked(path="/t/p/w500/copperwing")), 1)
+        self.assertEqual(len(self.mock.asked(path="/t/p/w500/copperwing")), 1)
 
 
 class Lists(Library):
     def test_pages_search_and_order(self):
-        made = self.world("shelve", folder=self.films, titles="all", kind="film")["made"]
-        self.world("shelve", folder=self.tv, titles=["casa-del-reloj"], kind="show")
+        made = self.mock("shelve", folder=self.films, titles="all", kind="film")["made"]
+        self.mock("shelve", folder=self.tv, titles=["casa-del-reloj"], kind="show")
         self.choose()
         self.settled()
         names = [t["title"] for t in self.titles()]
@@ -203,8 +203,8 @@ class Contract(Asking):
     test_a_video_that_somebody_replaced_is_not_deleted = test_nothing_is_deleted_while_the_disk_is_away = None
 
     def test_every_answer_fits_its_example(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "tidewater-office"], kind="show")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co", "tidewater-office"], kind="show")
         self.put(self.films, "Harbour Nine/Harbour Nine.mkv")
         self.put(self.films, "Home videos/the boat.mp4", 70000)
         self.put(self.films, "Home videos/uncle falls in.mp4", 80000)

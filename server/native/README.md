@@ -6,9 +6,9 @@ SQLite, libcurl and a few disk calls, each behind a service. No other package of
 |---|---|---|
 | [`db.blood`](db.blood) | `native.Db` | `Db.Open(path, …)`, and `Db.Memory` for tests |
 | [`web.blood`](web.blood) | `arrtery.Web` | `Curl(reach, trust)`. Extensions test against `arrtery.Web.Canned([…])` |
-| [`disk.blood`](disk.blood) | `native.Disk` | `Disk.Real`, and `Disk.Pretend(folder)` for tests |
+| [`disk.blood`](disk.blood) | `native.Disk` | `Disk.Real`, and `Disk.Mock(folder)` for tests |
 | [`line.blood`](line.blood) | `arrtery.Line` | `Lines(reach, trust)`. Engines test against `arrtery.Line.Canned([…])` |
-| [`bench.blood`](bench.blood) | `arrtery.Bench` | `Benches(home, work)`. Engines test against `arrtery.Bench.Pretend(disk)` |
+| [`bench.blood`](bench.blood) | `arrtery.Bench` | `Benches(home, work)`. Engines test against `arrtery.Bench.Mock(disk)` |
 
 ## Using it
 

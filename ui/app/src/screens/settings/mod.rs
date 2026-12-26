@@ -431,11 +431,7 @@ pub fn why_unnamed(m: &Model, kind: Option<Kind>) -> Option<(Route, String)> {
     all.filter_map(|c| Some((c, c.snag.as_ref().filter(|s| words::needs_you(s.cause))?)))
         .map(|(c, s)| {
             // The whole of it stands where this leads.
-            let why = if c.part == "tmdb" && s.cause == Cause::Setup {
-                "TMDB key missing".into()
-            } else {
-                s.said.clone()
-            };
+            let why = if c.part == "tmdb" && s.cause == Cause::Setup { "TMDB key missing".into() } else { s.said.clone() };
             (Route::Setting(Corner::Connection(c.id)), why)
         })
         .next()

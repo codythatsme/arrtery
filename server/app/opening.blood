@@ -12,12 +12,12 @@ layer Pieces(path: str, links: bool): media.Bytes needs { native.Disk } fails { 
 fn open_file(path: str, links: bool) -> native.Reading needs { native.Disk } fails { native.DiskTrouble } { native.Disk.read_begin(path, links, true)? }
 fn close_file(r: native.Reading) needs { native.Disk } { native.Disk.read_end(r) }
 
-fn probe_at(s: Spot, pretend: bool) -> core.Probe needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Fault, arrtery.Snag } {
+fn probe_at(s: Spot, mock: bool) -> core.Probe needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Fault, arrtery.Snag } {
     s.straight()?
     try { provide { Pieces(s.path(), s.root.is_some()) } {
         let v = media.look()?
         if v.locked { fail arrtery.Fault { flaw: .Unfit, said: "Copy-protected" } }
-        probe_of(v, pretend)
+        probe_of(v, mock)
     } } catch {
         media.NoVideo { said, strange } => fail arrtery.Fault { flaw: if strange { .Unfit } else { .Damaged }, said }
         media.Unread { said } => fail arrtery.Snag { cause: .Storage, said: "The disk with your ${s.whose} could not read a file: $said" }
@@ -29,10 +29,10 @@ fn probe_at(s: Spot, pretend: bool) -> core.Probe needs { native.Disk, Roots, st
     }
 }
 
-/// Who writes the videos of docs/world.md.
-const WORLDS_OWN: str = "arrtery pretend world"
+/// Who writes the videos of docs/mock-server.md.
+const MOCKS_OWN: str = "arrtery mock server"
 
-fn probe_of(v: media.Video, pretend: bool) -> core.Probe {
+fn probe_of(v: media.Video, mock: bool) -> core.Probe {
     let tracks: Vec<core.Inside> = []
     for s in v.sounds {
         // Somebody talking about the film is not the film in that language.
@@ -50,7 +50,7 @@ fn probe_of(v: media.Video, pretend: bool) -> core.Probe {
         light: match v.light { .Plain => "", .Hdr10 => "hdr10", .Hlg => "hlg", .DolbyVision => "dolby vision" }
         // Of the others nobody can say for sure that all of their voices were understood.
         silent: v.sounds.is_empty() && v.wrap is .Matroska | .Mp4 | .Avi
-        stands_in: pretend && v.made_by == WORLDS_OWN
+        stands_in: mock && v.made_by == MOCKS_OWN
         rate: v.rate
     }
 }

@@ -43,7 +43,7 @@ class Commands(E2E):
         self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
 
     def downloader(self):
-        k = self.world.key("sabnzbd")
+        k = self.mock.key("sabnzbd")
         return self.connect("sabnzbd", address=k["address"], key=k["key"])
 
 
@@ -92,14 +92,14 @@ class Checking(Commands):
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         self.downloader()
         shutil.rmtree(self.films)
-        self.world("trouble", service="sabnzbd", how="refuse")
+        self.mock("trouble", service="sabnzbd", how="refuse")
         os.chmod(self.server.home, 0o755)
         said = self.told("check", ends=1)
         self.assertRegex(said, r"WRONG  .*films is not there")
         self.assertRegex(said, r"WRONG  SABnzbd: ")
         self.assertRegex(said, r"WRONG  Others on this machine can look")
         self.assertRegex(said, r"(?m)^\w+ things are wrong\.$")
-        self.assertNotIn(self.world.key("sabnzbd")["key"], said)
+        self.assertNotIn(self.mock.key("sabnzbd")["key"], said)
 
     def test_it_works_while_arrtery_does_not_run_and_changes_nothing(self):
         self.owner()
@@ -238,7 +238,7 @@ class Backups(Commands):
 
     def fill(self):
         """Something of everything, so that a comparison is worth it."""
-        self.world("shelve", folder=self.films, titles=["copperwing"])
+        self.mock("shelve", folder=self.films, titles=["copperwing"])
         self.owner()
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         self.downloader()
@@ -413,7 +413,7 @@ class Backups(Commands):
         self.assertEqual(len(by_hand), 2)
         for _ in range(3):
             last = self.backups()["last"]
-            self.world("clock", advance="25h")
+            self.mock("clock", advance="25h")
             self.eventually(lambda: self.backups()["last"] > last, what="the backup of the next day")
         names = [b["name"] for b in self.backups()["backups"]]
         self.assertEqual(len([n for n in names if len(n) == len("arrtery-2026-12-25.db")]), 2, names)
@@ -438,12 +438,12 @@ class Backups(Commands):
         self.assertEqual(len(os.listdir(nas)), 1)
         # It goes away, and everybody who looks after things hears of it.
         shutil.rmtree(nas)
-        self.world("clock", advance="25h")
+        self.mock("clock", advance="25h")
         snag = self.eventually(lambda: self.api("GET", "/api/health")["backups"]["snag"])
         self.assertIn(nas, snag["said"])
         self.assertIn("problem: Making a backup", self.server.tail())
         os.makedirs(nas)
-        self.world("clock", advance="2h")
+        self.mock("clock", advance="2h")
         self.eventually(lambda: self.api("GET", "/api/health")["backups"]["snag"] is None)
         self.assertEqual(len(os.listdir(nas)), 1)
 

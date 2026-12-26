@@ -1250,10 +1250,7 @@ impl Model {
             r.episodes.retain(|e| e.videos > 0);
         }
         self.naming = Default::default();
-        self.say(
-            if all.iter().all(|(_, units)| units.is_empty()) { "Ignored" } else { "Saved" },
-            tx,
-        );
+        self.say(if all.iter().all(|(_, units)| units.is_empty()) { "Ignored" } else { "Saved" }, tx);
         let key = season.map(|s| crate::screens::videos::key(id, s));
         if let Some(key) = &key {
             self.refused.remove(key);
@@ -1288,8 +1285,7 @@ impl Model {
         }
         if form.name.text.trim().is_empty() || form.password.text.is_empty() {
             let field = if form.name.text.trim().is_empty() { "name" } else { "password" };
-            form.wrong =
-                Some(Failure::No { code: "empty".into(), said: format!("Enter your {field}."), field: Some(field.into()) });
+            form.wrong = Some(Failure::No { code: "empty".into(), said: format!("Enter your {field}."), field: Some(field.into()) });
             to_field(field, tx);
             return;
         }

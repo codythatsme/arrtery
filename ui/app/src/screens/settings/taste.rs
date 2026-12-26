@@ -169,12 +169,12 @@ pub fn advanced(m: &Model, l: &Look) -> Page {
                     keep,
                     None,
                 ))
-                .child(
-                    Field::new("most_gb_per_hour", "Maximum GB per hour", &w.most)
-                        .wrong(wrong("most_gb_per_hour"))
-                        .address()
-                        .build(l, |m| m.desk.advanced.as_mut().map(|w| &mut w.most), keep, None),
-                )
+                .child(Field::new("most_gb_per_hour", "Maximum GB per hour", &w.most).wrong(wrong("most_gb_per_hour")).address().build(
+                    l,
+                    |m| m.desk.advanced.as_mut().map(|w| &mut w.most),
+                    keep,
+                    None,
+                ))
                 .child(hair(l))
                 .child(switch(l, "replace", "Upgrade copies without asking", "", w.replace, |m: &mut Model| {
                     if let Some(w) = &mut m.desk.advanced {
@@ -186,14 +186,7 @@ pub fn advanced(m: &Model, l: &Look) -> Page {
     let was = m.advanced.value.as_ref();
     // A number that is none counts as a change, so that Save can say so.
     let changed = m.desk.advanced.as_ref().is_some_and(|w| was.is_some_and(|was| w.read().as_ref() != Some(was)));
-    Page {
-        key: "advanced".into(),
-        ask: "More rules".into(),
-        why: String::new(),
-        body,
-        main: Some(save(l, m, changed, keep)),
-        skip: None,
-    }
+    Page { key: "advanced".into(), ask: "More rules".into(), why: String::new(), body, main: Some(save(l, m, changed, keep)), skip: None }
 }
 
 fn sound(m: &Model) -> Option<String> {
@@ -260,20 +253,12 @@ fn finer(m: &Model, l: &Look) -> El {
         .key("finer")
         .w_full()
         .gap(26.0)
-        .child(
-            col()
-                .w_full()
-                .gap(14.0)
-                .child(l.heading("Sound descriptions"))
-                .child(chips("Sound descriptions", kinds)),
-        )
+        .child(col().w_full().gap(14.0).child(l.heading("Sound descriptions")).child(chips("Sound descriptions", kinds)))
         .child(switch(l, "foreign", "Foreign parts, too", "", foreign, move |m: &mut Model| {
             m.draft.foreign = Some(!foreign);
             m.look_out_for_languages();
         }))
-        .child(switch(l, "only_new", "New files only", "", only_new, move |m: &mut Model| {
-            m.draft.only_new = Some(!only_new)
-        }))
+        .child(switch(l, "only_new", "New files only", "", only_new, move |m: &mut Model| m.draft.only_new = Some(!only_new)))
 }
 
 pub fn languages(m: &Model, l: &Look) -> Page {

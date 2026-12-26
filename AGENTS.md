@@ -7,8 +7,8 @@ arrtery finds, downloads and files films and shows for a home media server. `ser
 ```sh
 ./dev setup                # pinned toolchains and tools
 ./dev check                # format, types, lints, and the rules in tools/rules.py
-./dev test [name]          # unit tests: blood, rust, our own tools, the pretend world; and arrtery killed while it writes
-./dev e2e [-k name]        # the real server against the pretend world
+./dev test [name]          # unit tests: blood, rust, our own tools, the mock server; and arrtery killed while it writes
+./dev e2e [-k name]        # the real server against the mock server
 ./dev ui                   # the app, headless: screenshots and element trees in out/ui/
 ./dev run                  # everything on http://localhost:4747, with an untidy collection to set it up with
 ./dev look                 # only the app, with example data, on http://localhost:4749
@@ -24,7 +24,7 @@ Finish by running `./dev verify` and reading what it says.
 
 ## Hard rules
 
-- **Never touch real services while developing.** No real media server, downloader, indexer or library, on this machine or any other. Use the [pretend world](docs/world.md). The release build does not know it: never start that one with an owner except behind `Server.stays_home()`. arrtery's ports are 4747 (server), 4748 (world) and 4749 (`./dev look`); tests pick free ones.
+- **Never touch real services while developing.** No real media server, downloader, indexer or library, on this machine or any other. Use the [mock server](docs/mock-server.md). The release build does not know it: never start that one with an owner except behind `Server.stays_home()`. arrtery's ports are 4747 (server), 4748 (mock) and 4749 (`./dev look`); tests pick free ones.
 - Credit any MIT-licensed code you use.
 - **No real release names, titles from anyone's library, addresses or keys in the repository.** Invent them. `./dev check` looks for some; `check: invented` on a line lets one through.
 - `core` and `arrtery` never name a protocol or product. An extension imports `arrtery`, and at most the small packages in `server/shared`, which import `arrtery` and nothing else of ours.
@@ -41,7 +41,7 @@ Blood is pinned to 0.0.19 and changes daily, so trust `blood guide`, `blood show
 - Rules are pure functions over plain structs with tests beside them (`foo_tests.blood`). Effects go through a `service` in `needs { … }`.
 - There are no trait objects. Runtime choice is a `match` in `app` around `provide { Layer(..) }`. A trait method cannot do I/O; a service can.
 - `blood check` does not reach code nothing calls. Build the server before believing wiring.
-- The server has two entries: `app.main` is what people run, `app.dev.main` is for `./dev` and the tests. Only the second knows of the pretend world.
+- The server has two entries: `app.main` is what people run, `app.dev.main` is for `./dev` and the tests. Only the second knows of the mock server.
 - A blocking C call ignores cancellation and holds a worker. Always pass a timeout. Never call `Web` or anything slow from an HTTP handler; hand it to a task. As many such calls as there are processors keep every new task from starting, so what waits often or for long asks C only for what is there, and waits with `std.sys.Poll`, which lets others work (`server/native/line.blood`). Blood's own file calls do too.
 - A trap in a handler ends the process. No `v[i]`, unchecked arithmetic or `unwrap` on anything that came from outside: use `get_view`, `?`, `??`. Text is cut with `arrtery.cut`: `text[1..3]` traps when a letter lies across the cut, and `./dev check` refuses it.
 - `std.Map` has a predictable hash. Use `std.SecureMap` for keys that strangers choose.

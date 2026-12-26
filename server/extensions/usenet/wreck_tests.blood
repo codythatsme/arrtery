@@ -5,7 +5,7 @@ namespace usenet
 /// What there was in the end, and how it was said.
 struct Wreck { at: u64, power: bool, first: str, said: str, names: str, film: Vec<u8>, changes: u64 }
 fn wrecked(kit: arrtery.Kit, body: Vec<u8>, at: u64, power: bool) -> Wreck needs { arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
-    let disk = std.sync.Shared.new_mutex(arrtery.PretendDisk.new())
+    let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
     std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(at) } }
     let first = a_life_among(kit, disk, "k1-1", body, 1_500)
     let left = std.sync.Shared.with_mutex(disk) { mut d => {
@@ -30,14 +30,14 @@ fn wrecked(kit: arrtery.Kit, body: Vec<u8>, at: u64, power: bool) -> Wreck needs
 test "ended after any single change of its disk, what comes out is whole, and nothing else ever is" (seed: u64) {
     if seed >= 4 && seed < 8 { return }
     provide { std.sys.Host, native.C, std.tasks.PoolTasks } {
-        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z"])?
+        let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
         defer python.abort()
         provide { native.Curl(.OnlyThisMachine, ""), native.Lines(.OnlyThisMachine, "") } {
-            world.tell(base, "news", "{\"seconds\": 0, \"limit\": 200}")?
+            mock.tell(base, "news", "{\"seconds\": 0, \"limit\": 200}")?
             let title = "Copperwing.2025.Wreck.1080p.WEB-DL-MOSSY"
-            world.tell(base, "posts/new", "{\"name\": \"$title\", \"group\": \"MOSSY\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\", \"box\": \"rar-shut\", \"password\": \"sesame\"}")?
-            world.tell(base, "articles", "{\"words\": \"wreck\", \"lacks\": 1, \"spoil\": 1, \"crc\": \"right\"}")?
-            let body = (parcel_named(base, "Wreck") ?? { fail arrtery.Snag { cause: .Unclear, said: "The world has no such post." } }).body
+            mock.tell(base, "posts/new", "{\"name\": \"$title\", \"group\": \"MOSSY\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\", \"box\": \"rar-shut\", \"password\": \"sesame\"}")?
+            mock.tell(base, "articles", "{\"words\": \"wreck\", \"lacks\": 1, \"spoil\": 1, \"crc\": \"right\"}")?
+            let body = (parcel_named(base, "Wreck") ?? { fail arrtery.Snag { cause: .Unclear, said: "The mock server has no such post." } }).body
             let settings = kit_of(base, "", "1")?.settings.clone()
             settings.insert("connections", "4")
             let kit = arrtery.Kit { settings, ..kit_of(base, "", "1")? }

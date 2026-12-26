@@ -31,9 +31,9 @@ class DevRun(unittest.TestCase):
     """What a person does first."""
     @unittest.skipUnless(os.path.exists(BIN), "the server is not built")
     def test_everything_comes_up_and_goes_away(self):
-        folder, port, world = os.path.realpath(tempfile.mkdtemp(prefix="arrtery-run-")), free_port(), free_port()
+        folder, port, mock = os.path.realpath(tempfile.mkdtemp(prefix="arrtery-run-")), free_port(), free_port()
         self.addCleanup(shutil.rmtree, folder)
-        env = dict(os.environ, ARRTERY_BIN=BIN, ARRTERY_DEV=folder, ARRTERY_PORT=str(port), ARRTERY_WORLD_PORT=str(world))
+        env = dict(os.environ, ARRTERY_BIN=BIN, ARRTERY_DEV=folder, ARRTERY_PORT=str(port), ARRTERY_MOCK_PORT=str(mock))
         p = subprocess.Popen([str(ROOT / "dev"), "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
         self.addCleanup(p.stdout.close)
         self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGTERM))
@@ -47,16 +47,16 @@ class DevRun(unittest.TestCase):
                 self.assertLess(time.monotonic(), end, "it does not come up")
                 time.sleep(0.1)
         self.assertEqual(state["setup"], "owner")
-        self.assertEqual(call(world, "GET", "/world/clock").status, 200)
+        self.assertEqual(call(mock, "GET", "/mock/clock").status, 200)
         # A newcomer sets it up with what is said on the screen: nothing to look up, and no file to change.
         if (WEB / "index.html").exists():
-            play("http://127.0.0.1:{}".format(port), "http://127.0.0.1:{}".format(world), "first-half", out=folder)
+            play("http://127.0.0.1:{}".format(port), "http://127.0.0.1:{}".format(mock), "first-half", out=folder)
         os.killpg(p.pid, signal.SIGINT)
         said, _ = p.communicate(timeout=20)
         self.assertEqual(p.returncode, 0, said)
         self.assertIn("http://localhost:{}".format(port), said)
         self.assertIn("arrtery has stopped", said)
-        for told in ("http://127.0.0.1:{}/newznab".format(world), "pretend-newznab-key", "http://127.0.0.1:{}/sabnzbd".format(world), "pretend-sabnzbd-key", os.path.join(folder, "world", "media")):
+        for told in ("http://127.0.0.1:{}/newznab".format(mock), "mock-newznab-key", "http://127.0.0.1:{}/sabnzbd".format(mock), "mock-sabnzbd-key", os.path.join(folder, "mock", "media")):
             self.assertIn(told, said)
 
 

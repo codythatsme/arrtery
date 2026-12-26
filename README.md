@@ -8,7 +8,7 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 ![The front page: a new film is ready, two friends would like something, and somebody is watching in the living room](assets/screens/home.webp)
 
-> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a pretend world with everything that can go wrong in it. No real news server, SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. The real OpenSubtitles accepts arrtery's key, but no subtitles were fetched from it yet. Do not let it look after the only copy of anything yet.
+> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a mock server with everything that can go wrong in it. No real news server, SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. The real OpenSubtitles accepts arrtery's key, but no subtitles were fetched from it yet. Do not let it look after the only copy of anything yet.
 
 ## What it is good at
 
@@ -57,10 +57,10 @@ You need Python 3.11 or newer, [rustup](https://rustup.rs) and Node 22 or newer.
 ```sh
 ./dev setup     # fetches the compilers
 ./dev look      # the app with example data, on http://localhost:4749
-./dev run       # the real thing on http://localhost:4747, in a pretend world
+./dev run       # the real thing on http://localhost:4747, in a mock server
 ```
 
-`./dev run` has an old and untidy collection of films that do not exist, and a pretend site, downloader and media server around it. Set it up as you would at home; it says what to type. Ask for something, and it comes. Nothing real is ever contacted.
+`./dev run` has an old and untidy collection of films that do not exist, and a mock site, downloader and media server around it. Set it up as you would at home; it says what to type. Ask for something, and it comes. Nothing real is ever contacted.
 
 ## More
 

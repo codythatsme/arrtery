@@ -17,7 +17,7 @@ class Library(E2E):
     def films_known(self):
         """TMDB wants a key."""
         c = next(c for c in self.api("GET", "/api/connections")["connections"] if c["part"] == "tmdb")
-        self.api("PUT", "/api/connections/{}".format(c["id"]), {"part": "tmdb", "settings": {"key": self.world.key("tmdb")["key"]}})
+        self.api("PUT", "/api/connections/{}".format(c["id"]), {"part": "tmdb", "settings": {"key": self.mock.key("tmdb")["key"]}})
 
     def choose(self):
         return self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
@@ -60,7 +60,7 @@ class Library(E2E):
 
 class Recognising(Library):
     def test_a_neat_collection_is_known_whole(self):
-        made = self.world("shelve", folder=self.films, titles="all", kind="film")["made"] + self.world("shelve", folder=self.tv, titles="all", kind="show")["made"]
+        made = self.mock("shelve", folder=self.films, titles="all", kind="film")["made"] + self.mock("shelve", folder=self.tv, titles="all", kind="show")["made"]
         before = self.on_disk()
         self.choose()
         r = self.settled(120)
@@ -130,7 +130,7 @@ class Recognising(Library):
         self.assertIsNone(self.title("Harbour Nine", 2017))
         # Nobody is asked about either again, not after a restart and not after another look.
         self.server.restart(gently=True)
-        self.world("clock", advance="7h")
+        self.mock("clock", advance="7h")
         self.eventually(lambda: [u["name"] for u in self.recognition()["unclear"]] == ["The Glass Parish"])
         # Of the show with a video that says nothing, the page of the show asks.
         k = self.title("Kettle & Co.")
@@ -140,7 +140,7 @@ class Recognising(Library):
         self.assertEqual((self.here("Kettle & Co."), self.title("Kettle & Co.")["unsure"]), (["1x05"], []))
 
     def test_killed_in_the_middle_it_goes_on_where_it_was(self):
-        made = self.world("shelve", folder=self.films, titles="all", kind="film")["made"]
+        made = self.mock("shelve", folder=self.films, titles="all", kind="film")["made"]
         self.server.die_when("tmdb", "/3/movie/", "after", skip=6)
         self.choose()
         self.server.wait_dead()
@@ -153,26 +153,26 @@ class Recognising(Library):
         self.assertEqual((r["known"], r["of"]), (len(made), len(made)))
         self.assertEqual(len(self.titles()), len(made))
         # What was known before was not asked about again: a search and the facts for each, and a few of them twice.
-        self.assertLess(len(self.world.asked("tmdb", "/3/movie/")), len(made) + 6)
+        self.assertLess(len(self.mock.asked("tmdb", "/3/movie/")), len(made) + 6)
 
     def test_one_show_the_list_stumbles_over_does_not_hold_up_the_rest(self):
-        shows = self.world("shelve", folder=self.tv, titles=["kettle-and-co", "glass-parish-2021", "moth-department"], kind="show")["made"]
+        shows = self.mock("shelve", folder=self.tv, titles=["kettle-and-co", "glass-parish-2021", "moth-department"], kind="show")["made"]
         self.assertTrue(shows)
-        bad = self.world("titles/moth-department")["tvmaze"]
-        self.world("trouble", service="tvmaze", how="error", only="/shows/{}/episodes".format(bad))
+        bad = self.mock("titles/moth-department")["tvmaze"]
+        self.mock("trouble", service="tvmaze", how="error", only="/shows/{}/episodes".format(bad))
         self.choose()
 
         def aside():
             r = self.recognition()
-            self.world("clock", advance="2m")       # nobody waits for the pauses in between
+            self.mock("clock", advance="2m")       # nobody waits for the pauses in between
             return not r["first"] and r["unclear"] and r
         r = self.eventually(aside, wait=60, every=0.5, what="it to be set aside")
         self.assertEqual([u["name"] for u in r["unclear"]], ["The Moth Department (2025)"])
         self.assertIn("every day", r["unclear"][0]["said"])
         self.assertIsNone(r["snag"])
         self.assertIsNone(self.snag_of("tvmaze"))
-        self.world("trouble", service="tvmaze", how="fine")
-        self.world("clock", advance="25h")
+        self.mock("trouble", service="tvmaze", how="fine")
+        self.mock("clock", advance="25h")
         self.eventually(lambda: self.title("The Moth Department") and not self.recognition()["unclear"], what="it to be known after all")
 
     def snag_of(self, part):
@@ -180,33 +180,33 @@ class Recognising(Library):
 
     def test_one_show_that_ends_arrtery_each_time_is_left_alone_and_not_its_list(self):
         """Nobody knows of such an answer. Should there be one, all the other shows must be known all the same."""
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "glass-parish-2021", "moth-department"], kind="show")
-        bad = "/shows/{}/episodes".format(self.world("titles/moth-department")["tvmaze"])
-        self.world("trouble", service="tvmaze", how="slow", seconds=15, only=bad)
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co", "glass-parish-2021", "moth-department"], kind="show")
+        bad = "/shows/{}/episodes".format(self.mock("titles/moth-department")["tvmaze"])
+        self.mock("trouble", service="tvmaze", how="slow", seconds=15, only=bad)
         self.choose()
         for _ in range(3):
-            asked = len(self.world.asked("tvmaze", bad))
+            asked = len(self.mock.asked("tvmaze", bad))
             if not self.server.alive():
                 self.server.start()
-            self.eventually(lambda: len(self.world.asked("tvmaze", bad)) > asked, what="it to be asked")
+            self.eventually(lambda: len(self.mock.asked("tvmaze", bad)) > asked, what="it to be asked")
             self.server.kill()
-        self.world("trouble", method="DELETE")
-        asked = len(self.world.asked("tvmaze", bad))
+        self.mock("trouble", method="DELETE")
+        asked = len(self.mock.asked("tvmaze", bad))
         self.server.start()
 
         def aside():
-            self.world("clock", advance="2m")
+            self.mock("clock", advance="2m")
             r = self.recognition()
             return not r["first"] and r["unclear"] and r
         r = self.eventually(aside, wait=60, every=0.5, what="it to be set aside")
         self.assertEqual([u["name"] for u in r["unclear"]], ["The Moth Department (2025)"])
         self.assertTrue(self.title("Kettle & Co.") and self.title("The Glass Parish"))
         self.assertIsNone(self.snag_of("tvmaze"))
-        self.assertEqual(len(self.world.asked("tvmaze", bad)), asked)
+        self.assertEqual(len(self.mock.asked("tvmaze", bad)), asked)
 
     def test_it_stops_in_the_middle_when_asked(self):
-        self.world("shelve", folder=self.films, titles="all", kind="film")
-        self.world("shelve", folder=self.tv, titles="all", kind="show")
+        self.mock("shelve", folder=self.films, titles="all", kind="film")
+        self.mock("shelve", folder=self.tv, titles="all", kind="show")
         self.choose()
         self.eventually(lambda: self.recognition()["known"] > 20)
         self.server.stop()
@@ -216,7 +216,7 @@ class Recognising(Library):
         self.assertGreater(self.recognition()["known"], 20)
 
     def test_it_rests_when_told_to_and_when_nobody_answers(self):
-        films = len(self.world("shelve", folder=self.films, titles="all", kind="film")["made"])
+        films = len(self.mock("shelve", folder=self.films, titles="all", kind="film")["made"])
         self.api("POST", "/api/recognition", {"do": "stop"})
         self.choose()
         def resting():
@@ -226,15 +226,15 @@ class Recognising(Library):
         self.assertEqual((r["known"], r["snag"]["cause"]), (0, "paused"))
         self.server.restart()
         self.never(lambda: self.recognition()["known"], wait=1.5)
-        self.world("trouble", service="tmdb", how="error")
+        self.mock("trouble", service="tmdb", how="error")
         self.api("POST", "/api/recognition", {"do": "go"})
         r = self.eventually(lambda: self.recognition()["snag"] and self.recognition()["snag"]["cause"] == "offline" and self.recognition())
         self.assertEqual((r["busy"], r["known"], r["first"]), (False, 0, True))
         # It does not go on asking somebody who has trouble.
-        asked = len(self.world.asked("tmdb"))
-        self.never(lambda: len(self.world.asked("tmdb")) > asked + 4, wait=2)
-        self.world("trouble", method="DELETE")
-        self.world("clock", advance="20m")
+        asked = len(self.mock.asked("tmdb"))
+        self.never(lambda: len(self.mock.asked("tmdb")) > asked + 4, wait=2)
+        self.mock("trouble", method="DELETE")
+        self.mock("clock", advance="20m")
         self.assertEqual(self.settled()["known"], films)
 
 
@@ -242,8 +242,8 @@ class Folders(Library):
     """Which folders they are, and what is only away."""
     def sweep(self, much="7h"):
         """Everything is gone through again, some hours later."""
-        self.world("clock", advance=much)
-        now = self.world("clock")["now"]
+        self.mock("clock", advance=much)
+        now = self.mock("clock")["now"]
 
         def look():
             with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
@@ -256,7 +256,7 @@ class Folders(Library):
     def test_an_answer_is_not_asked_for_again_after_a_disk_was_away(self):
         for f in ("beach.mkv", "dunes.mkv", "uncle.mkv"):
             self.put(self.films, "disk2/{}/{}".format(f[:-4], f))
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
         self.choose()
         self.settled()
         self.assertEqual(self.asked_about(), ["beach", "dunes", "uncle"])
@@ -278,8 +278,8 @@ class Folders(Library):
     def test_behind_a_link_to_a_disk_that_is_away_nothing_is_gone(self):
         there = os.path.join(self.folder, "disk2")
         os.makedirs(there)
-        self.world("shelve", folder=self.films, titles=["slow-thunder", "marrow-and-tin"], kind="film")
-        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["slow-thunder", "marrow-and-tin"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing"], kind="film")
         # One film by a link to its folder, and one by a link to the file itself.
         shutil.move(os.path.join(self.films, "Copperwing (2025)"), there)
         os.symlink(os.path.join(there, "Copperwing (2025)"), os.path.join(self.films, "disk2"))
@@ -303,7 +303,7 @@ class Folders(Library):
         self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")["snag"] is None)
 
     def test_a_folder_it_may_only_look_in_is_away_when_it_is_empty(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
         os.chmod(self.films, 0o555)
         self.addCleanup(lambda: os.path.isdir(self.films) and os.chmod(self.films, 0o755))
         if os.access(self.films, os.W_OK):
@@ -313,7 +313,7 @@ class Folders(Library):
         os.chmod(self.films, 0o755)         # or it cannot be renamed
         os.rename(self.films, self.films + "-unplugged")
         os.mkdir(self.films, 0o555)
-        self.world("clock", advance="1d")
+        self.mock("clock", advance="1d")
         self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False, what="the empty folder to be seen through")
         self.assertIn("empty", self.api("GET", "/api/folders")["films"]["said"])
         h = next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")
@@ -321,18 +321,18 @@ class Folders(Library):
         self.assertEqual({t["status"] for t in self.titles()}, {"suspect"})
         os.rmdir(self.films)
         os.rename(self.films + "-unplugged", self.films)
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="2m")
         self.eventually(lambda: {t["status"] for t in self.titles()} == {"here"}, what="the disk to be back")
 
     def test_another_folder_forgets_the_old_one(self):
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"], kind="show")
-        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"], kind="show")
+        self.mock("shelve", folder=self.films, titles=["copperwing"], kind="film")
         self.choose()
         self.settled()
         self.api("POST", "/api/setup/step", {"at": "done"})
-        other = os.path.join(self.world.home, "media", "other")
+        other = os.path.join(self.mock.home, "media", "other")
         os.makedirs(other)
-        self.world("shelve", folder=other, titles=["quillfeather"], kind="show")
+        self.mock("shelve", folder=other, titles=["quillfeather"], kind="show")
         self.api("PUT", "/api/folders", {"tv": other, "films": self.films})
         self.eventually(lambda: [t["title"] for t in self.titles("?kind=show")] == ["Quillfeather"], what="only what is in the new folder")
         self.settled()
@@ -341,7 +341,7 @@ class Folders(Library):
         # What was in it is not called new, however late it was chosen.
         self.assertTrue(all(f["found"] for f in o["fresh"]), o["fresh"])
         # An empty one leaves nothing behind either.
-        empty = os.path.join(self.world.home, "media", "empty")
+        empty = os.path.join(self.mock.home, "media", "empty")
         os.makedirs(empty)
         self.api("PUT", "/api/folders", {"tv": empty, "films": self.films})
         self.eventually(lambda: self.titles("?kind=show") == [], what="the shows to be forgotten")
@@ -353,7 +353,7 @@ class Folders(Library):
         self.eventually(lambda: self.title("Copperwing"))
         id = self.title("Copperwing")["id"]
         self.settled()
-        moved = os.path.join(self.world.home, "media", "bigger")
+        moved = os.path.join(self.mock.home, "media", "bigger")
         os.rename(self.films, moved)
         self.api("PUT", "/api/folders", {"tv": empty, "films": moved})
         self.sweep()
@@ -361,8 +361,8 @@ class Folders(Library):
         os.rename(moved, self.films)
 
     def test_a_folder_that_somebody_only_looked_into_during_setup_leaves_nothing(self):
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
-        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.mock("shelve", folder=self.films, titles=["copperwing"], kind="film")
         self.api("PUT", "/api/folders", {"tv": os.path.dirname(self.films), "films": None})
         self.eventually(lambda: self.recognition()["known"] > 0)
         self.choose()
@@ -370,14 +370,14 @@ class Folders(Library):
         self.assertEqual({t["title"] for t in self.titles()}, {"Kettle & Co.", "Copperwing"})
 
     def test_folders_the_wrong_way_round_are_noticed_and_changed_in_one_go(self):
-        shows = self.world("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"], kind="show")["made"]
-        films = self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "marrow-and-tin", "two-moons", "folding"][:4], kind="film")["made"]
+        shows = self.mock("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"], kind="show")["made"]
+        films = self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "marrow-and-tin", "two-moons", "folding"][:4], kind="film")["made"]
         self.put(self.films, "Harbour Nine/Harbour Nine.mkv")
         self.api("PUT", "/api/folders", {"tv": self.films, "films": self.tv})
         r = self.eventually(lambda: self.recognition() if sorted(self.recognition()["odd"]) == ["films", "tv"] and not self.recognition()["busy"] else None, what="somebody to notice")
         # Nobody is asked about each of them meanwhile, neither here nor outside.
         self.assertEqual((r["unclear"], r["more"], r["known"], r["snag"]), ([], 0, 0, None))
-        self.assertEqual([q for q in self.world.asked("tmdb", "/3/search") if q["query"]["query"] != "metropolis"], [])
+        self.assertEqual([q for q in self.mock.asked("tmdb", "/3/search") if q["query"]["query"] != "metropolis"], [])
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         r = self.settled()
         self.assertEqual((r["odd"], r["known"], [u["name"] for u in r["unclear"]]), ([], len(shows) + len(films), ["Harbour Nine"]))
@@ -402,8 +402,8 @@ class Unnamed(Library):
     def test_what_is_there_and_has_no_name_yet_is_found_all_the_same(self):
         self.server.env["ARRTERY_KEYLESS"] = "1"
         self.server.restart()
-        self.world("shelve", folder=self.films, titles=["slow-thunder", "slow-thunder-2"], kind="film")
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.mock("shelve", folder=self.films, titles=["slow-thunder", "slow-thunder-2"], kind="film")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
         self.choose()
         # The shows go on although the films have to wait, and only when they are done it is said what for.
         self.eventually(lambda: self.recognition()["known"] == 24, wait=40, what="the shows to be known")
@@ -441,24 +441,24 @@ class Unnamed(Library):
 class Stopping(Library):
     def test_being_stopped_holds_nobody_back(self):
         """Every question fails while arrtery stops, and that says nothing about the title it was about."""
-        made = self.world("shelve", folder=self.films, titles="all", kind="film")["made"]
-        self.world("trouble", service="tmdb", how="slow", seconds=8)
+        made = self.mock("shelve", folder=self.films, titles="all", kind="film")["made"]
+        self.mock("trouble", service="tmdb", how="slow", seconds=8)
         self.choose()
-        self.eventually(lambda: [q for q in self.world.asked("tmdb", "/3/") if q["query"].get("query") != "metropolis"], what="a film to be looked up")
+        self.eventually(lambda: [q for q in self.mock.asked("tmdb", "/3/") if q["query"].get("query") != "metropolis"], what="a film to be looked up")
         self.server.stop()
         with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM newcomer WHERE tries > 0 OR next > 0").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT count(*) FROM connection WHERE said LIKE '%stopping%'").fetchone()[0], 0)
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         self.server.start()
         self.assertEqual(self.settled()["known"], len(made))
 
     def test_the_last_one_says_until_when_it_waits(self):
-        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing"], kind="film")
         self.choose()
         self.settled()
         with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
-            until = int(self.world("clock")["now"]) + 600
+            until = int(self.mock("clock")["now"]) + 600
             db.execute("INSERT INTO newcomer(root, folder, name, found, next, tries) VALUES ('films', 'Ember', '', 1, ?, 3)", (until,))
             db.execute("INSERT INTO newcomer_file(root, path, bytes, newcomer) SELECT 'films', 'Ember/ember.mkv', 5, id FROM newcomer WHERE folder = 'Ember'")
         r = self.recognition()
@@ -469,15 +469,15 @@ class Keeping(Library):
     """What changes on the disk changes here, and a disk that is away changes nothing."""
     def setUp(self):
         super().setUp()
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "marrow-and-tin"], kind="film")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "marrow-and-tin"], kind="film")
         self.choose()
         self.settled()
 
     def later(self, much="7h"):
         """Moves the clock, and answers what it says then."""
-        self.world("clock", advance=much)
-        return self.world("clock")["now"]
+        self.mock("clock", advance=much)
+        return self.mock("clock")["now"]
 
     def test_videos_of_somebodys_own_are_one_answer(self):
         """A folder with clips among the films. Each is a question, and one word settles all of them, also for what comes later."""
@@ -545,12 +545,12 @@ class Keeping(Library):
 
     def test_facts_are_asked_for_again_in_time_and_not_all_at_once(self):
         # A finished show and old films: nobody asks for weeks.
-        before = len(self.world.asked("tmdb")) + len(self.world.asked("tvmaze"))
+        before = len(self.mock.asked("tmdb")) + len(self.mock.asked("tvmaze"))
         self.later("30d")
-        self.never(lambda: len(self.world.asked("tmdb")) + len(self.world.asked("tvmaze")) > before, wait=1.5)
+        self.never(lambda: len(self.mock.asked("tmdb")) + len(self.mock.asked("tvmaze")) > before, wait=1.5)
         self.later("120d")
         self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
-        self.eventually(lambda: len({r["path"] for r in self.world.asked("tmdb", "/3/movie/")}) and len(self.world.asked("tmdb")) + len(self.world.asked("tvmaze")) >= before + 8, what="all four to be asked about again")
+        self.eventually(lambda: len({r["path"] for r in self.mock.asked("tmdb", "/3/movie/")}) and len(self.mock.asked("tmdb")) + len(self.mock.asked("tvmaze")) >= before + 8, what="all four to be asked about again")
         self.assertEqual(self.recognition()["known"], 24 + 3)
 
 if __name__ == "__main__":

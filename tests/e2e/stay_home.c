@@ -1,5 +1,5 @@
 /* Put between the build that people run and its libc while it is tested: see `Server.stays_home` in harness.py. That build
-   knows nothing of the pretend world, on purpose, so without this it would ask real services as soon as it has an owner.
+   knows nothing of the mock server, on purpose, so without this it would ask real services as soon as it has an owner.
    No name but this machine's own is looked up, and no connection leaves it. Whom it wanted is a line in STAY_HOME_LOG. */
 #include <arpa/inet.h>
 #include <errno.h>

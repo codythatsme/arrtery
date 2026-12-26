@@ -31,7 +31,7 @@ class Neighbours(Fetching):
 
     def a_later_look(self):
         """Six hours pass."""
-        self.world("clock", advance=22200)
+        self.mock("clock", advance=22200)
         self.look_again()
 
     def added(self):
@@ -41,8 +41,8 @@ class Neighbours(Fetching):
 @unittest.skipIf(os.geteuid() == 0, "nothing is closed to root")
 class Unreadable(Neighbours):
     def test_what_cannot_be_read_is_said_and_not_fetched_again(self):
-        self.world("shelve", folder=self.films, titles=["slow-thunder", "gravelmouth"], kind="film")
-        self.world("shelve", folder=self.tv, titles=["sable-junction"], kind="show")
+        self.mock("shelve", folder=self.films, titles=["slow-thunder", "gravelmouth"], kind="film")
+        self.mock("shelve", folder=self.tv, titles=["sable-junction"], kind="show")
         show = next(d for d in os.listdir(self.tv) if d.startswith("Sable"))
         film = next(d for d in os.listdir(self.films) if d.startswith("Slow"))
         closed = [self.shut(self.films, film), self.shut(self.tv, show, "Season 02")]
@@ -62,15 +62,15 @@ class Unreadable(Neighbours):
         # Whoever looks after the folders lets arrtery read them. It finds out by itself, long before six hours have passed.
         for d in closed:
             os.chmod(d, 0o755)
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="2m")
         self.eventually(lambda: self.units(ids[0])[""]["status"] == "here" and self.units(ids[1])["2x01"]["status"] == "here", wait=40)
         self.eventually(lambda: not self.health("films")["snag"] and not self.health("tv")["snag"])
         self.assertEqual([p for p in self.added() if "Copperwing" not in p], [])
 
     def test_a_drawer_that_cannot_be_read_may_hold_whatever_somebody_asks_for(self):
         """Its name says nothing about what is in it, so the owner is asked once, and the answer is about the folder."""
-        self.world("shelve", folder=os.path.join(self.films, "Kids"), titles=["slow-thunder"], kind="film")
-        self.world("shelve", folder=self.films, titles=["gravelmouth"], kind="film")
+        self.mock("shelve", folder=os.path.join(self.films, "Kids"), titles=["slow-thunder"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["gravelmouth"], kind="film")
         kids = self.shut(self.films, "Kids")
         self.look_again()
         self.assertIn("Titles that may be there wait.", self.eventually(lambda: self.health("films")["snag"])["said"])
@@ -84,7 +84,7 @@ class Unreadable(Neighbours):
         self.never(lambda: self.added(), wait=4)
         # It can be read again: that is the answer, and nobody has to give one.
         os.chmod(kids, 0o755)
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="2m")
         self.eventually(lambda: self.units(id)[""]["status"] == "here", wait=40)
         self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], [])
         # Shut again, with something else that is asked for. The owner says to wait, and thinks otherwise a day later: then it is
@@ -110,7 +110,7 @@ class Unreadable(Neighbours):
 
     def test_one_folder_of_a_show_that_cannot_be_read_keeps_nothing_else_from_its_place(self):
         """Whatever may be in it waits, and the other seasons go on: also what is finished already."""
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
         show = next(d for d in os.listdir(self.tv) if d.startswith("Kettle"))
         os.remove(next(os.path.join(self.tv, f) for f in self.on_disk(self.tv) if "S01E02" in f))
         self.put(self.tv, show + "/Extras/more/x.mkv")
@@ -125,7 +125,7 @@ class Unreadable(Neighbours):
 
 class Beside(Neighbours):
     def test_what_another_program_has_just_put_there_is_not_fetched(self):
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
         show = next(d for d in os.listdir(self.tv) if d.startswith("Kettle"))
         five = next(os.path.join(self.tv, show, "Season 02", f) for f in os.listdir(os.path.join(self.tv, show, "Season 02")) if "S02E05" in f)
         size = os.path.getsize(five)
@@ -144,7 +144,7 @@ class Beside(Neighbours):
 
     def test_nor_what_it_put_into_a_drawer(self):
         """Some sort their films, and arrtery knows how from those that are there: in folders of their own, or loose."""
-        self.world("shelve", folder=os.path.join(self.films, "Drama", "New"), titles=["slow-thunder"], kind="film")
+        self.mock("shelve", folder=os.path.join(self.films, "Drama", "New"), titles=["slow-thunder"], kind="film")
         for f in ("Kids/Gravelmouth (2016).mkv", "Kids/Marrow & Tin (2023).mkv"):
             self.put(self.films, f, 100000)
         self.look_again()
@@ -234,8 +234,8 @@ class Beside(Neighbours):
     def test_a_second_way_to_what_is_there_is_no_news(self):
         """Somebody sorts with links: one folder of a show lies elsewhere and two lead to it. When all is gone through one of them
         is followed, and the other holds nothing back for ever."""
-        away = os.path.join(self.world.home, "elsewhere")
-        self.world("shelve", folder=away, titles=["kettle-and-co"], kind="show")
+        away = os.path.join(self.mock.home, "elsewhere")
+        self.mock("shelve", folder=away, titles=["kettle-and-co"], kind="show")
         show = next(d for d in os.listdir(away) if d.startswith("Kettle"))
         os.remove(next(os.path.join(away, f) for f in self.on_disk(away) if "S01E02" in f))
         for f in (KETTLE, "Kettle and Co"):
@@ -247,8 +247,8 @@ class Beside(Neighbours):
 
     def test_copies_that_somebody_trades_are_no_question(self):
         """A season in sharper copies under other names, and one film that was really deleted."""
-        self.world("shelve", folder=self.films, titles=["slow-thunder", "gravelmouth", "copperwing"], kind="film")
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.mock("shelve", folder=self.films, titles=["slow-thunder", "gravelmouth", "copperwing"], kind="film")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
         self.look_again()
         show = next(d for d in os.listdir(self.tv) if d.startswith("Kettle"))
         old = [f for f in self.on_disk(self.tv) if "Season 02" in f]
@@ -283,8 +283,8 @@ class Beside(Neighbours):
 
     def ask_in_vain(self, title, **want):
         """Nobody has it, and arrtery knows that before anything else happens."""
-        for p in self.world("posts?title=" + title):
-            self.world("posts/" + p["id"], sites="")
+        for p in self.mock("posts?title=" + title):
+            self.mock("posts/" + p["id"], sites="")
         id = self.ask_for(title, **want)
         self.eventually(lambda: self.units(id)["1x08"]["said"] == "None available", what="it to be looked for")
         return id
@@ -298,8 +298,8 @@ class Beside(Neighbours):
         self.look_again()
         self.eventually(lambda: self.units(id)["1x07"]["status"] == "here")
         had = self.on_disk(self.tv)
-        self.world("posts/new", name="Sable.Junction.S01E08.1080p.WEB-DL.DDP5.1.H.264-LATE", title="sable-junction", units=["sable-junction/s01e08"], bytes=1900000000, posted="2026-06-01")
-        self.world("clock", advance="1h")
+        self.mock("posts/new", name="Sable.Junction.S01E08.1080p.WEB-DL.DDP5.1.H.264-LATE", title="sable-junction", units=["sable-junction/s01e08"], bytes=1900000000, posted="2026-06-01")
+        self.mock("clock", advance="1h")
         self.ready(id, "1x08")
         new = [f for f in self.on_disk(self.tv) if f not in had]
         self.assertEqual([os.path.dirname(f) for f in new], ["Sable Junction (2022) {tvdb-1}/Season 1"], new)
@@ -315,8 +315,8 @@ class Beside(Neighbours):
         self.look_again()
         self.eventually(lambda: self.units(id)["2x04"]["status"] == "here")
         for s in folders:
-            self.world("posts/new", name="Sable.Junction.S0{}E05.1080p.WEB-DL.DDP5.1.H.264-LATE".format(s), title="sable-junction", units=["sable-junction/s0{}e05".format(s)], bytes=1900000000, posted="2026-06-01")
-        self.world("clock", advance="1h")
+            self.mock("posts/new", name="Sable.Junction.S0{}E05.1080p.WEB-DL.DDP5.1.H.264-LATE".format(s), title="sable-junction", units=["sable-junction/s0{}e05".format(s)], bytes=1900000000, posted="2026-06-01")
+        self.mock("clock", advance="1h")
         for s, folder in folders.items():
             self.ready(id, "{}x05".format(s))
             self.assertEqual([os.path.dirname(f) for f in self.on_disk(self.tv) if "S0{}E05".format(s) in f], ["Sable Junction (2022)/" + folder])

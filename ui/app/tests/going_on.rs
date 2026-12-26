@@ -181,9 +181,7 @@ fn the_page_of_a_title_asks_for_its_password_as_well() {
 /// folders are, and there the other answer is.
 #[test]
 fn whoever_said_to_wait_for_a_folder_may_think_otherwise() {
-    let waits = |f: &mut serde_json::Value| {
-        f["said"] = "Folder “Kids” is unreadable".into()
-    };
+    let waits = |f: &mut serde_json::Value| f["said"] = "Folder “Kids” is unreadable".into();
     let stage = Stage::new(&[
         ("GET /api/titles/31", with("title.wanted.json", waits)),
         ("GET /api/questions", Says::File("questions.none.json")),
@@ -363,11 +361,7 @@ fn the_news_goes_back_as_far_as_there_is_any() {
 fn a_password_is_tried_and_kept_when_it_did_not_get_there() {
     let stage = Stage::new(&[("GET /api/questions", question(0)), ("POST /api/questions/p41", Says::Nothing)]);
     let mut rt = open(&stage, Route::Home);
-    press(
-        &mut rt,
-        "link",
-        "Password needed. Everything Maud Buried",
-    );
+    press(&mut rt, "link", "Password needed. Everything Maud Buried");
     press(&mut rt, "button", "Try");
     assert!(sent(&stage, Method::Post).is_empty(), "nothing is no password");
     assert_eq!(focus(&rt), "Password");

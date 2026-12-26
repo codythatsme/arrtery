@@ -45,9 +45,9 @@ class Watched(Library):
         super(Library, self).setUp()
         self.usenet = (self.kind or __import__("clients").client)(self)
         self.usenet.set(seconds=1)
-        self.world("shelve", folder=self.films, titles=list(self.films_there), kind="film")
-        self.world("shelve", folder=self.tv, titles=list(self.shows_there), kind="show")
-        self.world("library", films=self.films, tv=self.tv)
+        self.mock("shelve", folder=self.films, titles=list(self.films_there), kind="film")
+        self.mock("shelve", folder=self.tv, titles=list(self.shows_there), kind="show")
+        self.mock("library", films=self.films, tv=self.tv)
         # Something half done by somebody else, an empty folder, and subtitles that belong to no video.
         self.put(self.films, "Slow Thunder (2013)/.Slow Thunder.partial~", 5)
         self.put(self.films, "nothing in here/x", 1)
@@ -64,7 +64,7 @@ class Watched(Library):
     def picture(self):
         """Every file and folder of the library and of the downloaders, and everything about each that a change would show in."""
         out = {}
-        for top in (self.films, self.tv, os.path.join(self.world.home, "downloads")):
+        for top in (self.films, self.tv, os.path.join(self.mock.home, "downloads")):
             for d, folders, files in os.walk(top):
                 for path in [d] + [os.path.join(d, f) for f in files + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
                     s = os.lstat(path)
@@ -73,7 +73,7 @@ class Watched(Library):
 
     def acted(self, since=0):
         """The requests that changed something anywhere."""
-        return ["{} {} {} {}".format(r["service"], r["method"], r["path"], (r["body"] or "")[:200]) for r in self.world("requests?since={}".format(since)) if not only_asks(r)]
+        return ["{} {} {} {}".format(r["service"], r["method"], r["path"], (r["body"] or "")[:200]) for r in self.mock("requests?since={}".format(since)) if not only_asks(r)]
 
     def only(self, on):
         return self.api("PUT", "/api/looking", {"only": on})
@@ -81,7 +81,7 @@ class Watched(Library):
     def everything(self):
         """Folders, and one of each kind of thing that can be connected."""
         self.choose()
-        w = self.world
+        w = self.mock
         for s in ("newznab", "torznab", "sabnzbd", "qbittorrent"):
             self.ids[s] = self.connect(self.FORMS.get(s, (s,))[0], s)
         tried = self.api("POST", "/api/connections/try", {"part": "webhook", "settings": {"address": w.address + "/hook/phone", "kind": "Something else"}})
@@ -109,14 +109,14 @@ class OnlyLooking(Watched):
         self.settled()
         self.assertEqual(self.title("Slow Thunder")["status"], "here")
         film, show = self.ask_for("copperwing"), self.ask_for("sable-junction", want="season", season=1)
-        self.world("watchlist", who="rowan", title="marrow-and-tin")
+        self.mock("watchlist", who="rowan", title="marrow-and-tin")
         said = self.would(film)
         self.assertRegex(said, r"^Would download with SABnzbd: “Copperwing\.2025\..*”, \d.* GB\.$")
         self.would(show, "1x01")
         self.eventually(lambda: self.title("Marrow & Tin"), wait=40, what="the watchlist to be read")
         # It is in the news once, however often it was worked out.
         for _ in range(3):
-            self.world("clock", advance="7h")
+            self.mock("clock", advance="7h")
             time.sleep(2)
         self.assertEqual(self.news().count(said), 1, self.news())
         self.assertEqual(self.orders()["now"], [])
@@ -133,7 +133,7 @@ class OnlyLooking(Watched):
         # A restart does not make it forget.
         self.server.restart(gently=True)
         self.assertIs(self.api("GET", "/api/looking")["only"], True)
-        self.world("clock", advance="26h")
+        self.mock("clock", advance="26h")
         time.sleep(4)
         self.assertEqual(self.acted(), [])
         self.assertEqual(self.server.changed(), [])
@@ -172,7 +172,7 @@ class OnlyLooking(Watched):
         self.assertEqual(len(copies), 3, copies)
         self.would(film)
         for _ in range(28):
-            self.world("clock", advance="6h")
+            self.mock("clock", advance="6h")
             time.sleep(0.4)
         self.assertEqual(said(), first)
         self.assertEqual({u["next_try"] for u in self.units(show).values() if u["status"] == "wanted"}, {None})
@@ -194,7 +194,7 @@ class OnlyLooking(Watched):
 
     def test_a_folder_it_may_not_write_in_is_no_trouble_until_it_is_to_do_more(self):
         self.only(True)
-        self.world("shelve", folder=self.films, titles=["slow-thunder"])
+        self.mock("shelve", folder=self.films, titles=["slow-thunder"])
         os.chmod(self.films, 0o555)
         self.addCleanup(os.chmod, self.films, 0o755)
         if os.access(self.films, os.W_OK):
@@ -239,7 +239,7 @@ class OnlyLooking(Watched):
         film = self.ask_for("copperwing")
         self.ready(film)
         self.eventually(lambda: [p for p in self.texts() if "Copperwing" in p], wait=60, what="subtitles for the new one")
-        self.world("clock", advance="7h")
+        self.mock("clock", advance="7h")
         time.sleep(3)
         self.assertEqual([p for p in self.texts() if "Copperwing" not in p], had)
 
@@ -254,9 +254,9 @@ class OnlyLooking(Watched):
         self.only(True)
         # Whoever was in the middle of something lets go of it.
         self.settles(lambda: (len(self.acted()), len(self.server.changed())), still=4, what="everybody to let go")
-        since, seen, before = self.world.asked()[-1]["n"], len(self.server.changed()), self.picture()
+        since, seen, before = self.mock.asked()[-1]["n"], len(self.server.changed()), self.picture()
         self.usenet.set(seconds=1)
-        self.world("clock", advance="3h")
+        self.mock("clock", advance="3h")
         time.sleep(4)
         self.assertEqual(self.acted(since), [])
         self.assertEqual(self.server.changed()[seen:], [])

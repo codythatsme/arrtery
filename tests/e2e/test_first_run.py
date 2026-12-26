@@ -1,4 +1,4 @@
-"""The whole of setup in a real browser, by touch, against the real server and the pretend world."""
+"""The whole of setup in a real browser, by touch, against the real server and the mock server."""
 import os
 import unittest
 
@@ -16,10 +16,10 @@ class FirstRun(E2E):
     def test_from_nothing_to_an_evening_on_the_sofa(self):
         """What somebody does who has an old and untidy collection: all of setup, with a restart in the middle of it, a
         first day, the questions only they can answer, and a look around. Every step leaves a picture in out/ui/."""
-        made = self.world("mess", films=self.films, tv=self.tv)["made"]
-        self.world("library", films=self.films, tv=self.tv, scan=True)
+        made = self.mock("mess", films=self.films, tv=self.tv)["made"]
+        self.mock("library", films=self.films, tv=self.tv, scan=True)
         for service in ("tmdb", "tvmaze"):
-            self.world("trouble", service=service, how="slow", seconds=1)
+            self.mock("trouble", service=service, how="slow", seconds=1)
         self.play("first-half")
         self.server.restart()
         self.play("second-half")

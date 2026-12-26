@@ -105,16 +105,16 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         (!rows.is_empty()).then(|| col().key(key).role("list").label(words).w_full().gap(20.0).children(rows))
     };
     let asking: Vec<El> = asking.into_iter().map(|o| whole(m, l, o)).collect();
-    left = left
-        .child_if(if only_asking { first("Waiting for you", "Waiting for you", asking) } else { list("Waiting for you", asking) })
-        .child_if(first("moving", "On its way", moving.into_iter().map(|o| whole(m, l, o)).collect()))
-        .child_if(list("Queued", waiting.into_iter().map(|o| whole(m, l, o)).collect()))
-        .child_if(list("Searching", looking.into_iter().map(|n| next(m, l, n, now)).collect()))
-        .child_if(orders.map(|o| o.more).filter(|n| *n > 0).map(|n| {
-            l.small(format!("{} more title{}", words::thousands(n as i64), if n == 1 { "" } else { "s" })).key("more-looking")
-        }))
-        .child_if(better)
-        .child_if(strays);
+    left =
+        left.child_if(if only_asking { first("Waiting for you", "Waiting for you", asking) } else { list("Waiting for you", asking) })
+            .child_if(first("moving", "On its way", moving.into_iter().map(|o| whole(m, l, o)).collect()))
+            .child_if(list("Queued", waiting.into_iter().map(|o| whole(m, l, o)).collect()))
+            .child_if(list("Searching", looking.into_iter().map(|n| next(m, l, n, now)).collect()))
+            .child_if(orders.map(|o| o.more).filter(|n| *n > 0).map(|n| {
+                l.small(format!("{} more title{}", words::thousands(n as i64), if n == 1 { "" } else { "s" })).key("more-looking")
+            }))
+            .child_if(better)
+            .child_if(strays);
     let news = news(m, l, now);
     let page = if nothing {
         // With nothing beside it the news would hang in half the page.
@@ -270,16 +270,18 @@ fn whole(m: &Model, l: &Look, o: &Order) -> El {
                 .go(l, move |m: &mut Model, tx: &mut Tx| m.drop_order(&id, next, tx))
         };
         out = out.child(
-            under(l).child(facts(l, [("Downloader", grabber(m, o)), ("Started", words::capital(&since)), ("Upload", o.name.clone())])).child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(8.0)
-                    .child(button("another", "Try another copy", true))
-                    .child(choose(l, &o.title, o.unit, &what))
-                    .child(button("stop", "Stop", false))
-                    .child(page_of(l, &o.title)),
-            ),
+            under(l)
+                .child(facts(l, [("Downloader", grabber(m, o)), ("Started", words::capital(&since)), ("Upload", o.name.clone())]))
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(8.0)
+                        .child(button("another", "Try another copy", true))
+                        .child(choose(l, &o.title, o.unit, &what))
+                        .child(button("stop", "Stop", false))
+                        .child(page_of(l, &o.title)),
+                ),
         );
     }
     out

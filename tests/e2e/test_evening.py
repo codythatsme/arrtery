@@ -1,5 +1,5 @@
 """An evening with the app: asking for something, following it, answering what it asks, and seeing it arrive. In a real
-browser, against the real server and the pretend world."""
+browser, against the real server and the mock server."""
 import hashlib
 import json
 import unittest
@@ -22,15 +22,15 @@ class Evening(Fetching):
 
     def at_the_client(self, **ask):
         """Somebody uses the client by themselves."""
-        s = self.world.key("sabnzbd")
+        s = self.mock.key("sabnzbd")
         url = s["address"] + "/api?" + urllib.parse.urlencode(dict(ask, apikey=s["key"], output="json"))
         with urllib.request.urlopen(url, timeout=10) as answer:
             return json.load(answer)
 
     def by_hand(self, title):
         """Downloads something without arrtery. Answers the name it was posted under."""
-        post = self.world("posts", title=title, look=1080, group="HARBR")[0]
-        site = self.world.key("newznab")
+        post = self.mock("posts", title=title, look=1080, group="HARBR")[0]
+        site = self.mock.key("newznab")
         guid = hashlib.sha1(("newznab" + post["id"]).encode()).hexdigest()[:32]
         self.assertTrue(self.at_the_client(mode="addurl", name="{}/api?t=get&id={}&apikey={}".format(site["address"], guid, site["key"]))["nzo_ids"])
         return post["name"]
@@ -39,7 +39,7 @@ class Evening(Fetching):
         return {t["title"]: t for t in self.api("GET", "/api/titles")["titles"]}
 
     def test_a_locked_film_is_opened_with_a_word(self):
-        self.world("posts", title="slow-thunder", trouble="locked", password="tide 42")
+        self.mock("posts", title="slow-thunder", trouble="locked", password="tide 42")
         self.play("evening")
         self.assertEqual(self.titles()["Slow Thunder"]["status"], "here")
         self.no_strangers()
@@ -75,14 +75,14 @@ class Together(Wishes):
         plex = self.plex()
         # What was watched before arrtery came, and on the evenings since.
         for who, unit, at, times in (("imke", "kettle-and-co/s01e01", "2026-12-20T20:00:00Z", 1), ("teodor", "slow-thunder", "2026-12-21T19:00:00Z", 1)):
-            self.world("watched", who=who, unit=unit, at=at, times=times)
+            self.mock("watched", who=who, unit=unit, at=at, times=times)
         self.ready(plex)
-        self.world("watchlist", who="imke", title="moth-department")
-        self.world("watchlist", who="teodor", title="grandmother-moon")
+        self.mock("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="teodor", title="grandmother-moon")
         self.lists()
         self.eventually(lambda: len(self.wants()) == 2 and all(w["about_bytes"] and w["title"]["poster"] for w in self.wants()), what="both to be asked about")
-        self.world("watching", who="imke", unit="kettle-and-co/s02e03", at=120, player="Kitchen", product="TV App", captions="nl")
-        self.world("watching", who="teodor", unit="copperwing", at=600, away=True, delivery="convert", sound="convert", kbps=3000, player="Phone", paused=True)
+        self.mock("watching", who="imke", unit="kettle-and-co/s02e03", at=120, player="Kitchen", product="TV App", captions="nl")
+        self.mock("watching", who="teodor", unit="copperwing", at=600, away=True, delivery="convert", sound="convert", kbps=3000, player="Phone", paused=True)
         self.shown(2)
         self.play("evening-together")
         self.assertEqual((self.names(), self.names("declined")), ([], [("imke.osei", "The Moth Department")]))

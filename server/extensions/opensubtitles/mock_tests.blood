@@ -1,0 +1,73 @@
+/// The same layer over the real libcurl, against tools/mock.
+namespace opensubtitles
+
+const KEY: str = "mock-opensubtitles-key"
+const PASSWORD: str = "mock-password"
+
+layer Rig(base: str): trial.Stage, trial.Shelf needs { arrtery.Web } {
+    fn hide(on: bool) -> () { trouble(base, if on { "\"away\"" } else { "\"fine\"" }) }
+    fn refuse(on: bool) -> () { trouble(base, if on { "\"refuse\"" } else { "\"fine\"" }) }
+    fn stumble(on: bool) -> () { trouble(base, if on { "\"error\", \"after\": 1" } else { "\"fine\"" }) }
+    fn secrets() -> Vec<str> { [KEY, PASSWORD, "fakes.opensubtitles.token"] }
+    fn tick() -> () {}
+    fn known() -> arrtery.Heard { arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Slow Thunder", year: .Some(2013), ids: number_of(base, "slow-thunder") }, file: "x.mkv" } }
+    fn second() -> str { "es" }
+    fn unknown() -> arrtery.Heard { arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Nobody ever made this", ids: [arrtery.Pair { key: "imdb", value: "tt77" }] }, file: "x.mkv" } }
+    fn use_up(on: bool) -> () { let _ = try mock.tell(base, "limits", "{\"service\": \"opensubtitles\", \"downloads\": ${if on { 0u32 } else { 20 }}}") }
+}
+fn trouble(base: str, how: str) needs { arrtery.Web } { let _ = try mock.tell(base, "trouble", "{\"service\": \"opensubtitles\", \"how\": $how}") }
+fn number_of(base: str, title: str) -> Vec<arrtery.Pair> needs { arrtery.Web } {
+    let said = mock.look(base, "titles/$title") ?? "{}"
+    let doc = std.json.Doc.parse(said) ?? return []
+    [arrtery.Pair { key: "imdb", value: arrtery.text(doc.root(), "imdb") }]
+}
+fn at_mock() -> arrtery.Kit {
+    let all: Map<str, str> = Map.new()
+    all.insert("name", "rowanhale")
+    all.insert("password", PASSWORD.clone())
+    arrtery.Kit { settings: all, home: "", roots: [] }
+}
+
+test "OpenSubtitles keeps the laws of subtitles" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { mock.Into(base) } {
+            provide { Desk.Shared(KEY), Rig(base) } { provide { Opensubtitles(at_mock()) } {
+                let r = try trial.subtitles()
+                assert (match r { .Ok(_) => "", .Err(b) => "${b.law}: ${b.saw}" }) == ""
+            } }
+            assert mock.look(base, "requests?unknown=1")?.trim() == "[]"
+            // Sent tidy, or every search would take two questions.
+            assert !mock.look(base, "requests?service=opensubtitles")?.contains("\"status\": 301")
+        } }
+    }
+}
+test "the subtitles of a very file, on the host of somebody who pays, and again a day later" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { mock.Into(base) } {
+            let _ = mock.tell(base, "limits", "{\"service\": \"opensubtitles\", \"vip\": 1}")?
+            let posts = std.json.Doc.parse("{\"all\": ${mock.look(base, "posts?title=slow-thunder&look=1080&group=HARBR")?}}")?
+            let ids = arrtery.gather(posts.root(), "all", { p => .Some((arrtery.text(p, "id"), arrtery.text(p, "name"))) })
+            let whole = std.json.Doc.parse("{\"all\": ${mock.look(base, "posts/${ids[0].0}?video=1")?}}")?
+            let video = arrtery.gather(whole.root(), "all", { p => .Some((arrtery.text(p, "video"), arrtery.text(p, "moviehash"))) })
+            let bytes = std.enc.base64_decode_vec(video[0].0, .Standard)?
+            provide { Desk.Shared(KEY) } { provide { Opensubtitles(at_mock()) } {
+                let print = arrtery.Subtitles.print(bytes.len(), bytes.slice(0, 65_536), bytes.slice(bytes.len() - 65_536, bytes.len()))
+                assert print == video[0].1
+                let about = arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Slow Thunder", ids: number_of(base, "slow-thunder") }, file: "x.mkv", print }
+                let found = arrtery.Subtitles.find(about, ["en"])?
+                assert found[0].exact && found[0].title == ids[0].1 && !found[found.len() - 1].exact && !found.any({ c => c.title.contains("machine translation") })
+                assert std.text.from_utf8_lossy(arrtery.Subtitles.fetch(found[0].key)?).contains(" --> ")
+                let _ = mock.tell(base, "clock", "{\"advance\": \"25h\"}")?
+                assert arrtery.Subtitles.fetch(found[0].key)?.len() > 100
+            } }
+            let all = mock.look(base, "requests?service=opensubtitles")?
+            assert all.contains("vip-api.opensubtitles.com") && !all.contains("\"status\": 301")
+            let logins = std.json.Doc.parse("{\"all\": ${mock.look(base, "requests?service=opensubtitles&path=/login")?}}")?
+            assert arrtery.gather(logins.root(), "all", { q => .Some(arrtery.text(q, "n")) }).len() == 2
+        } }
+    }
+}

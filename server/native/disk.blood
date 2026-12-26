@@ -125,12 +125,12 @@ pub layer Disk.Real: Disk needs { C } {
 
 /// For tests: real files below `top`, a temporary folder, where every folder directly in it is a disk of its own with
 /// as much room as the test says. Between two of them nothing can be linked or renamed.
-pub layer Disk.Pretend(top: str): Disk, Drives needs { C } {
+pub layer Disk.Mock(top: str): Disk, Drives needs { C } {
     let free: std.sync.Mutex<Map<str, u64>> = std.sync.Mutex.new<Map<str, u64>>(Map.new())
     defer forget_drives(move free)
     fn room(path: str) -> Room fails { DiskTrouble } {
         real_room(path)?
-        Room { free: free_on(free, drive_of(top, path)), total: PRETEND_TOTAL }
+        Room { free: free_on(free, drive_of(top, path)), total: MOCK_TOTAL }
     }
     fn may_write(path: str) -> bool fails { DiskTrouble } { real_may_write(path)? }
     fn together(a: str, b: str) -> bool fails { DiskTrouble } { real_together(a, b)? && drive_of(top, a) == drive_of(top, b) }
@@ -163,10 +163,10 @@ pub layer Disk.Pretend(top: str): Disk, Drives needs { C } {
     fn set_free(drive: str, bytes: u64) { free.with { mut m => m.insert(drive.clone(), bytes) } }
 }
 
-/// What a test may do to the disks of `Disk.Pretend`.
+/// What a test may do to the disks of `Disk.Mock`.
 pub shareable service Drives { fn set_free(drive: str, bytes: u64) }
 
-priv const PRETEND_TOTAL: u64 = 1_000_000_000_000
+priv const MOCK_TOTAL: u64 = 1_000_000_000_000
 priv fn drive_of(top: str, path: str) -> str {
     if !path.starts_with("$top/") { return "" }
     let below = path[top.len() + 1..]
@@ -174,10 +174,10 @@ priv fn drive_of(top: str, path: str) -> str {
     below[..at].clone()
 }
 priv fn one_drive(top: str, from: str, to: str) fails { DiskTrouble } { if drive_of(top, from) != drive_of(top, to) { fail disk_trouble(4_000, to) } }
-priv fn free_on(free: std.sync.Mutex<Map<str, u64>>, drive: str) -> u64 { free.with { mut m => m.get_cloned(drive) ?? PRETEND_TOTAL } }
+priv fn free_on(free: std.sync.Mutex<Map<str, u64>>, drive: str) -> u64 { free.with { mut m => m.get_cloned(drive) ?? MOCK_TOTAL } }
 priv fn take_from(free: std.sync.Mutex<Map<str, u64>>, drive: str, bytes: u64) {
     free.with { mut m =>
-        let left = m.get_cloned(drive) ?? PRETEND_TOTAL
+        let left = m.get_cloned(drive) ?? MOCK_TOTAL
         m.insert(drive.clone(), left - std.num.min(left, bytes))
     }
 }

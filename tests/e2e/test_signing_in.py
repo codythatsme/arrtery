@@ -89,8 +89,8 @@ class FirstHour(E2E):
     """arrtery cannot see who is asking, so a stranger who comes later finds the door shut."""
     def test_after_an_hour_it_wants_to_be_restarted(self):
         self.assertIn("within the hour", self.server.tail())
-        self.world("clock", advance="59m")
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="59m")
+        self.mock("clock", advance="2m")
         a = self.api.ask("POST", "/api/setup/owner", OWNER)
         self.assertEqual((a.status, a.json["error"]["code"]), (403, "too_late"))
         self.assertIn("Restart it", a.json["error"]["said"])
@@ -99,7 +99,7 @@ class FirstHour(E2E):
         self.owner()
 
     def test_just_in_time(self):
-        self.world("clock", advance="58m")
+        self.mock("clock", advance="58m")
         self.owner()
 
 
@@ -264,7 +264,7 @@ class Sessions(E2E):
         idle = Client(self.server)
         idle("POST", "/api/session", OWNER)
         for _ in range(3):
-            self.world("clock", advance="40d")
+            self.mock("clock", advance="40d")
             a = self.api.ask("GET", "/api/owner")
             self.assertEqual(a.status, 200)
             self.assertIn("Max-Age=5184000", a.headers["Set-Cookie"])
@@ -272,13 +272,13 @@ class Sessions(E2E):
         self.assertFalse(idle("GET", "/api/state")["signed_in"])
         # However often it is used, after a year it is over.
         for _ in range(7):
-            self.world("clock", advance="40d")
+            self.mock("clock", advance="40d")
             self.api.ask("GET", "/api/state")
         self.assertFalse(self.api("GET", "/api/state")["signed_in"])
 
     def test_a_clock_that_was_wrong_for_a_moment_signs_nobody_out(self):
         self.owner()
-        self.world("clock", set="1970-01-02T00:00:00Z")
+        self.mock("clock", set="1970-01-02T00:00:00Z")
         self.assertTrue(self.api("GET", "/api/state")["signed_in"])
 
     def test_another_password_ends_all_other_sessions(self):
@@ -335,7 +335,7 @@ class Slowing(E2E):
 
     def test_guessing_gets_slower_and_the_owner_still_gets_in(self):
         self.owner()
-        self.world("clock", stop=1)
+        self.mock("clock", stop=1)
         stranger = Client(self.server)
         self.assertEqual([self.wrong(stranger).status for _ in range(6)], [401] * 6)
         a = self.wrong(stranger)
@@ -350,12 +350,12 @@ class Slowing(E2E):
         # And nobody waits longer than a minute.
         for _ in range(12):
             self.wrong(stranger)
-            self.world("clock", advance=61)
+            self.mock("clock", advance=61)
         self.assertEqual(stranger.ask("POST", "/api/session", OWNER).status, 200)
 
     def test_a_cookie_somebody_made_up_does_not_help(self):
         self.owner()
-        self.world("clock", stop=1)
+        self.mock("clock", stop=1)
         for n in range(8):
             stranger = Client(self.server)
             stranger.cookies = {next(k for k in self.api.cookies if k.startswith("arrtery_known-")): "browser{}.{}".format(n, "A" * 43)}
@@ -364,7 +364,7 @@ class Slowing(E2E):
 
     def test_another_name_each_time_does_not_help(self):
         self.owner()
-        self.world("clock", stop=1)
+        self.mock("clock", stop=1)
         stranger = Client(self.server)
         seen = [self.wrong(stranger, name="name {}".format(n)).status for n in range(34)]
         self.assertEqual(seen[:30], [401] * 30)

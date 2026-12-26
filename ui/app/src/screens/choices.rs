@@ -60,8 +60,7 @@ pub fn odd(m: &Model, l: &Look) -> Option<El> {
     let (what, looks) = if kind == Kind::Film { ("films", "shows") } else { ("shows", "films") };
     let name = m.folder(kind).and_then(|f| f.path.rsplit('/').next().filter(|n| !n.is_empty()).map(|n| format!("“{n}”")));
     let both = m.folder(Kind::Show).is_some() && m.folder(Kind::Film).is_some();
-    let said =
-        format!("{} is set for {what} but holds {looks}", name.unwrap_or_else(|| "A folder".into()));
+    let said = format!("{} is set for {what} but holds {looks}", name.unwrap_or_else(|| "A folder".into()));
     let swap = if both { "Swap folders".to_owned() } else { format!("Use for {looks}") };
     Some(
         col().key("odd").w_full().max_w(720.0).gap(12.0).child(notice(l, "said", Some("Folders swapped?"), &said)).child(
@@ -70,11 +69,7 @@ pub fn odd(m: &Model, l: &Look) -> Option<El> {
                 .flex_wrap()
                 .gap(8.0)
                 .child(Button::new("swap", swap, Loud::Main).small().busy(m.draft.busy).go(l, |m: &mut Model| m.swap_folders()))
-                .child(
-                    Button::new("right", "Keep", Loud::Soft)
-                        .small()
-                        .go(l, move |m: &mut Model| m.folder_is_right(kind)),
-                ),
+                .child(Button::new("right", "Keep", Loud::Soft).small().go(l, move |m: &mut Model| m.folder_is_right(kind))),
         ),
     )
 }
@@ -336,19 +331,9 @@ pub fn folders(m: &Model, l: &Look) -> El {
         } else if let Some(said) = folder.and_then(|f| f.said.as_deref()) {
             whole = whole.child(notice(l, "said", None, said));
         } else if folder.is_some_and(|f| !f.there) {
-            whole = whole.child(notice(
-                l,
-                "said",
-                None,
-                "Folder missing",
-            ));
+            whole = whole.child(notice(l, "said", None, "Folder missing"));
         } else if folder.is_some_and(|f| !f.writable) && !m.only_looks() {
-            whole = whole.child(notice(
-                l,
-                "said",
-                None,
-                "No permission to write here",
-            ));
+            whole = whole.child(notice(l, "said", None, "No permission to write here"));
         }
         if let Some(u) = folder.filter(|f| f.there).and_then(|f| f.unread.as_ref()) {
             whole = whole.child(notice(l, "unread", None, &u.said));
@@ -391,9 +376,7 @@ pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
     if let Some(browse) = &slot.value {
         here.clone_from(&browse.path);
         if let Some(up) = &browse.up {
-            list = list
-                .child(row_of("up".into(), &icons::UP, "Up".into(), format!("Up, to {up}"), up.clone()))
-                .child(hair(l));
+            list = list.child(row_of("up".into(), &icons::UP, "Up".into(), format!("Up, to {up}"), up.clone())).child(hair(l));
         }
         for folder in &browse.folders {
             list = list.child(row_of(
@@ -437,13 +420,10 @@ pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
                     .go(l, |m: &mut Model| m.make_both()),
             );
         }
-        make = make.child(ways.child(Button::new("make-one", "New folder", Loud::Soft).small().go(
-            l,
-            |m: &mut Model, tx: &mut Tx| {
-                m.draft.new_folder = Some(TextEdit::default());
-                to_field("new-folder", tx);
-            },
-        )));
+        make = make.child(ways.child(Button::new("make-one", "New folder", Loud::Soft).small().go(l, |m: &mut Model, tx: &mut Tx| {
+            m.draft.new_folder = Some(TextEdit::default());
+            to_field("new-folder", tx);
+        })));
     }
     if let Some(failed) = &slot.failed {
         list = list.child(notice(l, "failed", None, &failed.said()));
@@ -495,9 +475,7 @@ pub fn quality(m: &Model, l: &Look) -> El {
             }
         }
     };
-    let room = |free: Option<u64>, c: Choice| {
-        free.zip(gb_of(q, c)).map(|(free, gb)| format!("Room for about {}", hours_in(free, gb)))
-    };
+    let room = |free: Option<u64>, c: Choice| free.zip(gb_of(q, c)).map(|(free, gb)| format!("Room for about {}", hours_in(free, gb)));
     body = body.child(weigh(l, q, "Shows", tv, room(own(for_tv), tv), set(Kind::Show))).child(hair(l)).child(weigh(
         l,
         q,
@@ -507,11 +485,8 @@ pub fn quality(m: &Model, l: &Look) -> El {
         set(Kind::Film),
     ));
     if let (Some(free), Some(a), Some(b)) = (shared, gb_of(q, tv), gb_of(q, films)) {
-        body = body.child(hair(l)).child(l.soft(format!(
-            "Room for about {} of shows or {} of films",
-            hours_in(free, a),
-            hours_in(free, b)
-        )));
+        body =
+            body.child(hair(l)).child(l.soft(format!("Room for about {} of shows or {} of films", hours_in(free, a), hours_in(free, b))));
     }
     body
 }

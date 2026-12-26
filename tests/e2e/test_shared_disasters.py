@@ -15,13 +15,13 @@ class TheSharingClient(TheClient):
 
     def setUp(self):
         super().setUp()
-        self.complete = os.path.join(self.world.home, "torrents", "qbittorrent")
+        self.complete = os.path.join(self.mock.home, "torrents", "qbittorrent")
         # That minute is a real one. With ten minutes passing in it, what is not listed yet would count as stuck before it counts as
         # gone, and another copy would be on its way.
-        self.world("clock", pace=3)
+        self.mock("clock", pace=3)
 
     def client(self, **change):
-        return self.world("qbittorrent", **change)
+        return self.mock("qbittorrent", **change)
 
     def waiting(self):
         return [t for t in self.torrents() if not t["done"]]
@@ -35,7 +35,7 @@ class TheSharingClient(TheClient):
         self.at_the_client(1)
         self.client(full=True)
         self.assertIn("full", self.eventually(lambda: "full" in self.said(a).lower() and self.said(a), wait=20).lower())
-        self.world("clock", advance="2d")
+        self.mock("clock", advance="2d")
         time.sleep(1)
         self.client(full=False)
         self.well()

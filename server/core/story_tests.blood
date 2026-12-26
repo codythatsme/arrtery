@@ -2,12 +2,12 @@
 namespace core
 
 /// `packs`: the files in a post, for one that has more than a single video of its own name.
-struct Tale { house: House, pages: Pages, client: pretend.Client, wants: Vec<Want>, now: u64, hunts: Vec<Hunt>, packs: Vec<(str, Vec<str>)> = [] }
+struct Tale { house: House, pages: Pages, client: fakes.Client, wants: Vec<Want>, now: u64, hunts: Vec<Hunt>, packs: Vec<(str, Vec<str>)> = [] }
 
 fn Tale.around(t: Tale) -> Around {
     Around {
         wants: t.wants.clone(), files: t.house.films.clone(), orders: t.pages.orders.filter({ o => o.is_open() }), hunts: t.hunts.clone(),
-        desks: [Desk { id: HANDS, accepts: [pretend.KIND.clone()], met: true }], names: [arrtery.Pair { key: "1", value: "Downloader" }],
+        desks: [Desk { id: HANDS, accepts: [fakes.KIND.clone()], met: true }], names: [arrtery.Pair { key: "1", value: "Downloader" }],
     }
 }
 fn Tale.how(t: Tale, x: Unit) -> Status { status(t.house.title, x, t.around(), t.now) }
@@ -20,7 +20,7 @@ fn Tale.turn(mut t: Tale, offers: Vec<Candidate>) -> () {
         title: t.house.title.clone(), units: t.house.units.clone(), needed: needed(t.house.title, t.house.units, a, t.now), have: t.house.films.clone(),
         choice: Quality.default().of(t.house.title.name.kind, .None), tried: t.pages.tried(t.house.title.id), desks: a.desks.clone(), now: t.now,
     }
-    let parcels = offers.map({ c => (c.offer.key.clone(), pretend.parcel(c.offer.key)) })
+    let parcels = offers.map({ c => (c.offer.key.clone(), fakes.parcel(c.offer.key)) })
     t.client.tick()
     // The fake client finishes jobs in its own head. This is its disk.
     for i in t.client.items {
@@ -33,27 +33,27 @@ fn Tale.turn(mut t: Tale, offers: Vec<Candidate>) -> () {
     }
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut t.pages, move Pages {}))
     let house = std.sync.Shared.new_mutex(std.mem.replace(mut t.house, move an_empty_house()))
-    let client = std.sync.Shared.new_mutex(std.mem.replace(mut t.client, move pretend.Client {}))
-    provide { Ledger.Memory(pages), House.Disk(house), House.Library(house), House.Names(house), Shelf.Filing, Stall(parcels), pretend.Pretend(client) } {
+    let client = std.sync.Shared.new_mutex(std.mem.replace(mut t.client, move fakes.Client {}))
+    provide { Ledger.Memory(pages), House.Disk(house), House.Library(house), House.Names(house), Shelf.Filing, Stall(parcels), fakes.Fake(client) } {
         let _ = order_best(mut b, offers, decide(b, offers)) ?? Placed {}
         let _ = tend(HANDS, "a1", t.now)
     }
     t.pages = std.sync.Shared.with_mutex(pages) { mut x => std.mem.replace(mut x, move Pages {}) }
     t.house = std.sync.Shared.with_mutex(house) { mut x => std.mem.replace(mut x, move an_empty_house()) }
-    t.client = std.sync.Shared.with_mutex(client) { mut x => std.mem.replace(mut x, move pretend.Client {}) }
+    t.client = std.sync.Shared.with_mutex(client) { mut x => std.mem.replace(mut x, move fakes.Client {}) }
     std.sync.Shared.release_mutex(move pages)
     std.sync.Shared.release_mutex(move house)
     std.sync.Shared.release_mutex(move client)
 }
 fn an_offer(key: str, units: Vec<UnitId>) -> Candidate {
     let c = a_post(key, units)
-    c.offer.kind = pretend.KIND.clone()
+    c.offer.kind = fakes.KIND.clone()
     c
 }
 
 test "somebody asks for a show: the dead upload is set aside, the next one arrives, and every step says what it is" {
     let h = a_house()
-    let t = Tale { house: move h, pages: Pages {}, client: pretend.Client {}, wants: [], now: JAN, hunts: [] }
+    let t = Tale { house: move h, pages: Pages {}, client: fakes.Client {}, wants: [], now: JAN, hunts: [] }
     let one = t.house.units[0].clone()
     t.house.units = [one.clone()]
     let offers: Vec<Candidate> = [an_offer("dead-H.S01E01", [u(101)]), an_offer("good-H.S01E01", [u(101)])]
@@ -89,7 +89,7 @@ test "somebody asks for a show: the dead upload is set aside, the next one arriv
 test "stopped after a file was put in its place and before anybody was told, it is told all the same, once" {
     let h = a_house()
     h.units.truncate(1)
-    let t = Tale { house: move h, pages: Pages {}, client: pretend.Client {}, wants: [], now: JAN, hunts: [] }
+    let t = Tale { house: move h, pages: Pages {}, client: fakes.Client {}, wants: [], now: JAN, hunts: [] }
     t.wants = [a_want(t.house.title, .All, JAN)]
     let offers: Vec<Candidate> = [an_offer("good-H.S01E01", [u(101)])]
     for _ in 0..9 {
@@ -109,7 +109,7 @@ test "stopped after a file was put in its place and before anybody was told, it 
 fn a_pack_with_a_riddle() -> (Tale, Vec<Candidate>) {
     let h = a_house()
     h.units.truncate(3)
-    let t = Tale { house: move h, pages: Pages {}, client: pretend.Client {}, wants: [], now: JAN, hunts: [] }
+    let t = Tale { house: move h, pages: Pages {}, client: fakes.Client {}, wants: [], now: JAN, hunts: [] }
     t.wants = [a_want(t.house.title, .All, JAN)]
     t.packs = [("good-H.S01", ["H.S01E01.mkv", "H.S01E02.mkv", "the last one.mkv"])]
     let offers: Vec<Candidate> = [an_offer("good-H.S01", [u(101), u(102), u(103)])]
@@ -143,7 +143,7 @@ test "an episode of a pack that is no good is said by name before it is thrown a
     let h = a_house()
     h.units.truncate(2)
     h.brief = ["H.S01E02.mkv"]
-    let t = Tale { house: move h, pages: Pages {}, client: pretend.Client {}, wants: [], now: JAN, hunts: [] }
+    let t = Tale { house: move h, pages: Pages {}, client: fakes.Client {}, wants: [], now: JAN, hunts: [] }
     t.wants = [a_want(t.house.title, .All, JAN)]
     t.packs = [("good-H.S01", ["H.S01E01.mkv", "H.S01E02.mkv"])]
     let offers: Vec<Candidate> = [an_offer("good-H.S01", [u(101), u(102)])]

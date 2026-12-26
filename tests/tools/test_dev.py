@@ -57,7 +57,7 @@ class Dev(unittest.TestCase):
         for f in ("tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "ui/build.py", "ui/shots.py", "tools/pack.py"):
             self.write(f, "")
         self.write("tools/rules.py", "import sys\nprint('pins' if '--list' in sys.argv else 'ok   pins')\n")
-        for f in ("world", "e2e"):
+        for f in ("mock", "e2e"):
             self.write("tests/{0}/test_{0}.py".format(f), "import os, unittest\nclass X(unittest.TestCase):\n    def test_it(self): self.assertNotIn('ARRTERY_BIN', os.environ)\n")
         return dict(HOME=str(home), CARGO_TARGET_DIR=str(home / "target"))
 

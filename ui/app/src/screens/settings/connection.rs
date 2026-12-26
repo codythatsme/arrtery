@@ -184,14 +184,9 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
     }
     let remove = if stays { "Clear settings" } else { "Remove" };
     body = body.child(hair(l)).child(if m.desk.sure.as_ref() == Some(&key_of) {
-        sure(
-            l,
-            &if stays { "Clear settings?".to_owned() } else { format!("Remove {}?", it.name) },
-            &lost,
-            remove,
-            "Cancel",
-            move |m, _| m.disconnect(id),
-        )
+        sure(l, &if stays { "Clear settings?".to_owned() } else { format!("Remove {}?", it.name) }, &lost, remove, "Cancel", move |m, _| {
+            m.disconnect(id)
+        })
     } else {
         row().w_full().child(Button::new("remove", remove, Loud::Soft).small().go(l, move |m: &mut Model, tx: &mut Tx| {
             ask_first(m, &key_of, tx);

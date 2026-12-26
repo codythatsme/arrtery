@@ -38,7 +38,7 @@ class Starting(E2E):
         self.assertEqual([f for f in found if os.stat(f).st_mode & 0o077], [])
 
     def test_it_asks_nobody_by_itself(self):
-        self.never(lambda: self.world("requests"), wait=1)
+        self.never(lambda: self.mock("requests"), wait=1)
 
 
 class Refusing(E2E):

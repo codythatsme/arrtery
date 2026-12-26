@@ -184,7 +184,7 @@ class Install(unittest.TestCase):
         self.assertIn("\nrepo={}\n".format(pack.repo()), text)
         # Wherever people are sent, it is there.
         for name in subprocess.run(["git", "grep", "-lE", r"(github(usercontent)?\.com|ghcr\.io)/[a-z]+/arrtery\b"], cwd=ROOT, capture_output=True, text=True).stdout.split():
-            if not name.startswith(("tests/", "tools/world/")):
+            if not name.startswith(("tests/", "tools/mock/")):
                 self.assertEqual(set(re.findall(r"(?:github(?:usercontent)?\.com|ghcr\.io)/([\w-]+/arrtery)\b", (ROOT / name).read_text())), {pack.repo()}, name)
         for kind in pack.PROCESSORS:
             self.assertIn("echo " + kind, text)

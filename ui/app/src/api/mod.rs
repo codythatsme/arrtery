@@ -32,9 +32,7 @@ impl Failure {
             Failure::Away => "arrtery is not responding".into(),
             Failure::SignedOut => "Signed out. Sign in again.".into(),
             Failure::No { said, .. } => said.clone(),
-            Failure::Garbled(_) => {
-                "Unreadable answer. Reload the page, or update arrtery.".into()
-            }
+            Failure::Garbled(_) => "Unreadable answer. Reload the page, or update arrtery.".into(),
         }
     }
     /// The server knows of it and does not have it yet. That is nobody's trouble.

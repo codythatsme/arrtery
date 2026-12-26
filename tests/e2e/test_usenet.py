@@ -42,30 +42,30 @@ class Ours(Fetching):
 
     def only(self, title="copperwing", **harm):
         """There is one upload of it and no other, with this wrong with its articles."""
-        self.world("posts", title=title, sites=[])
-        p = self.world("posts/new", title=title, name="Copperwing.2025.1080p.WEB.H264-ONLY", group="ONLY", bytes=5_900_000_000, posted="2026-06-01", sites=["newznab"])
+        self.mock("posts", title=title, sites=[])
+        p = self.mock("posts/new", title=title, name="Copperwing.2025.1080p.WEB.H264-ONLY", group="ONLY", bytes=5_900_000_000, posted="2026-06-01", sites=["newznab"])
         if harm:
-            self.world("articles/" + p["id"], **harm)
+            self.mock("articles/" + p["id"], **harm)
         return p
 
     def show(self, title, group="HARBR", **change):
         """Of what there is of a title one upload is left, changed like that."""
-        self.world("posts", title=title, sites=[])
-        there = self.world("posts?title={}&look=1080".format(title))
+        self.mock("posts", title=title, sites=[])
+        there = self.mock("posts?title={}&look=1080".format(title))
         p = next((p for p in there if p["group"] == group), there[0])
-        return self.world("posts/" + p["id"], sites=["newznab"], **change)[0]
+        return self.mock("posts/" + p["id"], sites=["newznab"], **change)[0]
 
     def is_what_was_posted(self, path, post):
         """To the last byte."""
         with open(path, "rb") as f:
             here = f.read()
-        (p,) = self.world("posts/{}?video=1".format(post))
+        (p,) = self.mock("posts/{}?video=1".format(post))
         there = base64.b64decode(p["video"])
         self.assertEqual((len(here), hashlib.sha1(here).hexdigest()), (len(there), hashlib.sha1(there).hexdigest()), path)
 
     def pieces(self):
         """Of how many articles the only upload is made, without those that are there for repairs."""
-        (one,) = self.world("news")["given"].values()
+        (one,) = self.mock("news")["given"].values()
         return one["of"]
 
     def said(self, id):
@@ -75,7 +75,7 @@ class Ours(Fetching):
         return [n for n in self.news() if "came to nothing" in n]
 
     def news_of(self, server="news"):
-        return self.world("news")[server]
+        return self.mock("news")[server]
 
 
 class Articles(Ours):
@@ -104,37 +104,37 @@ class Articles(Ours):
         for harm in (dict(lacks=1), dict(spoil=1, crc="right"), dict(spoil=1, crc="wrong")):
             with self.subTest(harm):
                 title = {"lacks": "copperwing", "right": "slow-thunder", "wrong": "two-moons"}[harm.get("crc", "lacks")]
-                self.world("posts", title=title, sites=[])
-                p = self.world("posts", title=title, look=1080, group="HARBR", sites=["newznab"])[0]
-                for other in self.world("posts?title={}&group=HARBR".format(title)):
+                self.mock("posts", title=title, sites=[])
+                p = self.mock("posts", title=title, look=1080, group="HARBR", sites=["newznab"])[0]
+                for other in self.mock("posts?title={}&group=HARBR".format(title)):
                     if other["id"] != p["id"]:
-                        self.world("posts/" + other["id"], sites=[])
-                self.world("articles/" + p["id"], **harm)
+                        self.mock("posts/" + other["id"], sites=[])
+                self.mock("articles/" + p["id"], **harm)
                 self.ready(self.ask_for(title))
         self.assertEqual(self.blamed(), [])
         self.assertEqual(len(self.on_disk(self.films)), 3)
 
     def test_what_is_taken_down_in_the_middle_is_given_up_and_the_next_one_comes(self):
         self.only(gone_after=9)
-        self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-NEXT", group="NEXT", bytes=5_800_000_000, posted="2026-06-01", sites=["newznab"])
+        self.mock("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-NEXT", group="NEXT", bytes=5_800_000_000, posted="2026-06-01", sites=["newznab"])
         self.ready(self.ask_for("copperwing"))
         self.assertEqual(len(self.blamed()), 1, self.news())
         self.assertIn("gone", self.blamed()[0])
 
     def test_one_that_is_minutes_old_is_waited_for(self):
-        self.world("posts", title="copperwing", sites=[])
-        p = self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-FRESH", group="FRESH", bytes=5_900_000_000, sites=["newznab"])
-        self.world("articles/" + p["id"], young="20m")
+        self.mock("posts", title="copperwing", sites=[])
+        p = self.mock("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-FRESH", group="FRESH", bytes=5_900_000_000, sites=["newznab"])
+        self.mock("articles/" + p["id"], young="20m")
         id = self.ask_for("copperwing")
         o = self.eventually(lambda: [o for o in self.orders()["now"] if o["snag"] and o["snag"]["cause"] == "supply"], wait=30)[0]
         self.assertTrue(o["snag"]["said"])
         # It asks again every ten minutes, and each time a part of it may still be missing.
-        self.eventually(lambda: self.units(id)[""]["status"] == "here" or not self.world("clock", advance="5m"), wait=60, every=1, what="it to arrive")
+        self.eventually(lambda: self.units(id)[""]["status"] == "here" or not self.mock("clock", advance="5m"), wait=60, every=1, what="it to arrive")
         self.assertEqual(self.blamed(), [])
 
     def test_names_that_say_nothing_and_a_password_that_only_the_site_knows(self):
-        self.world("posts", title="slow-thunder", sites=[])
-        for p in self.world("posts", title="slow-thunder", group="MOSSY", sites=["newznab"], password="sesame & more", tells="site"):
+        self.mock("posts", title="slow-thunder", sites=[])
+        for p in self.mock("posts", title="slow-thunder", group="MOSSY", sites=["newznab"], password="sesame & more", tells="site"):
             self.assertEqual(p["tells"], "site")
         self.ready(self.ask_for("slow-thunder"))
         self.assertEqual(self.on_disk(self.films), ["Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"])
@@ -166,17 +166,17 @@ class NothingSaid(Ours):
 class InSecret(Ours):
     """As nearly everybody has it: nobody on the way reads what is fetched, or the password."""
     def test_a_film_comes_over_an_encrypted_line_and_no_stranger_is_believed(self):
-        paper = self.world("news", paper=1)["paper"]
+        paper = self.mock("news", paper=1)["paper"]
         secret = dict(plain="false", port=str(self.news_of()["tls_port"]))
         # Whoever it is that answers there, nobody vouches for them. It is said as such, and the password stays here.
-        before = len(self.world.asked("news"))
+        before = len(self.mock.asked("news"))
         t = self.api("POST", "/api/connections/try", {"part": "usenet", "settings": self.usenet.settings(**secret)})
         self.assertEqual((t["ok"], t["field"]), (False, "address"), t)
-        self.assertEqual(self.world.asked("news")[before:], [])
+        self.assertEqual(self.mock.asked("news")[before:], [])
         self.server.env["ARRTERY_PAPER"] = paper
         self.server.restart()
         self.servers(**secret)
-        self.world("news", hang_up=1)
+        self.mock("news", hang_up=1)
         self.ready(self.ask_for("copperwing"))
         self.assertEqual(self.blamed(), [])
 
@@ -187,25 +187,25 @@ class Servers(Ours):
             self.usenet.set(seconds=60)
             id, before = self.ask_for(title), self.news_of()["articles"]
             self.eventually(lambda: self.news_of()["articles"] > before + 2, wait=30)
-            self.world("trouble", service="news", how=how)
-            self.world("news", server="news", hang_up=1)
+            self.mock("trouble", service="news", how=how)
+            self.mock("news", server="news", hang_up=1)
             self.assertEqual(self.eventually(lambda: self.snag(), wait=60, what="it to be missed: " + how)["cause"], "offline")
             self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
-            self.world("trouble", method="DELETE")
+            self.mock("trouble", method="DELETE")
             self.usenet.set(seconds=2)
             # It is asked again after a while, and less and less often: ten minutes is the longest.
-            self.eventually(lambda: self.snag() is None or not self.world("clock", advance="1m"), wait=60, every=1, what="it to be well again: " + how)
+            self.eventually(lambda: self.snag() is None or not self.mock("clock", advance="1m"), wait=60, every=1, what="it to be well again: " + how)
             self.ready(id)
         self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1]))
 
     def test_every_connection_breaks_again_and_again(self):
-        self.world("news", server="news", cuts=3)
+        self.mock("news", server="news", cuts=3)
         self.only()
         self.ready(self.ask_for("copperwing"))
         self.assertEqual((self.blamed(), self.usenet.given()), ([], {"Copperwing.2025.1080p.WEB.H264-ONLY": 1}))
 
     def test_it_makes_do_with_fewer_connections_than_it_was_told(self):
-        self.world("news", server="news", limit=2)
+        self.mock("news", server="news", limit=2)
         self.servers(connections="12")
         self.only()
         self.ready(self.ask_for("copperwing"))
@@ -217,9 +217,9 @@ class Servers(Ours):
         self.only()
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.news_of()["articles"] > 2)
-        self.world("news", server="news", password="another", hang_up=1)
+        self.mock("news", server="news", password="another", hang_up=1)
         self.assertEqual(self.eventually(lambda: self.snag(), wait=40)["cause"], "login")
-        self.world("clock", advance="1d")
+        self.mock("clock", advance="1d")
         self.never(lambda: self.blamed(), wait=2)
         asked = self.news_of()["ever_open"]
         # An account is closed soon when somebody tries a wrong password again and again.
@@ -230,22 +230,22 @@ class Servers(Ours):
         self.ready(id)
 
     def test_a_block_that_is_used_up(self):
-        self.world("news", server="news", allowance=100_000)
+        self.mock("news", server="news", allowance=100_000)
         self.only()
         id = self.ask_for("copperwing")
         snag = self.eventually(lambda: self.snag(), wait=40)
         self.assertIn("used up", snag["said"])
         self.assertEqual(self.blamed(), [])
-        self.world("news", server="news", allowance=None)
+        self.mock("news", server="news", allowance=None)
         # The last of its connections may hear that it is used up while the clock moves, and then it waits from there on.
-        self.eventually(lambda: self.snag() is None or not self.world("clock", advance="1h"), wait=60, every=1, what="it to be asked again")
+        self.eventually(lambda: self.snag() is None or not self.mock("clock", advance="1h"), wait=60, every=1, what="it to be asked again")
         self.ready(id)
 
     def test_one_that_lets_us_in_and_then_refuses_blames_no_upload(self):
         """It takes the password, and says each time it is asked for something that there is nothing more, or that it is not well."""
         for title, says, cause in (("copperwing", "502 Download limit reached", "offline"), ("slow-thunder", "400 Service temporarily unavailable", "offline"), ("two-moons", "503 Timeout, try again", "offline")):
             with self.subTest(says):
-                self.world("news", server="news", body=says)
+                self.mock("news", server="news", body=says)
                 before = self.news_of()["ever_open"]
                 id = self.ask_for(title)
                 self.assertEqual(self.eventually(lambda: self.snag(), wait=40)["cause"], cause)
@@ -253,8 +253,8 @@ class Servers(Ours):
                 self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
                 # Each of its connections finds out, and after that one at a time.
                 self.assertLessEqual(self.news_of()["ever_open"], before + 24)
-                self.world("news", server="news", body="none")
-                self.eventually(lambda: self.snag() is None or not self.world("clock", advance="5m"), wait=60, every=1, what="it to be well again")
+                self.mock("news", server="news", body="none")
+                self.eventually(lambda: self.snag() is None or not self.mock("clock", advance="5m"), wait=60, every=1, what="it to be well again")
                 self.ready(id)
         self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1, 1]))
 
@@ -262,28 +262,28 @@ class Servers(Ours):
         """It was the only one when that began, so for all that arrtery knew the server had nothing for anybody. Whoever asks for
         something else a minute later gets it, and after a restart it is no other."""
         bad = self.show("copperwing")
-        self.world("articles/" + bad["id"], refused="502 temporarily unavailable")
+        self.mock("articles/" + bad["id"], refused="502 temporarily unavailable")
         id = self.ask_for("copperwing")
         for again, others in ((False, ("slow-thunder", "marrow-and-tin")), (True, ("two-moons",))):
             if again:
                 self.server.restart()
             self.eventually(lambda: "hands out nothing" in (self.snag() or {"said": ""})["said"], wait=60, what="it to be refused")
             self.assertIn("hands out nothing", self.eventually(lambda: self.said(id)))
-            self.world("clock", advance="1m")
+            self.mock("clock", advance="1m")
             for title in others:
                 self.ready(self.ask_for(title), wait=60)
             self.assertIsNone(self.snag())
             self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
             self.assertEqual(self.blamed(), [])
         # The server comes round, and so does the film.
-        self.world("articles/" + bad["id"], refused="none")
-        self.eventually(lambda: self.units(id)[""]["status"] == "here" or not self.world("clock", advance="5m"), wait=60, every=1, what="the first one to come after all")
+        self.mock("articles/" + bad["id"], refused="none")
+        self.eventually(lambda: self.units(id)[""]["status"] == "here" or not self.mock("clock", advance="5m"), wait=60, every=1, what="the first one to come after all")
 
     def test_one_that_cannot_say_what_it_has_or_says_the_wrong_thing_is_sent_for_it(self):
         """Some old ones do not know the question, and some say that they lack what they have."""
         for title, says in (("copperwing", "500 Unknown command"), ("slow-thunder", "430 no such article")):
             with self.subTest(says):
-                self.world("news", server="news", stat=says)
+                self.mock("news", server="news", stat=says)
                 p = self.show(title)
                 self.is_what_was_posted(self.ready(self.ask_for(title))["file"]["path"], p["id"])
         self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1]))
@@ -314,7 +314,7 @@ class Servers(Ours):
             self.server.restart()
         self.usenet.set(seconds=1)
         self.ready(id)
-        given = self.world("news")["given"]["Copperwing.2025.1080p.WEB.H264-ONLY"]
+        given = self.mock("news")["given"]["Copperwing.2025.1080p.WEB.H264-ONLY"]
         self.assertEqual(given["articles"], given["of"])
         self.assertLess(given["again"], given["of"], "of four ends each costs a few articles at most")
 
@@ -355,18 +355,18 @@ class Forms(Ours):
         self.assertEqual((no["error"]["field"], no["error"]["said"]), ("port", "A port is a number from 1 to 65535."))
 
     def test_that_all_connections_are_in_use_is_said(self):
-        self.world("news", server="news", limit=0)
+        self.mock("news", server="news", limit=0)
         t = self.tried()
         self.assertTrue(t["ok"], t)
         self.assertIn("are in use by other programs", " ".join(t["hints"]))
 
     def test_a_site_or_a_web_page_is_no_news_server(self):
-        t = self.tried(port=str(self.world.port))
+        t = self.tried(port=str(self.mock.port))
         self.assertEqual((t["ok"], t["field"]), (False, "address"), t)
 
     def test_somebody_who_is_connected_already_can_try_it_all_the_same(self):
         """The engine has all the connections there may be."""
-        self.world("news", server="news", limit=2)
+        self.mock("news", server="news", limit=2)
         self.servers(connections="2")
         self.usenet.set(seconds=60)
         self.only()
@@ -429,7 +429,7 @@ class MovingOver(Ours):
     def test_the_same_in_a_browser(self):
         self.api("POST", "/api/setup/step", {"at": "done"})
         self.usenet.set(seconds=600)
-        self.world("news", seconds=25)
+        self.mock("news", seconds=25)
         self.ask_for("copperwing")
         self.eventually(lambda: len(self.usenet.queue()) == 1)
         self.play("moving-over")

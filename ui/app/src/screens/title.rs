@@ -555,13 +555,10 @@ fn how_much(l: &Look, t: &TitleDetail) -> El {
     let id = t.title.id;
     // Then none of the answers is chosen.
     let parts = !matches!(t.want.as_str(), "all" | "new" | "none");
-    let answers =
-        [("all", "All", HowMuch::All), ("new", "New only", HowMuch::New), ("none", "None", HowMuch::None)]
-            .into_iter()
-            .filter(|(word, ..)| *word != "new" || !t.ended || t.want == "new")
-            .map(|(word, words, how_much)| {
-                chip(l, word, words, t.want == word, move |m: &mut Model, tx: &mut Tx| m.want(id, how_much, tx))
-            });
+    let answers = [("all", "All", HowMuch::All), ("new", "New only", HowMuch::New), ("none", "None", HowMuch::None)]
+        .into_iter()
+        .filter(|(word, ..)| *word != "new" || !t.ended || t.want == "new")
+        .map(|(word, words, how_much)| chip(l, word, words, t.want == word, move |m: &mut Model, tx: &mut Tx| m.want(id, how_much, tx)));
     col()
         .key("how-much")
         .w_full()

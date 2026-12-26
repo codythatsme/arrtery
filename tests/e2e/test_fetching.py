@@ -1,4 +1,4 @@
-"""From asking for something to a file in its place: found, ordered, fetched, checked and filed, against the pretend world."""
+"""From asking for something to a file in its place: found, ordered, fetched, checked and filed, against the mock server."""
 import os
 import re
 import unittest
@@ -15,7 +15,7 @@ class Fetching(Library):
     always = []             # strings that stay pulled: see Server.pull
     sites = ("newznab",)
     grabbers = ("sabnzbd",)
-    # What somebody fills in, by what the world calls them.
+    # What somebody fills in, by what the mock server calls them.
     FORMS = {"torznab": ("torznab", "address", "key"), "torznab2": ("torznab", "address", "key"), "qbittorrent": ("qbittorrent", "address", "name", "password"), "transmission": ("transmission", "address", "name", "password"), "sabnzbd": ("sabnzbd", "address", "key")}
 
     def setUp(self):
@@ -30,15 +30,15 @@ class Fetching(Library):
     def connect(self, part, service, **more):
         if service == "sabnzbd":
             return self.api("POST", "/api/connections", {"part": self.usenet.part, "settings": dict(self.usenet.settings(), **more)})["id"]
-        s = self.world.key(service)
+        s = self.mock.key(service)
         return self.api("POST", "/api/connections", {"part": part, "settings": dict({k: s[k] for k in self.FORMS.get(service, (part, "address", "key"))[1:]}, **more)})["id"]
 
     def named(self, key):
-        """What the world knows about a title."""
-        return self.world("titles/" + key)
+        """What the mock server knows about a title."""
+        return self.mock("titles/" + key)
 
     def ask_for(self, key, want="all", **more):
-        """Asks for a title of the world, as the app does once it is found. Answers our id."""
+        """Asks for a title of the mock server, as the app does once it is found. Answers our id."""
         t = self.named(key)
         by = "tmdb" if t["kind"] == "film" else "tvmaze"
         return self.api("POST", "/api/titles", dict({"kind": t["kind"], "ids": [{"key": by, "value": str(t[by])}], "want": want}, **more))["id"]
@@ -102,28 +102,28 @@ class Films(Fetching):
         self.no_strangers()
 
     def test_it_is_looked_for_within_a_second_or_two(self):
-        self.eventually(lambda: self.api("GET", "/api/health") and self.world.asked("newznab", "t=search") or self.world.asked("newznab"))
-        since = self.world.asked()[-1]["n"]
-        began = self.world.asked()[-1]["at"]
+        self.eventually(lambda: self.api("GET", "/api/health") and self.mock.asked("newznab", "t=search") or self.mock.asked("newznab"))
+        since = self.mock.asked()[-1]["n"]
+        began = self.mock.asked()[-1]["at"]
         self.ask_for("copperwing")
-        first = self.eventually(lambda: [r for r in self.world.asked("newznab", since=since)], every=0.05)[0]
+        first = self.eventually(lambda: [r for r in self.mock.asked("newznab", since=since)], every=0.05)[0]
         self.assertLess(first["at"] - began, 3)
 
     def test_an_upload_that_is_gone_is_followed_by_the_next(self):
-        self.world("posts", title="copperwing", group="HARBR", trouble="dead")
+        self.mock("posts", title="copperwing", group="HARBR", trouble="dead")
         id = self.ask_for("copperwing")
         self.ready(id)
         self.assertTrue([n for n in self.news() if "gone for good" in n], self.news())
 
     def test_so_are_a_broken_one_and_one_that_is_not_what_it_says(self):
         """The first is broken, the second a clip of a minute and a half. What is left is good."""
-        first = self.world("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-FIRST", title="copperwing", group="FIRST", bytes=5900000000, posted="2026-06-01", trouble="damaged")
-        second = self.world("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-SECOND", title="copperwing", group="SECOND", bytes=5800000000, posted="2026-06-01", trouble="fake")
+        first = self.mock("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-FIRST", title="copperwing", group="FIRST", bytes=5900000000, posted="2026-06-01", trouble="damaged")
+        second = self.mock("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-SECOND", title="copperwing", group="SECOND", bytes=5800000000, posted="2026-06-01", trouble="fake")
         self.assertTrue(first and second)
         for g in ("HARBR", "MOSSY", "CRUMB", "LANTRN", "KITE"):
-            for p in self.world("posts?title=copperwing&group=" + g):
-                self.world("posts/" + p["id"], trouble="dead")
-        good = self.world("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-THIRD", title="copperwing", group="THIRD", bytes=5000000000, posted="2026-06-01")
+            for p in self.mock("posts?title=copperwing&group=" + g):
+                self.mock("posts/" + p["id"], trouble="dead")
+        good = self.mock("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-THIRD", title="copperwing", group="THIRD", bytes=5000000000, posted="2026-06-01")
         id = self.ask_for("copperwing")
         self.ready(id, wait=90)
         self.assertTrue(good)
@@ -136,9 +136,9 @@ class Films(Fetching):
         u = self.eventually(lambda: self.one(id)["about"] and self.units(id)[""])
         self.assertEqual(u["status"], "not_out")
         self.never(lambda: self.orders()["now"] or self.orders()["next"], wait=3)
-        self.assertFalse([r for r in self.world.asked("newznab") if "read" in str(r).lower() and "tomorrow" in str(r).lower()])
+        self.assertFalse([r for r in self.mock.asked("newznab") if "read" in str(r).lower() and "tomorrow" in str(r).lower()])
         # Unless its owner says so. A recording from a cinema will not do even then.
-        self.world("posts/new", name="Tomorrows.Bread.2026.1080p.WEB-DL.DDP5.1.H.264-EARLY", title="tomorrows-bread", group="EARLY", bytes=5600000000)
+        self.mock("posts/new", name="Tomorrows.Bread.2026.1080p.WEB-DL.DDP5.1.H.264-EARLY", title="tomorrows-bread", group="EARLY", bytes=5600000000)
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "all", "early": True})
         self.ready(id)
         self.assertEqual(len(self.on_disk(self.films)), 1)
@@ -147,12 +147,12 @@ class Films(Fetching):
     def test_nine_days_later_it_is(self):
         id = self.ask_for("tomorrows-bread")
         self.eventually(lambda: self.one(id)["about"])
-        self.world("clock", advance="10d")
+        self.mock("clock", advance="10d")
         self.ready(id)
 
     def test_a_locked_one_waits_for_its_password_while_another_is_tried(self):
-        for p in self.world("posts?title=copperwing"):
-            self.world("posts/" + p["id"], trouble="dead" if p["group"] != "HARBR" else "locked", password="sesame")
+        for p in self.mock("posts?title=copperwing"):
+            self.mock("posts/" + p["id"], trouble="dead" if p["group"] != "HARBR" else "locked", password="sesame")
         id = self.ask_for("copperwing")
         q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "password"], wait=30)[0]
         self.assertEqual(q["title"]["id"], id)
@@ -173,7 +173,7 @@ class Films(Fetching):
         self.assertEqual(self.eventually(lambda: self.orders()["now"][0]["snag"])["cause"], "paused")
         self.assertIn("paused", self.units(id)[""]["said"])
         self.assertIn("paused", self.one(id)["said"])
-        self.world("clock", advance="3d")
+        self.mock("clock", advance="3d")
         self.never(lambda: "set aside" in " ".join(self.news()), wait=3)
         self.usenet.set(paused=False)
         self.ready(id)
@@ -182,9 +182,9 @@ class Films(Fetching):
         """The library is on another disk. While one episode is copied there the client is looked after all the same. They are
         small, because where the disk cannot clone every byte of them is written."""
         self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
-        self.world("posts", title="kettle-and-co", sites=[])
+        self.mock("posts", title="kettle-and-co", sites=[])
         for e in ("01", "02"):
-            self.world("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{}.720p.WEB-DL.H.264-SMALL".format(e), group="SMALL", units=["kettle-and-co/s01e" + e], look=720, bytes=230_000_000)
+            self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{}.720p.WEB-DL.H.264-SMALL".format(e), group="SMALL", units=["kettle-and-co/s01e" + e], look=720, bytes=230_000_000)
         id = self.ask_for("kettle-and-co", want="none")
         self.eventually(lambda: self.units(id))
         want = lambda which: self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": self.units(id)[which]["id"]})
@@ -212,7 +212,7 @@ class Films(Fetching):
         id = self.ask_for("copperwing")
         o = self.eventually(lambda: self.orders()["now"] and self.orders()["now"][0]["snag"] and self.orders()["now"][0])
         self.assertEqual(o["snag"]["cause"], "storage")
-        self.world("clock", advance="1d")
+        self.mock("clock", advance="1d")
         self.never(lambda: "set aside" in " ".join(self.news()), wait=2)
         self.usenet.set(full=False, paused=False)
         self.ready(id)
@@ -221,16 +221,16 @@ class Films(Fetching):
         self.usenet.set(seconds=30)
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
-        self.world("trouble", service="all", how="refuse")
+        self.mock("trouble", service="all", how="refuse")
         health = lambda s: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids[s])["snag"]
         # Whoever is in the middle of something hears first that there is nothing more, and at the next sign-in why.
         self.eventually(lambda: health("sabnzbd")["cause"] == "login", wait=40)
         self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
-        self.world("clock", advance="1d")
+        self.mock("clock", advance="1d")
         self.never(lambda: "set aside" in " ".join(self.news()), wait=2)
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         # Nobody tries a password that was refused again and again.
-        self.world("clock", advance="1h")
+        self.mock("clock", advance="1h")
         self.ready(id)
         self.eventually(lambda: health("sabnzbd") is None)
         self.eventually(lambda: self.orders()["now"] == [])
@@ -245,7 +245,7 @@ class Films(Fetching):
         away = self.films + ".away"
         os.rename(self.films, away)
         os.makedirs(self.films)
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="2m")
         self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False)
         # What was on its way is finished and waits. Nothing new is fetched for that disk, and all goes on for the other.
         other = self.ask_for("slow-thunder")
@@ -257,7 +257,7 @@ class Films(Fetching):
         self.assertEqual(self.on_disk(self.films), [])
         os.rmdir(self.films)
         os.rename(away, self.films)
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="2m")
         self.ready(film)
         self.ready(other)
 
@@ -279,11 +279,11 @@ class Shows(Fetching):
         self.never(lambda: self.orders()["now"], wait=2)
         coming = [k for k, u in self.units(id).items() if u["status"] == "not_out"][0]
         # It airs in a quarter of an hour and runs for three. The first copy is there soon after, and it is a small one.
-        self.world("clock", advance="70m")
+        self.mock("clock", advance="70m")
         self.eventually(lambda: self.units(id)[coming]["status"] == "wanted")
         u = self.eventually(lambda: "720p" in (self.units(id)[coming]["said"] or "") and self.units(id)[coming])
         self.assertIn("if nothing better comes", u["said"])
-        self.world("clock", advance="25m")
+        self.mock("clock", advance="25m")
         u = self.ready(id, coming)
         self.assertEqual(u["file"]["look"], "1080p")
         self.assertEqual(len(self.on_disk(self.tv)), 1)
@@ -293,14 +293,14 @@ class Shows(Fetching):
         show = self.ask_for("late-with-odalys")
         self.eventually(lambda: len(self.orders()["now"]) >= 6, wait=40)
         self.never(lambda: len(self.orders()["now"]) > 8, wait=5)
-        parcels = [r for r in self.world.asked("newznab") if (r.get("query") or {}).get("t") == "get"]
+        parcels = [r for r in self.mock.asked("newznab") if (r.get("query") or {}).get("t") == "get"]
         self.assertLess(len(parcels), 10)
         self.assertGreater(len([u for u in self.units(show).values() if u["status"] == "wanted"]), 10)
         next = self.orders()["next"]
         self.assertTrue([n for n in next if "Found" in n["said"]], next)
         # Nobody is asked about the rest of it before there is room.
-        asked = len(self.world.asked("newznab"))
-        self.never(lambda: len(self.world.asked("newznab")) > asked + 1, wait=4)
+        asked = len(self.mock.asked("newznab"))
+        self.never(lambda: len(self.mock.asked("newznab")) > asked + 1, wait=4)
         # Somebody wants a film tonight.
         film = self.ask_for("copperwing")
         at = self.eventually(lambda: [i for i, o in enumerate(self.orders()["now"]) if o["title"]["id"] == film])[0]
@@ -319,7 +319,7 @@ class Shows(Fetching):
 
     def test_one_episode_that_nobody_has_can_be_left_out(self):
         # Listed nowhere, so that a season that is on its way already does not have it in it, however long all this takes.
-        self.world("posts", title="eleven-doors-down", sites=[])
+        self.mock("posts", title="eleven-doors-down", sites=[])
         id = self.ask_for("eleven-doors-down")
         self.eventually(lambda: self.units(id).get("1x03"))
         unit = lambda e: self.units(id)["1x{:02d}".format(e)]
@@ -339,15 +339,15 @@ class Shows(Fetching):
 class Counted(Fetching):
     """A site that counts what it is asked."""
     def test_when_the_day_is_used_up_the_rest_comes_tomorrow(self):
-        self.world("limits", service="newznab", grabs=1)
+        self.mock("limits", service="newznab", grabs=1)
         a = self.ask_for("copperwing")
         self.ready(a)
         b = self.ask_for("slow-thunder")
         self.eventually(lambda: self.units(b)[""]["status"] == "wanted" and "Nobody can be asked" in (self.units(b)[""]["said"] or ""))
-        asked = len(self.world.asked("newznab"))
-        self.never(lambda: len(self.world.asked("newznab")) > asked + 2, wait=4)
-        self.world("limits", service="newznab", grabs=100)
-        self.world("clock", advance="25h")
+        asked = len(self.mock.asked("newznab"))
+        self.never(lambda: len(self.mock.asked("newznab")) > asked + 2, wait=4)
+        self.mock("limits", service="newznab", grabs=100)
+        self.mock("clock", advance="25h")
         self.ready(b)
 
 

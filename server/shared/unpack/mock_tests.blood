@@ -1,0 +1,66 @@
+/// What the mock server packs (tools/mock/archives.py) comes out right, from a real disk, and also when it is stopped in the
+/// middle. The mock server's own tests hold the same archives against the formats, so neither side only agrees with itself.
+namespace unpack
+
+@derive(std.Json) struct Told { files: Vec<str>, password: str, inside: Vec<Inner> }
+@derive(std.Json) struct Inner { name: str, bytes: u64, crc: u32 }
+
+fn listed(o: Outcome) -> str {
+    let got = o.work.files().map({ m => "${m.name} ${m.bytes} ${crc(0, o.bytes(m.name))}" })
+    got.sort()
+    "${o.why()}${std.text.join(o.shelf.wrong, "|")} ${std.text.join(got, "|")}"
+}
+/// What is wrong with any of them, or "".
+fn all_kinds(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let python = std.sys.command("python3")
+    python.args = ["tools/mock/archives.py", folder.clone()]
+    let _ = std.sys.run_batch([move python], 1)?
+    let told = std.json.decode<std.Map<str, Told>>(std.sys.Fs.read_text("$folder/told.json")?)?
+    if told.len() < 20 { return "only ${told.len()} kinds" }
+    for kind in told.keys_view() {
+        let Some(t) = told.get_view(kind) else { continue }
+        let came: Vec<Held> = []
+        for name in t.files { came.push(held(name.clone(), std.sys.Fs.read("$folder/$kind/$name")?)) }
+        let words: Vec<str> = if t.password == "" { [] } else { ["not this", t.password.clone()] }
+        let inside = t.inside.map({ x => "${x.name} ${x.bytes} ${x.crc}" })
+        inside.sort()
+        let want = " ${std.text.join(inside, "|")}"
+        let whole = open_all(came, words)
+        if listed(whole) != want { return "$kind: ${listed(whole)}" }
+        for stop in [1u64, 3, whole.shelf.notes / 2, whole.shelf.notes - 1] {
+            let first = open_with(Shelf { came: came.clone(), stop }, "", terms(words))
+            let o = open_with(Shelf { came: came.clone(), made: first.shelf.made.clone() }, first.shelf.last, terms(words))
+            if listed(o) != want { return "$kind, stopped at $stop: ${listed(o)}" }
+        }
+        // One bit that is not what it was, in what lies in the last of the files. Pieces have no checksum of their own.
+        if kind != "pieces" && kind != "inside" {
+            let hurt = came.clone()
+            let last = hurt.len() - 1
+            let at = hurt[last].bytes.len() * 2 / 5
+            hurt[last].bytes[at] = hurt[last].bytes[at] ^ 16
+            let o = open_all(hurt, words)
+            let fine = if o.trouble is .Some(x) { x.what == .Damaged || (kind == "zip-old-lock" && x.what == .Locked) } else { false }
+            if !fine { return "$kind, damaged: ${o.why()}" }
+            // Where a volume says itself that it is damaged, nobody tries all the other passwords at gigabytes of it.
+            if kind == "rar4-locked-film" {
+                let first = came.clone()
+                first[0].bytes[at] = first[0].bytes[at] ^ 16
+                let more = open_with(Shelf { came: first, rounds: 2 << 18 }, "", terms(["not this", t.password.clone(), "nor this"]))
+                if !more.why().starts_with("What.Damaged") { return "$kind, a damaged volume: ${more.why()}" }
+            }
+        }
+        if t.password != "" && open_all(came, ["not this"]).why() != "What.Locked: Wrong password" { return "$kind opens with any password" }
+    }
+    ""
+}
+test "every kind of archive the mock server writes" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("arrtery-unpack")?
+        let said = all_kinds(folder.path()) catch {
+            std.sys.IoError { path, .. } => "$path cannot be read"
+            std.Malformed { .. } | std.json.Bad { .. } => "told.json makes no sense"
+        }
+        folder.close()?
+        assert said == ""
+    }
+}

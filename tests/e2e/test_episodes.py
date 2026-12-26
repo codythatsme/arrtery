@@ -11,7 +11,7 @@ class Episodes(Library):
 
     def setUp(self):
         super().setUp()
-        self.names = {tuple(int(n) for n in u["key"].rsplit("/s", 1)[1].split("e")): u["name"] for u in self.world("titles/tidewater-office")["units"]}
+        self.names = {tuple(int(n) for n in u["key"].rsplit("/s", 1)[1].split("e")): u["name"] for u in self.mock("titles/tidewater-office")["units"]}
 
     def video(self, season, episode, name="", show=None):
         """One named as the well-known tools do it. "S02E04-E05" when it holds two."""
@@ -70,14 +70,14 @@ class Episodes(Library):
         # Said once, whatever is looked at again.
         self.server.restart(gently=True)
         self.look()
-        self.world("clock", advance="7h")
+        self.mock("clock", advance="7h")
         self.settled()
         self.assertEqual(len([n for n in self.api("GET", "/api/news")["news"] if "The Reunion" in n["said"]]), 1)
         # All of the show is asked for, and the video goes. Then it is gone, and nobody looks for it.
         self.api("POST", "/api/titles/{}/want".format(t["id"]), {"want": "all"})
         os.remove(reunion)
         for _ in range(4):
-            self.world("clock", advance="1d")
+            self.mock("clock", advance="1d")
             self.look()
         self.eventually(lambda: all(u["listed"] for s in self.title(self.SHOW)["seasons"] for u in s["units"]), wait=60, what="the reunion to be forgotten")
 
