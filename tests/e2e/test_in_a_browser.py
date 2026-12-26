@@ -67,6 +67,23 @@ class InABrowser(E2E):
         self.assertEqual(self.api("GET", "/api/recognition")["unclear"], [])
         self.eventually(lambda: any(t["title"] == "Harbour Nine" and t["year"] == 2025 for t in self.api("GET", "/api/titles")["titles"]), what="the one they chose")
 
+    def test_a_film_that_is_another_one_than_arrtery_took_it_for(self):
+        self.world("shelve", folder=self.films, titles=["copperwing"])
+        there = os.path.join(self.films, "The Lodge Keeper (2014)")
+        os.makedirs(there)
+        shutil.copy(next(str(f) for f in pathlib.Path(self.films).rglob("*.mkv")), os.path.join(there, "The Lodge Keeper (2014).mkv"))
+        self.set_up()
+        key = next(c for c in self.api("GET", "/api/connections")["connections"] if c["part"] == "tmdb")
+        self.api("PUT", "/api/connections/{}".format(key["id"]), {"part": "tmdb", "settings": {"key": self.world.key("tmdb")["key"]}})
+        self.eventually(lambda: self.api("GET", "/api/recognition")["first"] is False, wait=60)
+
+        def minutes():
+            return [self.api("GET", "/api/titles/{}".format(t["id"]))["minutes"] for t in self.api("GET", "/api/titles")["titles"] if t["title"] == "The Lodge Keeper"]
+        self.assertEqual(minutes(), [100])
+        self.play("something-else")
+        self.eventually(lambda: minutes() == [92], what="the film to be the one they said")
+        self.no_strangers()
+
     def test_who_is_watching_and_what_friends_would_like(self):
         self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"])
         self.world("library", films=self.films, tv=self.tv)

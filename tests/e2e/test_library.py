@@ -218,7 +218,8 @@ class Contract(Asking):
         real = {"/titles/12": "/titles/{}".format(show["id"]), "/titles/14": "/titles/{}".format(film["id"]), "/recognition/3": "/recognition/{}".format(unclear["Harbour Nine"]), "/recognition/12": "/recognition/{}".format(unclear["the boat.mp4"]),
                 "900044": "900010", "9000041": "9000013", "9000050": "9000009", "1210": str(show["unsure"][0]["videos"][0]["could_be"][0]["unit"]), "1215": str(show["seasons"][0]["units"][0]["id"]), "Lantern.Keepers.Special.1080p.WEB-EXAMPLE": show["unsure"][0]["videos"][0]["name"],
                 "/titles/24": "/titles/{}".format(show["id"]), "2420": str(show["seasons"][0]["units"][1]["id"]), "Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E02 - Salt & Smoke.mkv": show["unsure"][0]["videos"][1]["name"],
-                "Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E01 - A Word Before Dinner.mkv": show["unsure"][0]["videos"][2]["name"]}
+                "Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E01 - A Word Before Dinner.mkv": show["unsure"][0]["videos"][2]["name"],
+                "/media/films/Salt and Satellites (2025)": film["folders"][0]["path"]}
         seen = []
         for row in json.loads((ROOT / "contract" / "index.json").read_text()):
             method, path = row["ask"].split(" ")

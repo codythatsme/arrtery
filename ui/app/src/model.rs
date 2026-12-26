@@ -76,6 +76,8 @@ pub enum Route {
     /// How good this one should look.
     TitleQuality(u64),
     TitleRemove(u64),
+    /// Which of its folders is something else.
+    TitleNotIt(u64),
     /// The copies there are of one of its units, to choose from.
     Copies(u64, u64),
     /// The subtitles there are for one of them.
@@ -181,6 +183,7 @@ impl Route {
                 (Err(_), _) => Route::Library,
                 (Ok(id), ["quality"]) => Route::TitleQuality(id),
                 (Ok(id), ["remove"]) => Route::TitleRemove(id),
+                (Ok(id), ["not-it"]) => Route::TitleNotIt(id),
                 (Ok(id), ["languages"]) => Route::TitleLanguages(id),
                 (Ok(id), ["subtitles", unit]) => unit.parse().map_or(Route::Title(id), |unit| Route::Subtitles(id, unit)),
                 (Ok(id), ["copies", unit]) => unit.parse().map_or(Route::Title(id), |unit| Route::Copies(id, unit)),
@@ -207,6 +210,7 @@ impl Route {
             Route::Title(id) => format!("#/title/{id}"),
             Route::TitleQuality(id) => format!("#/title/{id}/quality"),
             Route::TitleRemove(id) => format!("#/title/{id}/remove"),
+            Route::TitleNotIt(id) => format!("#/title/{id}/not-it"),
             Route::Copies(id, unit) => format!("#/title/{id}/copies/{unit}"),
             Route::Subtitles(id, unit) => format!("#/title/{id}/subtitles/{unit}"),
             Route::TitleLanguages(id) => format!("#/title/{id}/languages"),
@@ -224,6 +228,7 @@ impl Route {
             Route::Title(_) | Route::Found(..) => Route::Library,
             Route::TitleQuality(id)
             | Route::TitleRemove(id)
+            | Route::TitleNotIt(id)
             | Route::TitleLanguages(id)
             | Route::Copies(id, _)
             | Route::Subtitles(id, _) => Route::Title(*id),
@@ -251,6 +256,7 @@ impl Route {
             Route::Found(_, key) => format!("find-{key}"),
             Route::TitleQuality(_) => "quality".into(),
             Route::TitleRemove(_) => "remove".into(),
+            Route::TitleNotIt(_) => "not-it".into(),
             Route::TitleLanguages(_) => "languages".into(),
             Route::Copies(_, unit) | Route::Subtitles(_, unit) => format!("unit-{unit}"),
             Route::Setting(corner) => corner.word(),
@@ -266,6 +272,7 @@ impl Route {
             Route::Title(id)
             | Route::TitleQuality(id)
             | Route::TitleRemove(id)
+            | Route::TitleNotIt(id)
             | Route::TitleLanguages(id)
             | Route::Copies(id, _)
             | Route::Subtitles(id, _) => Some(*id),
@@ -549,7 +556,7 @@ impl Model {
             Route::Library => old(&self.titles),
             Route::Copies(id, _) => old(&self.offers) || self.title.get(id).is_some_and(old),
             Route::Subtitles(id, _) => old(&self.subtitles) || self.title.get(id).is_some_and(old),
-            Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) | Route::TitleLanguages(id) => {
+            Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) | Route::TitleNotIt(id) | Route::TitleLanguages(id) => {
                 self.title.get(id).is_some_and(old)
             }
             Route::Found(..) => old(&self.found),
@@ -806,7 +813,7 @@ impl Model {
                 self.fetch_title(id);
                 self.load(asks::quality(), |m| &mut m.quality);
             }
-            Route::TitleRemove(id) => self.fetch_title(id),
+            Route::TitleRemove(id) | Route::TitleNotIt(id) => self.fetch_title(id),
             Route::Copies(id, unit) => {
                 self.fetch_title(id);
                 self.fetch_offers(unit);
@@ -1347,6 +1354,7 @@ mod tests {
             Route::Title(12),
             Route::TitleQuality(12),
             Route::TitleRemove(12),
+            Route::TitleNotIt(12),
             Route::Copies(12, 1214),
             Route::Subtitles(12, 1214),
             Route::TitleLanguages(12),

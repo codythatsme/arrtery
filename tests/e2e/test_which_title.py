@@ -169,6 +169,82 @@ class BesideEachOther(Names):
         self.assertEqual((self.asked(), self.known()), ({"Captain Gull": "There are 2 shows called “Captain Gull”."}, {}))
 
 
+class SomethingElse(Names):
+    """What arrtery took for the wrong title, and only its owner can say so."""
+    def not_it(self, title, folder, status=200):
+        return self.api("POST", "/api/titles/{}/not-it".format(title["id"]), {"path": folder}, status=status)
+
+    def ids(self, key, name):
+        return [{"key": name, "value": str(self.world("titles/" + key)[name])}]
+
+    def test_a_film_that_is_another_one_of_its_name(self):
+        path = self.put(self.films, "The Lodge Keeper (2014)/The Lodge Keeper (2014).mkv", 70000)
+        self.choose()
+        self.settled()
+        wrong = self.title("The Lodge Keeper")
+        self.assertEqual((wrong["minutes"], [(f["path"], f["videos"]) for f in wrong["folders"]]), (100, [(os.path.dirname(path), 1)]))
+        self.not_it(wrong, self.films, status=409)
+        q = self.not_it(wrong, os.path.dirname(path))["id"]
+        # A question at once, and the other one is offered as soon as the list has said something. It is never decided without them.
+        first = next(u for u in self.recognition()["unclear"] if u["id"] == q)
+        self.assertEqual((first["path"], first["said"]), (os.path.dirname(path), "You said that “The Lodge Keeper (2014)” is not The Lodge Keeper (2014)."))
+        lesser = self.ids("lodge-keeper-lesser", "tmdb")
+        self.eventually(lambda: [g["ids"][0] for u in self.recognition()["unclear"] for g in u["guesses"]] == lesser, what="the other film to be offered")
+        self.assertIsNone(self.title("The Lodge Keeper"))
+        # Another look, a new video beside it and a restart change nothing about that.
+        self.put(self.films, "The Lodge Keeper (2014)/The Lodge Keeper (2014) - 720p.mkv", 70000)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: [u["videos"] for u in self.recognition()["unclear"]] == [2])
+        self.server.restart(gently=True)
+        self.never(lambda: self.title("The Lodge Keeper"), wait=2)
+        self.api("POST", "/api/recognition/{}".format(q), {"kind": "film", "ids": lesser})
+        self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the film to be what they said")
+        self.assertEqual((self.asked(), self.known()), ({}, {"The Lodge Keeper (2014)": {("The Lodge Keeper", 2014): 2}}))
+        # And the one that everybody knows can be asked for.
+        self.api("POST", "/api/titles", {"kind": "film", "ids": self.ids("lodge-keeper", "tmdb"), "want": "none"})
+        self.eventually(lambda: sorted(t["here"] for t in self.titles() if t["title"] == "The Lodge Keeper") == [0, 1])
+        self.no_strangers()
+
+    def test_a_show_is_one_question_and_what_the_owner_said_before_does_not_hold_it(self):
+        self.lay(self.tv, "captain-gull-1998", "Captain Gull/Season {s}/{e:02d}.mkv")
+        self.choose()
+        self.settled()
+        q, = self.recognition()["unclear"]
+        self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "show", "ids": self.ids("captain-gull-2019", "tvmaze")})
+        t = self.eventually(lambda: (t := self.title("Captain Gull")) and t["year"] == 2019 and t)
+        self.eventually(lambda: self.title("Captain Gull")["folders"])
+        n = self.not_it(t, os.path.join(self.tv, "Captain Gull"))["id"]
+        self.assertEqual([(u["id"], u["videos"]) for u in self.recognition()["unclear"]], [(n, 26)])
+        self.eventually(lambda: [g["year"] for u in self.recognition()["unclear"] for g in u["guesses"]] == [1998], what="the older one to be offered")
+        self.api("POST", "/api/recognition/{}".format(n), {"kind": "show", "ids": self.ids("captain-gull-1998", "tvmaze")})
+        self.eventually(lambda: self.known() == {"Captain Gull": {("Captain Gull", 1998): 26}}, what="the show to be what they said")
+        self.assertEqual((self.asked(), self.recognition()["episodes"], len(self.titles())), ({}, [], 1))
+
+    def test_a_number_that_somebody_writes_into_the_name_later(self):
+        self.put(self.films, "The Lodge Keeper (2014)/film.mkv", 70000)
+        self.choose()
+        self.settled()
+        self.assertEqual(self.title("The Lodge Keeper")["minutes"], 100)
+        os.rename(os.path.join(self.films, "The Lodge Keeper (2014)"), os.path.join(self.films, "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.world("titles/lodge-keeper-lesser")["tmdb"])))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the number to count")
+        self.assertTrue(any("has the number of something else than The Lodge Keeper (2014) in its name now" in n["said"] for n in self.api("GET", "/api/news")["news"]))
+
+    def test_what_was_taken_out_and_is_wanted_again_is_one_question(self):
+        self.lay(self.tv, "captain-gull-1998", "Captain Gull/Season {s}/{e:02d}.mkv")
+        self.choose()
+        self.settled()
+        q, = self.recognition()["unclear"]
+        self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "show", "ids": self.ids("captain-gull-2019", "tvmaze")})
+        self.eventually(lambda: self.title("Captain Gull") and self.title("Captain Gull")["folders"])
+        self.api("DELETE", "/api/titles/{}?files=keep".format(self.title("Captain Gull")["id"]))
+        self.eventually(lambda: not self.api("GET", "/api/find?words=captain%20gull&kind=show")["looking"])
+        self.api("POST", "/api/titles", {"kind": "show", "ids": self.ids("captain-gull-1998", "tvmaze"), "want": "all"})
+        self.eventually(lambda: self.asked(), what="the question")
+        self.settled()
+        self.assertEqual([(u["name"], u["videos"]) for u in self.recognition()["unclear"]], [("Captain Gull", 26)])
+
+
 class ByOthers(Names):
     def connect(self):
         k = self.world.key("plex")

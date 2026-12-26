@@ -38,7 +38,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         Route::Watching(whose) => watching::view(m, l, now, whose),
         Route::Library => library::view(m, l),
         Route::Title(id) => title::view(m, l, now, id),
-        Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) => keeping::view(m, l, now),
+        Route::TitleQuality(_) | Route::TitleRemove(_) | Route::TitleNotIt(_) | Route::Copies(..) => keeping::view(m, l, now),
         Route::Subtitles(..) | Route::TitleLanguages(_) => subtitles::view(m, l, now),
         Route::Found(..) => asking::found(m, l, now),
         Route::Requests => requests::view(m, l, now),

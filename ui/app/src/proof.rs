@@ -198,6 +198,15 @@ fn many_tongues() -> String {
     file["lacks"] = serde_json::json!([{"language": "nl", "foreign_only": false, "said": "Nothing is connected that has subtitles. Add something in Settings.", "next_try": null}]);
     t.to_string()
 }
+/// A show with a second folder, which may well be another one's.
+fn two_folders() -> String {
+    let mut t: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("title.json")).unwrap()).unwrap();
+    t["folders"] = serde_json::json!([
+        {"path": "/media/tv/The Lantern Keepers (2024)", "videos": 13},
+        {"path": "/media/tv/Reality/The Lantern Keepers of the Northern Coast - Australia", "videos": 1},
+    ]);
+    t.to_string()
+}
 fn no_subtitle_site() -> String {
     let mut h: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("health.json")).unwrap()).unwrap();
     h["connections"].as_array_mut().unwrap().retain(|c| c["role"] != "subtitles");
@@ -778,7 +787,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("title-film", Route::Title(14)),
         Scene::new("title-wanted", Route::Title(31)).tall(1000.0, 800.0),
         Scene::new("title-episode-open", Route::Title(12)).act(|m, _| m.asking.unit = Some(1213)).tall(1760.0, 1300.0),
-        Scene::new("title-film-whole", Route::Title(14)).tall(1500.0, 1200.0),
+        Scene::new("title-film-whole", Route::Title(14)).tall(1700.0, 1300.0),
         Scene::new("title-film-unread", Route::Title(14)).with("GET /api/titles/14", Says::Body(200, many_tongues())).with("GET /api/health", Says::Body(200, no_subtitle_site())).tall(1700.0, 1300.0),
         Scene::new("title-quality", Route::TitleQuality(31)),
         Scene::new("title-languages", Route::TitleLanguages(14)).act(|m, _| m.asking.own = Some(true)),
@@ -789,6 +798,8 @@ pub fn scenes() -> Vec<Scene> {
             Says::Body(200, r#"{"unit":1213,"language":"nl","foreign_only":false,"languages":["en","nl"],"looking":false,"at":1798141100,"found":[],"snag":null}"#.into()),
         ),
         Scene::new("title-remove", Route::TitleRemove(12)).act(|m, _| m.asking.sure = true),
+        Scene::new("title-not-it", Route::TitleNotIt(14)),
+        Scene::new("title-not-it-several", Route::TitleNotIt(12)).with("GET /api/titles/12", Says::Body(200, two_folders())),
         Scene::new("copies", Route::Copies(31, 3100)).tall(1500.0, 1200.0),
         Scene::new("copies-looking", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":true,"at":null,"offers":[],"snag":null}"#.into())),
         Scene::new("copies-none", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":false,"at":1798141100,"offers":[],"snag":null}"#.into())),
