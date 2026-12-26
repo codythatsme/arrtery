@@ -64,6 +64,30 @@ class Alone(Torrents):
         self.assertEqual(self.units(id)[""]["status"], "here")
         self.no_strangers()
 
+    def test_what_was_shared_for_long_enough_waits_while_arrtery_only_looks_and_is_no_trouble(self):
+        """What would be cleared away stays, and nobody takes the program for one that is broken: others go by /api/health."""
+        self.world("transmission", seconds=1, days=2)
+        self.only("copperwing", {"group": "KITE"})
+        self.only("slow-thunder", {"group": "KITE"}, name="Slow.Thunder.2013")
+        self.ready(self.ask_for("copperwing"))
+        self.api("DELETE", "/api/connections/{}".format(self.ids["qbittorrent"]))
+        self.ids["transmission"] = self.connect("transmission", "transmission")
+        self.ready(self.ask_for("slow-thunder"))
+        self.ids["qbittorrent"] = self.connect("qbittorrent", "qbittorrent")
+        self.eventually(lambda: self.orders()["now"] == [])
+        there = lambda: len(self.torrents()) + len(self.world("transmission")["torrents"])
+        self.assertEqual(there(), 2)
+        self.api("PUT", "/api/looking", {"only": True})
+        troubled = lambda: [c["snag"] for c in self.api("GET", "/api/health")["connections"] if c["snag"]]
+        for _ in range(4):
+            self.world("clock", advance="8d")
+            self.never(troubled, wait=2)
+        self.assertEqual(there(), 2)
+        self.assertNotIn("only looks for now, and changes nothing. ", self.server.tail(400))
+        self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem:" in line or "Transmission" in line or "qBittorrent" in line], [])
+        self.api("PUT", "/api/looking", {"only": False})
+        self.eventually(lambda: there() == 0, what="both to be cleared away")
+
     def test_on_another_disk_it_is_copied_and_shared_all_the_same(self):
         self.server.pull("apart")
         # Small enough to be copied on any machine.

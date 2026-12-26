@@ -35,9 +35,13 @@ fn survey(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Vec<t
     let now = std.sys.Clock.now()
     let steps = torrents.to_tidy(all, kit.me)
     steps.append_cloned(memory.with { mut m => m.notes.to_start(all, kit.me, now) })
-    settle(c, kit, memory, all, now)?
-    if !steps.is_empty() {
+    // What only needs a push gets it when arrtery may do so. That it may not is no trouble of the program's, and it is looked at
+    // all the same.
+    try {
+        settle(c, kit, memory, all, now)?
         for x in steps { carry_out(c, memory, x)? }
+    } catch { s => if s.cause != .Paused { fail s } }
+    if !steps.is_empty() {
         listen(c, memory)?
         all = memory.with { mut m => m.held() }
     }
