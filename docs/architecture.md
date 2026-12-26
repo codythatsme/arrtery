@@ -416,7 +416,7 @@ Where its videos have nothing but numbers, nobody can know. Then the show has th
 
 ### Which episode each video is
 
-One name says little. Whoever named a season had one list in front of them, and it need not be ours: it may count an episode that ours has as a special, cut a long one in two, or go on where ours begins a new season. So `core.lay_out` (`server/core/together.blood`) takes all videos of a show with their numbers and names, and lays them beside the list, in this order:
+One name says little. Whoever named a season had one list in front of them, and it need not be ours: it may count an episode that ours has as a special, cut a long one in two, or go on where ours begins a new season. So `core.lay_out` (`server/core/together.blood`) takes all videos of a show with their numbers and names, and lays them beside the list that the show goes by, in this order. First of all, a season of which everything is here and a few more that are called alike and as nothing in the list ("Second Helpings #1", "Second Helpings #2") has those left out when they are just as many as there are too much: then the others are its episodes in turn (`leave_out`).
 
 1. **Number and name agree**: that is what it is. Names are compared by their words (`parse.Called`): dots, dashes, accents, "&" and an article make no difference, and "(2)", "Part Two" and "Pt. 2" are one. A name that only resembles counts when it resembles nothing else as much.
 2. **The name is another episode's than the number.** One such name proves nothing, because it may be one that any episode could have ("Semi-Final"), or the list may have been corrected since. It is believed when those before or behind it are off by as much, when the list has no such number, or among the specials, which nobody gives the same numbers. A special that was shown within weeks after a season may be what that season calls its reunion.
@@ -425,7 +425,7 @@ One name says little. Whoever named a season had one list in front of them, and 
 5. **A number alone** is believed when nothing beside it says that it means something else, another name than in the list or none notwithstanding: names are translated and changed. It is not believed when its episode is taken, or is another video's by its own number, or when the names around it lean to one side (`lean`).
 6. **What a media server calls it**, when nothing here says it: as long as its own name is no other episode's, no other video is that one, and the name is none that every season could have ("Reunion").
 
-What is left is either **Unlisted** or asked. No list has a video whose number the list does not go up to and whose name nobody has, or that lies between two others where the list has nothing between them. It gets a unit of its own (`unit.unlisted`), which is shown, and never wanted. Once the list has it, that unit becomes the list's, with its file and its plays (`core.assign`). A question says what each video would be if one had to say (`likely`), but never where two answers are as good as each other: then suggesting one invites a wrong yes.
+What is left is either **Unlisted** or asked. No list has a video whose number the list does not go up to and whose name nobody has, or that lies between two others where the list has nothing between them. It gets a unit of its own (`unit.unlisted`), which is shown, and never wanted. Once the list has it, that unit becomes the list's, with its file and its plays (`core.assign`). A question says what each video would be if one had to say (`likely`), but never where two answers are as good as each other, and never one episode for two videos: then suggesting one invites a wrong yes. The owner may also say that a video is in no list.
 
 **It is done anew** (`store.next_to_lay`, `server/app/laying.blood`) whenever something may tell more: the list or the second one changed, a video came, the owner said something about one of them, or somebody was heard counting. `title.laid` is 0 until it was done since. What the owner settled and what was fetched as a certain episode is known, and never moved: the others go by it. When something did move, the news says so in one line for the show. No video is ever touched by this. Subtitles that arrtery put beside one for the episode it is not are taken away, and others are looked for.
 
@@ -437,7 +437,7 @@ What a catalogue says is kept with its name beside every single fact (`facts`, `
 - **Asked again in time.** A show that is on every day, one between seasons every week, a finished one after three months, an old film after two. Never later than after 150 days, and each title at its own moment.
 - **An episode's day is the one on the wall where it was shown**, because daily shows are named by it.
 - **What was there already is not new.** A file counts from when it was first seen, not from when somebody could say what it is, and the front page calls new only what came after its folder was gone through for the first time (`found` in `/api/overview`), however late that folder was chosen.
-- **A second list for shows.** TVmaze is in charge of them. When there is a key for TMDB, it is asked as well how it counts each show, before anything that TVmaze said is used (`Catalogues.second`, `second_opinion`). What it says is kept beside the rest (`second`, `counted`) and changes no unit. When it does not answer the show goes on without, and it is asked again later. `store.forget_catalogue` takes this away too.
+- **A second list for shows.** TVmaze is in charge of them. When there is a key for TMDB, it is asked as well how it counts each show, before anything that TVmaze said is used (`Catalogues.second`, `second_opinion`). What it says is kept beside the rest (`second`, `counted`), with all that it has and ours does not, and changes no unit until the show goes by it: see "Numbering". When it does not answer the show goes on without, and it is asked again later. `store.forget_catalogue` takes this away too.
 - **Posters** are fetched once, made 480 wide, and kept in `posters/`. Another picture is another file with another name, so the name is its ETag. Those of titles that were only looked at go after a week.
 
 ## Lists
@@ -467,7 +467,11 @@ Measured with an invented library of 2,000 films and 500 shows with 40,000 episo
 
 ## Numbering
 
-A unit has an internal id. Numberings map onto it: `aired`, `absolute`, `scene`, and more when sources disagree. Changing where metadata comes from adds a numbering; it never renumbers a file. Release names are tried against every numbering a title has, and the answer is only certain when they agree or air date or episode name settles it. An episode's name even outweighs its number when it is long and clearly another episode's: shows get renumbered, and names stay.
+A unit has an internal id. Numberings map onto it: `aired`, `absolute`, `scene`, and more when sources disagree. Changing where metadata comes from adds a numbering; it never renumbers a file.
+
+**A show has one number for each episode, and that is the one its file has** (`core.numbers_here`, kept as `unit.season` and `unit.episode`). People know it by that, and so does every program that plays it. Lists count otherwise often enough, and none of them is right: one leaves out the weekly look back, one is a season ahead. So what is here keeps its number, whatever a list says. What is not here goes on from those beside it, by where the list has it: behind "S21E52" comes S21E53, also when the list calls that S20E53. A season of which nothing is here is called as those before it are. A new file gets that number, so it never lands beside the wrong ones. Where nothing is here the list has the word. No two episodes ever have the same number.
+
+**Which list** (`core.go_by_second`). Where a show has two lists that differ, its videos were named by one of them. It is found out which: that of which fewer of the numbers, names and days cannot be. It takes three videos and twice as many to leave the list in charge, and a tie changes nothing. The show goes by the other one from then on (`title.goes_by`), and what only that one has, such as a look back, is an episode like any other: shown, wanted with the rest, and looked for. An episode is only taken for one that the other list lacks when nothing of that list was left over within a week of it (`Spotted.apart`). Names, days and pictures still come from the catalogue in charge where it has them. Release names are tried against every numbering a title has, and the answer is only certain when they agree or air date or episode name settles it. An episode's name even outweighs its number when it is long and clearly another episode's: shows get renumbered, and names stay.
 
 ### Shows that are counted more than one way
 
@@ -480,7 +484,8 @@ One list calls the pilot episode 1 and another a special, one cuts a season in t
 1. the day or the title of the episode in the name;
 2. what the owner said about the same people, which is the uploader group that signed it;
 3. how the same people counted before (`heard`): by names of theirs that said more than a number, and by posts of three different episodes or more that each came within a day and a half of what one list means and days after what the other does. Several copies of one episode are one;
-4. what the owner said about the season, whoever wrote the name.
+4. what the owner said about the season, whoever wrote the name;
+5. how the videos that are here are counted, when three of them or more show it (`title.telling`): they came from people like these. Not for shows that are drawn, which those who post them cut otherwise, and never for an episode that was not shown yet when the post was made.
 
 Otherwise the owner is asked, once for a season of a show, and the answer counts for all names of that season. Half a season for one list is all of it for another, so a pack is taken only for what every count has in it, or for more when its people are known.
 

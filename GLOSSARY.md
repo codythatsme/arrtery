@@ -13,7 +13,7 @@ The smallest thing a person can watch: one film, or one episode.
 _Avoid_: episode file, item
 
 **Numbering**:
-One way of counting a show's episodes, such as as-aired, absolute or scene. A show can have several at once.
+One way of counting a show's episodes, such as as-aired, absolute or scene. A show can have several at once. The one that people see is that of its files: what is here keeps its number, and what is not goes on from there.
 _Avoid_: season map, order (an Order is something else)
 
 **Unlisted**:
