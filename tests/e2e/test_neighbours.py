@@ -6,6 +6,7 @@ import os
 import shutil
 import unittest
 
+from clients import a_program
 from harness import ROOT
 from test_fetching import Fetching
 
@@ -192,6 +193,7 @@ class Beside(Neighbours):
         self.theirs(self.tv, *self.eight("Kettle & Co (2009) {tvdb-1}/Season 1"))
         self.nothing_came_twice(*ids)
 
+    @a_program      # one that goes on with what it has. arrtery's own engine rests.
     def test_nor_when_arrtery_only_looked_meanwhile(self):
         self.usenet.set(seconds=6)
         id = self.ask_for("kettle-and-co", want="season", season=1)
