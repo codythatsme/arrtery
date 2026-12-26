@@ -559,7 +559,7 @@ fn a_video_that_no_list_has_is_shown_under_its_season() {
     press_starting(&mut rt, "button", "Episode 9, The Reunion");
     assert!(!sees(&rt, "Try another copy") && !sees(&rt, "Choose a copy myself"));
     press(&mut rt, "button", "It is another episode: episode 9");
-    press_in(&mut rt, "other", "radio", "Season 2");
+    press_in(&mut rt, "which-other", "radio", "Season 2");
     let name = "/media/tv/The Lantern Keepers (2024)/Season 01/The Lantern Keepers (2024) - S01E09 - The Reunion.mkv";
     press_starting(&mut rt, "button", "Undertow. Episode 4");
     assert_eq!(body(&stage, Method::Post), ("/api/titles/12/match".into(), json!({"name": name, "units": [1213]})));
