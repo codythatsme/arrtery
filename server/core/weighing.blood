@@ -425,6 +425,13 @@ fn weigh(kind: arrtery.Kind, g: Guess, found: Vec<Hopeful>, strict: bool) -> Pic
     for i in 0..found.len() { if found[i].name.ids.any({ p => g.ids.contains(p) }) { return .Sure { at: i } } }
     if kind == .Film { pick_film(g, found, strict) } else { pick_show(g, found, strict) }
 }
+/// Whether only a media server calls it that, while the list has another one here that has the name for its own. Media servers go by names
+/// themselves, so then one of the two is a guess.
+fn is_outnamed(found: Vec<Hopeful>, g: Guess, at: u64, among: Vec<u64>) -> bool {
+    if found[at].called_there == "" || kinship(Hopeful { called_there: "", ..found[at].clone() }, g) is .Exactly | .Article { return false }
+    among.any({ i => i != at && kinship(Hopeful { called_there: "", ..found[i].clone() }, g) == .Exactly })
+}
+fn two_names(kind: str, g: Guess) -> str { "There is a $kind called “${g.title}” in the list, and your media server calls another one so." }
 /// Those nobody would be surprised by first.
 fn ask(said: str, found: Vec<Hopeful>, first: Vec<u64>, g: Guess) -> Pick {
     let all: Vec<u64> = []
@@ -463,6 +470,7 @@ fn pick_film(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
     }
     let known = called.filter({ i => found[i].vouched && found[i].lasts != .Short && year_of(found[i], g) != .No })
     let .Some(y) = g.year else {
+        if known.len() == 1 && is_outnamed(found, g, known[0], called) { return ask(two_names("film", g), found, called, g) }
         if known.len() == 1 { return .Sure { at: known[0] } }
         if called.len() > 1 { return ask("There are ${called.len()} films called “${g.title}”.", found, called, g) }
         // One more of the same name may be on no list yet.
@@ -482,7 +490,7 @@ fn pick_film(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
     if set.is_empty() { return ask(if all == 1 { "The film called “${g.title}” is far too short for so large a video." } else { "The $all films called “${g.title}” are far too short for so large a video." }, found, called, g) }
     if set.any({ i => found[i].lasts == .Fits }) && set.all({ i => found[i].looked }) { narrow(mut set, { i => found[i].lasts != .Long }) }
     // Whoever knows this very file knows more than how often people have seen the other one.
-    if known.len() == 1 && set.contains(known[0]) { return .Sure { at: known[0] } }
+    if known.len() == 1 && set.contains(known[0]) { return if is_outnamed(found, g, known[0], set) { ask(two_names("film", g), found, set, g) } else { .Sure { at: known[0] } } }
     if near && found.any({ h => h.vouched }) { return ask("The film called “${g.title}” is from ${found[set[0]].name.year ?? 0}, and your media server, or a file beside the video, says that it is another.", found, set, g) }
     if !strict && known_to_all(found, set) is .Some(i) { return .Sure { at: i } }
     // "The Lamp" is hardly meant by "Lamp" when there is a film called just that, unless more people know it.
@@ -569,6 +577,7 @@ fn pick_show(g: Guess, found: Vec<Hopeful>, strict: bool) -> Pick {
     if !strict { drop_shorter(found, mut standing) }
     // "The Lamp" is hardly meant by "Lamp" when there is a show called just that.
     narrow(mut standing, { i => kinship(found[i], g) == .Exactly })
+    if known.len() == 1 && is_outnamed(found, g, known[0], standing) { return ask(two_names("show", g), found, standing, g) }
     if known.len() == 1 && (standing.len() != 1 || standing.contains(known[0])) { return .Sure { at: known[0] } }
     if standing.len() == 1 {
         let one = found[standing[0]]
