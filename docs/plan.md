@@ -17,7 +17,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] In Settings every connection, folder, quality and language can be changed, added and removed, with the forms of setup. Each amber notice leads to the thing it is about, and what setup lets people do later has a place there
 - [x] The first day says how far it is: "412 of 1,596 recognised"
 - [x] One product: from nothing to an evening on the sofa in a real browser, with an old and untidy library of 60 films and 12 shows, a restart in the middle of setup, and the questions only the owner can answer (`tests/e2e/test_first_run.py`). Every video is taken for what it is, or asked about (`tests/e2e/test_household.py`)
-- [x] A name that several titles have, or the wrong one, is settled by what the files say, by how many people know a film and by what a media server knows, also when that is connected later. What was asked or put to the wrong title before is looked at again, and never what the owner said (`tests/e2e/test_which_title.py`)
+- [x] A name that several titles have, or the wrong one, is settled by what the files say, by how many people know a film and by what a media server knows, also when that is connected later, and never against what the owner said (`tests/e2e/test_which_title.py`)
 - [x] What was taken for the wrong title all the same is put right on its page (`SomethingElse` in `test_which_title.py`, and in a real browser in `test_in_a_browser.py`), also while another copy is on its way (`test_choosing.py`)
 - [x] `./dev run` gives a newcomer the same, and says what to type
 

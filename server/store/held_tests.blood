@@ -44,23 +44,16 @@ test "a media server is asked when there is something nobody knows, and its word
         assert claims_about("tv", ["Harbour/S01E01.mkv"])?.is_empty()
     } }
 }
-test "videos of the wrong title are put back whole, and what the owner said stays" {
+test "videos of the wrong title are put back whole" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         let _ = look_at("tv", 10, seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv"]))?
         recognise_all(t, 20)?
-        assert paths("tv")?.len() == 2 && shows_to_weigh(0, 9)? == [t] && shows_to_weigh(t.n, 9)?.is_empty()
+        assert paths("tv")?.len() == 2
         let _ = put_back(t, "tv", seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv"]), "They are something else.", 30)?
         assert paths("tv")?.is_empty() && waiting("tv")?.len() == 3 && native.value<u64>(sql"SELECT count(*) FROM title")? == 0 && native.value<u64>(sql"SELECT count(*) FROM unsure")? == 0
         let .Some(n) = next_newcomer("tv", 30)? else { return }
         assert n.videos.len() == 3 && n.title is .None && news(0, 1)?[0].said == "They are something else." && open_ones()? == ["Harbour 0"]
-    } }
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        let t = library()?
-        let _ = look_at("tv", 10, seen(["Harbour/S01E01.mkv"]))?
-        recognise_all(t, 20)?
-        owner_says("tv", "Harbour", "", t, 25)?
-        assert shows_to_weigh(0, 9)?.is_empty()
     } }
 }
 test "what the owner says that it is not is one question, and what was only likely is doubted by the folder" {

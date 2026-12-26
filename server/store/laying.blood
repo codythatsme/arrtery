@@ -2,7 +2,8 @@
 namespace store
 
 const TOGETHER: str = "
-    -- By which rules the videos of a show were last put to its episodes. With any other number they are looked at again.
+    -- 1: its videos were put to its episodes since its list changed or the owner said what one of them is. 0: they are looked
+    -- at again.
     ALTER TABLE title ADD COLUMN laid INTEGER NOT NULL DEFAULT 0;
     -- 1: made for a video that no list had. All that is known of it is what the disk says, and it goes with its video.
     ALTER TABLE unit ADD COLUMN unlisted INTEGER NOT NULL DEFAULT 0;
@@ -10,14 +11,10 @@ const TOGETHER: str = "
     ALTER TABLE unsure ADD COLUMN likely TEXT NOT NULL DEFAULT '[]';
 "
 
-/// Goes up with every change to core.Lexicon.lay_out that should reach videos that were looked at before.
-const RULES: u64 = 3
-
-/// The next show whose videos are to be looked at again: after an update, when its list has changed, or when the owner said what
-/// one of them is. Only one of which the list is known. `weighed`: beyond this one nobody has looked yet whether the videos are of
-/// that show at all.
-pub fn next_to_lay(weighed: u64) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
-    let some = native.column<u64>(sql"SELECT t.id FROM title t JOIN facts f ON f.title = t.id AND f.catalogue = t.lead AND f.fetched > 0 AND f.due > 0 WHERE t.kind = 'show' AND t.removed IS NULL AND t.laid <> $RULES AND (EXISTS (SELECT 1 FROM file x WHERE x.title = t.id) OR EXISTS (SELECT 1 FROM newcomer n JOIN newcomer_file x ON x.newcomer = n.id WHERE n.title = t.id AND n.left IS NULL)) AND (t.id <= $weighed OR NOT (${is_only_ours()})) ORDER BY t.id LIMIT 1")?
+/// The next show whose videos are to be looked at again: when its list has changed, or when the owner said what one of them is. Only
+/// one of which the list is known.
+pub fn next_to_lay() -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    let some = native.column<u64>(sql"SELECT t.id FROM title t JOIN facts f ON f.title = t.id AND f.catalogue = t.lead AND f.fetched > 0 AND f.due > 0 WHERE t.kind = 'show' AND t.removed IS NULL AND t.laid = 0 AND (EXISTS (SELECT 1 FROM file x WHERE x.title = t.id) OR EXISTS (SELECT 1 FROM newcomer n JOIN newcomer_file x ON x.newcomer = n.id WHERE n.title = t.id AND n.left IS NULL)) ORDER BY t.id LIMIT 1")?
     if some.get_cloned(0) is .Some(n) { .Some(core.TitleId { n }) } else { .None }
 }
 /// The one in charge was asked for its episodes. Before that nobody can say that something is not in its list.
@@ -81,7 +78,7 @@ fn lay_in(mut tx: native.Tx, title: core.TitleId, l: Laying, now: u64) -> Relaid
     tidy_newcomers(mut tx)?
     // Whoever has the title on screen sees it anew only when something did change.
     let news: u64 = if out == (Relaid {}) { 0 } else { 1 }
-    tx.run(sql"UPDATE title SET laid = $RULES, changed = changed + $news WHERE id = ${title.n}")?
+    tx.run(sql"UPDATE title SET laid = 1, changed = changed + $news WHERE id = ${title.n}")?
     out
 }
 fn same_units(a: Vec<core.UnitId>, b: Vec<core.UnitId>) -> bool { a.len() == b.len() && a.all({ u => b.contains(u) }) }
