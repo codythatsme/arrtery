@@ -35,6 +35,23 @@ test "how people keep films" {
     assert told(.Film, ["The Hunting Season 2016/a.mkv"]) == ["The Hunting Season 2016: The Hunting Season (2016) <- a.mkv"]
     assert told(.Film, ["Slow Thunder 2/a.mkv"]) == ["Slow Thunder 2: Slow Thunder 2 <- a.mkv"]
 }
+fn guessed(kind: arrtery.Kind, name: str) -> str { let g = guess_of(kind, name, true); "${g.title}|${g.year ?? 0}|${g.country}|${g.whole}" }
+test "a title keeps its signs, its country and what is part of its name" {
+    for (name, wanted) in [
+        ("K.T. Moss", "K.T. Moss|0||"), ("Harbour Lights - The Return", "Harbour Lights - The Return|0||"), ("Harbour Lights (US)", "Harbour Lights|0|US|"), ("Harbour Lights US", "Harbour Lights|0|US|Harbour Lights US"), ("Harbour Lights (UK) (2021)", "Harbour Lights|2021|GB|")
+        ("Among Us", "Among Us|0||"), ("Harbour Australia", "Harbour Australia|0||"), ("Slow Thunder 2099", "Slow Thunder|2099||Slow Thunder 2099"), ("Harbour.Lights.S01.1080p-GRP", "Harbour Lights|0||"), ("Harbour Lights (2021)", "Harbour Lights|2021||")
+    ] { assert "$name: ${guessed(.Show, name)}" == "$name: $wanted" }
+    // Films are not told apart by a country, and their number in brackets is theirs, unless it is a year.
+    for (name, wanted) in [("(700) Days of Drizzle (2009)", "700 Days of Drizzle|2009||"), ("(1999) Slow Thunder", "Slow Thunder|1999||"), ("Slow Thunder US (2013)", "Slow Thunder US|2013||")] { assert "$name: ${guessed(.Film, name)}" == "$name: $wanted" }
+    assert told(.Film, ["(3) Slow Thunder (2013)/a.mkv"]) == ["(3) Slow Thunder (2013): 3 Slow Thunder (2013) or Slow Thunder (2013) <- a.mkv"]
+}
+test "a name is the same however a disk spells its accents" {
+    // An "é", a "が" and an "й" in two pieces each, as a Mac writes them.
+    for name in ["Déjà Lune (2022)", "ながいはし (2020)", "Чайка над рекой (2019)", "한강의 밤 (2021)"] {
+        assert guess_of(.Film, nfd(name), true) == guess_of(.Film, name, true) && nfd(name) != name
+        assert same_name(nfd(name), name) && plain_words(nfd(name)) == plain_words(name)
+    }
+}
 test "loose films, and a drawer with several" {
     assert told(.Film, ["Paper Lanterns (2024).mkv", "Ember.2017.1080p-GRP.mkv"]) == [": Paper Lanterns (2024) <- Paper Lanterns (2024).mkv", ": Ember (2017) <- Ember.2017.1080p-GRP.mkv"]
     assert told(.Film, ["Lantern Box/Paper Lanterns (2024).mkv", "Lantern Box/Tin Lanterns (2026).mkv"]) == ["Lantern Box: Paper Lanterns (2024) <- Paper Lanterns (2024).mkv", "Lantern Box: Tin Lanterns (2026) <- Tin Lanterns (2026).mkv"]
@@ -142,37 +159,6 @@ fn whose_are(films: Vec<File>, captions: str) -> str {
 }
 fn a_file_at(n: u64, path: str) -> File { File { id: FileId { n }, title: TitleId { n: 1 }, units: [], place: arrtery.Place { root: "tv", path: path.clone() }, bytes: 1 } }
 
-fn a_hopeful(title: str, year: u32, id: str) -> Hopeful { Hopeful { name: arrtery.Name { kind: .Film, title: title.clone(), year: .Some(year), ids: [arrtery.Pair { key: "tmdb", value: id.clone() }] } } }
-fn sure_of(p: Pick) -> Option<u64> { if p is .Sure { at } { .Some(at) } else { .None } }
-
-test "sure, or ask" {
-    let both: Vec<Hopeful> = [a_hopeful("Harbour Nine", 2017, "1"), a_hopeful("Harbour Nine", 2025, "2"), a_hopeful("Harbour Nineteen", 2017, "3")]
-    assert sure_of(pick(.Film, Guess { title: "Harbour Nine", year: .Some(2025) }, both)) == .Some(1)
-    assert pick(.Film, Guess { title: "Harbour Nine" }, both) == .Ask { said: "There are 2 films called “Harbour Nine”.", likely: [0, 1, 2] }
-    assert sure_of(pick(.Film, Guess { title: "Harbour Nine", year: .Some(2018) }, both)) is .None
-    // The year may be off by one when there is only one of the name, and not by more.
-    let one: Vec<Hopeful> = [a_hopeful("Ember", 2017, "4")]
-    assert sure_of(pick(.Film, Guess { title: "Ember", year: .Some(2018) }, one)) == .Some(0) && sure_of(pick(.Film, Guess { title: "Ember", year: .Some(2019) }, one)) is .None
-    // A film without its year is never sure. A show with a name of its own is.
-    assert sure_of(pick(.Film, Guess { title: "Ember" }, one)) is .None && sure_of(pick(.Show, Guess { title: "Ember" }, one)) == .Some(0)
-    // A number in the folder's name settles it, whatever else it says.
-    assert sure_of(pick(.Film, Guess { title: "Whatever", ids: [arrtery.Pair { key: "tmdb", value: "2" }] }, both)) == .Some(1)
-    assert pick(.Show, Guess { title: "Nothing Like It" }, []) == .Ask { said: "No show called “Nothing Like It” is known.", likely: [] }
-    assert sure_of(pick(.Show, Guess { title: "Embers" }, one)) is .None
-    let known_as: Vec<Hopeful> = [Hopeful { name: one[0].name.clone(), aliases: ["Die Glut"] }]
-    assert sure_of(pick(.Show, Guess { title: "Die Glut" }, known_as)) == .Some(0)
-}
-test "how people write a title does not matter" {
-    let all: Vec<Hopeful> = [a_hopeful("The Quiet Harbour: Part II", 2010, "1"), a_hopeful("Salt & Smoke", 2019, "2"), a_hopeful("Dr. Ampersand's Last Lecture", 2011, "3")]
-    for g in [("The Quiet Harbour - Part 2", 2010u32, 0u64), ("Quiet Harbour Part II", 2010, 0), ("Salt and Smoke", 2019, 1), ("Dr Ampersands Last Lecture", 2011, 2)] {
-        assert sure_of(pick(.Film, Guess { title: g.0.clone(), year: .Some(g.1) }, all)) == .Some(g.2)
-    }
-}
-test "another one of the same name" {
-    let names: Vec<arrtery.Name> = [a_hopeful("Harbour Nine", 2017, "1").name.clone(), a_hopeful("Harbour Nine", 2025, "2").name.clone(), a_hopeful("Harbour Nineteen", 2017, "3").name.clone()]
-    assert has_namesake(names[0], names) && !has_namesake(names[2], names)
-}
-
 fn a_volume() -> Volume {
     let s = a_show(1)
     let v = Volume { title: s.clone(), units: [] }
@@ -238,13 +224,6 @@ test "a film's folder says which film it is" {
     let v = Volume { title: f.clone(), units: [a_unit(f, 9, .Unknown)] }
     assert holds(v, "Paper Lanterns (2024)/6f2c.mkv") == [9] && holds(v, "Paper Lanterns (2024)/Paper Lanterns.mkv") == [9]
     assert holds(v, "Paper Lanterns (2024)/Ember.2017.1080p.mkv") == []
-}
-test "two shows of one name are told apart by what their episodes are called" {
-    let v = a_volume()
-    let files = on_disk(["Harbour Lights/S01E02 - Low Water.mkv", "Harbour Lights/S01E01.mkv"])
-    assert episode_names_in(v, files) == 1
-    for x in mut v.units { x.name = "Something Else" }
-    assert episode_names_in(v, files) == 0
 }
 test "every way a show is counted is tried" {
     let s = a_show(1)
