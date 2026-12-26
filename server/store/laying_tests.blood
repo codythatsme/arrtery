@@ -47,7 +47,16 @@ test "what was taken for another episode is put right, unless it has changed mea
         let t = found_there(["S01E01", "S01E02"])?
         let _ = keep_laying(t, Laying { was: [], placed: [laid_at("S01E01", [1]), laid_at("S01E02", [2])] }, 20)?
         let before = files_now(t)?
+        // Subtitles of ours are beside both of them.
+        for f in before {
+            native.run(sql"INSERT INTO caption(root, path) VALUES ('tv', ${"${f.place.path}.srt"})")?
+            let text = OwnText { at: arrtery.Place { root: "tv", path: "${f.place.path}.srt" }, video_bytes: f.bytes, ..a_text(f.id, f.units[0], "", f.place.path) }
+            assert text_placed(place_text(text)? ?? 0, text, 25)?
+        }
+        assert adrift()?.is_empty()
         let done = keep_laying(t, Laying { was: before.clone(), placed: [laid_at("S01E01", [1]), laid_at("S01E02", [3, 4])] }, 30)?
+        // Those for the episode that it is not have to go.
+        assert adrift()?.map({ p => p.video.clone() }) == [at_path("S01E02")]
         assert done.moved == [at_path("S01E02")] && is_of(t, "S01E02")? == [3, 4]
         // It is the same file, and what the disk calls it means the new episode from now on.
         assert files_now(t)?.map({ f => f.id }) == before.map({ f => f.id })

@@ -108,6 +108,8 @@ fn drop_unlisted(mut tx: native.Tx, title: u64) needs { native.Db } fails { nati
 /// A file is another episode than it was taken for. It stays the same file, with all that is known of it.
 fn set_units(mut tx: native.Tx, title: u64, f: core.File, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
     forget_numbers(mut tx, title, f)?
+    // Subtitles that arrtery put beside it were for what it was taken for. They fit no video any more, and go: see `adrift`.
+    if !units.any({ u => f.units.contains(u) }) { tx.run(sql"UPDATE placed SET video_bytes = 0, video_ms = 0 WHERE file = ${f.id.n} AND done = 1")? }
     tx.run(sql"DELETE FROM file_unit WHERE file = ${f.id.n}")?
     for i in 0..units.len() { tx.run(sql"INSERT INTO file_unit(file, at, unit) VALUES (${f.id.n}, $i, ${units[i].n})")? }
     keep_numbers(mut tx, title, f.place.path, units)?
