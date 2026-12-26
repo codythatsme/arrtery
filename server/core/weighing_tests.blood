@@ -209,3 +209,23 @@ test "the list is asked for no more than may settle something" {
     for i in 0u32..20 { many.push(if i < 8 { a_looked_one("Lamp Street", 1990 + i, MUTE) } else { bare_show("Lamp Street", 1990 + i) }) }
     assert worth_asking(.Show, g, many) is .None
 }
+
+test "whatever is on a disk or in a list, nothing here ends arrtery" {
+    let bits: [str; 20] = ["(700)", "(", ")", "K.T.", " ", " - ", "S01E02", "Été", nfd("Été"), "ながい", "US", "(US)", "1999", "[2]", ".", "鯨", "E99999", "Season 1/", "+", ":"]
+    verify.property(seed: 23, trials: 400) { mut t =>
+        let some: Vec<Entry> = []
+        for _ in 0..1 + t.pick(4) {
+            let path = ""
+            for _ in 0..1 + t.pick(9) { path.push(bits[t.pick(20)]) }
+            some.push(Entry { path: "$path.mkv", bytes: t.pick(1_000) })
+        }
+        let list = a_list(["Été", "K.T.", "", "Episode 4"])
+        let l = liken(list, sayings_of(some))
+        let g = guess_of(.Show, some[0].path, true)
+        let _ = guess_of(.Film, some[0].path, false)
+        let _ = names_here(.Show, some)
+        let _ = ids_in_note(.Film, "<movie><id>${some[0].path}</id> imdb.com/title/${some[0].path}")
+        let _ = pick(.Show, g, [a_show_like("Été", 1999, "US", l), a_show_like("K.T.", 2001, "", l)])
+        l.there + l.missing <= some.len() && l.same + l.near + l.other + l.bare <= some.len()
+    }
+}

@@ -83,7 +83,12 @@ fn portion(kit: arrtery.Kit, after: str) -> (Vec<(arrtery.Held, str)>, str) need
             let show = if shown.name.kind == .Show { arrtery.text(i, "SeriesId") } else { "" }
             let episodes: Vec<u32> = []
             // Two episodes in one file say the first and the last.
-            if shown.episode is .Some(n) { let last = arrtery.number_if_any(i, "IndexNumberEnd") ?? n; for e in n..=std.num.max(n, std.num.min(last, n + 20)) { episodes.push(e) } }
+            if shown.episode is .Some(n) {
+                episodes.push(n)
+                let last = arrtery.number_if_any(i, "IndexNumberEnd") ?? n
+                // Nobody has more than a handful in one, whatever it says.
+                while last > episodes[episodes.len() - 1] && episodes.len() < 20 { episodes.push(episodes[episodes.len() - 1] + 1) }
+            }
             for path in files_of(i) { if kit.place(path) is .Some(place) { files.push((arrtery.Held { place, name: shown.name.clone(), season: shown.season, episodes: episodes.clone(), episode_title: shown.episode_title.clone() }, show.clone())) } }
         } })
         arrtery.number(d, "TotalRecordCount")
