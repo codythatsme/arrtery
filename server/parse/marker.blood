@@ -159,6 +159,8 @@ pub fn season_at(words: [Word], i: u64) -> Option<SeasonAt> {
     let next = word(words, i + 1)
     if season_word(text) && gap(words, i + 1) != " - " {
         let n = counted(next)?
+        // "The Four Seasons (2025)", "The.Four.Seasons.2025.S01": a word of the title, and its year.
+        if year(next) is .Some(_) && (words[i + 1].bracket != words[i].bracket || another_season(words, i + 2, n)) { return .None }
         return if next.len() > 2 && number(next) is .Some(_) && year(next) is .None { .None } else { .Some(SeasonAt { season: n, used: 2 }) }
     }
     if ordinal(text) is .Some(n) && season_word(next) {
@@ -170,6 +172,11 @@ pub fn season_at(words: [Word], i: u64) -> Option<SeasonAt> {
     }
     let s = stated(text)?
     if s.episodes.is_empty() { .Some(SeasonAt { season: s.season, used: 1 }) } else { .None }
+}
+
+priv fn another_season(words: [Word], i: u64, than: u32) -> bool {
+    if season_word(word(words, i)) { return counted(word(words, i + 1)) is .Some(n) && n != than }
+    stated(word(words, i)) is .Some(s) && s.season != than
 }
 
 /// "Seasons", "episodes": what comes before it is how many there are.

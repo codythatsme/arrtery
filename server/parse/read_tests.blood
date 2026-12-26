@@ -56,6 +56,20 @@ test "a file or folder without a title" {
     assert r.title == "" && r.says == .Seasons { first: 1, last: 1 }
     assert read("Series.7.The.Lanterns.2001.1080p.BluRay.x264-GRP").title == "Series 7 The Lanterns"
 }
+test "a title that ends in the word for a season has a year behind it" {
+    for (name, title, year) in [("The Four Seasons (2025)", "The Four Seasons", 2025u32), ("Open Season (2020)", "Open Season", 2020), ("Seasons (2020)", "Seasons", 2020), ("Series 7 (2001)", "Series 7", 2001)] {
+        let r = read(name)
+        assert "${r.title} ${r.year == .Some(year)} ${r.says is .Nothing}" == "$title true true"
+    }
+    for name in ["The.Four.Seasons.2025.S01.1080p.WEB.h264-GRP", "The Four Seasons 2025 Season 1", "The Four Seasons (2025) S01"] {
+        let r = read(name)
+        assert r.title == "The Four Seasons" && r.year == .Some(2025) && r.says == .Seasons { first: 1, last: 1 }
+    }
+    // Shows that count by the year.
+    for name in ["Lantern Season 2025", "Lantern.Season.2025.1080p.WEB.h264-GRP", "Lantern (Season 2025)", "Lantern Season 2025 S2025"] {
+        assert read(name).title == "Lantern" && read(name).says == .Seasons { first: 2025, last: 2025 }
+    }
+}
 test "how sharp" {
     assert read("Lantern.S01E01.1920x1080.WEB-GRP").look == .Some(.P1080)
     assert read("Lantern.S01E01.1080i.HDTV-GRP").look == .Some(.P1080)

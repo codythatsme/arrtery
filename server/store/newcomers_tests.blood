@@ -481,6 +481,20 @@ test "a show that somebody asked for before another program had any of it lives 
         assert core.Library.room(t)?.home.path == "Harbour Lights {tvdb-1}"
     } }
 }
+test "a folder that is called like the show is its folder, whatever else that may mean and however the seasons in it are called" {
+    for (name, year, folders) in [
+        ("The Four Seasons", 2025u32, ["The Four Seasons (2025) {tvdb-1}/Season 01", "The Four Seasons 2025/Season 01"].to_vec()), ("Series 7", 2001, ["Series 7/Season 1"]), ("Open Season", 2020, ["Open Season (2020)"])
+        ("Harbour Lights", 2021, ["Harbour Lights (2021)/Season 1 (2021)", "Harbour Lights/01", "Drama/Harbour Lights (2021)/Book 1 - Water"])
+    ] { for folder in folders {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Shelves } {
+            let t = library()?
+            native.run(sql"UPDATE facts SET name = $name, year = $year WHERE title = ${t.n}")?
+            let _ = look_at("tv", 10, nights(folder, 1, 3))?
+            recognise_all(t, 11)?
+            assert "$folder: ${core.Library.room(t)?.home.path}" == "$folder: ${if folder.contains("/") { core.folder_of(folder) } else { folder }}"
+        } }
+    } }
+}
 test "a folder in which nothing of a title is, or less than elsewhere, is not its folder for long" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Shelves } {
         let t = library()?
