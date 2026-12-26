@@ -61,12 +61,12 @@ fn name_some(v: Visit) needs { Catalogues, Errands, Bell, Now, native.Db } fails
     let now = Now.seconds()
     for w in store.unnamed_wishes(v.id, now, NAMED_AT_ONCE)? {
         let kind = w.name.kind
-        let found = match (try Catalogues.search(kind, w.name.title)) {
+        let found = match (try Catalogues.search(kind, words_for(kind, w.name.title, w.name.year))) {
             .Ok(f) => f.filter({ x => x.name.kind == kind })
             // Nobody to ask just now. That is not the wish's fault.
             .Err(_) => return
         }
-        let name: Option<arrtery.Name> = match core.pick(kind, core.Guess { title: w.name.title.clone(), year: w.name.year }, found.map({ f => core.Hopeful { name: f.name.clone() } })) {
+        let name: Option<arrtery.Name> = match core.pick(kind, core.Guess { title: w.name.title.clone(), year: w.name.year }, found.map({ f => core.Hopeful { name: f.name.clone(), country: f.country.clone(), votes: f.votes } })) {
             .Sure { at } => .Some(found[at].name.clone())
             .Ask { .. } => .None
         }

@@ -76,7 +76,7 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 | `Notifier` | tells people things | [`webhook`](../server/extensions/webhook/) |
 | `Catalogue` | knows names, episodes, dates and posters | [`tvmaze`](../server/extensions/tvmaze/) |
 
-What each function has to do is written beside it, in [`server/arrtery/`](../server/arrtery/).
+What each function has to do is written beside it, in [`server/arrtery/`](../server/arrtery/). Some have a default for those that cannot do it. `MediaServer.held` is one: a media server mostly knows what every file is, and says so a portion at a time, as a place of ours with the numbers that others know the film or the show by. arrtery asks when it cannot tell itself, and takes it for [evidence, and no more](architecture.md#which-title-it-is). One that leaves it out knows nothing, and nothing else changes.
 
 A Grabber that fetches by itself, without another program, is an engine, such as [`usenet`](../server/extensions/usenet/). It gets `arrtery.Line`, a connection that speaks whatever the engine does, and `arrtery.Bench`, two folders to work in, and does its work in `Grabber.work`: [architecture.md](architecture.md#usenet-without-another-program).
 

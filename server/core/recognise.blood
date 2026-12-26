@@ -251,12 +251,12 @@ fn without_counter(kind: arrtery.Kind, name: str, folder: bool) -> Option<Guess>
 pub fn names_here(kind: arrtery.Kind, videos: Vec<Entry>) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(b) = bands_of(kind, videos).get_cloned(0) else { return out }
+    if b.folder != "" && b.name == "" && b.guesses.get_view(0) is .Some(g) && g.title != "" { out.push(g.title.clone()) }
     let said = videos.map({ v => guess_of(kind, name_of(v.path), false).title })
-    for i in 0..b.guesses.len() {
-        let g = b.guesses[i].title.clone()
-        if g == "" || out.any({ o => same_name(o, g) }) { continue }
-        if (i == 0 && b.folder != "" && b.name == "") || said.count({ s => same_name(s, g) }) * 2 > videos.len() { out.push(g) }
-    }
+    // What more than half of them say, the one in the middle says when they are in order.
+    said.sort()
+    let .Some(most) = said.get_cloned(said.len() / 2) else { return out }
+    if most != "" && said.count({ s => s == most }) * 2 > said.len() && !out.any({ o => same_name(o, most) }) { out.push(most) }
     out
 }
 
