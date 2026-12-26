@@ -392,17 +392,32 @@ fn weigh_one(mut r: Reading, id: core.TitleId) needs { native.Db, Catalogues, Sl
     for x in all { let h = core.home_around(.Show, x.path); if !folders.contains(h) { folders.push(h) } }
     for h in folders {
         let videos = all.filter({ x => core.home_around(.Show, x.path) == h })
-        if !core.liken(f.units, core.sayings_of(videos)).denies() { continue }
         let guesses = guesses_of(.Show, videos)
         // Until lately nobody wrote down what the owner said. But what arrtery took by itself has the name that stands there.
         if !core.is_taken_by_name(f.title, guesses) { continue }
-        // Before it is taken away it has to be plain that it is something else, or that nobody can say.
-        let now_it_is = find_out(Wonder { kind: .Show, root: root.clone(), folder: h.clone(), own: true, videos: videos.clone(), guesses })?
-        if now_it_is is .Is { of, .. } && of.ids.any({ p => f.title.name.ids.contains(p) }) { continue }
-        let where_at = if h == "" { "${videos.len()} videos" } else { "“${core.name_of(h)}”" }
-        store.put_back(id, root, videos, "arrtery had taken $where_at for ${f.title.name.title}${if f.title.name.year is .Some(y) { " ($y)" } else { "" }}, and its episodes are called otherwise. It looks again.", Now.seconds())?
-        r.tell(["recognition", "overview", "titles", "title:${id.n}", "news"])
-        Errands.wake(.Reader)
+        let sayings = core.sayings_of(videos)
+        let parts: Vec<(Option<u32>, Vec<core.Entry>)> = []
+        if core.liken(f.units, sayings).denies() { parts.push((.None, videos.clone())) } else {
+            // One season of it may be a show of its own: see `part_off`.
+            for x in sayings {
+                if x.season is .None || parts.any({ p => p.0 == x.season }) { continue }
+                let these: Vec<core.Entry> = []
+                for i in 0..videos.len() { if sayings[i].season == x.season { these.push(videos[i].clone()) } }
+                parts.push((x.season, these))
+            }
+            parts.retain({ p => p.1.len() >= ENOUGH_FOR_A_SEASON && core.liken(f.units, core.sayings_of(p.1)).denies() })
+        }
+        for (season, these) in parts {
+            // Before it is taken away it has to be plain that it is something else, or, when it is all there is, that nobody can say.
+            let now_it_is = find_out(Wonder { kind: .Show, root: root.clone(), folder: h.clone(), own: season is .None, videos: these.clone(), guesses: guesses.clone() })?
+            let other = match now_it_is { .Is { of, like, .. } => !of.ids.any({ p => f.title.name.ids.contains(p) }) && (season is .None || like.proves()), .Open { .. } => season is .None }
+            if !other { continue }
+            let what = if h == "" { "${these.len()} videos" } else { "“${core.name_of(h)}”" }
+            if season is .Some(k) { what = if k == 0 { "the specials in $what" } else { "season $k in $what" } }
+            store.put_back(id, root, these, "arrtery had taken $what for ${f.title.name.title}${if f.title.name.year is .Some(y) { " ($y)" } else { "" }}, and its episodes are called otherwise. It looks again.", Now.seconds())?
+            r.tell(["recognition", "overview", "titles", "title:${id.n}", "news"])
+            Errands.wake(.Reader)
+        }
     }
 }
 
