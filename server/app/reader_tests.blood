@@ -217,33 +217,6 @@ fn numbered(f: arrtery.Facts, many: u32) -> arrtery.Facts {
     with_episodes(f, names[..])
 }
 const FERNSIDE: [str; 6] = ["The Crooked Ladder", "The Hollow Lantern", "The Paper Ferry", "The Distant Signal", "The Late Piano", "The Copper Kettle"]
-fn weigh_all() needs { native.Db, Catalogues, Slips, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
-    store.set(WEIGHED, "")?
-    let r = Reading {}
-    for _ in 0u64..9 { if !weigh_again(mut r)? { break } }
-}
-test "what was put to the wrong title before is moved by a whole season of names, and not by a few" {
-    let attic = arrtery.Facts { ended: true, ..numbered(listed(.Show, "The Attic", 2023, "20"), 8) }
-    let marquee = with_episodes(listed(.Show, "The Bake Marquee", 2023, "22"), ["Sponge Week", "Crust Week", "Episode 3", "Episode 4", "Episode 5"])
-    let list: Vec<arrtery.Facts> = [attic, with_episodes(listed(.Show, "The Attic of Fernside House", 2018, "21"), FERNSIDE), marquee, with_episodes(listed(.Show, "The Bake Marquee Junior", 2016, "23"), ["Dessert Week", "Biscuit Week", "Caramel Week", "Final Showdown"])]
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
-        furnish()?
-        let there: Vec<str> = []
-        for i in 0..FERNSIDE.len { there.push("The Attic/S01E0${i + 1}.mkv") }
-        for i in [(3u64, "Dessert Week"), (4, "Caramel Week"), (5, "Final Showdown")] { there.push("The Bake Marquee/S01E0${i.0}.mkv") }
-        stock("tv", there)?
-        let _ = read_all()?
-        assert known(.Show)?.map({ k => k.split(":")[0].clone() }).count({ k => k == "The Attic 2023" }) == 6
-        // The same videos, and now their names say more.
-        for i in 0..FERNSIDE.len { native.run(sql"UPDATE file SET path = ${"The Attic/S01E0${i + 1} - ${FERNSIDE[i]}.mkv"} WHERE path = ${there[i]}")? }
-        for i in [(3u64, "Dessert Week"), (4, "Caramel Week"), (5, "Final Showdown")] { native.run(sql"UPDATE file SET path = ${"The Bake Marquee/S01E0${i.0} - ${i.1}.mkv"} WHERE path = ${"The Bake Marquee/S01E0${i.0}.mkv"}")? }
-        weigh_all()?
-        let _ = read_all()?
-        let now: Vec<str> = []
-        for k in known(.Show)? { let t = k.split(":")[0].clone(); if !now.contains(t) { now.push(t) } }
-        assert now == ["The Attic of Fernside House 2018", "The Bake Marquee 2023"]
-    } }
-}
 
 /// "Attic" has it all, and takes what is in this folder for the one with that number.
 fn attic_says(folder: str, title: str, id: str, episodes: Vec<(u32, u32)>) -> u64 needs { native.Db } fails { native.DbTrouble } {

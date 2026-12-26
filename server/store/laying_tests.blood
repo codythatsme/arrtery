@@ -28,12 +28,12 @@ fn files_now(t: core.TitleId) -> Vec<core.File> needs { native.Db } fails { nati
 test "a season is put to its episodes in one step, and what nobody can tell is asked once" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = found_there(["S01E01", "S01E02 - Night3", "S01E05 - Odd"])?
-        assert videos_waiting(t)?.len() == 3 && next_to_lay(99)? == .Some(t) && is_listed(t)?
+        assert videos_waiting(t)?.len() == 3 && next_to_lay()? == .Some(t) && is_listed(t)?
         let ask = Unsure { name: at_path("S01E05 - Odd"), said: "?", could_be: [core.UnitId { n: 5 }], likely: [core.UnitId { n: 5 }] }
         let l = Laying { was: [], placed: [laid_at("S01E01", [1]), laid_at("S01E02 - Night3", [3])], unsure: [ask.clone()] }
         let done = keep_laying(t, l, 20)?
         assert done.placed == 2 && done.asked == [at_path("S01E05 - Odd")] && done.moved.is_empty()
-        assert is_of(t, "S01E02 - Night3")? == [3] && next_to_lay(99)? is .None
+        assert is_of(t, "S01E02 - Night3")? == [3] && next_to_lay()? is .None
         assert unsure_names(t)?[0].likely == [core.UnitId { n: 5 }] && asked_videos()?.len() == 1 && asked_titles()? == 1 && progress("tv")?.asked == 1
         // Looked at again, it is no news.
         assert keep_laying(t, Laying { was: files_now(t)?, placed: [laid_at("S01E01", [1]), laid_at("S01E02 - Night3", [3])], unsure: [ask.clone()] }, 30)? == Relaid {}
@@ -97,16 +97,16 @@ test "a list that has it one day has it from then on" {
         let t = found_there(["S01E01", "S01E10 - The Reunion"])?
         let _ = keep_laying(t, Laying { was: [], placed: [laid_at("S01E01", [1])], unlisted: [Unlisted { path: at_path("S01E10 - The Reunion"), season: 1, episode: .Some(10), name: "The Reunion" }] }, 20)?
         let unit = is_of(t, "S01E10 - The Reunion")?
-        assert next_to_lay(99)? is .None
+        assert next_to_lay()? is .None
         let list: Vec<str> = []
         for e in 1u64..=9 { list.push("1x$e Night$e 2020-01-0$e #$e") }
         // The same again is no reason to look at anything again.
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 30)?
-        assert next_to_lay(99)? is .None
+        assert next_to_lay()? is .None
         // By its name, whatever number the list gives it.
         list.push("0x1 The Reunion 2020-02-01 #77")
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 40)?
-        assert next_to_lay(99)? == .Some(t)
+        assert next_to_lay()? == .Some(t)
         let .Some(f) = folio(t)? else { return }
         let .Some(u) = f.units.find({ u => [u.id.n] == unit }) else { fail std.NotFound {} }
         assert !u.unlisted && u.season() == .Some(0) && is_of(t, "S01E10 - The Reunion")? == unit
@@ -117,7 +117,7 @@ test "what the owner said is not looked at again, and tells what lies beside it"
         let t = found_there(["S01E01", "S01E02"])?
         let _ = keep_laying(t, Laying { was: [], placed: [laid_at("S01E01", [1]), laid_at("S01E02", [2])] }, 20)?
         // Also about one that is a file already.
-        assert settle_name(t, at_path("S01E02"), [core.UnitId { n: 4 }], 30)? && is_of(t, "S01E02")? == [4] && next_to_lay(99)? == .Some(t)
+        assert settle_name(t, at_path("S01E02"), [core.UnitId { n: 4 }], 30)? && is_of(t, "S01E02")? == [4] && next_to_lay()? == .Some(t)
         assert settled_names(t)?.any({ s => s.name == at_path("S01E02") })
         assert settle_name(t, at_path("S01E01"), [], 40)? && is_of(t, "S01E01")?.is_empty() && progress("tv")?.left == 1 && asked_titles()? == 0
     } }

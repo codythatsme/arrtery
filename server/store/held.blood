@@ -229,18 +229,6 @@ pub fn owner_title(root: str, folder: str, name: str) -> Option<core.TitleId> ne
 
 // ---- what was put to the wrong title
 
-/// Shows with videos of which nobody but arrtery has said what they are: the owner has neither asked for them, nor said what any of
-/// it is, and nothing was fetched for them.
-fn is_only_ours() -> sql.Query {
-    sql"t.kind = 'show' AND t.removed IS NULL AND EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead AND f.fetched > 0)
-        AND (EXISTS (SELECT 1 FROM file f WHERE f.title = t.id) OR EXISTS (SELECT 1 FROM newcomer n WHERE n.title = t.id AND n.left IS NULL))
-        AND NOT EXISTS (SELECT 1 FROM file f WHERE f.title = t.id AND f.brought_by IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM settled s WHERE s.title = t.id) AND NOT EXISTS (SELECT 1 FROM owner_said o WHERE o.title = t.id)
-        AND NOT EXISTS (SELECT 1 FROM newcomer n WHERE n.title = t.id AND n.told <> '') AND NOT EXISTS (SELECT 1 FROM want w WHERE w.title = t.id)"
-}
-/// From this number on.
-pub fn shows_to_weigh(after: u64, most: u64) -> Vec<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
-    native.column<u64>(sql"SELECT t.id FROM title t WHERE t.id > $after AND ${is_only_ours()} ORDER BY t.id LIMIT $most")?.map({ n => core.TitleId { n } })
-}
 /// These videos are not of this title after all. They are looked at again like any others that nobody knows, and the title goes when
 /// nothing else is known of it. Only what is still as it was: somebody may have said something meanwhile. Answers the newcomers that
 /// they are from now on.
