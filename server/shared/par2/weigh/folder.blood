@@ -1,9 +1,9 @@
 /// The same work in a real folder, to hold it against another program that knows these files.
 namespace par2.weigh
 
-fn trouble(e: std.sys.IoError) -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "$e" } }
+fn trouble(e: std.sys.IoError) -> arrtery.Problem { arrtery.Problem { cause: .Storage, said: "$e" } }
 layer par2.Bytes.Real(root: str): par2.Bytes needs { std.sys.Fs } {
-    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Snag } {
+    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
         try {
             let fd = std.sys.Fs.open("$root/$name", .Read)?
             defer std.sys.Fs.close_quiet(move fd)
@@ -14,7 +14,7 @@ layer par2.Bytes.Real(root: str): par2.Bytes needs { std.sys.Fs } {
     }
 }
 layer par2.Folder.Real(root: str): par2.Folder needs { std.sys.Fs } {
-    fn create(name: str, bytes: u64) -> () fails { arrtery.Snag } {
+    fn create(name: str, bytes: u64) -> () fails { arrtery.Problem } {
         try {
             let path = "$root/$name"
             std.sys.Fs.make_dir_all(std.path.parent(path) ?? root)?
@@ -23,7 +23,7 @@ layer par2.Folder.Real(root: str): par2.Folder needs { std.sys.Fs } {
             std.sys.Fs.truncate(fd, bytes)?
         } catch { e => fail trouble(e) }
     }
-    fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } {
+    fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Problem } {
         try {
             let fd = std.sys.Fs.open("$root/$name", .ReadWrite)?
             defer std.sys.Fs.close_quiet(move fd)
@@ -32,7 +32,7 @@ layer par2.Folder.Real(root: str): par2.Folder needs { std.sys.Fs } {
         } catch { e => fail trouble(e) }
     }
     fn flush(name: str) -> () {}
-    fn rename(from: str, to: str) -> () fails { arrtery.Snag } {
+    fn rename(from: str, to: str) -> () fails { arrtery.Problem } {
         try {
             std.sys.Fs.make_dir_all(std.path.parent("$root/$to") ?? root)?
             std.sys.Fs.rename("$root/$from", "$root/$to")?
@@ -61,7 +61,7 @@ fn mend_folder(root: str, how: par2.How) -> str needs { std.sys.Fs, std.tasks.Ta
             if out.is_empty() { "no set" } else { std.text.join(out, "\n") }
         } catch {
             std.sys.IoError { .. } => "the folder cannot be read"
-            arrtery.Snag { said, .. } => "trouble: $said"
+            arrtery.Problem { said, .. } => "trouble: $said"
             par2.Unmendable.Lacking { missing, spare } => "lacks $missing, has $spare"
             par2.Unmendable.Unsound => "unsound"
             par2.Unmendable.TooMuch { missing } => "missing $missing, which is too much for its memory"

@@ -5,11 +5,11 @@ use super::page::{missing, soon};
 use super::shell::scroller;
 use super::title::which_episode;
 use super::unclear::{guess, search};
-use crate::api::asks::{self, HowMuch};
+use crate::api::asks::{self, Monitor};
 use crate::api::types::*;
-use crate::look::parts::{answer, answers, back, chip, chips, dots, notice, sign, subject};
-use crate::look::{Look, icons};
 use crate::model::{Model, Route};
+use crate::theme::parts::{answer, answers, back, chip, chips, dots, notice, sign, subject};
+use crate::theme::{Theme, icons};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row};
 
@@ -26,16 +26,16 @@ pub struct Naming {
 
 impl Model {
     /// The download this page is about.
-    fn stray(&self) -> Option<&Stray> {
-        let Route::Stray(id) = &self.route else { return None };
-        self.strays.value.iter().flat_map(|s| &s.strays).find(|s| s.id == *id)
+    fn untracked_download(&self) -> Option<&UntrackedDownload> {
+        let Route::UntrackedDownload(id) = &self.route else { return None };
+        self.untracked_downloads.value.iter().flat_map(|s| &s.untracked_downloads).find(|s| s.id == *id)
     }
     /// What the name looks like is looked for at once, as soon as it is known.
     pub(crate) fn begin_naming(&mut self) {
         if self.naming.begun {
             return;
         }
-        let Some(guess) = self.stray().map(|s| s.guess.clone().unwrap_or_default()) else { return };
+        let Some(guess) = self.untracked_download().map(|s| s.guess.clone().unwrap_or_default()) else { return };
         self.naming.begun = true;
         self.look_up = TextEdit::new(guess);
         self.find();
@@ -52,7 +52,7 @@ impl Model {
         }
         let (kind, from) = (f.kind, self.route.clone());
         self.tell(
-            asks::ask_for(f, HowMuch::None, None),
+            asks::ask_for(f, Monitor::None, None),
             move |m, asked: Asked, tx| {
                 if m.route == from {
                     m.settle_on(asked.id, kind, tx);
@@ -74,7 +74,7 @@ impl Model {
                 m.naming.busy = false;
                 let unit = t.unit.as_ref().map(|u| u.id);
                 if let Some(unit) = unit.filter(|_| m.route == from) {
-                    m.name_stray(vec![unit], tx);
+                    m.name_untracked_download(vec![unit], tx);
                 }
             },
             |m| m.naming.busy = false,
@@ -85,15 +85,15 @@ impl Model {
         self.naming.title = Some(title);
         self.fetch_title(title);
     }
-    fn name_stray(&mut self, units: Vec<u64>, tx: &mut Tx) {
-        let Some(it) = self.stray().map(|s| (s.id.clone(), s.key())) else { return };
+    fn name_untracked_download(&mut self, units: Vec<u64>, tx: &mut Tx) {
+        let Some(it) = self.untracked_download().map(|s| (s.id.clone(), s.key())) else { return };
         // It leaves the list there, and comes back with the reason when it cannot be put in its place.
         self.go(Route::Activity, tx);
-        self.settle::<Strays>(it.1, "Added".into(), asks::name_stray(&it.0, &units), |_| {}, tx);
+        self.settle::<UntrackedDownloads>(it.1, "Added".into(), asks::name_untracked_download(&it.0, &units), |_| {}, tx);
     }
 }
 
-pub fn view(m: &Model, l: &Look) -> El {
+pub fn view(m: &Model, l: &Theme) -> El {
     let way = back(l, "Back", |m: &mut Model, tx: &mut Tx| {
         if !m.step_out() {
             m.go(Route::Activity, tx);
@@ -103,18 +103,25 @@ pub fn view(m: &Model, l: &Look) -> El {
         let wide = if l.wide { 720.0 } else { l.inside() };
         scroller(l, col().w_full().items_center().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).child(page.w(wide)))
     };
-    let Some(it) = m.stray() else {
-        let gone = m.strays.value.is_some();
+    let Some(it) = m.untracked_download() else {
+        let gone = m.untracked_downloads.value.is_some();
         let page = col().gap(20.0).child(way);
-        return sheet(if gone { page.child(l.voice("Download gone")) } else { page.child(missing(l, m.strays.failed.as_ref())) });
+        return sheet(if gone {
+            page.child(l.voice("Download gone"))
+        } else {
+            page.child(missing(l, m.untracked_downloads.failed.as_ref()))
+        });
     };
     let what = subject(
         l,
         sign(&icons::FETCH, 28.0, l.c.soft),
-        col().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!("{} · {}", words::space(it.bytes), it.grabber))),
+        col().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!("{} · {}", words::space(it.bytes), it.downloader))),
     );
     let (ask, body) = match m.naming.title {
-        Some(id) => ("Choose episode", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_stray(units, tx), "")),
+        Some(id) => (
+            "Choose episode",
+            episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_untracked_download(units, tx), ""),
+        ),
         None => ("Not recognised", look_up(m, l)),
     };
     sheet(
@@ -129,7 +136,7 @@ pub fn view(m: &Model, l: &Look) -> El {
 }
 
 /// Everything there is by the words they type, films and shows alike.
-fn look_up(m: &Model, l: &Look) -> El {
+fn look_up(m: &Model, l: &Theme) -> El {
     let gap = if l.wide { 24.0 } else { 14.0 };
     let inside = if l.wide { 720.0 } else { l.inside() };
     let columns = if l.wide { 4 } else { 3 };
@@ -160,7 +167,7 @@ fn look_up(m: &Model, l: &Look) -> El {
 /// The episodes something could be, and behind them all of the show.
 pub fn which(
     m: &Model,
-    l: &Look,
+    l: &Theme,
     title: u64,
     could_be: &[UnitName],
     tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static,
@@ -181,14 +188,14 @@ pub fn which(
 }
 
 /// Every episode there is, without a guess in front.
-pub fn all_of(m: &Model, l: &Look, title: u64, tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static, name: &str) -> El {
+pub fn all_of(m: &Model, l: &Theme, title: u64, tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static, name: &str) -> El {
     episodes(m, l, title, false, tell, name)
 }
 
 /// All episodes of a show, a season at a time. `whole`: it may be all of a season.
 fn episodes(
     m: &Model,
-    l: &Look,
+    l: &Theme,
     title: u64,
     whole: bool,
     tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static,

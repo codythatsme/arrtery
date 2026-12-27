@@ -1,0 +1,27 @@
+namespace store
+
+test "what the owner likes is kept, and there is an answer before they said anything" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        assert quality()? == core.Quality.default()
+        assert advanced()? == core.Advanced {}
+        assert languages()?.is_empty()
+        let q = core.Quality { shows: core.Choice { resolution: .P720, size: .Small }, films: core.Choice { resolution: .K4, size: .Best } }
+        set_quality(q)?
+        assert quality()? == q
+        set_advanced(core.Advanced { avoid: ["cam"], prefer: ["repack"], most_mb_per_hour: .Some(4_500), replace_by_itself: true })?
+        set_reading(SubtitlePreferences { reads: core.SubtitleSettings { languages: ["en", "nl"] } }, "en")?
+        assert languages()? == ["en", "nl"]
+        assert advanced()? == core.Advanced { avoid: ["cam"], prefer: ["repack"], most_mb_per_hour: .Some(4_500), replace_by_itself: true, sound: "en" }
+    } }
+}
+
+test "what cannot be read is said, and not taken for what was chosen" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        set("quality", "{\"shows\": 7}")?
+        assert (try quality()) is .Err(native.DbError { why: .Damaged, .. })
+        set("quality", "{\"shows\": {\"look\": \"8K\", \"size\": \"best\"}, \"films\": {\"look\": \"720p\", \"size\": \"best\"}}")?
+        assert (try quality()) is .Err(native.DbError { why: .Damaged, .. })
+    } }
+}

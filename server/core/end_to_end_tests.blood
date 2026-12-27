@@ -1,0 +1,153 @@
+/// The whole way, with every service in place: asked, decided, ordered, fetched, filed, here.
+namespace core
+
+/// `packs`: the files in a post, for one that has more than a single video of its own name.
+struct Tale { house: House, pages: MemoryDownloads, client: fakes.Client, requests: Vec<Request>, now: u64, search_records: Vec<SearchRecord>, packs: Vec<(str, Vec<str>)> = [] }
+
+fn Tale.around(t: Tale) -> TitleState {
+    TitleState {
+        requests: t.requests.clone(), files: t.house.films.clone(), downloads: t.pages.downloads.filter({ o => o.is_open() }), search_records: t.search_records.clone(),
+        downloader_statuses: [DownloaderStatus { id: HANDS, accepts: [fakes.KIND.clone()], met: true }], names: [arrtery.Pair { key: "1", value: "Downloader" }],
+    }
+}
+fn Tale.how(t: Tale, x: Unit) -> Status { status(t.house.title, x, t.around(), t.now) }
+
+/// What one turn of the server does: download what is needed, let the outside move on, look at the downloader.
+fn Tale.turn(mut t: Tale, offers: Vec<Candidate>) -> () {
+    t.now += MINUTE
+    let a = t.around()
+    let b = SearchContext {
+        title: t.house.title.clone(), units: t.house.units.clone(), needed: needed(t.house.title, t.house.units, a, t.now), have: t.house.films.clone(),
+        choice: Quality.default().of(t.house.title.name.kind, .None), tried: t.pages.tried(t.house.title.id), downloader_statuses: a.downloader_statuses.clone(), now: t.now,
+    }
+    let payloads = offers.map({ c => (c.offer.key.clone(), fakes.payload(c.offer.key)) })
+    t.client.tick()
+    // The fake client finishes jobs in its own head. This is its disk.
+    for i in t.client.items {
+        if i.got != 3 || i.failed.is_some() || t.house.things.any({ x => x.at.path.contains("[${i.id}]") }) { continue }
+        let names: Vec<str> = if t.packs.find({ p => p.0 == i.title }) is .Some(p) { p.1.clone() } else { ["${i.title}.mkv"] }
+        for name in names {
+            let at = place("done", "${i.title}.[${i.id}]/$name")
+            if !t.house.filings.any({ f => f.from == at }) { t.house.put("done", at.path, 2 * GIG) }
+        }
+    }
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut t.pages, move MemoryDownloads {}))
+    let house = std.sync.Shared.new_mutex(std.mem.replace(mut t.house, move an_empty_house()))
+    let client = std.sync.Shared.new_mutex(std.mem.replace(mut t.client, move fakes.Client {}))
+    provide { DownloadStore.Memory(pages), House.Disk(house), House.Library(house), House.Names(house), Filer.Filing, Stall(payloads), fakes.Fake(client) } {
+        let _ = order_best(mut b, offers, decide(b, offers)) ?? StartedDownloads {}
+        let _ = tend(HANDS, "a1", t.now)
+    }
+    t.pages = std.sync.Shared.with_mutex(pages) { mut x => std.mem.replace(mut x, move MemoryDownloads {}) }
+    t.house = std.sync.Shared.with_mutex(house) { mut x => std.mem.replace(mut x, move an_empty_house()) }
+    t.client = std.sync.Shared.with_mutex(client) { mut x => std.mem.replace(mut x, move fakes.Client {}) }
+    std.sync.Shared.release_mutex(move pages)
+    std.sync.Shared.release_mutex(move house)
+    std.sync.Shared.release_mutex(move client)
+}
+fn an_offer(key: str, units: Vec<UnitId>) -> Candidate {
+    let c = a_post(key, units)
+    c.offer.kind = fakes.KIND.clone()
+    c
+}
+
+test "somebody asks for a show: the dead upload is set aside, the next one arrives, and every step says what it is" {
+    let h = a_house()
+    let t = Tale { house: move h, pages: MemoryDownloads {}, client: fakes.Client {}, requests: [], now: JAN, search_records: [] }
+    let one = t.house.units[0].clone()
+    t.house.units = [one.clone()]
+    let offers: Vec<Candidate> = [an_offer("dead-H.S01E01", [u(101)]), an_offer("good-H.S01E01", [u(101)])]
+    offers[1].offer.posted -= DAY                      // the dead one looks better
+    assert t.how(one).is == .Unwanted
+    t.turn(offers)
+    assert t.pages.downloads.is_empty()
+    t.requests = [Request { answer: .Asked, ..a_request(t.house.title, .All, JAN) }]
+    assert t.how(one).said == "Needs approval"
+    t.requests[0].answer = .Approved
+    assert t.how(one).is == .Wanted
+    let seen: Vec<Is> = []
+    for _ in 0..14 {
+        t.turn(offers)
+        let s = t.how(one)
+        if !seen.contains(s.is) { seen.push(s.is) }
+    }
+    assert t.pages.downloads.len() == 2
+    assert t.pages.downloads[0].stage == .Closed { how: .Bad { fault_kind: .Missing } } && t.pages.downloads[1].stage == .Closed { how: .Filed }
+    assert seen.contains(.Ordered) && seen.contains(.Fetching) && t.how(one) == Status { is: .Here, said: "In library, 1080p" }
+    assert t.house.at_root("tv") == [NAME] && t.house.at_root("done").is_empty() && t.client.items.is_empty()
+    assert t.pages.news.map({ n => n.said.clone() }) == [
+        "Harbour Lights, season 1, episode 1: found, on its way",
+        "Harbour Lights, season 1, episode 1: copy failed, trying another · Incomplete",
+        "Harbour Lights, season 1, episode 1: found, on its way",
+        "Harbour Lights, season 1, episode 1: ready to watch",
+    ]
+    // And it stays that way.
+    for _ in 0..5 { t.turn(offers) }
+    assert t.pages.downloads.len() == 2
+}
+
+test "stopped after a file was put in its place and before anybody was told, it is told all the same, once" {
+    let h = a_house()
+    h.units.truncate(1)
+    let t = Tale { house: move h, pages: MemoryDownloads {}, client: fakes.Client {}, requests: [], now: JAN, search_records: [] }
+    t.requests = [a_request(t.house.title, .All, JAN)]
+    let offers: Vec<Candidate> = [an_offer("good-H.S01E01", [u(101)])]
+    for _ in 0..9 {
+        let written = t.pages.clone()
+        t.turn(offers)
+        if t.house.films.len() == 1 {
+            t.pages = move written
+            break
+        }
+    }
+    assert t.house.films.len() == 1 && t.pages.downloads[0].is_live() && !t.pages.news.any({ n => n.what == .Here })
+    for _ in 0..3 { t.turn(offers) }
+    assert t.pages.downloads[0].stage == .Closed { how: .Filed } && t.pages.news.count({ n => n.said == "Harbour Lights, season 1, episode 1: ready to watch" }) == 1
+}
+
+/// A season of three of which one file does not say what it is, fetched and looked at.
+fn a_pack_with_a_riddle() -> (Tale, Vec<Candidate>) {
+    let h = a_house()
+    h.units.truncate(3)
+    let t = Tale { house: move h, pages: MemoryDownloads {}, client: fakes.Client {}, requests: [], now: JAN, search_records: [] }
+    t.requests = [a_request(t.house.title, .All, JAN)]
+    t.packs = [("good-H.S01", ["H.S01E01.mkv", "H.S01E02.mkv", "the last one.mkv"])]
+    let offers: Vec<Candidate> = [an_offer("good-H.S01", [u(101), u(102), u(103)])]
+    for _ in 0..8 { t.turn(offers) }
+    (t, offers)
+}
+test "a whole episode that nobody can number is kept, asked about once, and filed when the owner says what it is" {
+    let (t, offers) = a_pack_with_a_riddle()
+    let file = "good-H.S01.[a1-1]/the last one.mkv"
+    assert t.pages.downloads.len() == 1 && t.pages.downloads[0].is_live() && t.house.films.len() == 2 && t.house.at_root("done") == [file.clone()]
+    assert questions(t.pages.downloads) == [Question.Which { download: DownloadId { n: 1 }, file: file.clone() }]
+    assert t.pages.news.filter({ n => n.what == .Question }).map({ n => n.said.clone() }) == ["3 episodes of Harbour Lights: episode unclear, “the last one.mkv”"]
+    assert t.how(t.house.units[2]).said == "Episode unclear: “the last one.mkv”"
+    t.house.answers = [(file, sure([u(103)]))]
+    for _ in 0..3 { t.turn(offers) }
+    assert t.pages.downloads[0].stage == .Closed { how: .Filed } && t.pages.downloads.len() == 1
+    assert t.house.films.len() == 3 && t.house.at_root("done").is_empty() && t.client.items.is_empty()
+}
+test "while the owner thinks about it another copy is tried, and what goes unused is said by name" {
+    for other in [true, false] {
+        let (t, offers) = a_pack_with_a_riddle()
+        if other { offers.push(an_offer("good-H.S01E03", [u(103)])) } else { t.now += 8 * DAY }
+        for _ in 0..8 { t.turn(offers) }
+        assert t.pages.downloads[0].stage == .Closed { how: .Filed } && t.pages.downloads.len() == if other { 2 } else { 1 }
+        assert t.house.films.len() == if other { 3 } else { 2 }
+        assert t.pages.news.any({ n => n.what == .LetGo && n.said == "3 episodes of Harbour Lights: “the last one.mkv” unused, episode unclear" })
+        assert t.house.at_root("done").is_empty()
+    }
+}
+test "an episode of a pack that is no good is said by name before it is thrown away" {
+    let h = a_house()
+    h.units.truncate(2)
+    h.brief = ["H.S01E02.mkv"]
+    let t = Tale { house: move h, pages: MemoryDownloads {}, client: fakes.Client {}, requests: [], now: JAN, search_records: [] }
+    t.requests = [a_request(t.house.title, .All, JAN)]
+    t.packs = [("good-H.S01", ["H.S01E01.mkv", "H.S01E02.mkv"])]
+    let offers: Vec<Candidate> = [an_offer("good-H.S01", [u(101), u(102)])]
+    for _ in 0..8 { t.turn(offers) }
+    assert t.pages.downloads[0].stage == .Closed { how: .Filed } && t.pages.downloads[0].filled == [u(101)]
+    assert t.pages.news.any({ n => n.what == .Trouble && n.said == "2 episodes of Harbour Lights: “H.S01E02.mkv” rejected · Runs 2 minutes, expected about 45" })
+}

@@ -2,15 +2,15 @@ use super::shell::{TOP, tell_the_bar};
 use crate::api::asks::View;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{chip, chips, leads, notice, poster, sign};
-use crate::look::{Look, icons, type_};
 use crate::model::{Model, Route};
+use crate::theme::parts::{chip, chips, leads, notice, poster, sign};
+use crate::theme::{Theme, icons, type_};
 use crate::words;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::TextInput;
 use std::borrow::Cow;
 
-pub fn view(m: &Model, l: &Look) -> El {
+pub fn view(m: &Model, l: &Theme) -> El {
     let gap = if l.wide { 24.0 } else { 12.0 };
     let inside = l.inside();
     let least = if l.wide {
@@ -90,7 +90,7 @@ pub fn view(m: &Model, l: &Look) -> El {
                 .child(sign(&icons::CLOSE, 20.0, l.c.ink)),
         );
     }
-    let search = search.build(&l.kit).key(crate::look::SEARCH);
+    let search = search.build(&l.kit).key(crate::theme::SEARCH);
     let kinds = chips(
         "Kind",
         [("All", None), ("Films", Some(Kind::Film)), ("Shows", Some(Kind::Show))]
@@ -173,7 +173,7 @@ pub fn view(m: &Model, l: &Look) -> El {
 }
 
 /// What lies in the folders under these words, and has no name yet: where that can be mended, or how far it is.
-fn unnamed(m: &Model, l: &Look) -> Option<El> {
+fn unnamed(m: &Model, l: &Theme) -> Option<El> {
     let titles = m.titles.value.as_ref()?;
     let to = super::settings::why_unnamed(m, m.shelf.kind);
     let there: Vec<String> = titles.unnamed.iter().map(|n| format!("\u{201c}{n}\u{201d}")).collect();
@@ -190,7 +190,7 @@ fn unnamed(m: &Model, l: &Look) -> Option<El> {
     Some(leads(l, "unnamed", &title, &said, to.map_or(Route::Home, |(route, _)| route)))
 }
 
-fn card(m: &Model, l: &Look, c: &Card, w: f32) -> El {
+fn card(m: &Model, l: &Theme, c: &Card, w: f32) -> El {
     let id = c.title.id;
     let here = c.status == Status::Here;
     let moving = matches!(c.status, Status::Fetching | Status::Filing);
@@ -206,7 +206,7 @@ fn card(m: &Model, l: &Look, c: &Card, w: f32) -> El {
     if !here {
         let mut line = row().w_full().gap(6.0).items_center();
         if moving {
-            line = line.child(crate::look::parts::beat(l));
+            line = line.child(crate::theme::parts::beat(l));
         }
         let colour = if c.status == Status::Suspect { l.c.amber } else { l.c.soft };
         words_of = words_of.child(line.child(text(words::status(c.status)).font(type_::SMALL).color(colour).truncate().grow(1.0)));
@@ -221,7 +221,7 @@ fn card(m: &Model, l: &Look, c: &Card, w: f32) -> El {
             .radius(10.0)
             .focusable(true)
             .press_scale(0.98)
-            .motion(crate::look::motion::TOUCH)
+            .motion(crate::theme::motion::TOUCH)
             .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
             .child(art)
             .child(words_of),

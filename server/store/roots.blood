@@ -5,50 +5,50 @@ namespace store
 /// `mark` is what the file at its top says, or empty when none could be left there. `videos` is what was counted last.
 @derive(sql.Row, Eq, Show) pub struct Root { id: str, path: str, mark: str, videos: u64 = 0, counted: u64 = 0 }
 
-pub fn roots() -> Vec<Root> needs { native.Db } fails { native.DbTrouble } {
+pub fn roots() -> Vec<Root> needs { native.Db } fails { native.DbError } {
     // Shows first, as everywhere. A count is about a path: after a move it says nothing.
     native.rows<Root>(sql"SELECT r.id, r.path, r.mark, coalesce(c.videos, 0) AS videos, coalesce(c.at, 0) AS counted FROM root r LEFT JOIN root_count c ON c.root = r.id AND c.path = r.path ORDER BY r.id DESC")?
 }
-pub fn root(id: str) -> Option<Root> needs { native.Db } fails { native.DbTrouble } { roots()?.find({ r => r.id == id }) }
+pub fn root(id: str) -> Option<Root> needs { native.Db } fails { native.DbError } { roots()?.find({ r => r.id == id }) }
 
 /// These, and no others. What was known of one that is not among them is forgotten.
 ///
 /// One that is at another path now is the same library when it has the same mark. Otherwise the first whole look at it
 /// says whether it is, and what is not in it is forgotten then: `core.compare_root`. `clean`: forget it at once.
-pub fn set_roots(all: Vec<Root>, clean: bool, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn set_roots(all: Vec<Root>, clean: bool, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         end_others(mut tx, all, now)?
         for r in all { set_root(mut tx, r, clean, now)? }
     }?
 }
-fn end_others(mut tx: native.Tx, but: Vec<Root>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+fn end_others(mut tx: native.Tx, but: Vec<Root>, now: u64) needs { native.Db } fails { native.DbError } {
     for id in tx.column<str>(sql"SELECT id FROM root")? {
         if but.any({ r => r.id == id }) { continue }
         forget_root(mut tx, id, now)?
         tx.run(sql"DELETE FROM root WHERE id = $id")?
-        tx.run(sql"DELETE FROM blind WHERE root = $id")?
+        tx.run(sql"DELETE FROM unreadable_folder WHERE root = $id")?
     }
 }
-@derive(sql.Row) struct Was { path: str, mark: str }
-fn set_root(mut tx: native.Tx, r: Root, clean: bool, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let was = tx.first<Was>(sql"SELECT path, mark FROM root WHERE id = ${r.id}")?
+@derive(sql.Row) struct RootBefore { path: str, mark: str }
+fn set_root(mut tx: native.Tx, r: Root, clean: bool, now: u64) needs { native.Db } fails { native.DbError } {
+    let was = tx.first<RootBefore>(sql"SELECT path, mark FROM root WHERE id = ${r.id}")?
     tx.run(sql"INSERT INTO root(id, path, mark) VALUES (${r.id}, ${r.path}, ${r.mark}) ON CONFLICT(id) DO UPDATE SET path = excluded.path, mark = excluded.mark")?
     let .Some(w) = was else { return }
     if w.path == r.path && w.mark == r.mark { return }
     if r.mark != "" && r.mark == w.mark {
         tx.run(sql"UPDATE root SET known = path, away = '' WHERE id = ${r.id} AND known <> ''")?
-        tx.run(sql"DELETE FROM blind WHERE root = ${r.id}")?
+        tx.run(sql"DELETE FROM unreadable_folder WHERE root = ${r.id}")?
         return
     }
     // Neither is a path: whatever is there now is looked at for the first time. "!" is for a disk that was replaced:
     // what was on the old one is lost, and what somebody asked for is wanted again.
     let first = if w.path == r.path { "!" } else { "?" }
     tx.run(sql"UPDATE root SET known = $first, swept = 0, away = '', since = $now, odd = 0 WHERE id = ${r.id}")?
-    tx.run(sql"DELETE FROM blind WHERE root = ${r.id}")?
+    tx.run(sql"DELETE FROM unreadable_folder WHERE root = ${r.id}")?
     if clean { forget_root(mut tx, r.id, now)? } else { forget_questions(mut tx, r.id)? }
 }
 /// All that was found in a root. What the owner said to leave alone stays so, should it ever come back.
-fn forget_root(mut tx: native.Tx, id: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+fn forget_root(mut tx: native.Tx, id: str, now: u64) needs { native.Db } fails { native.DbError } {
     let titles = tx.column<u64>(sql"SELECT DISTINCT title FROM file WHERE root = $id")?
     for f in root_files(mut tx, id)? { let_go(mut tx, f.id, now)? }
     tx.run(sql"DELETE FROM file WHERE root = $id")?
@@ -56,15 +56,15 @@ fn forget_root(mut tx: native.Tx, id: str, now: u64) needs { native.Db } fails {
     forget_questions(mut tx, id)?
     let _ = tx.run(sql"DELETE FROM caption WHERE root = $id")?
 }
-fn forget_questions(mut tx: native.Tx, id: str) needs { native.Db } fails { native.DbTrouble } {
-    tx.run(sql"DELETE FROM newcomer WHERE root = $id AND left IS NULL AND told = ''")?
-    let _ = tx.run(sql"DELETE FROM aside WHERE root = $id")?
+fn forget_questions(mut tx: native.Tx, id: str) needs { native.Db } fails { native.DbError } {
+    tx.run(sql"DELETE FROM unmatched_folder WHERE root = $id AND left IS NULL AND told = ''")?
+    let _ = tx.run(sql"DELETE FROM ignored_video WHERE root = $id")?
 }
 
-pub fn root_counted(id: str, path: str, videos: u64, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn root_counted(id: str, path: str, videos: u64, now: u64) needs { native.Db } fails { native.DbError } {
     let _ = native.run(sql"INSERT INTO root_count(root, path, videos, at) VALUES ($id, $path, $videos, $now) ON CONFLICT(root) DO UPDATE SET path = excluded.path, videos = excluded.videos, at = excluded.at")?
 }
 /// Does nothing when the root has gone to another path meanwhile.
-pub fn root_marked(id: str, path: str, mark: str) needs { native.Db } fails { native.DbTrouble } {
+pub fn root_marked(id: str, path: str, mark: str) needs { native.Db } fails { native.DbError } {
     let _ = native.run(sql"UPDATE root SET mark = $mark WHERE id = $id AND path = $path")?
 }

@@ -13,8 +13,8 @@ pub fn parts() -> Vec<arrtery.Part> {
 
 /// `Pace` is provided once for the whole of arrtery, because TVmaze counts by address and not by who asks. Everything
 /// this asks goes through it.
-pub layer Tvmaze(kit: arrtery.Kit): arrtery.Catalogue needs { Pace } {
-    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+pub layer Tvmaze(config: arrtery.PartConfig): arrtery.Catalogue needs { Pace } {
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         if kind == .Film { return [] }
         for w in ways_to_ask(words) {
             let found = find(w)?
@@ -22,7 +22,7 @@ pub layer Tvmaze(kit: arrtery.Kit): arrtery.Catalogue needs { Pace } {
         }
         []
     }
-    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } {
         if name.kind == .Film { return .None }
         let .Some(show) = show_for(name)? else { return .None }
         let akas = read<Vec<Aka>>("/shows/${show.id}/akas", 1)? ?? []
@@ -98,7 +98,7 @@ fn without_year(words: str) -> str {
     if rest.len() == 5 && rest.ends_with(")") && (std.num.parse_u64(arrtery.cut(rest, 0, 4)) ?? 0) > 0 { words[..at].trim() } else { words.clone() }
 }
 
-fn find(words: str) -> Vec<Show> needs { Pace } fails { arrtery.Snag } {
+fn find(words: str) -> Vec<Show> needs { Pace } fails { arrtery.Problem } {
     let q = ""
     std.enc.push_percent(mut q, words.trim(), .Component)
     let hits = read<Vec<Hit>>("/search/shows?q=$q", 1)? ?? []
@@ -106,7 +106,7 @@ fn find(words: str) -> Vec<Show> needs { Pace } fails { arrtery.Snag } {
 }
 
 /// By a number when there is one. By name only when one show and no other fits.
-fn show_for(name: arrtery.Name) -> Option<Show> needs { Pace } fails { arrtery.Snag } {
+fn show_for(name: arrtery.Name) -> Option<Show> needs { Pace } fails { arrtery.Problem } {
     let known = false
     // Its own number first. A show that was merged with another is no longer there, and the others still find it.
     for (key, path, calls) in [("tvmaze", "/shows/", 1u64), ("tvdb", "/lookup/shows?thetvdb=", 2u64), ("imdb", "/lookup/shows?imdb=", 2u64)] {
@@ -130,23 +130,23 @@ fn show_for(name: arrtery.Name) -> Option<Show> needs { Pace } fails { arrtery.S
 const TRIES: u64 = 4
 
 /// `.None`: there is no such thing. `calls`: how many TVmaze will count for this one.
-fn read<T: std.Json>(path: str, calls: u64) -> Option<T> needs { Pace } fails { arrtery.Snag } {
+fn read<T: std.Json>(path: str, calls: u64) -> Option<T> needs { Pace } fails { arrtery.Problem } {
     for _ in 0..TRIES {
-        let a = Pace.send(arrtery.Ask { url: "$SITE$path", wait_ms: PATIENCE_MS, changes: false }, calls)?
+        let a = Pace.send(arrtery.WebRequest { url: "$SITE$path", wait_ms: PATIENCE_MS, changes: false }, calls)?
         match a.status {
             200 => {
-                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TVmaze sent an unreadable answer" } }
+                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Problem { cause: .Unclear, said: "TVmaze sent an unreadable answer" } }
                 return .Some(v)
             }
             404 => { return .None }
             // They ask for a few seconds of quiet. Everybody else waits as well, or it would never end.
             429 => Pace.rest(seconds_in(a))
-            _ => fail arrtery.Snag { cause: .Offline, said: "TVmaze has a problem (error ${a.status}), retrying" }
+            _ => fail arrtery.Problem { cause: .Offline, said: "TVmaze has a problem (error ${a.status}), retrying" }
         }
     }
-    fail arrtery.Snag { cause: .Offline, said: "TVmaze's request limit is reached, retrying" }
+    fail arrtery.Problem { cause: .Offline, said: "TVmaze's request limit is reached, retrying" }
 }
-fn seconds_in(a: arrtery.Answer) -> u64 {
+fn seconds_in(a: arrtery.WebResponse) -> u64 {
     let said = std.num.parse_u64(a.header("Retry-After") ?? "") ?? 5
     std.num.clamp(said, 1, 30)
 }

@@ -1,30 +1,30 @@
 namespace core
 
-fn around(t: Title) -> Around {
-    Around { wants: [a_want(t, .All, JAN - 90 * DAY)], desks: [a_desk(1)], names: [arrtery.Pair { key: "1", value: "Downloader" }] }
+fn around(t: Title) -> TitleState {
+    TitleState { requests: [a_request(t, .All, JAN - 90 * DAY)], downloader_statuses: [a_downloader_status(1)], names: [arrtery.Pair { key: "1", value: "Downloader" }] }
 }
-fn a_live(units: Vec<UnitId>, state: Option<arrtery.State>) -> Order {
-    let o = Order { units: units.clone(), ..a_plain_order("p", 0, src(1)) }
+fn a_live(units: Vec<UnitId>, state: Option<arrtery.State>) -> Download {
+    let o = Download { units: units.clone(), ..a_plain_download("p", 0, src(1)) }
     o.stage = .Held
     if state is .Some(s) { o.job = .Some(arrtery.Job { id: "j", title: "", state: s.clone(), got: 1, bytes: 4 }) }
     o
 }
-fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
 
 test "each of the eight has its moment, and says why" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
     let a = around(t)
-    assert status(t, e, Around {}, JAN) == Status { is: .Unwanted, said: "Not requested" }
+    assert status(t, e, TitleState {}, JAN) == Status { is: .Unwanted, said: "Not requested" }
     let later = a_unit(t, 9, .At { secs: JAN + 5 * DAY })
     assert status(t, later, a, JAN) == Status { is: .NotOut, said: "Out on 20 January 2027", next_try: .Some(JAN + 5 * DAY) }
     assert status(t, a_unit(t, 9, .Unknown), a, JAN) == Status { is: .NotOut, said: "No release date" }
     assert status(t, e, a, JAN).is == .Wanted
-    a.orders = [Order { units: [e.id], ..a_plain_order("p", 0, src(1)) }]
+    a.downloads = [Download { units: [e.id], ..a_plain_download("p", 0, src(1)) }]
     assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Next" }
-    a.orders = [a_live([e.id], .Some(.Working { doing: "Fetching" }))]
+    a.downloads = [a_live([e.id], .Some(.Working { doing: "Fetching" }))]
     assert status(t, e, a, JAN) == Status { is: .Fetching, said: "Fetching, 25%" }
-    a.orders = [a_live([e.id], .Some(.Done))]
+    a.downloads = [a_live([e.id], .Some(.Done))]
     assert status(t, e, a, JAN) == Status { is: .Filing, said: "Checking" }
     a.files = [a_file(1, [e.id], .P1080)]
     assert status(t, e, a, JAN) == Status { is: .Here, said: "In library, 1080p" }
@@ -38,47 +38,47 @@ test "trouble on the way is said, and so is what the owner can do about it" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
     let a = around(t)
-    a.orders = [a_live([e.id], .Some(.Waiting { on: snag(.Paused, "The queue is paused.") }))]
+    a.downloads = [a_live([e.id], .Some(.Waiting { on: problem(.Paused, "The queue is paused.") }))]
     assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Downloader: The queue is paused." }
-    a.orders = [a_live([e.id], .Some(.Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } }))]
-    assert status(t, e, a, JAN).said == "A password is required to unpack this download." && questions(a.orders).len() == 1
-    a.orders[0].untold = true
-    assert status(t, e, a, JAN).said == "Trying your password" && questions(a.orders).is_empty()
-    a.orders[0].absent = 1
+    a.downloads = [a_live([e.id], .Some(.Failed { fault: arrtery.Fault { fault_kind: .Locked, said: "" } }))]
+    assert status(t, e, a, JAN).said == "A password is required to unpack this download." && questions(a.downloads).len() == 1
+    a.downloads[0].untold = true
+    assert status(t, e, a, JAN).said == "Trying your password" && questions(a.downloads).is_empty()
+    a.downloads[0].absent = 1
     assert status(t, e, a, JAN).said == "Gone from Downloader, checking again"
-    a.orders[0].absent = 3
-    a.orders[0].together = true
+    a.downloads[0].absent = 3
+    a.downloads[0].together = true
     assert status(t, e, a, JAN).said == "Vanished from Downloader"
-    a.orders = [a_live([e.id], .Some(.Done))]
-    a.orders[0].hitch = .Some(snag(.Storage, "The library does not exist"))
+    a.downloads = [a_live([e.id], .Some(.Done))]
+    a.downloads[0].last_problem = .Some(problem(.Storage, "The library does not exist"))
     assert status(t, e, a, JAN) == Status { is: .Filing, said: "Downloaded, waiting: The library does not exist" }
 }
 test "what is wanted and not found says when it will be tried again" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
     let a = around(t)
-    a.hunts = [Hunt { unit: e.id, looked: JAN, tries: 4 }]
+    a.search_records = [SearchRecord { unit: e.id, looked: JAN, tries: 4 }]
     let s = status(t, e, a, JAN + 5)
     assert s.is == .Wanted && s.said == "None available" && s.next_try is .Some(n) && n > JAN + 3 * HOUR
-    a.hunts[0].found = 3
+    a.search_records[0].found = 3
     assert status(t, e, a, JAN + 5).said == "3 copies found, all rejected"
-    a.hunts[0].asks = 1
+    a.search_records[0].asks = 1
     assert status(t, e, a, JAN + 5).said == "Found, needs your answer"
-    // An order that came to nothing since then is a reason to look at once.
-    a.tried = [Tried { units: [e.id], ..a_try(.Bad { flaw: .Missing }, "k", 1, JAN + 3) }]
+    // A download that came to nothing since then is a reason to look at once.
+    a.tried = [Tried { units: [e.id], ..a_try(.Bad { fault_kind: .Missing }, "k", 1, JAN + 3) }]
     assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Searching", next_try: .Some(JAN + 5) }
     a.tried[0].end = .Beaten
     assert status(t, e, a, JAN + 5).next_try is .Some(n) && n > JAN + 3 * HOUR
 }
-test "an order that is over says nothing about the unit; of two that are not, the further one counts" {
+test "a download that is over says nothing about the unit; of two that are not, the further one counts" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
     let a = around(t)
     let gone = a_live([e.id], .Some(.Working { doing: "Fetching" }))
     gone.stage = .Leaving { how: .Stalled }
-    a.orders = [gone.clone()]
+    a.downloads = [gone.clone()]
     assert status(t, e, a, JAN).is == .Wanted
-    a.orders = [a_live([e.id], .Some(.Waiting { on: snag(.Turn, "Others go first.") })), a_live([e.id], .Some(.Working { doing: "Fetching" }))]
+    a.downloads = [a_live([e.id], .Some(.Waiting { on: problem(.Turn, "Others go first.") })), a_live([e.id], .Some(.Working { doing: "Fetching" }))]
     assert status(t, e, a, JAN).is == .Fetching
 }
 test "what is out of sight is not looked for" {
@@ -89,8 +89,8 @@ test "what is out of sight is not looked for" {
     a.files[1].absent = .Some(Absence { since: 5, looks: 9 })
     assert needed(t, units, a, JAN) == [u(103)]
     // On its way is enough, as long as it moves.
-    a.orders = [a_live([u(103)], .Some(.Working { doing: "Fetching" }))]
-    a.orders[0].moved = JAN
+    a.downloads = [a_live([u(103)], .Some(.Working { doing: "Fetching" }))]
+    a.downloads[0].moved = JAN
     assert needed(t, units, a, JAN + 5).is_empty()
     assert needed(t, units, a, JAN + 9 * HOUR) == [u(103)]
 }
@@ -101,7 +101,7 @@ test "a show is as its episodes are" {
     a.files = [a_file(1, [u(101)], .P1080), a_file(2, [u(102)], .P1080)]
     let s = summary(t, units, a, JAN)
     assert s.is == .Wanted && s.units == 3 && s.here == 2 && s.said == "2 of 3 here, 1 missing"
-    a.orders = [a_live([u(103)], .Some(.Working { doing: "Fetching" }))]
+    a.downloads = [a_live([u(103)], .Some(.Working { doing: "Fetching" }))]
     assert summary(t, units, a, JAN).is == .Fetching
     a.files.push(a_file(3, [u(103)], .P1080))
     let all = summary(t, units, a, JAN)
@@ -109,7 +109,7 @@ test "a show is as its episodes are" {
     a.files[0].absent = .Some(Absence { since: 5, looks: 1 })
     assert summary(t, units, a, JAN).is == .Suspect
     assert summary(t, [], a, JAN).said == "No episodes yet"
-    let nobody = summary(t, units, Around {}, JAN)
+    let nobody = summary(t, units, TitleState {}, JAN)
     assert nobody.is == .Unwanted && nobody.said == "Not requested"
 }
 test "a file that waits to be put in its place says what for" {
@@ -117,9 +117,9 @@ test "a file that waits to be put in its place says what for" {
     let x = a_unit(t, 1, .At { secs: 5 })
     let a = around(t)
     a.filing = [x.id]
-    a.orders = [a_live([x.id], .Some(.Done))]
+    a.downloads = [a_live([x.id], .Some(.Done))]
     assert status(t, x, a, JAN) == Status { is: .Filing, said: "Filing" }
-    a.orders[0].hitch = .Some(snag(.Storage, "Disk is full"))
+    a.downloads[0].last_problem = .Some(problem(.Storage, "Disk is full"))
     assert status(t, x, a, JAN) == Status { is: .Filing, said: "Downloaded, waiting: Disk is full" }
 }
 test "a film is as its one unit is" {
@@ -146,7 +146,7 @@ test "whatever the facts are, a unit has one status and a reason, and what moves
     verify.property(seed: 3, trials: 3000) { mut t =>
         let s = a_show(1)
         let e = a_unit(s, 101, match t.pick(4) { 0 => .Unknown, 1 => .At { secs: JAN + DAY }, _ => .At { secs: JAN - t.uint_span(1, 400) * DAY } })
-        let a = Around {}
+        let a = TitleState {}
         if t.pick(4) > 0 { a = around(s) }
         if t.pick(5) == 0 { e.let_go = .Some(JAN - t.uint_span(1, 200) * DAY) }
         if t.pick(4) == 0 {
@@ -159,9 +159,9 @@ test "whatever the facts are, a unit has one status and a reason, and what moves
                 0 => .None
                 1 => .Some(.Done)
                 2 => .Some(.Working { doing: "Fetching" })
-                3 => .Some(.Waiting { on: snag(.Paused, "Paused.") })
-                4 => .Some(.Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } })
-                _ => .Some(.Failed { fault: arrtery.Fault { flaw: .Missing, said: "" } })
+                3 => .Some(.Waiting { on: problem(.Paused, "Paused.") })
+                4 => .Some(.Failed { fault: arrtery.Fault { fault_kind: .Locked, said: "" } })
+                _ => .Some(.Failed { fault: arrtery.Fault { fault_kind: .Missing, said: "" } })
             }
             let o = a_live([e.id], state)
             if o.job is .Some(j) {
@@ -172,14 +172,14 @@ test "whatever the facts are, a unit has one status and a reason, and what moves
             o.stage = match t.pick(3) { 0 => .Asked, 1 => .Held, _ => .Leaving { how: .Stalled } }
             o.absent = t.pick(4).to_u32()
             o.together = t.bool()
-            a.orders.push(move o)
+            a.downloads.push(move o)
         }
-        if t.bool() { a.hunts.push(Hunt { unit: e.id, looked: JAN - t.uint_span(0, 90) * HOUR, tries: t.pick(12).to_u32(), found: t.pick(3).to_u32() }) }
+        if t.bool() { a.search_records.push(SearchRecord { unit: e.id, looked: JAN - t.uint_span(0, 90) * HOUR, tries: t.pick(12).to_u32(), found: t.pick(3).to_u32() }) }
         let r = status(s, e, a, JAN)
         let ok = r.said != ""
         // Nothing waits without a reason, and nothing that is wanted waits without a next time.
         if r.is == .Wanted && r.next_try is .None { ok = false }
-        let live = a.orders.any({ o => o.is_live() })
+        let live = a.downloads.any({ o => o.is_live() })
         if a.files.is_empty() && live != (r.is is .Ordered | .Fetching | .Filing) { ok = false }
         if !a.files.is_empty() && !(r.is is .Here | .Suspect) { ok = false }
         ok
@@ -191,7 +191,7 @@ test "an episode that nobody can have yet is no gap, and a show that has everyth
     let units: Vec<Unit> = [an_episode(t, 1, 1), an_episode(t, 1, 2), an_episode(t, 2, 1), an_episode(t, 2, 2)]
     for i in 2..4u64 { units[i].out = .Day { day: 21_000 + i.to_i64() } }
     // Nobody asked for any of it. The first season was there before arrtery.
-    let a = Around { files: [a_file(1, [units[0].id], .P1080), a_file(2, [units[1].id], .P1080)] }
+    let a = TitleState { files: [a_file(1, [units[0].id], .P1080), a_file(2, [units[1].id], .P1080)] }
     let s = status(t, units[2], a, JAN)
     assert s.is == .NotOut && s.said == "Out on ${units[2].out.said()}" && s.next_try is .None
     let whole = summary(t, units, a, JAN)
@@ -204,13 +204,13 @@ test "an episode that nobody can have yet is no gap, and a show that has everyth
     units[3].let_go = .Some(JAN - 5)
     assert status(t, units[3], a, JAN).said == "Removed"
     units[3].let_go = .None
-    a.wants = [Want { answer: .Asked, ..a_want(t, .All, JAN) }]
+    a.requests = [Request { answer: .Asked, ..a_request(t, .All, JAN) }]
     assert status(t, units[3], a, JAN).said == "Needs approval"
 }
 test "a copy the owner chose is waited for, and nothing else is fetched in its place" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
-    let a = Around { wants: [a_want(t, .All, JAN - DAY)], picks: [Picked { units: [e.id], said: "It has trouble of its own.", next: JAN + 60 }], ..around(t) }
+    let a = TitleState { requests: [a_request(t, .All, JAN - DAY)], picks: [Picked { units: [e.id], said: "It has trouble of its own.", next: JAN + 60 }], ..around(t) }
     assert status(t, e, a, JAN) == Status { is: .Wanted, said: "Your copy is unavailable: It has trouble of its own.", next_try: .Some(JAN + 60) }
     assert needed(t, [e.clone()], a, JAN).is_empty()
     a.files = [a_file(1, [e.id], .P720)]
@@ -221,6 +221,6 @@ test "a copy the owner chose is waited for, and nothing else is fetched in its p
 test "of looking for another copy it is said what came of it" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
-    let a = Around { files: [a_file(1, [e.id], .P1080)], again: [e.id], hunts: [Hunt { unit: e.id, looked: JAN, found: 1, said: "SD, yours is 1080p" }] }
+    let a = TitleState { files: [a_file(1, [e.id], .P1080)], again: [e.id], search_records: [SearchRecord { unit: e.id, looked: JAN, found: 1, said: "SD, yours is 1080p" }] }
     assert status(t, e, a, JAN).said == "In library · no other copy fits · SD, yours is 1080p"
 }

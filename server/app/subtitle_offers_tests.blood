@@ -1,0 +1,29 @@
+namespace app
+
+fn an_offered_text(key: str, language: str) -> arrtery.Caption { arrtery.Caption { key: key.clone(), language: language.clone(), title: "T$key" } }
+test "a page asks every site once, and what each says stands beside the others" {
+    let (f, nl) = (core.FileId { n: 7 }, core.Need { language: "nl" })
+    provide { SubtitleOffers.Kept } {
+        assert SubtitleOffers.look(f, nl) is .None && SubtitleOffers.next(1) is .None
+        SubtitleOffers.look_for(f, nl, [1, 2])
+        SubtitleOffers.look_for(f, nl, [1, 2, 3])
+        assert SubtitleOffers.next(1) == .Some((7, nl.clone())) && SubtitleOffers.next(3) is .None
+        SubtitleOffers.heard(1, f, nl, [an_offered_text("a", "nl"), an_offered_text("b", "en")], .None, 50)
+        SubtitleOffers.heard(2, f, nl, [], .Some(arrtery.Problem { cause: .Offline, said: "No." }), 51)
+        let .Some(l) = SubtitleOffers.look(f, nl) else { return assert false }
+        assert l.waits.is_empty() && l.at == 51 && l.found == [OfferedSubtitle { source: core.ConnectionId { n: 1 }, caption: an_offered_text("a", "nl") }] && l.problem is .Some(_)
+        // A site that is gone is waited for no longer.
+        SubtitleOffers.look_for(f, nl, [1, 2])
+        SubtitleOffers.leave(1)
+        assert SubtitleOffers.next(1) is .None && SubtitleOffers.next(2) is .Some(_) && SubtitleOffers.look(f, nl) is .Some(x) && x.problem is .None
+        for i in 0..MOST_TEXT_LOOKS + 5 { SubtitleOffers.heard(1, core.FileId { n: 100 + i }, nl, [], .None, 60) }
+        assert SubtitleOffers.look(f, nl) is .None && SubtitleOffers.look(core.FileId { n: 104 + MOST_TEXT_LOOKS }, nl) is .Some(_)
+    }
+}
+test "whoever hurries is heard by each site, once" {
+    provide { SubtitleOffers.Kept } {
+        assert SubtitleOffers.hurried(1) && !SubtitleOffers.hurried(1) && SubtitleOffers.hurried(2)
+        SubtitleOffers.hurry()
+        assert SubtitleOffers.hurried(1) && SubtitleOffers.hurried(2) && !SubtitleOffers.hurried(2)
+    }
+}

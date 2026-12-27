@@ -1,0 +1,100 @@
+/// What is worth telling somebody who is not looking, and how several such things become one message.
+namespace core
+
+@derive(Copy, Eq, Ord, Show) pub enum Topic {
+    Needs       // arrtery cannot go on without the owner
+    Asked       // somebody waits for a yes
+    Ready       // something that was asked for can be watched
+    Word        // something is wrong that mends itself, or that nobody at home can mend
+}
+/// How much of a title is ready. Of a show of years nobody wants to hear of each episode.
+@derive(Copy, Eq, Show) pub enum NoticeScope {
+    One         // this film, or this episode
+    First       // the first of many. The others follow, and nobody is told of each
+    All         // all that was asked for and is out
+}
+/// One thing worth telling. `what` is a title, or for `Needs` and `Word` a whole sentence.
+@derive(Eq, Show) pub struct Notice {
+    id: u64 = 0
+    worth: Topic
+    what: str
+    part: str = ""                        // "season 1, episode 6"
+    extent: NoticeScope = .One
+    who: str = ""                         // who asked
+    at: u64 = 0
+    place: str = ""                       // where in the app it is, as "title/12"
+}
+
+/// Which of these somebody wants to hear.
+@derive(Copy, Eq, Show) pub struct NoticeFilter { needs: bool = true, asked: bool = true, ready: bool = true }
+pub fn NoticeFilter.hears(h: NoticeFilter, w: Topic) -> bool {
+    match w {
+        .Needs | .Word => h.needs
+        .Asked => h.asked
+        .Ready => h.ready
+    }
+}
+
+/// Ten episodes arrive one after the other, and somebody fills a watchlist film by film. So a message waits until
+/// nothing has been added for a while, but not for ever.
+const QUIET_FOR: u64 = 90
+const AT_MOST: u64 = 10 * MINUTE
+pub fn is_time(all: Vec<Notice>, now: u64) -> bool {
+    let (first, last) = (std.u64.MAX, 0u64)
+    for n in all { first = std.num.min(first, n.at); last = std.num.max(last, n.at) }
+    if all.is_empty() { return false }
+    now >= std.u64.saturating_add(last, QUIET_FOR) || now >= std.u64.saturating_add(first, AT_MOST)
+}
+
+const MOST_LINES: u64 = 12
+
+/// All of it in one message. Nothing here is worth a sound in the night. `base`: under which address people reach arrtery.
+pub fn one_note(all: Vec<Notice>, base: str) -> arrtery.Message {
+    let lines: Vec<str> = []
+    let (needs, words_of, asked, ready): (Vec<Notice>, Vec<Notice>, Vec<Notice>, Vec<Notice>) = ([], [], [], [])
+    for n in all { match n.worth { .Needs => needs.push(n.clone()), .Word => words_of.push(n.clone()), .Asked => asked.push(n.clone()), .Ready => ready.push(n.clone()) } }
+    for n in needs { if !lines.contains(n.what) { lines.push(n.what.clone()) } }
+    for n in words_of { if !lines.contains(n.what) { lines.push(n.what.clone()) } }
+    // By person, and by title: who asked for five things did it once, and ten episodes are one thing.
+    let people: Vec<str> = []
+    for n in asked { if !people.contains(n.who) { people.push(n.who.clone()) } }
+    for p in people { lines.push("$p requests ${enumerated(asked.filter({ n => n.who == p }).map({ n => n.what.clone() }))}") }
+    let titles: Vec<str> = []
+    for n in ready { if !titles.contains(n.what) { titles.push(n.what.clone()) } }
+    for t in titles {
+        let mine = ready.filter({ n => n.what == t })
+        // All of it is here already, so nobody needs to hear of the first of it.
+        if mine.any({ n => n.extent == .All }) { mine.retain({ n => n.extent != .First }) }
+        lines.push(if mine.len() == 1 { "${t}${if mine[0].part == "" { "" } else { ", ${mine[0].part}" }}: ready to watch${if mine[0].extent == .First { " · more to come" } else { "" }}" } else { "$t: ${mine.len()} episodes ready to watch" })
+    }
+    let subject = if !needs.is_empty() { "arrtery needs you" } else if lines.len() == 1 { lines[0].clone() } else if !asked.is_empty() { "${asked.len()} requests" } else if !words_of.is_empty() { "News from arrtery" } else { "${titles.len()} titles ready to watch" }
+    let words = ""
+    if lines.len() == 1 && needs.is_empty() {
+        words = if !words_of.is_empty() { "Resumes by itself" } else if asked.is_empty() { thanks_to(ready) } else { "Approve or decline under Requests" }
+    } else {
+        let more = lines.len() - std.num.min(lines.len(), MOST_LINES)
+        lines.truncate(MOST_LINES)
+        if more > 0 { lines.push("$more more") }
+        words = std.text.join(lines, "\n")
+    }
+    // Where several things are told, the front page has all of them.
+    let place = all[0].place
+    let link = if base == "" { "" } else if all.all({ n => n.place == place }) { "$base/#/$place" } else { "$base/#/" }
+    arrtery.Message { subject, words, link, weight: if needs.is_empty() { .Quiet } else { .Normal } }
+}
+fn thanks_to(ready: Vec<Notice>) -> str {
+    let who: Vec<str> = []
+    for n in ready { if n.who != "" && !who.contains(n.who) { who.push(n.who.clone()) } }
+    if who.is_empty() { "Requested" } else { "Requested by ${enumerated(who)}" }
+}
+/// "A", "A and B", "A, B and C", "A, B and 4 more"
+fn enumerated(names: Vec<str>) -> str {
+    let n = names.len()
+    if n == 0 { return "" }
+    if n == 1 { return names[0].clone() }
+    if n == 2 { return "${names[0]} and ${names[1]}" }
+    if n == 3 { return "${names[0]}, ${names[1]} and ${names[2]}" }
+    "${names[0]}, ${names[1]} and ${n - 2} more"
+}
+/// Whose trouble it is, unless that is said already: "SABnzbd is paused." needs no "SABnzbd:" in front.
+pub fn told_by(name: str, said: str) -> str { if name == "" || said.starts_with(name) { said.clone() } else { "$name: $said" } }

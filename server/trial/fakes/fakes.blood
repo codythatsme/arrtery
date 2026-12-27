@@ -4,7 +4,7 @@ pub const KIND: str = "application/x-nzb"
 
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
-        id: "fakes", name: "Mock Usenet client", role: .Grabber { accepts: [KIND.clone()] },
+        id: "fakes", name: "Mock Usenet client", role: .Downloader { accepts: [KIND.clone()] },
         settings: [
             arrtery.Setting { key: "url", label: "Address", needed: true },
             arrtery.Setting { key: "key", label: "API key", input: .Secret, needed: true },
@@ -13,7 +13,7 @@ pub fn parts() -> Vec<arrtery.Part> {
 }
 
 /// The client. It outlives arrtery's crashes, as SABnzbd would.
-pub struct Item { id: str, title: str, parcel: arrtery.Parcel, got: u64 = 0, failed: Option<arrtery.Fault> = .None }
+pub struct Item { id: str, title: str, payload: arrtery.Payload, got: u64 = 0, failed: Option<arrtery.Fault> = .None }
 pub struct Client {
     items: Vec<Item> = []
     adds: u64 = 0                 // downloads ever begun
@@ -21,7 +21,7 @@ pub struct Client {
     jammed: bool = false
     doubts: bool = false          // it is jammed by the one job it has, and does not know whether another would come
     paused: bool = false
-    full: bool = false            // it takes no more orders
+    full: bool = false            // it takes no more downloads
     tries: u64 = 0                // how often it was asked to take one
     // Ways in which real clients tell only half of it, for a while.
     proud: bool = false           // paused or jammed, its jobs still say that they work
@@ -31,28 +31,28 @@ pub struct Client {
     fault: Bug = .None
     clock: u64 = 0
 }
-/// Mistakes a real adapter could make. The laws must catch every one.
+/// Mistakes a real adapter could make. The rules must catch every one.
 @derive(Copy, Eq, Show) pub enum Bug { None, Doubles, Forgets, Empties, Blames, Fidgets, Grabs, Shares, Nods, Hastes, Climbs, Crowds }
 
 fn size(i: Item) -> u64 { 3 }
-fn is(i: Item, sort: str) -> bool { i.parcel.prints.any({ p => p.starts_with(sort) }) }
-fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn is(i: Item, sort: str) -> bool { i.payload.prints.any({ p => p.starts_with(sort) }) }
+fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
 
 pub fn Client.tick(mut c: Client) -> () {
     c.clock += 1
     if c.doubts && c.items.len() > 1 { c.jammed = false; c.doubts = false }
     if c.paused { return }
     if c.jammed {
-        if c.fault == .Blames { for i in mut c.items { if i.got < 3 { i.failed = .Some(arrtery.Fault { flaw: .Damaged, said: "disk error" }) } } }
+        if c.fault == .Blames { for i in mut c.items { if i.got < 3 { i.failed = .Some(arrtery.Fault { fault_kind: .Damaged, said: "disk error" }) } } }
         return
     }
     for i in mut c.items {
         if i.failed.is_some() || i.got >= size(i) { continue }
         i.got += 1
-        if i.got == 2 && is(i, "dead") { i.failed = .Some(arrtery.Fault { flaw: .Missing, said: "Aborted, cannot be completed" }) }
-        if i.got == 2 && is(i, "half") { i.failed = .Some(arrtery.Fault { flaw: .Damaged, said: "Repair failed" }) }
-        if i.got == 2 && is(i, "odd") { i.failed = .Some(arrtery.Fault { flaw: .Unclear, said: "Unbekannter Fehler" }) }
-        if i.got == 3 && is(i, "locked") && !i.parcel.passwords.contains("sesame") { i.failed = .Some(arrtery.Fault { flaw: .Locked, said: "needs a password" }) }
+        if i.got == 2 && is(i, "dead") { i.failed = .Some(arrtery.Fault { fault_kind: .Missing, said: "Aborted, cannot be completed" }) }
+        if i.got == 2 && is(i, "half") { i.failed = .Some(arrtery.Fault { fault_kind: .Damaged, said: "Repair failed" }) }
+        if i.got == 2 && is(i, "odd") { i.failed = .Some(arrtery.Fault { fault_kind: .Unclear, said: "Unbekannter Fehler" }) }
+        if i.got == 3 && is(i, "locked") && !i.payload.passwords.contains("sesame") { i.failed = .Some(arrtery.Fault { fault_kind: .Locked, said: "needs a password" }) }
         return
     }
 }
@@ -61,12 +61,12 @@ fn state(c: Client, n: u64) -> arrtery.State {
     if i.failed is .Some(f) { return .Failed { fault: f.clone() } }
     if i.got >= size(i) { return .Done }
     if c.proud && (c.jammed || c.paused) { return .Working { doing: "Fetching" } }
-    if c.jammed { return .Waiting { on: snag(.Storage, if c.fault == .Fidgets { "no disk for ${c.clock} s" } else { "the disk is not there" }) } }
-    if c.paused { return .Waiting { on: snag(.Paused, "the queue is paused") } }
-    for k in 0..n { if c.items[k].failed is .None && c.items[k].got < 3 { return .Waiting { on: snag(.Turn, "others go first") } } }
+    if c.jammed { return .Waiting { on: problem(.Storage, if c.fault == .Fidgets { "no disk for ${c.clock} s" } else { "the disk is not there" }) } }
+    if c.paused { return .Waiting { on: problem(.Paused, "the queue is paused") } }
+    for k in 0..n { if c.items[k].failed is .None && c.items[k].got < 3 { return .Waiting { on: problem(.Turn, "others go first") } } }
     .Working { doing: "Fetching" }
 }
-fn view(c: Client) -> arrtery.View {
+fn view(c: Client) -> arrtery.DownloaderView {
     let jobs: Vec<arrtery.Job> = []
     let busy: u64 = 0
     for n in 0..c.items.len() {
@@ -75,8 +75,8 @@ fn view(c: Client) -> arrtery.View {
         jobs.push(arrtery.Job { id: i.id.clone(), title: i.title.clone(), state: state(c, n), got: i.got, bytes: 3 })
     }
     for i in c.unlisted { jobs.push(arrtery.Job { id: i.id.clone(), title: i.title.clone(), state: .Working { doing: "Fetching" }, got: i.got, bytes: 3, listed: false }) }
-    let stuck: Option<arrtery.Snag> = if c.jammed { .Some(snag(.Storage, "the disk is not there")) } else if c.paused { .Some(snag(.Paused, "the queue is paused")) } else { .None }
-    arrtery.View { jobs, room: if busy < 3 { 3 - busy } else { 0 }, snag: stuck, doubt: c.doubts }
+    let stuck: Option<arrtery.Problem> = if c.jammed { .Some(problem(.Storage, "the disk is not there")) } else if c.paused { .Some(problem(.Paused, "the queue is paused")) } else { .None }
+    arrtery.DownloaderView { jobs, room: if busy < 3 { 3 - busy } else { 0 }, problem: stuck, doubt: c.doubts }
 }
 fn files(c: Client, id: str) -> Vec<arrtery.File> {
     for i in c.items { if i.id == id {
@@ -93,14 +93,14 @@ fn files(c: Client, id: str) -> Vec<arrtery.File> {
     } }
     []
 }
-fn add(mut c: Client, o: arrtery.Order) -> () {
+fn add(mut c: Client, o: arrtery.Download) -> () {
     if c.fault != .Doubles { for i in mut c.items { if i.id == o.id {
-        if i.failed.is_some() && i.parcel.passwords != o.parcel.passwords { i.failed = .None; i.got = 2 }
-        i.parcel = o.parcel.clone()
+        if i.failed.is_some() && i.payload.passwords != o.payload.passwords { i.failed = .None; i.got = 2 }
+        i.payload = o.payload.clone()
         return
     } } }
     c.adds += 1
-    c.items.push(Item { id: o.id.clone(), title: o.title.clone(), parcel: o.parcel.clone() })
+    c.items.push(Item { id: o.id.clone(), title: o.title.clone(), payload: o.payload.clone() })
 }
 fn remove(mut c: Client, id: str) -> () {
     let all = c.fault == .Grabs
@@ -108,26 +108,26 @@ fn remove(mut c: Client, id: str) -> () {
 }
 
 /// The adapter: everything it knows it reads back from the client.
-pub layer Fake(c: std.sync.Shared<std.sync.Mutex<Client>>): arrtery.Grabber {
-    fn look() -> arrtery.View fails { arrtery.Snag } {
+pub layer Fake(c: std.sync.Shared<std.sync.Mutex<Client>>): arrtery.Downloader {
+    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } {
         let (hidden, lies, v) = std.sync.Shared.with_mutex(c) { mut c => (c.hidden, c.fault == .Empties, view(c)) }
-        if hidden && lies { return arrtery.View { jobs: [], room: 3 } }
-        if hidden { fail snag(.Offline, "no answer") }
+        if hidden && lies { return arrtery.DownloaderView { jobs: [], room: 3 } }
+        if hidden { fail problem(.Offline, "no answer") }
         v
     }
     fn files(id: str) -> Vec<arrtery.File> { std.sync.Shared.with_mutex(c) { mut c => files(c, id) } }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } {
+    fn put(download: arrtery.Download) -> () fails { arrtery.Problem } {
         let (hidden, nods) = std.sync.Shared.with_mutex(c) { mut c => (c.hidden, c.fault == .Nods) }
         if hidden && nods { return }
-        if hidden { fail snag(.Offline, "no answer") }
+        if hidden { fail problem(.Offline, "no answer") }
         let full = std.sync.Shared.with_mutex(c) { mut c => {
             c.tries += 1
             c.full
         } }
-        if full { fail snag(.Storage, "no room for more") }
-        std.sync.Shared.with_mutex(c) { mut c => add(mut c, order) }
+        if full { fail problem(.Storage, "no room for more") }
+        std.sync.Shared.with_mutex(c) { mut c => add(mut c, download) }
     }
     fn drop(id: str, when: arrtery.When) -> () { std.sync.Shared.with_mutex(c) { mut c => remove(mut c, id) } }
 }
 
-pub fn parcel(print: str) -> arrtery.Parcel { arrtery.Parcel { kind: KIND.clone(), body: [1], prints: [print.clone()] } }
+pub fn payload(print: str) -> arrtery.Payload { arrtery.Payload { kind: KIND.clone(), body: [1], prints: [print.clone()] } }

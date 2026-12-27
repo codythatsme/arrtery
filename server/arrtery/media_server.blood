@@ -1,0 +1,103 @@
+/// Media servers: what is being watched, and telling them about new files.
+namespace arrtery
+
+/// What is on. `place` is given when the server names a file under a root we know.
+@derive(Eq, Show) pub struct PlayedItem {
+    name: Name
+    season: Option<u32> = .None
+    episode: Option<u32> = .None
+    episode_title: str = ""
+    place: Option<Place> = .None
+    key: str = ""                 // the server's own. It may change; never an identity.
+}
+
+@derive(Copy, Eq, Show) pub enum Delivery { Direct, Remuxed, Converted }
+
+/// One stream, now.
+@derive(Eq, Show) pub struct Playback {
+    id: str                       // the same for as long as this stream runs
+    who: Person
+    showing: PlayedItem
+    at_ms: u64
+    length_ms: u64
+    credits_ms: u64 = 0           // where the credits begin, when the server knows
+    paused: bool = false
+    video: Delivery = .Direct
+    sound: Delivery = .Direct
+    why: str = ""                 // why it is converted, in words, when the server says
+    kbps: u64 = 0
+    player: str = ""              // "Living room (Apple TV)"
+    address: str = ""
+    away: bool = false            // outside the home network
+    captions: str = ""            // language of the subtitles in use, or empty
+}
+
+/// One finished play the server remembers from before arrtery was watching.
+@derive(Eq, Show) pub struct PastPlay { key: str, who: Person, showing: PlayedItem, at: u64 }
+
+/// What a server takes one of our files for. `name` is the film or the show, with the numbers that others know it by; those of an
+/// episode alone are of no use here. Empty numbers: it does not know either.
+@derive(Eq, Show) pub struct FileMatch { place: Place, name: Name, season: Option<u32> = .None, episodes: Vec<u32> = [], episode_title: str = "" }
+/// Where a file lies, as the server writes it. `kind`: whether it has it among its films or its shows.
+@derive(Eq, Show) pub struct ServerFile { path: str, kind: Kind }
+/// Some of what it has. `there`: every file of this portion, also one that is below none of our roots: from these arrtery finds out what
+/// the server calls our folders. `more`: ask again with it and get what comes next. Empty when that was all.
+pub struct FileMatches { files: Vec<FileMatch> = [], there: Vec<ServerFile> = [], more: str = "" }
+
+pub shareable service MediaServer {
+    /// Every stream right now, or a failure.
+    fn playbacks() -> Vec<Playback> fails { Problem }
+    /// Oldest first, from `since`. Empty when the server keeps none.
+    fn past(since: u64) -> Vec<PastPlay> fails { Problem }
+    /// These files appeared, changed or went. Look at them soon, and nowhere else.
+    fn changed(places: Vec<Place>) -> () fails { Problem }
+    /// Whether people can already play the file at this place.
+    fn shows(place: Place) -> bool fails { Problem }
+    /// What it takes the files below our roots for, a portion at a time: some hundred files, in a few seconds. `after`: the `more` of
+    /// the portion before, and "" to begin with. arrtery asks when it has videos that nobody can name, and takes it for evidence, and
+    /// when it does not know yet what the server calls our folders.
+    /// A server that cannot say leaves this out.
+    fn held(after: str) -> FileMatches fails { Problem } { FileMatches {} }
+}
+
+@derive(Eq, Show) pub struct VideoFile { name: Name, season: Option<u32> = .None, episode: Option<u32> = .None, file: str, bytes: u64 = 0, print: str = "" }
+@derive(Eq, Show) pub struct Caption {
+    key: str
+    language: str
+    title: str                    // the release it was made for
+    exact: bool = false           // made for this very file
+    for_sdh: bool = false
+    foreign_only: bool = false    // only the parts in another language
+    kind: str = "srt"
+    rate: u32 = 0                 // made for so many pictures in a thousand seconds: 23976. 0: it is not said
+    episode: str = ""             // what they call the episode: not everybody counts them the same way
+}
+
+/// How much may be fetched in a day, by whoever is signed in, whatever they fetch it with. `renews`: when the day is over.
+/// 0: they do not say.
+@derive(Copy, Eq, Show) pub struct DownloadQuota { left: u64, per_day: u64, renews: u64 = 0 }
+
+/// Somewhere to find subtitles. Choosing, timing and naming them is the core's work.
+pub shareable service Subtitles {
+    fn find(about: VideoFile, languages: Vec<str>) -> Vec<Caption> fails { Problem }
+    fn fetch(key: str) -> Vec<u8> fails { Fault, Problem }
+    /// What they call a file, worked out from its size and its first and last 64 kB: `VideoFile.print`. Empty: they do not.
+    fn print(bytes: u64, first: Vec<u8>, last: Vec<u8>) -> str { "" }
+    /// Asking this counts for nothing. `.None`: there is no limit, or they do not say.
+    fn allowance() -> Option<DownloadQuota> fails { Problem } { .None }
+}
+
+@derive(Copy, Eq, Show) pub enum Priority { Quiet, Normal, Urgent }
+@derive(Eq, Show) pub struct Message { subject: str, words: str, weight: Priority = .Normal, link: str = "" }
+pub shareable service Notifier { fn tell(note: Message) -> () fails { Problem } }
+
+/// For services people sign in to in their browser instead of pasting a key. A part that offers it sets `sign_in`.
+@derive(Eq, Show) pub struct SignInPage { url: str, ticket: str }
+/// Settings, ready to be used. It holds secrets, so it has no `Show`. `name` tells it from others: "Attic".
+@derive(Eq) pub struct SignInResult { name: str = "", settings: Vec<Pair> }
+pub shareable service SignIn {
+    fn open() -> SignInPage fails { Problem }
+    /// What it earned, once the person is through the door. `.None` until then. More than one, best first, when there
+    /// is something to pick, such as which of their servers. It may be asked again.
+    fn passed(ticket: str) -> Option<Vec<SignInResult>> fails { Problem }
+}

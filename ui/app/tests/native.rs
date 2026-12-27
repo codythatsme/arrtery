@@ -69,5 +69,5 @@ fn the_app_talks_to_a_real_server() {
     rt.update(|m, _| m.turn_to(Route::Requests));
     until(&mut rt, "what waits for a yes", |rt| rt.state.wanted().any(|w| w.id == 71));
     rt.update(|m, tx| m.answer(71, true, tx));
-    until(&mut rt, "the yes to arrive", |_| server.dev("asked", "").contains("POST /api/wants/71"));
+    until(&mut rt, "the yes to arrive", |_| server.dev("asked", "").contains("POST /api/requests/71"));
 }

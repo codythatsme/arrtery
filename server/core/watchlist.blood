@@ -1,0 +1,165 @@
+/// What people ask for through a list of their own, such as a watchlist. Such a list only says what is on it now, so
+/// everything else has to be remembered: who asked, what came of it, and what the owner said.
+namespace core
+
+/// How things stand with one watchlist item. It is remembered for as long as it is on the list, whatever became of the title.
+@derive(Copy, Eq, Show) pub enum WatchlistStatus {
+    Nameless    // nobody knows yet which title that is
+    Taken       // there is a Request for it, whatever the owner said to that
+    AtHand      // all there is of it was here already, so nobody had to be asked
+    Removed     // the owner took the title out. It does not come back by itself
+    Gone        // it is not on the list any more
+}
+pub struct WatchlistEntry {
+    key: str
+    standing: WatchlistStatus
+    fleeting: bool = false
+    missed: u32 = 0                       // looks in a row without it
+    since: u64 = 0                        // when it was missing first
+}
+
+/// What one look at the list means. The first three are places in what was heard.
+pub struct WatchlistChanges {
+    new: Vec<u64> = []                    // never heard of
+    again: Vec<u64> = []                  // was gone, and is asked for anew
+    named: Vec<u64> = []                  // had no name until now
+    back: Vec<str> = []                   // was missing, and is there after all
+    missed: Vec<str> = []                 // not there. That may be a slip
+    gone: Vec<str> = []                   // they do not want it any more
+}
+
+/// A watchlist item has to be missing this often, and for this long. A list that is unexpectedly empty is a slip more often than a
+/// change of mind, so then it takes longer.
+const OFF_AFTER_LOOKS: u32 = 3
+const OFF_AFTER: u64 = 2 * HOUR
+const ALL_OFF_AFTER: u64 = DAY
+/// One that is there again within so long was never gone: it is the old request, and nobody has asked anew.
+pub const SLIP_FOR: u64 = 3 * DAY
+
+/// `known`: what is remembered of this very list. When the list could not be read, do not call this.
+pub fn hear(known: Vec<WatchlistEntry>, all: Vec<arrtery.WatchlistItem>, now: u64) -> WatchlistChanges {
+    let h = WatchlistChanges {}
+    let at: Map<str, u64> = Map.new()
+    for i in 0..known.len() { at.insert(known[i].key.clone(), i) }
+    let seen: Set<str> = Set.new()
+    for i in 0..all.len() {
+        let w = all[i]
+        if !seen.insert(w.key.clone()) { continue }
+        let .Some(k) = at.get_cloned(w.key) else {
+            h.new.push(i)
+            continue
+        }
+        if known[k].standing == .Gone { h.again.push(i) } else {
+            if known[k].missed > 0 { h.back.push(w.key.clone()) }
+            if known[k].standing == .Nameless { h.named.push(i) }
+        }
+    }
+    let missing: Vec<u64> = []
+    let lasting: u64 = 0
+    for i in 0..known.len() {
+        // What falls off the end of a list of only the newest is still wanted.
+        if known[i].standing == .Gone || known[i].fleeting { continue }
+        lasting += 1
+        if !seen.contains(known[i].key) { missing.push(i) }
+    }
+    let after = if missing.len() == lasting && lasting > 2 { ALL_OFF_AFTER } else { OFF_AFTER }
+    for i in missing {
+        let since = if known[i].missed == 0 { now } else { known[i].since }
+        if known[i].missed + 1 >= OFF_AFTER_LOOKS && now >= since + after { h.gone.push(known[i].key.clone()) } else { h.missed.push(known[i].key.clone()) }
+    }
+    h
+}
+
+/// What to do with what is on a list already when it is looked at for the first time. Somebody's list of years is not what
+/// they want to see tonight, and two hundred films at once fill a disk.
+@derive(Copy, Eq, Show) pub enum WatchlistStart {
+    Careful     // nobody said: all of it when it is a few things that take little room, and otherwise what is added from now on
+    Usual       // the same, and whoever connected it knows how much room it takes
+    All
+    New         // only what is added from now on
+    NotMine     // nothing of the owner's own list, now or later. What others add is asked about as always
+}
+const BEGINNINGS: [(str, WatchlistStart); 5] = [("careful", .Careful), ("usual", .Usual), ("all", .All), ("new", .New), ("none", .NotMine)]
+pub fn WatchlistStart.from_text(s: str) -> Option<WatchlistStart> {
+    for (word, b) in BEGINNINGS { if word == s { return .Some(b) } }
+    .None
+}
+pub fn WatchlistStart.text(b: WatchlistStart) -> str {
+    for (word, x) in BEGINNINGS { if x == b { return word.clone() } }
+    "usual"
+}
+/// More than this is not what somebody put there this week.
+pub const A_FEW: u64 = 10
+/// Nor is this. Ten titles can be ten films, or ten shows with twenty seasons each.
+pub const A_FEW_BYTES: u64 = 50 * GIGA
+/// What a show comes to, as far as anybody can say who has no list of its episodes yet.
+pub const EPISODES_USUALLY: u64 = 40
+/// Whether a watchlist item that nobody has heard of before is left alone. `first`: the list was never looked at. `all`: how many are on
+/// it then, and `large`: they take more room than anybody expects. `stranger`: the first that is heard of this person there, and `theirs` how many they have.
+pub fn WatchlistStart.passes(b: WatchlistStart, own: bool, first: bool, all: u64, large: bool, stranger: bool, theirs: u64) -> bool {
+    if b == .All { return false }
+    if own && b == .NotMine { return true }
+    if first { return b == .New || all > A_FEW || (b == .Careful && large) }
+    // The owner's list was empty before, so they have just filled it.
+    !own && stranger && theirs > A_FEW
+}
+
+/// What is true when somebody asks for all of a title.
+@derive(Copy, Eq, Show) pub struct ApprovalInput {
+    owner: bool = false                   // the owner's own list
+    trusted: bool = false
+    declined: bool = false                // the owner has said no to this very watchlist item
+    removed: bool = false                 // the owner took the title out after it had been asked for
+    let_go: bool = false                  // the owner gave up some of it, and that is not here
+    wanted: bool = false                  // somebody has a yes for all of it already
+    here: bool = false                    // everything that is out is here
+    over: bool = false                    // and nothing more will come: a film, or a show that has ended
+}
+@derive(Copy, Eq, Show) pub enum Approval { Yes, No, Ask, AtHand }
+
+pub fn ApprovalInput.approval(a: ApprovalInput) -> Approval {
+    if a.owner { return .Yes }
+    if a.declined { return .No }
+    // Whoever may have anything without asking still does not undo what the owner did by hand.
+    if a.removed || a.let_go { return .Ask }
+    if a.trusted || a.wanted || (a.here && a.over) { return .Yes }
+    // A yes would mean every episode still to come, and that is for the owner to say.
+    if a.here { .AtHand } else { .Ask }
+}
+
+/// Whether everything that is out is here, specials aside. `files` are those of the title.
+pub fn is_all_here(t: Title, units: Vec<Unit>, files: Vec<File>, now: u64) -> bool {
+    let out = units.filter({ u => u.season() != .Some(0) && is_out(t, u, now) })
+    out.len() > 0 && out.all({ u => files.any({ f => f.units.contains(u.id) }) })
+}
+
+/// About how much room it would take to have all that is out and not here.
+pub fn likely_bytes(t: Title, units: Vec<Unit>, files: Vec<File>, c: Choice, now: u64) -> u64 {
+    missing_units(t, units, files, now).fold(0u64, { sum, u => std.u64.saturating_add(sum, window(c.resolution, c.size, u.long(t), .None).aim) })
+}
+/// All that is out and not here, specials aside.
+pub fn missing_units(t: Title, units: Vec<Unit>, files: Vec<File>, now: u64) -> Vec<Unit> {
+    units.filter({ u => u.season() != .Some(0) && (t.name.kind == .Film || is_out(t, u, now)) && !files.any({ f => f.units.contains(u.id) }) })
+}
+
+/// The same for something of which only this is known: so many units, each so many minutes long. 0: as long as usual.
+pub fn rough_bytes(kind: arrtery.Kind, units: u64, minutes: u32, c: Choice) -> u64 {
+    std.u64.saturating_mul(window(c.resolution, c.size, if minutes > 0 { Minutes.exactly(minutes.to_u64()) } else { Minutes.usual(kind) }, .None).aim, units)
+}
+
+// ---- people
+
+/// Somebody we know, and by what names.
+pub struct KnownPerson { id: RequesterId, name: str, owner: bool = false, here: bool = false }
+
+/// Who somebody is that `connection` has never named before. `.None`: somebody new. `here` says that the same
+/// connection knows this person already by another key: then it is somebody else of the same name.
+/// `asks`: they can ask for things there. A name alone makes nobody the owner in such a place, because the owner is
+/// never asked.
+pub fn who_is(who: arrtery.Person, known: Vec<KnownPerson>, asks: bool) -> Option<RequesterId> {
+    if who.own { if known.find({ k => k.owner }) is .Some(k) { return .Some(k.id) } }
+    if who.name.trim() == "" { return .None }
+    let same = known.filter({ k => !k.here && std.text.eq_fold(k.name.trim(), who.name.trim()) && !(asks && k.owner) })
+    // Two of that name, and nobody can tell.
+    if same.len() == 1 { .Some(same[0].id) } else { .None }
+}

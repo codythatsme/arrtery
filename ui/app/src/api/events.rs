@@ -62,10 +62,10 @@ mod tests {
             got.extend(reader.line(line));
         }
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0], Event { name: "changed".into(), data: r#"{"what":["orders","title:12"]}"#.into() });
+        assert_eq!(got[0], Event { name: "changed".into(), data: r#"{"what":["downloads","title:12"]}"#.into() });
         assert_eq!(got[1].name, "playing");
         let now: crate::api::types::Now = serde_json::from_str(&got[1].data).unwrap();
-        assert_eq!(now.sittings.len(), 2);
+        assert_eq!(now.playbacks.len(), 2);
     }
 
     #[test]

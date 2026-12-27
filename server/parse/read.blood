@@ -8,14 +8,14 @@ namespace parse
     written: str = ""             // the same with the signs it has there: "K.T. Moss" and not "K T Moss"
     year: Option<u32> = .None
     country: str = ""             // as "US"
-    says: Says = .Nothing
-    look: Option<Look> = .None
+    says: EpisodeInfo = .Nothing
+    resolution: Option<Resolution> = .None
     origin: Option<Origin> = .None
     remux: bool = false           // the disc's own picture, not made smaller
     whole_disc: bool = false      // the disc with its menus. There is no one file to play.
     video: Option<Video> = .None
     bits: Option<u32> = .None
-    bright: Vec<Bright> = []
+    bright: Vec<HdrFormat> = []
     three_d: bool = false
     sounds: Vec<Sound> = []
     atmos: bool = false
@@ -223,15 +223,15 @@ priv fn technical_end(words: [Word], from: u64, mut r: Read) {
             continue
         }
         let text = word(words, i)
-        if look_of(text) is .Some(look) && !sharp {
-            r.look = .Some(look)
+        if resolution_of(text) is .Some(resolution) && !sharp {
+            r.resolution = .Some(resolution)
             sharp = true
         } else if text is "4k" | "uhd" | "2160" && !sharp {
-            r.look = .Some(.P2160)
-        } else if text is "fhd" | "1080" && r.look is .None {
-            r.look = .Some(.P1080)
-        } else if text == "720" && r.look is .None {
-            r.look = .Some(.P720)
+            r.resolution = .Some(.P2160)
+        } else if text is "fhd" | "1080" && r.resolution is .None {
+            r.resolution = .Some(.P1080)
+        } else if text == "720" && r.resolution is .None {
+            r.resolution = .Some(.P720)
         }
         if again_of(text) is .Some(n) {
             // "REAL.PROPER" is a proper of a proper.
@@ -276,7 +276,7 @@ priv fn technical_end(words: [Word], from: u64, mut r: Read) {
     }
 }
 
-priv fn hear(words: [Word], i: u64, heard: Heard, mut r: Read) {
+priv fn hear(words: [Word], i: u64, heard: SoundWord, mut r: Read) {
     r.atmos = r.atmos || heard.atmos
     // "DTS-HD" is one thing in two words.
     let sound = if heard.sound == .Some(.Dts) && word(words, i + 1).starts_with("hd") { Option.Some(Sound.DtsHd) } else { heard.sound }

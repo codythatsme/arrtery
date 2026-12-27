@@ -1,0 +1,54 @@
+/// All of arrtery in one evening, in a real browser: a film whose Usenet uploads are gone comes as a torrent and gets its
+/// subtitles, somebody watches it, a friend asks for a show, a name could be two films, a show is counted in two ways, and an
+/// episode airs and arrives by itself.
+namespace tests
+
+@tag("app") test "from a request to somebody watching it" { provide { TestEnv.Set } {
+    library()
+    // What they had is there before arrtery hears of the folders. Otherwise it is new.
+    let _ = shelve(films(), "[two-moons, button-museum, grandmother-moon, marrow-and-tin, tram-5]", "film")
+    let _ = shelve(tv(), "[kettle-and-co]", "show")
+    Usenet.takes(10)
+    let _ = choose_folders()
+    for s in ["newznab", "torznab", "sabnzbd", "qbittorrent"] { let _ = connect(s, "{}") }
+    sharp_shows()
+    let _ = post("/api/setup/step", "{at: done}")
+    let _ = eventually("what they had to be known", 60) { => titles("").len() == 6 }
+    let _ = settled()
+    servers_look()
+    let _ = connect("plex", "{}")
+    let _ = lists()
+    let _ = put("/api/languages", "{subtitles: [en, nl], sound: null}")
+    // Twenty a day are for the library that was there before; this household pays for more.
+    let _ = mock_set("limits", "{service: opensubtitles, downloads: 500}")
+    let _ = subtitle_site()
+    let _ = mock_set("qbittorrent", "{seconds: 8, days: 10}")
+    // Of one film there is an upload on Usenet that is gone for good, and a torrent. Of another there are only uploads that do not
+    // say which of two it is.
+    posts_of("copperwing", "{sites: []}")
+    let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB.H264-HARBR", "{group: HARBR, bytes: 5900000000, posted: '2026-06-01', sites: [newznab], trouble: dead}")
+    let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB.H264-QUAY", "{group: QUAY, bytes: 5900000000, posted: '2026-06-01', sites: [tide]}")
+    posts_of("harbour-nine-2025", "{sites: []}")
+    for e in ["WEB-DL.DDP5.1.H.264", "WEB.H264"] { let _ = new_post("harbour-nine-2025", "Harbour.Nine.1080p.$e-VAGUE", "{group: VAGUE, bytes: 6100000000, posted: '2026-06-01', sites: [newznab]}") }
+    let office = ask_for_with("tidewater-office", "{monitor: new}")
+    let _ = eventually("its episodes", 20) { => units(office) }
+
+    play(["one-product"])
+    for name in ["Copperwing", "Harbour Nine", "Orbital Janitors"] { if title(name).text("status") != "here" { wrong("$name is ${title(name).text("status")}") } }
+    // The film is one file with two names, and is still shared.
+    let t = eventually("a torrent of the film", 5) { => torrents_of("Copperwing") }[0]
+    let film = title("Copperwing")
+    assert which_file(film.text("unit/file/path")) == which_file("${t.text("folder")}/${t.text("files/0/name")}")
+    assert !t.is("stopped")
+    assert same(languages_beside(film.num("id")), ["en", "nl"])
+    let other = title("Harbour Nine").num("id")
+    let _ = eventually("subtitles for the other film", 40) { => languages_beside(other) == ["en", "nl"] }
+    // Half of the uploads of this one call its second episode the first. Each file holds what it is called.
+    assert filed_right("orbital-janitors", title("Orbital Janitors").num("id")) == 11
+    let _ = eventually_every(500, "what the friend asked for", 90) { => title("Eleven Doors Down").text("status") == "here" }
+
+    play(["one-product-desk"])
+    assert questions().is_empty()
+    no_strangers()
+} }
+fn torrents_of(name: str) -> Vec<Json> needs { Effects } { mock("qbittorrent").all("torrents").filter({ t => t.text("name").contains(name) }) }

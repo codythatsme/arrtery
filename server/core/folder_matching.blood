@@ -1,0 +1,1016 @@
+/// Which episode each video in the folders of a show is, looking at all of them together.
+///
+/// One name says little. Whoever named a season had one list in front of them, and it need not be ours: it may count an
+/// episode that ours has as a special, cut a long one in two, or go on where ours begins a new season. What all the names of
+/// a season say together shows which it was. So a season whose numbers are shifted against the list goes by its names, all of
+/// it, and one whose names go with the numbers goes by the numbers, also where a single name is another one than in the list.
+///
+/// Sure, or ask: a number is never believed where the names beside it say that it means something else.
+namespace core
+
+/// A video in the folders of a show, and what is known of it besides its name.
+pub struct FolderVideo {
+    path: str
+    alone: bool = false                   // there is no other video in its folder
+    known: Vec<UnitId> = []               // what it is, by the owner's word, or because it was fetched as that
+    heard: str = ""                       // what a media server calls the episode it takes this for. "": none says
+    apart: bool = false                   // the owner has said of its season alone that it is this show, so it has a number of its own there
+}
+@derive(Eq, Show) pub enum EpisodeMatch {
+    Is { units: Vec<UnitId>, by_name: bool }                          // `by_name`: whatever its number says
+    Ask { said: str, likely: Vec<UnitId>, could_be: Vec<UnitId> }     // `likely`: what it would be, if one had to say
+    Unlisted                                                          // no list has it. Nobody could say which episode it is
+}
+
+/// One episode in the list, in the order they were shown, the specials at the end.
+struct Spot { unit: UnitId, season: u32, episode: u32, name: parse.EpisodeName, day: str }
+/// The list, and where in it each number and each name is. `cuts`: seasons that begin somewhere else here, and where: see `cuts_in`.
+struct Listing { spots: Vec<Spot> = [], specials: u64 = 0, numbers: Map<str, u64>, names: Map<str, Vec<u64>>, cuts: Map<u32, u64> }
+
+@derive(Copy, Eq, Show) enum How {
+    Open                                  // nothing but its number says what it is
+    Fixed                                 // somebody said so
+    Agrees                                // number and name are of the same episode
+    Named                                 // its name says so, and its number something else or nothing
+    Between                               // those before and behind it do
+    LeftOut                               // it is one of several that the list leaves out
+}
+/// What one video says about one episode in it. A video of two episodes with a name for each has two of these.
+struct EpisodeHint {
+    file: u64
+    season: Option<u32> = .None
+    from: u32 = 0                         // its numbers. 0: it says none
+    to: u32 = 0
+    name: parse.EpisodeName
+    numbered: Vec<u64> = []               // the spots that have its numbers. Empty: the list has not all of them
+    at: Vec<u64> = []                     // the spots it belongs to
+    how: How = .Open
+    maybe: Vec<u64> = []                  // the spots with its name, when there are others of that name or its number is against it
+    loosely: bool = false                 // that name is not quite the same
+}
+
+/// `listed`: the list was asked for its episodes. Until then nothing is said to be on no list. `today`: in days since 1970, so that nobody
+/// is thought to have what is still to come.
+pub fn NameMatcher.lay_out(l: NameMatcher, all: Vec<FolderVideo>, listed: bool, today: i64 = std.i64.MAX) -> Vec<EpisodeMatch> {
+    let v = by_its_list(l.volume)
+    let k = known_here(v)
+    let r = listing_of(v)
+    let clues: Vec<EpisodeHint> = []
+    for i in 0..all.len() { r.clues_in(i, all[i], mut clues) }
+    r.settle(mut clues, today)
+    let one = r.only_season()
+    if one is .Some(n) { r.count_apart(mut clues, all, n) }
+    r.cuts = r.cuts_in(clues, today)
+
+    // What a name says by itself, for whatever nothing else was found out about.
+    let alone: Vec<Match> = []
+    let mine: Vec<Vec<u64>> = all.map({ _ => [] })
+    for i in 0..clues.len() { mine[clues[i].file].push(i) }
+    for i in 0..all.len() {
+        let done = !mine[i].is_empty() && mine[i].all({ s => clues[s].how != .Open })
+        alone.push(if !all[i].known.is_empty() { Match { sure: .Settled, units: all[i].known.clone() } } else if done { Match { sure: .Certain, units: r.units_at(mine[i], clues) } } else { l.placed_alone(k, v, all[i].path, all[i].alone) })
+    }
+    let read = alone.clone()
+    NameMatcher { volume: v, ..l.clone() }.agree(all.map({ x => x.path.clone() }), false, mut read)
+
+    let out: Vec<EpisodeMatch> = []
+    for i in 0..all.len() {
+        if !all[i].known.is_empty() { out.push(.Is { units: all[i].known.clone(), by_name: false }) }
+        else if mine[i].is_empty() || clues[mine[i][0]].from == 0 && clues[mine[i][0]].how == .Open { out.push(alone_said(read[i])) }
+        else { out.push(r.verdict(mine[i], clues, read[i], listed)) }
+    }
+    // Counted on from a season that is longer here than in the list, and somebody else is that one by their own number.
+    for i in 0..clues.len() {
+        let s = clues[i]
+        let x = s.file
+        if s.how != .Open || !s.numbered.is_empty() || !(out[x] is .Is { units, .. } && all[x].known.is_empty() && clues.any({ o => o.file != x && o.season != s.season && o.numbered.any({ p => units.contains(r.spots[p].unit) }) && out[o.file] is .Is { units: theirs, .. } && theirs.any({ u => units.contains(u) }) })) { continue }
+        out[x] = .Ask { said: r.why(clues, s, []), likely: [], could_be: out[x].units() }
+    }
+    if one is .None { for i in 0..all.len() { if all[i].apart && !mine[i].is_empty() && mine[i].all({ s => clues[s].how == .Open || clues[s].name.is_none() }) { out[i] = r.as_first_season(mine[i], clues) } } }
+    // Two that would be the same one: at most one of them is, and whoever says yes to both is wrong for certain.
+    let guessed: Map<str, u64> = Map.new()
+    for x in out { if x is .Ask { likely, .. } && !likely.is_empty() { let key = std.text.join(likely.map({ u => "${u.n}" }), " "); guessed.insert(key.clone(), (guessed.get_cloned(key) ?? 0) + 1) } }
+    for i in 0..out.len() { if out[i] is .Ask { said, likely, could_be } && (guessed.get_cloned(std.text.join(likely.map({ u => "${u.n}" }), " ")) ?? 0) > 1 { out[i] = .Ask { said: said.clone(), likely: [], could_be: could_be.clone() } } }
+    for i in 0..all.len() { if out[i] is .Unlisted && is_elsewhere(all[i].path, l.volume.title) { out[i] = .Ask { said: "Named after another title", likely: [], could_be: [] } } }
+    for i in 0..all.len() { if all[i].heard != "" && !(out[i] is .Is { .. }) && r.heard_of(all[i], out) is .Some(u) { out[i] = .Is { units: [u], by_name: true } } }
+    out
+}
+fn EpisodeMatch.units(x: EpisodeMatch) -> Vec<UnitId> { if x is .Is { units, .. } { units.clone() } else { [] } }
+/// Whether its name says a title, and not this one: something of another show has got into the folder.
+fn is_elsewhere(path: str, t: Title) -> bool {
+    let g = guess_of(.Show, name_of(path), false)
+    g.title != "" && kinship(TitleCandidate { name: t.name.clone(), aliases: t.aliases.map({ a => a.title.clone() }) }, g) == .Not
+}
+/// What a media server calls it settles what nothing here does. Others count in many ways, and names are not counted. It does so only
+/// when its own name is no other episode's, when no other video is that one, and when the name is not one that every season could have.
+fn Listing.heard_of(r: Listing, x: FolderVideo, out: Vec<EpisodeMatch>) -> Option<UnitId> {
+    let c = parse.EpisodeName.of(x.heard)
+    if c.is_none() { return .None }
+    let there = r.called(c).filter({ p => r.spots[p].name.part == c.part && r.spots[p].name.is_like(c) })
+    if there.len() != 1 { return .None }
+    let own = parse.read(without_ending(name_of(x.path))).called()
+    if own.any({ o => !o.is_none() && !o.is_like(c) && !r.called(o).is_empty() }) { return .None }
+    let at = r.spots[there[0]]
+    if out.any({ o => o is .Is { units, .. } && units.contains(at.unit) }) { return .None }
+    let telling = c.without(["the"]).text().len() >= TELLING && r.is_like_no_other(there[0])
+    if telling || season_of_video(x.path) == .Some(at.season) { .Some(at.unit) } else { .None }
+}
+fn NameMatcher.placed_alone(l: NameMatcher, k: parse.Known, v: TitleUnits, path: str, alone: bool) -> Match {
+    let m = place_in(k, v, path, alone)
+    let known = if m.sure is .Unsure { .. } && m.two_ways { l.by_crew(parse.read(name_of(path))) } else { Option<Vec<UnitId>>.None }
+    if known is .Some(units) { Match { sure: .Certain, units: units.clone(), two_ways: false, ..m } } else { m }
+}
+const NO_EPISODE_SAID: str = "No episode in the name"
+fn alone_said(m: Match) -> EpisodeMatch {
+    match m.sure {
+        .Certain | .Settled if !m.units.is_empty() => .Is { units: m.units.clone(), by_name: false }
+        .Unsure { said } | .No { said } => .Ask { said: if said == "" { NO_EPISODE_SAID } else { said.clone() }, likely: [], could_be: m.units.clone() }
+        _ => .Ask { said: NO_EPISODE_SAID, likely: [], could_be: [] }
+    }
+}
+
+/// The season that a video says it is of, by its own name or by the folder it is in.
+pub fn season_of_video(path: str) -> Option<u32> {
+    if season_named(path) is .Some(s) && s != NO_SEASON { return .Some(s) }
+    let folders = path.split("/")
+    let _ = folders.try_pop()
+    season_above(folders)
+}
+/// What one season in the folder of a show is called, where it is looked at by itself.
+pub fn part_name(season: u32) -> str { if season == 0 { "Specials" } else { "Season $season" } }
+/// Under which number and name a video is kept that no list has.
+pub struct DiskName { season: u32, episode: Option<u32>, name: str }
+pub fn disk_name_of(path: str) -> DiskName {
+    let (bare, _) = without_ids(without_ending(name_of(path)))
+    let r = parse.read(bare)
+    let folders = path.split("/")
+    let _ = folders.try_pop()
+    let (season, episode): (Option<u32>, Option<u32>) = match r.says {
+        .Episodes { season, episodes } => (.Some(season), episodes.get_cloned(0))
+        .Numbers { season, numbers, .. } => (season, numbers.get_cloned(0))
+        _ => (.None, .None)
+    }
+    if season is .None { season = season_above(folders) }
+    let name = r.behind_number()
+    DiskName { season: season ?? 0, episode, name: if name != "" { name } else if episode is .Some(n) { "Episode $n" } else { bare } }
+}
+
+// ---- the list
+
+/// The show as the list has it that it goes by. What an episode is called here is what is to be found out, and says nothing. One that
+/// this list does not have is found by its name, or by the number that others have for it where that is nobody's.
+fn by_its_list(v: TitleUnits) -> TitleUnits {
+    let out = TitleUnits { title: v.title.clone(), units: [] }
+    let taken: Set<str> = Set.new()
+    for u in v.units { if u.listed is .Some(n) { let _ = taken.insert(tag((n.season, n.episode))) } }
+    for u in v.units {
+        if u.unlisted { continue }
+        let numbers = u.numbers.filter({ n => n.by != .Aired })
+        let at = if u.listed is .Some(_) { u.listed.clone() } else { u.number(.Aired) }
+        if at is .Some(n) { numbers.push(if u.listed is .None && taken.contains(tag((n.season, n.episode))) { Number { by: .Aired, season: 0, episode: 0 } } else { Number { by: .Aired, season: n.season, episode: n.episode } }) }
+        out.units.push(Unit { numbers, name: if u.listed_name == "" { u.name.clone() } else { u.listed_name.clone() }, ..u.clone() })
+    }
+    out
+}
+fn listing_of(v: TitleUnits) -> Listing {
+    let r = Listing { numbers: Map.new(), names: Map.new(), cuts: Map.new() }
+    let title = parse.EpisodeName.of(v.title.name.title).words
+    for special in [false, true] {
+        let some = v.units.filter({ u => u.number(.Aired) is .Some(n) && (n.season == 0) == special })
+        some.sort_by({ (a: Unit, b: Unit) -> Ordering => {
+            let (x, y) = (a.number(.Aired) ?? NOWHERE, b.number(.Aired) ?? NOWHERE)
+            let o = x.season.cmp(y.season)
+            if o != .Equal { o } else { x.episode.cmp(y.episode) }
+        } })
+        if special { r.specials = r.spots.len() }
+        for u in some {
+            let n = u.number(.Aired) ?? NOWHERE
+            r.numbers.insert("${n.season}x${n.episode}", r.spots.len())
+            let name = parse.EpisodeName.of(u.name).without(title)
+            if !name.is_none() || name.count > 0 {
+                let same = r.names.get_cloned(key_of(name)) ?? []
+                same.push(r.spots.len())
+                r.names.insert(key_of(name), same)
+            }
+            r.spots.push(Spot { unit: u.id, season: n.season, episode: n.episode, name, day: u.day.clone() })
+        }
+    }
+    // "Quay Week" three times, one behind the other, are its three parts.
+    let from = 0u64
+    while from < r.specials {
+        let to = from + 1
+        while to < r.specials && r.spots[to].season == r.spots[from].season && !r.spots[from].name.is_none() && r.spots[to].name.part == 0 && r.spots[from].name.part == 0 && r.spots[to].name.words == r.spots[from].name.words { to += 1 }
+        if to > from + 1 { for i in from..to { r.spots[i].name.part = (i - from).to_u32() + 1 } }
+        from = to
+    }
+    r
+}
+const NOWHERE: Number = Number { by: .Aired, season: 0, episode: 0 }
+
+fn Listing.units_at(r: Listing, mine: Vec<u64>, clues: Vec<EpisodeHint>) -> Vec<UnitId> {
+    let at: Vec<u64> = []
+    for s in mine { for p in clues[s].at { if !at.contains(p) { at.push(p) } } }
+    at.sort()
+    at.map({ p => r.spots[p].unit })
+}
+fn key_of(c: parse.EpisodeName) -> str { if c.is_none() { "#${c.count}" } else { c.text() } }
+/// The spots with this very name, whichever part of it they are.
+fn Listing.called(r: Listing, c: parse.EpisodeName) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if c.is_none() { return if c.count > 0 { r.names.get_cloned(key_of(c)) ?? [] } else { out } }
+    let texts: Vec<str> = [c.text()]
+    for i in 1..=c.loose { if i < c.words.len() { texts.push(std.text.join(c.words.slice(0, c.words.len() - i), "")) } }
+    for t in texts {
+        if r.names.get_cloned(t) is .Some(all) { for p in all { if !out.contains(p) { out.push(p) } } }
+        if !out.is_empty() { break }
+    }
+    if out.is_empty() { for i in 0..r.spots.len() { if r.spots[i].name.is_like(c) { out.push(i) } } }
+    out
+}
+
+// ---- what a video says
+
+fn Listing.clues_in(r: Listing, file: u64, x: FolderVideo, mut out: Vec<EpisodeHint>) -> () {
+    let (bare, _) = without_ids(without_ending(name_of(x.path)))
+    let read = parse.read(bare)
+    let folders = x.path.split("/")
+    let _ = folders.try_pop()
+    if read.says is .Numbers { season: .None, .. } && season_above(folders) is .Some(s) {
+        // "02 - Low Water" in "Season 1".
+        let again = parse.read("Season $s - $bare")
+        if again.says is .Numbers { season: .Some(_), .. } | .Episodes { .. } { read = again }
+    }
+    let (season, numbers): (Option<u32>, Vec<u32>) = match read.says {
+        .Episodes { season, episodes } => (.Some(season), episodes.clone())
+        .Numbers { season: .Some(s), numbers, .. } => (.Some(s), numbers.clone())
+        _ => return
+    }
+    if numbers.is_empty() { return }
+    let title = r.title_words(x.path)
+    let names = read.called().map({ c => c.without(title) })
+    let said: Vec<u64> = []
+    for u in x.known { if r.spots.find_index({ s => s.unit == u }) is .Some(p) { said.push(p) } }
+    said.sort()
+    if !x.known.is_empty() {
+        if said.len() == x.known.len() { out.push(EpisodeHint { file, season, from: numbers[0], to: numbers[numbers.len() - 1], name: names.get_cloned(0) ?? parse.EpisodeName {}, at: said, how: .Fixed }) }
+        return
+    }
+    let one = EpisodeHint { file, season, from: numbers[0], to: numbers[numbers.len() - 1], name: parse.EpisodeName {} }
+    // The day it was shown settles it, unless the list has the number and nearly the same day: evening here is morning elsewhere.
+    if read.day_beside() is .Some(d) {
+        let day = "${d.year}-${two(d.month)}-${two(d.day)}"
+        let by_number = r.numbered(one.clone()).numbered
+        let then: Vec<u64> = []
+        for i in 0..r.spots.len() { if r.spots[i].day == day { then.push(i) } }
+        if then.len() == numbers.len() && (by_number.is_empty() || by_number.any({ p => r.spots[p].day != "" && days_apart(r.spots[p].day, day) > 3 })) {
+            out.push(EpisodeHint { at: then, how: .Named, ..one })
+            return
+        }
+        // Its number says the same as its day. Whatever stands behind that is of no interest any more.
+        if by_number.len() == numbers.len() && r.spots[by_number[0]].day != "" && days_apart(r.spots[by_number[0]].day, day) <= 1 && (then.is_empty() || then == by_number) {
+            out.push(EpisodeHint { numbered: by_number.clone(), at: by_number, how: .Agrees, ..one })
+            return
+        }
+    }
+    let each = r.names_for(names, numbers.len())
+    if each.len() < 2 {
+        out.push(r.numbered(EpisodeHint { name: if each.len() == 1 { each[0].clone() } else { parse.EpisodeName {} }, ..one }))
+        return
+    }
+    for i in 0..each.len() {
+        let n = if each.len() == numbers.len() { numbers[i] } else { 0 }
+        out.push(r.numbered(EpisodeHint { from: n, to: n, name: each[i].clone(), ..one.clone() }))
+    }
+}
+/// Which of the pieces between the "+" are a name each. "Low Water + The Tide" may be two episodes, or one whose name has a "/"
+/// that no file can have. The list knows.
+fn Listing.names_for(r: Listing, pieces: Vec<parse.EpisodeName>, many: u64) -> Vec<parse.EpisodeName> {
+    if pieces.len() < 2 { return pieces.clone() }
+    let whole = parse.EpisodeName {}
+    for c in pieces { whole = whole.joined(c) }
+    if many == 1 { return if r.called(whole).is_empty() && pieces.all({ c => !r.called(c).is_empty() }) { pieces.clone() } else { [whole] } }
+    if pieces.len() < many || pieces.len() > 6 { return [whole] }
+    let best: Vec<parse.EpisodeName> = if pieces.len() == many { pieces.clone() } else { [] }
+    let most = best.count({ c => !r.called(c).is_empty() })
+    // Every way to cut them into so many: a bit says whether a new name begins at that "+".
+    for cut in 0u64..1 << (pieces.len() - 1) {
+        let some: Vec<parse.EpisodeName> = [pieces[0].clone()]
+        for i in 1..pieces.len() { if cut >> (i - 1) & 1 == 1 { some.push(pieces[i].clone()) } else { some[some.len() - 1] = some[some.len() - 1].joined(pieces[i]) } }
+        let known = some.count({ c => !r.called(c).is_empty() })
+        if some.len() != many || known <= most { continue }
+        most = known
+        best = some
+    }
+    if best.is_empty() { [whole] } else { best }
+}
+fn Listing.title_words(r: Listing, path: str) -> Vec<str> { parse.EpisodeName.of(guess_of(.Show, path.split("/")[0], true).title).words }
+fn Listing.numbered(r: Listing, move s: EpisodeHint) -> EpisodeHint {
+    if s.from == 0 { return s }
+    for n in s.from..=s.to { if r.numbers.lookup("${s.season ?? 0}x$n") is .Some(p) { s.numbered.push(p) } }
+    if s.numbered.len() != (s.to - s.from).to_u64() + 1 { s.numbered = [] }
+    s
+}
+
+// ---- all of them together
+
+/// How alike two names have to be to be taken for one that somebody wrote or translated otherwise.
+const ALIKE: u64 = 55
+/// So many letters and it is no name that any episode could have.
+const TELLING: u64 = 10
+
+fn Listing.settle(r: Listing, mut clues: Vec<EpisodeHint>, today: i64) -> () {
+    r.number_or_count(mut clues)
+    r.leave_out(mut clues, today)
+    r.agree_by_number(mut clues)
+    r.find_by_name(mut clues)
+    r.spread_over_parts(mut clues)
+    r.count_on(mut clues)
+    r.fill_between(mut clues)
+}
+
+/// "S04E07 - Episode 6" has two numbers. Where the list has more of the first ones in that season than of the second, the names count
+/// something else, such as all that is no look back, and the numbers have the word.
+fn Listing.number_or_count(r: Listing, mut clues: Vec<EpisodeHint>) -> () {
+    let votes: Map<u32, (u64, u64)> = Map.new()
+    for c in clues {
+        if !c.is_counted_twice() { continue }
+        let v = votes.get_cloned(c.season ?? 0) ?? (0, 0)
+        // One that has a name of its own there is not what "Episode 6" is about.
+        if r.is_nameless(c.season ?? 0, c.from) { v.0 += 1 }
+        if r.is_nameless(c.season ?? 0, c.name.count) { v.1 += 1 }
+        votes.insert(c.season ?? 0, v)
+    }
+    for i in 0..clues.len() {
+        if !clues[i].is_counted_twice() || clues[i].numbered.is_empty() || !(votes.get_cloned(clues[i].season ?? 0) is .Some(v) && v.0 > v.1) { continue }
+        clues[i].at = clues[i].numbered.clone()
+        clues[i].how = .Agrees
+    }
+}
+fn Listing.is_nameless(r: Listing, season: u32, episode: u32) -> bool { r.numbers.get_cloned("${season}x$episode") is .Some(p) && r.spots[p].name.is_none() }
+fn EpisodeHint.is_counted_twice(c: EpisodeHint) -> bool { c.how == .Open && c.name.is_none() && c.name.count > 0 && c.from > 0 && c.from == c.to && c.name.count != c.from }
+/// A season of which everything is here, and a few more that are called alike and as nothing in the list: "Second Helpings #1" on the sixth
+/// evening, "Second Helpings #2" on the thirteenth. When there are just as many too much, the list leaves those out, and the others are its
+/// episodes in turn, whatever their numbers say.
+fn Listing.leave_out(r: Listing, mut clues: Vec<EpisodeHint>, today: i64) -> () {
+    let seasons: Vec<u32> = []
+    for c in clues { if c.season is .Some(s) && s > 0 && !seasons.contains(s) { seasons.push(s) } }
+    for season in seasons {
+        let mine: Vec<u64> = []
+        for i in 0..clues.len() { if clues[i].season == .Some(season) { mine.push(i) } }
+        mine.sort_by({ (a: u64, b: u64) -> Ordering => clues[a].from.cmp(clues[b].from) })
+        let there: Vec<u64> = []
+        for p in 0..r.specials { if r.spots[p].season == season { there.push(p) } }
+        if there.is_empty() || mine.len() < there.len() + 2 || !r.is_out(there[there.len() - 1], today) { continue }
+        let whole = true
+        for k in 0..mine.len() { whole = whole && clues[mine[k]].how == .Open && clues[mine[k]].from.to_u64() == k + 1 && clues[mine[k]].to == clues[mine[k]].from }
+        if !whole { continue }
+        let kinds: Map<str, Vec<u64>> = Map.new()
+        for i in mine {
+            let kind = std.text.join(clues[i].name.words.filter({ w => (std.num.parse_u64(w) ?? std.u64.MAX) == std.u64.MAX }), "")
+            // One that is a special to the list is none of its season all the same.
+            if kind.len() < 4 || r.called(clues[i].name).any({ p => p < r.specials }) { continue }
+            let same = kinds.get_cloned(kind) ?? []
+            same.push(i)
+            kinds.insert(kind, same)
+        }
+        let over = mine.len() - there.len()
+        let over_there = kinds.values().filter({ all => all.len() == over })
+        if over_there.len() != 1 { continue }
+        let others = mine.filter({ i => !over_there[0].contains(i) })
+        let in_turn = true
+        for k in 0..others.len() { let c = clues[others[k]]; in_turn = in_turn && (c.name.is_none() || c.name.is_like(r.spots[there[k]].name) || r.called(c.name).is_empty()) }
+        if !in_turn { continue }
+        for i in over_there[0] { clues[i].how = .LeftOut }
+        for k in 0..others.len() {
+            clues[others[k]].how = if clues[others[k]].numbered == [there[k]] { .Agrees } else { .Between }
+            clues[others[k]].at = [there[k]]
+        }
+    }
+}
+/// Number and name are of the same episode: the same words, or nearer to it than any other of its season, and the names around
+/// it are no nearer to what lies beside their numbers.
+fn Listing.agree_by_number(r: Listing, mut clues: Vec<EpisodeHint>) -> () {
+    let near: Vec<u64> = []
+    for i in 0..clues.len() {
+        let s = clues[i]
+        if s.how != .Open || s.numbered.is_empty() || (s.name.is_none() && s.name.count == 0) { continue }
+        let there = r.spots[s.numbered[0]].name
+        if s.name.is_like(there) {
+            let parts = r.parts_of(s.name)
+            // "Low Water" at the number of its second part, and the first is another number.
+            let own = r.called(s.name).any({ p => p != s.numbered[0] && r.spots[p].season == r.spots[s.numbered[0]].season && r.spots[p].name.part == s.name.part })
+            // And without its first part anywhere it is the first, or both.
+            let second = there.part > 1 && s.name.part == 0 && s.to == s.from && !clues.any({ x => x.from != s.from && x.season == s.season && x.name.is_like(s.name) })
+            if second || there.part != s.name.part && (own || there.part * s.name.part > 0) || (s.to > s.from && parts.len() > 1 && parts != s.numbered) { continue }
+            near.push(i)
+        } else if r.nearness(s, s.numbered[0]) is .Some(by) {
+            // Something else is called exactly that. Then being like it is not enough.
+            if closeness(s.name, there) < WHOLE && r.called(s.name).any({ p => r.spots[p].name.part == s.name.part }) { continue }
+            if by >= CLEARLY || r.lean(clues, i) == 0 { near.push(i) }
+        }
+    }
+    for i in near {
+        clues[i].at = clues[i].numbered.clone()
+        clues[i].how = .Agrees
+    }
+}
+/// By how much a name is nearer to that of one episode than to any other of its season. `.None`: it is not near, or not the nearest.
+fn Listing.nearness(r: Listing, s: EpisodeHint, p: u64) -> Option<u64> {
+    let near = closeness(s.name, r.spots[p].name)
+    if near < ALIKE || (s.name.part > 0 && r.spots[p].name.part > 0 && s.name.part != r.spots[p].name.part) { return .None }
+    let next = 0u64
+    for i in 0..r.spots.len() {
+        if i == p || r.spots[i].season != r.spots[p].season { continue }
+        let other = if r.spots[i].name.is_like(s.name) { 100 } else { closeness(s.name, r.spots[i].name) }
+        if other > near { return .None }
+        next = std.num.max(next, other)
+    }
+    .Some(near - next)
+}
+/// So much nearer than to any other, and no doubt is left which one is meant.
+const CLEARLY: u64 = 30
+/// By how much the numbers around this one seem to be off, by what the names have in common with those beside their numbers. One
+/// such name says nothing, and seven of them do. 0: by nothing, as far as anybody can see.
+fn Listing.lean(r: Listing, clues: Vec<EpisodeHint>, i: u64) -> i64 {
+    let s = clues[i]
+    let (best, most, level) = (0i64, 0u64, 0u64)
+    for off in [0i64, -1, 1, -2, 2] {
+        let sum = 0u64
+        for x in clues {
+            if x.season != s.season || x.from == 0 || x.numbered.is_empty() || x.name.is_none() || x.from + 3 < s.from || x.from > s.from + 3 { continue }
+            let p = x.numbered[0].to_i64() + off
+            if p >= 0 && p.to_u64() < r.spots.len() && r.spots[p.to_u64()].season == r.spots[x.numbered[0]].season {
+                // Any two names have a few letters in common.
+                let near = if x.name.is_like(r.spots[p.to_u64()].name) { 100 } else { closeness(x.name, r.spots[p.to_u64()].name) }
+                if near >= ALIKE { sum += near }
+            }
+        }
+        if off == 0 { level = sum }
+        // It takes more to doubt a number than to believe it.
+        if sum > most && (off == 0 || sum * 5 > level * 6) {
+            most = sum
+            best = off
+        }
+    }
+    best
+}
+/// How near two names are, of a hundred. That one of them stands in the other whole counts for much.
+fn closeness(x: parse.EpisodeName, y: parse.EpisodeName) -> u64 {
+    if x.is_none() || y.is_none() { return 0 }
+    let (a, b) = x.apart_from(y)
+    // "Part 7: The Long Road" and "The Tide, Part 7".
+    if a.count > 0 && b.part > 0 || b.count > 0 && a.part > 0 { if a.count == b.part && b.count == a.part || a.count == b.part && b.count == 0 || b.count == a.part && a.count == 0 { return WHOLE } }
+    let alike = a.likeness(b)
+    let short = if a.text().len() < b.text().len() { a } else { b }
+    if short.text().len() >= 4 && (a.holds(b) || b.holds(a)) { std.num.max(alike, WHOLE) } else { alike }
+}
+const WHOLE: u64 = 80
+
+/// Those whose number is not their name's.
+fn Listing.find_by_name(r: Listing, mut clues: Vec<EpisodeHint>) -> () {
+    for i in 0..clues.len() {
+        if clues[i].how != .Open || clues[i].name.is_none() && clues[i].name.count == 0 { continue }
+        clues[i].maybe = r.with_name(clues, i)
+        clues[i].loosely = clues[i].maybe.len() == 1 && !r.called(clues[i].name).contains(clues[i].maybe[0])
+    }
+    // Two that lie side by side in the list as they do here vouch for each other, so this goes on for as long as it finds something.
+    let more = true
+    while more {
+        more = false
+        for i in 0..clues.len() {
+            if clues[i].how != .Open || clues[i].maybe.len() != 1 { continue }
+            let p = clues[i].maybe[0]
+            if !r.is_believed(clues, i, p) { continue }
+            clues[i].at = [p]
+            clues[i].how = .Named
+            more = true
+        }
+        if more { for i in 0..clues.len() { if clues[i].how == .Open && clues[i].maybe.len() > 1 { clues[i].maybe = r.with_name(clues, i) } } }
+    }
+    // One from far away that any episode could be called says nothing.
+    for i in 0..clues.len() {
+        if clues[i].how != .Open || clues[i].maybe.is_empty() { continue }
+        let far = clues[i].maybe.filter({ p => !r.lies_near(clues, i, p) && !(clues[i].name.text().len() >= TELLING && r.is_like_no_other(p)) })
+        if far.len() > 0 { clues[i].maybe = clues[i].maybe.filter({ p => !far.contains(p) }) }
+    }
+}
+/// The spots that this one's name could mean, without those that somebody else has by right.
+fn Listing.with_name(r: Listing, clues: Vec<EpisodeHint>, i: u64) -> Vec<u64> {
+    let s = clues[i]
+    let named = r.called(s.name)
+    // "Episode 5" is a number, and every season has one.
+    if s.name.is_none() { return named.filter({ p => s.season == Option.Some(r.spots[p].season) && !is_taken(clues, i, [p]) }) }
+    let same = named.filter({ p => r.spots[p].name.part == s.name.part })
+    // "The Ferry (1)" for "The Ferry", which has a second part or none.
+    if same.is_empty() {
+        same = named.filter({ p => r.spots[p].name.part + s.name.part == 1 })
+        // Where a second part lies here that the list does not know, the list has them as one, or neither.
+        if s.name.part == 1 && !named.any({ p => r.spots[p].name.part == 2 }) && clues.any({ x => x.name.part == 2 && x.name.is_like(s.name) }) { return [] }
+    }
+    let all = same.filter({ p => !is_taken(clues, i, [p]) })
+    // Another copy, from a time when it had another number. In one season nobody gives one episode two numbers.
+    if all.is_empty() && same.len() == 1 && s.from > 0 && s.numbered.is_empty() && s.name.text().len() >= TELLING && r.is_like_no_other(same[0]) && !clues.any({ x => x.how != .Open && x.season == s.season && x.at.contains(same[0]) }) { return same }
+    // "Portraits - The Long Road" for "The Long Road", when nothing is called that whole.
+    if named.is_empty() {
+        for p in 0..r.spots.len() {
+            let there = r.spots[p].name
+            let short = if there.words.len() < s.name.words.len() { there } else { s.name }
+            if short.words.len() < 2 || short.text().len() < 8 || there.part != s.name.part && there.part + s.name.part != 1 { continue }
+            if (s.name.ends_in(there) || there.ends_in(s.name) || begins_with(there, s.name)) && !is_taken(clues, i, [p]) { all.push(p) }
+        }
+    }
+    // Written otherwise, and plainly one of its season and not the one with its number.
+    if all.is_empty() && named.is_empty() {
+        for p in 0..r.spots.len() {
+            if s.season != Option.Some(r.spots[p].season) || s.numbered.contains(p) || is_taken(clues, i, [p]) { continue }
+            if closeness(s.name, r.spots[p].name) >= WHOLE - 5 && r.nearness(s, p) is .Some(by) && by >= CLEARLY { all.push(p) }
+        }
+    }
+    if all.len() < 2 { return all }
+    // Several are called that. The one in its own season, or the one that lies where its neighbours say.
+    let near = all.filter({ p => r.agrees_with_neighbours(clues, i, p) })
+    if near.len() == 1 { return near }
+    let own = all.filter({ p => s.season == Option.Some(r.spots[p].season) })
+    if own.len() == 1 { return own }
+    // A special that was shown while this season was on, or soon after it: "S02E15 - Reunion".
+    if s.season is .Some(season) && season > 0 && s.numbered.is_empty() && r.days_of(season) is .Some((first, last)) {
+        let then = all.filter({ p => Out.from_text(r.spots[p].day) is .Day { day } && day >= first && day <= last + SOON })
+        if then.len() == 1 { return then }
+    }
+    all
+}
+/// So many days behind the last episode of a season it still belongs to that season.
+const SOON: i64 = 45
+fn begins_with(whole: parse.EpisodeName, c: parse.EpisodeName) -> bool { c.words.len() < whole.words.len() && whole.cuts.contains(c.words.len()) && whole.words.slice(0, c.words.len()) == c.words }
+fn Listing.days_of(r: Listing, season: u32) -> Option<(i64, i64)> {
+    let out: Option<(i64, i64)> = .None
+    for s in r.spots {
+        if s.season != season { continue }
+        let .Day { day } = Out.from_text(s.day) else { continue }
+        out = if out is .Some((a, b)) { .Some((std.num.min(a, day), std.num.max(b, day))) } else { .Some((day, day)) }
+    }
+    out
+}
+/// Whether another video, one with another number, has one of these spots.
+fn is_taken(clues: Vec<EpisodeHint>, i: u64, spots: Vec<u64>) -> bool {
+    for j in 0..clues.len() {
+        if j == i || clues[j].how == .Open || (clues[j].season == clues[i].season && clues[j].from == clues[i].from && clues[j].from > 0) { continue }
+        if clues[j].at.any({ p => spots.contains(p) }) { return true }
+    }
+    false
+}
+/// Whether another video has the name of one of these spots, though it is not settled yet. One of another season that its own
+/// number explains does not count. `loosely`: nor does a name that is not quite the same, unless this is true.
+fn is_claimed(clues: Vec<EpisodeHint>, i: u64, spots: Vec<u64>, loosely: bool) -> bool {
+    if is_taken(clues, i, spots) { return true }
+    for j in 0..clues.len() {
+        let x = clues[j]
+        if j != i && x.how == .Open && x.maybe.len() == 1 && spots.contains(x.maybe[0]) && (x.season == clues[i].season || x.numbered.is_empty()) && (loosely || !x.loosely) { return true }
+    }
+    false
+}
+/// The next one before or behind it in its season, of which something is known.
+fn Listing.neighbour(r: Listing, clues: Vec<EpisodeHint>, i: u64, behind: bool, guesses: bool) -> Option<(u32, u64, bool)> {
+    let s = clues[i]
+    let best: Option<(u32, u64, bool)> = .None
+    for j in 0..clues.len() {
+        let x = clues[j]
+        if j == i || x.season != s.season || x.from == 0 { continue }
+        let at = if x.how != .Open { x.at } else if guesses && x.maybe.len() == 1 { x.maybe } else { continue }
+        if at.is_empty() { continue }
+        let (n, p) = if behind { (x.from, at[0]) } else { (x.to, at[at.len() - 1]) }
+        // One that is a special to the list lies nowhere among the others.
+        if (p >= r.specials) != (s.season == .Some(0)) { continue }
+        if if behind { n <= s.to } else { n >= s.from } { continue }
+        if best is .Some(b) && (if behind { b.0 <= n } else { b.0 >= n }) { continue }
+        best = .Some((n, p, x.how == .Agrees || x.at == x.numbered))
+    }
+    best
+}
+fn shift(n: u32, p: u64) -> i64 { p.to_i64() - n.to_i64() }
+fn Listing.agrees_with_neighbours(r: Listing, clues: Vec<EpisodeHint>, i: u64, p: u64) -> bool {
+    let s = clues[i]
+    if s.from == 0 || (p >= r.specials) != (s.season == .Some(0)) { return false }
+    if r.neighbour(clues, i, false, true) is .Some((n, q, _)) && shift(n, q) == shift(s.from, p) { return true }
+    r.neighbour(clues, i, true, true) is .Some((n, q, _)) && shift(n, q) == shift(s.from, p)
+}
+/// Whether a name is worth more than the number beside it.
+fn Listing.is_believed(r: Listing, clues: Vec<EpisodeHint>, i: u64, p: u64) -> bool {
+    let s = clues[i]
+    let home = r.spots[p].season == (s.season ?? 0)
+    if r.agrees_with_neighbours(clues, i, p) && r.lies_near(clues, i, p) { return true }
+    if s.name.is_none() { return home && !s.numbered.is_empty() && is_claimed(clues, i, s.numbered, false) }
+    // The list has no such number, or somebody else is what it means there.
+    if s.numbered.is_empty() || is_claimed(clues, i, s.numbered, s.loosely) { return home || p >= r.specials || (r.is_like_no_other(p) && r.lies_near(clues, i, p)) }
+    // Nobody gives specials the same numbers.
+    if s.season == .Some(0) { return p >= r.specials }
+    // Alone against its number. A name that any episode could have says nothing, and nor does one from another season.
+    home && s.name.text().len() >= TELLING && r.is_like_no_other(p)
+}
+/// Whether it lies among the others of its season, or as good as.
+fn Listing.lies_near(r: Listing, clues: Vec<EpisodeHint>, i: u64, p: u64) -> bool {
+    let s = clues[i]
+    if s.from == 0 || (p >= r.specials) || s.season == .Some(0) { return true }
+    let (near, far) = (0u64, 0u64)
+    for x in clues {
+        if x.how == .Open || x.season != s.season || x.from == 0 || x.at.is_empty() || x.at[0] >= r.specials { continue }
+        if (shift(x.from, x.at[0]) - shift(s.from, p)).abs() <= ASTRAY { near += 1 } else { far += 1 }
+    }
+    far < 3 || near > far
+}
+/// Nobody's numbers are further off than this from one episode to the next.
+const ASTRAY: i64 = 30
+/// No other episode has all of this name in its own: any of them could have a "Semi-Final".
+fn Listing.is_like_no_other(r: Listing, p: u64) -> bool {
+    let c = r.spots[p].name
+    for i in 0..r.spots.len() {
+        let x = r.spots[i].name
+        if i != p && !x.is_none() && (x.holds(c) || x.text().contains(c.text()) || c.holds(x) && x.text().len() >= TELLING) { return false }
+    }
+    true
+}
+
+/// "The Wedding" where the list has "The Wedding (1)" and "The Wedding (2)": one video of both, or the first of two. Those behind
+/// it in its season show which: whoever counts it as one is an episode short from there on.
+fn Listing.spread_over_parts(r: Listing, mut clues: Vec<EpisodeHint>) -> () {
+    // As many videos of one name as it has parts, and none says which it is: they are in turn.
+    for i in 0..clues.len() {
+        let s = clues[i].clone()
+        if s.from == 0 || s.from != s.to || s.how == .Fixed || s.name.part > 0 || s.name.is_none() { continue }
+        let parts = r.parts_of(s.name)
+        if parts.len() < 2 { continue }
+        let same: Vec<u64> = []
+        for j in 0..clues.len() { if clues[j].season == s.season && clues[j].from > 0 && clues[j].from == clues[j].to && clues[j].name.is_like(s.name) && clues[j].name.part == 0 { same.push(j) } }
+        same.sort_by({ (a: u64, b: u64) -> Ordering => clues[a].from.cmp(clues[b].from) })
+        if same.len() != parts.len() || same[0] != i { continue }
+        let turn = true
+        for k in 1..same.len() { turn = turn && clues[same[k]].from == clues[same[k - 1]].from + 1 }
+        if !turn { continue }
+        for k in 0..same.len() {
+            clues[same[k]].at = [parts[k]]
+            clues[same[k]].how = if clues[same[k]].numbered == [parts[k]] { .Agrees } else { .Named }
+        }
+    }
+    let doubles = false
+    for i in 0..clues.len() {
+        let s = clues[i].clone()
+        if s.from == 0 || s.how == .Fixed || s.name.part > 0 || s.name.is_none() { continue }
+        let parts = r.parts_of(s.name)
+        if parts.len() < 2 || clues.any({ x => x.file != s.file && x.how != .Open && x.name.part > 1 && x.at.any({ p => parts.contains(p) }) }) { continue }
+        let many = (s.to - s.from).to_u64() + 1
+        if many > 1 {
+            if many == parts.len() && (s.numbered == parts || s.numbered.is_empty() || is_claimed(clues, i, s.numbered, false) || clues[i].how == .Open) { set_parts(mut clues, i, parts) }
+            continue
+        }
+        if s.how == .Agrees && !parts.contains(s.at[0]) { continue }
+        // Two videos of one name are one part each.
+        if clues.any({ x => x.file != s.file && x.season == s.season && x.from != s.from && x.name.is_like(s.name) && x.name.part == 0 }) { continue }
+        let last = parts[parts.len() - 1]
+        // Those behind it, some of which may be in the same case.
+        let next: Option<(u32, u64)> = .None
+        for j in 0..clues.len() {
+            let x = clues[j]
+            if x.season != s.season || x.from <= s.to || x.name.is_none() { continue }
+            let p = if x.how == .LeftOut { continue } else if x.how != .Open { x.at[0] } else if r.parts_of(x.name).get_cloned(0) is .Some(q) { q } else { continue }
+            if p >= r.specials || (next is .Some(n) && n.0 <= x.from) { continue }
+            next = .Some((x.from, p))
+        }
+        let both = if next is .Some((n, p)) { shift(n, p) == shift(s.from, last) } else {
+            // Nothing comes behind it, here or in the list. Whoever counted others of this season as one did so here as well.
+            doubles && !r.spots.any({ x => x.season == r.spots[last].season && x.episode > r.spots[last].episode })
+        }
+        if both {
+            set_parts(mut clues, i, parts)
+            doubles = true
+        }
+    }
+}
+fn set_parts(mut clues: Vec<EpisodeHint>, i: u64, parts: Vec<u64>) -> () {
+    clues[i].how = if clues[i].numbered == parts { .Agrees } else { .Named }
+    clues[i].at = parts.clone()
+}
+/// The parts of an episode of this name, one behind the other. Empty: it is not in parts.
+fn Listing.parts_of(r: Listing, c: parse.EpisodeName) -> Vec<u64> {
+    let all = r.called(c)
+    if all.len() < 2 { return [] }
+    all.sort()
+    for i in 0..all.len() { if r.spots[all[i]].name.part.to_u64() != i + 1 || all[i] != all[0] + i || r.spots[all[i]].season != r.spots[all[0]].season { return [] } }
+    all
+}
+
+/// Seasons that the list does not know. Where all of them together are as many as the list has, and none is missing, they are
+/// the same ones, cut up another way.
+fn Listing.count_on(r: Listing, mut clues: Vec<EpisodeHint>) -> () {
+    if r.specials == 0 { return }
+    let highest: Map<u32, u32> = Map.new()
+    let seasons: Vec<u32> = []
+    let numbers: Set<str> = Set.new()
+    for s in clues {
+        let season = s.season ?? 0
+        if season == 0 || s.from == 0 { continue }
+        if !seasons.contains(season) { seasons.push(season) }
+        for n in s.from..=s.to { let _ = numbers.insert("${season}x$n") }
+        highest.insert(season, std.num.max(highest.get_cloned(season) ?? 0, s.to))
+    }
+    if seasons.len() < 2 || !seasons.any({ s => r.days_of(s) is .None && !r.spots.any({ x => x.season == s }) }) { return }
+    seasons.sort()
+    let total: u64 = 0
+    let before: Map<u32, u64> = Map.new()
+    for s in seasons {
+        before.insert(s, total)
+        total += (highest.get_cloned(s) ?? 0).to_u64()
+    }
+    if total != r.specials || numbers.len() != total { return }
+    for s in clues {
+        if s.how == .Open || s.at.is_empty() || (s.season ?? 0) == 0 { continue }
+        if s.at[0] != (before.get_cloned(s.season ?? 0) ?? 0) + s.from.to_u64() - 1 { return }
+    }
+    for s in mut clues {
+        if s.how != .Open || (s.season ?? 0) == 0 || s.from == 0 { continue }
+        let first = (before.get_cloned(s.season ?? 0) ?? 0) + s.from.to_u64() - 1
+        s.at = []
+        for n in 0..=(s.to - s.from).to_u64() { s.at.push(first + n) }
+        s.how = .Between
+    }
+}
+
+/// The one season that the list has, but for specials.
+fn Listing.only_season(r: Listing) -> Option<u32> {
+    if r.specials == 0 || r.spots[r.specials - 1].season != r.spots[0].season { .None } else { .Some(r.spots[0].season) }
+}
+/// Somebody has said that a season here is this show by itself. The list counts it from the beginning, and has no other.
+fn Listing.count_apart(r: Listing, mut clues: Vec<EpisodeHint>, all: Vec<FolderVideo>, season: u32) -> () {
+    for i in 0..clues.len() {
+        let s = clues[i].clone()
+        if s.how != .Open || !all[s.file].apart || s.from == 0 || !s.maybe.is_empty() { continue }
+        let there = r.numbered(EpisodeHint { season: .Some(season), numbered: [], ..s.clone() }).numbered
+        if there.is_empty() || is_taken(clues, i, there) { continue }
+        clues[i].at = there
+        clues[i].how = .Between
+    }
+}
+/// Where the list has several, nobody knows whether the second one here is the first one there.
+fn Listing.as_first_season(r: Listing, mine: Vec<u64>, clues: Vec<EpisodeHint>) -> EpisodeMatch {
+    let (likely, could): (Vec<UnitId>, Vec<UnitId>) = ([], [])
+    for i in mine {
+        let s = clues[i]
+        for p in r.numbered(EpisodeHint { season: .Some(r.spots[0].season), numbered: [], ..s.clone() }).numbered { likely.push(r.spots[p].unit) }
+        for p in s.numbered { could.push(r.spots[p].unit) }
+    }
+    for u in likely { if !could.contains(u) { could.push(u) } }
+    .Ask { said: "Season numbers differ from the episode list", likely, could_be: could }
+}
+
+/// Seasons that begin somewhere else in the list than here, though it has as many episodes in all: 12 and 14 there are 13 and 13 here.
+/// Nothing but the counts shows it, and a number in the second season is another episode than the list has under it. Not when a name
+/// in it goes with its number, and only where nothing is missing here and all of it is out: a season that goes on is not as long yet as
+/// it will be. With each, where in the list its first episode would be.
+fn Listing.cuts_in(r: Listing, clues: Vec<EpisodeHint>, today: i64) -> Map<u32, u64> {
+    let out: Map<u32, u64> = Map.new()
+    let (seen, many, highest): (Set<str>, Map<u32, u64>, Map<u32, u32>) = (Set.new(), Map.new(), Map.new())
+    let (last, level): (u32, Vec<u32>) = (0, [])
+    for s in clues { if s.season is .Some(n) && s.how == .Agrees && !level.contains(n) { level.push(n) } }
+    for s in clues {
+        let season = s.season ?? 0
+        if season == 0 || season >= BY_THE_YEAR || s.from == 0 { continue }
+        last = std.num.max(last, season)
+        if r.is_one_more(s, level.contains(season)) { continue }
+        for n in s.from..=s.to { if seen.insert("${season}x$n") { many.insert(season, (many.get_cloned(season) ?? 0) + 1) } }
+        highest.insert(season, std.num.max(highest.get_cloned(season) ?? 0, s.to))
+    }
+    let (here, there, off): (u64, u64, Vec<(u32, u64)>) = (0, 0, [])
+    for season in 1..=last {
+        let theirs = r.spots.count({ x => x.season == season })
+        let own = many.get_cloned(season) ?? 0
+        // As many as the highest number says: none is missing.
+        if theirs == 0 || own == 0 || own != (highest.get_cloned(season) ?? 0).to_u64() { return out }
+        if here != there { off.push((season, here)) }
+        here += own
+        there += theirs
+        // Both are at the same place again, so whatever was off before that was only cut otherwise.
+        if here == there {
+            if !off.is_empty() && !r.is_out(there - 1, today) { return out }
+            for o in off { if !level.contains(o.0) { out.insert(o.0, o.1) } }
+            off = []
+        }
+    }
+    out
+}
+
+/// Whether a video with a number behind the end of its season is one more than the list has, such as a reunion, and not where the next season
+/// begins there: `agrees`: the others of its season are called as in the list. Or it has a name, and what comes next in the list another.
+fn Listing.is_one_more(r: Listing, s: EpisodeHint, agrees: bool) -> bool {
+    if s.how != .Open || !s.numbered.is_empty() || !s.maybe.is_empty() { return false }
+    let season = s.season ?? 0
+    let .Some(first) = r.spots.find_index({ x => x.season == season }) else { return false }
+    let next = first + s.from.to_u64() - 1
+    agrees || (!s.name.is_none() && next < r.specials && !r.spots[next].name.is_none() && r.spots[next].name.is_latin() == s.name.is_latin())
+}
+/// Whether this one was shown by then. One without a day beside others that have one is still to come.
+fn Listing.is_out(r: Listing, p: u64, today: i64) -> bool {
+    match Out.from_text(r.spots[p].day) {
+        .Day { day } => day <= today
+        _ => today == std.i64.MAX || r.days_of(r.spots[p].season) is .None
+    }
+}
+
+/// What lies between two that are known, as far from the one as from the other, is what lies between them in the list.
+fn Listing.fill_between(r: Listing, mut clues: Vec<EpisodeHint>) -> () {
+    let found: Vec<(u64, u64)> = []
+    for i in 0..clues.len() {
+        let s = clues[i]
+        if s.how != .Open || s.from == 0 || s.season is .None || !s.maybe.is_empty() { continue }
+        // Another copy of one that is known.
+        if clues.find({ x => x.how != .Open && x.how != .Agrees && x.season == s.season && x.from == s.from && x.to == s.to && (s.name.is_none() || x.name.is_none() || s.name.is_like(x.name)) }) is .Some(x) && x.at.len() > 0 {
+            found.push((i, x.at[0]))
+            continue
+        }
+        let before = r.neighbour(clues, i, false, false)
+        let behind = r.neighbour(clues, i, true, false)
+        let d: Option<i64> = if before is .Some(a) && behind is .Some(b) { if shift(a.0, a.1) == shift(b.0, b.1) { .Some(shift(a.0, a.1)) } else { .None } } else { r.only_way(clues, s, before, behind) }
+        let .Some(by) = d else { continue }
+        let p = s.from.to_i64() + by
+        if p < 0 { continue }
+        found.push((i, p.to_u64()))
+    }
+    for (i, p) in found {
+        let many = (clues[i].to - clues[i].from).to_u64()
+        let at: Vec<u64> = []
+        for n in 0..=many { at.push(p + n) }
+        // By its number it is that already, and then the number says it.
+        if at[many] >= r.spots.len() || at == clues[i].numbered || is_taken(clues, i, at) || !r.is_like_its_place(clues[i], at[0]) || r.nearest(clues, clues[i]) is .Some(q) && !at.contains(q) { continue }
+        clues[i].at = at
+        clues[i].how = .Between
+    }
+}
+/// A season that the list does not have, of which three or more are known and all are as far off: so are the others.
+fn Listing.only_way(r: Listing, clues: Vec<EpisodeHint>, s: EpisodeHint, before: Option<(u32, u64, bool)>, behind: Option<(u32, u64, bool)>) -> Option<i64> {
+    let one = if before is .Some(_) { before? } else { behind? }
+    let season = s.season ?? 0
+    if season == 0 || r.spots.any({ x => x.season == season }) { return .None }
+    let by = shift(one.0, one.1)
+    let same = 0u64
+    for x in clues {
+        if x.season != s.season || x.how == .Open || x.at.is_empty() || x.at[0] >= r.specials { continue }
+        if shift(x.from, x.at[0]) != by { return .None }
+        same += 1
+    }
+    if same >= 3 { .Some(by) } else { .None }
+}
+/// Nothing speaks against it but that the name is another one. A part of something else does.
+fn Listing.is_like_its_place(r: Listing, s: EpisodeHint, p: u64) -> bool { s.name.part == 0 || r.spots[p].name.part == 0 || s.name.part == r.spots[p].name.part }
+
+// ---- what is said in the end
+
+fn Listing.verdict(r: Listing, mine: Vec<u64>, clues: Vec<EpisodeHint>, alone: Match, listed: bool) -> EpisodeMatch {
+    if mine.all({ i => clues[i].how == .LeftOut }) { return if listed { .Unlisted } else { alone_said(Match { sure: .Unsure { said: "" }, units: [] }) } }
+    let open = mine.filter({ i => clues[i].how == .Open })
+    if open.is_empty() { return .Is { units: r.units_at(mine, clues), by_name: mine.any({ i => clues[i].at != clues[i].numbered }) } }
+    if open.all({ i => r.number_stands(clues, i) }) {
+        if open.len() == mine.len() {
+            if alone.sure is .Certain | .Settled && !alone.units.is_empty() { return .Is { units: alone.units.clone(), by_name: false } }
+            // The other lists may mean something else by that number, or it is about the episode and not the episode.
+            if alone.sure is .Unsure { .. } && !alone.odd_name { return alone_said(alone) }
+        }
+        let units = r.units_at(mine, clues)
+        for i in open { for p in clues[i].numbered { if !units.contains(r.spots[p].unit) { units.push(r.spots[p].unit) } } }
+        return .Is { units, by_name: open.len() < mine.len() }
+    }
+    let i = open[0]
+    let s = clues[i]
+    // Its own list may count through, or another one that is known here has this number.
+    if s.numbered.is_empty() && s.maybe.is_empty() && r.neighbour(clues, i, false, false) is .None && r.neighbour(clues, i, true, false) is .None {
+        if alone.sure is .Certain | .Settled && !alone.units.is_empty() || alone.two_ways { return alone_said(alone) }
+    }
+    let likely = r.likeliest(clues, i)
+    // Two of one season would be the same: then it is neither, but a piece of something the list has as one.
+    if likely.len() == 1 && s.maybe.is_empty() && r.nearest(clues, s) == .Some(likely[0]) && clues.any({ x => x.how == .Open && x.season == s.season && x.from != s.from && x.from > 0 && (x.name.is_like(s.name) || r.nearest(clues, x) == .Some(likely[0])) }) { likely = [] }
+    // One with a number that the list has is one of its season. Which one of those that nobody is, is all there is to ask. But
+    // where those before and behind it are known, and nothing is between them in the list, it is none of them.
+    let open_ones: Vec<u64> = []
+    let enclosed = r.neighbour(clues, i, false, false).is_some() && r.neighbour(clues, i, true, false).is_some()
+    if likely.is_empty() && !enclosed && (s.season ?? 0) > 0 && r.numbers.lookup("${s.season ?? 0}x${s.from}") is .Some(_) { for p in 0..r.specials { if s.season == Option.Some(r.spots[p].season) && !is_claimed(clues, i, [p], false) { open_ones.push(p) } } }
+    if likely.is_empty() && open_ones.is_empty() && listed { return .Unlisted }
+    if likely.is_empty() && open_ones.len() == 1 { likely.append_cloned(open_ones) }
+    let could: Vec<u64> = likely.clone()
+    for p in open_ones { if !could.contains(p) { could.push(p) } }
+    for p in s.maybe { if !could.contains(p) { could.push(p) } }
+    for p in s.numbered { if !could.contains(p) { could.push(p) } }
+    let sure = open.len() == mine.len() && likely.len() <= std.num.max(1, (s.to - s.from).to_u64() + 1)
+    .Ask { said: r.why(clues, s, likely), likely: if sure { likely.map({ p => r.spots[p].unit }) } else { [] }, could_be: could.map({ p => r.spots[p].unit }) }
+}
+/// Whether nothing beside it says that its number means something else.
+fn Listing.number_stands(r: Listing, clues: Vec<EpisodeHint>, i: u64) -> bool {
+    let s = clues[i]
+    if s.numbered.is_empty() || is_taken(clues, i, s.numbered) || is_claimed(clues, i, s.numbered, false) || r.cuts.contains(s.season ?? 0) { return false }
+    let before = r.neighbour(clues, i, false, false)
+    let behind = r.neighbour(clues, i, true, false)
+    if s.season == .Some(0) {
+        // Nobody gives specials the same numbers. One without a name has nothing else to go by.
+        return s.name.is_none() || r.spots[s.numbered[0]].name.is_none() || !r.spots[s.numbered[0]].name.is_latin()
+    }
+    let (level, up) = (s.is_level_with(before), s.is_level_with(behind))
+    if !s.maybe.is_empty() {
+        // Like the name of another one that somebody has by number, and all around it goes by its number.
+        if s.loosely && level && up && before.is_some() && behind.is_some() && clues.any({ x => x.season == s.season && x.maybe.is_empty() && x.numbered == s.maybe }) { return true }
+        // A name from another season, and all around it goes by its number.
+        return before.is_some() && behind.is_some() && level && up && s.maybe.all({ p => r.spots[p].season != (s.season ?? 0) }) && !(s.name.text().len() >= TELLING && s.maybe.len() == 1 && r.is_like_no_other(s.maybe[0]))
+    }
+    // What the names around it have in common with the list says otherwise.
+    if s.name.is_none() == false && r.lean(clues, i) != 0 && (before is .None || behind is .None || !(level && up)) { return false }
+    // One more than the list has, and nobody knows which: it may be this one that the list lacks.
+    if behind is .None && !s.name.is_none() && clues.any({ x => x.how == .Open && x.season == s.season && x.from > s.from && x.name.is_none() && x.numbered.is_empty() }) { return false }
+    if level && up { return true }
+    // Something is missing or too much beside it, and it lies where it can only be what its number says.
+    let (.Some(a), .Some(b)) = (before, behind) else { return false }
+    if a.1 >= s.numbered[0] || b.1 <= s.numbered[s.numbered.len() - 1] { return false }
+    for p in a.1 + 1..b.1 { if !s.numbered.contains(p) && !is_taken(clues, i, [p]) { return false } }
+    !clues.any({ x => x.how == .Open && x.season == s.season && x.from != s.from && x.from > a.0 && x.from < b.0 })
+}
+/// Whether a neighbour lies as far from its number as this one's own number says of this one.
+fn EpisodeHint.is_level_with(s: EpisodeHint, x: Option<(u32, u64, bool)>) -> bool { if x is .Some((n, p, _)) { shift(n, p) == shift(s.from, s.numbered[0]) } else { true } }
+/// What it would be, if one had to say.
+fn Listing.likeliest(r: Listing, clues: Vec<EpisodeHint>, i: u64) -> Vec<u64> {
+    let s = clues[i]
+    if s.maybe.len() == 1 { return s.maybe.clone() }
+    if !s.maybe.is_empty() { return s.maybe.clone() }
+    let before = r.neighbour(clues, i, false, false)
+    let behind = r.neighbour(clues, i, true, false)
+    if r.nearest(clues, s) is .Some(p) { return [p] }
+    let free: Vec<u64> = []
+    if before is .Some(a) && behind is .Some(b) && a.1 < b.1 && b.1 - a.1 < 12 { for p in a.1 + 1..b.1 { if !is_claimed(clues, i, [p], false) { free.push(p) } } }
+    if !free.is_empty() { return free }
+    if s.season == .Some(0) { return [] }
+    if r.cuts.get_cloned(s.season ?? 0) is .Some(first) && s.from > 0 {
+        let p = first + s.from.to_u64() - 1
+        return if p < r.specials && !is_claimed(clues, i, [p], false) { [p] } else { [] }
+    }
+    // The last ones of a season of which those before are known: as far off as they are.
+    if if before is .Some(_) { before } else { behind } is .Some((n, q, _)) && before.is_some() != behind.is_some() {
+        let p = s.from.to_i64() + shift(n, q)
+        if p >= 0 && p.to_u64() < r.specials && r.spots[p.to_u64()].season == r.spots[q].season && !is_claimed(clues, i, [p.to_u64()], false) { return [p.to_u64()] }
+    }
+    // It goes on where the season before it ended, as far as anybody can see.
+    if r.goes_on(clues, s) is .Some(p) && !is_claimed(clues, i, [p], false) { return [p] }
+    if !s.numbered.is_empty() && !is_claimed(clues, i, s.numbered, false) { return s.numbered.clone() }
+    []
+}
+/// Where in the list one of its season can be: among the episodes of that season or a few further. Anywhere, when the list has no
+/// such season.
+fn Listing.around(r: Listing, s: EpisodeHint) -> (u64, u64) {
+    if s.season == .Some(0) { return (r.specials, r.spots.len()) }
+    let (first, last) = (r.specials, 0u64)
+    for i in 0..r.specials { if s.season == Option.Some(r.spots[i].season) {
+        first = std.num.min(first, i)
+        last = i + 1
+    } }
+    if last == 0 { return (0, r.specials) }
+    (first - std.num.min(first, A_FEW_FURTHER), std.num.min(last + A_FEW_FURTHER, r.specials))
+}
+const A_FEW_FURTHER: u64 = 5
+/// The one that nobody is and that has most of its name.
+fn Listing.nearest(r: Listing, clues: Vec<EpisodeHint>, s: EpisodeHint) -> Option<u64> {
+    if s.name.is_none() { return .None }
+    let best: Option<(u64, u64)> = .None
+    let (first, last) = r.around(s)
+    for p in first..last {
+        if (s.name.part > 1 && r.spots[p].name.part == 0) { continue }
+        let near = closeness(s.name, r.spots[p].name)
+        if near < 60 || (best is .Some(b) && b.0 >= near) || clues.any({ x => (x.how != .Open && x.at.contains(p)) || (x.how == .Open && x.maybe.len() == 1 && x.maybe[0] == p) }) { continue }
+        best = .Some((near, p))
+    }
+    if best is .Some(b) { .Some(b.1) } else { .None }
+}
+/// Where this one would be if whoever named these counted on through seasons that the list cuts another way. Only when names say
+/// nothing: they are written in other letters, or there are none.
+fn Listing.goes_on(r: Listing, clues: Vec<EpisodeHint>, s: EpisodeHint) -> Option<u64> {
+    let season = s.season ?? 0
+    if s.from == 0 { return .None }
+    let last: Option<u64> = .None
+    for i in 0..r.specials { if r.spots[i].season == season { last = .Some(i) } }
+    let p: u64 = 0
+    if last is .Some(e) {
+        if s.from <= r.spots[e].episode { return .None }
+        p = e + (s.from - r.spots[e].episode).to_u64()
+    } else {
+        // Behind all that is here of the season before.
+        let (before, count): (u32, u64) = (0, 0)
+        for x in clues { if (x.season ?? 0) < season && (x.season ?? 0) > before { before = x.season ?? 0 } }
+        if before == 0 { return .None }
+        let end: Option<u64> = .None
+        for x in clues { if x.season == .Some(before) { count = std.num.max(count, x.to.to_u64()) } }
+        for x in clues { if x.season == .Some(before) && x.to.to_u64() == count { let at = if x.how != .Open { x.at } else { x.numbered }; if at.len() > 0 { end = .Some(at[at.len() - 1]) } } }
+        p = end? + s.from.to_u64()
+    }
+    if p >= r.specials { return .None }
+    let there = r.spots[p].name
+    if !s.name.is_none() && !there.is_none() && there.is_latin() == s.name.is_latin() { return .None }
+    .Some(p)
+}
+fn Listing.why(r: Listing, clues: Vec<EpisodeHint>, s: EpisodeHint, likely: Vec<u64>) -> str {
+    if s.maybe.len() > 1 { return "Several episodes have this name" }
+    if s.maybe.len() == 1 { return "Name and number are different episodes" }
+    if s.numbered.is_empty() { return "No such episode number" }
+    if r.cuts.contains(s.season ?? 0) { return "Season starts with another episode" }
+    "Neither name nor number is in the episode list"
+}

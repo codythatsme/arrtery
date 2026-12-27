@@ -1,17 +1,17 @@
 /// The same layer over the real libcurl, against tools/mock.
 namespace tmdb
 
-fn first(words: str) -> arrtery.Facts needs { arrtery.Catalogue } fails { arrtery.Snag } {
+fn first(words: str) -> arrtery.Facts needs { arrtery.Catalogue } fails { arrtery.Problem } {
     let found = arrtery.Catalogue.search(words, .Film)?
-    let .Some(f) = found.get_view(0) else { fail arrtery.Snag { cause: .Unclear, said: "no $words" } }
-    arrtery.Catalogue.facts(f.name)? ?? fail arrtery.Snag { cause: .Unclear, said: "no facts of $words" }
+    let .Some(f) = found.get_view(0) else { fail arrtery.Problem { cause: .Unclear, said: "no $words" } }
+    arrtery.Catalogue.facts(f.name)? ?? fail arrtery.Problem { cause: .Unclear, said: "no facts of $words" }
 }
 test "the mock TMDB is understood: two of one name, a foreign film, one that is still in cinemas" {
     provide { std.sys.Host, native.C } {
         let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
         defer python.abort()
         provide { native.Curl(.OnlyThisMachine, "") } { provide { mock.Into(base) } {
-            provide { Tmdb(kit("mock-tmdb-key"), OURS) } {
+            provide { Tmdb(config("mock-tmdb-key"), OURS) } {
                 assert arrtery.Catalogue.search("harbour nine", .Film)?.len() == 2
                 assert first("Harbour Nine 2025")?.name.year == .Some(2025)
                 assert first("1987 kilometres")?.name.title == "1987 Kilometres"
@@ -23,7 +23,7 @@ test "the mock TMDB is understood: two of one name, a foreign film, one that is 
                 assert same == .Some(bread)
                 assert first("paper astronaut")?.poster == ""
             }
-            provide { Tmdb(kit("wrong"), OURS) } { assert (try arrtery.Catalogue.search("x", .Film)) is .Err(arrtery.Snag { cause: .Login, .. }) }
+            provide { Tmdb(config("wrong"), OURS) } { assert (try arrtery.Catalogue.search("x", .Film)) is .Err(arrtery.Problem { cause: .Login, .. }) }
             assert mock.look(base, "requests?unknown=1")?.trim() == "[]"
         } }
     }
@@ -34,14 +34,14 @@ fn counted(f: arrtery.Facts, at: u64) -> str {
     let .Some(e) = f.episodes.get_view(at) else { return "nothing" }
     "${e.season}x${e.episode}${if e.absolute is .Some(n) { " #$n" } else { "" }} ${e.airs}"
 }
-fn the_show(key: str, value: str) -> Option<arrtery.Facts> needs { arrtery.Catalogue } fails { arrtery.Snag } {
+fn the_show(key: str, value: str) -> Option<arrtery.Facts> needs { arrtery.Catalogue } fails { arrtery.Problem } {
     arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] })?
 }
 test "how the mock TMDB counts shows: by halves, by the year, a pilot among the specials, and from the very first" {
     provide { std.sys.Host, native.C } {
         let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
         defer python.abort()
-        provide { native.Curl(.OnlyThisMachine, "") } { provide { mock.Into(base) } { provide { Tmdb(kit("mock-tmdb-key"), OURS) } {
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { mock.Into(base) } { provide { Tmdb(config("mock-tmdb-key"), OURS) } {
             let .Some(halves) = the_show("tvdb", "8900016")? else { return assert false }
             assert halves.name.title == "The Winter Timetable" && halves.name.ids.map({ p => p.key.clone() }) == ["tmdb", "imdb", "tvdb"] && halves.ended
             assert halves.episodes.len() == 32 && counted(halves, 16) == "3x1 2023-06-05" && counted(halves, 31) == "4x8 2024-05-21"

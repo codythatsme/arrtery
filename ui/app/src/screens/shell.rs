@@ -2,9 +2,9 @@
 
 use super::{activity, asking, home, keeping, library, naming, questions, requests, settings, subtitles, title, watching};
 use crate::form::Maybe;
-use crate::look::parts::{hair, sign};
-use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
+use crate::theme::parts::{hair, sign};
+use crate::theme::{Theme, icons, motion, type_};
 use rune::{El, Icon, ScrollSpec, Transition, Tx, col, el, row, text};
 
 static PLACES: [(Route, &str, &Icon); 5] = [
@@ -25,11 +25,11 @@ fn waiting(m: &Model, route: &Route) -> usize {
     }
 }
 
-pub fn view(m: &Model, l: &Look, now: i64) -> El {
+pub fn view(m: &Model, l: &Theme, now: i64) -> El {
     // What is wrong goes first. That it only looks stands in the bar of a wide window as well.
-    let old = old(m, l).or_else(|| if l.wide { None } else { settings::looking::line(m, l) });
+    let old = old(m, l).or_else(|| if l.wide { None } else { settings::dry_run::line(m, l) });
     // On a phone that line stands above the page and keeps clear of the notch, so the page need not.
-    let below = Look { safe: [if old.is_some() { 0.0 } else { l.safe[0] }, l.safe[1], l.safe[2], l.safe[3]], ..l.clone() };
+    let below = Theme { safe: [if old.is_some() { 0.0 } else { l.safe[0] }, l.safe[1], l.safe[2], l.safe[3]], ..l.clone() };
     let l = if l.wide { l } else { &below };
     let page = match m.route {
         Route::Home => home::view(m, l, now),
@@ -42,7 +42,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         Route::Found(..) => asking::found(m, l, now),
         Route::Requests => requests::view(m, l, now),
         Route::Activity => activity::view(m, l, now),
-        Route::Stray(_) => naming::view(m, l),
+        Route::UntrackedDownload(_) => naming::view(m, l),
         Route::Settings => settings::view(m, l, now),
         Route::Setting(corner) => settings::corner(m, l, now, corner),
     };
@@ -63,14 +63,14 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 }
 
 /// What is on screen is not the newest: why, and from when it is. One quiet line above the page.
-fn old(m: &Model, l: &Look) -> Option<El> {
+fn old(m: &Model, l: &Theme) -> Option<El> {
     let words = l.small_strong(m.stale()?).grow(1.0).shrink();
     let line = row().w_full().px(l.margin()).py(9.0).gap(10.0).child(sign(&icons::NOTICE, 18.0, l.c.amber)).child(words);
     Some(col().key("old").role("status").live_region(rune::LiveRegion::Polite).w(l.width).fill(l.c.wash).child(line))
 }
 
 /// A screen that scrolls, with room for the bars.
-pub fn scroller(l: &Look, page: El) -> El {
+pub fn scroller(l: &Theme, page: El) -> El {
     let top = if l.wide { TOP } else { l.safe[0] };
     tell_the_bar(col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
         .child(col().w_full().pt(top).pb(48.0).child(page))
@@ -87,7 +87,7 @@ pub fn tell_the_bar(scroll: El) -> El {
     })
 }
 
-fn top(m: &Model, l: &Look) -> El {
+fn top(m: &Model, l: &Theme) -> El {
     let mut bar = row().key("bar").role("navigation").label("Main").w(l.width).h(TOP).px(l.margin()).gap(4.0).items_center();
     bar = bar.fill(if m.under_bar { l.c.bg } else { l.c.bg.alpha(0.0) }).motion(motion::TOUCH);
     if m.under_bar {
@@ -143,14 +143,14 @@ fn top(m: &Model, l: &Look) -> El {
             );
         }
         if *route == Route::Settings {
-            bar = bar.child(el().grow(1.0)).child_if(settings::looking::mark(m, l));
+            bar = bar.child(el().grow(1.0)).child_if(settings::dry_run::mark(m, l));
         }
         bar = bar.child(link);
     }
     bar
 }
 
-fn bottom(m: &Model, l: &Look) -> El {
+fn bottom(m: &Model, l: &Theme) -> El {
     let mut bar = row().role("navigation").label("Main").w_full().h(BOTTOM).px(6.0);
     for (route, words, glyph) in &PLACES {
         let on = m.route.tab() == *route;
@@ -196,7 +196,7 @@ fn named(words: &str, waiting: usize) -> String {
     if waiting == 0 { words.to_owned() } else { format!("{words}, {waiting} waiting") }
 }
 
-fn tally(l: &Look, n: usize) -> El {
+fn tally(l: &Theme, n: usize) -> El {
     row()
         .h(18.0)
         .min_w(18.0)
@@ -208,7 +208,7 @@ fn tally(l: &Look, n: usize) -> El {
         .child(text(n.to_string()).font(type_::SMALL_STRONG.size_of(11.5)).color(if l.dark { l.c.bg } else { l.c.raised }))
 }
 
-fn toast(m: &Model, l: &Look, words: &str) -> El {
+fn toast(m: &Model, l: &Theme, words: &str) -> El {
     // Where the main button stands at the bottom, it stays free: "not right now" is when somebody presses it again.
     let foot = matches!(m.route, Route::Setting(_) | Route::TitleQuality(_) | Route::Found(..));
     let up = if l.wide { 28.0 } else { BOTTOM + l.safe[2] + if foot { 87.0 } else { 14.0 } };

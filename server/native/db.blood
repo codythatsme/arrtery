@@ -11,8 +11,8 @@
 /// Reads go to read-only connections and never wait for a write. Writes take turns on one connection.
 namespace native
 
-@derive(Eq, Show) pub struct DbTrouble { why: DbWhy, said: str }
-@derive(Copy, Eq, Show) pub enum DbWhy {
+@derive(Eq, Show) pub struct DbError { why: DbErrorKind, said: str }
+@derive(Copy, Eq, Show) pub enum DbErrorKind {
     Taken       // it is there already, and there may be only one
     Refused     // another rule of the schema: a missing parent, an empty column
     Absent      // `one` or `value` found nothing
@@ -24,49 +24,49 @@ namespace native
 }
 
 /// For whoever waits on it: the database is always our side of things.
-pub fn DbTrouble.snag(t: DbTrouble) -> arrtery.Snag {
+pub fn DbError.problem(t: DbError) -> arrtery.Problem {
     let cause: arrtery.Cause = match t.why {
         .Full | .Broken | .Damaged => .Storage
         .Taken | .Refused | .Absent | .Busy | .Wrong => .Unclear
     }
-    arrtery.Snag { cause, said: t.said.clone() }
+    arrtery.Problem { cause, said: t.said.clone() }
 }
 
 /// `id` is the row this put in, and 0 when it put in none. An "insert or update" that updated counts as none: ask for
 /// the id with RETURNING there.
-@derive(Copy, Eq, Show) pub struct Done { changed: u64, id: i64 }
+@derive(Copy, Eq, Show) pub struct DbResult { changed: u64, id: i64 }
 
-priv struct Answered { rows: sql.Rows, done: Done }
+priv struct Answered { rows: sql.Rows, done: DbResult }
 @derive(Copy, Eq) priv enum On { Reader, Writer, Within { h: u64 } }
 @derive(Copy, Eq) priv enum How { Read, Write }
 
 pub shareable service Db {
-    priv fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbTrouble }
-    priv fn script(h: u64, text: str) fails { DbTrouble }
-    priv fn begin(how: How) -> u64 fails { DbTrouble }
+    priv fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbError }
+    priv fn script(h: u64, text: str) fails { DbError }
+    priv fn begin(how: How) -> u64 fails { DbError }
     /// Commits or undoes. Either way the connection is free again afterwards.
-    priv fn end(h: u64, how: How, keep: bool) fails { DbTrouble }
-    priv fn copy(to: str) fails { DbTrouble }
+    priv fn end(h: u64, how: How, keep: bool) fails { DbError }
+    priv fn copy(to: str) fails { DbError }
 }
 
 // ---- asking
 
 /// Every row.
-pub fn rows<T: sql.Row>(q: sql.Query) -> Vec<T> needs { Db } fails { DbTrouble } { read_rows<T>(ask(.Reader, q)?.rows, q)? }
+pub fn rows<T: sql.Row>(q: sql.Query) -> Vec<T> needs { Db } fails { DbError } { read_rows<T>(ask(.Reader, q)?.rows, q)? }
 /// The only row. None is `Absent`, two are `Wrong`.
-pub fn one<T: sql.Row>(q: sql.Query) -> T needs { Db } fails { DbTrouble } { only(rows<T>(q)?, q)? }
+pub fn one<T: sql.Row>(q: sql.Query) -> T needs { Db } fails { DbError } { only(rows<T>(q)?, q)? }
 /// The only row, if there is one.
-pub fn first<T: sql.Row>(q: sql.Query) -> Option<T> needs { Db } fails { DbTrouble } { at_most_one(rows<T>(q)?, q)? }
+pub fn first<T: sql.Row>(q: sql.Query) -> Option<T> needs { Db } fails { DbError } { at_most_one(rows<T>(q)?, q)? }
 /// The only column of the only row.
-pub fn value<T: sql.FromVal>(q: sql.Query) -> T needs { Db } fails { DbTrouble } { read_value<T>(ask(.Reader, q)?.rows, q)? }
+pub fn value<T: sql.FromVal>(q: sql.Query) -> T needs { Db } fails { DbError } { read_value<T>(ask(.Reader, q)?.rows, q)? }
 /// One column of every row.
-pub fn column<T: sql.FromVal>(q: sql.Query) -> Vec<T> needs { Db } fails { DbTrouble } { read_column<T>(ask(.Reader, q)?.rows, q)? }
+pub fn column<T: sql.FromVal>(q: sql.Query) -> Vec<T> needs { Db } fails { DbError } { read_column<T>(ask(.Reader, q)?.rows, q)? }
 /// One change, on its own.
-pub fn run(q: sql.Query) -> Done needs { Db } fails { DbTrouble } { ask(.Writer, q)?.done }
+pub fn run(q: sql.Query) -> DbResult needs { Db } fails { DbError } { ask(.Writer, q)?.done }
 
 /// The whole database as it is now, in a new file at `to`. Work goes on meanwhile. An older file there is replaced,
 /// and only once the copy is whole.
-pub fn backup(to: str) needs { Db } fails { DbTrouble } { Db.copy(to)? }
+pub fn backup(to: str) needs { Db } fails { DbError } { Db.copy(to)? }
 
 // ---- transactions
 
@@ -74,7 +74,7 @@ pub fn backup(to: str) needs { Db } fails { DbTrouble } { Db.copy(to)? }
 pub linear struct Tx { priv h: u64, priv how: How, priv open: bool }
 
 /// Everything in `body`, or nothing: any failure that leaves it undoes it all.
-pub fn write<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fails { DbTrouble, E } {
+pub fn write<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fails { DbError, E } {
     let tx = open_tx(.Write)?
     defer drop_tx(move tx)
     let out = body(mut tx)?
@@ -83,7 +83,7 @@ pub fn write<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fai
 }
 
 /// Several reads that agree with each other, whatever is written meanwhile.
-pub fn read<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fails { DbTrouble, E } {
+pub fn read<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fails { DbError, E } {
     let tx = open_tx(.Read)?
     defer drop_tx(move tx)
     let out = body(mut tx)?
@@ -91,8 +91,8 @@ pub fn read<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fail
     out
 }
 
-priv fn open_tx(how: How) -> Tx needs { Db } fails { DbTrouble } { Tx { h: Db.begin(how)?, how, open: true } }
-priv fn commit_tx(mut tx: Tx) needs { Db } fails { DbTrouble } {
+priv fn open_tx(how: How) -> Tx needs { Db } fails { DbError } { Tx { h: Db.begin(how)?, how, open: true } }
+priv fn commit_tx(mut tx: Tx) needs { Db } fails { DbError } {
     tx.open = false
     Db.end(tx.h, tx.how, true)?
 }
@@ -101,30 +101,30 @@ priv fn drop_tx(move tx: Tx) needs { Db } {
     if open { Db.end(h, how, false) ?? () }
 }
 
-pub fn Tx.rows<T: sql.Row>(mut tx: Tx, q: sql.Query) -> Vec<T> needs { Db } fails { DbTrouble } { read_rows<T>(ask(tx.on(), q)?.rows, q)? }
-pub fn Tx.one<T: sql.Row>(mut tx: Tx, q: sql.Query) -> T needs { Db } fails { DbTrouble } { only(tx.rows<T>(q)?, q)? }
-pub fn Tx.first<T: sql.Row>(mut tx: Tx, q: sql.Query) -> Option<T> needs { Db } fails { DbTrouble } { at_most_one(tx.rows<T>(q)?, q)? }
-pub fn Tx.value<T: sql.FromVal>(mut tx: Tx, q: sql.Query) -> T needs { Db } fails { DbTrouble } { read_value<T>(ask(tx.on(), q)?.rows, q)? }
-pub fn Tx.column<T: sql.FromVal>(mut tx: Tx, q: sql.Query) -> Vec<T> needs { Db } fails { DbTrouble } { read_column<T>(ask(tx.on(), q)?.rows, q)? }
-pub fn Tx.run(mut tx: Tx, q: sql.Query) -> Done needs { Db } fails { DbTrouble } { ask(tx.on(), q)?.done }
+pub fn Tx.rows<T: sql.Row>(mut tx: Tx, q: sql.Query) -> Vec<T> needs { Db } fails { DbError } { read_rows<T>(ask(tx.on(), q)?.rows, q)? }
+pub fn Tx.one<T: sql.Row>(mut tx: Tx, q: sql.Query) -> T needs { Db } fails { DbError } { only(tx.rows<T>(q)?, q)? }
+pub fn Tx.first<T: sql.Row>(mut tx: Tx, q: sql.Query) -> Option<T> needs { Db } fails { DbError } { at_most_one(tx.rows<T>(q)?, q)? }
+pub fn Tx.value<T: sql.FromVal>(mut tx: Tx, q: sql.Query) -> T needs { Db } fails { DbError } { read_value<T>(ask(tx.on(), q)?.rows, q)? }
+pub fn Tx.column<T: sql.FromVal>(mut tx: Tx, q: sql.Query) -> Vec<T> needs { Db } fails { DbError } { read_column<T>(ask(tx.on(), q)?.rows, q)? }
+pub fn Tx.run(mut tx: Tx, q: sql.Query) -> DbResult needs { Db } fails { DbError } { ask(tx.on(), q)?.done }
 /// Several statements at once, with nothing bound, such as the schema.
-pub fn Tx.script(mut tx: Tx, text: str) needs { Db } fails { DbTrouble } { Db.script(tx.h, text)? }
+pub fn Tx.script(mut tx: Tx, text: str) needs { Db } fails { DbError } { Db.script(tx.h, text)? }
 
 priv fn Tx.on(tx: Tx) -> On { .Within { h: tx.h } }
 
 // ---- answers
 
-priv fn wrong(q: sql.Query, what: str) -> DbTrouble {
+priv fn wrong(q: sql.Query, what: str) -> DbError {
     let text = match (try q.build(.Sqlite)) { .Ok((s, _)) => s, .Err(_) => "" }
-    DbTrouble { why: .Wrong, said: "arrtery made a mistake with its database: $what: $text" }
+    DbError { why: .Wrong, said: "arrtery made a mistake with its database: $what: $text" }
 }
 
-priv fn ask(on: On, q: sql.Query) -> Answered needs { Db } fails { DbTrouble } {
+priv fn ask(on: On, q: sql.Query) -> Answered needs { Db } fails { DbError } {
     let (text, values) = try { q.build(.Sqlite)? } catch { _ => fail wrong(q, "a value it cannot hold") }
     Db.ask(on, text, values)?
 }
 
-priv fn read_rows<T: sql.Row>(rows: sql.Rows, q: sql.Query) -> Vec<T> fails { DbTrouble } {
+priv fn read_rows<T: sql.Row>(rows: sql.Rows, q: sql.Query) -> Vec<T> fails { DbError } {
     try {
         let map = sql.resolve_columns(T.columns(), rows.columns)?
         let out: Vec<T> = Vec.with_capacity(rows.items.len())
@@ -132,7 +132,7 @@ priv fn read_rows<T: sql.Row>(rows: sql.Rows, q: sql.Query) -> Vec<T> fails { Db
         out
     } catch { _ => fail wrong(q, "the answer does not fit its struct") }
 }
-priv fn read_column<T: sql.FromVal>(rows: sql.Rows, q: sql.Query) -> Vec<T> fails { DbTrouble } {
+priv fn read_column<T: sql.FromVal>(rows: sql.Rows, q: sql.Query) -> Vec<T> fails { DbError } {
     if rows.columns.len() != 1 { fail wrong(q, "one column was asked for") }
     try {
         let out: Vec<T> = Vec.with_capacity(rows.items.len())
@@ -140,15 +140,15 @@ priv fn read_column<T: sql.FromVal>(rows: sql.Rows, q: sql.Query) -> Vec<T> fail
         out
     } catch { _ => fail wrong(q, "the answer is of another type") }
 }
-priv fn read_value<T: sql.FromVal>(rows: sql.Rows, q: sql.Query) -> T fails { DbTrouble } { only(read_column<T>(rows, q)?, q)? }
+priv fn read_value<T: sql.FromVal>(rows: sql.Rows, q: sql.Query) -> T fails { DbError } { only(read_column<T>(rows, q)?, q)? }
 
-priv fn at_most_one<T>(move found: Vec<T>, q: sql.Query) -> Option<T> fails { DbTrouble } {
+priv fn at_most_one<T>(move found: Vec<T>, q: sql.Query) -> Option<T> fails { DbError } {
     if found.len() > 1 { fail wrong(q, "one row was expected and there are more") }
     found.try_pop()
 }
-priv fn only<T>(move found: Vec<T>, q: sql.Query) -> T fails { DbTrouble } {
+priv fn only<T>(move found: Vec<T>, q: sql.Query) -> T fails { DbError } {
     match move at_most_one(move found, q)? {
         .Some(v) => v
-        .None => fail DbTrouble { why: .Absent, said: "Not found" }
+        .None => fail DbError { why: .Absent, said: "Not found" }
     }
 }

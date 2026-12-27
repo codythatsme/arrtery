@@ -46,7 +46,7 @@ fn Search.gaps(s: Search, source: u64, taken: Vec<(u64, u64)>) -> Vec<(u64, u64)
     out
 }
 
-fn Search.search_everywhere(mut s: Search) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.search_everywhere(mut s: Search) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let by = Slide.new(s.block)
     let all: u64 = 0
     for f in s.files { all = std.u64.saturating_add(all, f.bytes) }
@@ -67,7 +67,7 @@ fn Search.search_everywhere(mut s: Search) -> () needs { Bytes, Watch, std.tasks
         if s.look.missing() <= s.enough { return }
     }
 }
-fn Search.slide(mut s: Search, source: u64, from: u64, to: u64, by: Slide) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.slide(mut s: Search, source: u64, from: u64, to: u64, by: Slide) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let x = s.look.sources[source].clone()
     // Somebody could write checksums that are never right, to keep us reading for ever.
     let (at, sieve, patience) = (from, s.sieve(by), (to - from) / s.block + 64)
@@ -105,7 +105,7 @@ fn Search.slide(mut s: Search, source: u64, from: u64, to: u64, by: Slide) -> ()
     }
 }
 /// The missing blocks that this window is, if its CRC-32 is that of any. They are found with that.
-fn Search.is_block(mut s: Search, source: u64, x: Source, at: u64, crc: u32, mut patience: u64) -> Vec<u64> needs { Bytes } fails { arrtery.Snag } {
+fn Search.is_block(mut s: Search, source: u64, x: Source, at: u64, crc: u32, mut patience: u64) -> Vec<u64> needs { Bytes } fails { arrtery.Problem } {
     let hits = s.called(crc).filter({ k => !s.done_with[k] && s.at(k).long == s.block })
     if hits.is_empty() { return [] }
     let (h, done) = (Md5 {}, 0u64)
@@ -119,7 +119,7 @@ fn Search.is_block(mut s: Search, source: u64, x: Source, at: u64, crc: u32, mut
     s.fill(hits, sum, spot)
 }
 /// Behind one of these stands the last block of their file. How long it is.
-fn Search.short_one(mut s: Search, source: u64, found: Vec<u64>, at: u64, to: u64) -> u64 needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.short_one(mut s: Search, source: u64, found: Vec<u64>, at: u64, to: u64) -> u64 needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     for b in found {
         let next = s.blocks.get_cloned(b + 1) ?? continue
         if next.file != s.blocks[b].file || next.long == s.block || !next.known || s.look.spots[b + 1] is .Some(_) || next.long > to - at { continue }
@@ -131,7 +131,7 @@ fn Search.short_one(mut s: Search, source: u64, found: Vec<u64>, at: u64, to: u6
     }
     0
 }
-fn Search.crc_there(s: Search, x: Source, at: u64) -> u32 needs { Bytes } fails { arrtery.Snag } {
+fn Search.crc_there(s: Search, x: Source, at: u64) -> u32 needs { Bytes } fails { arrtery.Problem } {
     let (crc, done) = (0u32, 0u64)
     while done < s.block {
         let n = std.num.min(s.block - done, s.gulp / 4)

@@ -4,29 +4,29 @@ namespace store
 /// whoever counts from such a moment would do nothing until it comes: look for nothing, tell nobody, wait for a film that
 /// was asked for "in three weeks". So those count from now on. What people read, such as the news, keeps its time.
 priv const PAST: [(str, str); 19] = [
-    ("want", "at"), ("again", "at"), ("source", "looked"), ("orders", "made"), ("orders", "ended"), ("noted", "at"), ("unsure", "at"), ("notice", "at"), ("place_changed", "at"), ("asking", "at")
-    ("root", "swept"), ("facts", "fetched"), ("server_state", "looked"), ("server_state", "past"), ("wish", "since"), ("second", "asked")
-    ("quest", "looked"), ("text_wish", "at"), ("allowance", "at")
+    ("request", "at"), ("replace_request", "at"), ("source", "looked"), ("download", "made"), ("download", "ended"), ("rejected_post", "at"), ("unclear_name", "at"), ("notice", "at"), ("place_changed", "at"), ("crash_guard", "at")
+    ("root", "swept"), ("facts", "fetched"), ("server_state", "looked"), ("server_state", "past"), ("watchlist_item", "since"), ("second_listing", "asked")
+    ("subtitle_search", "looked"), ("subtitle_answer", "at"), ("subtitle_quota", "at")
 ]
 /// And these lie ahead, though never so far.
-priv const AHEAD: [(str, str); 7] = [("hunt", "until"), ("source", "renews"), ("connection", "until"), ("newcomer", "next"), ("told", "next"), ("wish", "next"), ("allowance", "renews")]
+priv const AHEAD: [(str, str); 7] = [("search_record", "until"), ("source", "renews"), ("connection", "until"), ("unmatched_folder", "next"), ("server_notice", "next"), ("watchlist_item", "next"), ("subtitle_quota", "renews")]
 const MOST_AHEAD: u64 = 8 * 86_400
 /// Less than this is no trouble to anybody.
 const A_WHILE: u64 = 600
 
 /// On every ordinary day this changes nothing, and what changes nothing does not wake the disk.
-pub fn nothing_from_tomorrow(now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn nothing_from_tomorrow(now: u64) needs { native.Db } fails { native.DbError } {
     let (late, far) = (now + A_WHILE, now + MOST_AHEAD)
     native.write { mut tx =>
         // What was found "in three weeks" is no answer for today.
-        tx.script("UPDATE hunt SET looked = 0, until = 0 WHERE looked > $late")?
+        tx.script("UPDATE search_record SET looked = 0, until = 0 WHERE looked > $late")?
         // Subtitles that nobody had "in three weeks" may be there today.
-        tx.script("UPDATE quest SET next = $now WHERE looked > $late")?
+        tx.script("UPDATE subtitle_search SET next = $now WHERE looked > $late")?
         for (table, column) in PAST { tx.script("UPDATE $table SET $column = $now WHERE $column > $late")? }
         for (table, column) in AHEAD { tx.script("UPDATE $table SET $column = $now WHERE $column > $far")? }
         for key in ["looked", "moved"] {
             let path = "$$.$key"
-            let _ = tx.run(sql"UPDATE orders SET rev = rev + 1, rest = json_set(rest, $path, $now) WHERE stage <> 'closed' AND json_extract(rest, $path) > $late")?
+            let _ = tx.run(sql"UPDATE download SET rev = rev + 1, rest = json_set(rest, $path, $now) WHERE stage <> 'closed' AND json_extract(rest, $path) > $late")?
         }
     }?
 }

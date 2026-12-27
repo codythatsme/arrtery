@@ -8,7 +8,7 @@ namespace core
 @derive(Eq, Show) pub struct Match {
     sure: Sure
     units: Vec<UnitId> = []               // every unit it holds, wanted or not
-    look: Option<Look> = .None            // `.None`: the name does not say
+    resolution: Option<Resolution> = .None            // `.None`: the name does not say
     repack: u32 = 0                       // 1 for a first repair of the same thing, 2 for the next
     group: str = ""                       // who made it
     languages: Vec<str> = []              // of its sound. Empty: nothing said, so the one it was made in
@@ -29,17 +29,17 @@ namespace core
 
 pub struct Candidate { source: ConnectionId, offer: arrtery.Offer, read: Match }
 
-/// One grabber as deciding sees it. A list of them is in the owner's order of liking.
-/// `met`: `Round.met` was true of it once since arrtery started. Nothing is ordered there before that.
-/// `room`: so many more orders may wait for it. Each has a line of its own, so that one that cannot work holds up nobody else.
-pub struct Desk { id: ConnectionId, accepts: Vec<str>, met: bool, snag: Option<arrtery.Snag> = .None, room: u64 = std.u64.MAX }
+/// One downloader as deciding sees it. A list of them is in the owner's order of liking.
+/// `met`: `PollResult.met` was true of it once since arrtery started. Nothing is ordered there before that.
+/// `room`: so many more downloads may wait for it. Each has a line of its own, so that one that cannot work holds up nobody else.
+pub struct DownloaderStatus { id: ConnectionId, accepts: Vec<str>, met: bool, problem: Option<arrtery.Problem> = .None, room: u64 = std.u64.MAX }
 /// The one that is given what is next: the first that can work, or the first of all when none can.
-pub fn whose_turn(desks: Vec<Desk>) -> Option<Desk> { .Some(desks.find({ d => d.snag is .None }) ?? desks.get_cloned(0)?) }
+pub fn whose_turn(downloader_statuses: Vec<DownloaderStatus>) -> Option<DownloaderStatus> { .Some(downloader_statuses.find({ d => d.problem is .None }) ?? downloader_statuses.get_cloned(0)?) }
 
 @derive(Copy, Eq, Show) pub struct Urgent { unit: UnitId, urgency: arrtery.Urgency }
 
 /// Everything there is to know about one title before choosing.
-pub struct Board {
+pub struct SearchContext {
     title: Title
     units: Vec<Unit>                      // all of its units
     needed: Vec<UnitId>                   // those to look for now
@@ -50,7 +50,7 @@ pub struct Board {
     choice: Choice
     advanced: Advanced = Advanced {}
     tried: Vec<Tried> = []
-    desks: Vec<Desk>
+    downloader_statuses: Vec<DownloaderStatus>
     sources: Vec<ConnectionId> = []       // in the owner's order of liking
     rests: Vec<UnitId> = []               // enough copies of these were no good for now, so no better one is tried either
     space: Option<Space> = .None          // on the disk it will go to. `.None`: nobody could look, and then it is not asked about
@@ -65,9 +65,9 @@ pub struct Board {
     Here                                  // everything in it is here already
     MostlyHere { wanted: u64, of: u64 }
     NotBetter
-    Softer { look: Option<Look>, than: Look }    // another copy is wanted, and not a lesser one
+    Softer { resolution: Option<Resolution>, than: Resolution }    // another copy is wanted, and not a lesser one
     TooEarly                              // posted before the thing itself was out
-    WrongLook { look: Look }
+    WrongResolution { resolution: Resolution }
     Waiting { with: Why, until: u64 }     // it would do, if nothing better comes first. `with`: what is not as it was asked for
     TooSmall { bytes: u64, least: u64 }   // `least` and `most`: what would have done
     TooBig { bytes: u64, most: u64 }
@@ -75,13 +75,13 @@ pub struct Board {
     Avoided { word: str }
     WrongSound { languages: Vec<str> }
     NobodyHasIt
-    NoGrabber
+    NoDownloader
     SetAside { said: str }
 }
 /// What speaks for a post, or slightly against it.
 @derive(Eq, Show) pub enum Why {
-    RightLook { look: Look }
-    StandIn { look: Option<Look> }        // not the look that was chosen, and the best there is
+    RightResolution { resolution: Resolution }
+    StandIn { resolution: Option<Resolution> }        // not the look that was chosen, and the best there is
     Pack { wanted: u64, of: u64 }
     BadCompany                            // the last ones from the same people failed
     Old
@@ -123,14 +123,14 @@ const OLD: u64 = 3_000 * DAY
 const FRESH: u64 = 15 * MINUTE
 
 /// Every candidate with its verdict: the good ones best first, then the others, those that come nearest to it first.
-pub fn decide(b: Board, candidates: Vec<Candidate>) -> Vec<Verdict> {
+pub fn decide(b: SearchContext, candidates: Vec<Candidate>) -> Vec<Verdict> {
     let all: Vec<Verdict> = []
     let paces = b.paces()
     for i in 0..candidates.len() { all.push(b.judge(i, candidates[i], paces)) }
     all.sort_by({ (a: Verdict, b: Verdict) -> Ordering => compare(a, b) })
     all
 }
-fn Board.paces(b: Board) -> Vec<Pace> { paces_of(b.title, b.units, b.have) }
+fn SearchContext.paces(b: SearchContext) -> Vec<Pace> { paces_of(b.title, b.units, b.have) }
 fn compare(a: Verdict, b: Verdict) -> Ordering {
     if a.good() != b.good() { return if a.good() { Ordering.Less } else { Ordering.Greater } }
     if a.good() {
@@ -160,8 +160,8 @@ fn Verdict.far(v: Verdict) -> Vec<u64> {
             .TooBig { bytes, most } => { over = std.num.max(over, parts_of(bytes, most)); 3 }
             .TooSmall { bytes, least } => { over = std.num.max(over, parts_of(least, bytes)); 3 }
             .NobodyHasIt | .MostlyHere { .. } => 4
-            .WrongLook { .. } | .Softer { .. } | .Here | .NotBetter => 5
-            .WrongSound { .. } | .Avoided { .. } | .NoGrabber => 6
+            .WrongResolution { .. } | .Softer { .. } | .Here | .NotBetter => 5
+            .WrongSound { .. } | .Avoided { .. } | .NoDownloader => 6
             .Rough => 7
             .TooEarly => 8
             .Other { .. } => 9
@@ -173,7 +173,7 @@ fn Verdict.far(v: Verdict) -> Vec<u64> {
 /// `a` in thousandths of `b`.
 fn parts_of(a: u64, b: u64) -> u64 { std.u64.saturating_mul(a, 1_000) / std.num.max(b, 1) }
 
-/// What a look came to for one unit: what `Hunt` remembers of it.
+/// What a look came to for one unit: what `SearchRecord` remembers of it.
 @derive(Eq, Show) pub struct Finding {
     found: u32 = 0                        // posts that claim to be it. One that several sources have counts once
     asks: u32 = 0
@@ -182,7 +182,7 @@ fn parts_of(a: u64, b: u64) -> u64 { std.u64.saturating_mul(a, 1_000) / std.num.
     until: u64 = 0                        // when that will do, if nothing better comes. 0: never
 }
 /// `verdicts` as `decide` has them.
-pub fn finding(b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdict>, unit: UnitId) -> Finding {
+pub fn finding(b: SearchContext, candidates: Vec<Candidate>, verdicts: Vec<Verdict>, unit: UnitId) -> Finding {
     let f = Finding {}
     let (all, tried): (Vec<str>, Vec<str>) = ([], [])
     let nearest: Option<Verdict> = .None
@@ -215,7 +215,7 @@ fn kinds_of(mut names: Vec<str>) -> u64 {
 }
 /// What is wrong with the one that is nearest, so that somebody can decide something: how much too large the smallest is,
 /// and whether another size would do. `of`: "one" when there is no other.
-fn Board.said_of(b: Board, v: Verdict, c: Candidate, of: str) -> str {
+fn SearchContext.said_of(b: SearchContext, v: Verdict, c: Candidate, of: str) -> str {
     let (big, limit): (bool, u64) = match v.no[0] {
         .TooBig { most, .. } => (true, most)
         .TooSmall { least, .. } => (false, least)
@@ -228,13 +228,13 @@ fn Board.said_of(b: Board, v: Verdict, c: Candidate, of: str) -> str {
     if v.no.len() > 1 { return out }
     let next: Option<Size> = match b.choice.size { .Small => if big { .Some(.Standard) } else { .None }, .Standard => .Some(if big { .Best } else { .Small }), .Best => if big { .None } else { .Some(.Standard) } }
     if next is .Some(size) {
-        let other = Board { choice: Choice { size, ..b.choice }, ..b.clone() }
+        let other = SearchContext { choice: Choice { size, ..b.choice }, ..b.clone() }
         if other.judge(v.at, c, other.paces()).no.is_empty() { out.push(" · fits size “${size.named()}”") }
     }
     out
 }
 
-/// What to order, given the verdicts: each needed unit once, from the best post that has it.
+/// What to download, given the verdicts: each needed unit once, from the best post that has it.
 pub fn choose(verdicts: Vec<Verdict>, needed: Vec<UnitId>) -> Vec<Verdict> {
     let done: Vec<UnitId> = []
     let picks: Vec<Verdict> = []
@@ -252,16 +252,16 @@ pub fn choose(verdicts: Vec<Verdict>, needed: Vec<UnitId>) -> Vec<Verdict> {
 }
 
 /// Fetching a whole season for one episode is a waste, and sometimes the only way.
-@derive(Copy, Eq, Show) enum Worth { Good, LastResort, Not }
-fn worth(wanted: u64, of: u64) -> Worth {
+@derive(Copy, Eq, Show) enum PackValue { Good, LastResort, Not }
+fn worth(wanted: u64, of: u64) -> PackValue {
     if of <= 1 || wanted * 2 >= of { return .Good }
     if wanted * 4 >= of { return .LastResort }
     .Not
 }
 
-fn Board.unit(b: Board, id: UnitId) -> Option<Unit> { b.units.find({ x => x.id == id }) }
+fn SearchContext.unit(b: SearchContext, id: UnitId) -> Option<Unit> { b.units.find({ x => x.id == id }) }
 /// Of several copies the sharpest, which is the one people are shown.
-fn Board.copy_of(b: Board, id: UnitId) -> Option<File> {
+fn SearchContext.copy_of(b: SearchContext, id: UnitId) -> Option<File> {
     let best: Option<File> = .None
     for f in b.have {
         if !f.units.contains(id) || (best is .Some(x) && sharpness(x) >= sharpness(f)) { continue }
@@ -269,11 +269,11 @@ fn Board.copy_of(b: Board, id: UnitId) -> Option<File> {
     }
     best
 }
-fn sharpness(f: File) -> u64 { (if f.look is .Some(l) { step_of(l) * 2 + 2 } else { 0 }) + (if f.suspect() { 0 } else { 1 }) }
+fn sharpness(f: File) -> u64 { (if f.resolution is .Some(l) { step_of(l) * 2 + 2 } else { 0 }) + (if f.suspect() { 0 } else { 1 }) }
 /// Which files a new copy of these takes the place of: the one that people see of each, when nothing else is in it.
 /// Somebody who keeps the same film in two versions has a reason, so the others stay.
-pub fn Board.instead_of(b: Board, units: Vec<UnitId>) -> Vec<Old> {
-    let out: Vec<Old> = []
+pub fn SearchContext.instead_of(b: SearchContext, units: Vec<UnitId>) -> Vec<ReplacedFile> {
+    let out: Vec<ReplacedFile> = []
     for u in units {
         let .Some(f) = b.copy_of(u) else { continue }
         if f.suspect() || !f.units.all({ x => units.contains(x) }) || out.any({ o => o.file == f.id }) { continue }
@@ -283,12 +283,12 @@ pub fn Board.instead_of(b: Board, units: Vec<UnitId>) -> Vec<Old> {
 }
 /// The same for a copy that the owner picks by hand. Where there is one copy, they know that it goes. Where there are
 /// several, nothing goes that is sharper than what they picked.
-pub fn Board.instead_of_picked(b: Board, units: Vec<UnitId>, look: Option<Look>) -> Vec<Old> {
-    let lesser = Board { have: b.have.filter({ f => step_of(f.look ?? Look.Sd) <= step_of(look ?? Look.Sd) || !b.have.any({ x => x.id != f.id && x.units.any({ u => f.units.contains(u) }) }) }), ..b.clone() }
+pub fn SearchContext.instead_of_picked(b: SearchContext, units: Vec<UnitId>, resolution: Option<Resolution>) -> Vec<ReplacedFile> {
+    let lesser = SearchContext { have: b.have.filter({ f => step_of(f.resolution ?? Resolution.Sd) <= step_of(resolution ?? Resolution.Sd) || !b.have.any({ x => x.id != f.id && x.units.any({ u => f.units.contains(u) }) }) }), ..b.clone() }
     lesser.instead_of(units)
 }
 
-fn Board.judge(b: Board, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict {
+fn SearchContext.judge(b: SearchContext, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict {
     let v = Verdict { at, units: [] }
     let r = c.read
     match r.sure {
@@ -306,8 +306,8 @@ fn Board.judge(b: Board, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict {
         return v
     }
     v.of = held.len()
-    let look = b.weigh_look(c, held, mut v)
-    b.weigh_units(c, held, look, mut v)
+    let resolution = b.weigh_resolution(c, held, mut v)
+    b.weigh_units(c, held, resolution, mut v)
     let off = b.weigh_size(c, held, paces, mut v)
     b.weigh_words(c, mut v)
     b.weigh_memory(c, mut v)
@@ -317,7 +317,7 @@ fn Board.judge(b: Board, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict {
     let resort = if worth(v.units.len(), v.of) == .LastResort { 1 } else { 0 }
     let liked = v.why.count({ w => w is .Preferred { .. } })
     v.rank = [
-        look, if r.bare { 1 } else { 0 }, resort,
+        resolution, if r.bare { 1 } else { 0 }, resort,
         // What is only near the size that was asked for comes after all that has it, and before anything less sharp.
         if v.is_off() { 1 } else { 0 }, odds,
         b.turn_of(c.offer.kind),
@@ -332,27 +332,27 @@ fn Board.judge(b: Board, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict {
     v
 }
 
-/// Whose turn it is to fetch something of this kind: how far down the owner's list the first grabber stands that takes it.
-/// Kinds have different grabbers, so this is where that list says which kind goes first. Whoever cannot work just now comes
+/// Whose turn it is to fetch something of this kind: how far down the owner's list the first downloader stands that takes it.
+/// Kinds have different downloaders, so this is where that list says which kind goes first. Whoever cannot work just now comes
 /// after everybody who can.
-fn Board.turn_of(b: Board, kind: str) -> u64 {
-    let later = b.desks.len() * 2
-    for i in 0..b.desks.len() {
-        if !b.desks[i].accepts.contains(kind) { continue }
-        if b.desks[i].snag is .None { return i }
-        if later == b.desks.len() * 2 { later = b.desks.len() + i }
+fn SearchContext.turn_of(b: SearchContext, kind: str) -> u64 {
+    let later = b.downloader_statuses.len() * 2
+    for i in 0..b.downloader_statuses.len() {
+        if !b.downloader_statuses[i].accepts.contains(kind) { continue }
+        if b.downloader_statuses[i].problem is .None { return i }
+        if later == b.downloader_statuses.len() * 2 { later = b.downloader_statuses.len() + i }
     }
     later
 }
-/// Whether a moment is worth waiting: the grabber whose turn it is was not looked at since arrtery started, and another one
+/// Whether a moment is worth waiting: the downloader whose turn it is was not looked at since arrtery started, and another one
 /// was. Without this the last in the owner's list gets everything that is due in the first seconds.
-pub fn Board.waits_for_first(b: Board, kind: str) -> bool {
-    for d in b.desks { if d.accepts.contains(kind) && d.snag is .None { return !d.met && b.desks.any({ x => x.met }) } }
+pub fn SearchContext.waits_for_first(b: SearchContext, kind: str) -> bool {
+    for d in b.downloader_statuses { if d.accepts.contains(kind) && d.problem is .None { return !d.met && b.downloader_statuses.any({ x => x.met }) } }
     false
 }
 
 /// The units a post can really hold: not those that were still to come when it was posted.
-fn Board.really_in(b: Board, c: Candidate) -> Vec<UnitId> {
+fn SearchContext.really_in(b: SearchContext, c: Candidate) -> Vec<UnitId> {
     let held: Vec<UnitId> = []
     for id in c.read.units {
         let .Some(x) = b.unit(id) else { continue }
@@ -363,13 +363,13 @@ fn Board.really_in(b: Board, c: Candidate) -> Vec<UnitId> {
 }
 
 /// 0 for the look that was chosen; more the further from it. Too sharp is less of a loss than too soft.
-fn distance(chosen: Look, has: Option<Look>) -> u64 {
-    let (want, got) = (step_of(chosen), step_of(has ?? Look.Sd))
+fn distance(chosen: Resolution, has: Option<Resolution>) -> u64 {
+    let (want, got) = (step_of(chosen), step_of(has ?? Resolution.Sd))
     if got > want { return (got - want) * 2 - 1 }
     // A name that says nothing about it is most likely old and soft.
     if has is .None { (want - got) * 2 + 1 } else { (want - got) * 2 }
 }
-fn step_of(l: Look) -> u64 {
+fn step_of(l: Resolution) -> u64 {
     match l {
         .Sd => 0
         .P720 => 1
@@ -380,26 +380,26 @@ fn step_of(l: Look) -> u64 {
 
 /// 1080p may stand in for 720p, because everything plays it. 4K never stands in for anything. A lesser look may
 /// stand in once there has been time for the right one to come.
-fn Board.weigh_look(b: Board, c: Candidate, held: Vec<UnitId>, mut v: Verdict) -> u64 {
-    let has = c.read.look
-    let want = b.choice.look
+fn SearchContext.weigh_resolution(b: SearchContext, c: Candidate, held: Vec<UnitId>, mut v: Verdict) -> u64 {
+    let has = c.read.resolution
+    let want = b.choice.resolution
     if has == .Some(want) {
-        v.why.push(.RightLook { look: want })
+        v.why.push(.RightResolution { resolution: want })
         return 0
     }
     let far = distance(want, has)
     if has is .Some(l) && step_of(l) > step_of(want) {
-        if l == .P1080 { v.why.push(.StandIn { look: has }) } else { v.no.push(.WrongLook { look: l }) }
+        if l == .P1080 { v.why.push(.StandIn { resolution: has }) } else { v.no.push(.WrongResolution { resolution: l }) }
         return far
     }
     let out = b.came_out(held)
     let one_step = has is .Some(l) && step_of(l) + 1 == step_of(want)
     let until = std.u64.saturating_add(out, if one_step { WAIT_ONE_STEP } else { WAIT_MORE })
-    if until > b.now { v.no.push(.Waiting { with: .StandIn { look: has }, until }) } else { v.why.push(.StandIn { look: has }) }
+    if until > b.now { v.no.push(.Waiting { with: .StandIn { resolution: has }, until }) } else { v.why.push(.StandIn { resolution: has }) }
     far
 }
 /// The newest thing in it decides how long there has been. 0: nobody knows.
-fn Board.came_out(b: Board, held: Vec<UnitId>) -> u64 {
+fn SearchContext.came_out(b: SearchContext, held: Vec<UnitId>) -> u64 {
     let out: u64 = 0
     for id in held {
         if b.unit(id) is .Some(x) && out_at(b.title, x) is .Some(at) { out = std.num.max(out, at) }
@@ -407,15 +407,15 @@ fn Board.came_out(b: Board, held: Vec<UnitId>) -> u64 {
     out
 }
 
-fn Board.weigh_units(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v: Verdict) -> () {
+fn SearchContext.weigh_units(b: SearchContext, c: Candidate, held: Vec<UnitId>, resolution: u64, mut v: Verdict) -> () {
     v.units = held.filter({ u => b.needed.contains(u) })
     if v.units.is_empty() {
-        let better = held.filter({ u => if b.again.contains(u) { !b.is_our_copy(c, u) && b.is_softer(c, u) is .None } else { b.improves(c, u, look) } })
+        let better = held.filter({ u => if b.again.contains(u) { !b.is_our_copy(c, u) && b.is_softer(c, u) is .None } else { b.improves(c, u, resolution) } })
         // Where another episode is in the old file, that file would stay, and nothing would be better for it.
         if better.is_empty() || (!better.any({ u => b.again.contains(u) }) && b.instead_of(better).is_empty()) {
             for u in held {
                 if b.again.contains(u) && !b.is_our_copy(c, u) && b.is_softer(c, u) is .Some(than) {
-                    v.no.push(.Softer { look: c.read.look, than })
+                    v.no.push(.Softer { resolution: c.read.resolution, than })
                     return
                 }
             }
@@ -432,36 +432,36 @@ fn Board.weigh_units(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v
     }
 }
 /// The very one we have, or one of them, as far as its name says.
-pub fn Board.is_our_copy(b: Board, c: Candidate, id: UnitId) -> bool { b.have.any({ f => f.units.contains(id) && f.post != "" && same_text(f.post, c.offer.title) }) }
+pub fn SearchContext.is_our_copy(b: SearchContext, c: Candidate, id: UnitId) -> bool { b.have.any({ f => f.units.contains(id) && f.post != "" && same_text(f.post, c.offer.title) }) }
 /// How sharp our copy is, when this one is less so. Whoever wants another copy does not want a lesser one.
-fn Board.is_softer(b: Board, c: Candidate, id: UnitId) -> Option<Look> {
+fn SearchContext.is_softer(b: SearchContext, c: Candidate, id: UnitId) -> Option<Resolution> {
     let .Some(f) = b.copy_of(id) else { return .None }
-    let than = f.look?
-    if step_of(c.read.look ?? Look.Sd) < step_of(than) { .Some(than) } else { .None }
+    let than = f.resolution?
+    if step_of(c.read.resolution ?? Resolution.Sd) < step_of(than) { .Some(than) } else { .None }
 }
 /// Only a sharper copy, up to what was chosen, or a repair of the very one we have is worth replacing a file for. What is
 /// sharper than was chosen stays: whoever wants smaller files has to say so of each.
-fn Board.improves(b: Board, c: Candidate, id: UnitId, look: u64) -> bool {
+fn SearchContext.improves(b: SearchContext, c: Candidate, id: UnitId, resolution: u64) -> bool {
     if !b.advanced.replace_by_itself || b.rests.contains(id) || b.is_our_copy(c, id) { return false }
     let mine = b.have.filter({ f => f.units.contains(id) })
     // Of one that does not say how sharp it is, or that cannot be seen, nobody knows whether another is better.
-    if mine.any({ f => f.suspect() || f.look is .None }) { return false }
+    if mine.any({ f => f.suspect() || f.resolution is .None }) { return false }
     let .Some(f) = b.copy_of(id) else { return false }
-    let (new, old) = (step_of(c.read.look ?? { return false }), step_of(f.look ?? Look.Sd))
+    let (new, old) = (step_of(c.read.resolution ?? { return false }), step_of(f.resolution ?? Resolution.Sd))
     if new == old { return c.read.repack > f.repack && f.group != "" && f.group == c.read.group }
-    new > old && look < distance(b.choice.look, f.look)
+    new > old && resolution < distance(b.choice.resolution, f.resolution)
 }
 
-fn Board.weigh_size(b: Board, c: Candidate, held: Vec<UnitId>, paces: Vec<Pace>, mut v: Verdict) -> u64 {
+fn SearchContext.weigh_size(b: SearchContext, c: Candidate, held: Vec<UnitId>, paces: Vec<Pace>, mut v: Verdict) -> u64 {
     let trade = b.is_trade(c, v)
     let long = Minutes.exactly(0)
     for id in held {
         if b.unit(id) is .Some(x) { long = long.plus(if trade { x.long(b.title) } else { x.likely(b.title, paces) }) }
     }
     // A sharper stand-in takes the room of what was chosen; a lesser one takes its own.
-    let has = c.read.look ?? Look.Sd
-    let sharper = step_of(has) > step_of(b.choice.look)
-    let w = window(if sharper { b.choice.look } else { has }, b.choice.size, long, b.advanced.most_mb_per_hour, c.read.thrifty && !trade)
+    let has = c.read.resolution ?? Resolution.Sd
+    let sharper = step_of(has) > step_of(b.choice.resolution)
+    let w = window(if sharper { b.choice.resolution } else { has }, b.choice.size, long, b.advanced.most_mb_per_hour, c.read.thrifty && !trade)
     // Near is good enough for what is missing. It is not for something that nobody asked for, nor for what fetches again more
     // than it brings.
     if trade || sharper || worth(v.units.len(), v.of) != .Good { w = w.strictly() }
@@ -477,18 +477,18 @@ fn Board.weigh_size(b: Board, c: Candidate, held: Vec<UnitId>, paces: Vec<Pace>,
     w.off_by(bytes)
 }
 /// Not quite the size. Whoever waits for a better look anyway needs no second reason.
-fn Board.weigh_near(b: Board, how: Why, held: Vec<UnitId>, mut v: Verdict) {
+fn SearchContext.weigh_near(b: SearchContext, how: Why, held: Vec<UnitId>, mut v: Verdict) {
     let until = std.u64.saturating_add(b.came_out(held), WAIT_SIZE)
     if until > b.now && !v.no.any({ n => n is .Waiting { .. } }) { v.no.push(.Waiting { with: how.clone(), until }) }
     v.why.push(how.clone())
 }
 /// Whether it would take the place of a less sharp file without anybody having asked for another copy. Then it has to be the
 /// size that was asked for, going by the list and whatever it is made with, so that nothing is traded on a guess.
-fn Board.is_trade(b: Board, c: Candidate, v: Verdict) -> bool {
-    v.replaces && v.units.any({ u => !b.again.contains(u) && b.copy_of(u) is .Some(f) && step_of(f.look ?? Look.Sd) < step_of(c.read.look ?? Look.Sd) })
+fn SearchContext.is_trade(b: SearchContext, c: Candidate, v: Verdict) -> bool {
+    v.replaces && v.units.any({ u => !b.again.contains(u) && b.copy_of(u) is .Some(f) && step_of(f.resolution ?? Resolution.Sd) < step_of(c.read.resolution ?? Resolution.Sd) })
 }
 
-fn Board.weigh_words(b: Board, c: Candidate, mut v: Verdict) -> () {
+fn SearchContext.weigh_words(b: SearchContext, c: Candidate, mut v: Verdict) -> () {
     if c.read.rough { v.no.push(.Rough) }
     for w in b.advanced.avoid {
         if has_word(c.offer.title, w) { v.no.push(.Avoided { word: w.clone() }) }
@@ -522,10 +522,10 @@ pub fn has_word(text: str, word: str) -> bool {
 }
 fn joins(b: u8) -> bool { b >= 128 || std.text.is_ascii_alnum(b) }
 
-fn Board.weigh_memory(b: Board, c: Candidate, mut v: Verdict) -> () {
-    let able = b.desks.filter({ d => d.accepts.contains(c.offer.kind) })
+fn SearchContext.weigh_memory(b: SearchContext, c: Candidate, mut v: Verdict) -> () {
+    let able = b.downloader_statuses.filter({ d => d.accepts.contains(c.offer.kind) })
     if able.is_empty() {
-        v.no.push(.NoGrabber)
+        v.no.push(.NoDownloader)
         return
     }
     let prints: Vec<str> = [offer_print(c.source, c.offer.key)]
@@ -540,7 +540,7 @@ fn Board.weigh_memory(b: Board, c: Candidate, mut v: Verdict) -> () {
 }
 
 /// How likely it is that all of it is still there. Small steps only: nothing here is certain.
-fn Board.odds(b: Board, c: Candidate, mut v: Verdict) -> u64 {
+fn SearchContext.odds(b: SearchContext, c: Candidate, mut v: Verdict) -> u64 {
     let worse: u64 = 0
     if c.offer.copies is .Some(n) {
         if n == 0 { v.no.push(.NobodyHasIt) }
@@ -594,12 +594,12 @@ pub fn No.said(n: No) -> str {
         .Here => "Already in library"
         .MostlyHere { wanted, of } => "Only $wanted of its $of episodes missing"
         .NotBetter => "No better than yours"
-        .Softer { look, than } => match look {
+        .Softer { resolution, than } => match resolution {
             .Some(l) => "${l.text()}, yours is ${than.text()}"
             .None => "Resolution unknown, yours is ${than.text()}"
         }
         .TooEarly => "Uploaded before release"
-        .WrongLook { look } => "${look.text()} not selected"
+        .WrongResolution { resolution } => "${resolution.text()} not selected"
         .Waiting { with, .. } => "${with.said()}, waiting for better"
         .TooSmall { bytes, .. } => "Too small, ${said_bytes(bytes)}"
         .TooBig { bytes, .. } => "Too large, ${said_bytes(bytes)}"
@@ -607,14 +607,14 @@ pub fn No.said(n: No) -> str {
         .Avoided { word } => "Avoided word: $word"
         .WrongSound { languages } => if languages.is_empty() { "Other audio language" } else { "Audio: ${std.text.join(languages, ", ")}" }
         .NobodyHasIt => "None available"
-        .NoGrabber => "No downloader for this kind"
+        .NoDownloader => "No downloader for this kind"
         .SetAside { said } => "Tried before: $said"
     }
 }
 pub fn Why.said(w: Why) -> str {
     match w {
-        .RightLook { look } => look.text()
-        .StandIn { look } => match look {
+        .RightResolution { resolution } => resolution.text()
+        .StandIn { resolution } => match resolution {
             .Some(l) => "Only ${l.text()}"
             .None => "Resolution unknown"
         }

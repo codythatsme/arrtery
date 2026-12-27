@@ -5,10 +5,10 @@ use super::shell::scroller;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::charts::{days, share};
-use crate::look::parts::{Button, Loud, back, beat, chip, chips, empty, facts, halted, poster, progress, sign};
-use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route, Whose};
+use crate::theme::charts::{days, share};
+use crate::theme::parts::{Button, Loud, back, beat, chip, chips, empty, facts, halted, poster, progress, sign};
+use crate::theme::{Theme, icons, motion, type_};
 use crate::words;
 use rune::{El, Transition, Tx, col, el, row, text};
 
@@ -79,18 +79,18 @@ fn room(player: &str) -> &str {
 }
 
 /// Everybody who is watching, each with how far they are, where, and how it gets there.
-pub fn now(m: &Model, l: &Look, now: i64, inside: f32) -> Option<El> {
-    let all = m.now.value.as_ref().filter(|n| !n.sittings.is_empty())?;
+pub fn now(m: &Model, l: &Theme, now: i64, inside: f32) -> Option<El> {
+    let all = m.now.value.as_ref().filter(|n| !n.playbacks.is_empty())?;
     let gap = if l.wide { 40.0 } else { 26.0 };
-    let columns = all.sittings.len().min((inside / 340.0) as usize).clamp(1, 3);
+    let columns = all.playbacks.len().min((inside / 340.0) as usize).clamp(1, 3);
     let w = if columns == 1 { inside.min(720.0) } else { ((inside - gap * (columns as f32 - 1.0)) / columns as f32).floor() };
     let list = row().role("list").label("Watching now").w_full().flex_wrap().gap(gap).items_start();
-    let list = list.children(all.sittings.iter().map(|s| sitting(m, l, s, now, w)).collect::<Vec<_>>());
+    let list = list.children(all.playbacks.iter().map(|s| playback(m, l, s, now, w)).collect::<Vec<_>>());
     Some(col().key("watching").w_full().gap(18.0).child(l.heading("Watching now")).child(list))
 }
 
-fn sitting(m: &Model, l: &Look, s: &Sitting, now: i64, w: f32) -> El {
-    let key = format!("sitting-{}", s.id);
+fn playback(m: &Model, l: &Theme, s: &Playback, now: i64, w: f32) -> El {
+    let key = format!("playback-{}", s.id);
     let open = m.hand.is_open(&key);
     // It goes on between two words from the server.
     let since = if s.paused { 0 } else { u64::try_from((now - m.now_at).clamp(0, 3600)).unwrap_or(0) * 1000 };
@@ -180,7 +180,7 @@ fn long(minutes: u32) -> String {
     if minutes < 120 { words::length(minutes) } else { words::count(i64::from((minutes + 30) / 60), "hour") }
 }
 
-pub fn view(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
+pub fn view(m: &Model, l: &Theme, now: i64, whose: Whose) -> El {
     let page = |page: El| {
         let up = m.route.up();
         let words = if let Whose::Title(_) = whose { "Back to the title" } else { "Back to the front page" };
@@ -237,12 +237,12 @@ pub fn view(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
     page(out.child(history(m, l, now, whose)))
 }
 
-fn section(l: &Look, words: &'static str, body: El) -> El {
+fn section(l: &Theme, words: &'static str, body: El) -> El {
     col().key(words).w_full().gap(14.0).child(l.heading(words)).child(body)
 }
 
 /// A bar that leads to more about the thing it is.
-fn leading(l: &Look, key: String, label: String, face: El, to: Route) -> El {
+fn leading(l: &Theme, key: String, label: String, face: El, to: Route) -> El {
     col().key(key).role("listitem").w_full().child(
         row()
             .key("open")
@@ -263,7 +263,7 @@ fn leading(l: &Look, key: String, label: String, face: El, to: Route) -> El {
 }
 
 /// With one person there is nothing to hold against each other.
-fn by_person(l: &Look, t: &PlayTotals) -> Option<El> {
+fn by_person(l: &Theme, t: &PlayTotals) -> Option<El> {
     let most = t.people.iter().map(|p| p.minutes).max().filter(|m| *m > 0)?;
     if t.people.len() < 2 {
         return None;
@@ -283,7 +283,7 @@ fn by_person(l: &Look, t: &PlayTotals) -> Option<El> {
     Some(section(l, "By person", list))
 }
 
-fn by_title(m: &Model, l: &Look, t: &PlayTotals) -> Option<El> {
+fn by_title(m: &Model, l: &Theme, t: &PlayTotals) -> Option<El> {
     let most = t.titles.iter().map(|p| p.minutes).max().filter(|m| *m > 0)?;
     if t.titles.len() < 2 {
         return None;
@@ -309,8 +309,8 @@ fn by_title(m: &Model, l: &Look, t: &PlayTotals) -> Option<El> {
     Some(section(l, "By title", list).child_if(more))
 }
 
-/// One sitting after the other, under the day it was.
-fn history(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
+/// One playback after the other, under the day it was.
+fn history(m: &Model, l: &Theme, now: i64, whose: Whose) -> El {
     let out = col().key("history").w_full().gap(20.0);
     let out = if let Whose::Title(_) = whose { out } else { out.child(l.heading("Watched")) };
     let Some(all) = &m.plays.value else {
@@ -344,7 +344,7 @@ fn history(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
     out
 }
 
-fn play(m: &Model, l: &Look, p: &Play, whose: Whose) -> El {
+fn play(m: &Model, l: &Theme, p: &Play, whose: Whose) -> El {
     let far = match (p.ended, p.finished, p.percent) {
         (None, ..) => "watching now".to_owned(),
         (_, true, _) => "finished".into(),

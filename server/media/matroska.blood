@@ -129,7 +129,7 @@ fn Matroska.read_info(mut m: Matroska, mut w: Window, info: Element) needs { Byt
 
 fn Matroska.read_track(mut m: Matroska, mut w: Window, track: Element) needs { Bytes } fails { Unread } {
     let (kind, codec, language, tag, name) = (0u64, "", "", "", "")
-    let (forced, deaf, blind, commentary, locked) = (false, false, false, false, false)
+    let (forced, sdh, blind, commentary, locked) = (false, false, false, false, false)
     let (width, height, rate, moves, vision, channels) = (0u64, 0u64, 0u64, 0u64, false, 1u64)
     let secret: Vec<u8> = []              // what the codec keeps for itself
     each_in<Unread>(mut w, track.body, track.end()) { mut w, e =>
@@ -140,7 +140,7 @@ fn Matroska.read_track(mut m: Matroska, mut w: Window, track: Element) needs { B
             0x22B59D => tag = e.text(mut w)?
             0x536E => name = e.text(mut w)?
             0x55AA => forced = e.number(mut w)? == 1
-            0x55AB => deaf = e.number(mut w)? == 1
+            0x55AB => sdh = e.number(mut w)? == 1
             0x55AC => blind = e.number(mut w)? == 1
             0x55AF => commentary = e.number(mut w)? == 1
             0x23E383 => {
@@ -192,7 +192,7 @@ fn Matroska.read_track(mut m: Matroska, mut w: Window, track: Element) needs { B
             m.v.light = if vision { .DolbyVision } else { light_of(moves) }
         }
         2 => m.v.sounds.push(Sound { language: speaks, codec: matroska_sound(codec), channels: small(channels), name, commentary, described: blind })
-        17 => m.v.captions.push(Captions { language: speaks, codec: matroska_words(codec), name, forced, for_deaf: deaf, commentary })
+        17 => m.v.captions.push(Captions { language: speaks, codec: matroska_words(codec), name, forced, for_sdh: sdh, commentary })
         _ => {}
     }
 }

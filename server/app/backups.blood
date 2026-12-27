@@ -24,43 +24,43 @@ fn is_backup(name: str) -> bool { is_of_a_day(name) || (name.len() == "arrtery-2
 
 /// Writes one, and reads it through. A copy that is no good does not stay, and one that was there under the same name is
 /// only replaced by a whole one.
-fn copy_checked(to: str) needs { native.Db, native.C, native.Disk, std.sys.Fs } fails { Hitch } {
+fn copy_checked(to: str) needs { native.Db, native.C, native.Disk, std.sys.Fs } fails { StartupError } {
     let fresh = "$to.new"
     try {
         native.backup(fresh)?
         let wrong = provide { native.Db.Open(fresh, .{ read_only: true, readers: 1 }) } { store.wrong_with_it()? }
-        if wrong != "" { fail Hitch { said: "The backup is damaged: $wrong. Check the disk." } }
+        if wrong != "" { fail StartupError { said: "The backup is damaged: $wrong. Check the disk." } }
         native.Disk.rename(fresh, to, true)?
         native.Disk.settle(std.path.parent(to) ?? "/")?
     } catch {
-        native.DbTrouble { said, .. } => {
+        native.DbError { said, .. } => {
             std.sys.Fs.remove(fresh) ?? ()
-            fail Hitch { said }
+            fail StartupError { said }
         }
-        native.DiskTrouble { said, .. } => {
+        native.DiskError { said, .. } => {
             std.sys.Fs.remove(fresh) ?? ()
-            fail Hitch { said }
+            fail StartupError { said }
         }
-        Hitch { said } => {
+        StartupError { said } => {
             std.sys.Fs.remove(fresh) ?? ()
-            fail Hitch { said }
+            fail StartupError { said }
         }
     }
 }
 /// Makes the folder for them if it is arrtery's own. One that the owner named has to be there: an empty place where a disk
 /// belongs is no backup.
-fn ready_folder(home: str, named: str) -> str needs { std.sys.Fs, native.Disk } fails { Hitch } {
+fn ready_folder(home: str, named: str) -> str needs { std.sys.Fs, native.Disk } fails { StartupError } {
     let folder = if named == "" { own_backups(home) } else { named.clone() }
-    if named == "" && !(std.sys.Fs.exists(folder) ?? false) { std.sys.Fs.create_dir_mode(folder, 0o700) catch { std.sys.IoError { kind, .. } => fail Hitch { said: "Cannot create $folder: $kind" } } }
+    if named == "" && !(std.sys.Fs.exists(folder) ?? false) { std.sys.Fs.create_dir_mode(folder, 0o700) catch { std.sys.IoError { kind, .. } => fail StartupError { said: "Cannot create $folder: $kind" } } }
     let g = look_at(folder, "backups")
-    if !g.there { fail Hitch { said: "Folder $folder not found. Check the path and make sure the backup disk is connected." } }
-    if !g.writable { fail Hitch { said: "No permission to write in $folder. Choose a writable backup folder." } }
-    if g.doubt != "" && named != "" { fail Hitch { said: g.doubt } }
+    if !g.there { fail StartupError { said: "Folder $folder not found. Check the path and make sure the backup disk is connected." } }
+    if !g.writable { fail StartupError { said: "No permission to write in $folder. Choose a writable backup folder." } }
+    if g.doubt != "" && named != "" { fail StartupError { said: g.doubt } }
     folder
 }
 
 /// While arrtery only looks it writes nowhere but in its own folder.
-fn folder_now(p: store.BackupPlan) -> str needs { Looking } { if Looking.only() { "" } else { p.folder.clone() } }
+fn folder_now(p: store.BackupPlan) -> str needs { DryRun } { if DryRun.only() { "" } else { p.folder.clone() } }
 
 // ---- by itself
 
@@ -69,23 +69,23 @@ const AGAIN_S: u64 = 3_600
 
 /// Whether it is time. The clock may have been set back.
 fn backup_due(p: store.BackupPlan, now: u64) -> bool {
-    if p.snag != "" && p.tried <= now && now < p.tried + AGAIN_S { return false }
+    if p.problem != "" && p.tried <= now && now < p.tried + AGAIN_S { return false }
     p.last == 0 || p.last > now || now >= p.last + DAY_S
 }
 
 /// Makes the one of the day, and throws the oldest of those away. What goes wrong is said in Settings, and in the log once.
-fn back_up(home: str, p: store.BackupPlan) needs { native.Db, Looking, native.C, native.Disk, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn back_up(home: str, p: store.BackupPlan) needs { native.Db, DryRun, native.C, native.Disk, ChangeFeed, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let now = Now.seconds()
-    let snag = try {
+    let problem = try {
         let folder = ready_folder(home, folder_now(p))?
         copy_checked("$folder/${name_of_day(now, Now.zone())}")?
         throw_old_away(folder, p.keep)
         ""
-    } catch { Hitch { said } => said }
-    if snag != "" && snag != p.snag { problem("Making a backup: $snag") }
-    if snag == "" && p.snag != "" { note("Backups work again") }
-    store.backed_up(now, snag)?
-    Bell.changed(["backups", "health"])
+    } catch { StartupError { said } => said }
+    if problem != "" && problem != p.problem { log_error("Backup failed: $problem") }
+    if problem == "" && p.problem != "" { log_info("Backups work again") }
+    store.backed_up(now, problem)?
+    ChangeFeed.changed(["backups", "health"])
 }
 fn throw_old_away(folder: str, keep: u64) needs { std.sys.Fs } {
     let days: Vec<str> = []
@@ -102,13 +102,13 @@ const PLAN_BACKUPS: u32 = 87
 const BACK_UP_NOW: u32 = 88
 
 /// `last` is when one was made that is whole, and `next` when the next is due. `backups` are those that lie there, newest first.
-@derive(std.Json) struct BackupsSaid { folder: str, named: bool, keep: u64, last: Option<u64>, next: Option<u64>, snag: Option<SnagSaid>, backups: Vec<BackupFile> }
+@derive(std.Json) struct BackupsSaid { folder: str, named: bool, keep: u64, last: Option<u64>, next: Option<u64>, problem: Option<ProblemSaid>, backups: Vec<BackupFile> }
 @derive(std.Json) struct BackupFile { name: str, at: u64, bytes: u64 }
 @derive(std.Json) struct BackupsTyped { folder: Option<str>, keep: Option<u64> }
 
-fn backup_snag(p: store.BackupPlan) -> Option<SnagSaid> { if p.snag == "" { .None } else { .Some(SnagSaid { cause: "storage", said: p.snag.clone(), until: .None }) } }
+fn backup_problem(p: store.BackupPlan) -> Option<ProblemSaid> { if p.problem == "" { .None } else { .Some(ProblemSaid { cause: "storage", said: p.problem.clone(), until: .None }) } }
 
-fn backups(home: str) -> http.Response needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+fn backups(home: str) -> http.Response needs { native.Db, std.sys.Fs } fails { native.DbError } {
     let p = store.backup_plan()?
     let folder = if p.folder == "" { own_backups(home) } else { p.folder.clone() }
     let all: Vec<BackupFile> = []
@@ -119,10 +119,10 @@ fn backups(home: str) -> http.Response needs { native.Db, std.sys.Fs } fails { n
     }
     all.sort_by { (a: BackupFile, b: BackupFile) -> std.Ordering => b.name.cmp(a.name) }
     all.truncate(100)
-    let next = if p.snag != "" { p.tried + AGAIN_S } else { p.last + DAY_S }
-    answer(BackupsSaid { folder, named: p.folder != "", keep: p.keep, last: if p.last == 0 { .None } else { .Some(p.last) }, next: if p.last == 0 && p.snag == "" { .None } else { .Some(next) }, snag: backup_snag(p), backups: all })
+    let next = if p.problem != "" { p.tried + AGAIN_S } else { p.last + DAY_S }
+    answer(BackupsSaid { folder, named: p.folder != "", keep: p.keep, last: if p.last == 0 { .None } else { .Some(p.last) }, next: if p.last == 0 && p.problem == "" { .None } else { .Some(next) }, problem: backup_problem(p), backups: all })
 }
-fn set_backups(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Calls, Bell, std.sys.Fs } fails { native.DbTrouble, No } {
+fn set_backups(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, TaskSignals, ChangeFeed, std.sys.Fs } fails { native.DbError, ApiError } {
     let b = body_of<BackupsTyped>(req)?
     let was = store.backup_plan()?
     let keep = b.keep ?? was.keep
@@ -131,51 +131,51 @@ fn set_backups(req: http.Request, home: str) -> http.Response needs { native.Db,
     while folder.len() > 1 && folder.ends_with("/") { folder = arrtery.cut(folder, 0, folder.len() - 1) }
     if folder != "" {
         if !folder.starts_with("/") || !one_line(folder) { fail bad("folder", "Enter a full path, such as /mnt/backups") }
-        for r in store.roots()? { if is_within(folder, r.path) { fail No { status: 422, code: "in_the_library", said: "That is inside your ${what_is_in(r.id)} folder. Choose another.", field: "folder" } } }
-        let _ = ready_folder(home, folder) catch { Hitch { said } => fail No { status: 422, code: "no_folder", said, field: "folder" } }
+        for r in store.roots()? { if is_within(folder, r.path) { fail ApiError { status: 422, code: "in_the_library", said: "That is inside your ${what_is_in(r.id)} folder. Choose another.", field: "folder" } } }
+        let _ = ready_folder(home, folder) catch { StartupError { said } => fail ApiError { status: 422, code: "no_folder", said, field: "folder" } }
         if folder == own_backups(home) { folder = "" }
     }
     store.plan_backups(folder, keep)?
     // The first one in a new folder shows whether it works, while somebody is still looking.
-    Calls.wake(UPKEEP)
-    Bell.changed(["backups", "health"])
+    TaskSignals.wake(UPKEEP)
+    ChangeFeed.changed(["backups", "health"])
     backups(home)?
 }
 /// One that stays until somebody deletes it.
-fn back_up_now(home: str) -> http.Response needs { native.Db, Looking, native.C, native.Disk, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn back_up_now(home: str) -> http.Response needs { native.Db, DryRun, native.C, native.Disk, ChangeFeed, Now, std.sys.Fs } fails { native.DbError, ApiError } {
     let p = store.backup_plan()?
     try {
         let folder = ready_folder(home, folder_now(p))?
         copy_checked("$folder/${name_of_moment(Now.seconds(), Now.zone())}")?
-    } catch { Hitch { said } => fail No { status: 422, code: "no_backup", said } }
+    } catch { StartupError { said } => fail ApiError { status: 422, code: "no_backup", said } }
     store.backed_up(Now.seconds(), "")?
-    Bell.changed(["backups", "health"])
+    ChangeFeed.changed(["backups", "health"])
     backups(home)?
 }
 
 // ---- by hand
 
-const HOLDS_KEYS: str = "It has the keys and passwords of everything you connected, so keep it where only you can read it."
+const HOLDS_KEYS: str = "It contains the keys and passwords of your connections. Keep it private."
 
-fn backup_by_hand(home: str, to: Option<str>) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
+fn backup_by_hand(home: str, to: Option<str>) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
     its_folder(home)?
     let file = provide { native.Db.Open("$home/arrtery.db", .{ read_only: true, readers: 1 }), native.Disk.Real, Now.Of("") } {
-        if !store.is_arrterys()? { fail Hitch { said: "$home/arrtery.db is not arrtery's." } }
+        if !store.is_arrterys()? { fail StartupError { said: "$home/arrtery.db is not an arrtery database." } }
         let name = name_of_moment(Now.seconds(), Now.zone())
         let there = match to {
             .Some(t) if t != "" => if follows_to_folder(t) { "${without_slash(t)}/$name" } else { t.clone() }
             _ => "${ready_folder(home, store.backup_plan()?.folder)?}/$name"
         }
-        if std.sys.Fs.exists(there) ?? false { fail Hitch { said: "There is a $there already. Nothing was written over." } }
+        if std.sys.Fs.exists(there) ?? false { fail StartupError { said: "$there already exists." } }
         copy_checked(there)?
         there
     } catch {
-        native.DbTrouble { said, .. } => fail Hitch { said }
-        Hitch { said } => fail Hitch { said }
+        native.DbError { said, .. } => fail StartupError { said }
+        StartupError { said } => fail StartupError { said }
     }
-    say("Everything arrtery knows is in $file (${size_said(file)}).")
+    say("Backup written: $file (${size_said(file)})")
     say(HOLDS_KEYS)
-    say("Your films and shows are not in it. To put it back: arrtery restore ${quoted(file)}")
+    say("Films and shows are not included. Restore: arrtery restore ${quoted(file)}")
     0
 }
 fn follows_to_folder(path: str) -> bool needs { std.sys.Fs } { (try follow(path)) is .Ok(s) && s.kind == .Dir }
@@ -193,28 +193,28 @@ fn quoted(path: str) -> str {
 }
 
 /// Whether arrtery only looks, going by this database. `.None`: it cannot be read.
-fn only_looks_in(db: str) -> Option<bool> needs { std.sys.Host, native.C } {
-    provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { .Some(store.setting(ONLY_LOOK)? is .Some(_)) } catch { native.DbTrouble { .. } => .None }
+fn dry_run_in(db: str) -> Option<bool> needs { std.sys.Host, native.C } {
+    provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { .Some(store.setting(DRY_RUN)? is .Some(_)) } catch { native.DbError { .. } => .None }
 }
 /// Puts one back. Everything is made ready and proven beside the old database before anything of that is touched, and what
 /// was there stays under another name.
-fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
-    if !(std.sys.Fs.exists(file) ?? false) { fail Hitch { said: "There is no $file." } }
+fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
+    if !(std.sys.Fs.exists(file) ?? false) { fail StartupError { said: "$file not found." } }
     if std.sys.Fs.exists(home) ?? false { not_somebody_elses(home)? }
     let lock = take_home(home)?
     defer std.sys.Fs.close_quiet(move lock)
     let (db, fresh) = ("$home/arrtery.db", "$home/arrtery.db.restoring")
-    if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail Hitch { said: "That is the database arrtery uses already." } }
+    if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail StartupError { said: "That is the database in use." } }
     // Whoever wanted nothing touched still wants that. It is no fact that an older database knows better.
     let there = std.sys.Fs.exists(db) ?? true
-    let looked: Option<bool> = if there { only_looks_in(db) } else { .Some(false) }
+    let looked: Option<bool> = if there { dry_run_in(db) } else { .Some(false) }
     let aside = provide { native.Disk.Real, Now.Of("") } {
         // What an earlier attempt left behind would be taken for a part of this one.
         for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }
         provide { native.Db.Open(file, .{ read_only: true, readers: 1 }) } {
             let wrong = store.wrong_with_it()?
-            if wrong != "" { fail Hitch { said: "$file is damaged: $wrong. Nothing was changed. Try an older one." } }
-            if !store.is_laid_out()? { fail Hitch { said: "$file is not a backup that this arrtery can use. Nothing was changed." } }
+            if wrong != "" { fail StartupError { said: "$file is damaged: $wrong. Nothing was changed. Try an older backup." } }
+            if !store.is_laid_out()? { fail StartupError { said: "$file is not a backup this version can use. Nothing was changed." } }
             native.backup(fresh)?
         }
         let pictures: Vec<str> = []
@@ -222,11 +222,11 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         let held = provide { native.Db.Open(fresh, .{}) } {
             let keys = store.settle_restored(pictures)?
             let h = store.holds()?
-            let looked_then = store.setting(ONLY_LOOK)? is .Some(_)
-            if looked == .Some(true) && !looked_then { store.set(ONLY_LOOK, "yes")? }
-            say("In $file are ${h.titles} titles, ${h.files} videos that were in your folders, and ${h.connections} connections.")
-            if store.owner()? is .Some(o) { say("You sign in as ${o.name}, with the password you had then. Every browser is signed out, also those that were signed in then.") }
-            if !keys.is_empty() { say("These keys of other programs work again, also if you had ended one of them since: ${std.text.join(keys, ", ")}. Settings has them.") }
+            let looked_then = store.setting(DRY_RUN)? is .Some(_)
+            if looked == .Some(true) && !looked_then { store.set(DRY_RUN, "yes")? }
+            say("$file: ${h.titles} titles, ${h.files} videos, ${h.connections} connections")
+            if store.owner()? is .Some(o) { say("Sign in as ${o.name} with the password from the backup. All browsers are signed out.") }
+            if !keys.is_empty() { say("API keys from the backup work again, including any revoked since: ${std.text.join(keys, ", ")}") }
             match looked {
                 .Some(true) => if !looked_then { say("Dry run stays on. It was off in the backup.") }
                 .Some(false) => if looked_then { say("Dry run is on, as in the backup.") }
@@ -234,7 +234,7 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
             }
             h
         }
-        if std.sys.Fs.exists("$fresh-wal") ?? true { fail Hitch { said: "The copy could not be finished. Nothing was changed. Is the disk full?" } }
+        if std.sys.Fs.exists("$fresh-wal") ?? true { fail StartupError { said: "Copy not finished. Nothing was changed. Check the free disk space." } }
         let aside = ""
         if std.sys.Fs.exists(db) ?? true {
             let front = "$home/arrtery-replaced-${stamp(Now.seconds(), Now.zone())}"
@@ -252,15 +252,15 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         }
         native.Disk.rename(fresh, db, true)?
         native.Disk.settle(home)?
-        if held.last is .Some(at) { say("The last thing it remembers is of ${day_text(at / 86_400)}. Whatever changed in your folders since then, arrtery finds by itself.") }
+        if held.last is .Some(at) { say("Backup from ${day_text(at / 86_400)}. Later changes in your folders are found automatically.") }
         aside
     } catch {
-        native.DbTrouble { said, .. } => fail Hitch { said: "$said Nothing was changed." }
-        native.DiskTrouble { said, .. } => fail Hitch { said }
-        Hitch { said } => fail Hitch { said }
+        native.DbError { said, .. } => fail StartupError { said: "$said Nothing was changed." }
+        native.DiskError { said, .. } => fail StartupError { said }
+        StartupError { said } => fail StartupError { said }
     }
-    if aside != "" { say("What was there before is in $aside. It has your keys too: delete it when you do not need it any more.") }
-    say("Now start arrtery.")
+    if aside != "" { say("The replaced database is in $aside. It contains your keys: delete it when no longer needed.") }
+    say("Done. Start arrtery.")
     0
 }
 
@@ -272,8 +272,8 @@ fn way_back(home: str) -> str needs { std.sys.Fs } {
     for e in std.sys.Fs.list(folder) ?? [] { if e.kind == .File && is_backup(e.name) { all.push(e.name.clone()) } }
     // The moment is in the name, so that the alphabet sorts them. One made by hand goes behind that of its day.
     all.sort()
-    let command = if all.try_pop() is .Some(name) { "The newest backup in arrtery's own folder: arrtery restore ${quoted("$folder/$name")} --home ${quoted(home)}" } else { "There is no backup in $folder. If you have one elsewhere: arrtery restore FILE --home ${quoted(home)}" }
-    "Nothing in your folders is lost. $command If you named another folder for backups in Settings, there may be a newer one."
+    let command = if all.try_pop() is .Some(name) { "Restore the newest backup: arrtery restore ${quoted("$folder/$name")} --home ${quoted(home)}" } else { "No backup in $folder. Restore another: arrtery restore FILE --home ${quoted(home)}" }
+    "Your library is not affected. $command There may be a newer one if you set another backup folder."
 }
 /// Whether there is no log beside a database. After arrtery was killed there is one, and a sound database takes it in when
 /// it is opened and closed. A damaged one is not touched: what is in its log may be all that somebody can still save.
@@ -284,6 +284,6 @@ fn is_one_file(db: str) -> bool needs { native.C, std.sys.Fs } {
         let wrong = provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { store.wrong_with_it()? }
         if wrong != "" { return false }
         provide { native.Db.Open(db, .{ readers: 1 }) } { let _ = store.is_arrterys()? }
-    } catch { native.DbTrouble { .. } => return false }
+    } catch { native.DbError { .. } => return false }
     !(std.sys.Fs.exists(log) ?? true)
 }

@@ -1,14 +1,14 @@
 /// The same layer over the real libcurl, against the two sites of tools/mock.
 namespace newznab
 
-fn mock_kit(base: str, site: str, key: str) -> arrtery.Kit {
-    let k = kit()
+fn mock_config(base: str, site: str, key: str) -> arrtery.PartConfig {
+    let k = config()
     k.settings.insert("address", "$base/$site/")
     k.settings.insert("key", key.clone())
     k
 }
 /// Everything a query finds, whatever it takes.
-fn all_of(q: arrtery.Query) -> Vec<arrtery.Offer> needs { arrtery.Source } fails { arrtery.Snag } {
+fn all_of(q: arrtery.Query) -> Vec<arrtery.Offer> needs { arrtery.Source } fails { arrtery.Problem } {
     let out: Vec<arrtery.Offer> = []
     let after = ""
     for _ in 0..30 {
@@ -24,7 +24,7 @@ fn number_in(text: str, key: str) -> str {
     let rest: str = text[at + key.len() + 4..].clone()
     rest.split(",")[0].replace("\"", "").trim()
 }
-fn wanted(base: str, key: str, want: arrtery.Want, names: Vec<str>) -> arrtery.Query needs { arrtery.Web } fails { arrtery.Snag } {
+fn wanted(base: str, key: str, want: arrtery.QueryKind, names: Vec<str>) -> arrtery.Query needs { arrtery.Web } fails { arrtery.Problem } {
     let about = mock.look(base, "titles/$key")?
     let ids: Vec<arrtery.Pair> = [arrtery.Pair { key: "tvdb", value: number_in(about, "tvdb") }, arrtery.Pair { key: "imdb", value: number_in(about, "imdb") }]
     arrtery.Query { want: want.clone(), names: names.clone(), ids, year: .Some(sites.number(number_in(about, "year")).to_u32()) }
@@ -38,9 +38,9 @@ test "two mock sites find the same post, each in its own way, and it is known to
             let season = wanted(base, "kettle-and-co", .Season { season: 2 }, ["Kettle & Co."])?
             let episode = wanted(base, "sable-junction", .Episode { season: 3, episode: 6 }, ["Sable Junction"])?
             let evening = wanted(base, "late-with-odalys", .Day { date: "2026-12-22" }, ["Late with Odalys Finch"])?
-            let (here, there): (Vec<arrtery.Parcel>, Vec<arrtery.Parcel>) = ([], [])
+            let (here, there): (Vec<arrtery.Payload>, Vec<arrtery.Payload>) = ([], [])
             for (site, key) in [("newznab", "mock-newznab-key"), ("newznab2", "mock-lantern-key")] {
-                provide { Newznab(mock_kit(base, site, key)) } {
+                provide { Newznab(mock_config(base, site, key)) } {
                     let films = all_of(film)?
                     assert films.len() >= 4 && films.all({ o => o.title.starts_with("Copperwing.2025") && o.bytes > 100_000_000 && o.posted > 1_700_000_000 && o.kind == KIND })
                     let whole = all_of(season)?
@@ -50,7 +50,7 @@ test "two mock sites find the same post, each in its own way, and it is known to
                     let name = "Copperwing.2025.720p.WEB-DL.DDP5.1.H.264-KITE"
                     let .Some(o) = films.find({ o => o.title == name }) else { fail std.NotFound {} }
                     if site == "newznab" { here.push(arrtery.Source.fetch(o.key)?) } else { there.push(arrtery.Source.fetch(o.key)?) }
-                    let lost: Option<arrtery.Parcel> = try arrtery.Source.fetch("nothing-is-called-this")
+                    let lost: Option<arrtery.Payload> = try arrtery.Source.fetch("nothing-is-called-this")
                     assert lost is .None
 
                     // What is new, twice, with an hour between.
@@ -64,14 +64,14 @@ test "two mock sites find the same post, each in its own way, and it is known to
             }
             assert here[0].prints.any({ p => there[0].prints.contains(p) }) && here[0].prints != there[0].prints
 
-            provide { Newznab(mock_kit(base, "newznab", "wrong")) } { assert (try arrtery.Source.find(film, "")) is .Err(arrtery.Snag { cause: .Login, .. }) }
-            provide { Newznab(mock_kit(base, "newznab", "mock-newznab-key")) } {
+            provide { Newznab(mock_config(base, "newznab", "wrong")) } { assert (try arrtery.Source.find(film, "")) is .Err(arrtery.Problem { cause: .Login, .. }) }
+            provide { Newznab(mock_config(base, "newznab", "mock-newznab-key")) } {
                 mock.tell(base, "limits", "{\"service\": \"newznab\", \"searches\": 1, \"grabs\": 0}")?
-                assert arrtery.Source.find(film, "")?.spent == .Some(arrtery.Spent { used: 1, per_day: 1 })
+                assert arrtery.Source.find(film, "")?.spent == .Some(arrtery.QueryQuota { used: 1, per_day: 1 })
                 assert (try arrtery.Source.find(film, "")) is .Err(s) && s.cause == .Offline && s.until > 1_700_000_000
                 for how in ["busy", "error", "away"] {
                     mock.tell(base, "trouble", "{\"service\": \"newznab\", \"how\": \"$how\"}")?
-                    assert (try arrtery.Source.find(film, "")) is .Err(arrtery.Snag { cause: .Offline, .. })
+                    assert (try arrtery.Source.find(film, "")) is .Err(arrtery.Problem { cause: .Offline, .. })
                 }
             }
             assert mock.look(base, "requests?unknown=1")?.trim() == "[]"

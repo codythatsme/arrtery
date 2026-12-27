@@ -1,8 +1,8 @@
 /// The disk calls that filing needs and `std.sys.Fs` does not have, or not in this shape.
 namespace native
 
-@derive(Eq, Show) pub struct DiskTrouble { why: DiskWhy, said: str }
-@derive(Copy, Eq, Show) pub enum DiskWhy {
+@derive(Eq, Show) pub struct DiskError { why: DiskErrorKind, said: str }
+@derive(Copy, Eq, Show) pub enum DiskErrorKind {
     Missing     // the file, or the folder it should go in
     Taken       // something has that name already
     Full
@@ -17,53 +17,54 @@ namespace native
     Unclear
 }
 
-pub fn DiskTrouble.snag(t: DiskTrouble) -> arrtery.Snag {
+pub fn DiskError.problem(t: DiskError) -> arrtery.Problem {
     let cause: arrtery.Cause = match t.why {
         .Refused | .TooLarge => .Setup
-        .Unclear | .Unfit | .Stopped => .Unclear
+        .Unclear | .Unfit => .Unclear
+        .Stopped => .Stopping
         .Missing | .Taken | .Full | .Apart | .Away | .Changed | .Busy => .Storage
     }
-    arrtery.Snag { cause, said: t.said.clone() }
+    arrtery.Problem { cause, said: t.said.clone() }
 }
 
-@derive(Copy, Eq, Show) pub struct Room { free: u64, total: u64 }
+@derive(Copy, Eq, Show) pub struct DiskSpace { free: u64, total: u64 }
 @derive(Copy) pub struct Copying { priv k: u64, priv total: u64 }
 /// A file that is open for reading. `bytes`: how large it was then.
 @derive(Copy) pub struct Reading { priv h: i64, bytes: u64 }
 
 pub shareable service Disk {
     /// What arrtery may still write there, and the size of the disk.
-    fn room(path: str) -> Room fails { DiskTrouble }
+    fn room(path: str) -> DiskSpace fails { DiskError }
     /// Whether arrtery could put something in this folder, going by its permissions. Nothing is written to find out.
-    fn may_write(path: str) -> bool fails { DiskTrouble }
+    fn may_write(path: str) -> bool fails { DiskError }
     /// Whether a link or a rename between the two should work. Both must exist. Some disks still say `Apart`.
-    fn together(a: str, b: str) -> bool fails { DiskTrouble }
+    fn together(a: str, b: str) -> bool fails { DiskError }
     /// A second name for a file, taking no space.
-    fn link(from: str, to: str) fails { DiskTrouble }
+    fn link(from: str, to: str) fails { DiskError }
     /// In one step: at any moment the file has one name or the other. Unless `over`, what is there already stays and
     /// this is `Taken`.
-    fn rename(from: str, to: str, over: bool) fails { DiskTrouble }
+    fn rename(from: str, to: str, over: bool) fails { DiskError }
     /// After this a power cut cannot undo what was done to this file, or to the names in this folder.
-    fn settle(path: str) fails { DiskTrouble }
+    fn settle(path: str) fails { DiskError }
     /// Makes one folder, with the rights of the one it goes in, which must be there. True: it was not there before.
-    fn folder(path: str) -> bool fails { DiskTrouble }
+    fn folder(path: str) -> bool fails { DiskError }
     /// Lets everybody read and write a file who may do that in its folder. What a downloader leaves behind is often
     /// its own alone. Where a disk knows no such rights nothing happens.
-    fn fit(path: str) fails { DiskTrouble }
+    fn fit(path: str) fails { DiskError }
     /// A file, a link and never what it leads to, or a folder with nothing in it. False: it was not there.
-    fn remove(path: str) -> bool fails { DiskTrouble }
+    fn remove(path: str) -> bool fails { DiskError }
 
     /// Opens a file. Say `read_end` when done. `follow`: also when its name is a link. `pieces`: only some of it is
     /// wanted, so nobody needs to fetch what comes behind.
-    fn read_begin(path: str, follow: bool, pieces: bool) -> Reading fails { DiskTrouble }
+    fn read_begin(path: str, follow: bool, pieces: bool) -> Reading fails { DiskError }
     /// `n` bytes from `at` on, and fewer only where the file ends.
-    fn read_some(r: Reading, at: u64, n: u64) -> Vec<u8> fails { DiskTrouble }
+    fn read_some(r: Reading, at: u64, n: u64) -> Vec<u8> fails { DiskError }
     fn read_end(r: Reading)
 
     // For `copy`, which is what everybody else uses.
-    fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble }
-    fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskTrouble }
-    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble }
+    fn copy_begin(from: str, to: str) -> Copying fails { DiskError }
+    fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskError }
+    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskError }
 }
 
 priv const PIECE: u64 = 67_108_864
@@ -71,14 +72,14 @@ priv const PIECE: u64 = 67_108_864
 /// Copies a file to a new name. Where the disk can share the blocks this takes no time and no space. `tell` hears how
 /// far it is, and stops it by answering false. When this returns the copy is whole and safe on the disk; when it
 /// fails there is none. A crash on the way leaves a part of it, so copy to a name of arrtery's own and rename.
-pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { Disk } fails { DiskTrouble } {
+pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { Disk } fails { DiskError } {
     let k = Disk.copy_begin(from, to)?
     let whole = false
     defer { if !whole { Disk.copy_end(k, to, false) ?? () } }
     let done = 0u64
     loop {
         done = Disk.copy_some(k, to, PIECE)?
-        if !tell(done, k.total) { fail DiskTrouble { why: .Stopped, said: "Copying to $to was stopped." } }
+        if !tell(done, k.total) { fail DiskError { why: .Stopped, said: "Copying to $to was stopped." } }
         if done >= k.total { break }
     }
     whole = true
@@ -87,7 +88,7 @@ pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { 
 
 /// Whether two files hold the same bytes. It reads both side by side, to the first difference. `go_on` is asked every
 /// few megabytes, because films are large and disks are slow.
-pub fn same_bytes(a: str, b: str, go_on: |u64| -> bool from {}) -> bool needs { Disk } fails { DiskTrouble } {
+pub fn same_bytes(a: str, b: str, go_on: |u64| -> bool from {}) -> bool needs { Disk } fails { DiskError } {
     let x = Disk.read_begin(a, false, false)?
     defer Disk.read_end(x)
     let y = Disk.read_begin(b, false, false)?
@@ -98,7 +99,7 @@ pub fn same_bytes(a: str, b: str, go_on: |u64| -> bool from {}) -> bool needs { 
         let (p, q) = (Disk.read_some(x, at, PIECE_READ)?, Disk.read_some(y, at, PIECE_READ)?)
         if p.is_empty() || p != q { return false }
         at += p.len()
-        if !go_on(at) { fail DiskTrouble { why: .Stopped, said: "Comparing $a with $b was stopped." } }
+        if !go_on(at) { fail DiskError { why: .Stopped, said: "Comparing $a with $b was stopped." } }
     }
     true
 }
@@ -106,21 +107,21 @@ priv const PIECE_READ: u64 = 4_194_304
 
 /// The disks of this machine.
 pub layer Disk.Real: Disk needs { C } {
-    fn room(path: str) -> Room fails { DiskTrouble } { real_room(path)? }
-    fn may_write(path: str) -> bool fails { DiskTrouble } { real_may_write(path)? }
-    fn together(a: str, b: str) -> bool fails { DiskTrouble } { real_together(a, b)? }
-    fn link(from: str, to: str) fails { DiskTrouble } { real_link(from, to)? }
-    fn rename(from: str, to: str, over: bool) fails { DiskTrouble } { real_rename(from, to, over)? }
-    fn settle(path: str) fails { DiskTrouble } { real_settle(path)? }
-    fn folder(path: str) -> bool fails { DiskTrouble } { real_folder(path)? }
-    fn fit(path: str) fails { DiskTrouble } { real_fit(path)? }
-    fn remove(path: str) -> bool fails { DiskTrouble } { real_remove(path)? }
-    fn read_begin(path: str, follow: bool, pieces: bool) -> Reading fails { DiskTrouble } { real_read_begin(path, follow, pieces)? }
-    fn read_some(r: Reading, at: u64, n: u64) -> Vec<u8> fails { DiskTrouble } { real_read_some(r, at, n)? }
+    fn room(path: str) -> DiskSpace fails { DiskError } { real_room(path)? }
+    fn may_write(path: str) -> bool fails { DiskError } { real_may_write(path)? }
+    fn together(a: str, b: str) -> bool fails { DiskError } { real_together(a, b)? }
+    fn link(from: str, to: str) fails { DiskError } { real_link(from, to)? }
+    fn rename(from: str, to: str, over: bool) fails { DiskError } { real_rename(from, to, over)? }
+    fn settle(path: str) fails { DiskError } { real_settle(path)? }
+    fn folder(path: str) -> bool fails { DiskError } { real_folder(path)? }
+    fn fit(path: str) fails { DiskError } { real_fit(path)? }
+    fn remove(path: str) -> bool fails { DiskError } { real_remove(path)? }
+    fn read_begin(path: str, follow: bool, pieces: bool) -> Reading fails { DiskError } { real_read_begin(path, follow, pieces)? }
+    fn read_some(r: Reading, at: u64, n: u64) -> Vec<u8> fails { DiskError } { real_read_some(r, at, n)? }
     fn read_end(r: Reading) { C.disk_read_end(r.h) }
-    fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble } { real_copy_begin(from, to)? }
-    fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskTrouble } { real_copy_some(k, to, most)? }
-    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } { real_copy_end(k, to, if keep { 1 } else { 0 })? }
+    fn copy_begin(from: str, to: str) -> Copying fails { DiskError } { real_copy_begin(from, to)? }
+    fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskError } { real_copy_some(k, to, most)? }
+    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskError } { real_copy_end(k, to, if keep { 1 } else { 0 })? }
 }
 
 /// For tests: real files below `top`, a temporary folder, where every folder directly in it is a disk of its own with
@@ -128,35 +129,35 @@ pub layer Disk.Real: Disk needs { C } {
 pub layer Disk.Mock(top: str): Disk, Drives needs { C } {
     let free: std.sync.Mutex<Map<str, u64>> = std.sync.Mutex.new<Map<str, u64>>(Map.new())
     defer forget_drives(move free)
-    fn room(path: str) -> Room fails { DiskTrouble } {
+    fn room(path: str) -> DiskSpace fails { DiskError } {
         real_room(path)?
-        Room { free: free_on(free, drive_of(top, path)), total: MOCK_TOTAL }
+        DiskSpace { free: free_on(free, drive_of(top, path)), total: MOCK_TOTAL }
     }
-    fn may_write(path: str) -> bool fails { DiskTrouble } { real_may_write(path)? }
-    fn together(a: str, b: str) -> bool fails { DiskTrouble } { real_together(a, b)? && drive_of(top, a) == drive_of(top, b) }
-    fn link(from: str, to: str) fails { DiskTrouble } {
+    fn may_write(path: str) -> bool fails { DiskError } { real_may_write(path)? }
+    fn together(a: str, b: str) -> bool fails { DiskError } { real_together(a, b)? && drive_of(top, a) == drive_of(top, b) }
+    fn link(from: str, to: str) fails { DiskError } {
         one_drive(top, from, to)?
         real_link(from, to)?
     }
-    fn rename(from: str, to: str, over: bool) fails { DiskTrouble } {
+    fn rename(from: str, to: str, over: bool) fails { DiskError } {
         one_drive(top, from, to)?
         real_rename(from, to, over)?
     }
     /// Nothing here outlives a power cut, and nobody has to wait for it.
     fn settle(path: str) {}
-    fn folder(path: str) -> bool fails { DiskTrouble } { real_folder(path)? }
-    fn fit(path: str) fails { DiskTrouble } { real_fit(path)? }
-    fn remove(path: str) -> bool fails { DiskTrouble } { real_remove(path)? }
-    fn read_begin(path: str, follow: bool, pieces: bool) -> Reading fails { DiskTrouble } { real_read_begin(path, follow, pieces)? }
-    fn read_some(r: Reading, at: u64, n: u64) -> Vec<u8> fails { DiskTrouble } { real_read_some(r, at, n)? }
+    fn folder(path: str) -> bool fails { DiskError } { real_folder(path)? }
+    fn fit(path: str) fails { DiskError } { real_fit(path)? }
+    fn remove(path: str) -> bool fails { DiskError } { real_remove(path)? }
+    fn read_begin(path: str, follow: bool, pieces: bool) -> Reading fails { DiskError } { real_read_begin(path, follow, pieces)? }
+    fn read_some(r: Reading, at: u64, n: u64) -> Vec<u8> fails { DiskError } { real_read_some(r, at, n)? }
     fn read_end(r: Reading) { C.disk_read_end(r.h) }
-    fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble } { real_copy_begin(from, to)? }
-    fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskTrouble } {
+    fn copy_begin(from: str, to: str) -> Copying fails { DiskError } { real_copy_begin(from, to)? }
+    fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskError } {
         let done = real_copy_some(k, to, most)?
         if done > free_on(free, drive_of(top, to)) { fail disk_trouble(3_000, to) }
         done
     }
-    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } {
+    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskError } {
         real_copy_end(k, to, if keep { 2 } else { 0 })?
         if keep { take_from(free, drive_of(top, to), k.total) }
     }
@@ -173,7 +174,7 @@ priv fn drive_of(top: str, path: str) -> str {
     let at = below.find("/") catch { std.NotFound { .. } => return below.clone() }
     below[..at].clone()
 }
-priv fn one_drive(top: str, from: str, to: str) fails { DiskTrouble } { if drive_of(top, from) != drive_of(top, to) { fail disk_trouble(4_000, to) } }
+priv fn one_drive(top: str, from: str, to: str) fails { DiskError } { if drive_of(top, from) != drive_of(top, to) { fail disk_trouble(4_000, to) } }
 priv fn free_on(free: std.sync.Mutex<Map<str, u64>>, drive: str) -> u64 { free.with { mut m => m.get_cloned(drive) ?? MOCK_TOTAL } }
 priv fn take_from(free: std.sync.Mutex<Map<str, u64>>, drive: str, bytes: u64) {
     free.with { mut m =>
@@ -185,54 +186,54 @@ priv fn forget_drives(move free: std.sync.Mutex<Map<str, u64>>) { let _ = std.sy
 
 // ---- the calls themselves
 
-priv fn real_room(path: str) -> Room needs { C } fails { DiskTrouble } {
+priv fn real_room(path: str) -> DiskSpace needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
-        let r = Room { free: 0, total: 0 }
+        let r = DiskSpace { free: 0, total: 0 }
         check(C.disk_room(c_path(path)?, mut r.free, mut r.total), path)?
         r
     }
 }
-priv fn real_may_write(path: str) -> bool needs { C } fails { DiskTrouble } {
+priv fn real_may_write(path: str) -> bool needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
         let rc = C.disk_may_write(c_path(path)?)
         check(rc, path)?
         rc == 1
     }
 }
-priv fn real_together(a: str, b: str) -> bool needs { C } fails { DiskTrouble } {
+priv fn real_together(a: str, b: str) -> bool needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
         let rc = C.disk_together(c_path(a)?, c_path(b)?)
         check(rc, "$a or $b")?
         rc == 1
     }
 }
-priv fn real_link(from: str, to: str) needs { C } fails { DiskTrouble } {
+priv fn real_link(from: str, to: str) needs { C } fails { DiskError } {
     provide { std.mem.Arena } { check_both(C.disk_link(c_path(from)?, c_path(to)?), from, to)? }
 }
-priv fn real_rename(from: str, to: str, over: bool) needs { C } fails { DiskTrouble } {
+priv fn real_rename(from: str, to: str, over: bool) needs { C } fails { DiskError } {
     provide { std.mem.Arena } { check_both(C.disk_rename(c_path(from)?, c_path(to)?, if over { 1 } else { 0 }), from, to)? }
 }
-priv fn real_settle(path: str) needs { C } fails { DiskTrouble } {
+priv fn real_settle(path: str) needs { C } fails { DiskError } {
     provide { std.mem.Arena } { check(C.disk_settle(c_path(path)?), path)? }
 }
-priv fn real_folder(path: str) -> bool needs { C } fails { DiskTrouble } {
+priv fn real_folder(path: str) -> bool needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
         let rc = C.disk_folder(c_path(path)?)
         check(rc, path)?
         rc == 1
     }
 }
-priv fn real_fit(path: str) needs { C } fails { DiskTrouble } {
+priv fn real_fit(path: str) needs { C } fails { DiskError } {
     provide { std.mem.Arena } { check(C.disk_fit(c_path(path)?), path)? }
 }
-priv fn real_remove(path: str) -> bool needs { C } fails { DiskTrouble } {
+priv fn real_remove(path: str) -> bool needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
         let rc = C.disk_remove(c_path(path)?)
         check(rc, path)?
         rc == 1
     }
 }
-priv fn real_read_begin(path: str, follow: bool, pieces: bool) -> Reading needs { C } fails { DiskTrouble } {
+priv fn real_read_begin(path: str, follow: bool, pieces: bool) -> Reading needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
         let bytes = 0u64
         let h = C.disk_read_begin(c_path(path)?, if follow { 1 } else { 0 }, if pieces { 1 } else { 0 }, mut bytes)
@@ -240,7 +241,7 @@ priv fn real_read_begin(path: str, follow: bool, pieces: bool) -> Reading needs 
         Reading { h, bytes }
     }
 }
-priv fn real_read_some(r: Reading, at: u64, n: u64) -> Vec<u8> needs { C } fails { DiskTrouble } {
+priv fn real_read_some(r: Reading, at: u64, n: u64) -> Vec<u8> needs { C } fails { DiskError } {
     if at >= r.bytes { return [] }
     let out: Vec<u8> = Vec.filled(std.num.min(n, r.bytes - at), 0)
     let got = C.disk_read_some(r.h, at, mut out)
@@ -248,7 +249,7 @@ priv fn real_read_some(r: Reading, at: u64, n: u64) -> Vec<u8> needs { C } fails
     out.truncate(got.to_u64())
     out
 }
-priv fn real_copy_begin(from: str, to: str) -> Copying needs { C } fails { DiskTrouble } {
+priv fn real_copy_begin(from: str, to: str) -> Copying needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
         let total = 0u64
         let rc = 0i32
@@ -257,34 +258,34 @@ priv fn real_copy_begin(from: str, to: str) -> Copying needs { C } fails { DiskT
         Copying { k, total }
     }
 }
-priv fn real_copy_some(k: Copying, to: str, most: u64) -> u64 needs { C } fails { DiskTrouble } {
+priv fn real_copy_some(k: Copying, to: str, most: u64) -> u64 needs { C } fails { DiskError } {
     let n = C.disk_copy_some(k.k, most)
     if n < 0 { fail disk_trouble((-n).to_i32(), to) }
     n.to_u64()
 }
-priv fn real_copy_end(k: Copying, to: str, how: i32) needs { C } fails { DiskTrouble } { check(C.disk_copy_end(k.k, how), to)? }
+priv fn real_copy_end(k: Copying, to: str, how: i32) needs { C } fails { DiskError } { check(C.disk_copy_end(k.k, how), to)? }
 
 priv fn folder_of(path: str) -> str {
     let at = path.rfind("/") catch { std.NotFound { .. } => return "." }
     if at == 0 { "/" } else { path[..at] }
 }
 
-priv fn c_path(path: str) -> std.ffi.CStr needs { std.mem.Arena } fails { DiskTrouble } {
+priv fn c_path(path: str) -> std.ffi.CStr needs { std.mem.Arena } fails { DiskError } {
     std.ffi.CStr.from_str(path) catch { _ => fail disk_trouble(1_000, path) }
 }
-priv fn check(rc: i32, path: str) fails { DiskTrouble } {
+priv fn check(rc: i32, path: str) fails { DiskError } {
     if rc < 0 { fail disk_trouble(-rc, path) }
 }
 
 /// The system does not say which of the two it missed.
-priv fn check_both(rc: i32, from: str, to: str) fails { DiskTrouble } {
-    if rc < 0 && rc > -2_000 { fail DiskTrouble { why: .Missing, said: "$from or the folder for $to does not exist" } }
+priv fn check_both(rc: i32, from: str, to: str) fails { DiskError } {
+    if rc < 0 && rc > -2_000 { fail DiskError { why: .Missing, said: "$from or the folder for $to does not exist" } }
     check(rc, to)?
 }
 
 /// `code` is what `bad` in disk.c makes: what it means, times a thousand, and the system's own number.
-priv fn disk_trouble(code: i32, path: str) -> DiskTrouble {
-    let (why, said): (DiskWhy, str) = match code / 1_000 {
+priv fn disk_trouble(code: i32, path: str) -> DiskError {
+    let (why, said): (DiskErrorKind, str) = match code / 1_000 {
         1 => (.Missing, "$path does not exist")
         2 => (.Taken, "$path already exists")
         3 => (.Full, "No space left for $path")
@@ -297,5 +298,5 @@ priv fn disk_trouble(code: i32, path: str) -> DiskTrouble {
         11 => (.TooLarge, "File too large for the disk of $path")
         _ => (.Unclear, "The disk refused $path (error ${code % 1_000}).")
     }
-    DiskTrouble { why, said }
+    DiskError { why, said }
 }

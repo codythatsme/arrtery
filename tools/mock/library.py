@@ -48,7 +48,7 @@ class Library:
         self.playing, self.past = [], []
         self.set_right = {}             # folder or file -> what its owner said there that it is
         self.calls = {}                 # title -> its own name for it, where that is another one than the lists have
-        self.sitting = itertools.count(1)
+        self.playback = itertools.count(1)
 
     def number(self, what):
         if what not in self.numbers:
@@ -147,7 +147,7 @@ class Library:
     # Watching ----------------------------------------------------------------------------------------------
 
     def play(self, who, unit, change):
-        p = Sitting(next(self.sitting), who, unit, self.mock.now())
+        p = Playback(next(self.playback), who, unit, self.mock.now())
         self.playing.append(p)
         self.change(p, change)
         return p
@@ -183,7 +183,7 @@ class Past:
         self.number, self.who, self.unit, self.at, self.player = number, who, unit, at, player
 
 
-class Sitting:
+class Playback:
     paused, away = False, False
     player, product, address = "Living Room", "TV App", "10.0.0.21"     # check: invented, and it has to look like home
     delivery, sound, why, kbps, captions = "direct", "direct", "", 0, ""

@@ -5,13 +5,13 @@ fn given(pairs: [(str, str)]) -> Map<str, str> {
     for (k, v) in pairs { m.insert(k.clone(), v.clone()) }
     m
 }
-fn names() -> Vec<str> needs { native.Db } fails { native.DbTrouble } { connections()?.map({ c => c.connection.name.clone() }) }
+fn names() -> Vec<str> needs { native.Db } fails { native.DbError } { connections()?.map({ c => c.connection.name.clone() }) }
 
 test "a connection is kept with what it was given, and in the order the owner put them" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         let a = connect("newznab", "one", given([("address", "https://one.example"), ("key", "k\"1")]), 10)?
-        let grabber = connect("sabnzbd", "client", given([]), 10)?
+        let downloader = connect("sabnzbd", "client", given([]), 10)?
         let b = connect("newznab", "two", given([]), 10)?
         let c = connect("newznab", "three", given([]), 10)?
         assert names()? == ["one", "client", "two", "three"]
@@ -19,8 +19,8 @@ test "a connection is kept with what it was given, and in the order the owner pu
         assert names()? == ["three", "client", "one", "two"]
         order_connections([])?
         assert connection(a)? is .Some(k) && k.settings == given([("address", "https://one.example"), ("key", "k\"1")]) && k.connection.part == "newznab"
-        disconnect(grabber)?
-        assert connection(grabber)? is .None
+        disconnect(downloader)?
+        assert connection(downloader)? is .None
         assert connect("sabnzbd", "client", given([]), 10)? > c
         assert names()? == ["three", "one", "two", "client"]
     } }
@@ -31,20 +31,20 @@ test "how it answers is news only when it changed, and not when it is about olde
         lay_out()?
         let first = given([("key", "wrong")])
         let id = connect("sabnzbd", "client", first, 10)?
-        let snag = arrtery.Snag { cause: .Login, said: "It does not accept this key.", until: 99 }
-        assert heard(id, first, .Some(snag.clone()), [], 100)? == .Some("")
-        assert heard(id, first, .Some(snag.clone()), [], 160)? is .None
-        assert connection(id)? is .Some(k) && k.connection.snag == .Some(snag.clone()) && k.connection.since == 100
+        let problem = arrtery.Problem { cause: .Login, said: "It does not accept this key.", until: 99 }
+        assert heard(id, first, .Some(problem.clone()), [], 100)? == .Some("")
+        assert heard(id, first, .Some(problem.clone()), [], 160)? is .None
+        assert connection(id)? is .Some(k) && k.connection.problem == .Some(problem.clone()) && k.connection.since == 100
         // Whoever writes the log looks at what was wrong before, and says nothing twice.
-        assert heard(id, first, .Some(snag.clone()), ["Turn that off."], 170)? == .Some(snag.said.clone())
+        assert heard(id, first, .Some(problem.clone()), ["Turn that off."], 170)? == .Some(problem.said.clone())
         assert connection(id)? is .Some(k) && k.connection.hints == ["Turn that off."] && k.connection.since == 100
         let second = given([("key", "right")])
         reconnect(id, "client", second, 200)?
-        assert connection(id)? is .Some(k) && k.connection.snag is .None && k.connection.hints.is_empty()
+        assert connection(id)? is .Some(k) && k.connection.problem is .None && k.connection.hints.is_empty()
         // The answer to a question that was on its way while the settings changed.
-        assert heard(id, first, .Some(snag.clone()), [], 201)? is .None
-        assert connection(id)? is .Some(k) && k.connection.snag is .None
-        assert heard(id + 1, first, .Some(snag.clone()), [], 201)? is .None
+        assert heard(id, first, .Some(problem.clone()), [], 201)? is .None
+        assert connection(id)? is .Some(k) && k.connection.problem is .None
+        assert heard(id + 1, first, .Some(problem.clone()), [], 201)? is .None
     } }
 }
 

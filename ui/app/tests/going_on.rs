@@ -1,4 +1,4 @@
-//! What is going on: orders, what nobody ordered, questions, requests, who watches and what was watched. A press answers
+//! What is going on: downloads, what nobody ordered, questions, requests, who watches and what was watched. A press answers
 //! at once on screen, and what the server will not have comes back with the reason.
 
 mod common;
@@ -35,11 +35,11 @@ fn body(stage: &Stage, method: Method) -> (String, Value) {
     (last.path, last.body.unwrap_or(Value::Null))
 }
 
-// ---- orders
+// ---- downloads
 
 #[test]
 fn stopping_a_download_answers_at_once_and_comes_back_with_the_reason() {
-    let stage = Stage::new(&[("DELETE /api/orders/o7f39", no(409, "filing", "Already filing"))]);
+    let stage = Stage::new(&[("DELETE /api/downloads/o7f39", no(409, "filing", "Already filing"))]);
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "3 on the way");
     assert!(!sees(&rt, "Try another copy"), "what can be done is behind a press");
@@ -67,7 +67,7 @@ fn another_copy_is_asked_for_and_the_row_stays_away() {
     let mut rt = open(&stage, Route::Activity);
     press_starting(&mut rt, "button", "The Lantern Keepers Season 2, episode 5");
     press(&mut rt, "button", "Try another copy: The Lantern Keepers, season 2, episode 5");
-    assert_eq!(body(&stage, Method::Delete).0, "/api/orders/o7f3a?then=next");
+    assert_eq!(body(&stage, Method::Delete).0, "/api/downloads/o7f3a?then=next");
     see(&rt, "2 on the way");
     see(&rt, "Trying another");
 }
@@ -77,8 +77,8 @@ fn whoever_presses_twice_asks_once() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Activity);
     rt.update(|m, tx| {
-        m.drop_order("o7f3a", false, tx);
-        m.drop_order("o7f3a", false, tx);
+        m.drop_download("o7f3a", false, tx);
+        m.drop_download("o7f3a", false, tx);
     });
     settle(&mut rt);
     assert_eq!(sent(&stage, Method::Delete).len(), 1);
@@ -93,17 +93,17 @@ fn a_film_that_is_looked_for_can_be_given_up_and_an_episode_leads_to_its_show() 
     see(&rt, "Choose copy");
     press_starting(&mut rt, "button", "Everything Maud Buried");
     press(&mut rt, "button", "Stop: Everything Maud Buried");
-    assert_eq!(body(&stage, Method::Post), ("/api/titles/18/want".into(), json!({"want": "none"})));
+    assert_eq!(body(&stage, Method::Post), ("/api/titles/18/monitor".into(), json!({"monitor": "none"})));
     assert!(!sees(&rt, "Everything Maud Buried"));
 }
 
 #[test]
-fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
+fn a_download_that_waits_for_a_word_says_so_and_leads_to_that_question() {
     let stage = Stage::new(&[
         ("GET /api/questions", Says::File("questions.json")),
         (
-            "GET /api/orders",
-            with("orders.json", |o| {
+            "GET /api/downloads",
+            with("downloads.json", |o| {
                 o["now"][0]["question"] = "e38-f5120".into();
                 o["now"][0]["status"] = "ordered".into();
             }),
@@ -121,11 +121,11 @@ fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
 }
 
 #[test]
-fn a_server_without_questions_or_strays_is_no_trouble() {
+fn a_server_without_questions_or_untracked_downloads_is_no_trouble() {
     let old = || no(404, "not_built", "This part of arrtery is not built yet.");
     let stage = Stage::new(&[
         ("GET /api/questions", old()),
-        ("GET /api/strays", old()),
+        ("GET /api/untracked-downloads", old()),
         ("GET /api/plays", old()),
         ("GET /api/plays/totals", old()),
     ]);
@@ -145,16 +145,16 @@ fn a_server_without_questions_or_strays_is_no_trouble() {
 /// Ten downloads that vanished together are one question, not ten.
 #[test]
 fn what_vanished_is_said_once() {
-    let orders = with("orders.json", |o| {
+    let downloads = with("downloads.json", |o| {
         for it in o["now"].as_array_mut().unwrap() {
             it["question"] = "d3".into();
             it["status"] = "ordered".into();
             it["said"] = "Vanished from SABnzbd".into();
-            it["snag"] = Value::Null;
+            it["problem"] = Value::Null;
             it["left_s"] = Value::Null;
         }
     });
-    let stage = Stage::new(&[("GET /api/questions", question(2)), ("GET /api/orders", orders)]);
+    let stage = Stage::new(&[("GET /api/questions", question(2)), ("GET /api/downloads", downloads)]);
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "3 waiting for you");
     let ways = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.role == "button" && e.key.as_deref() == Some("answer")).count();
@@ -165,12 +165,12 @@ fn what_vanished_is_said_once() {
 
 #[test]
 fn the_page_of_a_title_asks_for_its_password_as_well() {
-    let orders = with("orders.json", |o| {
+    let downloads = with("downloads.json", |o| {
         o["now"][0]["question"] = "p41".into();
         o["now"][0]["status"] = "ordered".into();
     });
     let title = with("title.json", |t| t["seasons"][0]["units"][4]["status"] = "ordered".into());
-    let stage = Stage::new(&[("GET /api/questions", question(0)), ("GET /api/orders", orders), ("GET /api/titles/12", title)]);
+    let stage = Stage::new(&[("GET /api/questions", question(0)), ("GET /api/downloads", downloads), ("GET /api/titles/12", title)]);
     let mut rt = open(&stage, Route::Title(12));
     press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
     press(&mut rt, "button", "Enter password: episode 5");
@@ -222,11 +222,11 @@ fn the_page_of_a_title_asks_whether_to_fetch_what_may_be_there_already() {
 
 #[test]
 fn what_nobody_ordered_goes_into_the_library_or_is_forgotten() {
-    let stage = Stage::new(&[("POST /api/strays/3-SABnzbd_nzo_j1k2l3", no(503, "away", "SABnzbd is not responding."))]);
+    let stage = Stage::new(&[("POST /api/untracked-downloads/3-SABnzbd_nzo_j1k2l3", no(503, "away", "SABnzbd is not responding."))]);
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Found in SABnzbd");
     press(&mut rt, "button", "Add to library: Low Tide Radio, season 3, episode 1");
-    assert_eq!(body(&stage, Method::Post), ("/api/strays/3-SABnzbd_nzo_d4e5f6".into(), json!({"do": "file"})));
+    assert_eq!(body(&stage, Method::Post), ("/api/untracked-downloads/3-SABnzbd_nzo_d4e5f6".into(), json!({"do": "file"})));
     see(&rt, "Added");
     assert!(!sees(&rt, "Not in library"));
     // What we have, and what is no film, has no place in the library.
@@ -259,7 +259,10 @@ fn a_download_nobody_can_name_is_given_a_title_and_an_episode() {
     see(&rt, "Choose episode");
     press(&mut rt, "radio", "Season 2");
     press_starting(&mut rt, "button", "Undertow. Episode 4 · In library");
-    assert_eq!(body(&stage, Method::Post), ("/api/strays/3-SABnzbd_nzo_g7h8i9".into(), json!({"do": "file", "units": [1213]})));
+    assert_eq!(
+        body(&stage, Method::Post),
+        ("/api/untracked-downloads/3-SABnzbd_nzo_g7h8i9".into(), json!({"do": "file", "units": [1213]}))
+    );
     assert_eq!(rt.state.route, Route::Activity);
     assert!(!sees(&rt, "backup-photos-2019"));
 }
@@ -269,14 +272,14 @@ fn a_download_nobody_can_name_is_given_a_title_and_an_episode() {
 fn a_download_can_be_a_film_that_nobody_asked_for() {
     let stage = Stage::new(&[
         ("GET /api/titles/31", Says::File("title.film.json")),
-        ("POST /api/strays/3-SABnzbd_nzo_g7h8i9", no(409, "here", "Already in library")),
+        ("POST /api/untracked-downloads/3-SABnzbd_nzo_g7h8i9", no(409, "here", "Already in library")),
     ]);
-    let mut rt = open(&stage, Route::Stray("3-SABnzbd_nzo_g7h8i9".into()));
+    let mut rt = open(&stage, Route::UntrackedDownload("3-SABnzbd_nzo_g7h8i9".into()));
     rt.click("guess-tmdb:9000041");
     settle(&mut rt);
     let posts = sent(&stage, Method::Post);
-    assert_eq!((posts[0].path.as_str(), &posts[0].body.as_ref().unwrap()["want"]), ("/api/titles", &json!("none")));
-    assert_eq!(posts[1].path, "/api/strays/3-SABnzbd_nzo_g7h8i9");
+    assert_eq!((posts[0].path.as_str(), &posts[0].body.as_ref().unwrap()["monitor"]), ("/api/titles", &json!("none")));
+    assert_eq!(posts[1].path, "/api/untracked-downloads/3-SABnzbd_nzo_g7h8i9");
     // It comes back with the reason.
     see(&rt, "Already in library");
     see(&rt, "backup-photos-2019");
@@ -322,9 +325,9 @@ fn a_video_may_be_in_no_list() {
 
 #[test]
 fn years_of_other_downloads_are_no_wall() {
-    let many = with("strays.json", |s| {
-        let one = s["strays"][0].clone();
-        s["strays"] = (0..212)
+    let many = with("untracked-downloads.json", |s| {
+        let one = s["untracked_downloads"][0].clone();
+        s["untracked_downloads"] = (0..212)
             .map(|i| {
                 let mut it = one.clone();
                 it["id"] = format!("3-n{i}").into();
@@ -332,7 +335,7 @@ fn years_of_other_downloads_are_no_wall() {
             })
             .collect();
     });
-    let stage = Stage::new(&[("GET /api/strays", many)]);
+    let stage = Stage::new(&[("GET /api/untracked-downloads", many)]);
     let mut rt = open(&stage, Route::Activity);
     let shown = |rt: &Runtime<Model>| {
         rt.elements().iter().filter(|e| e.accessible_name.as_deref().is_some_and(|n| n.starts_with("Ignore:")) && !e.exiting).count()
@@ -407,7 +410,7 @@ fn whoever_does_not_know_the_password_gets_another_copy() {
     let stage = Stage::new(&[("GET /api/questions", question(0))]);
     let mut rt = open(&stage, Route::Questions);
     press(&mut rt, "button", "Try another copy");
-    assert_eq!(body(&stage, Method::Delete).0, "/api/orders/o41?then=next");
+    assert_eq!(body(&stage, Method::Delete).0, "/api/downloads/o41?then=next");
     see(&rt, "Trying another");
 }
 
@@ -599,7 +602,7 @@ fn a_yes_can_be_smaller_or_sharper_than_usual() {
     // Usual is the best 1080p, 14 GB an hour. Small takes 1.3.
     see(&rt, "About 576 MB · 2.1 TB free");
     press(&mut rt, "button", "Approve Moth Season");
-    assert_eq!(body(&stage, Method::Post), ("/api/wants/71".into(), json!({"do": "approve", "look": "1080p", "size": "small"})));
+    assert_eq!(body(&stage, Method::Post), ("/api/requests/71".into(), json!({"do": "approve", "resolution": "1080p", "size": "small"})));
     see(&rt, "Approved");
     press(&mut rt, "button", "Decline The Night Gardeners, season 1");
     assert_eq!(body(&stage, Method::Post).1, json!({"do": "decline"}));
@@ -608,7 +611,7 @@ fn a_yes_can_be_smaller_or_sharper_than_usual() {
 
 #[test]
 fn a_yes_to_a_show_of_years_says_how_long_it_is_and_can_be_to_less_of_it() {
-    let stage = Stage::new(&[("GET /api/wants", Says::File("wants.long.json"))]);
+    let stage = Stage::new(&[("GET /api/requests", Says::File("requests.long.json"))]);
     let mut rt = open(&stage, Route::Requests);
     see(&rt, "19 seasons, 456 episodes");
     press(&mut rt, "button", "Episodes and quality: The Night Gardeners");
@@ -616,7 +619,7 @@ fn a_yes_to_a_show_of_years_says_how_long_it_is_and_can_be_to_less_of_it() {
     press_in(&mut rt, "much", "radio", "Latest season");
     assert!(!sees(&rt, "About 932 GB"), "that is what all of it takes");
     press(&mut rt, "button", "Approve The Night Gardeners");
-    assert_eq!(body(&stage, Method::Post), ("/api/wants/69".into(), json!({"do": "approve", "only": "latest"})));
+    assert_eq!(body(&stage, Method::Post), ("/api/requests/69".into(), json!({"do": "approve", "only": "latest"})));
     see(&rt, "Approved");
 }
 
@@ -662,9 +665,9 @@ fn who_is_watching_says_how_far_where_and_how_and_keeps_addresses_behind_a_press
 #[test]
 fn nothing_going_on_is_said_as_a_good_thing() {
     let stage = Stage::new(&[
-        ("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
-        ("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
-        ("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
+        ("GET /api/now", Says::Body(200, r#"{"playbacks":[]}"#.into())),
+        ("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
+        ("GET /api/requests", Says::Body(200, r#"{"requests":[]}"#.into())),
         ("GET /api/overview", with("overview.json", |o| o["fresh"] = json!([]))),
     ]);
     let rt = open(&stage, Route::Home);
@@ -756,7 +759,7 @@ fn the_page_of_a_title_says_what_is_in_the_file_and_where_it_is() {
 
 #[test]
 fn an_episode_that_is_stopped_says_so_at_once_and_goes_on_if_it_could_not_be() {
-    let stage = Stage::new(&[("DELETE /api/orders/o7f3a", Says::Nothing)]);
+    let stage = Stage::new(&[("DELETE /api/downloads/o7f3a", Says::Nothing)]);
     let mut rt = open(&stage, Route::Title(12));
     press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
     between(&mut rt, "button", "Stop: episode 5");
@@ -772,7 +775,7 @@ fn an_episode_that_is_stopped_says_so_at_once_and_goes_on_if_it_could_not_be() {
 
 #[test]
 fn a_copy_that_is_chosen_is_on_its_way_at_once() {
-    let stage = Stage::new(&[("POST /api/orders", no(409, "gone", "No longer available"))]);
+    let stage = Stage::new(&[("POST /api/downloads", no(409, "gone", "No longer available"))]);
     let mut rt = open(&stage, Route::Copies(31, 3100));
     see(&rt, "Best");
     between(&mut rt, "button", "Take: 1080p · 2.9 GB from Lantern Index");
@@ -781,9 +784,9 @@ fn a_copy_that_is_chosen_is_on_its_way_at_once() {
     settle(&mut rt);
     assert_eq!(verdict(&rt), Verdict::Fine);
     see(&rt, "No longer available");
-    stage.say("POST /api/orders", Says::File("done.json"));
+    stage.say("POST /api/downloads", Says::File("done.json"));
     press(&mut rt, "button", "Take anyway: 4K · 18 GB from Example Index");
-    assert_eq!(body(&stage, Method::Post), ("/api/orders".into(), json!({"unit": 3100, "offer": "f1d"})));
+    assert_eq!(body(&stage, Method::Post), ("/api/downloads".into(), json!({"unit": 3100, "offer": "f1d"})));
     assert_eq!(rt.state.route, Route::Title(31));
 }
 
@@ -817,7 +820,7 @@ fn a_film_that_is_not_out_can_be_looked_for_already() {
     let mut rt = open(&stage, Route::Title(31));
     see(&rt, "Out on 8 January");
     press(&mut rt, "button", "Search now: Moth Season");
-    assert_eq!(body(&stage, Method::Post), ("/api/titles/31/want".into(), json!({"want": "all", "early": true})));
+    assert_eq!(body(&stage, Method::Post), ("/api/titles/31/monitor".into(), json!({"monitor": "all", "early": true})));
 }
 
 // ---- news from the server
@@ -826,14 +829,14 @@ fn a_film_that_is_not_out_can_be_looked_for_already() {
 fn each_of_the_new_words_fetches_what_is_on_screen() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Activity);
-    let count = |stage: &Stage| ["/api/questions", "/api/strays", "/api/plays"].map(|path| asked(stage, path));
+    let count = |stage: &Stage| ["/api/questions", "/api/untracked-downloads", "/api/plays"].map(|path| asked(stage, path));
     assert_eq!(count(&stage), [1, 1, 0]);
-    rt.update(|m, _| m.heard(changed(r#""questions","strays","plays""#)));
+    rt.update(|m, _| m.heard(changed(r#""questions","untracked_downloads","plays""#)));
     settle(&mut rt);
     assert_eq!(count(&stage), [2, 2, 0]);
     rt.update(|m, _| m.turn_to(Route::Watching(Whose::All)));
     settle(&mut rt);
-    rt.update(|m, _| m.heard(changed(r#""questions","strays","plays""#)));
+    rt.update(|m, _| m.heard(changed(r#""questions","untracked_downloads","plays""#)));
     settle(&mut rt);
     assert_eq!(count(&stage), [2, 2, 2]);
 }
@@ -845,7 +848,7 @@ fn what_was_answered_does_not_come_back_with_an_older_answer() {
     let mut rt = open(&stage, Route::Requests);
     rt.update(|m, tx| {
         m.answer(71, true, tx);
-        m.heard(changed(r#""wants""#));
+        m.heard(changed(r#""requests""#));
     });
     rt.frame(1.0 / 60.0);
     assert!(rt.state.wanted().all(|w| w.id != 71));
@@ -870,9 +873,9 @@ fn by_keyboard_the_next_one_is_at_hand_when_one_is_answered() {
 fn nobody_is_said_to_wait_only_when_nobody_does() {
     let quiet = |questions: Says| {
         Stage::new(&[
-            ("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
-            ("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
-            ("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
+            ("GET /api/now", Says::Body(200, r#"{"playbacks":[]}"#.into())),
+            ("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
+            ("GET /api/requests", Says::Body(200, r#"{"requests":[]}"#.into())),
             ("GET /api/questions", questions),
         ])
     };
@@ -1012,8 +1015,8 @@ fn an_empty_home_screen_leads_to_the_search() {
     });
     let stage = Stage::new(&[
         ("GET /api/overview", nothing),
-        ("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
-        ("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
+        ("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
+        ("GET /api/now", Says::Body(200, r#"{"playbacks":[]}"#.into())),
     ]);
     let mut rt = open(&stage, Route::Home);
     see(&rt, "Nothing here yet.");

@@ -1,7 +1,7 @@
 namespace plex
 
 const HOST: str = "http://192.0.2.10:32400"
-fn set() -> arrtery.Kit { kit([("address", "192.0.2.10:32400/web/index.html"), ("token", "t0ken")]) }
+fn set() -> arrtery.PartConfig { config([("address", "192.0.2.10:32400/web/index.html"), ("token", "t0ken")]) }
 fn mc(inside: str) -> Vec<u8> { json("{\"MediaContainer\": {$inside}}") }
 fn get(path: str, inside: str) -> arrtery.Exchange {
     arrtery.Exchange { url: "$HOST$path", sends: [arrtery.Pair { key: "X-Plex-Token", value: "t0ken" }, arrtery.Pair { key: "Accept", value: "application/json" }], answer: mc(inside) }
@@ -29,20 +29,20 @@ test "who is watching what, how it gets there and why, with the names others kno
         get("/library/metadata/1001,2002,2000?includeMarkers=1", "\"Metadata\": [{\"ratingKey\": \"1001\", \"Guid\": [{\"id\": \"imdb://tt99000001\"}, {\"id\": \"tmdb://9000001\"}, {\"id\": \"local://1\"}], \"Marker\": [{\"type\": \"credits\", \"startTimeOffset\": 4000000}, {\"type\": \"intro\", \"startTimeOffset\": 1}, {\"type\": \"credits\", \"startTimeOffset\": 5000000}]}, {\"ratingKey\": \"2000\", \"year\": 2021, \"Guid\": [{\"id\": \"tvdb://8900001\"}]}, {\"ratingKey\": \"2002\", \"Guid\": [{\"id\": \"tvdb://1\"}]}]")
         get("/status/sessions", WATCHING)
     ]), Server(set()) } {
-        let on = arrtery.MediaServer.sittings()?
+        let on = arrtery.MediaServer.playbacks()?
         assert on.len() == 2
-        assert on[0] == arrtery.Sitting {
+        assert on[0] == arrtery.Playback {
             id: "7", who: arrtery.Person { id: "1", name: "robin", own: true }
-            showing: arrtery.Showing { name: arrtery.Name { kind: .Film, title: "Paper Lanterns", year: .Some(2024), ids: [pair("imdb", "tt99000001"), pair("tmdb", "9000001")] }, place: .Some(arrtery.Place { root: "films", path: "Paper Lanterns (2024)/Paper Lanterns.mkv" }), key: "1001" }
+            showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: "Paper Lanterns", year: .Some(2024), ids: [pair("imdb", "tt99000001"), pair("tmdb", "9000001")] }, place: .Some(arrtery.Place { root: "films", path: "Paper Lanterns (2024)/Paper Lanterns.mkv" }), key: "1001" }
             at_ms: 60_000, length_ms: 5_400_000, credits_ms: 5_000_000, paused: true, kbps: 8_000, player: "Living room (Plex for Apple TV)", address: "192.0.2.21", captions: "de"
         }
-        assert on[1] == arrtery.Sitting {
+        assert on[1] == arrtery.Playback {
             id: "8", who: arrtery.Person { id: "40", name: "imke" }
-            showing: arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "2002" }
+            showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "2002" }
             at_ms: 0, length_ms: 2_700_000, video: .Converted, sound: .Remuxed, why: "video HEVC → H.264, unsupported by the player", kbps: 2_000, player: "Phone", address: "203.0.113.9", away: true
         }
         // The second time nothing is looked up again.
-        assert arrtery.MediaServer.sittings()? == on
+        assert arrtery.MediaServer.playbacks()? == on
         assert arrtery.Canned.unmet() == []
     }
 }
@@ -51,18 +51,18 @@ test "a server whose certificate nobody vouches for is known by its key" {
     assert trust(k) == .Own
     k.settings.insert("trust", " sha256//abc= ")
     provide { arrtery.Web.Canned([get("/status/sessions", "")]), Server(k) } {
-        let _ = arrtery.MediaServer.sittings()?
+        let _ = arrtery.MediaServer.playbacks()?
         assert arrtery.Canned.asks()[0].trust == .Key { print: "sha256//abc=" }
     }
 }
-test "nobody watching is no trouble, and a sitting whose names cannot be had is still one" {
+test "nobody watching is no trouble, and a playback whose names cannot be had is still one" {
     provide { arrtery.Web.Canned([
         get("/status/sessions", "\"size\": 0")
         get("/status/sessions", "\"Metadata\": [{\"type\": \"movie\", \"ratingKey\": \"5\", \"title\": \"Two Moons\", \"sessionKey\": \"1\", \"Session\": {\"location\": \"wan\"}}]")
         arrtery.Exchange { url: "$HOST/library/metadata/5?includeMarkers=1", status: 500 }
     ]), Server(set()) } {
-        assert arrtery.MediaServer.sittings()? == []
-        let on = arrtery.MediaServer.sittings()?
+        assert arrtery.MediaServer.playbacks()? == []
+        let on = arrtery.MediaServer.playbacks()?
         assert on.len() == 1 && on[0].showing.name.title == "Two Moons" && on[0].who.name == "Somebody" && on[0].away
         assert arrtery.Canned.unmet() == []
     }
@@ -91,11 +91,11 @@ test "what goes wrong is said so that somebody can do something about it, withou
         (arrtery.Exchange { url: "$HOST/status/sessions", status: 404 }, .Unclear, "404")
         (arrtery.Exchange { url: "$HOST/status/sessions", answer: json("<html>") }, .Setup, "not Plex")
         (arrtery.Exchange { url: "$HOST/status/sessions", answer: json("{}") }, .Setup, "not Plex")
-        (arrtery.Exchange { url: "$HOST/status/sessions", snag: .Some(snag(.Offline, "192.0.2.10:32400 is not responding")) }, .Offline, "is not responding. Is Plex running")
+        (arrtery.Exchange { url: "$HOST/status/sessions", problem: .Some(problem(.Offline, "192.0.2.10:32400 is not responding")) }, .Offline, "is not responding. Is Plex running")
     ]
     for c in cases {
         provide { arrtery.Web.Canned([c.0.clone()]), Server(set()) } {
-            let r = try arrtery.MediaServer.sittings()
+            let r = try arrtery.MediaServer.playbacks()
             assert r is .Err(s) && s.cause == c.1 && s.said.contains(c.2) && !s.said.contains("t0ken")
         }
     }
@@ -105,7 +105,7 @@ test "another program at that address is said to be one, before anybody is told 
     for (status, body, plex) in [(200u32, "{\"MediaContainer\": {\"machineIdentifier\": \"m1\"}}", true), (200, "<html>", false), (200, "{}", false), (404, "", false), (401, "{\"MediaContainer\": {}}", false)] {
         for asked in [401u32, 403, 404, 418] {
             provide { arrtery.Web.Canned([arrtery.Exchange { url: "$HOST/status/sessions", status: asked }, arrtery.Exchange { url: "$HOST/identity", status, answer: json(body) }]), Server(set()) } {
-                let r = try arrtery.MediaServer.sittings()
+                let r = try arrtery.MediaServer.playbacks()
                 assert r is .Err(s) && (s.cause == .Setup) == !plex && s.said.contains("not Plex") == !plex
                 // The one who is asked who they are is told nothing.
                 assert !arrtery.Canned.asks()[1].headers.any({ h => h.key == "X-Plex-Token" }) && arrtery.Canned.unmet() == []
@@ -125,8 +125,8 @@ test "the history comes whole, oldest first, with people's names and what the th
         get("/library/metadata/2000?includeMarkers=1", "\"Metadata\": [{\"ratingKey\": \"2000\", \"year\": 2021, \"Guid\": [{\"id\": \"tvdb://8900001\"}]}]")
     ]), Server(set()) } {
         assert arrtery.MediaServer.past(150)? == [
-            arrtery.Past { key: "13", who: arrtery.Person { id: "99", name: "Somebody" }, showing: arrtery.Showing { name: arrtery.Name { kind: .Film, title: "Gone Since" } }, at: 190 }
-            arrtery.Past { key: "11", who: arrtery.Person { id: "40", name: "imke" }, showing: arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "2002" }, at: 200 }
+            arrtery.PastPlay { key: "13", who: arrtery.Person { id: "99", name: "Somebody" }, showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: "Gone Since" } }, at: 190 }
+            arrtery.PastPlay { key: "11", who: arrtery.Person { id: "40", name: "imke" }, showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "2002" }, at: 200 }
         ]
         assert arrtery.Canned.unmet() == []
     }

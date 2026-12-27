@@ -3,9 +3,9 @@
 
 use super::shell::{TOP, scroller};
 use crate::form::Maybe;
-use crate::look::parts::{back, hair, notice};
-use crate::look::{Look, motion};
 use crate::model::Model;
+use crate::theme::parts::{back, hair, notice};
+use crate::theme::{Theme, motion};
 use rune::{El, IntoPressHandler, Transition, col, row};
 
 pub struct Page {
@@ -23,7 +23,7 @@ const ANSWER: f32 = 560.0;
 
 /// A question behind another page: Back above it. On a desk the answer stands beside the question, on a phone what is
 /// pressed most stays at the bottom, above the navigation.
-pub fn sheet<M>(m: &Model, l: &Look, page: Page, up: &str, press: impl IntoPressHandler<M>) -> El {
+pub fn sheet<M>(m: &Model, l: &Theme, page: Page, up: &str, press: impl IntoPressHandler<M>) -> El {
     let wrong = m.draft.wrong.as_ref().filter(|w| w.field().is_none()).map(|w| notice(l, "wrong", None, &w.said()));
     let mut words = col().w_full().gap(12.0).child(l.voice(page.ask));
     if !page.why.is_empty() {
@@ -66,18 +66,18 @@ pub fn sheet<M>(m: &Model, l: &Look, page: Page, up: &str, press: impl IntoPress
 }
 
 /// While something is not here yet: why not, or nothing for a moment.
-pub fn missing(l: &Look, failed: Option<&crate::api::Failure>) -> El {
+pub fn missing(l: &Theme, failed: Option<&crate::api::Failure>) -> El {
     match failed {
         Some(why) => notice(l, "failed", None, &why.said()),
         None => soon(l),
     }
 }
 /// It takes longer than a blink, so say that it comes. Three dots that breathe, after nothing for a moment.
-pub fn soon(l: &Look) -> El {
-    row().key("soon").role("status").label("One moment").w_full().h(52.0).items_center().child(crate::look::parts::dots(l.c.soft))
+pub fn soon(l: &Theme) -> El {
+    row().key("soon").role("status").label("One moment").w_full().h(52.0).items_center().child(crate::theme::parts::dots(l.c.soft))
 }
 
 /// Where the page begins, below the bar of a desk.
-pub fn top(l: &Look) -> f32 {
+pub fn top(l: &Theme) -> f32 {
     if l.wide { TOP } else { l.safe[0] }
 }

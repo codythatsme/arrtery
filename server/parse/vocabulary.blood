@@ -3,7 +3,7 @@
 namespace parse
 
 /// How sharp a copy is. Everything under 720p is `Lower`.
-@derive(Copy, Eq, Ord, Show) pub enum Look { Lower, P720, P1080, P2160 }
+@derive(Copy, Eq, Ord, Show) pub enum Resolution { Lower, P720, P1080, P2160 }
 
 /// What a copy was made from.
 @derive(Copy, Eq, Show) pub enum Origin {
@@ -17,10 +17,10 @@ namespace parse
 }
 @derive(Copy, Eq, Show) pub enum Video { Xvid, Mpeg2, Vc1, H264, H265, Vp9, Av1 }
 @derive(Copy, Eq, Show) pub enum Sound { Mp3, Aac, Ac3, Eac3, Dts, DtsHd, TrueHd, Opus, Flac, Pcm }
-@derive(Copy, Eq, Show) pub enum Bright { Hdr, Hdr10Plus, DolbyVision, Hlg }
+@derive(Copy, Eq, Show) pub enum HdrFormat { Hdr, Hdr10Plus, DolbyVision, Hlg }
 
 /// "1080p", "1080p60", "1920x1080". "4K" and "UHD" are weaker: they are often said of the disc a 1080p copy came from.
-pub fn look_of(text: str) -> Option<Look> {
+pub fn resolution_of(text: str) -> Option<Resolution> {
     let first = digits(text, 0)
     let tall = number_in(text, 0, first)?
     let rest = digits(text, first + 1)
@@ -55,29 +55,29 @@ pub fn look_of(text: str) -> Option<Look> {
 }
 
 /// `used` is how many words it took: "Blu-ray" is two.
-@derive(Copy, Eq, Show) pub struct Made { origin: Origin, used: u64 }
+@derive(Copy, Eq, Show) pub struct OriginWord { origin: Origin, used: u64 }
 
-pub fn origin_at(words: [Word], i: u64) -> Option<Made> {
+pub fn origin_at(words: [Word], i: u64) -> Option<OriginWord> {
     let next = word(words, i + 1)
     let made = match word(words, i) {
         "bluray" | "bdrip" | "brrip" | "bdiso" | "bd" | "bdremux" | "bdmux" | "bdr" | "bd25" | "bd50" | "bd66" | "bd100" | "bd3d" | "bdmv" | "blurayrip" | "uhdbluray" | "bdrips" =>
-            Made { origin: .Disc, used: if next == "rip" { 2 } else { 1 } },
-        "blu" if next == "ray" => Made { origin: .Disc, used: 2 },
-        "webrip" | "webcap" | "webmux" | "webdlrip" | "hdrip" => Made { origin: .WebRip, used: 1 },
-        "webdl" | "webhd" | "webuhd" | "webdlmux" | "amazonhd" | "netflixhd" => Made { origin: .Web, used: 1 },
+            OriginWord { origin: .Disc, used: if next == "rip" { 2 } else { 1 } },
+        "blu" if next == "ray" => OriginWord { origin: .Disc, used: 2 },
+        "webrip" | "webcap" | "webmux" | "webdlrip" | "hdrip" => OriginWord { origin: .WebRip, used: 1 },
+        "webdl" | "webhd" | "webuhd" | "webdlmux" | "amazonhd" | "netflixhd" => OriginWord { origin: .Web, used: 1 },
         "web" => match next {
-            "rip" | "cap" | "mux" => Made { origin: .WebRip, used: 2 },
-            "dl" | "hd" => Made { origin: .Web, used: 2 },
-            _ => Made { origin: .Web, used: 1 },
+            "rip" | "cap" | "mux" => OriginWord { origin: .WebRip, used: 2 },
+            "dl" | "hd" => OriginWord { origin: .Web, used: 2 },
+            _ => OriginWord { origin: .Web, used: 1 },
         },
-        "hdtv" | "pdtv" | "sdtv" | "dsr" | "dsrip" | "tvrip" | "satrip" | "hdtvrip" | "ahdtv" | "uhdtv" | "dthrip" | "dvbrip" | "dtvrip" | "iptvrip" => Made { origin: .Tv, used: 1 },
-        "dvd" if next == "scr" || next == "screener" => Made { origin: .Screener, used: 2 },
-        "dvd" | "dvdrip" | "dvdr" | "dvd5" | "dvd9" | "dvdmux" | "dvdremux" => Made { origin: .Dvd, used: if next == "rip" { 2 } else { 1 } },
-        "dvdscr" | "bdscr" | "webscr" | "screener" | "dvdscreener" | "scr" => Made { origin: .Screener, used: 1 },
+        "hdtv" | "pdtv" | "sdtv" | "dsr" | "dsrip" | "tvrip" | "satrip" | "hdtvrip" | "ahdtv" | "uhdtv" | "dthrip" | "dvbrip" | "dtvrip" | "iptvrip" => OriginWord { origin: .Tv, used: 1 },
+        "dvd" if next == "scr" || next == "screener" => OriginWord { origin: .Screener, used: 2 },
+        "dvd" | "dvdrip" | "dvdr" | "dvd5" | "dvd9" | "dvdmux" | "dvdremux" => OriginWord { origin: .Dvd, used: if next == "rip" { 2 } else { 1 } },
+        "dvdscr" | "bdscr" | "webscr" | "screener" | "dvdscreener" | "scr" => OriginWord { origin: .Screener, used: 1 },
         "cam" | "camrip" | "hdcam" | "hdcamrip" | "hqcam" | "ts" | "hdts" | "tsrip" | "hdtsrip" | "telesync" | "tc" | "hdtc" | "telecine" | "predvd" | "predvdrip" | "prehd" | "cinemarip" =>
-            Made { origin: .Cinema, used: 1 },
-        "hd" | "hq" if next is "cam" | "ts" | "tc" => Made { origin: .Cinema, used: 2 },
-        "pre" if next is "hd" | "dvd" | "dvdrip" => Made { origin: .Cinema, used: 2 },
+            OriginWord { origin: .Cinema, used: 1 },
+        "hd" | "hq" if next is "cam" | "ts" | "tc" => OriginWord { origin: .Cinema, used: 2 },
+        "pre" if next is "hd" | "dvd" | "dvdrip" => OriginWord { origin: .Cinema, used: 2 },
         _ => return .None,
     }
     .Some(made)
@@ -104,12 +104,12 @@ pub fn video_at(words: [Word], i: u64) -> Option<Video> {
 }
 
 /// `digits` is what was glued to it: "DDP5" is Dolby Digital Plus and a 5.
-@derive(Copy, Eq, Show) pub struct Heard { sound: Option<Sound>, atmos: bool, digits: Option<u32> }
+@derive(Copy, Eq, Show) pub struct SoundWord { sound: Option<Sound>, atmos: bool, digits: Option<u32> }
 
-pub fn sound_at(words: [Word], i: u64) -> Option<Heard> {
+pub fn sound_at(words: [Word], i: u64) -> Option<SoundWord> {
     let text = word(words, i)
     if text is "ac3" | "eac3" | "mp3" {
-        return .Some(Heard { sound: .Some(match text { "ac3" => .Ac3, "eac3" => .Eac3, _ => .Mp3 }), atmos: false, digits: .None })
+        return .Some(SoundWord { sound: .Some(match text { "ac3" => .Ac3, "eac3" => .Eac3, _ => .Mp3 }), atmos: false, digits: .None })
     }
     let end = text.len()
     while end > 0 && std.text.is_ascii_digit(text.byte(end - 1)) {
@@ -126,13 +126,13 @@ pub fn sound_at(words: [Word], i: u64) -> Option<Heard> {
         "opus" => .Opus,
         "flac" => .Flac,
         "pcm" | "lpcm" => .Pcm,
-        "atmos" => return .Some(Heard { sound: .None, atmos: true, digits: number_in(text, end, text.len()) }),
+        "atmos" => return .Some(SoundWord { sound: .None, atmos: true, digits: number_in(text, end, text.len()) }),
         _ => return .None,
     }
-    .Some(Heard { sound: .Some(sound), atmos: text.starts_with("ddpa"), digits: number_in(text, end, text.len()) })
+    .Some(SoundWord { sound: .Some(sound), atmos: text.starts_with("ddpa"), digits: number_in(text, end, text.len()) })
 }
 
-pub fn bright_at(words: [Word], i: u64) -> Option<Bright> {
+pub fn bright_at(words: [Word], i: u64) -> Option<HdrFormat> {
     match word(words, i) {
         "hdr10plus" | "hdr10p" => .Some(.Hdr10Plus),
         "hdr10" if gap(words, i + 1).starts_with("+") => .Some(.Hdr10Plus),
@@ -159,7 +159,7 @@ pub fn bits_at(words: [Word], i: u64) -> Option<u32> {
 /// A word that nobody puts in a title, so the title and the episode's name are over.
 pub fn technical(words: [Word], i: u64) -> bool {
     let text = word(words, i)
-    if look_of(text) is .Some(_) || video_at(words, i) is .Some(_) || bits_at(words, i) is .Some(_) {
+    if resolution_of(text) is .Some(_) || video_at(words, i) is .Some(_) || bits_at(words, i) is .Some(_) {
         return true
     }
     if text is "remux" | "flac" | "aac" | "ac3" | "eac3" | "truehd" | "dtshd" | "hdr10" | "hdr10plus" | "uhd" | "4k" {
@@ -175,8 +175,8 @@ pub fn technical(words: [Word], i: u64) -> bool {
     if next >= words.len() || gap(words, next).contains("-") || gap(words, next).contains("]") || gap(words, next).contains(")") {
         return true
     }
-    look_of(word(words, next)) is .Some(_) || video_at(words, next) is .Some(_) || bits_at(words, next) is .Some(_) || label(words, next)
-        || (i > 0 && (look_of(word(words, i - 1)) is .Some(_) || service(word(words, i - 1))))
+    resolution_of(word(words, next)) is .Some(_) || video_at(words, next) is .Some(_) || bits_at(words, next) is .Some(_) || label(words, next)
+        || (i > 0 && (resolution_of(word(words, i - 1)) is .Some(_) || service(word(words, i - 1))))
 }
 
 /// Streaming services and channels, as groups shorten them.
@@ -272,18 +272,18 @@ pub fn language_of(text: str) -> Option<str> {
     .Some(code)
 }
 
-@derive(Eq, Show) pub struct Where { code: str, used: u64 }
+@derive(Eq, Show) pub struct CountryWord { code: str, used: u64 }
 
 /// The country at `i`, as "US". Short ones must be in capitals, unless nothing in the name is: "it" and "no" are words.
-pub fn country_at(words: [Word], i: u64) -> Option<Where> {
+pub fn country_at(words: [Word], i: u64) -> Option<CountryWord> {
     let text = word(words, i)
     let long = match text {
         "usa" | "america" => "US",
         "britain" => "GB",
         "australia" | "australie" => "AU",
         "canada" => "CA",
-        "new" if word(words, i + 1) == "zealand" => return .Some(Where { code: "NZ", used: 2 }),
-        "south" if word(words, i + 1) == "africa" => return .Some(Where { code: "ZA", used: 2 }),
+        "new" if word(words, i + 1) == "zealand" => return .Some(CountryWord { code: "NZ", used: 2 }),
+        "south" if word(words, i + 1) == "africa" => return .Some(CountryWord { code: "ZA", used: 2 }),
         "ireland" => "IE",
         "israel" => "IL",
         "india" => "IN",
@@ -306,7 +306,7 @@ pub fn country_at(words: [Word], i: u64) -> Option<Where> {
         _ => "",
     }
     if !long.is_empty() {
-        return .Some(Where { code: long, used: 1 })
+        return .Some(CountryWord { code: long, used: 1 })
     }
     if text.len() > 3 || i >= words.len() {
         return .None
@@ -343,7 +343,7 @@ pub fn country_at(words: [Word], i: u64) -> Option<Where> {
         "pl" => "PL",
         _ => return .None,
     }
-    .Some(Where { code: short, used: 1 })
+    .Some(CountryWord { code: short, used: 1 })
 }
 
 pub fn season_word(text: str) -> bool {

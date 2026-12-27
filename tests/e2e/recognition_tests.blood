@@ -1,0 +1,557 @@
+/// What is in the folders already: recognised by itself, or asked about, and kept in step with the disk.
+namespace tests
+
+/// "Harbour Nine: There are 2 films …" of each that only the owner can name, in alphabetical order.
+fn asked_names() -> Vec<str> needs { Effects } {
+    let out = recognition().rows("unclear", "name")
+    out.sort()
+    out
+}
+fn sorted_titles(query: str) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for t in titles(query) { out.push(t.text("title")) }
+    out.sort()
+    out
+}
+/// "Copperwing: here" of each.
+fn how_titles_are() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for t in titles("") { out.push(t.show("title | status | here")) }
+    out.sort()
+    out
+}
+/// Every video with its number on the disk and when it was changed.
+fn fingerprints() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for top in [films(), tv()] {
+        for f in on_disk(top) {
+            let s = about_file("$top/$f")
+            out.push("$top/$f ${s.inode} ${s.len} ${s.modified.ns}")
+        }
+    }
+    out
+}
+
+test "a neat collection is known whole" { provide { TestEnv.Set } {
+    library()
+    let movies = shelve(films(), "all", "film")
+    let episodes = shelve(tv(), "all", "show")
+    let all = movies.len() + episodes.len()
+    let before = fingerprints()
+    let _ = choose_folders()
+    let r = settled_within(120)
+    assert same(r.rows("unclear", "name | said"), [])
+    assert r.show("known | of | more | problem") == "$all | $all | 0 | null"
+    // The right ones, too: a daily show goes by its days, and of two with one name each has its own.
+    let days: Vec<str> = []
+    for (_, u) in units_in(title("Late with Odalys Finch")) { if u.text("status") == "here" { days.push(u.text("airs")) } }
+    days.sort()
+    let wanted = episodes.filter({ m => m.contains("Odalys") }).map({ m => name_of(m).split(" - ").get_cloned(1) ?? "" })
+    wanted.sort()
+    assert wanted.len() > 0
+    assert same(days, wanted)
+    assert here_of("The Glass Parish", "2008").len() == 12
+    assert here_of("The Glass Parish", "2021").len() == 16
+    assert same(sorted_titles("?status=here&kind=film"), sorted_titles("?kind=film"))
+    let o = get("/api/overview")
+    assert o.show("films/count | shows/count | shows/episodes") == "${movies.len()} | 18 | ${episodes.len()}"
+    assert o.rows("soon", "title/title").contains("The Tidewater Office")
+    assert news()[0].contains("Library read: $all videos")
+    // Nothing was touched, and nobody else was asked.
+    assert same(fingerprints(), before)
+    no_strangers()
+} }
+
+test "how people keep things" { provide { TestEnv.Set } {
+    library()
+    for path in [
+        "Copperwing.2025.1080p.WEB-GRP/Copperwing.2025.1080p.WEB-GRP.mkv", "Slow.Thunder.2013.720p.mkv", "Folding {tmdb-9000023}/whatever.mkv", "Drama/Marrow & Tin (2023)/film.mkv", "Kürbis und Blech (2023)/Kürbis und Blech.mkv",
+        "Two Moons over Kessel (2022)/CD1/moons.avi", "Two Moons over Kessel (2022)/CD2/moons.avi", "Last Chimney Sweep, The (2016)/The Last Chimney Sweep.mp4",
+    ] { let _ = put_file(films(), path, 100_000) }
+    let _ = put_file(films(), "Copperwing.2025.1080p.WEB-GRP/Sample/copperwing-sample.mkv", 900)
+    let _ = put_file(films(), "Copperwing.2025.1080p.WEB-GRP/Copperwing.2025.1080p.WEB-GRP.nl.srt", 90)
+    for path in [
+        "Kettle & Co/Season 1/Kettle & Co - 1x01.mkv", "Kettle & Co/Season 2/02.mkv", "Kettle & Co/Kettle.and.Co.S03.720p-GRP/Kettle.and.Co.S03E04.720p-GRP.mkv", "Sable.Junction.S01.1080p-GRP/Sable.Junction.S01E01.1080p-GRP.mkv",
+        "Sable.Junction.S02E05.1080p-GRP/0a4f19c2.mkv", "Beekeepers of Route 9/Specials/S00E01.mkv", "Pens [tvdbid-8900012]/Season 1/Quillfeather - S01E01-E02.mkv", "The Clock House/S01E01.mkv", "Eleven.Doors.Down.S01E03.1080p.mkv",
+        "Drawn/[Grp] Paper Comets - 13 [1080p].mkv", "Orbital Janitors/Season 1/Orbital Janitors - S01E01 - Pilot.mkv", "Orbital Janitors/Season 1/Behind The Scenes/The Mop.mkv",
+    ] { let _ = put_file(tv(), path, 100_000) }
+    let _ = choose_folders()
+    let r = settled()
+    assert same(r.rows("unclear", "name | said"), [])
+    assert r.show("known | of") == "19 | 19"
+    assert same(sorted_titles("?kind=film"), ["Copperwing", "Fifty Ways to Fold a Map", "Marrow & Tin", "Slow Thunder", "The Last Chimney Sweep", "Two Moons over Kessel"])
+    for (name, wanted) in [
+        ("Kettle & Co.", "1x01, 2x02, 3x04"), ("Sable Junction", "1x01, 2x05"), ("Beekeepers of Route 9", "0x01"), ("Quillfeather", "1x01, 1x02"), ("La Casa del Reloj", "1x01"), ("Eleven Doors Down", "1x03"),
+        ("Paper Comets", "2x01"), ("Orbital Janitors", "1x01"),
+    ] { assert "$name: ${std.text.join(here(name), ", ")}" == "$name: $wanted" }
+    let film = title("Copperwing").at("unit/file")
+    assert film.show("resolution | path") == "1080p | ${films()}/Copperwing.2025.1080p.WEB-GRP/Copperwing.2025.1080p.WEB-GRP.mkv"
+    assert same(film.rows("tracks", "kind | language | inside | ours"), ["subtitles | nl | false | false"])
+    assert title("Marrow & Tin").text("unit/file/resolution") == "unknown"
+} }
+
+test "what is not clear is asked once" { provide { TestEnv.Set } {
+    library()
+    for path in ["Harbour Nine/Harbour Nine.mkv", "holiday/beach.mkv"] { let _ = put_file(films(), path, 100_000) }
+    for path in ["The Glass Parish/S01E07.mkv", "Kettle & Co/Season 1/an evening with friends.mkv"] { let _ = put_file(tv(), path, 100_000) }
+    let _ = choose_folders()
+    let r = settled()
+    assert same(asked_names(), ["Harbour Nine", "The Glass Parish", "holiday"])
+    let nine = r.at("unclear/[name=Harbour Nine]")
+    assert nine.show("kind | path | videos | said") == "film | ${films()}/Harbour Nine | 1 | 2 films have this name"
+    let guesses = nine.rows("guesses", "title | year | id")
+    guesses.sort()
+    assert same(guesses, ["Harbour Nine | 2017 | null", "Harbour Nine | 2025 | null"])
+    let _ = eventually("the pictures of both", 20) { => posters_of_guesses("Harbour Nine").len() == 2 }
+    assert ask("GET", posters_of_guesses("Harbour Nine")[0], "").header("Content-Type") == "image/jpeg"
+    // One of the two, and the holiday is nobody's business.
+    let _ = post("/api/recognition/${nine.text("id")}", "{kind: film, ids: ${nine.at("guesses/[year=2025]/ids").encode()}}")
+    let _ = post("/api/recognition/${r.text("unclear/[name=holiday]/id")}", "{never: true}")
+    let _ = refused(404, "POST", "/api/recognition/${nine.num("id") + 1000}", "{never: true}")
+    let _ = eventually("the film to be known", 20) { => title_of("Harbour Nine", "2025") }
+    assert title_of("Harbour Nine", "2017") == .Null
+    // Nobody is asked about either again, not after a restart and not after another look.
+    Server.restart_gently()
+    sweep("7h")
+    let _ = settled()
+    assert same(asked_names(), ["The Glass Parish"])
+    // Of the show with a video that says nothing, the page of the show asks.
+    let k = title("Kettle & Co.")
+    assert k.len("unsure") == 1
+    assert same(k.rows("unsure/0/videos", "name"), ["Kettle & Co/Season 1/an evening with friends.mkv"])
+    let fifth = k.text("unsure/0/videos/0/could_be/[label=Season 1, episode 5]/unit")
+    let _ = post("/api/titles/${k.text("id")}/match", "{name: ${quoted(k.text("unsure/0/videos/0/name"))}, units: [$fifth]}")
+    assert same(here("Kettle & Co."), ["1x05"])
+    assert title("Kettle & Co.").len("unsure") == 0
+} }
+/// Where the pictures are of what a question offers.
+fn posters_of_guesses(name: str) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for g in recognition().all("unclear/[name=$name]/guesses") { if !g.is_null("poster") { out.push(g.text("poster")) } }
+    out
+}
+
+test "a question shows what the videos are called" { provide { TestEnv.Set } {
+    library()
+    let _ = put_file(films(), "untitled folder/final_v3_really.mp4", 100_000)
+    for f in ["a", "b", "c", "d", "e", "f"] { let _ = put_file(films(), "Holiday 2019/$f.mp4", 100_000) }
+    let _ = choose_folders()
+    let asked = settled().rows("unclear", "name | files")
+    asked.sort()
+    assert same(asked, ["Holiday 2019 | [\"a.mp4\", \"b.mp4\", \"c.mp4\", \"d.mp4\"]", "untitled folder | [\"final_v3_really.mp4\"]"])
+} }
+
+test "killed in the middle it goes on where it was" { provide { TestEnv.Set } {
+    library()
+    let made = shelve(films(), "all", "film").len()
+    Server.die_when("tmdb", "/3/movie/", "after", 6)
+    let _ = choose_folders()
+    let _ = Server.wait_dead()
+    Server.restart()
+    Server.die_when("tmdb", "/3/search/", "before", 5)
+    let _ = Server.wait_dead()
+    Server.restart()
+    assert recognition().num("known") >= 5
+    assert settled().show("known | of") == "$made | $made"
+    assert titles("").len() == made
+    // What was known before was not asked about again: a search and the facts for each, and a few of them twice.
+    assert asked("tmdb", "/3/movie/").len() < made + 6
+} }
+
+/// "The Moth Department (2025)" is the only one that is asked about, once the others are done.
+fn moth_set_aside() -> Json needs { Effects } {
+    let r = recognition()
+    // Nobody waits for the pauses in between.
+    advance_clock("2m")
+    if !r.is("first") && r.is("unclear") { r } else { .Null }
+}
+
+test "one show the list stumbles over does not hold up the rest" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(tv(), "[kettle-and-co, glass-parish-2021, moth-department]", "show")
+    trouble("tvmaze", "how: error, only: '/shows/${mock("titles/moth-department").text("tvmaze")}/episodes'")
+    let _ = choose_folders()
+    let r = eventually_every(500, "it to be set aside", 60) { => moth_set_aside() }
+    assert same(r.rows("unclear", "name"), ["The Moth Department (2025)"])
+    assert r.text("unclear/0/said").contains("Lookup keeps failing")
+    assert r.is_null("problem")
+    assert get("/api/connections").is_null("connections/[part=tvmaze]/problem")
+    trouble("tvmaze", "how: fine")
+    advance_clock("25h")
+    let _ = eventually("it to be known after all", 20) { => title("The Moth Department").has("id") && !recognition().is("unclear") }
+} }
+
+/// Nobody knows of such an answer. Should there be one, all the other shows must be known all the same.
+test "one show that ends arrtery each time is left alone, and not its list" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(tv(), "[kettle-and-co, glass-parish-2021, moth-department]", "show")
+    let bad = "/shows/${mock("titles/moth-department").text("tvmaze")}/episodes"
+    trouble("tvmaze", "how: slow, seconds: 15, only: '$bad'")
+    let _ = choose_folders()
+    for _ in 0..3 {
+        let before = asked("tvmaze", bad).len()
+        if !Server.alive() { Server.start() }
+        let _ = eventually("it to be asked", 20) { => asked("tvmaze", bad).len() > before }
+        Server.kill()
+    }
+    no_trouble()
+    let before = asked("tvmaze", bad).len()
+    Server.start()
+    let r = eventually_every(500, "it to be set aside", 60) { => moth_set_aside() }
+    assert same(r.rows("unclear", "name"), ["The Moth Department (2025)"])
+    assert title("Kettle & Co.").is("id") && title("The Glass Parish").is("id")
+    assert get("/api/connections").is_null("connections/[part=tvmaze]/problem")
+    assert asked("tvmaze", bad).len() == before
+} }
+
+test "it stops in the middle of recognising when asked" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "all", "film")
+    let _ = shelve(tv(), "all", "show")
+    let _ = choose_folders()
+    let _ = eventually_every(20, "it to be in the middle", 20) { => recognition().num("known") > 20 }
+    let _ = Server.stop()
+    let said = Server.tail(15)
+    assert said.contains("arrtery stopped")
+    assert !said.contains("stopping without it")
+    Server.restart()
+    assert recognition().num("known") > 20
+} }
+
+test "it rests when told to and when nobody answers" { provide { TestEnv.Set } {
+    library()
+    let made = shelve(films(), "all", "film").len()
+    let _ = post("/api/recognition", "{do: stop}")
+    let _ = choose_folders()
+    let r = eventually("all of them to be counted", 20) { => counted_and_resting(made) }
+    assert r.show("known | problem/cause") == "0 | paused"
+    Server.restart()
+    never("one of them to be recognised", 2) { => recognition().is("known") }
+    trouble("tmdb", "how: error")
+    let _ = post("/api/recognition", "{do: go}")
+    // "Go" looks through the folders as well, and that may end a moment after the first film could not be looked up.
+    let waits = eventually("it to say that nobody answers, and to rest", 20) { => at_rest(snagged("offline")) }
+    assert waits.show("known | first") == "0 | true"
+    // It does not go on asking somebody who has trouble.
+    let before = asked("tmdb", "").len()
+    never("the list to be asked on and on", 2) { => asked("tmdb", "").len() > before + 4 }
+    no_trouble()
+    advance_clock("20m")
+    assert settled().num("known") == made.to_i64()
+} }
+fn counted_and_resting(n: u64) -> Json needs { Effects } {
+    let r = recognition()
+    if r.num("of") == n.to_i64() && !r.is("busy") && !r.is_null("problem") { r } else { .Null }
+}
+fn at_rest(r: Json) -> Json needs { Effects } { if r is .Null || r.is("busy") { .Null } else { r } }
+/// The answer, once it says that this is what recognising waits for.
+fn snagged(cause: str) -> Json needs { Effects } {
+    let r = recognition()
+    if !r.is_null("problem") && r.text("problem/cause") == cause { r } else { .Null }
+}
+
+// ---- which folders they are, and what is only away
+
+test "an answer is not asked for again after a disk was away" { provide { TestEnv.Set } {
+    library()
+    for name in ["beach", "dunes", "uncle"] { let _ = put_file(films(), "disk2/$name/$name.mkv", 100_000) }
+    let _ = shelve(films(), "[copperwing, slow-thunder]", "film")
+    let _ = choose_folders()
+    let r = settled()
+    assert same(asked_names(), ["beach", "dunes", "uncle"])
+    for u in r.all("unclear") { if u.text("name") != "uncle" { let _ = post("/api/recognition/${u.text("id")}", "{never: true}") } }
+    let id = recognition().text("unclear/0/id")
+    // A disk that is mounted inside the root goes, and leaves its empty folder.
+    rename("${films()}/disk2", "${folder()}/unplugged")
+    mkdir("${films()}/disk2")
+    sweep("7h")
+    assert recognition().show("unclear | of") == "[] | 2"
+    remove("${films()}/disk2")
+    rename("${folder()}/unplugged", "${films()}/disk2")
+    sweep("7h")
+    assert same(settled().rows("unclear", "name | id"), ["uncle | $id"])
+} }
+
+test "behind a link to a disk that is away nothing is gone" { provide { TestEnv.Set } {
+    library()
+    let there = "${folder()}/disk2"
+    mkdir(there)
+    let _ = shelve(films(), "[slow-thunder, marrow-and-tin, copperwing]", "film")
+    // One film by a link to its folder, and one by a link to the file itself.
+    rename("${films()}/Copperwing (2025)", "$there/Copperwing (2025)")
+    link_to("$there/Copperwing (2025)", "${films()}/disk2")
+    let film = "${films()}/Marrow & Tin (2023)/Marrow & Tin (2023) 1080p.mkv"
+    rename(film, "$there/${name_of(film)}")
+    link_to("$there/${name_of(film)}", film)
+    let _ = choose_folders()
+    let _ = settled()
+    let all_here = ["Copperwing | here | 1", "Marrow & Tin | here | 1", "Slow Thunder | here | 1"]
+    assert same(how_titles_are(), all_here)
+    rename(there, "$there-unplugged")
+    for _ in 0..5 { sweep("1d") }
+    for t in titles("") { if t.num("here") != 1 { wrong("${t.text("title")} is not on the books any more: ${t.encode()}") } }
+    assert same(news_with("removed from its folder"), [])
+    // And the owner is told which link it is.
+    let problem = get("/api/health").text("roots/[id=films]/problem/said")
+    assert problem.contains("Cannot read")
+    assert problem.contains("disk2") || problem.contains("Marrow")
+    rename("$there-unplugged", there)
+    sweep("7h")
+    let _ = eventually("nothing to be wrong any more", 20) { => get("/api/health").is_null("roots/[id=films]/problem") }
+    assert same(how_titles_are(), all_here)
+} }
+
+test "a folder it may only read is away when it is empty" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing, slow-thunder]", "film")
+    permit(films(), "0555")
+    // Nothing is shut to root.
+    if may_write(films()) { return }
+    let _ = choose_folders()
+    let _ = settled()
+    // Or it cannot be renamed.
+    permit(films(), "0755")
+    rename(films(), "${films()}-unplugged")
+    mkdir(films())
+    permit(films(), "0555")
+    advance_clock("1d")
+    let _ = eventually("the empty folder to be seen through", 20) { => !get("/api/folders").is("films/there") }
+    assert get("/api/folders").text("films/said").contains("empty")
+    assert get("/api/health").show("roots/[id=films]/there | roots/[id=films]/problem/cause") == "false | storage"
+    let _ = eventually("both films to be missed", 20) { => how_titles_are() == ["Copperwing | suspect | 1", "Slow Thunder | suspect | 1"] }
+    remove(films())
+    rename("${films()}-unplugged", films())
+    advance_clock("2m")
+    let _ = eventually("the disk to be back", 20) { => how_titles_are() == ["Copperwing | here | 1", "Slow Thunder | here | 1"] }
+} }
+
+test "another folder forgets the old one" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(tv(), "[kettle-and-co, sable-junction]", "show")
+    let _ = shelve(films(), "[copperwing]", "film")
+    let _ = choose_folders()
+    let _ = settled()
+    let _ = post("/api/setup/step", "{at: done}")
+    let other = "${folder()}/mock/media/other"
+    mkdir(other)
+    let _ = shelve(other, "[quillfeather]", "show")
+    let _ = put("/api/folders", "{tv: ${quoted(other)}, films: ${quoted(films())}}")
+    let _ = eventually("only what is in the new folder", 20) { => sorted_titles("?kind=show") == ["Quillfeather"] }
+    let _ = settled()
+    let o = get("/api/overview")
+    assert o.show("shows/count | films/count") == "1 | 1"
+    // What was in it is not called new, however late it was chosen.
+    for f in o.all("fresh") { if !f.is("found") { wrong("that is called new: ${f.encode()}") } }
+    // An empty one leaves nothing behind either.
+    let empty = "${folder()}/mock/media/empty"
+    mkdir(empty)
+    let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: ${quoted(films())}}")
+    let _ = eventually("the shows to be forgotten", 20) { => titles("?kind=show").is_empty() }
+    // And nor does a folder that is not looked after any more.
+    let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: null}")
+    assert titles("").is_empty()
+    // The library itself in a new place is the same library.
+    let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: ${quoted(films())}}")
+    let _ = eventually("the film to be known again", 20) { => title("Copperwing") }
+    let _ = settled()
+    let id = title("Copperwing").text("id")
+    let moved = "${folder()}/mock/media/bigger"
+    rename(films(), moved)
+    let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: ${quoted(moved)}}")
+    sweep("7h")
+    assert title("Copperwing").show("id | status") == "$id | here"
+} }
+
+test "a folder that somebody only looked into during setup leaves nothing" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(tv(), "[kettle-and-co]", "show")
+    let _ = shelve(films(), "[copperwing]", "film")
+    let _ = put("/api/folders", "{tv: ${quoted(folder_of(films()))}, films: null}")
+    let _ = eventually("something in it to be recognised", 20) { => recognition().is("known") }
+    let _ = choose_folders()
+    let _ = settled()
+    assert same(sorted_titles(""), ["Copperwing", "Kettle & Co."])
+} }
+
+test "folders the wrong way round are noticed and changed in one go" { provide { TestEnv.Set } {
+    library()
+    let episodes = shelve(tv(), "[kettle-and-co, sable-junction]", "show").len()
+    let movies = shelve(films(), "[copperwing, slow-thunder, marrow-and-tin, two-moons]", "film").len()
+    let _ = put_file(films(), "Harbour Nine/Harbour Nine.mkv", 100_000)
+    let _ = put("/api/folders", "{tv: ${quoted(films())}, films: ${quoted(tv())}}")
+    let r = eventually("somebody to notice", 20) { => both_odd() }
+    // Nobody is asked about each of them meanwhile, neither here nor outside.
+    assert r.show("unclear | more | known | problem") == "[] | 0 | 0 | null"
+    assert same(film_searches(), [])
+    let _ = choose_folders()
+    let after = settled()
+    assert after.show("odd | known") == "[] | ${episodes + movies}"
+    assert same(after.rows("unclear", "name"), ["Harbour Nine"])
+    assert get("/api/folders").text("films/path") == films()
+} }
+fn both_odd() -> Json needs { Effects } {
+    let r = recognition()
+    let odd = r.rows("odd", "")
+    if odd.len() == 2 && odd.contains("films") && odd.contains("tv") && !r.is("busy") { r } else { .Null }
+}
+/// What was looked for by name. Whoever connects the list tries it with one film.
+fn film_searches() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for q in asked("tmdb", "/3/search") { if q.text("query/query") != "metropolis" { out.push(q.text("query/query")) } }
+    out
+}
+
+test "the owner may say that the folders are right" { provide { TestEnv.Set } {
+    library()
+    for n in 1..=6 { let _ = put_file(films(), "The Long Concert/The Long Concert S01E0$n.mkv", 100_000) }
+    let _ = choose_folders()
+    let _ = eventually("somebody to notice", 20) { => recognition().rows("odd", "") == ["films"] }
+    let _ = put("/api/folders", "{tv: ${quoted(tv())}, films: ${quoted(films())}, sure: [films]}")
+    let r = settled()
+    assert r.text("odd") == "[]"
+    assert same(r.rows("unclear", "name"), ["The Long Concert"])
+    sweep("7h")
+    assert recognition().text("odd") == "[]"
+} }
+
+// ---- without a name, and while it stops
+
+test "what is there and has no name yet is found all the same" { provide { TestEnv.Set } {
+    start_mock([])
+    Server.env("ARRTERY_KEYLESS", "1")
+    Server.start()
+    owner()
+    let _ = shelve(films(), "[slow-thunder, slow-thunder-2]", "film")
+    let _ = shelve(tv(), "[kettle-and-co]", "show")
+    let _ = choose_folders()
+    // The shows go on although the films have to wait, and only when they are done it is said what for.
+    let _ = eventually("the shows to be known", 40) { => recognition().num("known") == 24 }
+    let r = eventually("it to say what it waits for", 20) { => at_rest(snagged("setup")) }
+    assert r.num("of") == 26
+    let t = get("/api/titles?words=THUND")
+    assert t.show("titles | unknown") == "[] | 2"
+    assert t.len("unnamed") == 2
+    assert t.rows("unnamed", "").contains("Slow Thunder (2013)")
+    assert get("/api/titles?words=thunder&kind=show").len("unnamed") == 0
+    assert get("/api/titles?words=kettle").num("total") == 1
+    assert get("/api/titles").len("unnamed") == 0
+    // It is asked for in setup, so the form says that it is needed.
+    let parts = get("/api/parts")
+    assert parts.is("parts/[id=tmdb]/settings/0/needed")
+    assert parts.text("parts/[id=opensubtitles]/not_yet").contains("Not available yet")
+    knows_films()
+    let _ = eventually("the films to have their names", 60) { => get("/api/titles?words=thunder").show("total | unknown | unnamed") == "2 | 0 | []" }
+} }
+
+/// Every question fails while arrtery stops, and that says nothing about the title it was about.
+test "being stopped holds nobody back" { provide { TestEnv.Set } {
+    library()
+    let made = shelve(films(), "all", "film").len()
+    trouble("tmdb", "how: slow, seconds: 8")
+    let _ = choose_folders()
+    let _ = eventually("a film to be looked up", 20) { => film_searches() }
+    let _ = Server.stop()
+    assert db_number(sql"SELECT count(*) FROM unmatched_folder") == made.to_i64()
+    assert db_number(sql"SELECT count(*) FROM unmatched_folder WHERE tries > 0 OR next > 0") == 0
+    assert db_number(sql"SELECT count(*) FROM connection WHERE said LIKE '%stopping%'") == 0
+    no_trouble()
+    Server.start()
+    assert settled().num("known") == made.to_i64()
+} }
+
+test "the last one says until when it waits" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing]", "film")
+    let _ = choose_folders()
+    let _ = settled()
+    let until = mock_now() + 600
+    db_run(sql"INSERT INTO unmatched_folder(root, folder, name, found, next, tries) VALUES ('films', 'Ember', '', 1, $until, 3)")
+    db_run(sql"INSERT INTO unmatched_folder_file(root, path, bytes, unmatched_folder) SELECT 'films', 'Ember/ember.mkv', 5, id FROM unmatched_folder WHERE folder = 'Ember'")
+    assert recognition().show("busy | problem/until | left_s") == "false | $until | null"
+} }
+
+// ---- what changes on the disk changes here, and a disk that is away changes nothing
+
+/// One show and three films, all of them known.
+fn small_collection() needs { Effects } {
+    library()
+    let _ = shelve(tv(), "[kettle-and-co]", "show")
+    let _ = shelve(films(), "[copperwing, slow-thunder, marrow-and-tin]", "film")
+    let _ = choose_folders()
+    let _ = settled()
+}
+
+/// A folder with clips among the films. Each is a question, and one word settles all of them, also for what comes later.
+test "videos of somebody's own are one answer" { provide { TestEnv.Set } {
+    small_collection()
+    let clips = ["the boat.mp4", "uncle falls in.mp4", "beach day.mp4", "grandma sings.mov", "snow on the shed.mp4", "first steps.mp4", "garden party.avi", "the long drive home.mp4"]
+    let size: u64 = 1000
+    for c in clips {
+        let _ = put_file(films(), "Home videos/$c", size)
+        size += 1
+    }
+    let _ = put_file(films(), "Nobody Knows This One (1931).mkv", 100_000)
+    let _ = look_again()
+    let r = recognition()
+    assert r.len("unclear") + r.num("more").to_u64() == 9
+    let clip = r.at("unclear/[folder=Home videos]")
+    assert clip.text("path") == "${films()}/Home videos/${clip.text("name")}"
+    for u in r.all("unclear") {
+        let own = u.text("name") != "Nobody Knows This One (1931).mkv"
+        if own != (u.said("folder") == "Home videos") { wrong("${u.text("name")} is said to be in ${u.text("folder")}") }
+    }
+    let _ = post("/api/recognition/${clip.text("id")}", "{never: true, folder: true}")
+    assert same(asked_names(), ["Nobody Knows This One (1931).mkv"])
+    let _ = put_file(films(), "Home videos/the wedding.mp4", 5)
+    let _ = look_again()
+    assert same(asked_names(), ["Nobody Knows This One (1931).mkv"])
+} }
+
+test "moved, new and gone" { provide { TestEnv.Set } {
+    small_collection()
+    let k = title("Kettle & Co.")
+    rename("${tv()}/Kettle & Co. (2009)", "${tv()}/Kettle and Co")
+    let _ = put_file(films(), "Two Moons over Kessel (2022)/film.mkv", 100_000)
+    remove("${films()}/Copperwing (2025)/Copperwing (2025) 1080p.mkv")
+    sweep("7h")
+    let _ = eventually("the new film to be found", 20) { => title("Two Moons over Kessel") }
+    let after = title("Kettle & Co.")
+    assert after.text("id") == k.text("id")
+    assert same(unit_states(after), unit_states(k))
+    assert title("Copperwing").show("status | said") == "suspect | File not seen last time"
+    for _ in 0..3 { sweep("1d") }
+    assert title("Copperwing").show("status | here") == "unwanted | 0"
+    assert news_with("removed from its folder").len() == 1
+} }
+/// "41 here" of every episode, by its number in the books.
+fn unit_states(t: Json) -> Vec<str> needs { Effects } { units_in(t).map({ x => "${x.1.text("id")} ${x.1.text("status")}" }) }
+
+test "a disk that is away takes nothing with it" { provide { TestEnv.Set } {
+    small_collection()
+    let away = "${films()}.away"
+    rename(films(), away)
+    mkdir(films())
+    advance_clock("1d")
+    let _ = eventually("the film to be missed", 20) { => title("Copperwing").text("status") == "suspect" }
+    assert title("Copperwing").text("said") == "Folder missing"
+    for _ in 0..4 { advance_clock("1d") }
+    never("a film to be forgotten", 1) { => titles("?kind=film").len() != 3 }
+    assert recognition().num("known") == 24 + 3
+    remove(films())
+    rename(away, films())
+    advance_clock("2m")
+    let _ = eventually("the disk to be back", 20) { => title("Copperwing").text("status") == "here" }
+} }
+
+test "facts are asked for again in time and not all at once" { provide { TestEnv.Set } {
+    small_collection()
+    // A finished show and old films: nobody asks for weeks.
+    let before = facts_asked()
+    advance_clock("30d")
+    never("a list to be asked again after a month", 2) { => facts_asked() > before }
+    advance_clock("120d")
+    let _ = post("/api/session", OWNER)
+    let _ = eventually("all four to be asked about again", 20) { => facts_asked() >= before + 8 }
+    assert recognition().num("known") == 24 + 3
+} }
+fn facts_asked() -> u64 needs { Effects } { asked("tmdb", "").len() + asked("tvmaze", "").len() }

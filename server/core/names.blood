@@ -105,7 +105,7 @@ pub fn home_among(now: str, own: Vec<str>, files: Vec<str>) -> str {
 }
 /// Whether a folder can be the one of a title. That of one season cannot, which is what uploads are called: "Harbour.Lights.S01".
 /// Unless the title is called just that.
-pub fn may_be_home(c: Callings, folder: str) -> bool {
+pub fn may_be_home(c: TitleNames, folder: str) -> bool {
     if folder == "" { return false }
     if c.kind == .Film || c.name(folder) { return true }
     let name = name_of(folder)
@@ -131,17 +131,17 @@ pub fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>)
 fn holds_season(folder: str, season: u32, many: u64) -> bool {
     if season_above([folder.clone()]) is .Some(s) { return s == season }
     let says = parse.read(folder).says
-    if is_companion(folder) || is_subs(folder) || says is .Episodes { .. } | .Days(_) { return false }
+    if is_sidecar(folder) || is_subs(folder) || says is .Episodes { .. } | .Days(_) { return false }
     // "01", "Volume 2" and "Book 1 - Water" may be the number of the season, and of an episode as well.
     let number = if says is .Numbers { season: .None, numbers, .. } && numbers.len() == 1 { numbers[0].to_u64() } else { std.num.parse_u64(folder) ?? std.u64.MAX }
     many > 1 || number == season.to_u64()
 }
 
 /// What a file holding these units is called, without its ending. `copy`: 2 for a second file of the same name.
-pub fn stem_for(t: Title, units: Vec<Unit>, look: Option<Look>, copy: u64) -> str {
+pub fn stem_for(t: Title, units: Vec<Unit>, resolution: Option<Resolution>, copy: u64) -> str {
     let again = if copy > 1 { " ($copy)" } else { "" }
     if t.name.kind == .Film || units.is_empty() {
-        let l = if look is .Some(l) { " - ${l.text()}" } else { "" }
+        let l = if resolution is .Some(l) { " - ${l.text()}" } else { "" }
         return "${titled(t)}$l$again"
     }
     let name = "${titled(t)} - ${labels(units)}"

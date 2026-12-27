@@ -180,7 +180,7 @@ fn light(w: usize, h: usize, rgba: &[u8], bg: Color, dark: bool) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::look::{Colours, contrast};
+    use crate::theme::{Colours, contrast};
 
     #[test]
     fn words_can_be_read_on_any_posters_light() {

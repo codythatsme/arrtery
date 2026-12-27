@@ -1,0 +1,88 @@
+/// The rules of every downloader, against the mock news servers, over real connections and on a real disk.
+namespace usenet
+
+/// The mock server outside: a news server, a disk that can be taken away, and a person who puts a list into a folder. It asks the
+/// mock and the disk directly, and never the layer under test.
+layer Rig(base: str, home: str): trial.Environment needs { arrtery.Web, std.sys.Fs, std.sys.Clock } {
+    fn payload(sort: trial.Sort, name: str) -> Option<arrtery.Payload> { payload_of(base, sort, name) }
+    // The engine has a clock of its own, and all it needs is a moment.
+    fn tick() -> () { std.sys.Clock.sleep(std.time.millis(150)) }
+    // The folder with downloads is gone, as when somebody pulls the plug of a disk.
+    fn jam(on: bool) -> () { if on { std.sys.Fs.rename("$home/work", "$home/pulled") ?? () } else { std.sys.Fs.rename("$home/pulled", "$home/work") ?? () } }
+    // What the engine remembers cannot be read, so it sees nothing.
+    fn hide(on: bool) -> () { if on { std.sys.Fs.rename("$home/own", "$home/hidden") ?? () } else { std.sys.Fs.rename("$home/hidden", "$home/own") ?? () } }
+    fn by_hand(payload: arrtery.Payload) -> () {
+        std.sys.Fs.make_dir_all("$home/work/add") ?? ()
+        std.sys.Fs.write("$home/work/add/By hand.nzb", payload.body) ?? ()
+    }
+    fn whole(id: str, name: str) -> bool { is_whole("$home/work/$name", id) }
+}
+fn pull(base: str, path: str, body: str) -> str needs { arrtery.Web } { mock.tell(base, path, body) ?? "" }
+/// A post of its own for each name, as the mock Newznab hands it out.
+fn payload_of(base: str, sort: trial.Sort, name: str) -> Option<arrtery.Payload> needs { arrtery.Web } {
+    let title = "Copperwing.2025.$name.1080p.WEB-DL-TRIAL"
+    // Asked for twice, it is there already. That is fine.
+    let _ = pull(base, "posts/new", "{\"name\": \"$title\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\"}")
+    let _ = pull(base, "posts", "{\"words\": \"${std.text.lower(title)}\", ${match sort { .Good => "\"trouble\": \"fine\"", .Dead => "\"trouble\": \"dead\"", .Locked => "\"trouble\": \"locked\", \"password\": \"sesame\"" }}}")
+    payload_named(base, name)
+}
+/// What the site hands over for the first post with this in its name.
+fn payload_named(base: str, name: str) -> Option<arrtery.Payload> needs { arrtery.Web } {
+    let found = std.text.from_utf8_lossy(sent("$base/newznab/api?t=search&q=$name&apikey=mock-newznab-key")?)
+    let at = found.find("t=get&amp;id=") ?? { return .None }
+    let id = arrtery.cut(found, at + 13, at + 45)
+    let body = sent("$base/newznab/api?t=get&id=$id&apikey=mock-newznab-key")?
+    .Some(arrtery.Payload { kind: nzb.KIND.clone(), body, prints: ["post:$name"] })
+}
+fn sent(url: str) -> Option<Vec<u8>> needs { arrtery.Web } { if (try arrtery.Web.send(arrtery.WebRequest { url: url.clone() })) is .Ok(a) { .Some(a.body.clone()) } else { .None } }
+/// A film that begins like one, in a folder with the download's number, and nothing half done beside it.
+fn is_whole(folder: str, id: str) -> bool needs { std.sys.Fs } {
+    if !folder.contains("[$id]") { return false }
+    let all = std.sys.Fs.list(folder) ?? return false
+    let films = all.filter({ e => e.name.ends_with(".mkv") })
+    if films.len() != 1 || all.any({ e => e.name.ends_with(".rar") || e.name.ends_with(".par2") }) { return false }
+    let b = std.sys.Fs.read("$folder/${films[0].name}") ?? return false
+    b.len() > 50_000 && begins(b, b"\x1A\x45\xDF\xA3")
+}
+
+fn config_of(base: str, home: str, who: str) -> arrtery.PartConfig needs { arrtery.Web } fails { arrtery.Problem } {
+    let doc = std.json.Doc.parse(mock.look(base, "news")?) ?? { fail arrtery.Problem { cause: .Unclear, said: "The mock server has no news." } }
+    let news = doc.root().get("news") ?? { fail arrtery.Problem { cause: .Unclear, said: "The mock server has no news server." } }
+    let settings: Map<str, str> = Map.new()
+    settings.insert("address", "localhost")
+    settings.insert("port", "${arrtery.number(news, "port")}")
+    settings.insert("plain", "true")
+    settings.insert("name", arrtery.text(news, "name"))
+    settings.insert("password", arrtery.text(news, "password"))
+    arrtery.PartConfig { settings, roots: [arrtery.Root { id: arrtery.MACHINE, theirs: "/" }], home: "$home/own", who: who.clone() }
+}
+
+/// One life of the engine, with its work beside it as in the real program.
+fn live(config: arrtery.PartConfig, home: str, first: bool) -> str needs { trial.Environment, arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
+    provide { Usenet(config, "$home/work") } {
+        scope {
+            let work = fork { arrtery.Downloader.work() }
+            let r: Result<(), trial.Broken> = if first { try trial.first() } else { try trial.second() }
+            std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+            if r is .Err(b) { "${b.rule}: ${b.saw}" } else { "" }
+        }
+    }
+}
+test "arrtery's own engine keeps the rules of every downloader" {
+    provide { std.sys.Host, native.C, std.tasks.PoolTasks } {
+        let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        let t = std.r#test.TempDir.with_prefix("arrtery-usenet-")?
+        defer t.close()?
+        let home = std.sys.Fs.resolve(t.path())?
+        for d in ["own", "work"] { std.sys.Fs.make_dir_all("$home/$d")? }
+        provide { native.Curl(.OnlyThisMachine, ""), native.TcpClient(.OnlyThisMachine, ""), native.WorkspaceFolders("$home/own", "$home/work") } {
+            mock.tell(base, "news", "{\"seconds\": 0.3}")?
+            let config = config_of(base, home, "1")?
+            provide { Rig(base, home) } {
+                assert live(config, home, true) == ""
+                assert live(config, home, false) == ""
+            }
+        }
+    }
+}

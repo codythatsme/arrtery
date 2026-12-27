@@ -1,0 +1,347 @@
+namespace core
+
+// ---- shows that two lists count in two ways ----------------------------------------------------------------------
+
+/// How the other list differs.
+@derive(Copy, Eq, Show) enum Twist { Same, NoPilot, Halves, OneSeason, ByYear }
+const TWISTS: [Twist; 5] = [.Same, .NoPilot, .Halves, .OneSeason, .ByYear]
+const FIRST: i64 = 18_993             // 1 January 2022
+
+/// Seasons of so many episodes, one a week and half a year between seasons, as our list has them.
+fn two_lists(seasons: Vec<u32>, twist: Twist) -> (Title, Vec<Unit>, Vec<arrtery.Episode>) {
+    let t = a_show(1)
+    let (units, list): (Vec<Unit>, Vec<arrtery.Episode>) = ([], [])
+    let (day, through) = (FIRST, 0u32)
+    for s in 1..=seasons.len().to_u32() {
+        let count = seasons[(s - 1).to_u64()]
+        for e in 1u32..=count {
+            through += 1
+            // Between the halves of a season there are three months.
+            day += if e == count / 2 + 1 && twist == .Halves { 90 } else { 7 }
+            let date = day_said(day)
+            let name = "${NAMES[(through % 20).to_u64()]} ${NAMES[(through / 20 + 3).to_u64()]}"
+            units.push(Unit { id: UnitId { n: (s * 100 + e).to_u64() }, title: t.id, name: name.clone(), numbers: [Number { by: .Aired, season: s, episode: e }], out: Out.from_text(date), day: date.clone() })
+            let half = count / 2
+            let (season, episode) = match twist {
+                .Same => (s, e)
+                .NoPilot => if through == 1 { (0u32, 1u32) } else if s == 1 { (1u32, e - 1) } else { (s, e) }
+                .Halves => if e <= half { (2 * s - 1, e) } else { (2 * s, e - half) }
+                .OneSeason => (1u32, through)
+                .ByYear => by_year(date, list)
+            }
+            list.push(arrtery.Episode { season, episode, absolute: .Some(through), title: name, airs: date, ids: [arrtery.Pair { key: "tmdb", value: "${through}" }] })
+        }
+        day += 180
+    }
+    (t, units, list)
+}
+fn by_year(date: str, list: Vec<arrtery.Episode>) -> (u32, u32) {
+    let y = (std.num.parse_u64(date[..4]) ?? 0).to_u32()
+    (y, list.count({ x => x.season == y }).to_u32() + 1)
+}
+const NAMES: [str; 26] = ["Glass", "Salt", "Embers", "Low Tide", "Lantern", "Kettle", "The Ferry", "Signal", "Orchard", "Anchor", "Compass", "Teaspoon", "Umbrella", "Ledger", "Keyhole", "Harvest", "Chimney", "Postcard", "Weather", "Piano", "Marsh", "Heron", "Cinder", "Thimble", "Ladder", "Alibi"]
+fn as_counted(units: Vec<Unit>) -> Vec<Counted> {
+    units.map({ x => Counted { unit: x.id, other: if x.number(.Aired) is .Some(n) { .Some((n.season, n.episode)) } else { .None }, name: x.name.clone(), day: x.day.clone() } })
+}
+/// The show with both ways of counting, as the store reads it back.
+fn counted_twice(t: Title, units: Vec<Unit>, c: ListNumbering) -> TitleUnits {
+    let out = TitleUnits { title: Title { lists: if c.believed { 2 } else { 1 }, ..t.clone() }, units: units.clone() }
+    for x in c.spots {
+        match x.unit {
+            .Some(id) => { for y in mut out.units { if y.id == id { y.numbers.push(x.number.clone()) } } }
+            .None => out.title.strange.push(x.number.clone())
+        }
+    }
+    out
+}
+const TODAY: i64 = 21_000
+
+/// Which unit an episode of the other list really is: its running number says so, and nobody is told.
+fn really(units: Vec<Unit>, e: arrtery.Episode) -> UnitId { units[((e.absolute ?? 1) - 1).to_u64()].id }
+
+test "a second list is laid beside ours by what the episodes are, however it counts them" {
+    for twist in TWISTS {
+        let (t, units, list) = two_lists([11, 12, 12], twist)
+        let c = count_by("elsewhere", as_counted(units), list, TODAY)
+        assert c.believed
+        for i in 0..list.len() {
+            let n = Number { by: .Other { name: "elsewhere" }, season: list[i].season, episode: list[i].episode }
+            assert c.spots.any({ x => x.number == n && x.unit == .Some(really(units, list[i])) && x.name == list[i].title && x.airs == list[i].airs })
+        }
+        assert c.spots.all({ x => x.unit.is_some() }) && counted_twice(t, units, c).title.lists == 2
+    }
+}
+test "whatever a second list leaves out or has wrong, nothing is taken for another episode, and nothing goes by its place alone" {
+    let (joined, open): (u64, u64) = (0, 0)
+    verify.property(seed: 412, trials: 500) { mut t =>
+        let (_, units, list) = two_lists([t.pick(9).to_u32() + 4, t.pick(9).to_u32() + 4], TWISTS[t.pick(5)])
+        let ours = as_counted(units)
+        for k in mut ours {
+            if t.pick(6) == 0 { k.name = "" }
+            if t.pick(9) == 0 { k.day = "" }
+        }
+        let theirs: Vec<arrtery.Episode> = []
+        for e in list {
+            let x = e.clone()
+            match t.pick(12) {
+                0 => x.title = "Episode ${e.episode}"
+                1 => x.title = "Something Else Entirely ${e.absolute ?? 0}"
+                2 => x.airs = ""
+                3 => {
+                    x.title = ""
+                    x.airs = ""
+                }
+                4 => { continue }
+                5 => x.airs = day_said((if Out.from_text(e.airs) is .Day { day } { day } else { 0 }) + 1)
+                _ => {}
+            }
+            theirs.push(move x)
+        }
+        let found = join(ours, theirs)
+        let ok = true
+        let seen: Vec<UnitId> = []
+        for i in 0..theirs.len() {
+            let e = theirs[i]
+            let .Some(u) = found[i] else {
+                open += 1
+                continue
+            }
+            joined += 1
+            ok = ok && u == really(units, e) && !seen.contains(u) && (e.title != "" || e.airs != "")
+            seen.push(u)
+        }
+        ok
+    }
+    // It would be easy to be never wrong by never saying anything.
+    assert joined > 5_000 && open * 5 < joined
+}
+test "a list without names and days, or of another show, is not believed" {
+    let (_, units, list) = two_lists([10], .Same)
+    let bare = count_by("elsewhere", as_counted(units), list.map({ e => arrtery.Episode { season: e.season, episode: e.episode } }), TODAY)
+    assert !bare.believed && bare.spots.is_empty()
+    let other = count_by("elsewhere", as_counted(units), list.map({ e => arrtery.Episode { title: "Kitchen ${e.episode + 40}", airs: "1994-02-${two(e.episode + 10)}", ids: [], ..e.clone() } }), TODAY)
+    assert !other.believed && other.spots.is_empty()
+}
+test "episodes of one day go in turn once a name has shown that both have them in one order" {
+    let day = "2024-03-01"
+    let ours: Vec<Counted> = []
+    for e in 1u32..=4 { ours.push(Counted { unit: u(e.to_u64()), other: .Some((1, e)), name: ["Glass", "Salt", "Embers", "Marsh"][(e - 1).to_u64()].clone(), day: day.clone() }) }
+    assert numbers_of(join(ours, at_once(["Verre", "Salt", "Braise", "Marais"], day))) == [1, 2, 3, 4]
+    assert numbers_of(join(ours, at_once(["Verre", "Sel", "Braise", "Marais"], day))) == [0, 0, 0, 0]
+    assert numbers_of(join(ours, at_once(["Salt", "Glass", "Braise", "Marais"], day))) == [2, 1, 0, 0]
+}
+fn at_once(names: [str], day: str) -> Vec<arrtery.Episode> {
+    let out: Vec<arrtery.Episode> = []
+    for n in names { out.push(listed(2, out.len().to_u32() + 1, n, day, "")) }
+    out
+}
+/// The number some people give an episode of the other list: by our count, or by that one.
+fn numbered(units: Vec<Unit>, e: arrtery.Episode, ours: bool) -> (u32, u32) {
+    if !ours { return (e.season, e.episode) }
+    let .Some(x) = units.find({ x => x.id == really(units, e) }) else { return (0, 0) }
+    if x.number(.Aired) is .Some(n) { (n.season, n.episode) } else { (0, 0) }
+}
+
+fn post(season: u32, episode: u32, words: str, crew: str) -> str { "Harbour.Lights.S${two(season)}E${two(episode)}${if words == "" { "" } else { ".${words.replace(" ", ".")}" }}.1080p.WEB.H264-$crew" }
+fn matcher_for(v: TitleUnits, heard: Vec<Heard>, habits: Vec<NumberingRule>) -> NameMatcher { NameMatcher.of(v, [], [], habits, heard) }
+
+test "a name is only sure when every list means the same by it, and three names with a title tell how their people count" {
+    let (sure, asked, told): (u64, u64, u64) = (0, 0, 0)
+    verify.property(seed: 90, trials: 120) { mut t =>
+        let twist = TWISTS[t.pick(5)]
+        let (title, units, list) = two_lists([t.pick(6).to_u32() + 6, t.pick(6).to_u32() + 6], twist)
+        let v = counted_twice(title, units, count_by("elsewhere", as_counted(units), list, TODAY))
+        let l = matcher_for(v, [], [])
+        let ours = t.pick(2) == 0
+        let ok = true
+        for e in list {
+            let (s, n) = numbered(units, e, ours)
+            let m = l.read(post(s, n, "", "GRP"), 0)
+            match m.sure {
+                .Certain => {
+                    sure += 1
+                    ok = ok && m.units == [really(units, e)]
+                }
+                .Unsure { .. } => {
+                    asked += 1
+                    ok = ok && m.two_ways && could_be(l.near, title.id, parse.read(post(s, n, "", "GRP"))).contains([really(units, e)])
+                }
+                _ => ok = false
+            }
+        }
+        // Later they write three with their titles, of the first season.
+        let names: Vec<(str, u64)> = []
+        for e in list.slice(3, 6) {
+            let (s, n) = numbered(units, e, ours)
+            names.push((post(s, n, e.title, "GRP"), 0u64))
+        }
+        let wiser = matcher_for(v, l.listen(names, []), [])
+        for e in list {
+            let (s, n) = numbered(units, e, ours)
+            let m = wiser.read(post(s, n, "", "GRP"), 0)
+            ok = ok && m.sure is .Certain && m.units == [really(units, e)]
+            // Of others nothing is known by that.
+            if l.read(post(s, n, "", "GRP"), 0).two_ways {
+                told += 1
+                ok = ok && wiser.read(post(s, n, "", "OTHERS"), 0).two_ways
+            }
+        }
+        ok
+    }
+    assert sure > 800 && asked > 200 && told > 200
+}
+
+/// A show whose pilot the other list calls a special: S01E02 is the second or the third.
+fn no_pilot() -> (TitleUnits, Vec<arrtery.Episode>) {
+    let (t, units, list) = two_lists([10], .NoPilot)
+    (counted_twice(t, units, count_by("elsewhere", as_counted(units), list, TODAY)), list)
+}
+test "people who are always there within hours of the second one, and a week after the first, mean the second" {
+    let (v, list) = no_pilot()
+    let l = matcher_for(v, [], [])
+    let (theirs, slow): (Vec<(str, u64)>, Vec<(str, u64)>) = ([], [])
+    for e in list.slice(1, 6) {
+        let out = if Out.from_text(e.airs) is .Day { day } { seconds_at(day) } else { 0 }
+        theirs.push((post(1, e.episode, "", "FAST"), out + 26 * HOUR))
+        slow.push((post(1, e.episode, "", "SLOW"), out + 5 * DAY))
+    }
+    // Two may be chance, and so may one of which they made a copy for everybody.
+    assert l.listen(theirs.slice(0, 2), []).is_empty()
+    let looks: Vec<(str, u64)> = []
+    for resolution in ["720p", "1080p", "2160p"] { looks.push((theirs[0].0.replace("1080p", resolution), theirs[0].1)) }
+    assert looks[0].0 != looks[2].0 && l.listen(looks, []).is_empty()
+    let heard = l.listen(theirs, [])
+    assert heard.len() == 1 && heard[0].ways == ["other elsewhere"] && heard[0].season == 1
+    assert matcher_for(v, heard, []).read(post(1, 8, "", "FAST"), 0).units == [u(109)]
+    // Whoever takes days may mean either.
+    assert l.listen(slow, []).is_empty()
+    // A name of theirs with a title that says otherwise counts more than all of that.
+    assert matcher_for(v, l.listen([(post(1, 8, v.units[7].name, "FAST"), 0u64)], heard), []).read(post(1, 9, "", "FAST"), 0).two_ways
+}
+test "one answer is for the season, whoever wrote the name, unless they are known to count otherwise" {
+    let (v, _) = no_pilot()
+    let l = matcher_for(v, [], [])
+    let habits = l.learn(post(1, 4, "", "ONE"), [u(105)])
+    assert habits.map({ h => h.how.clone() }) == ["other elsewhere", "other elsewhere"]
+    let heard = l.listen([(post(1, 6, v.units[5].name, "TWO"), 0u64)], [])
+    let wiser = matcher_for(v, heard, habits)
+    assert wiser.read(post(1, 7, "", "ONE"), 0).units == [u(108)] && wiser.read(post(1, 7, "", "ANYBODY"), 0).units == [u(108)]
+    assert wiser.read(post(1, 7, "", "TWO"), 0).units == [u(107)]
+    // What only one list has needs no answer, and an answer that fits neither is about that name alone.
+    assert l.read(post(1, 10, "", "ONE"), 0).units == [u(110)] && l.learn(post(1, 4, "", "ONE"), [u(109)]).is_empty()
+}
+test "a season that one list has more of is judged by what both have, and its files settle each other" {
+    let (v, _) = no_pilot()
+    let l = matcher_for(v, [], [])
+    let pack = l.read("Harbour.Lights.S01.1080p.WEB.H264-GRP", 0)
+    assert pack.sure == .Certain && pack.units.len() == 9 && !pack.units.contains(u(101))
+    let names: Vec<str> = []
+    for e in 1u32..=9 { names.push("Harbour.Lights.S01.1080p.WEB.H264-GRP/${post(1, e, "", "GRP")}.mkv") }
+    // Nine there are by the other list, and by ours one would be missing.
+    let whole = l.read_files(names, true)
+    for i in 0u64..9 { assert whole[i].units == [u(102 + i)] && whole[i].sure == .Certain }
+    assert l.read_files(names, false).all({ m => m.two_ways })
+    // With a tenth it is our count, whether or not it is said to be all.
+    let ten = names.clone()
+    ten.push("Harbour.Lights.S01.1080p.WEB.H264-GRP/${post(1, 10, "", "GRP")}.mkv")
+    let all = l.read_files(ten, false)
+    for i in 0u64..10 { assert all[i].units == [u(101 + i)] }
+    // In a folder of the library the owner says it of one, and that is true of the others in it.
+    let mine = names.map({ n => "Harbour Lights/Season 1/${name_of(n)}" })
+    assert l.lay_out(mine.map({ n => FolderVideo { path: n.clone() } }), true).all({ x => x is .Ask { said, .. } && said == two_ways_said() })
+    let rest = l.like(mine[2], [u(104)], mine.slice(3, 9))
+    assert rest.len() == 6 && rest[0].units == [u(105)] && rest[5].units == [u(110)]
+}
+test "a number that the other list gives to something nobody knows is not sure" {
+    let (t, units, list) = two_lists([10], .Same)
+    // There the fourth is something else, and ours comes after it.
+    list[3].title = "The Lost Reel"
+    list[3].airs = "2022-06-01"
+    list.push(arrtery.Episode { season: 1, episode: 11, title: units[3].name.clone(), airs: units[3].day.clone() })
+    let v = counted_twice(t, units, count_by("elsewhere", as_counted(units), list, TODAY))
+    assert v.title.strange.len() == 1
+    let l = matcher_for(v, [], [])
+    assert l.read(post(1, 4, "", "GRP"), 0).two_ways && l.read(post(1, 5, "", "GRP"), 0).units == [u(105)] && l.read(post(1, 11, "", "GRP"), 0).units == [u(104)]
+    assert l.read(post(1, 4, units[3].name, "GRP"), 0).units == [u(104)]
+}
+
+// ---- where only one list is known ------------------------------------------------------------------------------
+
+test "what makes others count a show another way" {
+    let (t, units, _) = two_lists([10, 10], .Same)
+    assert oddness(t, units) == 0 && oddness(Title { drawn: true, ..t.clone() }, units) == 1 && oddness(Title { country: "JP", ..t.clone() }, units) == 1
+    assert oddness(t, two_lists([10, 10], .Halves).1) == 1
+    assert oddness(t, two_lists([26, 26, 26, 26], .Same).1) == 1
+    // The first one was shown long before the second.
+    units[0].day = "2021-06-01"
+    assert oddness(t, units) == 1
+    assert oddness(a_film(1), []) == 0 && oddness(t, []) == 0
+}
+test "with one list a number is worth more or less, by the show and by what others wrote" {
+    let (t, units, _) = two_lists([10, 10], .Halves)
+    let name = post(2, 7, "", "GRP")
+    // Nothing odd about it.
+    let plain = TitleUnits { title: t.clone(), units: two_lists([10, 10], .Same).1 }
+    let m = matcher_for(plain, [], []).read(name, 0)
+    assert m.sure == .Certain && !m.bare
+    // A season cut in two: it will do, when nothing better is there.
+    let cut = TitleUnits { title: t.clone(), units: units.clone() }
+    let some = matcher_for(cut, [], []).read(name, 0)
+    assert some.sure == .Certain && some.bare
+    // And drawn as well: nobody can tell.
+    let v = TitleUnits { title: Title { drawn: true, ..t.clone() }, units: units.clone() }
+    let l = matcher_for(v, [], [])
+    assert l.read(name, 0).two_ways && !l.read(post(2, 7, units[16].name, "GRP"), 0).two_ways
+    // Somebody else has named an episode of that season, and it fits our list.
+    let fits = l.listen([(post(2, 3, units[12].name, "TIDY"), 0u64)], [])
+    assert !matcher_for(v, fits, []).read(name, 0).two_ways && matcher_for(v, fits, []).read(post(1, 7, "", "GRP"), 0).two_ways
+    // Two of the same people that do not fit: they count otherwise, and nobody else is believed at once either, not even
+    // where nothing was odd about the show.
+    let astray = matcher_for(plain, [], []).listen([(post(2, 3, plain.units[13].name, "ODD"), 0u64), (post(2, 4, plain.units[14].name, "ODD"), 0u64)], [])
+    assert astray == [Heard { crew: astray[0].crew.clone(), season: 2, ways: [] }]
+    assert matcher_for(plain, astray, []).read(name, 0).two_ways && !matcher_for(plain, astray, []).read(post(1, 7, "", "GRP"), 0).two_ways
+    // One alone is a slip.
+    assert matcher_for(plain, [], []).listen([(post(2, 3, plain.units[13].name, "ODD"), 0u64)], []).is_empty()
+    // The owner is asked once for the show.
+    let habits = l.learn(name, [u(207)])
+    assert matcher_for(v, [], habits).read(post(1, 3, "", "ANYBODY"), 0).units == [u(103)]
+}
+test "the numbers of specials are nobody's but the list's own" {
+    let (t, units, _) = two_lists([10], .Same)
+    units.push(Unit { id: u(3), title: t.id, name: "The Making of It", numbers: [Number { by: .Aired, season: 0, episode: 3 }], day: "2022-05-01" })
+    let l = matcher_for(TitleUnits { title: t, units }, [], [])
+    assert l.read(post(0, 3, "", "GRP"), 0).two_ways && l.read(post(0, 3, "The Making of It", "GRP"), 0).units == [u(3)]
+}
+
+test "a special on the evening before is not the first episode, and a name that two have goes by its place" {
+    let ours: Vec<Counted> = [
+        Counted { unit: UnitId { n: 1 }, other: .Some((4, 9)), name: "The Long Way Round", day: "2019-07-01" }
+        Counted { unit: UnitId { n: 2 }, other: .Some((7, 1)), name: "The Long Way round", day: "2022-07-04" }
+        Counted { unit: UnitId { n: 3 }, other: .Some((7, 2)), name: "Low Water", day: "2022-07-11" }
+    ]
+    let theirs: Vec<arrtery.Episode> = [
+        arrtery.Episode { season: 0, episode: 9, title: "A Year in the Galley", airs: "2022-07-03" }
+        arrtery.Episode { season: 4, episode: 9, title: "The Long Way Round", airs: "2019-07-01" }
+        arrtery.Episode { season: 7, episode: 1, title: "The Long Way Round", airs: "2022-07-11" }
+        arrtery.Episode { season: 7, episode: 2, title: "Low Water", airs: "2022-07-18" }
+    ]
+    let c = count_by("theirs", ours, theirs, TODAY)
+    assert c.believed && c.spots.map({ x => if x.unit is .Some(u) { u.n } else { 0 } }) == [0, 1, 2, 3]
+    // Nothing of ours is left over, so that special is one that ours does not have.
+    assert c.spots[0].apart && c.spots.count({ x => x.apart }) == 1
+    // One that is still to come our list may only not know yet.
+    let later = theirs.clone()
+    later.push(arrtery.Episode { season: 7, episode: 3, title: "High Tide", airs: "2022-08-25" })
+    assert count_by("theirs", ours, later, TODAY).spots[4].unit is .None && !count_by("theirs", ours, later, TODAY).spots[4].apart
+}
+test "what the other list has and ours does not is only said to be that when nothing of ours is left over beside it" {
+    let ours: Vec<Counted> = [
+        Counted { unit: UnitId { n: 4 }, other: .Some((20, 48)), name: "Zero", day: "2026-11-30" }
+        Counted { unit: UnitId { n: 1 }, other: .Some((20, 49)), name: "One", day: "2026-12-07" }
+        Counted { unit: UnitId { n: 2 }, other: .Some((20, 50)), name: "Varra", day: "2026-12-14" }
+        Counted { unit: UnitId { n: 3 }, other: .Some((20, 51)), name: "Ilmar", day: "2026-12-14" }
+    ]
+    let theirs: Vec<arrtery.Episode> = [arrtery.Episode { season: 21, episode: 48, title: "Zero", airs: "2026-11-30" }, arrtery.Episode { season: 21, episode: 49, title: "One", airs: "2026-12-07" }, arrtery.Episode { season: 21, episode: 50, title: "Dec 14", airs: "2026-12-14" }, arrtery.Episode { season: 21, episode: 10, title: "Look Back", airs: "2026-06-14" }]
+    let c = count_by("theirs", ours, theirs, TODAY)
+    assert c.believed && c.spots.map({ x => x.apart }) == [false, false, false, true] && c.spots[2].unit is .None
+}

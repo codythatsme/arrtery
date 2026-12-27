@@ -22,7 +22,7 @@ fn comes(mut p: Post, a: u64, head: str) {
     p.arrived(a, Got { at: x.at, bytes: 900, crc: 7 }, std.bytes.of_str(head))
 }
 /// Everything server 0 is sent for, in order, by file and number.
-fn order_of(mut p: Post, all: [Standing]) -> str {
+fn download_of(mut p: Post, all: [Standing]) -> str {
     let out: Vec<str> = []
     while p.next(0, all) is .Some(a) {
         out.push("${p.files[p.file_of(a)].said}:${a - p.files[p.file_of(a)].first + 1}")
@@ -33,17 +33,17 @@ fn order_of(mut p: Post, all: [Standing]) -> str {
 
 test "what describes the rest comes first, and what repairs it only when it is needed" {
     let p = Post.of(listed([("a.rar", 2), ("a.vol0+1.par2", 1), ("a.vol1+2.par2", 1), ("a.vol3+4.par2", 1), ("a.par2", 1), ("a.r00", 1)]), 1)
-    assert order_of(mut p, ONE) == "a.par2:1 a.rar:1 a.rar:2 a.r00:1" && p.is_done()
-    assert p.want_blocks(3) && order_of(mut p, ONE) == "a.vol1+2.par2:1 a.vol0+1.par2:1" && p.is_done()
-    assert p.want_blocks(4) && order_of(mut p, ONE) == "a.vol3+4.par2:1"
+    assert download_of(mut p, ONE) == "a.par2:1 a.rar:1 a.rar:2 a.r00:1" && p.is_done()
+    assert p.want_blocks(3) && download_of(mut p, ONE) == "a.vol1+2.par2:1 a.vol0+1.par2:1" && p.is_done()
+    assert p.want_blocks(4) && download_of(mut p, ONE) == "a.vol3+4.par2:1"
     assert !p.want_blocks(1)
     // Five of seven: four and one, and not everything.
     let q = Post.of(listed([("a.rar", 1), ("a.vol0+1.par2", 1), ("a.vol1+2.par2", 1), ("a.vol3+4.par2", 1), ("a.par2", 1)]), 1)
-    let _ = order_of(mut q, ONE)
-    assert q.want_blocks(5) && order_of(mut q, ONE) == "a.vol3+4.par2:1 a.vol0+1.par2:1"
+    let _ = download_of(mut q, ONE)
+    assert q.want_blocks(5) && download_of(mut q, ONE) == "a.vol3+4.par2:1 a.vol0+1.par2:1"
     // Nothing describes it but a volume.
     let r = Post.of(listed([("a.rar", 1), ("a.vol1+2.par2", 3), ("a.vol0+1.par2", 2)]), 1)
-    assert order_of(mut r, ONE) == "a.vol0+1.par2:1 a.vol0+1.par2:2 a.rar:1"
+    assert download_of(mut r, ONE) == "a.vol0+1.par2:1 a.vol0+1.par2:2 a.rar:1"
 }
 test "a riddle is solved by its first article" {
     let p = Post.of(listed([("a8f3e2d1", 3), ("77bb0c9d", 2), ("0011ffee", 1), ("c0ffee00", 2)]), 1)
@@ -167,6 +167,28 @@ test "of two on their way that say they belong to the same place only one is bel
     p.broke(1, 0, false, ONE)
     assert p.begin(0, x) is .Goes { .. }
 }
+test "an article that says it belongs where a later one does leaves no hole that nobody sees" {
+    for restarted in [false, true] {
+        let p = Post.of(listed([("a.rar", 6)]), 1)
+        for _ in 0..4 { let _ = p.next(0, ONE) }
+        comes(mut p, 0, "")
+        // The third says that it is the fifth, and nobody is there yet.
+        assert p.begin(2, yenc.Piece { at: 3_600, ..piece_of(p, 2) }) is .Goes { .. }
+        p.arrived(2, Got { at: 3_600, bytes: 900 }, [])
+        comes(mut p, 1, "")
+        comes(mut p, 3, "")
+        if restarted {
+            let log = std.bytes.of_str(p.lines)
+            p = Post.of(listed([("a.rar", 6)]), 1)
+            assert p.replay(log).0 == log.len()
+        }
+        for a in 4..6u64 { assert p.next(0, ONE) == .Some(a) }
+        comes(mut p, 5, "")
+        assert p.begin(4, piece_of(p, 4)) is .Refused { .. }
+        p.lacking(4, 0, ONE)
+        assert p.is_done() && p.has_holes() && p.files[0].gone == 1
+    }
+}
 test "what an article brings is held against how long its file is, whatever the list says" {
     // All that are listed came, and there should have been twice as many.
     let p = Post.of(listed([("film.mkv", 4)]), 1)
@@ -193,7 +215,8 @@ test "what an article brings is held against how long its file is, whatever the 
         if a >= 20 { comes(mut r, a, ""); continue }
         assert r.begin(a, yenc.Piece { size: 180_000, at: a * 900, bytes: 900 }) is .Goes { .. }
         r.arrived(a, Got { at: a * 900, bytes: 900 }, [])
-        assert "$a ${r.is_beyond()}" == "$a true"
+        // Twenty of two hundred are listed, however many of those have come. The other nine are for repairs.
+        assert "$a ${r.is_beyond()} ${r.toll()}" == "$a true (0, 180, 209)"
     }
     // A list that is wrong about how large its articles are condemns nothing.
     let small = "<nzb><file subject=\"&quot;film.mkv&quot; yEnc (1/3)\"><segments><segment bytes=\"7\" number=\"1\">1@x</segment><segment bytes=\"7\" number=\"2\">2@x</segment><segment bytes=\"7\" number=\"3\">3@x</segment></segments></file></nzb>"
@@ -219,14 +242,14 @@ test "sizes that cannot be right for all of a file say nothing about how long it
 }
 test "what one episode lacks comes from its own volumes, and not from those of the others" {
     let p = Post.of(listed([("s01e01.mkv", 3), ("s01e01.mkv.vol0+4.par2", 4), ("s01e02.mkv", 3), ("s01e02.vol0+2.par2", 2), ("s01e02.vol2+4.par2", 4), ("s01e021.mkv", 3), ("s01e021.vol0+9.par2", 9), ("extra.vol0+1.par2", 1), ("extra.par2", 1)]), 1)
-    let _ = order_of(mut p, ONE)
+    let _ = download_of(mut p, ONE)
     assert p.want_blocks(1, "s01e02.mkv") && p.want_blocks(3, "S01E02.mkv")
-    assert order_of(mut p, ONE) == "s01e02.vol0+2.par2:1 s01e02.vol0+2.par2:2 s01e02.vol2+4.par2:1 s01e02.vol2+4.par2:2 s01e02.vol2+4.par2:3 s01e02.vol2+4.par2:4"
+    assert download_of(mut p, ONE) == "s01e02.vol0+2.par2:1 s01e02.vol0+2.par2:2 s01e02.vol2+4.par2:1 s01e02.vol2+4.par2:2 s01e02.vol2+4.par2:3 s01e02.vol2+4.par2:4"
     // One that is nobody's may be for all of them. Then there is nothing left that could help.
-    assert p.want_blocks(1, "s01e02.mkv") && order_of(mut p, ONE) == "extra.vol0+1.par2:1" && !p.want_blocks(1, "s01e02.mkv")
+    assert p.want_blocks(1, "s01e02.mkv") && download_of(mut p, ONE) == "extra.vol0+1.par2:1" && !p.want_blocks(1, "s01e02.mkv")
     // When no volume goes by its name nobody knows whose they are.
     let q = Post.of(listed([("a.mkv", 1), ("a.vol0+1.par2", 1), ("b.vol0+1.par2", 1), ("b.par2", 1)]), 1)
-    let _ = order_of(mut q, ONE)
+    let _ = download_of(mut q, ONE)
     assert q.want_blocks(1, "film.mkv") && q.want_blocks(1, "film.mkv") && !q.want_blocks(1, "film.mkv")
 }
 test "nobody is sent twice for what came back, and what waits behind the others does not come by two ways" {
@@ -339,7 +362,7 @@ test "it is said as soon as too much is gone, and never too early" {
     assert q.blocks_hit(q.files[0]) == 2 && !q.is_beyond()
     // It may have come meanwhile.
     q.ask_again()
-    assert !q.is_done() && !q.is_beyond() && order_of(mut q, ONE) == "a.rar:6 a.rar:26 a.rar:46 a.rar:66 a.rar:86" && q.is_done()
+    assert !q.is_done() && !q.is_beyond() && download_of(mut q, ONE) == "a.rar:6 a.rar:26 a.rar:46 a.rar:66 a.rar:86" && q.is_done()
 }
 test "one that is gone costs its own blocks, and not those of all that is still on its way" {
     // One article is gone, and the next one has just begun to come: so it is known how large the file is, and nothing of it

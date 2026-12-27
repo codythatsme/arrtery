@@ -1,0 +1,96 @@
+/// What arrtery would download while it only looks. It is found out by the very rules that download: they are given a book that keeps
+/// nothing, and sites that nobody asks. So what is said here is what would happen, and the two cannot come to differ.
+namespace app
+
+/// A sheet for downloads that nobody gets.
+pub shareable service DryRunDownloads {
+    fn downloads() -> Vec<core.Download>
+    fn write(download: core.Download) -> core.DownloadId
+}
+layer DryRunDownloads.Blank: DryRunDownloads {
+    let sheet: std.sync.Mutex<Vec<core.Download>> = empty_sheet()
+    defer tear_up(move sheet)
+    fn downloads() -> Vec<core.Download> { sheet.with { mut s => s.clone() } }
+    fn write(download: core.Download) -> core.DownloadId {
+        sheet.with { mut s =>
+            // No real one will ever be called that.
+            let id = core.DownloadId { n: std.u64.MAX - s.len() }
+            s.push(core.Download { id, ..download.clone() })
+            id
+        }
+    }
+}
+fn empty_sheet() -> std.sync.Mutex<Vec<core.Download>> { std.sync.Mutex.new([]) }
+fn tear_up(move s: std.sync.Mutex<Vec<core.Download>>) { let _ = std.sync.Mutex.into_inner(move s) }
+
+/// The book as it is, and whatever would be written into it goes on the sheet.
+layer DryRunStore: core.DownloadStore needs { core.DownloadStore, DryRunDownloads } {
+    fn open(download: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> { .Some(DryRunDownloads.write(download)) }
+    fn running(downloader: Option<core.ConnectionId>) -> Vec<core.Download> fails { arrtery.Problem } {
+        let all = core.DownloadStore.running(downloader)?
+        all.append_move(DryRunDownloads.downloads().filter({ o => downloader is .None || downloader == Option.Some(o.downloader) }))
+        all
+    }
+    fn note(tried: core.Tried) -> () {}
+    ..
+}
+/// Sites hand over whatever they are asked for, and are never asked: to fetch something counts there.
+layer DryRunSources(candidates: Vec<core.Candidate>): core.Sources needs { core.Sources } {
+    fn fetch(source: core.ConnectionId, key: str) -> arrtery.Payload fails { arrtery.Problem } {
+        let .Some(c) = candidates.find({ c => c.source == source && c.offer.key == key }) else { fail arrtery.Problem { cause: .Unclear, said: "No longer there" } }
+        arrtery.Payload { kind: c.offer.kind.clone(), body: [], prints: [], bytes: c.offer.bytes }
+    }
+    ..
+}
+
+/// `downloads` of what comes back is empty, because there are none. `would`: what to say of each unit that one would be made for.
+struct PlannedDownloads { placed: core.StartedDownloads, downloads: Vec<core.Download> }
+fn would_download(b: core.SearchContext, candidates: Vec<core.Candidate>, verdicts: Vec<core.Verdict>) -> PlannedDownloads needs { core.DownloadStore, core.Sources } fails { arrtery.Problem } {
+    let work = b.clone()
+    // Nobody stands in line.
+    for d in mut work.downloader_statuses { d.room = std.u64.MAX }
+    provide { DryRunDownloads.Blank, DryRunStore, DryRunSources(candidates) } {
+        let placed = core.order_best(mut work, candidates, verdicts)?
+        PlannedDownloads { placed: core.StartedDownloads { problems: placed.problems.clone(), left: placed.left.clone() }, downloads: DryRunDownloads.downloads() }
+    }
+}
+/// "arrtery would have asked SABnzbd for this copy: “…”, 6.4 GB."
+fn would_said(o: core.Download, downloader: str) -> str { "Would download with $downloader: “${o.post}”${if o.bytes > 0 { ", ${core.said_bytes(o.bytes)}" } else { "" }}" }
+/// The same for all of a title in one line of news, which is changed when more of it is found. `store.keep_search_records` was told before.
+fn tell_would(id: core.TitleId, ab: store.SummaryContext) needs { native.Db, ChangeFeed, Now } fails { native.DbError } {
+    // Two may be at it for one title. Whoever says it last has looked again since, so nothing that the other one found is left out.
+    for _ in 0..5 {
+        let .Some(line) = would_line(id, ab)? else { return }
+        if !store.tell_once(line)? { return }
+        ChangeFeed.changed(["news", "titles", "title:${id.n}", "downloads"])
+    }
+}
+fn would_line(id: core.TitleId, ab: store.SummaryContext) -> Option<core.News> needs { native.Db, Now } fails { native.DbError } {
+    let .Some(f) = store.title_record(id)? else { return .None }
+    let now = Now.seconds()
+    let wanted = purpose(f, ab.around(f.title.name.kind, f.around), now).units()
+    let copies: Vec<core.SearchRecord> = []
+    let units: Vec<core.UnitId> = []
+    let bytes: u64 = 0
+    for h in f.around.search_records {
+        if !h.found_in_dry_run() || !wanted.contains(h.unit) { continue }
+        units.push(h.unit)
+        if copies.any({ c => c.said == h.said }) { continue }
+        copies.push(h.clone())
+        if h.would > 1 { bytes = std.u64.saturating_add(bytes, h.would) }
+    }
+    if copies.is_empty() { return .None }
+    let said = if copies.len() == 1 { copies[0].said.clone() } else { "Would download ${copies.len()} copies of ${f.title.name.title}${if bytes > 0 { ", ${core.said_bytes(bytes)} in all" } else { "" }}" }
+    .Some(core.News { at: now, what: .Would, said, title: .Some(id), units })
+}
+/// How many there were, and what is wrong with them, is not worth a word beside this.
+fn as_would(h: core.SearchRecord, o: core.Download, names: Vec<arrtery.Pair>) -> core.SearchRecord { core.SearchRecord { turn: false, found: 0, asks: 0, until: 0, said: would_said(o, name_in(names, o.downloader)), would: std.num.max(1, std.num.min(o.bytes, 1 << 50)), ..h.clone() } }
+/// What is remembered of these, in place of a download.
+fn would_search_records(f: store.TitleRecord, downloads: Vec<core.Download>, names: Vec<arrtery.Pair>, now: u64) -> Vec<core.SearchRecord> {
+    let out: Vec<core.SearchRecord> = []
+    for o in downloads { for u in o.units {
+        let was = f.around.search_records.find({ h => h.unit == u }) ?? core.SearchRecord { unit: u }
+        out.push(as_would(core.SearchRecord { looked: std.num.max(was.looked, now), ..was }, o, names))
+    } }
+    out
+}

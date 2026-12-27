@@ -1,0 +1,70 @@
+/// The way of everything arrtery does with somebody outside: a task asks, the answer is written down, open pages hear.
+///
+/// A development build has two addresses for this: see server/app/bench.blood.
+namespace tests
+
+const SHOW: str = "https://api.tvmaze.com/singlesearch/shows?q=tidewater"
+
+fn ask_outside(url: str, more: str) needs { Effects } { let _ = post("/dev/ask", json("{url: ${quoted(url)}}").with(more).encode()) }
+/// What was written down of it.
+fn answer_from(url: str) -> Json needs { Effects } { eventually("the answer of $url", 30) { => written_of(url) } }
+fn written_of(url: str) -> Json needs { Effects } {
+    let a = get("/dev/asked")
+    if !(a is .Null) && a.text("url") == url { a } else { .Null }
+}
+
+test "an answer is written down and open pages hear of it" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let page = open_page()
+    // A page may be answered a moment before it begins to hear, so it is asked until something comes through.
+    let _ = eventually("the page to hear of it", 20) { => page_hears_answer(page) }
+    assert answer_from(SHOW).show("status | said") == "200 | "
+    assert asked("tvmaze", "").len() > 0
+    no_strangers()
+} }
+
+fn page_hears_answer(page: Page) -> bool needs { Effects } {
+    ask_outside(SHOW, "{}")
+    let _ = answer_from(SHOW)
+    page.heard("changed").contains(json("{what: [dev]}"))
+}
+
+test "somebody who does not answer is a problem in words, and a development build stays on this machine" { provide { TestEnv.Set } {
+    arrtery()
+    trouble("tvmaze", "how: away")
+    ask_outside(SHOW, "{}")
+    let away = answer_from(SHOW)
+    assert away.num("status") == 0
+    assert away.text("said") != ""
+    ask_outside("http://192.0.2.10/", "{}")
+    let elsewhere = answer_from("http://192.0.2.10/")
+    assert elsewhere.num("status") == 0
+    assert elsewhere.text("said").contains("this machine")
+} }
+
+/// The internet is down, or the router's name server is: looking up a name takes longer than anybody waits.
+test "a name that takes for ever holds up neither a question nor the end" { provide { TestEnv.Set } {
+    start_mock([])
+    Server.on_a_sick_host()
+    Server.start()
+    let slow = "http://slow-name.example/"
+    let began = tick()
+    ask_outside(slow, "{wait_ms: 1000}")
+    assert answer_from(slow).show("status | said") == "0 | slow-name.example took longer than a second"
+    assert tick() - began < 6_000
+    ask_outside(slow, "{}")
+    // Nothing says when it begins to look the name up.
+    rest(500)
+    assert Server.stop() < 8_000
+} }
+
+/// What the environment says of a proxy is for others. It would hide from arrtery who it is really talking to.
+test "no proxy is used" { provide { TestEnv.Set } {
+    start_mock([])
+    for name in ["http_proxy", "https_proxy", "all_proxy", "HTTPS_PROXY", "ALL_PROXY"] { Server.env(name, "http://127.0.0.1:9") }
+    for name in ["no_proxy", "NO_PROXY"] { Server.no_env(name) }
+    Server.start()
+    ask_outside(SHOW, "{}")
+    assert answer_from(SHOW).show("status | said") == "200 | "
+} }

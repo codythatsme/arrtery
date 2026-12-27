@@ -1,0 +1,341 @@
+namespace core
+
+fn on_disk(paths: [str]) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for p in paths {
+        // "path|5" is a file of five; the others are of a hundred.
+        let bits = p.split("|")
+        out.push(Entry { path: bits[0].clone(), bytes: if bits.len() > 1 { std.num.parse_u64(bits[1]) ?? 0 } else { 100 } })
+    }
+    out
+}
+/// "Folder: Title (year) [ids] <- file, file; beside file"
+fn told(kind: arrtery.Kind, paths: [str]) -> Vec<str> {
+    video_groups_of(kind, on_disk(paths)).map({ b => {
+        let g = std.text.join(b.guesses.map({ g => {
+            let year = if g.year is .Some(y) { " ($y)" } else { "" }
+            let ids = std.text.join(g.ids.map({ p => " ${p.key}=${p.value}" }), "")
+            "${g.title}$year$ids"
+        } }), " or ")
+        let beside = if b.beside.is_empty() { "" } else { "; beside ${std.text.join(b.beside.map({ e => name_of(e.path) }), ", ")}" }
+        "${b.folder}: $g <- ${std.text.join(b.videos.map({ e => name_of(e.path) }), ", ")}$beside"
+    } })
+}
+
+test "how people keep films" {
+    assert told(.Film, ["Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv"]) == ["Paper Lanterns (2024): Paper Lanterns (2024) <- Paper Lanterns (2024) - 1080p.mkv"]
+    assert told(.Film, ["Paper.Lanterns.2024.1080p.WEB-GRP/6f2c.mkv"]) == ["Paper.Lanterns.2024.1080p.WEB-GRP: Paper Lanterns (2024) <- 6f2c.mkv"]
+    assert told(.Film, ["Paper Lanterns (2024) {tmdb-55}/film.mkv"]) == ["Paper Lanterns (2024) {tmdb-55}: Paper Lanterns (2024) tmdb=55 <- film.mkv"]
+    assert told(.Film, ["Paper Lanterns [imdbid-tt0099]/Paper Lanterns.mkv"]) == ["Paper Lanterns [imdbid-tt0099]: Paper Lanterns imdb=tt0099 <- Paper Lanterns.mkv"]
+    // The year may be in either name.
+    assert told(.Film, ["Paper Lanterns/Paper.Lanterns.2024.720p.mkv"]) == ["Paper Lanterns: Paper Lanterns (2024) <- Paper.Lanterns.2024.720p.mkv"]
+    for (name, title) in [("Harbour, The - S01E02 - Salt", "The Harbour"), ("Harbour, The S01E02", "The Harbour"), ("Harbour - S01E02 - Salt, The Tide and the Boat", "Harbour"), ("Harbour - S01E02 - Oh, A Boat", "Harbour")] { assert guess_of(.Show, "$name.mkv", false).title == title }
+    assert told(.Film, ["Quiet Harbour, The (2010)/x.mkv"])[0].starts_with("Quiet Harbour, The (2010): The Quiet Harbour (2010)")
+    // Films have no seasons.
+    assert told(.Film, ["Cartwheel.Season.2008.720p-GRP.mkv"]) == [": Cartwheel Season (2008) <- Cartwheel.Season.2008.720p-GRP.mkv"]
+    assert told(.Film, ["The Hunting Season 2016/a.mkv"]) == ["The Hunting Season 2016: The Hunting Season (2016) <- a.mkv"]
+    assert told(.Film, ["Slow Thunder 2/a.mkv"]) == ["Slow Thunder 2: Slow Thunder 2 <- a.mkv"]
+}
+fn guessed(kind: arrtery.Kind, name: str) -> str { let g = guess_of(kind, name, true); "${g.title}|${g.year ?? 0}|${g.country}|${g.whole}" }
+test "a title keeps its signs, its country and what is part of its name" {
+    for (name, wanted) in [
+        ("K.T. Moss", "K.T. Moss|0||"), ("Harbour Lights - The Return", "Harbour Lights - The Return|0||"), ("Harbour Lights (US)", "Harbour Lights|0|US|"), ("Harbour Lights US", "Harbour Lights|0|US|Harbour Lights US"), ("Harbour Lights (UK) (2021)", "Harbour Lights|2021|GB|")
+        ("Among Us", "Among Us|0||"), ("Harbour Australia", "Harbour Australia|0||"), ("Slow Thunder 2099", "Slow Thunder|2099||Slow Thunder 2099"), ("Harbour.Lights.S01.1080p-GRP", "Harbour Lights|0||"), ("Harbour Lights (2021)", "Harbour Lights|2021||")
+    ] { assert "$name: ${guessed(.Show, name)}" == "$name: $wanted" }
+    // Films are not told apart by a country, and their number in brackets is theirs, unless it is a year.
+    for (name, wanted) in [("(700) Days of Drizzle (2009)", "700 Days of Drizzle|2009||"), ("(1999) Slow Thunder", "Slow Thunder|1999||"), ("Slow Thunder US (2013)", "Slow Thunder US|2013||")] { assert "$name: ${guessed(.Film, name)}" == "$name: $wanted" }
+    assert told(.Film, ["(3) Slow Thunder (2013)/a.mkv"]) == ["(3) Slow Thunder (2013): 3 Slow Thunder (2013) or Slow Thunder (2013) <- a.mkv"]
+}
+test "a name is the same however a disk spells its accents" {
+    // An "é", a "が" and an "й" in two pieces each, as a Mac writes them.
+    for name in ["Déjà Lune (2022)", "ながいはし (2020)", "Чайка над рекой (2019)", "한강의 밤 (2021)"] {
+        assert guess_of(.Film, nfd(name), true) == guess_of(.Film, name, true) && nfd(name) != name
+        assert same_name(nfd(name), name) && plain_words(nfd(name)) == plain_words(name)
+    }
+}
+test "loose films, and a drawer with several" {
+    assert told(.Film, ["Paper Lanterns (2024).mkv", "Ember.2017.1080p-GRP.mkv"]) == [": Paper Lanterns (2024) <- Paper Lanterns (2024).mkv", ": Ember (2017) <- Ember.2017.1080p-GRP.mkv"]
+    assert told(.Film, ["Lantern Box/Paper Lanterns (2024).mkv", "Lantern Box/Tin Lanterns (2026).mkv"]) == ["Lantern Box: Paper Lanterns (2024) <- Paper Lanterns (2024).mkv", "Lantern Box: Tin Lanterns (2026) <- Tin Lanterns (2026).mkv"]
+    assert told(.Film, ["Drama/Paper Lanterns (2024)/a.mkv", "Drama/Ember (2017)/b.mkv"]) == ["Drama/Paper Lanterns (2024): Paper Lanterns (2024) <- a.mkv", "Drama/Ember (2017): Ember (2017) <- b.mkv"]
+    // Two copies of one film are one film.
+    assert told(.Film, ["Ember (2017)/Ember (2017) - 1080p.mkv", "Ember (2017)/Ember (2017) - 4K.mkv"]).len() == 1
+    assert told(.Film, ["Ember (2017)/CD1/ember.avi", "Ember (2017)/CD2/ember.avi"]) == ["Ember (2017): Ember (2017) <- ember.avi, ember.avi"]
+}
+test "how people keep shows" {
+    let one = "Harbour Lights (2021): Harbour Lights (2021) <- "
+    assert told(.Show, ["Harbour Lights (2021)/Season 1/S01E01.mkv", "Harbour Lights (2021)/Season 02/Harbour Lights - S02E01.mkv", "Harbour Lights (2021)/Specials/S00E01.mkv"]) == ["${one}S01E01.mkv, Harbour Lights - S02E01.mkv, S00E01.mkv"]
+    assert told(.Show, ["Harbour Lights (2021)/Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E01.mkv"]) == ["${one}Harbour.Lights.S01E01.mkv"]
+    assert told(.Show, ["Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E01.1080p-GRP.mkv"]) == ["Harbour.Lights.S01.1080p-GRP: Harbour Lights <- Harbour.Lights.S01E01.1080p-GRP.mkv"]
+    assert told(.Show, ["Harbour Lights [tvdbid-456]/Staffel 1/01.mkv"]) == ["Harbour Lights [tvdbid-456]: Harbour Lights tvdb=456 <- 01.mkv"]
+    assert told(.Show, ["Drawn/Paper Comets/Season 1/01.mkv", "Drawn/Tin Orchard/S01E01.mkv"]) == ["Drawn/Paper Comets: Paper Comets <- 01.mkv", "Drawn/Tin Orchard: Tin Orchard <- S01E01.mkv"]
+    // A season may have a year or a name, and a show may have the word for one in its own.
+    assert told(.Show, ["Harbour Lights (2021)/Season 1 (2021)/S01E01.mkv", "Harbour Lights (2021)/S02 - The Storm/S02E01.mkv", "Harbour Lights (2021)/Specials (2022)/S00E01.mkv"]) == ["${one}S01E01.mkv, S02E01.mkv, S00E01.mkv"]
+    assert told(.Show, ["The Four Seasons (2025) {tvdb-7}/Season 01/S01E01.mkv"]) == ["The Four Seasons (2025) {tvdb-7}: The Four Seasons (2025) tvdb=7 <- S01E01.mkv"]
+    // Another name of the same show, perhaps. Both are tried.
+    assert told(.Show, ["La Casa del Reloj/The.Clock.House.S01E01.mkv"]) == ["La Casa del Reloj: La Casa del Reloj or The Clock House <- The.Clock.House.S01E01.mkv"]
+}
+test "loose episodes are kept together by show" {
+    assert told(.Show, ["Harbour.Lights.S01E01.mkv", "Tin.Orchard.S01E01.mkv", "Harbour.Lights.S01E02.mkv"]) == [": Harbour Lights <- Harbour.Lights.S01E01.mkv, Harbour.Lights.S01E02.mkv", ": Tin Orchard <- Tin.Orchard.S01E01.mkv"]
+    assert told(.Show, ["new/Harbour.Lights.S01E01.mkv", "new/Tin.Orchard.S01E01.mkv"]) == ["new: Harbour Lights <- Harbour.Lights.S01E01.mkv", "new: Tin Orchard <- Tin.Orchard.S01E01.mkv"]
+}
+test "videos of a folder that name no episode are one question" {
+    assert told(.Show, ["Holiday/beach.mkv", "Holiday/dunes.mkv", "Holiday/Tin.Orchard.S01E01.mkv"]) == ["Holiday: Holiday <- beach.mkv, dunes.mkv", "Holiday: Tin Orchard <- Tin.Orchard.S01E01.mkv"]
+}
+test "samples and extras are left alone" {
+    assert told(.Film, ["Ember (2017)/Ember (2017).mkv", "Ember (2017)/Sample/ember-sample.mkv|3", "Ember (2017)/Featurettes/The Making.mkv|90", "Ember (2017)/Ember (2017)-trailer.mkv|2"]) == ["Ember (2017): Ember (2017) <- Ember (2017).mkv; beside ember-sample.mkv, The Making.mkv, Ember (2017)-trailer.mkv"]
+    // A film may be called that.
+    assert told(.Film, ["The Trailer (2017)/The Trailer (2017).mkv"]) == ["The Trailer (2017): The Trailer (2017) <- The Trailer (2017).mkv"]
+    assert told(.Film, ["Ember (2017)/BDMV/STREAM/00001.m2ts|900", "Ember (2017)/BDMV/STREAM/00002.m2ts|20"]) == ["Ember (2017): Ember (2017) <- 00001.m2ts; beside 00002.m2ts"]
+}
+
+/// Which of these videos of a show are left alone. All of them lie in "Harbour Lights/Season 4" with four of a hundred each.
+fn left_alone(names: [str]) -> Vec<str> {
+    let all: Vec<str> = []
+    for e in 1u64..=4 { all.push("Harbour Lights/Season 4/Harbour Lights - S04E0$e - Night $e WEBDL-1080p.mkv|100") }
+    // One evening of three hours, and a season in poor quality, say nothing about how large the others are.
+    all.push("Harbour Lights/Specials/Harbour Lights - S00E01 - The Film of It Bluray-2160p.mkv|2000")
+    for n in names { all.push("Harbour Lights/Season 4/$n") }
+    let out: Vec<str> = []
+    for b in video_groups_of(.Show, on_disk(all[..])) { for e in b.beside { out.push(name_of(e.path)) } }
+    out
+}
+test "an episode that is called a trailer is an episode, and a sample is none" {
+    // As long as the others, though the largest of all is twenty times as large.
+    assert left_alone(["Harbour Lights - S04E08 - Quill Marsh Cuts a Trailer Bluray-1080p.mkv|90", "Harbour Lights - S04E06 - Trailer Park WEBDL-1080p.mkv|60", "Harbour.Lights.S04E07.The.Free.Sample.1080p.WEB.H264-GRP.mkv|35", "Harbour Lights - S04E10 - The Teaser.mkv|80", "4x09 - Sample.mkv|100"]) == []
+    assert "${left_alone(["05 - The Longest Trailer.mkv|90", "Harbour Lights - 2021-03-04 - Trailer Night.mkv|90"])}" == "[]"
+    // Much smaller, or with nothing but that for a name and smaller than any episode.
+    assert left_alone(["Harbour Lights - S04E08 - Ida Cuts a Trailer.mkv|9", "Harbour Lights - S04E06 - Trailer.mkv|30", "harbour.lights.s04e07.sample.mkv|4"]).len() == 3
+    // How releases name their samples, and media servers what goes with an episode.
+    for name in ["harbour.lights.s04e08.1080p.web.h264-grp.sample.mkv|4", "sample-harbour.lights.s04e08.1080p.web.h264-grp.mkv|4", "Harbour.Lights.S04E08.1080p.WEB.H264-GRP-sample.mkv|4", "harbour.lights.s04e08.sample.1080p.web.h264-grp.mkv|4", "grp-hl408-sample.mkv|4", "sample.mkv|4"
+        "harbour.lights.s04e08.the.long.night.sample.1080p.web.h264-grp.mkv|4", "Harbour Lights - S04E08 - Low Water-trailer.mkv|90", "Sample/harbour.lights.s04e08.mkv|90", "Trailers/Harbour Lights - S04E08 - Low Water.mkv|90"
+        // The word stands behind all that is about the episode, so it is about the video.
+        "Harbour Lights - S04E08 - Low Water.sample.mkv|600", "harbour.lights.s04e08.1080p.web.h264-grp.sample.mkv|600"] { assert "$name ${left_alone([name.clone()]).len()}" == "$name 1" }
+    // Without the number of an episode, and beside a film, it is one as ever.
+    assert left_alone(["Harbour Lights - Ida Cuts a Trailer.mkv|90"]).len() == 1
+    assert told(.Film, ["Ember (2017)/Ember (2017).mkv", "Ember (2017)/Ember.Trailer.mkv|30"])[0].ends_with("beside Ember.Trailer.mkv")
+    // Beside the one video of its folder.
+    assert told(.Show, ["Harbour.Lights.S01E02.1080p.WEB-GRP/harbour.lights.s01e02.1080p.web-grp.mkv", "Harbour.Lights.S01E02.1080p.WEB-GRP/harbour.lights.s01e02.sample.mkv|3"])[0].ends_with("beside harbour.lights.s01e02.sample.mkv")
+    // A pack with a sample for each says how large an episode is all the same.
+    let pack: Vec<str> = []
+    for e in 1u64..=5 { pack.push("Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E0$e.1080p-GRP.mkv"); pack.push("Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E0$e.Sample.mkv|3") }
+    let b = video_groups_of(.Show, on_disk(pack[..]))
+    assert b.len() == 1 && (b[0].videos.len(), b[0].beside.len()) == (5, 5)
+}
+
+test "subtitles go with the video they are named after, or the only one there is" {
+    let films: Vec<File> = [a_file_at(1, "Ember (2017)/Ember (2017).mkv"), a_file_at(2, "Show/S01E01.mkv"), a_file_at(3, "Show/S01E01b.mkv"), a_file_at(4, "loose.mkv")]
+    let said = captions_beside(films, ["Ember (2017)/Ember (2017).en.sdh.srt", "Ember (2017)/Subs/2_Dutch.srt", "Show/S01E01b.srt", "Show/Subs/S01E01/3_English.forced.srt", "Show/Subs/what.srt", "loose.de.ass", "Other/x.srt"])
+    assert said.map({ c => "${c.file.n} ${c.language} ${c.for_sdh} ${c.foreign_only}" }) == ["1 en true false", "1 nl false false", "3  false false", "2 en false true", "4 de false false"]
+}
+test "folders that were chosen the wrong way round are noticed" {
+    let films = ["Ember (2017)/Ember (2017).mkv", "Slow Thunder 2 (2016).mkv", "1987 Kilometres (1987)/a.mkv", "Moons (2022)/CD1/moons.avi", "Moons (2022)/CD2/moons.avi", "holiday/beach.mkv", "Marrow.2023.1080p.WEB-GRP.mkv"]
+    let shows = ["Harbour Lights/Season 1/S01E01.mkv", "Harbour Lights/Season 1/02.mkv", "Tin.Orchard.S01E01.mkv", "Late/Late.2026.12.01.mkv", "[Grp] Paper Comets - 13 [1080p].mkv", "Pens/Specials/extra.mkv", "Pens/what.mkv"]
+    assert !looks_swapped(.Film, entries(films)) && looks_swapped(.Show, entries(films))
+    assert !looks_swapped(.Show, entries(shows)) && looks_swapped(.Film, entries(shows))
+    assert !looks_swapped(.Film, entries(["A.S01E01.mkv", "A.S01E02.mkv"])) && !looks_swapped(.Show, entries(["Ember (2017).mkv"]))
+}
+fn entries(paths: [str]) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for p in paths { out.push(Entry { path: p.clone(), bytes: 1 }) }
+    out
+}
+test "subtitles of something else are not taken for a film with a short name" {
+    let films: Vec<File> = [a_file_at(1, "Copperwing.mkv"), a_file_at(2, "Copperwings.2019.mkv"), a_file_at(3, "Slow Thunder (2013).mkv"), a_file_at(4, "Up/Up.mkv"), a_file_at(5, "Show/Show.S01E02.mkv"), a_file_at(6, "Show/Show.S01E03.mkv")]
+    for (path, whose) in [
+        ("Copperwing.en.srt", "1"), ("Copperwing.srt", "1"), ("Copperwing [English] (SDH).srt", "1"), ("Copperwing_track3_pt-BR.srt", "1"), ("Copperwing.eng.2.srt", "1"), ("Copperwing-forced.nl.ass", "1")
+        ("Copperwings.en.srt", "-"), ("Copperwings.2019.en.srt", "2"), ("Slow Thunder (2013).de.srt", "3"), ("Slow Thunder (2013) and other stories.en.srt", "-"), ("Copperwing 2.en.srt", "-")
+        // Alone in its folder it can hardly be about anything else, and still nobody deletes it for that.
+        ("Up/Up and away.en.srt", "4?"), ("Up/Upgrade.en.srt", "4?"), ("Up/English.srt", "4"), ("Up/Subs/2_English.srt", "4"), ("Up/Subs/the director talks.srt", "4?")
+        // An episode's number says which one it is, whatever comes behind it.
+        ("Show/Show.S01E02.720p.HDTV-GRP.en.srt", "5?"), ("Show/Show.S01E02.en.hi.srt", "5"), ("Show/Subs/Show.S01E03/2_eng.srt", "6"), ("Show/Show.S01E021.srt", "-")
+    ] { assert "$path: ${whose_are(films, path)}" == "$path: $whose" }
+}
+test "ten thousand films in one folder, each with subtitles, are no more work than in folders of their own" {
+    let (films, texts): (Vec<File>, Vec<str>) = ([], [])
+    for i in 0..10_000u64 {
+        films.push(a_file_at(i + 1, "All/Film Number $i (${1950 + i % 70}).mkv"))
+        texts.push("All/Film Number $i (${1950 + i % 70}).en.srt")
+    }
+    let at = std.perf.now_ns()
+    let found = captions_beside(films, texts)
+    assert found.len() == 10_000 && found.all({ c => c.sure }) && found[7].file.n == 8
+    let video_groups = video_groups_of(.Film, films.map({ f => Entry { path: f.place.path.clone(), bytes: 1_000 } }))
+    let ms = (std.perf.now_ns() - at) / 1_000_000
+    // Each with all the others would be a hundred million comparisons, and minutes.
+    assert video_groups.len() == 10_000 && "$ms ms, ${ms < 10_000}" == "$ms ms, true"
+}
+test "what may be in a folder that cannot be read" {
+    let film = a_film(1)
+    let units: Vec<Unit> = [a_unit(film, 1, .Unknown)]
+    for (blind, hides) in [("Paper Lanterns (2024)", true), ("Drama/Paper.Lanterns.2024.1080p-GRP", true), ("Paper Lanterns (2024)/Paper Lanterns.mkv", true), ("Paper Lanterns.mkv", true), ("Paper Lanterns (2001)", false), ("Paper", false), ("Drama", false), ("Paper Lanterns (2024)/Extras", false), ("Paper Lanterns (2024)/Subs/2_nl.srt", false)] {
+        assert "$blind ${!may_hide(film, units, [], blind).is_empty()}" == "$blind $hides"
+    }
+    let show = a_show(1)
+    let all: Vec<Unit> = [an_episode(show, 1, 1), an_episode(show, 1, 2), an_episode(show, 2, 1)]
+    for (blind, homes, hides) in [
+        ("Harbour Lights (2021)", [""].to_vec(), "101 102 201"), ("Harbour Lights (2021)/Season 02", [""], "201"), ("Harbour Lights (2021)/Season 1", [""], "101 102"), ("Harbour Lights (2021)/S01E02.mkv", [""], "102"), ("Harbour Lights (2021)/Season 01/x.mkv", [""], "101 102")
+        ("Harbour Lights (2021)/Specials", [""], ""), ("Harbour Lights (2021)/Season 01/Subs", [""], ""), ("Harbour.Lights.S02.1080p-GRP", [""], "201"), ("Other Show/Season 02", [""], ""), ("hl/s2", ["hl"], "201"), ("hl/Season 2", ["hl"], "201"), ("hl2/Season 2", ["hl"], "")
+        ("Harbour Lights (2021)/Season 2 (2022)", [""], "201"), ("Harbour Lights (2021)/S01 - The Beginning", [""], "101 102"), ("Harbour Lights (2021)/Specials (2022)", [""], "")
+    ] { assert "$blind: ${std.text.join(may_hide(show, all, homes, blind).map({ u => "${u.n}" }), " ")}" == "$blind: $hides" }
+}
+test "a folder that cannot be read may hold anything, unless its name says what it is about" {
+    let drawers: Vec<str> = ["Kids", "4K", "A-M", "disk 2", "2013", "Drama/Old ones", "Kids/4K", "1980s", "Documentaries", "Zeichentrick", "Новые", "New"]
+    let titles: Vec<str> = ["Slow Thunder (2013)", "Slow Thunder {tmdb-12}", "Slow.Thunder.2013.1080p.BluRay-GRP", "Kids/Slow Thunder (2013)", "Slow Thunder (2013)/Extras", "Slow Thunder.mkv", "Kids/Subs", "notes.txt", ""]
+    assert drawers.filter({ d => !may_be_drawer(.Film, d) }) == [] && titles.filter({ t => may_be_drawer(.Film, t) }) == []
+    let shows: Vec<str> = ["Harbour Lights (2021)", "Harbour Lights/Season 02", "Harbour Lights/Specials", "Harbour.Lights.S02.1080p-GRP", "Harbour Lights [tvdbid-7]", "Harbour Lights/Harbour Lights S01E02.mkv"]
+    assert drawers.filter({ d => !may_be_drawer(.Show, d) }) == [] && shows.filter({ t => may_be_drawer(.Show, t) }) == []
+    // Most people leave the year of a show out. Then nobody can tell.
+    assert may_be_drawer(.Show, "Harbour Lights")
+}
+/// "1", "1?" when it is only likely, or "-" for nobody's.
+fn whose_are(films: Vec<File>, captions: str) -> str {
+    let found = captions_beside(films, [captions.clone()])
+    if found.get_view(0) is .Some(x) { "${x.file.n}${if x.sure { "" } else { "?" }}" } else { "-" }
+}
+fn a_file_at(n: u64, path: str) -> File { File { id: FileId { n }, title: TitleId { n: 1 }, units: [], place: arrtery.Place { root: "tv", path: path.clone() }, bytes: 1 } }
+
+fn a_volume() -> TitleUnits {
+    let s = a_show(1)
+    let v = TitleUnits { title: s.clone(), units: [] }
+    for season in 0u32..=2 { for e in 1u32..=4 {
+        let x = an_episode(s, season, e)
+        x.id = UnitId { n: (season * 100 + e).to_u64() }
+        v.units.push(x)
+    } }
+    for x in mut v.units {
+        if x.id.n == 102 { x.name = "Low Water" }
+        if x.id.n == 3 { x.name = "The Making of the Lights" }
+        if x.id.n == 104 { x.day = "2021-03-04" }
+    }
+    v
+}
+fn holds(v: TitleUnits, path: str) -> Vec<u64> {
+    let m = place_in(known_here(v), v, path, true)
+    if m.sure == .Certain { m.units.map({ u => u.n }) } else { [] }
+}
+test "which episode a file is, by its name and the folders around it" {
+    let v = a_volume()
+    let cases: Vec<(str, Vec<u64>)> = [
+        ("Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv", [102])
+        ("Harbour Lights/Season 1/02 - Low Water.mkv", [102])
+        ("Harbour Lights/Season 1/02.mkv", [102])
+        ("Harbour Lights/Season 2/Episode 3.mkv", [203])
+        ("Harbour Lights/S02E03.mkv", [203])
+        ("Harbour Lights/Season 2/2x03.mkv", [203])
+        ("Harbour Lights/Season 1/Harbour.Lights.S01E02-E03.mkv", [102, 103])
+        ("Harbour Lights/Season 1/S01E02E03.mkv", [102, 103])
+        ("Harbour Lights/Specials/S00E01.mkv", [1])
+        ("Harbour Lights/Specials/The Making of the Lights.mkv", [3])
+        ("Harbour Lights/Season 1/Harbour Lights - Low Water.mkv", [102])
+        ("Harbour Lights/2 - Low Water.mkv", [102])
+        ("Harbour Lights/2021/Harbour Lights - 2021-03-04.mkv", [104])
+        ("Harbour Lights/2021/Harbour Lights - 2021-03-04 - Low Water.mkv", [102])
+        ("Harbour.Lights.S01E03.1080p-GRP/6f2c.mkv", [103])
+        ("Harbour Lights [tvdbid-1]/Harbour Lights [tvdbid-1] - S01E01.mkv", [101])
+        // None of these says enough, or it says that it is something else.
+        ("Harbour.Lights.S01.1080p-GRP/6f2c.mkv", [])
+        ("Harbour Lights/Season 1/6f2c.mkv", [])
+        ("Harbour Lights/3 - Low Water.mkv", [])
+        ("Harbour Lights/2.mkv", [])
+        ("Harbour Lights/Season 1/S01E09.mkv", [])
+        ("Harbour Lights/Tin.Orchard.S01E01.mkv", [])
+        ("Harbour Lights/Season 1/Harbour.Lights.Extra.Interview.mkv", [])
+    ]
+    for c in cases { assert (c.0.clone(), holds(v, c.0)) == c }
+}
+test "a folder of another file does not say which this one is" {
+    let v = a_volume()
+    assert place_in(known_here(v), v, "Harbour.Lights.S01E03.1080p-GRP/6f2c.mkv", false).sure != .Certain
+}
+test "the name says how sharp it is, or the folder does, or nobody" {
+    let v = a_volume()
+    let k = known_here(v)
+    assert place_in(k, v, "Harbour Lights/Season 1/Harbour.Lights.S01E02.720p.WEB-GRP.mkv", true).resolution == .Some(.P720)
+    assert place_in(k, v, "Harbour.Lights.S01.2160p-GRP/Harbour.Lights.S01E02.mkv", true).resolution == .Some(.K4)
+    assert place_in(k, v, "Harbour Lights/Season 1/S01E02.mkv", true).resolution is .None
+}
+test "a film's folder says which film it is" {
+    let f = a_film(1)
+    let v = TitleUnits { title: f.clone(), units: [a_unit(f, 9, .Unknown)] }
+    assert holds(v, "Paper Lanterns (2024)/6f2c.mkv") == [9] && holds(v, "Paper Lanterns (2024)/Paper Lanterns.mkv") == [9]
+    assert holds(v, "Paper Lanterns (2024)/Ember.2017.1080p.mkv") == []
+}
+test "every way a show is counted is tried" {
+    let s = a_show(1)
+    s.country = "JP"
+    let v = TitleUnits { title: s.clone(), units: [] }
+    // As aired 2 x 3, elsewhere one season of six.
+    for i in 0u32..6 {
+        v.units.push(Unit { id: UnitId { n: 10 + i.to_u64() }, title: s.id, numbers: [Number { by: .Aired, season: i / 3 + 1, episode: i % 3 + 1 }, Number { by: .Other { name: "elsewhere" }, season: 1, episode: i + 1 }] })
+    }
+    let k = known_of([v.clone()])
+    let ask = [("Harbour.Lights.S02E01.1080p-GRP", 13u64), ("Harbour.Lights.S01E05.1080p-GRP", 14), ("[Grp] Harbour Lights - 06 [1080p]", 15)]
+    for a in ask { assert match_of(k, s.id, parse.read(a.0)).units.map({ u => u.n }) == [a.1] }
+}
+test "a match keeps what deciding needs" {
+    let v = a_volume()
+    let m = match_of(known_of([v.clone()]), v.title.id, parse.read("Harbour.Lights.S01E02.PROPER.720p.WEB.German.h264-GRP"))
+    assert m.resolution == .Some(.P720) && m.repack == 1 && m.group == "GRP" && m.languages == ["de"] && !m.rough
+    assert match_of(known_of([v.clone()]), v.title.id, parse.read("Harbour.Lights.S01E02.HDCAM-GRP")).rough
+    assert match_of(known_of([v.clone()]), v.title.id, parse.read("Tin.Orchard.S01E02.720p-GRP")).sure == .No { said: "Title not recognised" }
+}
+test "a title with a namesake is only sure with more than its name" {
+    let v = a_volume()
+    v.title.namesake = true
+    let k = known_of([v.clone()])
+    assert match_of(k, v.title.id, parse.read("Harbour.Lights.S01E03.720p-GRP")).sure != .Certain
+    let m = match_of(k, v.title.id, parse.read("Harbour.Lights.2021.S01E03.720p-GRP"))
+    assert m.sure == .Certain && m.proven
+}
+test "whatever is on a disk, every video is in one video group and no other" {
+    let bits: [str; 14] = ["Harbour Lights", "Season 1", "S01E02.mkv", "Extras", "Paper Lanterns (2024)", "CD1", "{tmdb-5}", "sample.mkv", "Harbour.Lights.S01.720p-GRP", "02 - x.mkv", "é ü.mkv", "BDMV", "00001.m2ts", "2024.mkv"]
+    verify.property(seed: 17, trials: 300) { mut t =>
+        let seen: Vec<Entry> = []
+        for _ in 0..t.pick(12) {
+            let path = ""
+            for _ in 0..t.pick(4) { path.push("${bits[t.pick(14)]}/") }
+            path.push("${bits[[2u64, 7, 9, 10, 12, 13][t.pick(6)]]}")
+            if !seen.any({ e => e.path == path }) { seen.push(Entry { path, bytes: t.pick(1_000) }) }
+        }
+        let fine = true
+        for kind in [arrtery.Kind.Film, arrtery.Kind.Show] {
+            let video_groups = video_groups_of(kind, seen)
+            for e in seen {
+                let n: u64 = 0
+                for b in video_groups { n += b.videos.count({ x => x == e }) + b.beside.count({ x => x == e }) }
+                fine = fine && n == 1
+            }
+            // And each lies in the folder of its video group.
+            for b in video_groups { for e in b.videos { fine = fine && (b.folder == "" || e.path.starts_with("${b.folder}/")) } }
+            let all: u64 = 0
+            for b in video_groups { all += b.videos.len() + b.beside.len() }
+            fine = fine && all == seen.len()
+        }
+        fine
+    }
+}
+
+test "numbers that somebody wrote down beside a video" {
+    let kodi = "<?xml version=\"1.0\"?>\n<movie><title>Ember</title><uniqueid type=\"imdb\">tt0099001</uniqueid><uniqueid type=\"TMDB\" default=\"true\"> 55 </uniqueid></movie>"
+    let show = "<tvshow><title>Harbour Lights</title><tvdbid>456</tvdbid><tmdbid></tmdbid><id>456</id></tvshow>"
+    let release = "== EMBER ==\r\nhttp://www.imdb.com/title/tt0099001/ and again https://imdb.com/title/tt0099001?ref=x\r\nhttps://www.themoviedb.org/movie/55-ember"
+    for (text, film, shows) in [
+        (kodi, "imdb=tt0099001 tmdb=55", ""), (show, "", "tvdb=456"), (release, "imdb=tt0099001 tmdb=55", "imdb=tt0099001"), ("<movie><id>tt0099001</id></movie>", "imdb=tt0099001", "")
+        // One about an episode has the numbers of that, and one about two films is about neither.
+        ("<episodedetails><uniqueid type=\"tvdb\">9</uniqueid></episodedetails>", "", ""), ("imdb.com/title/tt0099001 imdb.com/title/tt0099002", "", ""), ("<movie><tmdbid>0</tmdbid><imdbid>none</imdbid></movie>", "", ""), ("imdb.com/title/", "", ""), ("<movie", "", ""), ("", "", "")
+    ] {
+        assert "$text: ${noted(.Film, text)}" == "$text: $film"
+        assert "$text: ${noted(.Show, text)}" == "$text: $shows"
+    }
+}
+fn noted(kind: arrtery.Kind, text: str) -> str {
+    let all = ids_in_note(kind, text).map({ p => "${p.key}=${p.value}" })
+    all.sort()
+    std.text.join(all, " ")
+}
+test "what a folder calls its title is its name in there" {
+    assert names_here(.Show, on_disk(["KWB Harbour/S1/KWB Harbour - S01E01.mkv", "KWB Harbour/S1/KWB Harbour - S01E02.mkv"])) == ["KWB Harbour"]
+    // Most of them have a name of their own, and one is an untracked download.
+    assert std.text.join(names_here(.Show, on_disk(["Hafen/Harbour.S01E01.mkv", "Hafen/Harbour.S01E02.mkv", "Hafen/Hafen.S01E04.mkv", "Hafen/Tin.Orchard.S01E03.mkv"])), ", ") == "Hafen"
+    assert std.text.join(names_here(.Show, on_disk(["Hafen/Harbour.S01E01.mkv", "Hafen/Harbour.S01E02.mkv"])), ", ") == "Hafen, Harbour"
+}

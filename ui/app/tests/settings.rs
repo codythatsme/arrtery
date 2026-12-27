@@ -11,9 +11,9 @@ use rune::TextEdit;
 use serde_json::json;
 
 const TWO: &str = r#"{"connections":[
-    {"id":2,"part":"newznab","name":"Example Index","role":"source","settings":{"address":"https://api.example.org","key":{"set":true}},"snag":null},
-    {"id":3,"part":"sabnzbd","name":"SABnzbd","role":"grabber","settings":{"address":"http://192.0.2.10:8080","key":{"set":true}},"snag":null},
-    {"id":6,"part":"newznab","name":"Lantern Index","role":"source","settings":{"address":"https://api.example.net","key":{"set":true}},"snag":null}]}"#;
+    {"id":2,"part":"newznab","name":"Example Index","role":"source","settings":{"address":"https://api.example.org","key":{"set":true}},"problem":null},
+    {"id":3,"part":"sabnzbd","name":"SABnzbd","role":"downloader","settings":{"address":"http://192.0.2.10:8080","key":{"set":true}},"problem":null},
+    {"id":6,"part":"newznab","name":"Lantern Index","role":"source","settings":{"address":"https://api.example.net","key":{"set":true}},"problem":null}]}"#;
 
 #[test]
 fn every_notice_leads_to_the_thing_it_is_about() {
@@ -142,7 +142,7 @@ fn what_has_waited_for_a_downloader_is_said_before_it_begins() {
         "POST /api/connections/try",
         Says::Body(200, format!(r#"{{"ok":true,"said":"","hints":[],"field":null,"list":null,"waits":"{waits}","name":null}}"#)),
     );
-    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Grabber)));
+    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Downloader)));
     press_starting(&mut rt, "button", "SABnzbd");
     rt.update(|m, _| {
         let form = m.form.as_mut().unwrap();
@@ -242,7 +242,7 @@ fn a_site_and_a_program_are_chosen_by_what_they_are_for() {
     rt.click("torznab");
     settle(&mut rt);
     see(&rt, "Torznab site");
-    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Grabber)));
+    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Downloader)));
     see(&rt, "Built in, needs a news server account");
     rt.click("qbittorrent");
     settle(&mut rt);
@@ -316,7 +316,7 @@ fn folders_quality_and_languages_are_changed_with_the_questions_of_setup() {
     rt.click_by_role_in("Films", "radio", "4K");
     settle(&mut rt);
     press(&mut rt, "button", "Save");
-    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap()["films"], serde_json::json!({"look": "4k", "size": "best"}));
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap()["films"], serde_json::json!({"resolution": "4k", "size": "best"}));
     see(&rt, "Saved");
     assert_eq!(rt.state.route, Route::Settings);
 
@@ -327,7 +327,7 @@ fn folders_quality_and_languages_are_changed_with_the_questions_of_setup() {
     press(&mut rt, "button", "Save");
     assert_eq!(
         sent(&stage, Method::Put).pop().unwrap().body.unwrap(),
-        serde_json::json!({"subtitles": ["en"], "sound": "fr", "deaf": "either", "foreign": false, "only_new": false})
+        serde_json::json!({"subtitles": ["en"], "sound": "fr", "sdh": "either", "foreign": false, "only_new": false})
     );
 }
 
@@ -477,8 +477,8 @@ fn a_new_disk_is_told_apart_from_one_that_is_only_away() {
 /// Films cannot be looked up without a key, though no setting is needed as far as the form knows.
 #[test]
 fn what_a_notice_is_about_is_never_folded_away() {
-    let one = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{},"snag":null}]}"#;
-    let ill = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{"cause":"setup","said":"Films cannot be looked up without a key.","until":null}}],"roots":[],"backups":{"last":null,"snag":null}}"#;
+    let one = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{},"problem":null}]}"#;
+    let ill = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","problem":{"cause":"setup","said":"Films cannot be looked up without a key.","until":null}}],"roots":[],"backups":{"last":null,"problem":null}}"#;
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one.into())), ("GET /api/health", Says::Body(200, ill.into()))]);
     let mut rt = open(&stage, Route::Home);
     press_starting(&mut rt, "link", "TMDB key missing");
@@ -489,7 +489,7 @@ fn what_a_notice_is_about_is_never_folded_away() {
 #[test]
 fn a_catalogue_stays_and_forgets_only_what_was_filled_in() {
     let one = |settings: &str| {
-        format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{settings},"snag":null}}]}}"#)
+        format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{settings},"problem":null}}]}}"#)
     };
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one("{}")))]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(8)));
@@ -659,7 +659,7 @@ fn what_is_wrong_with_the_second_news_server_is_said_there() {
 fn whoever_moves_from_one_downloader_to_another_is_told_what_to_wait_for() {
     let stage = usenet();
     stage.say("POST /api/connections/try", Says::Body(200, WORKS.into()));
-    let rt = open(&stage, Route::Setting(Corner::Connect(Role::Grabber)));
+    let rt = open(&stage, Route::Setting(Corner::Connect(Role::Downloader)));
     see(&rt, "arrtery (Usenet)");
     let all = rt.elements();
     let place = |words: &str| all.iter().position(|e| e.text.as_deref() == Some(words)).unwrap();
@@ -676,7 +676,7 @@ fn whoever_moves_from_one_downloader_to_another_is_told_what_to_wait_for() {
 
 /// One switch, with what it starts said before it is turned back, and a word on every page while it is on.
 #[test]
-fn only_looking_is_one_switch_and_is_said_everywhere() {
+fn dry_run_is_one_switch_and_is_said_everywhere() {
     let stage = Stage::new(&[
         ("GET /api/state", Says::File("state.dry-run.json")),
         ("GET /api/dry-run", Says::File("dry-run.on.json")),
@@ -689,7 +689,7 @@ fn only_looking_is_one_switch_and_is_said_everywhere() {
         see(&rt, "Dry run");
     }
     press_starting(&mut rt, "link", "Dry run");
-    assert_eq!(rt.state.route, Route::Setting(Corner::Looking));
+    assert_eq!(rt.state.route, Route::Setting(Corner::DryRun));
     see(&rt, "Changes, downloads and sends nothing");
     assert!(!sees(&rt, "No permission to write"), "that matters to nobody while it only looks");
     press_starting(&mut rt, "switch", "Dry run");

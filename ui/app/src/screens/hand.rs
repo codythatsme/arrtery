@@ -3,9 +3,9 @@
 
 use crate::api::asks::{self, Ask};
 use crate::api::types::*;
-use crate::look::parts::sign;
-use crate::look::{Look, icons, type_};
 use crate::model::{Model, Slot};
+use crate::theme::parts::sign;
+use crate::theme::{Theme, icons, type_};
 use rune::{El, LiveRegion, TextEdit, Tx, row, text};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,18 +72,18 @@ macro_rules! listed {
     };
 }
 listed! {
-    Strays, strays, asks::strays(), strays, Stray::key;
+    UntrackedDownloads, untracked_downloads, asks::untracked_downloads(), untracked_downloads, UntrackedDownload::key;
     Questions, questions, asks::questions(), questions, Question::key;
     Suggestions, suggestions, asks::suggestions(), suggestions, Suggestion::key;
-    Wants, wants, asks::wants(), wants, Want::key;
+    Requests, requests, asks::requests(), requests, Request::key;
 }
 
-impl Listed for Orders {
+impl Listed for Downloads {
     fn slot(m: &mut Model) -> &mut Slot<Self> {
-        &mut m.orders
+        &mut m.downloads
     }
     fn again() -> Ask<Self> {
-        asks::orders()
+        asks::downloads()
     }
     fn forget(&mut self, key: &str) {
         self.now.retain(|o| o.key() != key);
@@ -106,7 +106,7 @@ macro_rules! keyed {
         })*
     };
 }
-keyed! { Order "order" Stray "stray" Question "question" Want "want" Suggestion "suggestion" }
+keyed! { Download "download" UntrackedDownload "untracked_download" Question "question" Request "request" Suggestion "suggestion" }
 
 impl Model {
     /// Tells the server what somebody decided about one thing in a list. It leaves the list at once, and comes back if the
@@ -150,7 +150,7 @@ impl Model {
 }
 
 /// Why something came back, beside it.
-pub fn refused(m: &Model, l: &Look, key: &str) -> Option<El> {
+pub fn refused(m: &Model, l: &Theme, key: &str) -> Option<El> {
     let why = m.refused.get(key)?;
     let words = text(why.clone()).font(type_::SMALL_STRONG).color(l.c.amber).wrap_anywhere().grow(1.0).shrink();
     Some(

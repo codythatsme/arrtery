@@ -1,0 +1,136 @@
+/// Where the download book is kept. Everything it promises here is checked by `download_store_rules`, so that the store and
+/// the one in memory keep the same promises.
+namespace core
+
+pub shareable service DownloadStore {
+    /// Writes a new download down and gives it a number nobody has used, or answers `.None` when `may_open` says no.
+    /// Both in one step, whoever else is writing. `beside`: the downloads already running for these units, which the
+    /// new one is meant to run beside.
+    fn open(download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> fails { arrtery.Problem }
+    /// Every download that has not ended, oldest first. `.None`: at any downloader.
+    fn running(downloader: Option<ConnectionId>) -> Vec<Download> fails { arrtery.Problem }
+    fn get(id: DownloadId) -> Option<Download> fails { arrtery.Problem }
+    /// What its source handed over. Kept until the download ends, and longer when that was only because of its downloader. Asked for only when a downloader is told, for it can be large.
+    fn payload(id: DownloadId) -> arrtery.Payload fails { arrtery.Problem }
+    /// Keeps the download as it is now, together with its news, and moves `rev` on by one. `false`, and nothing is
+    /// written, when somebody changed it since it was read.
+    fn save(download: Download, news: Vec<News>) -> bool fails { arrtery.Problem }
+    /// How every try for a title ended, oldest first: what was noted, and every download for it that is settled, those
+    /// included whose downloader has still to let them go.
+    fn tried(title: TitleId) -> Vec<Tried> fails { arrtery.Problem }
+    /// A post turned out useless before there was a download for it.
+    fn note(tried: Tried) -> () fails { arrtery.Problem }
+    /// A downloader holds a job with this number that we know nothing of: an older copy of us made it. Use higher ones.
+    fn skip_past(id: DownloadId) -> () fails { arrtery.Problem }
+    /// How the last downloads at one downloader ended, the last to end first.
+    fn ends(downloader: ConnectionId, most: u64) -> Vec<Ended> fails { arrtery.Problem }
+    /// These were not to blame for how they ended: `End.Excused`, as if they had ended so at `now`. All of them or none.
+    fn excuse(ids: Vec<DownloadId>, now: u64, news: Vec<News>) -> () fails { arrtery.Problem }
+    /// Its downloader was disconnected in the middle of this download, and is here again under another number, still with the job.
+    /// The download goes on there. `false`: it is another story by now, see `may_go_on`.
+    fn take_up(id: DownloadId, downloader: ConnectionId, now: u64) -> bool fails { arrtery.Problem }
+}
+
+/// Whether a download that ended with its downloader may go on where that is again: nobody else is after the same meanwhile.
+pub fn may_go_on(running: Vec<Download>, download: Download, downloader: ConnectionId) -> bool {
+    (download.stage == .Closed { how: .Unplaced }) && !running.any({ r => (r.is_live() && r.units.any({ u => download.units.contains(u) })) || (r.downloader == downloader && share_print(r.prints, download.prints)) })
+}
+pub fn Download.going_on(o: Download, downloader: ConnectionId, now: u64) -> Download {
+    Download { downloader, stage: .Held, begun: false, untold: false, absent: 0, together: false, looked: now, moved: now, still: 0, job: .None, last_problem: .None, ended: 0, ..o.clone() }
+}
+
+/// The rule for a new download, given every download that is running now and what became of every try for its title.
+/// The same post is never asked of one downloader twice, nobody downloads for a unit while not knowing of another download for
+/// it, and what was ruled out a moment ago is not ordered by somebody who has not heard. Only the owner may download what
+/// failed before, and then what is learnt from now on counts.
+pub fn may_open(running: Vec<Download>, tried: Vec<Tried>, download: Download, beside: Vec<DownloadId>) -> bool {
+    for r in running {
+        if r.downloader == download.downloader && share_print(r.prints, download.prints) { return false }
+        if r.is_live() && !beside.contains(r.id) && r.units.any({ u => download.units.contains(u) }) { return false }
+    }
+    !tried.any({ t => t.rules_out(download.prints, download.downloader, download.units, download.made) && !(download.chosen && t.at <= download.made) })
+}
+
+/// A ledger in memory, for tests and for trying things out.
+pub struct MemoryDownloads {
+    downloads: Vec<Download> = []
+    payloads: Vec<(DownloadId, arrtery.Payload)> = []
+    notes: Vec<Tried> = []
+    news: Vec<News> = []
+    last: u64 = 0
+}
+
+pub layer DownloadStore.Memory(p: std.sync.Shared<std.sync.Mutex<MemoryDownloads>>): DownloadStore {
+    fn open(download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> {
+        std.sync.Shared.with_mutex(p) { mut p => p.open(download, payload, beside, news) }
+    }
+    fn running(downloader: Option<ConnectionId>) -> Vec<Download> {
+        std.sync.Shared.with_mutex(p) { mut p => p.downloads.filter({ o => o.is_open() && (downloader is .None || downloader == .Some(o.downloader)) }) }
+    }
+    fn get(id: DownloadId) -> Option<Download> { std.sync.Shared.with_mutex(p) { mut p => p.downloads.find({ o => o.id == id }) } }
+    fn payload(id: DownloadId) -> arrtery.Payload fails { arrtery.Problem } {
+        let found = std.sync.Shared.with_mutex(p) { mut p => p.payloads.find({ x => x.0 == id }) }
+        let .Some(x) = found else { fail arrtery.Problem { cause: .Storage, said: "Download data is gone" } }
+        x.1.clone()
+    }
+    fn save(download: Download, news: Vec<News>) -> bool { std.sync.Shared.with_mutex(p) { mut p => p.save(download, news) } }
+    fn tried(title: TitleId) -> Vec<Tried> { std.sync.Shared.with_mutex(p) { mut p => p.tried(title) } }
+    fn note(tried: Tried) -> () { std.sync.Shared.with_mutex(p) { mut p => p.notes.push(tried.clone()) } }
+    fn skip_past(id: DownloadId) -> () { std.sync.Shared.with_mutex(p) { mut p => p.last = std.num.max(p.last, id.n) } }
+    fn ends(downloader: ConnectionId, most: u64) -> Vec<Ended> { std.sync.Shared.with_mutex(p) { mut p => p.ends(downloader, most) } }
+    fn excuse(ids: Vec<DownloadId>, now: u64, news: Vec<News>) -> () { std.sync.Shared.with_mutex(p) { mut p => p.excuse(ids, now, news) } }
+    fn take_up(id: DownloadId, downloader: ConnectionId, now: u64) -> bool { std.sync.Shared.with_mutex(p) { mut p => p.take_up(id, downloader, now) } }
+}
+
+pub fn MemoryDownloads.open(mut p: MemoryDownloads, download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> {
+    let running = p.downloads.filter({ o => o.is_open() })
+    if !may_open(running, p.tried(download.title), download, beside) { return .None }
+    p.last += 1
+    let id = DownloadId { n: p.last }
+    p.downloads.push(Download { id, rev: 1, ..download.clone() })
+    p.payloads.push((id, payload.clone()))
+    p.news.append_cloned(news)
+    .Some(id)
+}
+pub fn MemoryDownloads.save(mut p: MemoryDownloads, download: Download, news: Vec<News>) -> bool {
+    let .Some(i) = p.downloads.find_index({ o => o.id == download.id }) else { return false }
+    if p.downloads[i].rev != download.rev || !p.downloads[i].is_open() { return false }
+    p.downloads[i] = Download { rev: download.rev + 1, ..download.clone() }
+    if !download.is_open() && (download.stage != .Closed { how: .Unplaced }) { p.payloads.retain({ x => x.0 != download.id }) }
+    p.news.append_cloned(news)
+    true
+}
+pub fn MemoryDownloads.tried(p: MemoryDownloads, title: TitleId) -> Vec<Tried> {
+    let all = p.notes.filter({ t => t.title == title })
+    for o in p.downloads {
+        if o.title != title { continue }
+        if o.tried() is .Some(t) { all.push(t.clone()) }
+    }
+    all.sort_by({ (a: Tried, b: Tried) -> Ordering => a.at.cmp(b.at) })
+    all
+}
+fn MemoryDownloads.ends(p: MemoryDownloads, downloader: ConnectionId, most: u64) -> Vec<Ended> {
+    let all: Vec<Ended> = []
+    for o in p.downloads { if o.downloader == downloader && o.tried() is .Some(t) { all.push(Ended { id: o.id, title: o.title, end: t.end, at: t.at }) } }
+    all.sort_by({ (a: Ended, b: Ended) -> Ordering => {
+        let by_time = b.at.cmp(a.at)
+        if by_time != .Equal { by_time } else { b.id.n.cmp(a.id.n) }
+    } })
+    all.truncate(most)
+    all
+}
+fn MemoryDownloads.excuse(mut p: MemoryDownloads, ids: Vec<DownloadId>, now: u64, news: Vec<News>) -> () {
+    for o in mut p.downloads {
+        if !ids.contains(o.id) { continue }
+        o.stage = match o.stage { .Leaving { .. } => .Leaving { how: .Excused }, .Closed { .. } => .Closed { how: .Excused }, _ => { continue } }
+        o.ended = now
+        o.rev += 1
+    }
+    p.news.append_cloned(news)
+}
+fn MemoryDownloads.take_up(mut p: MemoryDownloads, id: DownloadId, downloader: ConnectionId, now: u64) -> bool {
+    let .Some(i) = p.downloads.find_index({ o => o.id == id }) else { return false }
+    if !may_go_on(p.downloads.filter({ o => o.is_open() }), p.downloads[i], downloader) { return false }
+    p.downloads[i] = Download { rev: p.downloads[i].rev + 1, ..p.downloads[i].going_on(downloader, now) }
+    true
+}

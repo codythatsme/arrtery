@@ -3,9 +3,9 @@
 use super::super::page::Page;
 use super::upkeep;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, hair, sign};
-use crate::look::{Look, icons};
 use crate::model::Model;
+use crate::theme::parts::{Button, Loud, hair, sign};
+use crate::theme::{Theme, icons};
 use rune::{El, Tx, col, icon, row};
 
 /// Who, on which terms, and where to read more. What a service wants said comes with its part, and goes first.
@@ -18,7 +18,7 @@ const THANKS: [(&str, &str, &str); 6] = [
     ("Serde and wasm-bindgen", "MIT and Apache 2.0", "https://serde.rs/"),
 ];
 
-pub fn view(m: &Model, l: &Look) -> Page {
+pub fn view(m: &Model, l: &Theme) -> Page {
     let version = m.server.value.as_ref().map_or_else(String::new, |s| s.version.clone());
     let mut list = col().w_full().role("list").label("Built with");
     let services = m
@@ -68,7 +68,7 @@ pub fn view(m: &Model, l: &Look) -> Page {
 }
 
 /// TMDB asks for its logo, unchanged. Everybody else is happy with a name.
-fn called(l: &Look, name: &str) -> El {
+fn called(l: &Theme, name: &str) -> El {
     if name != "TMDB" {
         return l.strong(name.to_owned());
     }

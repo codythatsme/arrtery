@@ -1,8 +1,5 @@
 namespace webhook
 
-const GUESS: str = "Tell by the address"
-const KINDS: [str; 6] = [GUESS, "Discord", "Slack, Mattermost or similar", "ntfy", "Gotify", "Something else"]
-
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "webhook", name: "Messages", role: .Notifier
@@ -12,33 +9,39 @@ pub fn parts() -> Vec<arrtery.Part> {
                 key: "address", leads: true, label: "Address", input: .Secret, needed: true
                 help: "Discord: channel settings, Integrations, Webhooks. Slack: incoming webhook. ntfy: https://ntfy.sh/our-films. Gotify: server address."
             }
-            arrtery.Setting { key: "kind", label: "Service", input: .Choice { of: KINDS.to_vec() } }
+            arrtery.Setting { key: "kind", label: "Service", input: arrtery.choice([
+                ("auto", "Tell by the address"), ("discord", "Discord"), ("slack", "Slack, Mattermost or similar")
+                ("ntfy", "ntfy"), ("gotify", "Gotify"), ("other", "Something else")
+            ]) }
             arrtery.Setting { key: "key", label: "Key", help: "Gotify: application token. ntfy: access token, if protected.", input: .Secret }
         ]
     }]
 }
 
-pub layer Webhook(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
-    fn tell(note: arrtery.Note) -> () fails { arrtery.Snag } {
-        let address = kit.setting("address").trim()
-        if !address.starts_with("https://") && !address.starts_with("http://") { fail snag(.Setup, "Enter an address that begins with https://") }
-        let kind = kind_of(kit.setting("kind"), address)
-        let a = arrtery.Web.send(letter(kind, address, kit.setting("key").trim(), note)?)?
+pub layer Webhook(config: arrtery.PartConfig): arrtery.Notifier needs { arrtery.Web } {
+    fn tell(note: arrtery.Message) -> () fails { arrtery.Problem } {
+        let address = config.setting("address").trim()
+        if !address.starts_with("https://") && !address.starts_with("http://") { fail problem(.Setup, "Enter an address that begins with https://") }
+        let kind = kind_of(config.setting("kind"), address)
+        let a = arrtery.Web.send(letter(kind, address, config.setting("key").trim(), note)?)?
         if a.status < 200 || a.status > 299 { fail refusal(kind, a.status) }
         // An address that has moved answers a POST by sending us on, and what is there then says a friendly hello.
         // Nobody got the message.
-        if !arrived(kind, a) { fail snag(.Setup, "That is not ${name(kind)}. Check the address.") }
+        if !arrived(kind, a) { fail problem(.Setup, "That is not ${name(kind)}. Check the address.") }
     }
 }
 
 @derive(Copy, Eq, Show) enum Kind { Discord, Slack, Ntfy, Gotify, Plain }
 
 fn kind_of(chosen: str, address: str) -> Kind {
-    if chosen == KINDS[1] { return .Discord }
-    if chosen == KINDS[2] { return .Slack }
-    if chosen == KINDS[3] { return .Ntfy }
-    if chosen == KINDS[4] { return .Gotify }
-    if chosen == KINDS[5] { return .Plain }
+    match chosen {
+        "discord" => return .Discord
+        "slack" => return .Slack
+        "ntfy" => return .Ntfy
+        "gotify" => return .Gotify
+        "other" => return .Plain
+        _ => {}
+    }
     let a = std.text.lower(address)
     if a.contains("/api/webhooks/") { return if a.ends_with("/slack") { .Slack } else { .Discord } }
     let from = a.find("://") ?? 0
@@ -50,20 +53,20 @@ fn kind_of(chosen: str, address: str) -> Kind {
 }
 fn name(kind: Kind) -> str { match kind { .Discord => "Discord", .Slack => "Slack", .Ntfy => "ntfy", .Gotify => "Gotify", .Plain => "the receiver" } }
 
-fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
 
 /// With most of them the address is the key.
-fn refusal(kind: Kind, status: u32) -> arrtery.Snag {
+fn refusal(kind: Kind, status: u32) -> arrtery.Problem {
     let who = name(kind)
     match status {
-        401 | 403 => snag(.Login, if kind is .Gotify | .Ntfy { "$who rejects this token" } else { "That address no longer works. Create a new one at $who." })
-        404 | 410 => snag(.Setup, "Unknown address. Create a new one at $who.")
-        429 => snag(.Offline, "$who is limiting messages, retrying")
-        _ => if status >= 500 { snag(.Offline, "$who has a problem (error $status)") } else { snag(.Unclear, "$who refused the message ($status)") }
+        401 | 403 => problem(.Login, if kind is .Gotify | .Ntfy { "$who rejects this token" } else { "That address no longer works. Create a new one at $who." })
+        404 | 410 => problem(.Setup, "Unknown address. Create a new one at $who.")
+        429 => problem(.Offline, "$who is limiting messages, retrying")
+        _ => if status >= 500 { problem(.Offline, "$who has a problem (error $status)") } else { problem(.Unclear, "$who refused the message ($status)") }
     }
 }
 
-fn arrived(kind: Kind, a: arrtery.Answer) -> bool {
+fn arrived(kind: Kind, a: arrtery.WebResponse) -> bool {
     if kind == .Plain { return true }
     let text = std.text.from_utf8_lossy(a.body)
     if kind == .Slack { return !text.trim().starts_with("<") }
@@ -85,7 +88,7 @@ fn arrived(kind: Kind, a: arrtery.Answer) -> bool {
 @derive(std.Json) struct Click { url: str }
 @derive(std.Json) struct Plain { from: str = "arrtery", subject: str, words: str, weight: str, link: str }
 
-fn letter(kind: Kind, address: str, key: str, note: arrtery.Note) -> arrtery.Ask fails { arrtery.Snag } {
+fn letter(kind: Kind, address: str, key: str, note: arrtery.Message) -> arrtery.WebRequest fails { arrtery.Problem } {
     let link: Option<str> = if note.link.is_empty() { .None } else { .Some(note.link.clone()) }
     // All but the last two want something in the place where the words are.
     let words = if note.words.trim().is_empty() { note.subject.clone() } else { note.words.clone() }
@@ -106,12 +109,12 @@ fn letter(kind: Kind, address: str, key: str, note: arrtery.Note) -> arrtery.Ask
             // JSON goes to the root, with the topic in it. At the topic's own address it would be taken for the text.
             let at = address.rfind("/") ?? 0
             let topic = address[at + 1..].clone()
-            if topic.is_empty() || at < (address.find("://") ?? 0) + 3 { fail snag(.Setup, "End the ntfy address with a topic, such as https://ntfy.sh/our-films.") }
+            if topic.is_empty() || at < (address.find("://") ?? 0) + 3 { fail problem(.Setup, "End the ntfy address with a topic, such as https://ntfy.sh/our-films.") }
             if !key.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer $key" }) }
             (address[..at].clone(), std.json.encode(Ntfy { topic, title: note.subject.clone(), message: cut(words, 1_000), priority: match note.weight { .Quiet => 2, .Normal => 3, .Urgent => 5 }, click: link }))
         }
         .Gotify => {
-            if key.is_empty() { fail snag(.Setup, "Gotify needs an application token.") }
+            if key.is_empty() { fail problem(.Setup, "Gotify needs an application token.") }
             headers.push(arrtery.Pair { key: "X-Gotify-Key", value: key.clone() })
             let base = arrtery.address(address, "/message")
             let click: Option<Click> = if link is .Some(l) { .Some(Click { url: l.clone() }) } else { .None }
@@ -122,7 +125,7 @@ fn letter(kind: Kind, address: str, key: str, note: arrtery.Note) -> arrtery.Ask
             (address.clone(), std.json.encode(Plain { subject: note.subject.clone(), words: note.words.clone(), weight: match note.weight { .Quiet => "quiet", .Normal => "normal", .Urgent => "urgent" }, link: note.link.clone() }))
         }
     }
-    arrtery.Ask { method: "POST", url, headers, body: std.bytes.of_str(body) }
+    arrtery.WebRequest { method: "POST", url, headers, body: std.bytes.of_str(body) }
 }
 
 /// Slack takes these three for signs of its own: https://docs.slack.dev/messaging/formatting-message-text

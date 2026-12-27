@@ -1,13 +1,13 @@
 /// Every extension arrtery has. This is the one file that names them.
 ///
-/// To add one: its `parts()` in `every_part`, an arm in `do_job`, another in `stay_with` when it is a media server, a list
-/// of wishes, a messenger or a subtitle site, another in `knock` when people can sign in to it, and a `Dep` in package.blood. Nothing else
+/// To add one: its `parts()` in `every_part`, an arm in `do_job`, another in `stay_with` when it is a media server, a watchlist,
+/// a messenger or a subtitle site, another in `knock` when people can sign in to it, and a `Dep` in package.blood. Nothing else
 /// in arrtery has to know.
 namespace app
 
-pub fn every_part() -> Vec<arrtery.Part> { parts_with(OwnKeys { tmdb: tmdb.OURS, opensubtitles: opensubtitles.OURS }) }
+pub fn every_part() -> Vec<arrtery.Part> { parts_with(KeySet { tmdb: tmdb.OURS, opensubtitles: opensubtitles.OURS }) }
 /// Some say something else once arrtery has a key of its own there.
-pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
+pub fn parts_with(keys: KeySet) -> Vec<arrtery.Part> {
     let all: Vec<arrtery.Part> = []
     all.append_move(move plex.parts())
     all.append_move(move jellyfin.parts())
@@ -37,26 +37,26 @@ pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
 /// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them, and
 /// OpenSubtitles counts how often somebody signs in. `Line` and `Tasks` are for engines, which speak
 /// something else than HTTP, over several connections at once.
-pub bundle Outside = { arrtery.Web, arrtery.Line, Looking, tvmaze.Pace, opensubtitles.Desk, Brought, std.sys.Clock, std.tasks.Tasks }
+pub bundle Outside = { arrtery.Web, arrtery.Tcp, DryRun, tvmaze.Pace, opensubtitles.Desk, BundledKeys, std.sys.Clock, std.tasks.Tasks }
 
 /// Does a job with the part behind a connection. The layer lives for one job: what must live longer, such as a queue
 /// that is watched, is a job of its own.
-fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails { arrtery.Snag } {
+fn do_job(part: str, config: arrtery.PartConfig, job: Job) -> CheckResult needs { Outside } fails { arrtery.Problem } {
     match part {
-        "newznab" => provide { newznab.Newznab(kit) } { as_source(job)? }
-        "torznab" => provide { torznab.Torznab(kit) } { as_source(job)? }
+        "newznab" => provide { newznab.Newznab(config) } { as_source(job)? }
+        "torznab" => provide { torznab.Torznab(config) } { as_source(job)? }
         // Only somebody at the form asks this. It is about the news servers, and no work is begun.
-        "usenet" => provide { usenet.OnTrial(kit) } { as_grabber(job)? }
-        "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { as_grabber(job)? }
-        "qbittorrent" => provide { qbittorrent.Qbittorrent(kit) } { as_grabber(job)? }
-        "transmission" => provide { transmission.Transmission(kit) } { as_grabber(job)? }
-        "plex" => provide { plex.Server(kit) } { as_media_server(job)? }
-        "jellyfin" => provide { jellyfin.Server(kit) } { as_media_server(job)? }
-        "plex.watchlist" => provide { plex.Watchlists(kit) } { as_requests(job)? }
-        "opensubtitles" => provide { opensubtitles.Opensubtitles(kit) } { as_subtitles(job)? }
-        "webhook" => provide { webhook.Webhook(kit) } { as_notifier(job)? }
-        "tmdb" => provide { tmdb.Tmdb(kit, Brought.tmdb()) } { as_catalogue(job, .Film)? }
-        "tvmaze" => provide { tvmaze.Tvmaze(kit) } { as_catalogue(job, .Show)? }
+        "usenet" => provide { usenet.OnTrial(config) } { as_downloader(job)? }
+        "sabnzbd" => provide { sabnzbd.Sabnzbd(config) } { as_downloader(job)? }
+        "qbittorrent" => provide { qbittorrent.Qbittorrent(config) } { as_downloader(job)? }
+        "transmission" => provide { transmission.Transmission(config) } { as_downloader(job)? }
+        "plex" => provide { plex.Server(config) } { as_media_server(job)? }
+        "jellyfin" => provide { jellyfin.Server(config) } { as_media_server(job)? }
+        "plex.watchlist" => provide { plex.Watchlists(config) } { as_requests(job)? }
+        "opensubtitles" => provide { opensubtitles.Opensubtitles(config) } { as_subtitles(job)? }
+        "webhook" => provide { webhook.Webhook(config) } { as_notifier(job)? }
+        "tmdb" => provide { tmdb.Tmdb(config, BundledKeys.tmdb()) } { as_catalogue(job, .Film)? }
+        "tvmaze" => provide { tvmaze.Tvmaze(config) } { as_catalogue(job, .Show)? }
         _ => fail unknown(part)
     }
 }
@@ -68,96 +68,96 @@ const WORKPLACE: str = "folder"
 
 /// The same for a loop that stays with one connection. The layer lives as long as the loop does, because extensions
 /// remember things between two looks. It returns when the loop does.
-fn stay_with(v: Visit, kit: arrtery.Kit) needs { Outside, Company, Catalogues, Errands, Minding, Bell, Now, Texts, Puts, Roots, core.Disk, native.Db, native.Disk, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
-    let hidden = secrets_in(v.part, kit)
-    if v.part is "plex" | "jellyfin" { return watch_and_recall(v, kit, hidden)? }
+fn stay_with(v: ConnectionConfig, config: arrtery.PartConfig) needs { Outside, ActiveStreams, Catalogues, LibrarySignals, CrashGuard, ChangeFeed, Now, SubtitleOffers, DownloadFolders, Roots, core.Disk, native.Db, native.Disk, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, arrtery.Problem } {
+    let hidden = secrets_in(v.part, config)
+    if v.part is "plex" | "jellyfin" { return watch_and_recall(v, config, hidden)? }
     provide { Deadline.Given } { match v.part {
-        "plex.watchlist" => provide { plex.Watchlists(kit) } { provide { DiscreetList(hidden) } { hear_wishes(v)? } }
-        "webhook" => provide { webhook.Webhook(kit) } { provide { DiscreetMessenger(hidden) } { keep_told(v)? } }
-        "opensubtitles" => provide { opensubtitles.Opensubtitles(kit) } { provide { DiscreetTexts(hidden) } { keep_subtitles(v)? } }
+        "plex.watchlist" => provide { plex.Watchlists(config) } { provide { RedactedWatchlist(hidden) } { follow_watchlist(v)? } }
+        "webhook" => provide { webhook.Webhook(config) } { provide { RedactedNotifier(hidden) } { keep_told(v)? } }
+        "opensubtitles" => provide { opensubtitles.Opensubtitles(config) } { provide { RedactedSubtitles(hidden) } { keep_subtitles(v)? } }
         _ => fail unknown(v.part)
     } }
 }
 
 /// Three stay with a media server: one asks who is watching, one reads what was watched before, which may take minutes, and one what
 /// it takes our videos for, when arrtery does not know. Each has a layer and a time of its own.
-@derive(Copy, Eq) enum Duty { Watch, Recall, Learn }
-fn watch_and_recall(v: Visit, kit: arrtery.Kit, hidden: Vec<str>) needs { Outside, Company, Errands, Minding, Bell, Now, native.Db, std.tasks.Tasks, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
-    provide { Recall.Kept } { scope {
-        let reader = fork { provide { Deadline.Given } { with_server(v, kit, hidden, .Recall) ?? () } }
-        let learner = fork { provide { Deadline.Given } { with_server(v, kit, hidden, .Learn) ?? () } }
-        let r: Result<(), native.DbTrouble> = .Ok(())
-        let s: Option<arrtery.Snag> = .None
-        try { provide { Deadline.Given } { with_server(v, kit, hidden, .Watch)? } } catch {
-            native.DbTrouble { why, said } => r = .Err(native.DbTrouble { why, said })
-            arrtery.Snag { cause, said, until } => s = .Some(arrtery.Snag { cause, said, until })
+@derive(Copy, Eq) enum MediaServerTask { Watch, Recall, Learn }
+fn watch_and_recall(v: ConnectionConfig, config: arrtery.PartConfig, hidden: Vec<str>) needs { Outside, ActiveStreams, LibrarySignals, CrashGuard, ChangeFeed, Now, native.Db, std.tasks.Tasks, std.sys.Stdio } fails { native.DbError, arrtery.Problem } {
+    provide { HistoryReader.Kept } { scope {
+        let reader = fork { provide { Deadline.Given } { with_server(v, config, hidden, .Recall) ?? () } }
+        let learner = fork { provide { Deadline.Given } { with_server(v, config, hidden, .Learn) ?? () } }
+        let r: Result<(), native.DbError> = .Ok(())
+        let s: Option<arrtery.Problem> = .None
+        try { provide { Deadline.Given } { with_server(v, config, hidden, .Watch)? } } catch {
+            native.DbError { why, said } => r = .Err(native.DbError { why, said })
+            arrtery.Problem { cause, said, until } => s = .Some(arrtery.Problem { cause, said, until })
         }
-        Recall.stop()
+        HistoryReader.stop()
         reader.join_ok()
         learner.join_ok()
         if s is .Some(x) { fail x }
         r?
     } }
 }
-fn with_server(v: Visit, kit: arrtery.Kit, hidden: Vec<str>, duty: Duty) needs { Outside, Deadline, Recall, Company, Errands, Minding, Bell, Now, native.Db, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
+fn with_server(v: ConnectionConfig, config: arrtery.PartConfig, hidden: Vec<str>, duty: MediaServerTask) needs { Outside, Deadline, HistoryReader, ActiveStreams, LibrarySignals, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio } fails { native.DbError, arrtery.Problem } {
     match v.part {
-        "plex" => provide { plex.Server(kit) } { provide { DiscreetServer(hidden) } { do_duty(v, duty)? } }
-        "jellyfin" => provide { jellyfin.Server(kit) } { provide { DiscreetServer(hidden) } { do_duty(v, duty)? } }
+        "plex" => provide { plex.Server(config) } { provide { RedactedServer(hidden) } { do_duty(v, duty)? } }
+        "jellyfin" => provide { jellyfin.Server(config) } { provide { RedactedServer(hidden) } { do_duty(v, duty)? } }
         _ => fail unknown(v.part)
     }
 }
 
-fn do_duty(v: Visit, duty: Duty) needs { arrtery.MediaServer, Looking, Deadline, Recall, Company, Errands, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn do_duty(v: ConnectionConfig, duty: MediaServerTask) needs { arrtery.MediaServer, DryRun, Deadline, HistoryReader, ActiveStreams, LibrarySignals, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     match duty { .Watch => watch_server(v)?, .Recall => recall(v), .Learn => learn(v) }
 }
 
 /// The same for signing in elsewhere.
-fn knock(part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside } fails { arrtery.Snag } {
+fn knock(part: str, config: arrtery.PartConfig, job: DoorJob) -> DoorWord needs { Outside } fails { arrtery.Problem } {
     match part {
-        "plex" => provide { plex.Door(kit, true) } { at_door(job)? }
-        "plex.watchlist" => provide { plex.Door(kit, false) } { at_door(job)? }
+        "plex" => provide { plex.Door(config, true) } { at_door(job)? }
+        "plex.watchlist" => provide { plex.Door(config, false) } { at_door(job)? }
         _ => fail unknown(part)
     }
 }
 
-fn unknown(part: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "$part is not supported by this version" } }
+fn unknown(part: str) -> arrtery.Problem { arrtery.Problem { cause: .Setup, said: "$part is not supported by this version" } }
 pub fn part_of(id: str) -> Option<arrtery.Part> { every_part().find({ p => p.id == id }) }
 
 /// Keeps a source for as long as its settings stay as they are: a layer remembers things between two questions, such as
 /// what a site can do and which password it named beside an offer.
-fn hold_source(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs { Outside, Holding } fails { arrtery.Snag } {
-    let hidden = secrets_in(c.connection.part, kit)
+fn hold_source(c: store.SavedConnection, config: arrtery.PartConfig, development: bool) -> () needs { Outside, Holding } fails { arrtery.Problem } {
+    let hidden = secrets_in(c.connection.part, config)
     match c.connection.part {
-        "newznab" => provide { newznab.Newznab(kit) } { serve_source(c, hidden, development) }
-        "torznab" => provide { torznab.Torznab(kit) } { serve_source(c, hidden, development) }
+        "newznab" => provide { newznab.Newznab(config) } { serve_source(c, hidden, development) }
+        "torznab" => provide { torznab.Torznab(config) } { serve_source(c, hidden, development) }
         _ => fail unknown(c.connection.name)
     }
 }
-/// The same for a grabber. `me`: what it knows this arrtery by.
-fn hold_grabber(c: store.Linked, kit: arrtery.Kit, home: str, development: bool) -> () needs { Outside, Holding, Puts, Strings, std.tasks.Tasks, core.Shelf, core.Ledger, native.C, native.Db, native.Disk, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
-    let hidden = secrets_in(c.connection.part, kit)
+/// The same for a downloader. `me`: what it knows this arrtery by.
+fn hold_downloader(c: store.SavedConnection, config: arrtery.PartConfig, home: str, development: bool) -> () needs { Outside, Holding, DownloadFolders, FaultInjection, std.tasks.Tasks, core.Filer, core.DownloadStore, native.C, native.Db, native.Disk, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
+    let hidden = secrets_in(c.connection.part, config)
     match c.connection.part {
         "usenet" => {
             // There is nothing to look at, and to be ready it would have to make its folder.
-            if Looking.only() { provide { usenet.AtRest } { provide { NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }; return }
-            let work = kit.setting(WORKPLACE)
-            provide { native.Benches(kit.home, work) } { provide { WithItsDisk(c.settings.lookup(WORKPLACE) ?? "", home), MockServerBench(work) } {
-                provide { usenet.Usenet(kit, work) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
+            if DryRun.only() { provide { usenet.AtRest } { provide { NamedDownloader } { tend_downloader(c, hidden, config.me, development) } }; return }
+            let work = config.setting(WORKPLACE)
+            provide { native.WorkspaceFolders(config.home, work) } { provide { WithItsDisk(c.settings.lookup(WORKPLACE) ?? "", home), MockServerBench(work) } {
+                provide { usenet.Usenet(config, work) } { provide { TracksDownloadFolder(c.connection.id.n), NamedDownloader } { tend_downloader(c, hidden, config.me, development) } }
             } }
         }
-        "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
-        "qbittorrent" => provide { qbittorrent.Qbittorrent(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
-        "transmission" => provide { transmission.Transmission(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
+        "sabnzbd" => provide { sabnzbd.Sabnzbd(config) } { provide { TracksDownloadFolder(c.connection.id.n), NamedDownloader } { tend_downloader(c, hidden, config.me, development) } }
+        "qbittorrent" => provide { qbittorrent.Qbittorrent(config) } { provide { TracksDownloadFolder(c.connection.id.n), NamedDownloader } { tend_downloader(c, hidden, config.me, development) } }
+        "transmission" => provide { transmission.Transmission(config) } { provide { TracksDownloadFolder(c.connection.id.n), NamedDownloader } { tend_downloader(c, hidden, config.me, development) } }
         _ => fail unknown(c.connection.name)
     }
 }
 
 /// A connection is no more. What a program had for it stays with that program. What arrtery itself had goes. `path`: where it
 /// worked. `me`: what this arrtery is called there.
-fn clear_after(id: u64, part: str, path: str, home: str, me: str) needs { native.C, std.sys.Fs } fails { arrtery.Snag } {
-    let kit = arrtery.Kit { settings: Map.new(), roots: [], home: folder_of_part(part, home), who: "$id", me: me.clone() }
-    std.sys.Fs.make_dir_all(kit.home) ?? ()
-    if part == "usenet" { provide { native.Benches(kit.home, path) } { usenet.clear_after(kit)? } }
+fn clear_after(id: u64, part: str, path: str, home: str, me: str) needs { native.C, std.sys.Fs } fails { arrtery.Problem } {
+    let config = arrtery.PartConfig { settings: Map.new(), roots: [], home: folder_of_part(part, home), who: "$id", me: me.clone() }
+    std.sys.Fs.make_dir_all(config.home) ?? ()
+    if part == "usenet" { provide { native.WorkspaceFolders(config.home, path) } { usenet.clear_after(config)? } }
 }
 
 // ---- what can be done with a part of each kind
@@ -165,61 +165,61 @@ fn clear_after(id: u64, part: str, path: str, home: str, me: str) needs { native
 /// `Try`: is it what we think it is, and does it let us in? The smallest question that shows both.
 @derive(Copy, Eq, Show) pub enum Job { Try }
 
-/// How it went. A `snag` here is about its own work, such as a paused queue: it was reached, and it let us in.
-/// `puts`: where a grabber leaves what it has fetched.
-/// `count`: how much is on a list of wishes, and `wishes`: what the owner put there, which needs nobody's yes. `title`: what a site calls itself.
-pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts: Option<arrtery.Place> = .None, count: u64 = 0, wishes: Vec<arrtery.Name> = [], title: str = "" }
+/// How it went. A `problem` here is about its own work, such as a paused queue: it was reached, and it let us in.
+/// `puts`: where a downloader leaves what it has fetched.
+/// `count`: how much is on a watchlist, and `own_items`: what the owner put there, which needs nobody's yes. `title`: what a site calls itself.
+pub struct CheckResult { hints: Vec<str> = [], problem: Option<arrtery.Problem> = .None, puts: Option<arrtery.Place> = .None, count: u64 = 0, own_items: Vec<arrtery.Name> = [], title: str = "" }
 
-fn as_source(job: Job) -> Word needs { arrtery.Source } fails { arrtery.Snag } {
+fn as_source(job: Job) -> CheckResult needs { arrtery.Source } fails { arrtery.Problem } {
     match job { .Try => {
         let page = arrtery.Source.find(arrtery.Query { want: .Newest }, "")?
-        Word { title: arrtery.Source.title(), hints: if page.offers.is_empty() { ["The site returned nothing. Check that your account may use its API."] } else { [] } }
+        CheckResult { title: arrtery.Source.title(), hints: if page.offers.is_empty() { ["The site returned nothing. Check that your account may use its API."] } else { [] } }
     } }
 }
-fn as_grabber(job: Job) -> Word needs { arrtery.Grabber } fails { arrtery.Snag } {
+fn as_downloader(job: Job) -> CheckResult needs { arrtery.Downloader } fails { arrtery.Problem } {
     match job { .Try => {
-        let v = arrtery.Grabber.look()?
-        Word { hints: v.hints.clone(), snag: v.snag.clone(), puts: v.puts.clone() }
+        let v = arrtery.Downloader.look()?
+        CheckResult { hints: v.hints.clone(), problem: v.problem.clone(), puts: v.puts.clone() }
     } }
 }
-fn as_media_server(job: Job) -> Word needs { arrtery.MediaServer } fails { arrtery.Snag } {
+fn as_media_server(job: Job) -> CheckResult needs { arrtery.MediaServer } fails { arrtery.Problem } {
     match job { .Try => {
-        let _ = arrtery.MediaServer.sittings()?
-        Word {}
+        let _ = arrtery.MediaServer.playbacks()?
+        CheckResult {}
     } }
 }
-fn as_requests(job: Job) -> Word needs { arrtery.Requests } fails { arrtery.Snag } {
+fn as_requests(job: Job) -> CheckResult needs { arrtery.Watchlist } fails { arrtery.Problem } {
     match job { .Try => {
-        let all = arrtery.Requests.wishes()?
-        Word { count: all.len(), wishes: all.filter({ w => w.who.own }).map({ w => w.name.clone() }) }
+        let all = arrtery.Watchlist.items()?
+        CheckResult { count: all.len(), own_items: all.filter({ w => w.who.own }).map({ w => w.name.clone() }) }
     } }
 }
 /// Finding is free where fetching is counted. Whoever needs a sign-in for either should ask for it here already.
-fn as_subtitles(job: Job) -> Word needs { arrtery.Subtitles } fails { arrtery.Snag } {
+fn as_subtitles(job: Job) -> CheckResult needs { arrtery.Subtitles } fails { arrtery.Problem } {
     match job { .Try => {
-        let _ = arrtery.Subtitles.find(arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Metropolis", year: .Some(1927) }, file: "Metropolis (1927).mkv" }, ["en"])?
-        Word {}
+        let _ = arrtery.Subtitles.find(arrtery.VideoFile { name: arrtery.Name { kind: .Film, title: "Metropolis", year: .Some(1927) }, file: "Metropolis (1927).mkv" }, ["en"])?
+        CheckResult {}
     } }
 }
-fn as_notifier(job: Job) -> Word needs { arrtery.Notifier, Looking } fails { arrtery.Snag } {
+fn as_notifier(job: Job) -> CheckResult needs { arrtery.Notifier, DryRun } fails { arrtery.Problem } {
     match job { .Try => {
         // The only way to see whether a message arrives is to send one.
-        if Looking.only() { return Word { hints: ["Dry run: no test message sent"] } }
-        arrtery.Notifier.tell(arrtery.Note { subject: "arrtery can reach you", words: "Test message", weight: .Quiet })?
-        Word {}
+        if DryRun.only() { return CheckResult { hints: ["Dry run: no test message sent"] } }
+        arrtery.Notifier.tell(arrtery.Message { subject: "arrtery can reach you", words: "Test message", weight: .Quiet })?
+        CheckResult {}
     } }
 }
-fn as_catalogue(job: Job, kind: arrtery.Kind) -> Word needs { arrtery.Catalogue } fails { arrtery.Snag } {
+fn as_catalogue(job: Job, kind: arrtery.Kind) -> CheckResult needs { arrtery.Catalogue } fails { arrtery.Problem } {
     match job { .Try => {
         let _ = arrtery.Catalogue.search("metropolis", kind)?
-        Word {}
+        CheckResult {}
     } }
 }
 
 @derive(Eq) pub enum DoorJob { Open, Passed { ticket: str } }
-pub enum DoorWord { Opened { door: arrtery.Door }, Earned { all: Option<Vec<arrtery.Earned>> } }
+pub enum DoorWord { Opened { door: arrtery.SignInPage }, Earned { all: Option<Vec<arrtery.SignInResult>> } }
 
-fn at_door(job: DoorJob) -> DoorWord needs { arrtery.SignIn } fails { arrtery.Snag } {
+fn at_door(job: DoorJob) -> DoorWord needs { arrtery.SignIn } fails { arrtery.Problem } {
     match job {
         .Open => .Opened { door: arrtery.SignIn.open()? }
         .Passed { ticket } => .Earned { all: arrtery.SignIn.passed(ticket)? }
@@ -235,14 +235,14 @@ pub enum Reply { Found { all: Vec<arrtery.Found> }, Facts { of: Option<arrtery.F
 /// Whose word counts for films, and whose for shows.
 pub fn catalogue_of(kind: arrtery.Kind) -> str { if kind == .Film { "tmdb" } else { "tvmaze" } }
 
-fn consult(part: str, kit: arrtery.Kit, q: Question) -> Reply needs { Outside } fails { arrtery.Snag } {
+fn consult(part: str, config: arrtery.PartConfig, q: Question) -> Reply needs { Outside } fails { arrtery.Problem } {
     match part {
-        "tmdb" => provide { tmdb.Tmdb(kit, Brought.tmdb()) } { reply_to(q)? }
-        "tvmaze" => provide { tvmaze.Tvmaze(kit) } { reply_to(q)? }
+        "tmdb" => provide { tmdb.Tmdb(config, BundledKeys.tmdb()) } { reply_to(q)? }
+        "tvmaze" => provide { tvmaze.Tvmaze(config) } { reply_to(q)? }
         _ => fail unknown(part)
     }
 }
-fn reply_to(q: Question) -> Reply needs { arrtery.Catalogue } fails { arrtery.Snag } {
+fn reply_to(q: Question) -> Reply needs { arrtery.Catalogue } fails { arrtery.Problem } {
     match q {
         .Search { kind, words } => .Found { all: arrtery.Catalogue.search(words, kind)? }
         .Facts { name } => .Facts { of: arrtery.Catalogue.facts(name)? }
@@ -252,24 +252,24 @@ fn reply_to(q: Question) -> Reply needs { arrtery.Catalogue } fails { arrtery.Sn
 // ---- in good time
 
 /// Whatever a part asks, and however often, it is over by `until`, on the clock that only runs.
-pub layer Hurried(until: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock } {
-    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
+pub layer TimeLimited(until: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock } {
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
         let now = std.sys.Clock.now()
-        if now + 50_000_000 > until { fail arrtery.Snag { cause: .Offline, said: "Timed out" } }
-        arrtery.Web.send(arrtery.Ask { wait_ms: std.num.min(ask.wait_ms, (until - now) / 1_000_000), ..ask.clone() })?
+        if now + 50_000_000 > until { fail arrtery.Problem { cause: .Offline, said: "Timed out" } }
+        arrtery.Web.send(arrtery.WebRequest { wait_ms: std.num.min(ask.wait_ms, (until - now) / 1_000_000), ..ask.clone() })?
     }
 }
 
 /// The same for whoever talks over a line of his own.
-pub layer HurriedLine(until: u64): arrtery.Line needs { arrtery.Line, std.sys.Clock } {
-    fn open(to: arrtery.Dial) -> arrtery.Wire fails { arrtery.Snag } { arrtery.Line.open(arrtery.Dial { wait_ms: left_until(until, to.wait_ms)?, ..to.clone() })? }
-    fn send(w: arrtery.Wire, bytes: [u8], wait_ms: u64) -> () fails { arrtery.Snag } { arrtery.Line.send(w, bytes, left_until(until, wait_ms)?)? }
-    fn receive(w: arrtery.Wire, mut into: [u8], wait_ms: u64) -> u64 fails { arrtery.Snag } { arrtery.Line.receive(w, mut into, left_until(until, wait_ms)?)? }
-    fn close(w: arrtery.Wire) -> () { arrtery.Line.close(w) }
+pub layer TimeLimitedTcp(until: u64): arrtery.Tcp needs { arrtery.Tcp, std.sys.Clock } {
+    fn open(to: arrtery.TcpAddress) -> arrtery.TcpSocket fails { arrtery.Problem } { arrtery.Tcp.open(arrtery.TcpAddress { wait_ms: left_until(until, to.wait_ms)?, ..to.clone() })? }
+    fn send(w: arrtery.TcpSocket, bytes: [u8], wait_ms: u64) -> () fails { arrtery.Problem } { arrtery.Tcp.send(w, bytes, left_until(until, wait_ms)?)? }
+    fn receive(w: arrtery.TcpSocket, mut into: [u8], wait_ms: u64) -> u64 fails { arrtery.Problem } { arrtery.Tcp.receive(w, mut into, left_until(until, wait_ms)?)? }
+    fn close(w: arrtery.TcpSocket) -> () { arrtery.Tcp.close(w) }
 }
-fn left_until(until: u64, wait_ms: u64) -> u64 needs { std.sys.Clock } fails { arrtery.Snag } {
+fn left_until(until: u64, wait_ms: u64) -> u64 needs { std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
-    if now + 50_000_000 > until { fail arrtery.Snag { cause: .Offline, said: "Timed out" } }
+    if now + 50_000_000 > until { fail arrtery.Problem { cause: .Offline, said: "Timed out" } }
     std.num.min(wait_ms, (until - now) / 1_000_000)
 }
 
@@ -282,35 +282,35 @@ pub layer Deadline.Given: Deadline, arrtery.Web needs { arrtery.Web, std.sys.Clo
         let end = std.sys.Clock.now() + seconds * 1_000_000_000
         until.with { mut u => { u = end } }
     }
-    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
         let end = until.with { mut u => u }
-        provide { Hurried(end) } { arrtery.Web.send(ask)? }
+        provide { TimeLimited(end) } { arrtery.Web.send(ask)? }
     }
 }
 fn end_deadline(move until: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move until) }
 
-pub fn do_within(seconds: u64, part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails { arrtery.Snag } {
+pub fn do_within(seconds: u64, part: str, config: arrtery.PartConfig, job: Job) -> CheckResult needs { Outside } fails { arrtery.Problem } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
-    let hidden = secrets_in(part, kit)
-    let w = try { provide { Hurried(until), HurriedLine(until), tvmaze.Pace.Within(until) } { do_job(part, kit, job)? } } catch { s => fail hushed(s, hidden) }
-    Word { hints: w.hints.map({ h => hush(h, hidden) }), snag: if w.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), count: w.count, wishes: w.wishes.clone(), title: hush(w.title, hidden) }
+    let hidden = secrets_in(part, config)
+    let w = try { provide { TimeLimited(until), TimeLimitedTcp(until), tvmaze.Pace.Within(until) } { do_job(part, config, job)? } } catch { s => fail hushed(s, hidden) }
+    CheckResult { hints: w.hints.map({ h => hush(h, hidden) }), problem: if w.problem is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), count: w.count, own_items: w.own_items.clone(), title: hush(w.title, hidden) }
 }
 /// The same for looking something up while somebody waits for it.
-pub fn consult_within(seconds: u64, part: str, kit: arrtery.Kit, q: Question) -> Reply needs { Outside } fails { arrtery.Snag } {
+pub fn consult_within(seconds: u64, part: str, config: arrtery.PartConfig, q: Question) -> Reply needs { Outside } fails { arrtery.Problem } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
-    let hidden = secrets_in(part, kit)
-    try { provide { Hurried(until), tvmaze.Pace.Within(until) } { consult(part, kit, q)? } } catch { s => fail hushed(s, hidden) }
+    let hidden = secrets_in(part, config)
+    try { provide { TimeLimited(until), tvmaze.Pace.Within(until) } { consult(part, config, q)? } } catch { s => fail hushed(s, hidden) }
 }
 
 // ---- what nobody may read
 
 /// The secrets a part was given, and the passwords in its addresses. What it says of trouble goes into the database, the
 /// log and the app, so they are taken out here, for all parts, before anybody else sees it.
-fn secrets_in(part: str, kit: arrtery.Kit) -> Vec<str> {
+fn secrets_in(part: str, config: arrtery.PartConfig) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(p) = part_of(part) else { return out }
-    for b in blanks(p, kit.settings.keys()) {
-        let v = kit.setting(b.key)
+    for b in blanks(p, config.settings.keys()) {
+        let v = config.setting(b.key)
         if v == "" { continue }
         if b.of.input is .Secret { out.push(v.clone()) }
         if password_in(v) is .Some(at) { out.push(arrtery.cut(v, at.0, at.1)) }
@@ -322,35 +322,35 @@ fn hush(said: str, hidden: Vec<str>) -> str {
     for h in hidden { out = arrtery.without(out, h) }
     out
 }
-fn hushed(s: arrtery.Snag, hidden: Vec<str>) -> arrtery.Snag { arrtery.Snag { cause: s.cause, said: hush(s.said, hidden), until: s.until } }
+fn hushed(s: arrtery.Problem, hidden: Vec<str>) -> arrtery.Problem { arrtery.Problem { cause: s.cause, said: hush(s.said, hidden), until: s.until } }
 /// The same for layers that live on: whatever they say of trouble has no secret in it.
-layer DiscreetServer(hidden: Vec<str>): arrtery.MediaServer needs { arrtery.MediaServer } {
-    fn sittings() -> Vec<arrtery.Sitting> fails { arrtery.Snag } { arrtery.MediaServer.sittings() catch { s => fail hushed(s, hidden) } }
-    fn past(since: u64) -> Vec<arrtery.Past> fails { arrtery.Snag } { arrtery.MediaServer.past(since) catch { s => fail hushed(s, hidden) } }
-    fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Snag } { arrtery.MediaServer.changed(places) catch { s => fail hushed(s, hidden) } }
-    fn shows(place: arrtery.Place) -> bool fails { arrtery.Snag } { arrtery.MediaServer.shows(place) catch { s => fail hushed(s, hidden) } }
-    fn held(after: str) -> arrtery.Holding fails { arrtery.Snag } { arrtery.MediaServer.held(after) catch { s => fail hushed(s, hidden) } }
+layer RedactedServer(hidden: Vec<str>): arrtery.MediaServer needs { arrtery.MediaServer } {
+    fn playbacks() -> Vec<arrtery.Playback> fails { arrtery.Problem } { arrtery.MediaServer.playbacks() catch { s => fail hushed(s, hidden) } }
+    fn past(since: u64) -> Vec<arrtery.PastPlay> fails { arrtery.Problem } { arrtery.MediaServer.past(since) catch { s => fail hushed(s, hidden) } }
+    fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Problem } { arrtery.MediaServer.changed(places) catch { s => fail hushed(s, hidden) } }
+    fn shows(place: arrtery.Place) -> bool fails { arrtery.Problem } { arrtery.MediaServer.shows(place) catch { s => fail hushed(s, hidden) } }
+    fn held(after: str) -> arrtery.FileMatches fails { arrtery.Problem } { arrtery.MediaServer.held(after) catch { s => fail hushed(s, hidden) } }
 }
-layer DiscreetList(hidden: Vec<str>): arrtery.Requests needs { arrtery.Requests } {
-    fn wishes() -> Vec<arrtery.Wish> fails { arrtery.Snag } { arrtery.Requests.wishes() catch { s => fail hushed(s, hidden) } }
+layer RedactedWatchlist(hidden: Vec<str>): arrtery.Watchlist needs { arrtery.Watchlist } {
+    fn items() -> Vec<arrtery.WatchlistItem> fails { arrtery.Problem } { arrtery.Watchlist.items() catch { s => fail hushed(s, hidden) } }
 }
-layer DiscreetTexts(hidden: Vec<str>): arrtery.Subtitles needs { arrtery.Subtitles } {
-    fn find(about: arrtery.Heard, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Snag } { arrtery.Subtitles.find(about, languages) catch { s => fail hushed(s, hidden) } }
-    fn fetch(key: str) -> Vec<u8> fails { arrtery.Fault, arrtery.Snag } {
+layer RedactedSubtitles(hidden: Vec<str>): arrtery.Subtitles needs { arrtery.Subtitles } {
+    fn find(about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Problem } { arrtery.Subtitles.find(about, languages) catch { s => fail hushed(s, hidden) } }
+    fn fetch(key: str) -> Vec<u8> fails { arrtery.Fault, arrtery.Problem } {
         arrtery.Subtitles.fetch(key) catch {
-            arrtery.Snag { cause, said, until } => fail hushed(arrtery.Snag { cause, said, until }, hidden)
-            arrtery.Fault { flaw, said } => fail arrtery.Fault { flaw, said: hush(said, hidden) }
+            arrtery.Problem { cause, said, until } => fail hushed(arrtery.Problem { cause, said, until }, hidden)
+            arrtery.Fault { fault_kind, said } => fail arrtery.Fault { fault_kind, said: hush(said, hidden) }
         }
     }
     fn print(bytes: u64, first: Vec<u8>, last: Vec<u8>) -> str { arrtery.Subtitles.print(bytes, first, last) }
-    fn allowance() -> Option<arrtery.Allowance> fails { arrtery.Snag } { arrtery.Subtitles.allowance() catch { s => fail hushed(s, hidden) } }
+    fn allowance() -> Option<arrtery.DownloadQuota> fails { arrtery.Problem } { arrtery.Subtitles.allowance() catch { s => fail hushed(s, hidden) } }
 }
-layer DiscreetMessenger(hidden: Vec<str>): arrtery.Notifier needs { arrtery.Notifier } {
-    fn tell(n: arrtery.Note) -> () fails { arrtery.Snag } { arrtery.Notifier.tell(n) catch { s => fail hushed(s, hidden) } }
+layer RedactedNotifier(hidden: Vec<str>): arrtery.Notifier needs { arrtery.Notifier } {
+    fn tell(n: arrtery.Message) -> () fails { arrtery.Problem } { arrtery.Notifier.tell(n) catch { s => fail hushed(s, hidden) } }
 }
-pub fn knock_within(seconds: u64, part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside } fails { arrtery.Snag } {
+pub fn knock_within(seconds: u64, part: str, config: arrtery.PartConfig, job: DoorJob) -> DoorWord needs { Outside } fails { arrtery.Problem } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
-    provide { Hurried(until) } { knock(part, kit, job)? }
+    provide { TimeLimited(until) } { knock(part, config, job)? }
 }
 
 /// In a container, or on another machine, the same folder has another name. arrtery finds out which by itself in most cases.
@@ -380,13 +380,13 @@ fn roots_for(role: arrtery.Role, settings: Map<str, str>, all: Vec<store.Root>) 
         let said = if role is .MediaServer { name_typed(settings, r.id) } else { "" }
         out.push(arrtery.Root { id: r.id.clone(), theirs: if said == "" { r.path.clone() } else { said } })
     }
-    if role is .Grabber { .. } { out.push(arrtery.Root { id: arrtery.MACHINE, theirs: "/" }) }
+    if role is .Downloader { .. } { out.push(arrtery.Root { id: arrtery.MACHINE, theirs: "/" }) }
     out
 }
 /// What a part is handed. Everything of one extension shares a folder.
-pub fn kit_for(part: str, settings: Map<str, str>, home: str) -> arrtery.Kit needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } { kit_as(part, settings, home, me()?)? }
+pub fn config_for(part: str, settings: Map<str, str>, home: str) -> arrtery.PartConfig needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } { config_as(part, settings, home, me()?)? }
 fn folder_of_part(part: str, home: str) -> str { "$home/parts/${part.split(".")[0]}" }
-fn kit_as(part: str, settings: Map<str, str>, home: str, me: str) -> arrtery.Kit needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+fn config_as(part: str, settings: Map<str, str>, home: str, me: str) -> arrtery.PartConfig needs { native.Db, std.sys.Fs } fails { native.DbError } {
     let own = folder_of_part(part, home)
     // It can live without one, and says so itself when it cannot.
     std.sys.Fs.make_dir_all(own) ?? ()
@@ -395,11 +395,11 @@ fn kit_as(part: str, settings: Map<str, str>, home: str, me: str) -> arrtery.Kit
     let settings = settings.clone()
     // Where somebody left it to arrtery, what arrtery thinks is as good as said.
     if fetches_itself(part) { settings.insert(WORKPLACE.clone(), workplace(settings.lookup(WORKPLACE) ?? "", home)?) }
-    arrtery.Kit { settings, roots, home: own, me: me.clone() }
+    arrtery.PartConfig { settings, roots, home: own, me: me.clone() }
 }
 
 /// What others know this arrtery by. It is short because it travels in the name of every download.
-pub fn me() -> str needs { native.Db, std.sys.Random } fails { native.DbTrouble, No } {
+pub fn me() -> str needs { native.Db, std.sys.Random } fails { native.DbError, ApiError } {
     if store.setting("me")? is .Some(m) { return m }
     store.set_once("me", std.enc.hex_str(random_bytes(5)?))?
 }

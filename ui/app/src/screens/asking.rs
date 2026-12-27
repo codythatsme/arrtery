@@ -4,19 +4,19 @@ use super::choices::{gb_of, look_and_size, weigh};
 use super::page::missing;
 use super::shell::scroller;
 use super::title::{TEXT, art, back};
-use crate::api::asks::{self, HowMuch};
+use crate::api::asks::{self, Monitor};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, chip, chips, dots, empty, glow, hair, leads, notice, poster, sign};
-use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
+use crate::theme::parts::{Button, Loud, chip, chips, dots, empty, glow, hair, leads, notice, poster, sign};
+use crate::theme::{Theme, icons, motion, type_};
 use crate::words;
 use rune::{El, Tx, col, row, text};
 
 /// What somebody is about to ask for, before they do.
 #[derive(Default)]
 pub struct Asking {
-    pub how_much: Option<HowMuch>,
+    pub monitor: Option<Monitor>,
     /// A look and size other than usual, for this one only.
     pub quality: Option<Choice>,
     /// The choice of those is unfolded.
@@ -48,11 +48,11 @@ impl Model {
             return;
         }
         self.asking.busy = true;
-        let (what, how_much) = (whole.found.clone(), self.asking.how_much.unwrap_or(HowMuch::All));
+        let (what, monitor) = (whole.found.clone(), self.asking.monitor.unwrap_or(Monitor::All));
         let quality = self.asking.quality.filter(|q| Some(*q) != self.usual(what.kind));
         let from = self.route.clone();
         self.tell(
-            asks::ask_for(&what, how_much, quality),
+            asks::ask_for(&what, monitor, quality),
             move |m, asked, tx| {
                 m.asking.busy = false;
                 m.finds.forget();
@@ -69,7 +69,7 @@ const UNDER: f32 = 68.0;
 
 /// What else goes by those words and is not in the library, for whoever has more of their own on screen than fits: it would
 /// only come after the last of them.
-pub fn also(m: &Model, l: &Look) -> Option<El> {
+pub fn also(m: &Model, l: &Theme) -> Option<El> {
     let shown = &m.titles.value.as_ref()?.titles;
     let others: Vec<&Found> = m.finds.value.iter().flat_map(|f| &f.found).filter(|f| f.id.is_none()).collect();
     if m.shelf.words.trim().is_empty() || shown.is_empty() || others.is_empty() {
@@ -101,7 +101,7 @@ pub const FIRST: &str = "beyond-first";
 const OTHERS: &str = "Other titles";
 
 /// Below the library: everything else there is by those words.
-pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<El> {
+pub fn beyond(m: &Model, l: &Theme, columns: usize, w: f32, gap: f32) -> Option<El> {
     let words = m.shelf.words.trim();
     if words.chars().count() < 2 {
         return None;
@@ -115,18 +115,18 @@ pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<E
         });
     };
     out = out.child(head(OTHERS));
-    if let Some(snag) = &finds.snag {
+    if let Some(problem) = &finds.problem {
         // Where it can be mended, when it is something of the owner's.
-        out = out.child(match super::settings::whose_snag(m, snag) {
-            Some((title, to)) => leads(l, "find-snag", &title, &snag.said, to),
-            None => notice(l, "find-snag", None, &snag.said),
+        out = out.child(match super::settings::whose_problem(m, problem) {
+            Some((title, to)) => leads(l, "find-problem", &title, &problem.said, to),
+            None => notice(l, "find-problem", None, &problem.said),
         });
     }
     // What we have is above already.
     let shown: Vec<&Found> =
         finds.found.iter().filter(|f| !m.titles.value.iter().flat_map(|t| &t.titles).any(|t| Some(t.title.id) == f.id)).collect();
     if shown.is_empty() && !finds.looking {
-        if finds.snag.is_none() {
+        if finds.problem.is_none() {
             let message = if m.titles.value.as_ref().is_some_and(|titles| titles.total > 0) {
                 "No other matches"
             } else {
@@ -144,7 +144,7 @@ pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<E
     if finds.looking { Some(out.child(looking(l))) } else { Some(out) }
 }
 
-fn looking(l: &Look) -> El {
+fn looking(l: &Theme) -> El {
     row().key("looking").role("status").h(40.0).gap(12.0).items_center().child(dots(l.c.soft)).child(l.soft("Searching").shrink())
 }
 
@@ -161,7 +161,7 @@ fn state_of(f: &Found) -> &'static str {
     }
 }
 
-fn tile(m: &Model, l: &Look, f: &Found, w: f32) -> El {
+fn tile(m: &Model, l: &Theme, f: &Found, w: f32) -> El {
     let title = f.as_title();
     let to = leads_to(f);
     let second = [f.year.map(|y| y.to_string()), Some(if f.kind == Kind::Film { "Film".to_owned() } else { "Show".to_owned() })];
@@ -195,7 +195,7 @@ fn tile(m: &Model, l: &Look, f: &Found, w: f32) -> El {
 }
 
 /// One we do not have: what it is, and one clear way to ask.
-pub fn found(m: &Model, l: &Look, now: i64) -> El {
+pub fn found(m: &Model, l: &Theme, now: i64) -> El {
     let Some(whole) = &m.found.value else {
         return scroller(
             l,
@@ -277,22 +277,22 @@ pub fn found(m: &Model, l: &Look, now: i64) -> El {
 fn how_large(m: &Model, whole: &FoundWhole) -> Option<u64> {
     let choice = m.asking.quality.or_else(|| m.usual(whole.found.kind))?;
     let gb = gb_of(m.quality.value.as_ref()?, choice).filter(|_| whole.minutes > 0)?;
-    let units = match m.asking.how_much.unwrap_or(HowMuch::All) {
+    let units = match m.asking.monitor.unwrap_or(Monitor::All) {
         _ if whole.found.kind != Kind::Show => 1,
-        HowMuch::New => 1,
-        HowMuch::Season(n) => whole.seasons.iter().find(|s| s.number == n).map_or(0, |s| s.units),
+        Monitor::New => 1,
+        Monitor::Season(n) => whole.seasons.iter().find(|s| s.number == n).map_or(0, |s| s.units),
         _ => whole.seasons.iter().filter(|s| s.number > 0).map(|s| s.units).sum(),
     };
     (units > 0).then(|| (gb * 1e9 * f64::from(whole.minutes) / 60.0 * f64::from(units)) as u64)
 }
 /// It does not fit. That is said right above the button that asks for it.
-fn no_room(m: &Model, l: &Look, whole: &FoundWhole) -> Option<El> {
+fn no_room(m: &Model, l: &Theme, whole: &FoundWhole) -> Option<El> {
     let free = m.folder(whole.found.kind)?.free_bytes?;
     let said = format!("{} free", words::space(free));
     how_large(m, whole).filter(|bytes| *bytes > free).map(|_| notice(l, "full", Some("Does not fit"), &said))
 }
 
-fn ask_button(m: &Model, l: &Look, whole: &FoundWhole) -> El {
+fn ask_button(m: &Model, l: &Theme, whole: &FoundWhole) -> El {
     let label = format!("Get {}", whole.found.title);
     Button::new("main", "Get", Loud::Main)
         .label(label)
@@ -302,22 +302,21 @@ fn ask_button(m: &Model, l: &Look, whole: &FoundWhole) -> El {
         .default_button()
 }
 
-fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
+fn asking(m: &Model, l: &Theme, whole: &FoundWhole, now: i64) -> El {
     let f = &whole.found;
     let mut out = col().key("ask").w_full().max_w(TEXT).gap(20.0).pt(4.0);
-    let how_much = m.asking.how_much.unwrap_or(HowMuch::All);
+    let monitor = m.asking.monitor.unwrap_or(Monitor::All);
     let seasons: Vec<&FoundSeason> = whole.seasons.iter().filter(|s| s.number > 0).collect();
     if f.kind == Kind::Show {
-        let answer = |key: String, words: String, is: HowMuch| {
-            chip(l, key, words, how_much == is, move |m: &mut Model| m.asking.how_much = Some(is))
-        };
-        let mut answers = vec![answer("all".into(), "All".into(), HowMuch::All)];
+        let answer =
+            |key: String, words: String, is: Monitor| chip(l, key, words, monitor == is, move |m: &mut Model| m.asking.monitor = Some(is));
+        let mut answers = vec![answer("all".into(), "All".into(), Monitor::All)];
         if !whole.ended {
-            answers.push(answer("new".into(), "New only".into(), HowMuch::New));
+            answers.push(answer("new".into(), "New only".into(), Monitor::New));
         }
         if seasons.len() > 1 {
             answers.extend(
-                seasons.iter().map(|s| answer(format!("season-{}", s.number), format!("Season {}", s.number), HowMuch::Season(s.number))),
+                seasons.iter().map(|s| answer(format!("season-{}", s.number), format!("Season {}", s.number), Monitor::Season(s.number))),
             );
         }
         out = out.child(col().w_full().gap(12.0).child(l.heading("Episodes")).child(chips("Episodes", answers)));
@@ -326,7 +325,7 @@ fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
         let choice = m.asking.quality.unwrap_or(usual);
         let mut said = look_and_size(choice);
         if let Some(bytes) = how_large(m, whole) {
-            let each = if f.kind == Kind::Show && how_much == HowMuch::New { " an episode" } else { "" };
+            let each = if f.kind == Kind::Show && monitor == Monitor::New { " an episode" } else { "" };
             said = format!("{said} · about {}{each}", words::space(bytes));
         }
         let mut line = row().w_full().gap(12.0).items_center().child(l.body(said).grow(1.0).shrink());

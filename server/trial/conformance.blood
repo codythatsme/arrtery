@@ -1,0 +1,186 @@
+namespace trial
+
+/// Good: three files. Dead: it can never arrive. Locked: opens with "sesame".
+@derive(Copy, Eq, Show) pub enum Sort { Good, Dead, Locked }
+
+/// The mock server outside the downloader, played by its author: a fake client, a fake server, a disk.
+pub shareable service Environment {
+    /// `.None` = this kind of downloader never meets one.
+    fn payload(sort: Sort, name: str) -> Option<arrtery.Payload>
+    fn tick() -> ()
+    fn jam(on: bool) -> ()        // its disk is gone
+    fn hide(on: bool) -> ()       // it cannot be reached
+    fn by_hand(payload: arrtery.Payload) -> ()    // a person adds it in the client's own window
+    /// Whether every byte of a job's file has arrived and is where it belongs. The rig looks for itself: this is held
+    /// against what the downloader says. `id` is the download's, `name` as in `arrtery.File`. A folder is whole when all in it is.
+    fn whole(id: str, name: str) -> bool
+}
+
+@derive(Eq, Show) pub struct Broken { rule: str, saw: str }
+
+const PATIENCE: u64 = 60
+
+fn download(id: str, p: arrtery.Payload) -> arrtery.Download { arrtery.Download { id: id.clone(), title: "Trial $id", payload: p.clone() } }
+
+fn jobs(rule: str) -> Vec<arrtery.Job> needs { arrtery.Downloader } fails { Broken } {
+    try { arrtery.Downloader.look()?.jobs } catch { arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } } }
+}
+fn room(rule: str) -> u64 needs { arrtery.Downloader } fails { Broken } {
+    try { arrtery.Downloader.look()?.room } catch { arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } } }
+}
+fn job(rule: str, id: str) -> Option<arrtery.Job> needs { arrtery.Downloader } fails { Broken } {
+    let mine: Vec<arrtery.Job> = jobs(rule)?.filter({ j => j.id == id })
+    if mine.len() > 1 { fail Broken { rule: "one download is one job", saw: "${mine.len()} jobs for $id" } }
+    mine.get_cloned(0)
+}
+fn put(rule: str, o: arrtery.Download) -> () needs { arrtery.Downloader } fails { Broken } {
+    try { arrtery.Downloader.put(o)? } catch {
+        arrtery.Fault { said, .. } => { fail Broken { rule: rule.clone(), saw: said } }
+        arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } }
+    }
+}
+fn drop(rule: str, id: str, when: arrtery.When) -> () needs { arrtery.Downloader } fails { Broken } {
+    try { arrtery.Downloader.drop(id, when)? } catch { arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } } }
+}
+/// The core takes a file away in the very moment in which it is `Lent` or `Yours`. One byte too early is too early.
+fn never_early(id: str) -> () needs { arrtery.Downloader, Environment } fails { Broken } {
+    // Not knowing its files yet, or not being able to say, is fine.
+    let fs = arrtery.Downloader.files(id) ?? []
+    for f in fs { if !(f.hold is .Coming) && !Environment.whole(id, f.name) { fail Broken { rule: "a file is handed over only when all of it is there", saw: "$f" } } }
+}
+/// Time passes until the job is settled one way or the other.
+fn settle(rule: str, id: str) -> arrtery.State needs { arrtery.Downloader, Environment } fails { Broken } {
+    let last: arrtery.State = .Working { doing: "never seen" }
+    never_early(id)?
+    for _ in 0..PATIENCE {
+        Environment.tick()
+        never_early(id)?
+        let .Some(j) = job(rule, id)? else { continue }
+        last = j.state.clone()
+        if last is .Done | .Failed { .. } { return last }
+    }
+    last
+}
+/// Every file that was not skipped is whole and in a place of its own.
+fn whole(rule: str, id: str, skip: Vec<str>) -> Vec<arrtery.File> needs { arrtery.Downloader } fails { Broken } {
+    let fs = try { arrtery.Downloader.files(id)? } catch { arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } } }
+    if fs.len() == 0 { fail Broken { rule: rule.clone(), saw: "no files" } }
+    for f in fs {
+        let ok = match f.hold { .Lent { at } | .Yours { at } => at.sound(), .Coming => skip.contains(f.name) }
+        if !ok { fail Broken { rule: rule.clone(), saw: "$f" } }
+        if f.hold is .Yours { at } && !at.belongs(id) { fail Broken { rule: "what is ours to move says whose it is", saw: "$at" } }
+    }
+    fs
+}
+fn sample(sort: Sort, name: str) -> arrtery.Payload needs { Environment } fails { Broken } {
+    Environment.payload(sort, name) ?? { fail Broken { rule: "every downloader has one of these", saw: "no $sort payload" } }
+}
+
+/// The first life. It leaves `kept` finished and never dropped.
+pub fn first() -> () needs { arrtery.Downloader, Environment } fails { Broken } {
+    let theirs = sample(.Good, "by-hand")?
+    Environment.by_hand(theirs)
+    let before = jobs("a job added by hand is listed")?
+    if before.len() != 1 { fail Broken { rule: "a job added by hand is listed", saw: "${before.len()} jobs" } }
+
+    put("a download is taken", download("kept", sample(.Good, "kept")?))?
+    put("the same download twice is one job", download("kept", sample(.Good, "kept")?))?
+    if job("an accepted download is listed at once", "kept")? is .None { fail Broken { rule: "an accepted download is listed at once", saw: "nothing" } }
+    let end = settle("a good post is finished", "kept")?
+    if end != .Done { fail Broken { rule: "a good post is finished", saw: "$end" } }
+    let had = whole("done means every file is there", "kept", [])?
+
+    put("a download is taken", download("dead", sample(.Dead, "dead")?))?
+    let dead = settle("a dead post never looks like work", "dead")?
+    let honest = match dead { .Failed { .. } => true, .Waiting { on } => on.cause == .Supply, _ => false }
+    if !honest { fail Broken { rule: "a dead post never looks like work", saw: "$dead" } }
+    drop("a job can be dropped", "dead", .AfterUse)?
+    drop("dropping twice, or something unknown, is fine", "dead", .Now)?
+    drop("dropping twice, or something unknown, is fine", "never-heard-of-it", .Now)?
+    if job("a dropped job is gone", "dead")? is .Some(j) { fail Broken { rule: "a dropped job is gone", saw: "$j" } }
+
+    Environment.hide(true)
+    let blind = try arrtery.Downloader.look()
+    // One that was writing something down at that very moment sees it at the next look.
+    for _ in 0..5 {
+        if blind is .Err(_) { break }
+        Environment.tick()
+        blind = try arrtery.Downloader.look()
+    }
+    if blind is .Ok(v) { fail Broken { rule: "a downloader that cannot see says so", saw: "${v.jobs.len()} jobs" } }
+    let far = download("far", sample(.Good, "far")?)
+    let took = true
+    try { arrtery.Downloader.put(far)? } catch { arrtery.Fault { .. } | arrtery.Problem { .. } => took = false }
+    Environment.hide(false)
+    if job("what it says it took it has", "far")?.is_some() != took { fail Broken { rule: "what it says it took it has", saw: "took it: $took" } }
+    put("a download is taken", far)?
+    drop("a job can be dropped", "far", .Now)?
+    if job("a dropped job is gone", "far")? is .Some(j) { fail Broken { rule: "a dropped job is gone", saw: "$j" } }
+    // The client lost it, and the owner wants it after all.
+    put("a download whose job is gone can be put again", far)?
+    let anew = settle("a download whose job is gone can be put again", "far")?
+    if anew != .Done { fail Broken { rule: "a download whose job is gone can be put again", saw: "$anew" } }
+    drop("a job can be dropped", "far", .Now)?
+
+    put("a download is taken", download("jam", sample(.Good, "jam")?))?
+    Environment.jam(true)
+    Environment.tick()
+    // A client may take a moment to notice, and a busy machine makes that longer.
+    let still = job("a missing disk is not the post's fault", "jam")?
+    for _ in 0..20 {
+        Environment.tick()
+        let now = job("a missing disk is not the post's fault", "jam")?
+        let calm = now == still && (now is .Some(j) && j.state is .Waiting { .. })
+        still = now
+        if calm { break }
+    }
+    for _ in 0..5 {
+        Environment.tick()
+        never_early("jam")?
+        let now = job("a missing disk is not the post's fault", "jam")?
+        if now is .Some(j) && j.state is .Failed { .. } | .Working { .. } | .Done { fail Broken { rule: "a missing disk is not the post's fault", saw: "$j" } }
+        if now != still { fail Broken { rule: "a report changes only when something moved", saw: "$now" } }
+    }
+    Environment.jam(false)
+    let after = settle("work goes on when the disk is back", "jam")?
+    if after != .Done { fail Broken { rule: "work goes on when the disk is back", saw: "$after" } }
+    drop("a job can be dropped", "jam", .Now)?
+
+    if Environment.payload(.Locked, "locked") is .Some(p) {
+        let before = room("a downloader says how much more it would like")?
+        put("a download is taken", download("locked", p))?
+        let shut = settle("a missing password is said as such", "locked")?
+        let after = room("a downloader says how much more it would like")?
+        // It may be days before somebody looks for it, and everything else would stand still.
+        if after < before { fail Broken { rule: "what waits for a password takes nobody's place", saw: "room for $before, and then for $after" } }
+        if !(shut is .Failed { fault } && fault.fault_kind == .Locked) { fail Broken { rule: "a missing password is said as such", saw: "$shut" } }
+        put("a failed job can be put again", download("locked", arrtery.Payload { passwords: ["wrong", "sesame"], ..p.clone() }))?
+        let open = settle("every password is tried", "locked")?
+        if open != .Done { fail Broken { rule: "every password is tried", saw: "$open" } }
+        drop("a job can be dropped", "locked", .Now)?
+    }
+
+    let some = arrtery.Download { skip: [had[0].name.clone()], ..download("some", sample(.Good, "some")?) }
+    put("a download is taken", some)?
+    let _ = settle("a skipped file holds nothing up", "some")?
+    let _ = whole("skipping one file loses no other", "some", some.skip)?
+    drop("a job can be dropped", "some", .Now)?
+
+    put("a download for something already there is taken", download("again", theirs))?
+    let _ = settle("a good post is finished", "again")?
+    drop("a job can be dropped", "again", .Now)?
+    let left = jobs("what a person added is never touched")?.filter({ j => j.id == before[0].id })
+    if left.len() != 1 { fail Broken { rule: "what a person added is never touched", saw: "${left.len()} left" } }
+}
+
+/// The second life: arrtery was killed and started again over the same mock server.
+pub fn second() -> () needs { arrtery.Downloader, Environment } fails { Broken } {
+    let j = job("a finished job outlives a restart", "kept")?
+    if !(j is .Some(k) && k.state == .Done) { fail Broken { rule: "a finished job outlives a restart", saw: "$j" } }
+    let had = whole("a finished file stays where it is", "kept", [])?
+    put("putting a finished download again changes nothing", download("kept", sample(.Good, "kept")?))?
+    for _ in 0..5 { Environment.tick() }
+    if whole("a finished file stays where it is", "kept", [])? != had { fail Broken { rule: "a finished file stays where it is", saw: "it moved" } }
+    drop("a job can be dropped", "kept", .Now)?
+    if job("a dropped job is gone", "kept")? is .Some(k) { fail Broken { rule: "a dropped job is gone", saw: "$k" } }
+}

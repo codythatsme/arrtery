@@ -5,9 +5,9 @@ use super::shell::scroller;
 use crate::api::asks::{self, Ruling};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, dots, notice, poster, progress, sign, subject};
-use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
+use crate::theme::parts::{Button, Loud, dots, notice, poster, progress, sign, subject};
+use crate::theme::{Theme, icons, motion, type_};
 use crate::words;
 use rune::{El, TextEdit, Transition, Tx, col, row, text};
 use rune_kit::TextInput;
@@ -47,12 +47,12 @@ impl Model {
 }
 
 /// The front page while everything is gone through for the first time. It fills with posters as they are recognised.
-pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, now: i64) -> El {
+pub fn first_day(m: &Model, l: &Theme, known: &Recognition, trouble: Option<El>, now: i64) -> El {
     let part = known.known as f32 / known.of.max(1) as f32;
-    let mut health = m.health.value.iter().flat_map(|h| &h.connections).filter_map(|c| c.snag.as_ref());
-    let above = known.snag.as_ref().is_some_and(|s| health.any(|h| h.said == s.said));
+    let mut health = m.health.value.iter().flat_map(|h| &h.connections).filter_map(|c| c.problem.as_ref());
+    let above = known.problem.as_ref().is_some_and(|s| health.any(|h| h.said == s.said));
     let mut far = vec![format!("{} of {} recognised", words::thousands(known.known as i64), words::count(known.of as i64, "video"))];
-    match &known.snag {
+    match &known.problem {
         // The notice at the top says why already, and leads to where it can be mended.
         Some(_) if above => {}
         Some(s) => {
@@ -61,13 +61,13 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
         }
         None => far.extend(known.left_s.map(words::left)),
     }
-    let resting = known.snag.as_ref().is_some_and(|s| s.cause == Cause::Paused);
+    let resting = known.problem.as_ref().is_some_and(|s| s.cause == Cause::Paused);
     let rest = (resting || known.busy).then(|| {
         Button::new("rest", if resting { "Resume" } else { "Pause" }, Loud::Soft)
             .small()
             .go(l, move |m: &mut Model, tx: &mut Tx| m.go_through(resting, tx))
     });
-    let bar = if known.busy && known.snag.is_none() { progress } else { crate::look::parts::halted };
+    let bar = if known.busy && known.problem.is_none() { progress } else { crate::theme::parts::halted };
     let head = col().w_full().max_w(720.0).gap(if l.wide { 18.0 } else { 14.0 }).child(l.voice("Reading library")).child(
         col().w_full().pt(6.0).gap(10.0).child(bar(l, "known", part, "Recognised")).child(
             row().w_full().min_h(40.0).gap(12.0).items_center().child(l.small(words::side_by_side(&far)).grow(1.0).shrink()).child_if(rest),
@@ -110,7 +110,7 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
 }
 
 /// A folder nobody can name, as a question.
-pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
+pub fn folder(m: &Model, l: &Theme, it: &Unclear) -> Sheet {
     let (id, film) = (it.id, it.kind == Kind::Film);
     // What the videos are called often says it at once.
     let mut files: Vec<String> = it.files.iter().filter(|f| **f != it.name).cloned().collect();
@@ -194,7 +194,7 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
 }
 
 /// One answer, as the poster of it.
-pub fn guess(m: &Model, l: &Look, f: &Found, w: f32, press: impl Fn(&mut Model, &mut Tx) + 'static) -> El {
+pub fn guess(m: &Model, l: &Theme, f: &Found, w: f32, press: impl Fn(&mut Model, &mut Tx) + 'static) -> El {
     // What it is about helps to choose, where there is room to say it whole.
     let about = (w > 150.0).then(|| l.small(f.about.clone()));
     let title = f.as_title();
@@ -223,7 +223,7 @@ pub fn guess(m: &Model, l: &Look, f: &Found, w: f32, press: impl Fn(&mut Model, 
     )
 }
 
-pub fn search(m: &Model, l: &Look, words: &str) -> El {
+pub fn search(m: &Model, l: &Theme, words: &str) -> El {
     TextInput::new(&m.look_up)
         .label(words.to_owned())
         .placeholder(words.to_owned())

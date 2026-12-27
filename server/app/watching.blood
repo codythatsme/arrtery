@@ -3,19 +3,19 @@
 namespace app
 
 /// What the loop remembers between two looks.
-struct Vigil {
+struct PlaybackPolling {
     look_at: u64 = 0                      // all three by the clock that only runs, in thousandths of a second
     down_since: u64 = 0                   // when it stopped answering. 0: it answers
     fails: u64 = 0
     looked: bool = false                  // it has answered since this loop began
     past_due: bool = true                 // its own history has something for us, or may have
     past_at: u64 = 0
-    past: Memories = Memories {}          // what was asked of it, and has come
+    past: HistoryImport = HistoryImport {}          // what was asked of it, and has come
     recent: Vec<core.Play> = []           // plays that may still go on
     kept: Map<u64, u64> = Map.new()       // when each of them was last written down
     said_at: u64 = 0                      // when it was last written down that it answers
     tell_at: u64 = 0
-    blind: Option<arrtery.Snag> = .None   // it does not look into a folder of ours
+    blind: Option<arrtery.Problem> = .None   // it does not look into a folder of ours
     unseen: Vec<arrtery.Place> = []       // what was in that folder
     ask_at: u64 = 0                       // when to find out whether it does by now
 }
@@ -28,40 +28,40 @@ const BELIEVED_MS: u64 = 60_000
 /// After this long somebody may have watched something to the end without us.
 const MISSED_MS: u64 = 300_000
 
-fn watch_server(v: Visit) needs { arrtery.MediaServer, Looking, Deadline, Recall, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
-    let m = Vigil {}
+fn watch_server(v: ConnectionConfig) needs { arrtery.MediaServer, DryRun, Deadline, HistoryReader, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    let m = PlaybackPolling {}
     // Whoever was watching when arrtery ended may still be.
     m.recent = store.plays_since(v.id, Now.seconds() - std.num.min(Now.seconds(), GOES_ON))?
     store.end_plays(v.id, Now.seconds() - std.num.min(Now.seconds(), GOES_ON))?
     let _ = store.server_state(v.id)?
     while v.goes_on()? {
         let ms = std.sys.Clock.now() / 1_000_000
-        if (ms >= m.look_at || !Minding.knows(v.id)) && v.may_ask()? { look(v, mut m, ms)? }
+        if (ms >= m.look_at || !CrashGuard.knows(v.id)) && v.may_ask()? { look(v, mut m, ms)? }
         remember(v, mut m, ms)?
-        if m.looked && m.fails == 0 && ms >= m.tell_at && !Looking.only() { tell(v, mut m, ms)? }
-        if !Company.rest(1_000) { break }
+        if m.looked && m.fails == 0 && ms >= m.tell_at && !DryRun.only() { tell(v, mut m, ms)? }
+        if !ActiveStreams.rest(1_000) { break }
     }
     // When it is not connected any more, nobody is watching there as far as anybody can say.
-    if Company.open() && Company.airs(v.id, []) { Bell.playing(playing()?) }
+    if ActiveStreams.open() && ActiveStreams.airs(v.id, []) { ChangeFeed.playing(playing()?) }
     if m.looked && m.fails == 0 { store.server_looked(v.id, Now.seconds())? }
 }
 /// As `core` has it: dinner, not another evening.
 const GOES_ON: u64 = 4 * 3_600
 
-fn look(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, Recall, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn look(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { arrtery.MediaServer, Deadline, HistoryReader, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     store.asking(v.id, VERSION, Now.seconds())?
     Deadline.have(30)
-    let on = try arrtery.MediaServer.sittings()
+    let on = try arrtery.MediaServer.playbacks()
     store.asked(v.id)?
     let on = match on {
         .Ok(s) => s.clone()
         .Err(s) => {
-            if is_stopping(s.said) { return }
+            if s.cause == .Stopping { return }
             if m.down_since == 0 { m.down_since = ms }
             m.fails += 1
             m.look_at = ms + v.after_trouble(m.fails, 60_000)
             // Not seen is not over. But it is not known either.
-            if ms > m.down_since + BELIEVED_MS && Company.airs(v.id, []) { Bell.playing(playing()?) }
+            if ms > m.down_since + BELIEVED_MS && ActiveStreams.airs(v.id, []) { ChangeFeed.playing(playing()?) }
             return v.heard(.Some(s))?
         }
     }
@@ -83,14 +83,14 @@ fn look(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
 }
 
 /// What is wrong with one that answers: it does not look into a folder of ours, or none of its files is one of ours.
-fn unwell(v: Visit, m: Vigil) -> Option<arrtery.Snag> needs { native.Db } fails { native.DbTrouble } {
+fn unwell(v: ConnectionConfig, m: PlaybackPolling) -> Option<arrtery.Problem> needs { native.Db } fails { native.DbError } {
     if m.blind is .Some(_) { return m.blind.clone() }
     let lost = store.lost_there(v.id)?
-    if lost == "" { .None } else { .Some(arrtery.Snag { cause: .Setup, said: lost }) }
+    if lost == "" { .None } else { .Some(arrtery.Problem { cause: .Setup, said: lost }) }
 }
 
 /// Writes down what is worth it, and tells the open pages.
-fn keep_up(v: Visit, mut m: Vigil, on: Vec<arrtery.Sitting>, now: u64) needs { Company, Bell, native.Db } fails { native.DbTrouble } {
+fn keep_up(v: ConnectionConfig, mut m: PlaybackPolling, on: Vec<arrtery.Playback>, now: u64) needs { ActiveStreams, ChangeFeed, native.Db } fails { native.DbError } {
     let changed = core.follow(m.recent, core.ConnectionId { n: v.id }, on, now)
     let write: Vec<core.Play> = []
     let (began, ended) = (false, false)
@@ -109,18 +109,18 @@ fn keep_up(v: Visit, mut m: Vigil, on: Vec<arrtery.Sitting>, now: u64) needs { C
     for p in changed { if p.id.n > 0 { next.push(p.clone()) } }
     for i in 0..write.len() { if write[i].id.n == 0 { next.push(kept[i].clone()) } }
     m.recent = next
-    let airing: Vec<Airing> = []
+    let active_stream: Vec<ActiveStream> = []
     for s in on {
         let .Some(p) = m.recent.find({ p => p.on && p.stream == s.id }) else { continue }
-        if !airing.any({ a => a.play == p.id.n }) { airing.push(Airing { play: p.id.n, began: p.began, server: v.id, sitting: s.clone() }) }
+        if !active_stream.any({ a => a.play == p.id.n }) { active_stream.push(ActiveStream { play: p.id.n, began: p.began, server: v.id, playback: s.clone() }) }
     }
-    if Company.airs(v.id, airing) { Bell.playing(playing()?) }
-    if began || ended { Bell.changed(["plays", "overview"]) }
+    if ActiveStreams.airs(v.id, active_stream) { ChangeFeed.playing(playing()?) }
+    if began || ended { ChangeFeed.changed(["plays", "overview"]) }
     if ended {
         // The page of a title says who has seen it.
         let words: Vec<str> = []
         for w in store.about_plays(changed.filter({ p => !p.on && p.id.n > 0 }))? { if w.title is .Some(t) && !words.contains("title:$t") { words.push("title:$t") } }
-        if !words.is_empty() { Bell.changed(words) }
+        if !words.is_empty() { ChangeFeed.changed(words) }
     }
 }
 
@@ -142,7 +142,7 @@ const AT_A_TIME: u64 = 10
 const BLIND_MS: u64 = 300_000
 /// It did not look into a folder of ours, and there is nothing more to tell it. That is no better for it: only once it takes the same
 /// again is it over. Whoever has put it right in its settings need not tell arrtery.
-fn ask_the_blind(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn ask_the_blind(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { arrtery.MediaServer, Deadline, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     if m.blind is .None || ms < m.ask_at { return }
     m.ask_at = ms + v.pace(BLIND_MS, 5_000)
     store.asking(v.id, VERSION, Now.seconds())?
@@ -155,7 +155,7 @@ fn ask_the_blind(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, D
         .Err(s) => if s.cause == .Setup { m.blind = .Some(s) }
     }
 }
-fn tell(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn tell(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { arrtery.MediaServer, Deadline, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let all = store.to_tell(v.id)?
     if all.is_empty() { return ask_the_blind(v, mut m, ms)? }
     let now = Now.seconds()
@@ -173,7 +173,7 @@ fn tell(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
         match r {
             .Ok(_) => { m.blind = .None }
             .Err(s) => {
-                if is_stopping(s.said) { return }
+                if s.cause == .Stopping { return }
                 // A folder that no library of theirs looks into: the others were told all the same.
                 if s.cause != .Setup {
                     m.tell_at = ms + v.pace(15_000, 1_000)
@@ -185,7 +185,7 @@ fn tell(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
                 v.heard(m.blind)?
             }
         }
-        store.was_told(v.id, some.map({ t => t.id }), now + LOOK_AFTER[0])?
+        store.was_told(v.id, v.found, some.map({ t => t.id }), now + LOOK_AFTER[0])?
         // It may go by another name there since. Whoever finds that out has it told of all this anew, so what it was told by the old one is
         // written down before.
         if m.blind is .Some(_) { store.doubt_names(v.id)? }
@@ -201,7 +201,7 @@ fn tell(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
         store.asked(v.id)?
         match r {
             .Err(s) => {
-                if is_stopping(s.said) { return }
+                if s.cause == .Stopping { return }
                 m.tell_at = ms + v.pace(15_000, 1_000)
                 return v.heard(.Some(s))?
             }
@@ -211,7 +211,7 @@ fn tell(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
                     continue
                 }
                 let over = t.looks + 1 >= LOOK_AFTER.len && t.times >= TOLD_ENOUGH
-                if over && !t.gone { note("${v.name} has not added ${core.name_of(t.path)} yet") }
+                if over && !t.gone { log_info("${v.name} has not added ${core.name_of(t.path)} yet") }
                 store.was_asked(v.id, t.id, over, now + LOOK_AFTER[std.num.min(t.looks + 1, LOOK_AFTER.len - 1)])?
             }
         }

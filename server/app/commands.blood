@@ -6,8 +6,8 @@ namespace app
 
 /// arrtery finds films and shows, downloads them, files them, and knows whether they were watched.
 @derive(cli.Command)
-@cli.Command(name: "arrtery", about: "Finds films and shows, downloads them, files them, and knows whether they were watched.\nWithout a command it runs, and says where to open it.", after_help: "What it is and how to install it: https://github.com/codythatsme/arrtery")
-pub enum Told {
+@cli.Command(name: "arrtery", about: "Finds, downloads and files films and shows.\nWithout a command, starts the server.", after_help: "https://github.com/codythatsme/arrtery")
+pub enum Command {
     @cli.Command(root: true, help: "Run")
     Run { flags: Flags },
     /// Which arrtery this is, and what it is made of
@@ -15,20 +15,20 @@ pub enum Told {
     /// Look at its folder, its database and everything connected, and say what is wrong
     Check {
         place: Place
-        @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Where it listens when it runs")
+        @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Port the server listens on")
         port: u16
-        @cli.Command(help: "Only whether it is running and answers. For Docker, and other programs that keep an eye on it")
+        @cli.Command(help: "Only check that the server responds. For Docker and monitoring")
         alive: bool
     },
     /// Copy everything arrtery knows into one file. It may be running meanwhile
     Backup {
-        @cli.Command(positional: true, help: "The file, or a folder to put it in. arrtery's own folder if you say nothing")
+        @cli.Command(positional: true, help: "File or folder to write to. Default: the backup folder")
         to: Option<str>
         place: Place
     },
     /// Put a backup back. arrtery must not be running
     Restore {
-        @cli.Command(positional: true, help: "The backup")
+        @cli.Command(positional: true, help: "Backup file")
         file: str
         place: Place
     },
@@ -41,7 +41,7 @@ pub enum Told {
 /// Which arrtery is meant.
 @derive(cli.Command)
 pub struct Place {
-    @cli.Command(env: "ARRTERY_HOME", help: "The folder with its database and keys. ~/.arrtery if you say nothing")
+    @cli.Command(env: "ARRTERY_HOME", help: "Folder with the database and keys. Default: ~/.arrtery")
     home: Option<str>
 }
 
@@ -50,9 +50,9 @@ pub enum ToldOfOwner {
     /// Give the owner another password, for when it is forgotten. Everybody is signed out
     Reset {
         place: Place
-        @cli.Command(help: "Read the password from standard input. Otherwise arrtery makes one up and says it")
+        @cli.Command(help: "Read the password from standard input. Default: generate one and print it")
         stdin: bool
-        @cli.Command(help: "End the keys of other programs too")
+        @cli.Command(help: "Revoke all API keys too")
         end_keys: bool
     },
 }
@@ -68,7 +68,7 @@ pub enum ToldOfService {
 }
 
 /// Does what was asked for, and answers how the program ends: 0 when all is well, 1 when something is not.
-pub fn do_as_told(told: Told, development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } fails { Hitch } {
+pub fn do_as_told(told: Command, development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     let env = std.sys.Env.snapshot()
     match told {
         .Run { flags } => {
@@ -104,20 +104,20 @@ fn myself() -> str needs { std.sys.Process, std.sys.Fs } {
     std.sys.Fs.resolve(me) ?? me
 }
 
-pub fn home_of(said: Option<str>, env: std.sys.EnvMap) -> str fails { Hitch } {
+pub fn home_of(said: Option<str>, env: std.sys.EnvMap) -> str fails { StartupError } {
     if said is .Some(h) && !h.is_empty() { return h.clone() }
     let user = env.get("HOME") ?? ""
-    if user.is_empty() { fail Hitch { said: "Say where arrtery may keep its database: --home FOLDER, or ARRTERY_HOME." } }
+    if user.is_empty() { fail StartupError { said: "No home folder. Set --home FOLDER or ARRTERY_HOME." } }
     "$user/.arrtery"
 }
 
 /// Opens an arrtery that is there already. Somebody else's folder is left alone: what root writes there, arrtery could not
 /// read any more.
-fn its_folder(home: str) needs { std.sys.Fs, native.C } fails { Hitch } {
-    if !(std.sys.Fs.exists("$home/arrtery.db") ?? false) { fail Hitch { said: "There is no arrtery in $home. If it keeps its things somewhere else, say where with --home." } }
+fn its_folder(home: str) needs { std.sys.Fs, native.C } fails { StartupError } {
+    if !(std.sys.Fs.exists("$home/arrtery.db") ?? false) { fail StartupError { said: "No database in $home. Set another folder with --home." } }
     not_somebody_elses(home)?
 }
-fn not_somebody_elses(home: str) needs { native.C } fails { Hitch } {
+fn not_somebody_elses(home: str) needs { native.C } fails { StartupError } {
     let (.Some(theirs), .Some(me)) = (native.owner_of(home), native.person("")) else { return }
-    if theirs != me.id { fail Hitch { said: "$home belongs to somebody else on this machine. Do this as the user that arrtery runs as, for example with: sudo -u NAME arrtery …" } }
+    if theirs != me.id { fail StartupError { said: "$home belongs to another user. Run this as the user arrtery runs as: sudo -u NAME arrtery …" } }
 }

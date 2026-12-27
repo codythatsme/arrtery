@@ -11,31 +11,31 @@ namespace native
 priv struct Pool { path: str, writer: std.sync.Channel<u64>, readers: std.sync.Channel<u64>, shared: bool, wait_ns: u64 }
 
 /// The database in the file at `path`, which is made if need be, readable by its owner alone.
-pub layer Db.Open(path: str, options: DbOptions): Db needs { C } fails { DbTrouble } {
+pub layer Db.Open(path: str, options: DbOptions): Db needs { C } fails { DbError } {
     let pool: Pool = open_pool(path, options)?
     defer close_pool(move pool)
-    fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbTrouble } { pool_ask(pool, on, text, values)? }
-    fn script(h: u64, text: str) fails { DbTrouble } { tx_script(h, text)? }
-    fn begin(how: How) -> u64 fails { DbTrouble } { pool_begin(pool, how)? }
-    fn end(h: u64, how: How, keep: bool) fails { DbTrouble } { pool_end(pool, h, how, keep)? }
-    fn copy(to: str) fails { DbTrouble } { pool_copy(pool, to)? }
+    fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbError } { pool_ask(pool, on, text, values)? }
+    fn script(h: u64, text: str) fails { DbError } { tx_script(h, text)? }
+    fn begin(how: How) -> u64 fails { DbError } { pool_begin(pool, how)? }
+    fn end(h: u64, how: How, keep: bool) fails { DbError } { pool_end(pool, h, how, keep)? }
+    fn copy(to: str) fails { DbError } { pool_copy(pool, to)? }
 }
 
 /// An empty database in memory: for tests, and for one that is laid out just now to be held against another. It has one
 /// connection for everything, so asking beside an open transaction, which is always a mistake, waits a second and fails here.
-pub layer Db.Memory: Db needs { C } fails { DbTrouble } {
+pub layer Db.Memory: Db needs { C } fails { DbError } {
     let pool: Pool = open_pool(":memory:", DbOptions { wait_ms: 1_000 })?
     defer close_pool(move pool)
-    fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbTrouble } { pool_ask(pool, on, text, values)? }
-    fn script(h: u64, text: str) fails { DbTrouble } { tx_script(h, text)? }
-    fn begin(how: How) -> u64 fails { DbTrouble } { pool_begin(pool, how)? }
-    fn end(h: u64, how: How, keep: bool) fails { DbTrouble } { pool_end(pool, h, how, keep)? }
-    fn copy(to: str) fails { DbTrouble } { pool_copy(pool, to)? }
+    fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbError } { pool_ask(pool, on, text, values)? }
+    fn script(h: u64, text: str) fails { DbError } { tx_script(h, text)? }
+    fn begin(how: How) -> u64 fails { DbError } { pool_begin(pool, how)? }
+    fn end(h: u64, how: How, keep: bool) fails { DbError } { pool_end(pool, h, how, keep)? }
+    fn copy(to: str) fails { DbError } { pool_copy(pool, to)? }
 }
 
 // ---- opening
 
-priv fn open_pool(path: str, options: DbOptions) -> Pool needs { C } fails { DbTrouble } {
+priv fn open_pool(path: str, options: DbOptions) -> Pool needs { C } fails { DbError } {
     let memory = path == ":memory:"
     let count = if memory { 0u64 } else { std.num.clamp(options.readers, 1, 64) }
     let pool = Pool {
@@ -49,8 +49,8 @@ priv fn open_pool(path: str, options: DbOptions) -> Pool needs { C } fails { DbT
     if options.read_only { pool.writer.close() } else {
         let h = open_file(path, 1, options.wait_ms)?
         give_back(pool.writer, h)
-        // FULL and fullfsync: when `write` returns, a power cut cannot take it back. An order is written down before a
-        // grabber on another machine hears of it, and that promise is worth a few milliseconds.
+        // FULL and fullfsync: when `write` returns, a power cut cannot take it back. A download is written down before a
+        // downloader on another machine hears of it, and that promise is worth a few milliseconds.
         // The last one makes SQLite look once at how full its tables are, so it picks its indexes well.
         run_script(h, "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON; PRAGMA foreign_keys = ON; PRAGMA checkpoint_fullfsync = ON; PRAGMA journal_size_limit = 67108864; PRAGMA optimize = 0x10002")?
     }
@@ -58,7 +58,7 @@ priv fn open_pool(path: str, options: DbOptions) -> Pool needs { C } fails { DbT
     move pool
 }
 
-priv fn open_file(path: str, how: i32, wait_ms: u32) -> u64 needs { C } fails { DbTrouble } {
+priv fn open_file(path: str, how: i32, wait_ms: u32) -> u64 needs { C } fails { DbError } {
     provide { std.mem.Arena } {
         let rc = 0i32
         let name = std.ffi.CStr.from_str(path) catch { _ => fail trouble(14, "the path holds a zero byte") }
@@ -77,7 +77,7 @@ priv fn close_pool(move pool: Pool) needs { C } {
 
 // ---- lending
 
-priv fn borrow(from: std.sync.Channel<u64>, wait_ns: u64) -> u64 needs { C } fails { DbTrouble } {
+priv fn borrow(from: std.sync.Channel<u64>, wait_ns: u64) -> u64 needs { C } fails { DbError } {
     match from.recv_timeout(wait_ns) {
         .Ok(h) => {
             // Left open only if undoing it failed, which a failing disk can do. It must not swallow what comes next.
@@ -93,7 +93,7 @@ priv fn give_back(to: std.sync.Channel<u64>, h: u64) { let _ = to.try_send(h) }
 
 priv fn Pool.home(pool: Pool, reads: bool) -> view std.sync.Channel<u64> { if reads && !pool.shared { pool.readers } else { pool.writer } }
 
-priv fn pool_ask(pool: Pool, on: On, text: str, values: [sql.Val]) -> Answered needs { C } fails { DbTrouble } {
+priv fn pool_ask(pool: Pool, on: On, text: str, values: [sql.Val]) -> Answered needs { C } fails { DbError } {
     match on {
         .Within { h } => {
             still_open(h)?
@@ -110,9 +110,9 @@ priv fn pool_ask(pool: Pool, on: On, text: str, values: [sql.Val]) -> Answered n
 
 /// After some failures, a full disk for one, SQLite has already undone everything. What came next would be kept on
 /// its own.
-priv fn still_open(h: u64) needs { C } fails { DbTrouble } { if C.db_in_transaction(h) == 0 { fail trouble(1, "the transaction is over") } }
+priv fn still_open(h: u64) needs { C } fails { DbError } { if C.db_in_transaction(h) == 0 { fail trouble(1, "the transaction is over") } }
 
-priv fn pool_begin(pool: Pool, how: How) -> u64 needs { C } fails { DbTrouble } {
+priv fn pool_begin(pool: Pool, how: How) -> u64 needs { C } fails { DbError } {
     let home = pool.home(how == .Read)
     let h = borrow(home, pool.wait_ns)?
     errdefer give_back(home, h)
@@ -123,7 +123,7 @@ priv fn pool_begin(pool: Pool, how: How) -> u64 needs { C } fails { DbTrouble } 
     h
 }
 
-priv fn pool_end(pool: Pool, h: u64, how: How, keep: bool) needs { C } fails { DbTrouble } {
+priv fn pool_end(pool: Pool, h: u64, how: How, keep: bool) needs { C } fails { DbError } {
     let home = pool.home(how == .Read)
     defer give_back(home, h)
     defer { if C.db_in_transaction(h) != 0 { let _ = C.db_script(h, "ROLLBACK") } }
@@ -134,7 +134,7 @@ priv fn pool_end(pool: Pool, h: u64, how: How, keep: bool) needs { C } fails { D
 
 // ---- one statement
 
-priv fn answer(h: u64, text: str, values: [sql.Val]) -> Answered needs { C } fails { DbTrouble } {
+priv fn answer(h: u64, text: str, values: [sql.Val]) -> Answered needs { C } fails { DbError } {
     let rc = 0i32
     let st = C.db_prepare(h, text, mut rc)
     if rc == 21 { fail trouble(rc, "not exactly one statement: $text") }
@@ -164,7 +164,7 @@ priv fn answer(h: u64, text: str, values: [sql.Val]) -> Answered needs { C } fai
         rows.items.push(sql.Record { vals: [cell(st, c) for c in 0..width] })
         if C.db_code(h) == 7 { fail trouble(7, words_of(7)) }
     }
-    Answered { rows, done: Done { changed: C.db_changes(h).to_u64(), id: C.db_last_id(h) } }
+    Answered { rows, done: DbResult { changed: C.db_changes(h).to_u64(), id: C.db_last_id(h) } }
 }
 
 priv fn cell(st: u64, c: i32) -> sql.Val needs { C } {
@@ -192,12 +192,12 @@ priv fn name_of(st: u64, c: i32) -> str needs { C } {
 /// C wrote `n` bytes to `out`, or would have if there had been room.
 priv fn text_in(out: [u8], n: i64) -> str { std.text.from_utf8_lossy(out[0..std.num.min(n.to_u64(), out.len())]) }
 
-priv fn run_script(h: u64, text: str) needs { C } fails { DbTrouble } {
+priv fn run_script(h: u64, text: str) needs { C } fails { DbError } {
     let rc = C.db_script(h, text)
     if rc != 0 { fail refusal(h, rc) }
 }
 
-priv fn tx_script(h: u64, text: str) needs { C } fails { DbTrouble } {
+priv fn tx_script(h: u64, text: str) needs { C } fails { DbError } {
     still_open(h)?
     run_script(h, text)?
 }
@@ -205,7 +205,7 @@ priv fn tx_script(h: u64, text: str) needs { C } fails { DbTrouble } {
 // ---- copying
 
 /// On a connection of its own, so nobody waits for it, and under another name until it is whole.
-priv fn pool_copy(pool: Pool, to: str) needs { C } fails { DbTrouble } {
+priv fn pool_copy(pool: Pool, to: str) needs { C } fails { DbError } {
     if pool.shared {
         let h = borrow(pool.writer, pool.wait_ns)?
         defer give_back(pool.writer, h)
@@ -216,7 +216,7 @@ priv fn pool_copy(pool: Pool, to: str) needs { C } fails { DbTrouble } {
         copy_out(h, to)?
     }
 }
-priv fn copy_out(h: u64, to: str) needs { C } fails { DbTrouble } {
+priv fn copy_out(h: u64, to: str) needs { C } fails { DbError } {
     provide { std.mem.Arena } {
         let part = std.ffi.CStr.from_str("$to.part") catch { _ => fail trouble(14, "the path holds a zero byte") }
         let rc = C.db_copy(h, part)
@@ -225,7 +225,7 @@ priv fn copy_out(h: u64, to: str) needs { C } fails { DbTrouble } {
     try {
         real_rename("$to.part", to, true)?
         real_settle(folder_of(to))?
-    } catch { t => fail DbTrouble { why: if t.why == .Full { .Full } else { .Broken }, said: t.said } }
+    } catch { t => fail DbError { why: if t.why == .Full { .Full } else { .Broken }, said: t.said } }
 }
 
 // ---- what went wrong
@@ -235,15 +235,15 @@ priv fn words_of(rc: i32) -> str needs { C } {
     let n = C.db_code_words(rc, mut out)
     text_in(out, n)
 }
-priv fn refusal(h: u64, rc: i32) -> DbTrouble needs { C } {
+priv fn refusal(h: u64, rc: i32) -> DbError needs { C } {
     let out: Vec<u8> = Vec.filled(512, 0)
     let n = C.db_words(h, mut out)
     trouble(rc, text_in(out, n))
 }
 
 /// SQLite's numbers, https://sqlite.org/rescode.html, as something to act on and something to read.
-priv fn trouble(rc: i32, words: str) -> DbTrouble {
-    let why: DbWhy = match rc % 256 {
+priv fn trouble(rc: i32, words: str) -> DbError {
+    let why: DbErrorKind = match rc % 256 {
         19 => if rc == 1555 || rc == 2067 || rc == 2579 { .Taken } else { .Refused }
         5 | 6 => .Busy
         13 => .Full
@@ -260,5 +260,5 @@ priv fn trouble(rc: i32, words: str) -> DbTrouble {
         .Damaged => "arrtery's database is damaged: $words."
         .Absent | .Wrong => "arrtery made a mistake with its database: $words."
     }
-    DbTrouble { why, said }
+    DbError { why, said }
 }

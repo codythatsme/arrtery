@@ -189,7 +189,7 @@ fn voice_of(mut v: Video, kind: u64, pid: u64, about: [u8], disc: bool) -> Optio
         0x80 => if disc { "pcm" } else { "" }
         _ => ""
     }
-    let (said, narrated, deaf) = ("", false, false)
+    let (said, narrated, sdh) = ("", false, false)
     let words: Vec<Captions> = []
     let at: u64 = 0
     // What a voice is and speaks stands in short notes behind it.
@@ -202,24 +202,24 @@ fn voice_of(mut v: Video, kind: u64, pid: u64, about: [u8], disc: bool) -> Optio
             0x0A => {
                 said = tongue(letters(b, 0))
                 narrated = byte_at(b, 3) == 3
-                deaf = byte_at(b, 3) == 2
+                sdh = byte_at(b, 3) == 2
             }
             0x6A => sound = "ac3"
             0x7A => sound = "eac3"
             0x7B => sound = "dts"
             0x05 => sound = match four(b, 0) { "AC-3" => "ac3", "EAC3" => "eac3", "DTS1" | "DTS2" | "DTS3" => "dts", "Opus" => "opus", _ => sound }
             // Pictures of words, and pages of a teletext.
-            0x59 => for i in 0..b.len / 8 { words.push(Captions { language: tongue(letters(b, i * 8)), codec: "dvb", for_deaf: byte_at(b, i * 8 + 3) >> 4 == 2 }) }
+            0x59 => for i in 0..b.len / 8 { words.push(Captions { language: tongue(letters(b, i * 8)), codec: "dvb", for_sdh: byte_at(b, i * 8 + 3) >> 4 == 2 }) }
             0x56 => for i in 0..b.len / 5 {
                 let sort = byte_at(b, i * 5 + 3) >> 3
-                if sort is 2 | 5 { words.push(Captions { language: tongue(letters(b, i * 5)), codec: "teletext", for_deaf: sort == 5 }) }
+                if sort is 2 | 5 { words.push(Captions { language: tongue(letters(b, i * 5)), codec: "teletext", for_sdh: sort == 5 }) }
             }
             _ => {}
         }
     }
     if v.sounds.len() + v.captions.len() >= MOST_TRACKS { return .None }
     v.captions.append_cloned(words)
-    if kind == 0x90 || kind == 0x92 { v.captions.push(Captions { language: said, codec: if kind == 0x90 { "pgs" } else { "textst" }, for_deaf: deaf }) }
+    if kind == 0x90 || kind == 0x92 { v.captions.push(Captions { language: said, codec: if kind == 0x90 { "pgs" } else { "textst" }, for_sdh: sdh }) }
     else if sound != "" { v.sounds.push(Sound { language: said, codec: sound.clone(), described: narrated }) }
     else { return .None }
     .Some(Voice { pid, codec: sound })

@@ -7,9 +7,9 @@ use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::Address;
 use crate::form::switch;
-use crate::look::Look;
-use crate::look::parts::Field;
 use crate::model::{Corner, Model, Route, to_field};
+use crate::theme::Theme;
+use crate::theme::parts::Field;
 use rune::{TextEdit, Tx, col};
 
 /// What somebody types here, before it is kept.
@@ -61,7 +61,7 @@ fn keep(m: &mut Model, tx: &mut Tx) {
     let _ = tx;
 }
 
-pub fn view(m: &Model, l: &Look) -> Page {
+pub fn view(m: &Model, l: &Theme) -> Page {
     let was = m.address.value.as_ref();
     let body = match (&m.desk.links, was) {
         (Some(links), Some(was)) => {

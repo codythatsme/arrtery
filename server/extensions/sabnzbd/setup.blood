@@ -11,28 +11,28 @@ struct Setup {
 
 const TEN_MINUTES: u64 = 600_000_000_000
 
-fn setup_of(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn setup_of(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     let known = memory.with { mut m => if now - std.num.min(now, m.setup_at) < TEN_MINUTES { m.setup.clone() } else { Option<Setup>.None } }
     if known is .Some(s) { return s.clone() }
-    let s = read_setup(c, kit, memory)?
+    let s = read_setup(c, config, memory)?
     memory.with { mut m =>
         m.setup = .Some(s.clone())
         m.setup_at = now
     }
     s
 }
-fn read_setup(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web } fails { arrtery.Snag } {
+fn read_setup(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web } fails { arrtery.Problem } {
     let category = memory.with { mut m => m.category.clone() }
     let s = Setup { categories: words_in(c.ask("get_cats", [])?, "categories") }
-    let config = try { part(c.ask("get_config", [])?, "config") } catch {
+    let sab_config = try { part(c.ask("get_config", [])?, "config") } catch {
         // Its owner may let us at everything but its settings. Then there is nothing to warn of, and all else works.
-        arrtery.Snag { cause: .Setup | .Login, .. } => std.json.Value.Null
+        arrtery.Problem { cause: .Setup | .Login, .. } => std.json.Value.Null
         _ => ?
     }
-    if !config.is_object() { return s }
-    s.hints.append_cloned(hints_from(config, kit, category))
-    let misc = part(config, "misc")
+    if !sab_config.is_object() { return s }
+    s.hints.append_cloned(hints_from(sab_config, config, category))
+    let misc = part(sab_config, "misc")
     s.complete = text(misc, "complete_dir")
     s.refuses_twice = whole(text(misc, "no_dupes")) > 0 || whole(text(misc, "no_smart_dupes")) > 0
     let tongue = text(misc, "language")
@@ -46,22 +46,22 @@ fn read_setup(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> Se
 }
 
 /// Settings that would hurt, in the order in which they do. Settings this SABnzbd does not have are not mentioned.
-fn hints_from(config: std.json.Value, kit: arrtery.Kit, category: str) -> Vec<str> {
+fn hints_from(sab_config: std.json.Value, config: arrtery.PartConfig, category: str) -> Vec<str> {
     let out: Vec<str> = []
-    let misc = part(config, "misc")
+    let misc = part(sab_config, "misc")
     let complete = text(misc, "complete_dir")
-    if complete != "" && finished_folder(kit, complete) is .None { out.push("Cannot find SABnzbd's folder $complete. $SAY_WHERE") }
+    if complete != "" && finished_folder(config, complete) is .None { out.push("Cannot find SABnzbd's folder $complete. $SAY_WHERE") }
 
     let ours = std.json.Value.Null
-    for x in list(config, "categories") { if std.text.eq_ignore_ascii_case(text(x, "name"), category) { ours = x.clone() } }
+    for x in list(sab_config, "categories") { if std.text.eq_ignore_ascii_case(text(x, "name"), category) { ours = x.clone() } }
     let folder = text(ours, "dir")
     if folder.ends_with("*") {
         out.push("Remove the * from the folder of category “$category”: SABnzbd, Config, Categories.")
-    } else if is_absolute(folder) && place_of(kit, complete, "${folder}/x") is .None {
+    } else if is_absolute(folder) && place_of(config, complete, "${folder}/x") is .None {
         out.push("Clear the folder $folder of category “$category”: SABnzbd, Config, Categories.")
     }
 
-    let sorts = list(config, "sorters").any({ x =>
+    let sorts = list(sab_config, "sorters").any({ x =>
         let on = x.get_view("is_active") is .None || is_on(x, "is_active")
         on && covers(x.get_view("sort_cats") is .Some(_), listed(x, "sort_cats"), category)
     })
@@ -96,14 +96,14 @@ const SAY_WHERE: str = "Set it under SABnzbd."
 
 /// The category to give a download. It is made the first time it is needed, in a folder of its own beside the others.
 /// "*", which is SABnzbd's word for none, when it cannot be: then only the overview there is poorer.
-fn category_for(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> str needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn category_for(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> str needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let wanted = memory.with { mut m => m.category.clone() }
-    if has(setup_of(c, kit, memory)?, wanted) is .Some(name) { return name.clone() }
+    if has(setup_of(c, config, memory)?, wanted) is .Some(name) { return name.clone() }
     try { let _ = c.ask("set_config", [say("section", "categories"), say("name", wanted), say("dir", wanted)])? } catch {
-        arrtery.Snag { cause: .Setup | .Login, .. } => { return "*" }
+        arrtery.Problem { cause: .Setup | .Login, .. } => { return "*" }
         _ => ?
     }
     memory.with { mut m => m.setup = .None }
-    has(setup_of(c, kit, memory)?, wanted) ?? "*"
+    has(setup_of(c, config, memory)?, wanted) ?? "*"
 }
 fn has(s: Setup, name: str) -> Option<str> { s.categories.find({ x => std.text.eq_ignore_ascii_case(x, name) }) }
