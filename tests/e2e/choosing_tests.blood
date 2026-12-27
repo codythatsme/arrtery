@@ -182,6 +182,7 @@ test "what the owner says is something else is not deleted by a copy on its way"
         let had = which_file(path)
         look_now()
         let t = eventually("the old one to be known", 20) { => title(name) }
+        let _ = ready(t.num("id"), "")
         Server.inject(["apart", "slow 4000"])
         let _ = post("/api/units/${t.text("unit/id")}/another", "")
         let _ = eventually_every(50, "the copy to be on its way", 60) { => everything_in(films()).any({ f => f.ends_with(".part") }) }
@@ -352,6 +353,7 @@ test "an automatic replacement has to be the requested size" { provide { TestEnv
     episode_copy("1080p.WEB.h264-RIGHT", 1400, 1080, "")
     advance_clock("4h")
     let _ = eventually("the right size to replace it", 60) { => unit(id, "1x08").text("file/resolution") == "1080p" }
+    let _ = eventually("the right copy to finish filing", 20) { => downloads().len("now") == 0 }
     assert Usenet.given().all({ n => n.contains("RIGHT") })
     advance_clock("4h")
     never("another replacement", 3) { => downloads().is("now") }
