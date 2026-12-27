@@ -92,6 +92,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
     }
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
 
+    let scrolled = false;
     const page = {
       trouble, send, sleep,
       /** The server goes away, and comes back at the same address. */
@@ -164,20 +165,37 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         });
         return found;
       },
-      /** The same once it has stood still for half a second. While a list springs back from beyond its end, what a screen
-          reader is told stays as it was for up to a third of one, and a press would go to where the thing no longer is. */
+      async painted() {
+        await page.run(`new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('the page stopped painting')), ${5000 * PATIENCE});
+          document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+            clearTimeout(timer);
+            resolve(true);
+          })));
+        })`);
+      },
+      /** After a scroll the screen reader can trail the moving list by a third of a second. Keep watching for
+          motion then, even when the first few frames agree. */
       async resting(name, role) {
         let at = await page.where(name, role);
-        for (let i = 0, same = 0; i < 100 && same < (process.env.CI ? 12 : 6); i++) {
-          await sleep(80);
-          // Time alone proves nothing: on a busy machine half a second can pass without a picture, and then everything seems
-          // to stand still while it is about to move.
-          await page.run(`new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 2000); }).then(() => 0)`);
+        let stable = 0, since = Date.now();
+        for (let i = 0; i < 100; i++) {
+          if (scrolled) await sleep(80);
+          await page.painted();
           const next = await page.where(name, role);
-          same = Math.abs(next.x - at.x) + Math.abs(next.y - at.y) < 0.5 ? same + 1 : 0;
+          if (Math.abs(next.x - at.x) + Math.abs(next.y - at.y) < 0.5 && next.under === at.under) stable++;
+          else {
+            stable = 0;
+            since = Date.now();
+            scrolled = true;
+          }
           at = next;
+          if (stable >= 3 && (!scrolled || Date.now() - since >= (process.env.CI ? 1000 : 500))) {
+            scrolled = false;
+            return at;
+          }
         }
-        return at;
+        throw new Error(`the position of ${name} did not settle`);
       },
       async press(name, role) {
         // A field that was found wrong has the keyboard already, and is no longer where the others are.
@@ -192,6 +210,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
           const by = Math.min(y - size[1] / 2, size[1] * 0.55);
           if (touch) await page.drag(size[1] * 0.75, size[1] * 0.75 - by);
           else {
+            scrolled = true;
             // The wheel turns where the mouse is. Left where the last button was, it may be over a note that has just come up.
             for (const type of ['mouseMoved', 'mouseWheel']) await send('Input.dispatchMouseEvent', { type, x: size[0] / 2, y: size[1] / 2, ...(type === 'mouseWheel' ? { deltaX: 0, deltaY: by } : {}) });
           }
@@ -220,6 +239,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         await sleep(300);
       },
       async drag(from, to) {
+        scrolled = true;
         const x = size[0] / 2, steps = 16;
         await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: from }] });
         for (let i = 1; i <= steps; i++) { await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: from + ((to - from) * i) / steps }] }); await sleep(16); }
@@ -245,7 +265,23 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         return ((await spent()) - before) / 2;
       },
       async picture(name) {
-        await sleep(700);
+        if (name !== 'failed') {
+          // A live count can change between frames. Wait for the layout, including the controls, to settle.
+          let before, stable = 0;
+          await page.until('the layout to settle for ' + name, async () => {
+            await page.painted();
+            const layout = await page.run(`(() => {
+              window.dispatchEvent(new Event('beforeprint'));
+              return JSON.stringify([...document.querySelectorAll('canvas, [data-rune-a11y] *')].map(e => {
+                const r = e.getBoundingClientRect();
+                return [r.x, r.y, r.width, r.height].map(Math.round);
+              }));
+            })()`);
+            stable = before === layout ? stable + 1 : 0;
+            before = layout;
+            return stable >= 2;
+          });
+        }
         const { data } = await send('Page.captureScreenshot', { format: 'png' });
         fs.writeFileSync(path.join(out, `browser-${name}.png`), Buffer.from(data, 'base64'));
       },
@@ -830,6 +866,7 @@ if (real) {
     const before = await known();
     await p.until('the number to grow by itself', async () => (await known()) > before, 60000);
     await p.picture('real-first-day');
+    await told('trouble', undefined, 'DELETE');
     await p.until('the day to pass', async () => (await known()) < 0, 90000);
     await p.press(await named(p, 'Unidentified title', 'link'), 'link');
     await p.see('2 films have this name');
