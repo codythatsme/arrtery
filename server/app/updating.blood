@@ -12,8 +12,8 @@ namespace app
 
 /// The update that is under way, for the task that does it and for the page that shows it.
 pub shareable service UpdateJob {
-    /// Nothing happens when one is under way.
-    fn ask(version: str)
+    /// Progress when the request was accepted. A second request leaves the running update alone.
+    fn ask(version: str) -> Option<UpdateProgress>
     fn asked() -> Option<str>
     fn progress() -> Option<UpdateProgress>
     /// True when that is something new.
@@ -27,8 +27,11 @@ struct UpdateJobState { version: str = "", progress: Option<UpdateProgress> = .N
 pub layer UpdateJob.Kept: UpdateJob {
     let state: std.sync.Mutex<UpdateJobState> = no_update()
     defer drop_update(move state)
-    fn ask(version: str) {
-        state.with { mut s => { if s.version == "" { s = UpdateJobState { version: version.clone(), progress: .Some(UpdateProgress { step: .Downloading }) } } } }
+    fn ask(version: str) -> Option<UpdateProgress> {
+        state.with { mut s =>
+            if s.version == "" { s = UpdateJobState { version: version.clone(), progress: .Some(UpdateProgress { step: .Downloading }) } }
+            s.progress
+        }
     }
     fn asked() -> Option<str> { state.with { mut s => some_text(s.version) } }
     fn progress() -> Option<UpdateProgress> { state.with { mut s => s.progress } }

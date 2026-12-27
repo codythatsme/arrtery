@@ -5,9 +5,10 @@ namespace native
 @derive(std.Json) struct Seen { method: str, path: str, body: str, headers: Vec<Line>, visits: u64 }
 @derive(std.Json) struct Line { key: str, value: str }
 
-fn open_site() -> (std.sys.IoChild, Ports) needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+fn open_site(tls: bool = false) -> (std.sys.IoChild, Ports) needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let python = std.sys.command("python3")
     python.args = ["server/native/site/site.py"]
+    if !tls { python.args.push("--plain") }
     let child = std.sys.spawn_io(python, std.sys.SpawnOptions.piped())?
     errdefer child.abort()
     let said = std.bytes.Bytes.with_capacity(1024)
@@ -74,23 +75,49 @@ test "every status is an answer" {
     }
 }
 
-test "every call ends in time" {
+test "every call ends in time, a short wait succeeds" {
     provide { std.sys.Host, C } {
         let (site, at) = open_site()?
         defer site.abort()
         provide { Curl(.OnlyThisMachine, "") } {
             assert arrtery.Web.send(get(at.plain, "slow?seconds=0.2"))?.status == 200
-            for path in ["slow?seconds=30&key=s3cret", "drip"] {
-                let began = std.sys.Clock.now()
-                let s = problem_of(arrtery.WebRequest { wait_ms: 1_100, ..get(at.plain, path) })
-                let took = (std.sys.Clock.now() - began) / 1_000_000
-                assert s == arrtery.Problem { cause: .Offline, said: "localhost:${at.plain} took longer than a second" }
-                assert took >= 1_000 && took < 3_000
-            }
+        }
+    }
+}
+
+fn times_out(path: str) -> () needs { std.sys.Process, std.sys.Clock, std.sys.Poll, C } fails { std.sys.IoError, std.Malformed } {
+    let (site, at) = open_site()?
+    provide { Curl(.OnlyThisMachine, "") } {
+        let began = std.sys.Clock.now()
+        let s = problem_of(arrtery.WebRequest { wait_ms: 1_100, ..get(at.plain, path) })
+        let took = (std.sys.Clock.now() - began) / 1_000_000
+        site.abort()
+        assert s == arrtery.Problem { cause: .Offline, said: "localhost:${at.plain} took longer than a second" }
+        assert took >= 1_000 && took < 3_000
+    }
+}
+
+test "every call ends in time, a silent server" { provide { std.sys.Host, C } { times_out("slow?seconds=30&key=s3cret")? } }
+test "every call ends in time, a trickle" { provide { std.sys.Host, C } { times_out("drip")? } }
+
+test "every call ends in time, redirects" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { Curl(.OnlyThisMachine, "") } {
             // Six short waits are one long one.
             let began = std.sys.Clock.now()
             assert problem_of(arrtery.WebRequest { wait_ms: 1_100, ..get(at.plain, "hops?left=5&seconds=0.5") }).said == "localhost:${at.plain} took longer than a second"
             assert (std.sys.Clock.now() - began) / 1_000_000 < 2_000
+        }
+    }
+}
+
+test "every call ends in time, a zero timeout" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { Curl(.OnlyThisMachine, "") } {
             // No time at all is not all the time in the world.
             assert problem_of(arrtery.WebRequest { wait_ms: 0, ..get(at.plain, "slow?seconds=30") }).cause == .Offline
         }
@@ -119,7 +146,7 @@ test "an answer is never longer than what is wanted, packed or not" {
 
 test "redirects are followed a little way, and keys stay with whom they were meant for" {
     provide { std.sys.Host, C } {
-        let (site, at) = open_site()?
+        let (site, at) = open_site(true)?
         defer site.abort()
         provide { Curl(.OnlyThisMachine, at.trust) } {
             assert arrtery.Web.send(get(at.plain, "hops?left=5"))?.body == std.bytes.of_str("arrived")
@@ -190,7 +217,7 @@ test "what is near is told by its address" {
 }
 test "a certificate must be good, in date, for that name, and from someone trusted" {
     provide { std.sys.Host, C } {
-        let (site, at) = open_site()?
+        let (site, at) = open_site(true)?
         defer site.abort()
         provide { Curl(.OnlyThisMachine, at.trust) } {
             assert arrtery.Web.send(arrtery.WebRequest { url: "https://localhost:${at.good}/echo" })?.status == 200
@@ -218,7 +245,7 @@ test "a certificate must be good, in date, for that name, and from someone trust
 
 test "a server of one's own is known by its key when nobody vouches for it" {
     provide { std.sys.Host, C } {
-        let (site, at) = open_site()?
+        let (site, at) = open_site(true)?
         defer site.abort()
         provide { Curl(.OnlyThisMachine, at.trust) } {
             for (port, why) in [(at.stranger, "is not trusted"), (at.old, "has expired"), (at.elsewhere, "is for another name")] {
@@ -312,7 +339,7 @@ test "many tasks at once each get their own answer" {
 
 test "slow websites hold up nobody, and are left at once when nobody wants to know any more" {
     provide { std.sys.Host, std.tasks.PoolTasks, C } {
-        let (site, at) = open_site()?
+        let (site, at) = open_site(true)?
         defer site.abort()
         provide { Curl(.OnlyThisMachine, at.trust) } {
             let from = std.sys.Clock.now()

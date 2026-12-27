@@ -217,6 +217,8 @@ test "what it says of a show in a week is what it then does" { provide { TestEnv
     copies.sort()
     assert copies.len() == 3
     let _ = would(film, "")
+    // A second search can still be reading the last season. A six-hour jump would expire its cached offers.
+    let _ = settles("the initial searches", 1) { => "${asked("newznab", "").len()}" }
     // Time for it to work everything out anew, and nothing would show that it did.
     for _ in 0..28 { advance_clock("6h"); rest(400) }
     assert listed(said_of_the_wanted(show)) == listed(first)
@@ -225,7 +227,11 @@ test "what it says of a show in a week is what it then does" { provide { TestEnv
     must_read(would_in_the_news().filter({ x => x.contains("Sable") })[0], "Would download 3 copies of Sable Junction, #* GB in all")
     // Another choice is worked out anew, and takes the place of what was said.
     let _ = put("/api/quality", "{tv: {resolution: '720p', size: standard}, films: {resolution: '1080p', size: standard}}")
-    let _ = eventually("other copies", 60) { => { let all = all_would(show); !all.is_empty() && all != first } }
+    // Each season can finish separately. A mix of old and new choices is still changing.
+    let _ = eventually("720p copies for all 30 episodes", 60) { => {
+        let all = all_would(show)
+        all.len() == first.len() && all != first && all.all({ x => in_quotes(x).contains(".720p.") })
+    } }
     let _ = put("/api/quality", "{tv: {resolution: '1080p', size: standard}, films: {resolution: '1080p', size: standard}}")
     let _ = eventually("the same copies again", 60) { => said_of_the_wanted(show) == first }
     assert would_in_the_news().len() == 2
