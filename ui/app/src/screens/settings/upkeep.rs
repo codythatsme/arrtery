@@ -134,7 +134,7 @@ pub fn backups(m: &Model, l: &Theme, now: i64) -> Page {
 
 /// The last few, and a way to one more.
 fn there(m: &Model, l: &Theme, all: &Backups, now: i64) -> El {
-    let mut list = col().key("there").w_full().gap(6.0).child(l.heading("Latest"));
+    let mut list = col().key("there").w_full().gap(6.0).child(l.heading(if all.backups.is_empty() { "No backups yet" } else { "Latest" }));
     for b in all.backups.iter().take(SHOWN) {
         let when = words::capital(&words::ago(b.at, m.clock, now));
         list = list.child(col().key(b.name.clone()).w_full().py(4.0).gap(1.0).child(l.strong(when)).child(l.small(format!(

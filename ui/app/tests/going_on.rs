@@ -112,8 +112,8 @@ fn a_download_that_waits_for_a_word_says_so_and_leads_to_that_question() {
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Waiting for you");
     // The other three are one line, and the one that stands here is not told twice.
-    press_starting(&mut rt, "link", "6 questions. Password needed");
-    see(&rt, "Password needed");
+    press_starting(&mut rt, "link", "6 items to review. Enter the password to unpack");
+    see(&rt, "Encrypted download");
     press(&mut rt, "link", "Activity");
     press_starting(&mut rt, "button", "Choose episode");
     see(&rt, "Episode unclear");
@@ -136,7 +136,7 @@ fn a_server_without_questions_or_untracked_downloads_is_no_trouble() {
     assert!(!sees(&rt, "not built yet") && !sees(&rt, "could not be loaded"));
     rt.update(|m, _| m.turn_to(Route::Questions));
     settle(&mut rt);
-    see(&rt, "All answered");
+    see(&rt, "Review complete");
     rt.update(|m, _| m.turn_to(Route::Watching(Whose::All)));
     settle(&mut rt);
     see(&rt, "Nothing watched yet");
@@ -159,8 +159,8 @@ fn what_vanished_is_said_once() {
     see(&rt, "3 waiting for you");
     let ways = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.role == "button" && e.key.as_deref() == Some("answer")).count();
     assert_eq!(ways(&rt), 0);
-    press_starting(&mut rt, "link", "Downloads gone. SABnzbd");
-    see(&rt, "Downloads gone");
+    press_starting(&mut rt, "link", "Missing downloads. SABnzbd");
+    see(&rt, "Missing downloads");
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn the_page_of_a_title_asks_for_its_password_as_well() {
     let mut rt = open(&stage, Route::Title(12));
     press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
     press(&mut rt, "button", "Enter password: episode 5");
-    see(&rt, "Password needed");
+    see(&rt, "Encrypted download");
 }
 
 /// What they said about folders that cannot be read is not for ever. The page of a film that waits for one leads to where the
@@ -364,7 +364,7 @@ fn the_news_goes_back_as_far_as_there_is_any() {
 fn a_password_is_tried_and_kept_when_it_did_not_get_there() {
     let stage = Stage::new(&[("GET /api/questions", question(0)), ("POST /api/questions/p41", Says::Nothing)]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "link", "Password needed. Everything Maud Buried");
+    press(&mut rt, "link", "Encrypted download. Enter the password to unpack “Everything Maud Buried”.");
     press(&mut rt, "button", "Try");
     assert!(sent(&stage, Method::Post).is_empty(), "nothing is no password");
     assert_eq!(focus(&rt), "Password");
@@ -375,7 +375,7 @@ fn a_password_is_tried_and_kept_when_it_did_not_get_there() {
     assert_eq!(rt.state.hand.word.text, "tide 42", "nobody types it twice");
     stage.say("POST /api/questions/p41", Says::File("done.json"));
     press(&mut rt, "button", "Try");
-    see(&rt, "All answered");
+    see(&rt, "Review complete");
 }
 
 #[test]
@@ -398,13 +398,13 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     see(&rt, "6 left");
     press(&mut rt, "button", "The Long Table. Season 1, episode 7");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/e38-f5120".into(), json!({"units": [2705]})));
-    see(&rt, "Downloads gone");
-    assert_eq!(focus(&rt), "Downloads gone", "the next question has the keyboard");
+    see(&rt, "Missing downloads");
+    assert_eq!(focus(&rt), "Missing downloads", "the next question has the keyboard");
     see(&rt, "Glasshouse.Nine.S01E06.1080p.WEB.H264-EXAMPLE");
     see(&rt, "2 more");
     press_starting(&mut rt, "button", "I removed them");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/d3".into(), json!({"removed": true})));
-    see(&rt, "Files gone");
+    see(&rt, "Missing files");
     see(&rt, "Saved");
     press_starting(&mut rt, "button", "Wait for them");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/ffilms".into(), json!({"removed": false})));
@@ -412,7 +412,7 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     press_starting(&mut rt, "button", "Something else");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/n7".into(), json!({"never": true})));
     // So many copies were no good that only the owner can say whether to go on.
-    see(&rt, "Keeps failing");
+    see(&rt, "Failed downloads");
     see(&rt, "Little.Giants.of.Ferrow.2025.1080p.WEB.H264-NOBODY");
     press_starting(&mut rt, "button", "Stop");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/w22".into(), json!({"go_on": false})));
@@ -422,11 +422,11 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     press_starting(&mut rt, "button", "Get anyway");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": true})));
     // The one that was put off is still there for another time.
-    see(&rt, "Rest postponed");
+    see(&rt, "Saved for later");
     stage.say("GET /api/questions", question(0));
     press(&mut rt, "button", "Done");
-    press_starting(&mut rt, "link", "Password needed. Everything Maud Buried");
-    see(&rt, "Password needed");
+    press_starting(&mut rt, "link", "Encrypted download. Enter the password to unpack “Everything Maud Buried”.");
+    see(&rt, "Encrypted download");
 }
 
 /// A video in the folders, a folder and a download are asked about in one place, however many addresses they come from.
@@ -446,9 +446,9 @@ fn everything_that_is_asked_is_in_one_place() {
     ]);
     let mut rt = open(&stage, Route::Home);
     assert_eq!(asked(&stage, "/api/titles/12"), 0, "the front page does not need to know that");
-    press(&mut rt, "link", "3 questions. Password needed: Everything Maud Buried");
+    press(&mut rt, "link", "3 items to review. Enter the password to unpack “Everything Maud Buried”.");
     press(&mut rt, "button", "Try another copy");
-    see(&rt, "Not recognised");
+    see(&rt, "Unidentified title");
     let mut fewer = recognition.clone();
     fewer["unclear"] = json!([]);
     stage.say("GET /api/recognition", Says::Body(200, fewer.to_string()));
@@ -474,7 +474,7 @@ fn a_season_of_videos_is_one_answer() {
     ]);
     let mut rt = open(&stage, Route::Home);
     // Eleven videos, two titles.
-    press_starting(&mut rt, "link", "2 questions. Episodes unclear: Season 2 of Kitchen for Strangers");
+    press_starting(&mut rt, "link", "2 shows with unidentified episodes. Season 2 of Kitchen for Strangers");
     see(&rt, "Episodes unclear");
     see(&rt, "Season 2 of Kitchen for Strangers");
     see(&rt, "3 left");
@@ -579,7 +579,7 @@ fn a_yes_can_be_smaller_or_sharper_than_usual() {
     see(&rt, "Approved");
     press(&mut rt, "button", "Decline The Night Gardeners, season 1");
     assert_eq!(body(&stage, Method::Post).1, json!({"do": "decline"}));
-    see(&rt, "No requests");
+    see(&rt, "No requests pending");
 }
 
 #[test]
@@ -853,10 +853,10 @@ fn nobody_is_said_to_wait_only_when_nobody_does() {
         ])
     };
     let rt = open(&quiet(Says::File("questions.none.json")), Route::Home);
-    assert!(!sees(&rt, "Password needed") && !sees(&rt, "question"));
+    assert!(!sees(&rt, "Encrypted download") && !sees(&rt, "to review"));
     let rt = open(&quiet(question(0)), Route::Home);
-    see(&rt, "Password needed");
-    see(&rt, "Everything Maud Buried");
+    see(&rt, "Encrypted download");
+    see(&rt, "Enter the password to unpack “Everything Maud Buried”.");
 }
 
 #[test]
@@ -868,6 +868,7 @@ fn what_comes_out_soon_is_on_the_readers_own_day() {
         o["soon"][0]["at"] = 1_798_164_000.into();
     });
     let rt = open(&Stage::new(&[("GET /api/overview", overview)]), Route::Home);
+    see(&rt, "Upcoming releases");
     see(&rt, "Tomorrow");
 }
 
@@ -875,11 +876,11 @@ fn what_comes_out_soon_is_on_the_readers_own_day() {
 fn a_folder_without_a_name_is_asked_about_on_activity_and_goes_when_it_is_answered() {
     let stage = Stage::new(&[("GET /api/recognition", with("recognition.first.json", |r| r["first"] = false.into()))]);
     let mut rt = open(&stage, Route::Activity);
-    see(&rt, "9 questions");
+    see(&rt, "9 unidentified titles");
     stage.say("GET /api/recognition", Says::File("recognition.json"));
     rt.update(|m, _| m.heard(changed(r#""recognition""#)));
     settle(&mut rt);
-    assert!(!sees(&rt, " question"));
+    assert!(!sees(&rt, "unidentified title"));
 }
 
 #[test]
@@ -991,7 +992,9 @@ fn an_empty_home_screen_leads_to_the_search() {
         ("GET /api/now", Says::Body(200, r#"{"playbacks":[]}"#.into())),
     ]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "Library empty");
+    see(&rt, "Nothing here yet.");
+    see(&rt, "Films and shows appear here");
+    assert!(!sees(&rt, "Thursday evening"));
     press(&mut rt, "button", "Search for a film or show");
     assert_eq!(rt.state.route, Route::Library);
     key(&mut rt, Key::Text("m".into()));
