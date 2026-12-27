@@ -325,14 +325,15 @@ pub fn folders(m: &Model, l: &Look) -> El {
             let confirm = Button::new("confirm", format!("Keep for {expected}"), Loud::Soft).small().busy(m.draft.busy);
             whole = whole
                 .child(notice(l, "mismatch", Some("Scan paused"), &why))
-                .child(row().child(confirm.go(l, move |m: &mut Model| m.folder_is_right(kind))));
+                .child(row().key("keep-folder").child(confirm.go(l, move |m: &mut Model| m.folder_is_right(kind))));
         }
         if let Some(u) = folder.filter(|f| f.there).and_then(|f| f.unread.as_ref()) {
             whole = whole.child(notice(l, "unread", None, &u.said));
             if let Some(on) = u.go_on {
                 let other = if on { "Wait until readable" } else { "Get anyway" };
                 let other = Button::new("go-on", other, Loud::Soft).small().busy(m.draft.busy).label(format!("{other}: {words}"));
-                whole = whole.child(row().w_full().child(other.go(l, move |m: &mut Model| m.go_on_without(kind, !on))));
+                whole =
+                    whole.child(row().key("unread-choice").w_full().child(other.go(l, move |m: &mut Model| m.go_on_without(kind, !on))));
             }
         }
         whole
