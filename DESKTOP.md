@@ -1,811 +1,823 @@
-# Every screen, before and after, on a desktop
+# Desktop in light mode
+
+All 197 screens show the original on the left and the revised version on the right. Select any image to enlarge it.
+
+[Phone](PHONE.md) · [Phone in dark mode](PHONE-DARK.md) · [Desktop](DESKTOP.md) · [Desktop in dark mode](DESKTOP-DARK.md)
 
 ## Home
 
-**away**
+**Server unavailable**
 
-![away](away.desk.webp)
+![Server unavailable before and after](away.desk.webp)
 
-**home-asks**
+**Downloads needing review**
 
-![home-asks](home-asks.desk.webp)
+![Downloads needing review before and after](home-asks.desk.webp)
 
-**home-first-day-keyless**
+**First scan without a TMDB key**
 
-![home-first-day-keyless](home-first-day-keyless.desk.webp)
+![First scan without a TMDB key before and after](home-first-day-keyless.desk.webp)
 
-**home-first-day**
+**First library scan**
 
-![home-first-day](home-first-day.desk.webp)
+![First library scan before and after](home-first-day.desk.webp)
 
-**home-first-day-stuck**
+**Library scan paused**
 
-![home-first-day-stuck](home-first-day-stuck.desk.webp)
+![Library scan paused before and after](home-first-day-stuck.desk.webp)
 
-**home-gone**
+**Connection lost**
 
-![home-gone](home-gone.desk.webp)
+![Connection lost before and after](home-gone.desk.webp)
 
-**home-nothing**
+**Empty library**
 
-![home-nothing](home-nothing.desk.webp)
+![Empty library before and after](home-nothing.desk.webp)
 
-**home-odd**
+**Folder mismatch**
 
-![home-odd](home-odd.desk.webp)
+![Folder mismatch before and after](home-odd.desk.webp)
 
-**home-one-watching**
+**One viewer**
 
-![home-one-watching](home-one-watching.desk.webp)
+![One viewer before and after](home-one-watching.desk.webp)
 
-**home**
+**Home**
 
-![home](home.desk.webp)
+![Home before and after](home.desk.webp)
 
-**home-quiet**
+**Upcoming releases**
 
-![home-quiet](home-quiet.desk.webp)
+![Upcoming releases before and after](home-quiet.desk.webp)
 
-**home-scrolled**
+**Home scrolled**
 
-![home-scrolled](home-scrolled.desk.webp)
+![Home scrolled before and after](home-scrolled.desk.webp)
 
-**home-still**
+**No recent activity**
 
-![home-still](home-still.desk.webp)
+![No recent activity before and after](home-still.desk.webp)
 
-**home-trouble**
+**Connection warnings**
 
-![home-trouble](home-trouble.desk.webp)
+![Connection warnings before and after](home-trouble.desk.webp)
 
-**home-unclear**
+**Unidentified titles**
 
-![home-unclear](home-unclear.desk.webp)
+![Unidentified titles before and after](home-unclear.desk.webp)
 
-**home-watching**
+**Now playing**
 
-![home-watching](home-watching.desk.webp)
+![Now playing before and after](home-watching.desk.webp)
 
-**home-whole**
+**Full home screen**
 
-![home-whole](home-whole.desk.webp)
+![Full home screen before and after](home-whole.desk.webp)
 
-**only-looks**
+**Dry run**
 
-![only-looks](only-looks.desk.webp)
+![Dry run before and after](only-looks.desk.webp)
 
 ## Library
 
-**library-empty**
+**Empty library**
 
-![library-empty](library-empty.desk.webp)
+![Empty library before and after](library-empty.desk.webp)
 
-**library-find-failed**
+**Library find failed**
 
-![library-find-failed](library-find-failed.desk.webp)
+![Library find failed before and after](library-find-failed.desk.webp)
 
-**library-letters**
+**Library letters**
 
-![library-letters](library-letters.desk.webp)
+![Library letters before and after](library-letters.desk.webp)
 
-**library-looking**
+**Library looking**
 
-![library-looking](library-looking.desk.webp)
+![Library looking before and after](library-looking.desk.webp)
 
-**library-missing**
+**Library missing**
 
-![library-missing](library-missing.desk.webp)
+![Library missing before and after](library-missing.desk.webp)
 
-**library-nobody-knows**
+**Library nobody knows**
 
-![library-nobody-knows](library-nobody-knows.desk.webp)
+![Library nobody knows before and after](library-nobody-knows.desk.webp)
 
-**library**
+**Library**
 
-![library](library.desk.webp)
+![Library before and after](library.desk.webp)
 
-**library-scrolled**
+**Library scrolled**
 
-![library-scrolled](library-scrolled.desk.webp)
+![Library scrolled before and after](library-scrolled.desk.webp)
 
-**library-search-many**
+**Library search many**
 
-![library-search-many](library-search-many.desk.webp)
+![Library search many before and after](library-search-many.desk.webp)
 
-**library-search**
+**Library search**
 
-![library-search](library-search.desk.webp)
+![Library search before and after](library-search.desk.webp)
 
-**library-twins**
+**Library twins**
 
-![library-twins](library-twins.desk.webp)
+![Library twins before and after](library-twins.desk.webp)
 
-**library-unnamed**
+**Library unnamed**
 
-![library-unnamed](library-unnamed.desk.webp)
+![Library unnamed before and after](library-unnamed.desk.webp)
 
 ## Adding a title
 
-**found-away**
+**Found away**
 
-![found-away](found-away.desk.webp)
+![Found away before and after](found-away.desk.webp)
 
-**found-film**
+**Found film**
 
-![found-film](found-film.desk.webp)
+![Found film before and after](found-film.desk.webp)
 
-**found-letters**
+**Found letters**
 
-![found-letters](found-letters.desk.webp)
+![Found letters before and after](found-letters.desk.webp)
 
-**found-show-full**
+**Found show full**
 
-![found-show-full](found-show-full.desk.webp)
+![Found show full before and after](found-show-full.desk.webp)
 
-**found-show-own-look**
+**Found show own look**
 
-![found-show-own-look](found-show-own-look.desk.webp)
+![Found show own look before and after](found-show-own-look.desk.webp)
 
-**found-show**
+**Found show**
 
-![found-show](found-show.desk.webp)
+![Found show before and after](found-show.desk.webp)
 
 ## Title page
 
-**title-between-seasons**
+**Title between seasons**
 
-![title-between-seasons](title-between-seasons.desk.webp)
+![Title between seasons before and after](title-between-seasons.desk.webp)
 
-**title-daily**
+**Title daily**
 
-![title-daily](title-daily.desk.webp)
+![Title daily before and after](title-daily.desk.webp)
 
-**title-episode-open**
+**Title episode open**
 
-![title-episode-open](title-episode-open.desk.webp)
+![Title episode open before and after](title-episode-open.desk.webp)
 
-**title-film**
+**Title film**
 
-![title-film](title-film.desk.webp)
+![Title film before and after](title-film.desk.webp)
 
-**title-film-unread**
+**Title film unread**
 
-![title-film-unread](title-film-unread.desk.webp)
+![Title film unread before and after](title-film-unread.desk.webp)
 
-**title-film-whole**
+**Title film whole**
 
-![title-film-whole](title-film-whole.desk.webp)
+![Title film whole before and after](title-film-whole.desk.webp)
 
-**title-languages**
+**Title languages**
 
-![title-languages](title-languages.desk.webp)
+![Title languages before and after](title-languages.desk.webp)
 
-**title-not-it**
+**Title not it**
 
-![title-not-it](title-not-it.desk.webp)
+![Title not it before and after](title-not-it.desk.webp)
 
-**title-not-it-several**
+**Title not it several**
 
-![title-not-it-several](title-not-it-several.desk.webp)
+![Title not it several before and after](title-not-it-several.desk.webp)
 
-**title-quality**
+**Title quality**
 
-![title-quality](title-quality.desk.webp)
+![Title quality before and after](title-quality.desk.webp)
 
-**title-remove**
+**Delete files**
 
-![title-remove](title-remove.desk.webp)
+![Delete files before and after](title-remove.desk.webp)
 
-**title-show**
+**Title show**
 
-![title-show](title-show.desk.webp)
+![Title show before and after](title-show.desk.webp)
 
-**title-show-scrolled**
+**Title show scrolled**
 
-![title-show-scrolled](title-show-scrolled.desk.webp)
+![Title show scrolled before and after](title-show-scrolled.desk.webp)
 
-**title-show-whole**
+**Title show whole**
 
-![title-show-whole](title-show-whole.desk.webp)
+![Title show whole before and after](title-show-whole.desk.webp)
 
-**title-unlisted**
+**Title unlisted**
 
-![title-unlisted](title-unlisted.desk.webp)
+![Title unlisted before and after](title-unlisted.desk.webp)
 
-**title-unread**
+**Title unread**
 
-![title-unread](title-unread.desk.webp)
+![Title unread before and after](title-unread.desk.webp)
 
-**title-unread-waits**
+**Title unread waits**
 
-![title-unread-waits](title-unread-waits.desk.webp)
+![Title unread waits before and after](title-unread-waits.desk.webp)
 
-**title-unsure**
+**Title unsure**
 
-![title-unsure](title-unsure.desk.webp)
+![Title unsure before and after](title-unsure.desk.webp)
 
-**title-wanted**
+**Title wanted**
 
-![title-wanted](title-wanted.desk.webp)
+![Title wanted before and after](title-wanted.desk.webp)
 
 ## Copies
 
-**copies-looking**
+**Copies looking**
 
-![copies-looking](copies-looking.desk.webp)
+![Copies looking before and after](copies-looking.desk.webp)
 
-**copies-none**
+**No copies found**
 
-![copies-none](copies-none.desk.webp)
+![No copies found before and after](copies-none.desk.webp)
 
-**copies**
+**Copies**
 
-![copies](copies.desk.webp)
+![Copies before and after](copies.desk.webp)
 
 ## Subtitles
 
-**subtitles-looking**
+**Subtitles looking**
 
-![subtitles-looking](subtitles-looking.desk.webp)
+![Subtitles looking before and after](subtitles-looking.desk.webp)
 
-**subtitles-none**
+**No subtitles found**
 
-![subtitles-none](subtitles-none.desk.webp)
+![No subtitles found before and after](subtitles-none.desk.webp)
 
-**subtitles**
+**Subtitles**
 
-![subtitles](subtitles.desk.webp)
+![Subtitles before and after](subtitles.desk.webp)
 
 ## Activity
 
-**activity-asks**
+**Downloads needing review**
 
-![activity-asks](activity-asks.desk.webp)
+![Downloads needing review before and after](activity-asks.desk.webp)
 
-**activity-away**
+**Activity away**
 
-![activity-away](activity-away.desk.webp)
+![Activity away before and after](activity-away.desk.webp)
 
-**activity-later**
+**Activity later**
 
-![activity-later](activity-later.desk.webp)
+![Activity later before and after](activity-later.desk.webp)
 
-**activity-nothing**
+**No active downloads**
 
-![activity-nothing](activity-nothing.desk.webp)
+![No active downloads before and after](activity-nothing.desk.webp)
 
-**activity-open**
+**Activity open**
 
-![activity-open](activity-open.desk.webp)
+![Activity open before and after](activity-open.desk.webp)
 
-**activity**
+**Activity**
 
-![activity](activity.desk.webp)
+![Activity before and after](activity.desk.webp)
 
-**activity-refused**
+**Activity refused**
 
-![activity-refused](activity-refused.desk.webp)
+![Activity refused before and after](activity-refused.desk.webp)
 
-**activity-strays**
+**Activity strays**
 
-![activity-strays](activity-strays.desk.webp)
+![Activity strays before and after](activity-strays.desk.webp)
 
-**activity-trouble**
+**Activity trouble**
 
-![activity-trouble](activity-trouble.desk.webp)
+![Activity trouble before and after](activity-trouble.desk.webp)
 
-**activity-whole**
+**Activity whole**
 
-![activity-whole](activity-whole.desk.webp)
+![Activity whole before and after](activity-whole.desk.webp)
 
 ## Requests
 
-**requests-answered**
+**Requests answered**
 
-![requests-answered](requests-answered.desk.webp)
+![Requests answered before and after](requests-answered.desk.webp)
 
-**requests-away**
+**Requests away**
 
-![requests-away](requests-away.desk.webp)
+![Requests away before and after](requests-away.desk.webp)
 
-**requests-full**
+**Requests full**
 
-![requests-full](requests-full.desk.webp)
+![Requests full before and after](requests-full.desk.webp)
 
-**requests-later**
+**Requests later**
 
-![requests-later](requests-later.desk.webp)
+![Requests later before and after](requests-later.desk.webp)
 
-**requests-long**
+**Requests long**
 
-![requests-long](requests-long.desk.webp)
+![Requests long before and after](requests-long.desk.webp)
 
-**requests-none**
+**No pending requests**
 
-![requests-none](requests-none.desk.webp)
+![No pending requests before and after](requests-none.desk.webp)
 
-**requests-other**
+**Watchlists disconnected**
 
-![requests-other](requests-other.desk.webp)
+![Watchlists disconnected before and after](requests-disconnected.desk.webp)
 
-**requests**
+**Requests other**
 
-![requests](requests.desk.webp)
+![Requests other before and after](requests-other.desk.webp)
 
-**requests-refused**
+**Requests**
 
-![requests-refused](requests-refused.desk.webp)
+![Requests before and after](requests.desk.webp)
 
-**requests-whole**
+**Requests refused**
 
-![requests-whole](requests-whole.desk.webp)
+![Requests refused before and after](requests-refused.desk.webp)
 
-## Questions
+**Requests whole**
 
-**naming-episode**
+![Requests whole before and after](requests-whole.desk.webp)
 
-![naming-episode](naming-episode.desk.webp)
+## Needs review
 
-**naming**
+**Naming episode**
 
-![naming](naming.desk.webp)
+![Naming episode before and after](naming-episode.desk.webp)
 
-**questions-away**
+**Naming**
 
-![questions-away](questions-away.desk.webp)
+![Naming before and after](naming.desk.webp)
 
-**questions-episode**
+**Review away**
 
-![questions-episode](questions-episode.desk.webp)
+![Review away before and after](questions-away.desk.webp)
 
-**questions-files**
+**Review episode**
 
-![questions-files](questions-files.desk.webp)
+![Review episode before and after](questions-episode.desk.webp)
 
-**questions-jobs**
+**Missing files**
 
-![questions-jobs](questions-jobs.desk.webp)
+![Missing files before and after](questions-files.desk.webp)
 
-**questions-later**
+**Missing downloads**
 
-![questions-later](questions-later.desk.webp)
+![Missing downloads before and after](questions-jobs.desk.webp)
 
-**questions-name**
+**Saved for later**
 
-![questions-name](questions-name.desk.webp)
+![Saved for later before and after](questions-later.desk.webp)
 
-**questions-none**
+**Review name**
 
-![questions-none](questions-none.desk.webp)
+![Review name before and after](questions-name.desk.webp)
 
-**questions-password**
+**Review complete**
 
-![questions-password](questions-password.desk.webp)
+![Review complete before and after](questions-none.desk.webp)
 
-**questions-refused**
+**Encrypted download**
 
-![questions-refused](questions-refused.desk.webp)
+![Encrypted download before and after](questions-password.desk.webp)
 
-**questions-spoilt**
+**Review refused**
 
-![questions-spoilt](questions-spoilt.desk.webp)
+![Review refused before and after](questions-refused.desk.webp)
 
-**questions-unread**
+**Failed downloads**
 
-![questions-unread](questions-unread.desk.webp)
+![Failed downloads before and after](questions-spoilt.desk.webp)
 
-## Not recognised files
+**Unreadable folders**
 
-**unclear-files**
+![Unreadable folders before and after](questions-unread.desk.webp)
 
-![unclear-files](unclear-files.desk.webp)
+## Unidentified files
 
-**unclear-in-a-folder**
+**Unclear files**
 
-![unclear-in-a-folder](unclear-in-a-folder.desk.webp)
+![Unclear files before and after](unclear-files.desk.webp)
 
-**unclear-look-up**
+**Unclear in a folder**
 
-![unclear-look-up](unclear-look-up.desk.webp)
+![Unclear in a folder before and after](unclear-in-a-folder.desk.webp)
 
-**unclear-no-guess**
+**Unclear look up**
 
-![unclear-no-guess](unclear-no-guess.desk.webp)
+![Unclear look up before and after](unclear-look-up.desk.webp)
 
-**unclear**
+**Unclear no guess**
 
-![unclear](unclear.desk.webp)
+![Unclear no guess before and after](unclear-no-guess.desk.webp)
 
-## Episodes unclear
+**Unclear**
 
-**videos-alike**
+![Unclear before and after](unclear.desk.webp)
 
-![videos-alike](videos-alike.desk.webp)
+## Unidentified episodes
 
-**videos-chosen**
+**Videos alike**
 
-![videos-chosen](videos-chosen.desk.webp)
+![Videos alike before and after](videos-alike.desk.webp)
 
-**videos-many**
+**Videos chosen**
 
-![videos-many](videos-many.desk.webp)
+![Videos chosen before and after](videos-chosen.desk.webp)
 
-**videos**
+**Videos many**
 
-![videos](videos.desk.webp)
+![Videos many before and after](videos-many.desk.webp)
 
-**videos-unknown**
+**Videos**
 
-![videos-unknown](videos-unknown.desk.webp)
+![Videos before and after](videos.desk.webp)
+
+**Videos unknown**
+
+![Videos unknown before and after](videos-unknown.desk.webp)
 
 ## History
 
-**watching-away**
+**Watching away**
 
-![watching-away](watching-away.desk.webp)
+![Watching away before and after](watching-away.desk.webp)
 
-**watching-day**
+**Watching day**
 
-![watching-day](watching-day.desk.webp)
+![Watching day before and after](watching-day.desk.webp)
 
-**watching-nothing**
+**Empty watch history**
 
-![watching-nothing](watching-nothing.desk.webp)
+![Empty watch history before and after](watching-nothing.desk.webp)
 
-**watching-person**
+**Watching person**
 
-![watching-person](watching-person.desk.webp)
+![Watching person before and after](watching-person.desk.webp)
 
-**watching**
+**Watching**
 
-![watching](watching.desk.webp)
+![Watching before and after](watching.desk.webp)
 
-**watching-title**
+**Watching title**
 
-![watching-title](watching-title.desk.webp)
+![Watching title before and after](watching-title.desk.webp)
 
-**watching-whole**
+**Watching whole**
 
-![watching-whole](watching-whole.desk.webp)
+![Watching whole before and after](watching-whole.desk.webp)
 
 ## Setup
 
-**setup-1-owner**
+**Setup 1 owner**
 
-![setup-1-owner](setup-1-owner.desk.webp)
+![Setup 1 owner before and after](setup-1-owner.desk.webp)
 
-**setup-2-folders-looking**
+**Setup 2 folders looking**
 
-![setup-2-folders-looking](setup-2-folders-looking.desk.webp)
+![Setup 2 folders looking before and after](setup-2-folders-looking.desk.webp)
 
-**setup-2-folders-none**
+**Setup 2 folders none**
 
-![setup-2-folders-none](setup-2-folders-none.desk.webp)
+![Setup 2 folders none before and after](setup-2-folders-none.desk.webp)
 
-**setup-2-folders**
+**Setup 2 folders**
 
-![setup-2-folders](setup-2-folders.desk.webp)
+![Setup 2 folders before and after](setup-2-folders.desk.webp)
 
-**setup-2-folders-pick-new**
+**Setup 2 folders pick new**
 
-![setup-2-folders-pick-new](setup-2-folders-pick-new.desk.webp)
+![Setup 2 folders pick new before and after](setup-2-folders-pick-new.desk.webp)
 
-**setup-2-folders-pick-nothing**
+**Setup 2 folders pick nothing**
 
-![setup-2-folders-pick-nothing](setup-2-folders-pick-nothing.desk.webp)
+![Setup 2 folders pick nothing before and after](setup-2-folders-pick-nothing.desk.webp)
 
-**setup-2-folders-pick**
+**Setup 2 folders pick**
 
-![setup-2-folders-pick](setup-2-folders-pick.desk.webp)
+![Setup 2 folders pick before and after](setup-2-folders-pick.desk.webp)
 
-**setup-2-folders-taken**
+**Folder already in use**
 
-![setup-2-folders-taken](setup-2-folders-taken.desk.webp)
+![Folder already in use before and after](setup-2-folders-taken.desk.webp)
 
-**setup-2-naming**
+**Setup 2 naming**
 
-![setup-2-naming](setup-2-naming.desk.webp)
+![Setup 2 naming before and after](setup-2-naming.desk.webp)
 
-**setup-3-media-server**
+**Setup 3 media server**
 
-![setup-3-media-server](setup-3-media-server.desk.webp)
+![Setup 3 media server before and after](setup-3-media-server.desk.webp)
 
-**setup-3-plex-done**
+**Setup 3 plex done**
 
-![setup-3-plex-done](setup-3-plex-done.desk.webp)
+![Setup 3 plex done before and after](setup-3-plex-done.desk.webp)
 
-**setup-3-plex**
+**Setup 3 plex**
 
-![setup-3-plex](setup-3-plex.desk.webp)
+![Setup 3 plex before and after](setup-3-plex.desk.webp)
 
-**setup-3-plex-several**
+**Setup 3 plex several**
 
-![setup-3-plex-several](setup-3-plex-several.desk.webp)
+![Setup 3 plex several before and after](setup-3-plex-several.desk.webp)
 
-**setup-3-plex-waiting**
+**Setup 3 plex waiting**
 
-![setup-3-plex-waiting](setup-3-plex-waiting.desk.webp)
+![Setup 3 plex waiting before and after](setup-3-plex-waiting.desk.webp)
 
-**setup-4-source-done**
+**Setup 4 source done**
 
-![setup-4-source-done](setup-4-source-done.desk.webp)
+![Setup 4 source done before and after](setup-4-source-done.desk.webp)
 
-**setup-4-source-more**
+**Setup 4 source more**
 
-![setup-4-source-more](setup-4-source-more.desk.webp)
+![Setup 4 source more before and after](setup-4-source-more.desk.webp)
 
-**setup-4-source**
+**Setup 4 source**
 
-![setup-4-source](setup-4-source.desk.webp)
+![Setup 4 source before and after](setup-4-source.desk.webp)
 
-**setup-4-source-torrents**
+**Setup 4 source torrents**
 
-![setup-4-source-torrents](setup-4-source-torrents.desk.webp)
+![Setup 4 source torrents before and after](setup-4-source-torrents.desk.webp)
 
-**setup-5-grabber-away**
+**Setup 5 downloader away**
 
-![setup-5-grabber-away](setup-5-grabber-away.desk.webp)
+![Setup 5 downloader away before and after](setup-5-grabber-away.desk.webp)
 
-**setup-5-grabber-done**
+**Setup 5 downloader done**
 
-![setup-5-grabber-done](setup-5-grabber-done.desk.webp)
+![Setup 5 downloader done before and after](setup-5-grabber-done.desk.webp)
 
-**setup-5-grabber**
+**Setup 5 downloader**
 
-![setup-5-grabber](setup-5-grabber.desk.webp)
+![Setup 5 downloader before and after](setup-5-grabber.desk.webp)
 
-**setup-5-grabbers-ours**
+**Setup 5 downloaders ours**
 
-![setup-5-grabbers-ours](setup-5-grabbers-ours.desk.webp)
+![Setup 5 downloaders ours before and after](setup-5-grabbers-ours.desk.webp)
 
-**setup-5-grabbers**
+**Setup 5 downloaders**
 
-![setup-5-grabbers](setup-5-grabbers.desk.webp)
+![Setup 5 downloaders before and after](setup-5-grabbers.desk.webp)
 
-**setup-5-grabber-torrents-more**
+**Setup 5 downloader torrents more**
 
-![setup-5-grabber-torrents-more](setup-5-grabber-torrents-more.desk.webp)
+![Setup 5 downloader torrents more before and after](setup-5-grabber-torrents-more.desk.webp)
 
-**setup-5-grabber-torrents**
+**Setup 5 downloader torrents**
 
-![setup-5-grabber-torrents](setup-5-grabber-torrents.desk.webp)
+![Setup 5 downloader torrents before and after](setup-5-grabber-torrents.desk.webp)
 
-**setup-5-grabber-waits**
+**Setup 5 downloader waits**
 
-![setup-5-grabber-waits](setup-5-grabber-waits.desk.webp)
+![Setup 5 downloader waits before and after](setup-5-grabber-waits.desk.webp)
 
-**setup-5-grabber-wrong**
+**Setup 5 downloader wrong**
 
-![setup-5-grabber-wrong](setup-5-grabber-wrong.desk.webp)
+![Setup 5 downloader wrong before and after](setup-5-grabber-wrong.desk.webp)
 
-**setup-5-usenet-done**
+**Setup 5 usenet done**
 
-![setup-5-usenet-done](setup-5-usenet-done.desk.webp)
+![Setup 5 usenet done before and after](setup-5-usenet-done.desk.webp)
 
-**setup-5-usenet-more**
+**Setup 5 usenet more**
 
-![setup-5-usenet-more](setup-5-usenet-more.desk.webp)
+![Setup 5 usenet more before and after](setup-5-usenet-more.desk.webp)
 
-**setup-5-usenet**
+**Setup 5 usenet**
 
-![setup-5-usenet](setup-5-usenet.desk.webp)
+![Setup 5 usenet before and after](setup-5-usenet.desk.webp)
 
-**setup-5-usenet-wrong**
+**Setup 5 usenet wrong**
 
-![setup-5-usenet-wrong](setup-5-usenet-wrong.desk.webp)
+![Setup 5 usenet wrong before and after](setup-5-usenet-wrong.desk.webp)
 
-**setup-6-quality**
+**Setup 6 quality**
 
-![setup-6-quality](setup-6-quality.desk.webp)
+![Setup 6 quality before and after](setup-6-quality.desk.webp)
 
-**setup-7-languages**
+**Setup 7 languages**
 
-![setup-7-languages](setup-7-languages.desk.webp)
+![Setup 7 languages before and after](setup-7-languages.desk.webp)
 
-**setup-7-subtitles**
+**Setup 7 subtitles**
 
-![setup-7-subtitles](setup-7-subtitles.desk.webp)
+![Setup 7 subtitles before and after](setup-7-subtitles.desk.webp)
 
-**setup-8-done-all**
+**Setup 8 done all**
 
-![setup-8-done-all](setup-8-done-all.desk.webp)
+![Setup 8 done all before and after](setup-8-done-all.desk.webp)
 
-**setup-8-done-keyless**
+**Setup 8 done keyless**
 
-![setup-8-done-keyless](setup-8-done-keyless.desk.webp)
+![Setup 8 done keyless before and after](setup-8-done-keyless.desk.webp)
 
-**setup-8-done**
+**Setup 8 done**
 
-![setup-8-done](setup-8-done.desk.webp)
+![Setup 8 done before and after](setup-8-done.desk.webp)
 
 ## Sign in
 
-**sign-in**
+**Sign in**
 
-![sign-in](sign-in.desk.webp)
+![Sign in before and after](sign-in.desk.webp)
 
-**sign-in-wrong**
+**Sign in wrong**
 
-![sign-in-wrong](sign-in-wrong.desk.webp)
+![Sign in wrong before and after](sign-in-wrong.desk.webp)
 
 ## Settings
 
-**settings-about-newer**
+**Settings about newer**
 
-![settings-about-newer](settings-about-newer.desk.webp)
+![Settings about newer before and after](settings-about-newer.desk.webp)
 
-**settings-about**
+**Settings about**
 
-![settings-about](settings-about.desk.webp)
+![Settings about before and after](settings-about.desk.webp)
 
-**settings-address**
+**Settings address**
 
-![settings-address](settings-address.desk.webp)
+![Settings address before and after](settings-address.desk.webp)
 
-**settings-advanced**
+**Settings advanced**
 
-![settings-advanced](settings-advanced.desk.webp)
+![Settings advanced before and after](settings-advanced.desk.webp)
 
-**settings-away**
+**Settings away**
 
-![settings-away](settings-away.desk.webp)
+![Settings away before and after](settings-away.desk.webp)
 
-**settings-backups-none**
+**No backups yet**
 
-![settings-backups-none](settings-backups-none.desk.webp)
+![No backups yet before and after](settings-backups-none.desk.webp)
 
-**settings-backups**
+**Settings backups**
 
-![settings-backups](settings-backups.desk.webp)
+![Settings backups before and after](settings-backups.desk.webp)
 
-**settings-bare**
+**Settings bare**
 
-![settings-bare](settings-bare.desk.webp)
+![Settings bare before and after](settings-bare.desk.webp)
 
-**settings-connection-gone**
+**Settings connection gone**
 
-![settings-connection-gone](settings-connection-gone.desk.webp)
+![Settings connection gone before and after](settings-connection-gone.desk.webp)
 
-**settings-connection-list**
+**Settings connection list**
 
-![settings-connection-list](settings-connection-list.desk.webp)
+![Settings connection list before and after](settings-connection-list.desk.webp)
 
-**settings-connection-lost**
+**Settings connection lost**
 
-![settings-connection-lost](settings-connection-lost.desk.webp)
+![Settings connection lost before and after](settings-connection-lost.desk.webp)
 
-**settings-connection**
+**Settings connection**
 
-![settings-connection](settings-connection.desk.webp)
+![Settings connection before and after](settings-connection.desk.webp)
 
-**settings-connection-plex**
+**Settings connection plex**
 
-![settings-connection-plex](settings-connection-plex.desk.webp)
+![Settings connection plex before and after](settings-connection-plex.desk.webp)
 
-**settings-connection-remove**
+**Settings connection remove**
 
-![settings-connection-remove](settings-connection-remove.desk.webp)
+![Settings connection remove before and after](settings-connection-remove.desk.webp)
 
-**settings-connection-tried**
+**Settings connection tried**
 
-![settings-connection-tried](settings-connection-tried.desk.webp)
+![Settings connection tried before and after](settings-connection-tried.desk.webp)
 
-**settings-connection-trouble**
+**Settings connection trouble**
 
-![settings-connection-trouble](settings-connection-trouble.desk.webp)
+![Settings connection trouble before and after](settings-connection-trouble.desk.webp)
 
-**settings-connection-waits**
+**Settings connection waits**
 
-![settings-connection-waits](settings-connection-waits.desk.webp)
+![Settings connection waits before and after](settings-connection-waits.desk.webp)
 
-**settings-connect**
+**Settings connect**
 
-![settings-connect](settings-connect.desk.webp)
+![Settings connect before and after](settings-connect.desk.webp)
 
-**settings-connect-source**
+**Settings connect source**
 
-![settings-connect-source](settings-connect-source.desk.webp)
+![Settings connect source before and after](settings-connect-source.desk.webp)
 
-**settings-folders-away**
+**Settings folders away**
 
-![settings-folders-away](settings-folders-away.desk.webp)
+![Settings folders away before and after](settings-folders-away.desk.webp)
 
-**settings-folders**
+**Settings folders**
 
-![settings-folders](settings-folders.desk.webp)
+![Settings folders before and after](settings-folders.desk.webp)
 
-**settings-folders-pick**
+**Confirm or change a folder**
 
-![settings-folders-pick](settings-folders-pick.desk.webp)
+![Confirm or change a folder before and after](settings-folders-mismatch.desk.webp)
 
-**settings-folders-unread**
+**Settings folders pick**
 
-![settings-folders-unread](settings-folders-unread.desk.webp)
+![Settings folders pick before and after](settings-folders-pick.desk.webp)
 
-**settings-key-made**
+**Settings folders unread**
 
-![settings-key-made](settings-key-made.desk.webp)
+![Settings folders unread before and after](settings-folders-unread.desk.webp)
 
-**settings-keys**
+**Settings key made**
 
-![settings-keys](settings-keys.desk.webp)
+![Settings key made before and after](settings-key-made.desk.webp)
 
-**settings-languages-more**
+**Settings keys**
 
-![settings-languages-more](settings-languages-more.desk.webp)
+![Settings keys before and after](settings-keys.desk.webp)
 
-**settings-languages-new**
+**Settings languages more**
 
-![settings-languages-new](settings-languages-new.desk.webp)
+![Settings languages more before and after](settings-languages-more.desk.webp)
 
-**settings-languages**
+**Settings languages new**
 
-![settings-languages](settings-languages.desk.webp)
+![Settings languages new before and after](settings-languages-new.desk.webp)
 
-**settings-list-of-years**
+**Settings languages**
 
-![settings-list-of-years](settings-list-of-years.desk.webp)
+![Settings languages before and after](settings-languages.desk.webp)
 
-**settings-looking-fixed**
+**Settings list of years**
 
-![settings-looking-fixed](settings-looking-fixed.desk.webp)
+![Settings list of years before and after](settings-list-of-years.desk.webp)
 
-**settings-looking-only**
+**Dry run locked**
 
-![settings-looking-only](settings-looking-only.desk.webp)
+![Dry run locked before and after](settings-looking-fixed.desk.webp)
 
-**settings-looking**
+**Dry run enabled**
 
-![settings-looking](settings-looking.desk.webp)
+![Dry run enabled before and after](settings-looking-only.desk.webp)
 
-**settings-order-grabbers**
+**Dry run**
 
-![settings-order-grabbers](settings-order-grabbers.desk.webp)
+![Dry run before and after](settings-looking.desk.webp)
 
-**settings-order**
+**Settings order downloaders**
 
-![settings-order](settings-order.desk.webp)
+![Settings order downloaders before and after](settings-order-grabbers.desk.webp)
 
-**settings-password**
+**Settings order**
 
-![settings-password](settings-password.desk.webp)
+![Settings order before and after](settings-order.desk.webp)
 
-**settings-people-none**
+**Settings password**
 
-![settings-people-none](settings-people-none.desk.webp)
+![Settings password before and after](settings-password.desk.webp)
 
-**settings-people**
+**Settings people none**
 
-![settings-people](settings-people.desk.webp)
+![Settings people none before and after](settings-people-none.desk.webp)
 
-**settings-people-same**
+**Settings people**
 
-![settings-people-same](settings-people-same.desk.webp)
+![Settings people before and after](settings-people.desk.webp)
 
-**settings**
+**Settings people same**
 
-![settings](settings.desk.webp)
+![Settings people same before and after](settings-people-same.desk.webp)
 
-**settings-quality**
+**Settings**
 
-![settings-quality](settings-quality.desk.webp)
+![Settings before and after](settings.desk.webp)
 
-**settings-trouble**
+**Settings quality**
 
-![settings-trouble](settings-trouble.desk.webp)
+![Settings quality before and after](settings-quality.desk.webp)
 
-**settings-usenet-added**
+**Settings trouble**
 
-![settings-usenet-added](settings-usenet-added.desk.webp)
+![Settings trouble before and after](settings-trouble.desk.webp)
 
-**settings-usenet**
+**Settings usenet added**
 
-![settings-usenet](settings-usenet.desk.webp)
+![Settings usenet added before and after](settings-usenet-added.desk.webp)
 
-**settings-usenet-second**
+**Settings usenet**
 
-![settings-usenet-second](settings-usenet-second.desk.webp)
+![Settings usenet before and after](settings-usenet.desk.webp)
 
-**settings-whole**
+**Settings usenet second**
 
-![settings-whole](settings-whole.desk.webp)
+![Settings usenet second before and after](settings-usenet-second.desk.webp)
+
+**Settings whole**
+
+![Settings whole before and after](settings-whole.desk.webp)
