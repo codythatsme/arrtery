@@ -566,3 +566,82 @@ fn a_season_can_be_chosen_and_the_busy_one_comes_first() {
     see(&rt, "9 of 9 here");
     see(&rt, "Fog Signal");
 }
+
+#[test]
+fn import_preview_and_back_do_not_accept_a_library_or_site() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/setup/import", Says::File("import.json")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Import from Sonarr");
+    type_into(&mut rt, "address", "media.example:8989");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    see(&rt, "1 show from Sonarr");
+    press(&mut rt, "button", "Back");
+    assert!(!rt.state.setup.imports.any());
+    assert_eq!(asked(&stage, "/api/setup/import"), 1);
+    assert!(sent(&stage, Method::Put).is_empty());
+    rt.update(|m, _| m.setup_open(Step::Source));
+    settle(&mut rt);
+    press(&mut rt, "button", "Import from Prowlarr");
+    type_into(&mut rt, "address", "media.example:9696");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    press(&mut rt, "button", "Back");
+    assert!(!rt.state.setup.imports.any());
+    assert!(sent(&stage, Method::Put).is_empty());
+}
+
+#[test]
+fn import_review_starts_without_a_backlog_and_preserves_an_explicit_choice() {
+    let scene = proof::scenes().into_iter().find(|s| s.name == "import-tracking").unwrap();
+    let mut rt = scene.app().headless_runtime((PHONE.0, 2000.), Env::new(false, 1.));
+    scene.play(&mut rt);
+    see(&rt, "0 of 3 selected");
+    press_starting(&mut rt, "button", "Review shows");
+    press_starting(&mut rt, "button", "Harbour Lights");
+    see(&rt, "Season 5");
+    press_starting(&mut rt, "switch", "Get 3 missing episodes");
+    press(&mut rt, "button", "Keep selection");
+    press(&mut rt, "button", "Back to tracking");
+    see(&rt, "3 of 3 selected");
+}
+
+#[test]
+fn import_turns_on_dry_run_before_folders_and_applies_only_after_review() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("PUT /api/dry-run", Says::File("dry-run.on.json")),
+        ("POST /api/setup/import", Says::File("import.json")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Import from Sonarr");
+    type_into(&mut rt, "address", "media.example:8989");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    press(&mut rt, "button", "Use 1 show");
+    let puts = sent(&stage, Method::Put);
+    assert_eq!(puts.iter().map(|a| a.path.as_str()).collect::<Vec<_>>(), ["/api/dry-run", "/api/folders"]);
+    assert!(rt.state.setup.imports.any());
+    rt.update(|m, _| m.setup_open(Step::Done));
+    settle(&mut rt);
+    see(&rt, "0 of 3 selected");
+    press(&mut rt, "button", "Keep tracking choices");
+    assert_eq!(asked(&stage, "/api/setup/import"), 1);
+    press(&mut rt, "button", "Open in dry run");
+    let applies = sent(&stage, Method::Post).into_iter().filter(|a| a.path == "/api/setup/import").collect::<Vec<_>>();
+    assert_eq!(applies.len(), 2);
+    let body = applies[1].body.as_ref().unwrap();
+    assert_eq!(body["action"], "apply");
+    assert_eq!(
+        body["choices"][0],
+        serde_json::json!({
+            "ticket":"example","root":"/media/tv","local":"/media/tv","quality":true,"tracking":true,"upcoming":true,
+            "missing":[],"paused":[],"stop_future":[],"relaxed":[],"links":[]
+        })
+    );
+}
