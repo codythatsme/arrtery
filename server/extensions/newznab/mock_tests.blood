@@ -78,3 +78,21 @@ test "two mock sites find the same post, each in its own way, and it is known to
         }
     }
 }
+
+test "an imported Usenet feed follows the download link through its proxy" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            let film = wanted(base, "copperwing", .Film, ["Copperwing"])?
+            provide { Newznab(mock_config(base, "setup-source/1", "mock-preview")) } {
+                let all = all_of(film)?
+                assert !all.is_empty()
+                let .Some(offer) = all.get_view(0) else { return }
+                assert !offer.key.contains("mock-preview")
+                let p = arrtery.Source.fetch(offer.key)?
+                assert p.kind == "application/x-nzb" && p.bytes > 0
+            }
+        }
+    }
+}
