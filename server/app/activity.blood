@@ -307,7 +307,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
     let .Some(o) = OfferCache.of(t.n, now).find({ o => offer_id(o.source, o.offer.key) == p.offer }) else {
         fail ApiError { status: 409, code: "gone", said: "No longer available. Search again.", field: "offer" }
     }
-    if ab.downloader_statuses.is_empty() { fail ApiError { status: 409, code: "no_downloader", said: "No downloader" } }
+    if ab.downloader_statuses.is_empty() { fail ApiError { status: 409, code: "no_downloader", said: "No downloader connected. Add one in Settings." } }
     let read = matcher_of(f)?.read(o.offer.title, o.offer.posted)
     let context = context_of(f, a, all, Purpose { all: [] }, now)?
     if context.no_room_for(core.Candidate { source: o.source, offer: o.offer.clone(), read: read.clone() }) is .Some(full) { fail ApiError { status: 422, code: "no_room", said: full.said, field: "offer" } }
@@ -446,17 +446,20 @@ fn questions() -> http.Response needs { Asking, core.DownloadStore } fails { nat
             .Vanished { downloader, downloads } => {
                 let who = name_in(names, downloader)
                 let mine = running.filter({ o => downloads.contains(o.id) })
-                out.push(QuestionSaid { id: "d${downloader.n}", kind: "downloads", said: "", title: .None, label: .None, name: .Some(who), files: mine.slice(0, std.num.min(mine.len(), 4)).map({ o => o.post.clone() }), count: mine.len(), could_be: [] })
+                let said = if mine.len() == 1 { "The downloader no longer lists this download. Did you remove it?" } else { "The downloader no longer lists these downloads. Did you remove them?" }
+                out.push(QuestionSaid { id: "d${downloader.n}", kind: "downloads", said, title: .None, label: .None, name: .Some(who), files: mine.slice(0, std.num.min(mine.len(), 4)).map({ o => o.post.clone() }), count: mine.len(), could_be: [] })
             }
             .Password { download, post } => {
                 let .Some(o) = running.find({ o => o.id == download }) else { continue }
                 let .Some(f) = store.title_record(o.title)? else { continue }
-                out.push(QuestionSaid { id: "p${download.n}", kind: "password", said: "", title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(post.clone()), files: [], count: 1, could_be: [], download: .Some("o${download.n}") })
+                let said = "Check the download page or file name for the password to unpack this archive."
+                out.push(QuestionSaid { id: "p${download.n}", kind: "password", said, title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(post.clone()), files: [], count: 1, could_be: [], download: .Some("o${download.n}") })
             }
             .Which { download, file } => {
                 let .Some(o) = running.find({ o => o.id == download }) else { continue }
                 let .Some(f) = store.title_record(o.title)? else { continue }
-                out.push(QuestionSaid { id: "e${download.n}-${short_for(file)}", kind: "episode", said: "No episode in the name", title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(core.name_of(file)), files: [], count: 1, could_be: named_units(f, o.units.filter({ u => !o.filled.contains(u) })), download: .Some("o${download.n}") })
+                let said = "The file name has no episode number. Choose the episode that matches this video."
+                out.push(QuestionSaid { id: "e${download.n}-${short_for(file)}", kind: "episode", said, title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(core.name_of(file)), files: [], count: 1, could_be: named_units(f, o.units.filter({ u => !o.filled.contains(u) })), download: .Some("o${download.n}") })
             }
         }
     }
@@ -464,7 +467,8 @@ fn questions() -> http.Response needs { Asking, core.DownloadStore } fails { nat
     for r in store.roots()? {
         let gone = store.vanished(r.id)?
         if gone.is_empty() { continue }
-        out.push(QuestionSaid { id: "f${r.id}", kind: "files", said: "${gone.len()} ${if gone.len() == 1 { "video" } else { "videos" }} missing", title: .None, label: .None, name: .Some(r.path.clone()), files: gone.slice(0, std.num.min(gone.len(), 4)).map({ f => core.name_of(f.place.path) }), count: gone.len(), could_be: [] })
+        let said = "${gone.len()} ${if gone.len() == 1 { "video" } else { "videos" }} missing. If the disk is offline, reconnect it and wait for the files to return."
+        out.push(QuestionSaid { id: "f${r.id}", kind: "files", said, title: .None, label: .None, name: .Some(r.path.clone()), files: gone.slice(0, std.num.min(gone.len(), 4)).map({ f => core.name_of(f.place.path) }), count: gone.len(), could_be: [] })
     }
     out.append_move(unread_folders()?)
     for n in store.asked_names()? {
@@ -490,7 +494,7 @@ fn spoilt() -> Vec<QuestionSaid> needs { Asking } fails { native.DbError } {
         // Which ones they were, the last first. What exactly was wrong with each is in the news.
         let names: Vec<str> = []
         for o in store.spoilt_posts(f.title.id, 4)? { names.push(o.clone()) }
-        out.push(QuestionSaid { id: "w$t", kind: "spoilt", said: "${x.copies} bad copies", title: .Some(title_ref(f)), label: label_for(f, r.units), name: .None, files: names, count: x.copies, could_be: [] })
+        out.push(QuestionSaid { id: "w$t", kind: "spoilt", said: "${x.copies} copies failed. Try another copy now or wait for the next search.", title: .Some(title_ref(f)), label: label_for(f, r.units), name: .None, files: names, count: x.copies, could_be: [] })
     }
     out
 }
@@ -505,7 +509,9 @@ fn unread_folders() -> Vec<QuestionSaid> needs { native.Db } fails { native.DbEr
         for t in waits.slice(0, std.num.min(waits.len(), 3)) { if store.title_record(t)? is .Some(f) { names.push(f.title.name.title.clone()) } }
         let rest = waits.len() - names.len()
         let which = if rest > 0 { "${std.text.join(names, ", ")} and $rest more" } else if names.len() > 1 { "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}" } else { std.text.join(names, "") }
-        out.push(QuestionSaid { id: "b${r.id}", kind: "unread", said: "May hold $which", title: .None, label: .None, name: .Some(r.path.clone()), files: open.slice(0, std.num.min(open.len(), 4)), count: open.len(), could_be: [] })
+        let folders = if open.len() == 1 { "This folder" } else { "These folders" }
+        let said = "$folders may contain $which. Downloads are paused to avoid duplicates."
+        out.push(QuestionSaid { id: "b${r.id}", kind: "unread", said, title: .None, label: .None, name: .Some(r.path.clone()), files: open.slice(0, std.num.min(open.len(), 4)), count: open.len(), could_be: [] })
     }
     out
 }

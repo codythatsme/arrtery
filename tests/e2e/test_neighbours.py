@@ -85,7 +85,7 @@ class Unreadable(Neighbours):
         q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], what="a question")[0]
         self.assertEqual((q["files"], q["count"], q["id"]), (["Kids"], 1, "bfilms"))
         self.assertEqual(set(q), set(next(x for x in json.loads((ROOT / "contract" / "questions.json").read_text())["questions"] if x["kind"] == "unread")))
-        self.assertIn("May hold Slow Thunder", q["said"])
+        self.assertIn("may contain Slow Thunder", q["said"])
         self.assertIn("Folder “Kids” is unreadable", self.units(id)[""]["said"])
         self.assertEqual(len([n for n in self.news() if "in “Kids”, which cannot be read" in n]), 1)
         self.never(lambda: self.added(), wait=4)

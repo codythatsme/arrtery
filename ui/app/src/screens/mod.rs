@@ -55,7 +55,7 @@ fn waiting(m: &Model, l: &Theme) -> El {
                 .max_w(460.0)
                 .gap(16.0)
                 .child(notice(l, "said", None, &why.said()))
-                .child(row().w_full().justify_center().gap(10.0).items_center().child(beat(l)).child(l.small("Connecting").nowrap()))
+                .child(row().w_full().justify_center().gap(10.0).items_center().child(beat(l)).child(l.small("Retrying…").nowrap()))
                 .transition(Transition::opacity()),
         ),
     }

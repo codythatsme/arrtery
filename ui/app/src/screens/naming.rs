@@ -146,7 +146,9 @@ fn look_up(m: &Model, l: &Theme) -> El {
         return page;
     }
     match (&m.finds.value, &m.finds.failed) {
-        (Some(finds), _) if finds.found.is_empty() && !finds.looking => page.child(l.soft("No matches")),
+        (Some(finds), _) if finds.found.is_empty() && !finds.looking => {
+            page.child(l.soft("No matches. Check the spelling or try fewer words."))
+        }
         (Some(finds), _) => {
             let mut grid = col().role("list").label("Films and shows").w_full().gap(20.0);
             for line in finds.found.iter().take(12).collect::<Vec<_>>().chunks(columns) {
