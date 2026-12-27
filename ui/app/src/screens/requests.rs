@@ -48,7 +48,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let unbuilt = m.wants.failed.as_ref().is_some_and(Failure::unbuilt);
     let voice = match wants.as_slice() {
         [] if m.wants.value.is_none() && !unbuilt => String::new(),
-        [] => "No requests".into(),
+        [] => "No requests pending".into(),
         some => words::count(some.len() as i64, "request"),
     };
     let mut left = col().key("wants").w_full().max_w(720.0).gap(if l.wide { 36.0 } else { 28.0 });
@@ -56,11 +56,14 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         left = left.child_if((!unbuilt).then(|| missing(l, m.wants.failed.as_ref())));
     } else if wants.is_empty() {
         // Until something is connected nobody can ask.
-        let can = m.health.value.as_ref().is_none_or(|h| h.connections.iter().any(|c| c.role == Role::Requests));
-        left = left.child_if((!can).then(|| {
-            let connect = Button::new("connect", "Connect watchlists", Loud::Main).small();
-            row().w_full().child(connect.go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Connect(Role::Requests)), tx)))
-        }));
+        if let Some(health) = &m.health.value {
+            let connected = health.connections.iter().any(|c| c.role == Role::Requests);
+            left = left.child(l.soft("People can request films and shows by adding them to a connected watchlist.").max_w(460.0));
+            left = left.child_if((!connected).then(|| {
+                let connect = Button::new("connect", "Connect watchlists", Loud::Main).small();
+                row().w_full().child(connect.go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Connect(Role::Requests)), tx)))
+            }));
+        }
     } else {
         let mut list = col().role("list").label("Requests").w_full().gap(if l.wide { 32.0 } else { 26.0 });
         for (i, w) in wants.into_iter().enumerate() {

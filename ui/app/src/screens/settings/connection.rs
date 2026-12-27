@@ -108,7 +108,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
     let gone = |body: El, ask: &str| Page { key: key.clone(), ask: ask.into(), why: String::new(), body, main: None, skip: None };
     let Some(all) = &m.connections.value else { return gone(missing(l, m.connections.failed.as_ref()), "Settings") };
     let Some(it) = all.connections.iter().find(|c| c.id == id) else {
-        return gone(col(), "Not connected");
+        return gone(col().child(l.soft("This connection has been removed. You can add it again in Settings.")), "Connection removed");
     };
     let health = m.health.value.as_ref().and_then(|h| h.connections.iter().find(|c| c.id == id));
     let snag = health.map_or(it.snag.as_ref(), |h| h.snag.as_ref());

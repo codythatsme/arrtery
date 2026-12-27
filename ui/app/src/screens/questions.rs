@@ -39,14 +39,14 @@ impl Question {
     /// What is the matter, in a few words.
     fn state(&self) -> &'static str {
         match self.kind {
-            Doubt::Password => "Password needed",
+            Doubt::Password => "Encrypted download",
             Doubt::Name if self.is_film() => "Film unclear",
             Doubt::Episode | Doubt::Name => videos::unclear(1),
-            Doubt::Downloads if self.count == 1 => "Download gone",
-            Doubt::Downloads => "Downloads gone",
-            Doubt::Files if self.count == 1 => "File gone",
-            Doubt::Files => "Files gone",
-            Doubt::Spoilt => "Keeps failing",
+            Doubt::Downloads if self.count == 1 => "Missing download",
+            Doubt::Downloads => "Missing downloads",
+            Doubt::Files if self.count == 1 => "Missing file",
+            Doubt::Files => "Missing files",
+            Doubt::Spoilt => "Failed downloads",
             Doubt::Unread if self.count == 1 => "Folder unreadable",
             Doubt::Unread => "Folders unreadable",
             Doubt::Other => "Reload needed",
@@ -79,12 +79,13 @@ impl Asked<'_> {
                 let about = match q.kind {
                     Doubt::Name if q.is_film() => q.title.as_ref().map(words::with_year).unwrap_or_default(),
                     Doubt::Downloads => q.name.clone().unwrap_or_default(),
-                    Doubt::Password | Doubt::Episode | Doubt::Name | Doubt::Spoilt if q.title.is_some() => what,
+                    Doubt::Password => format!("Enter the password to unpack “{what}”."),
+                    Doubt::Episode | Doubt::Name | Doubt::Spoilt if q.title.is_some() => what,
                     _ => q.said.clone(),
                 };
                 (q.state().into(), about)
             }
-            Asked::Folder(u) => ("Not recognised".into(), format!("“{}”", u.name)),
+            Asked::Folder(u) => ("Unidentified title".into(), format!("“{}” — {}", u.name, u.said)),
             Asked::Videos(e, _) => {
                 let videos = words::count(e.videos as i64, "video");
                 (videos::unclear(e.videos).into(), format!("{} · {videos}", videos::named(&e.title.title, e.season)))
@@ -201,8 +202,22 @@ pub fn way_in(m: &Model, l: &Look, but: &[String]) -> Option<El> {
     let n = (titles.len() + others) as u64 + more;
     let (mut title, mut said) = first.in_short();
     if n > 1 {
-        said = format!("{title}: {said}");
-        title = words::count(n as i64, "question");
+        let identifying = all.iter().all(|item| match item {
+            Asked::Waiting(q) => matches!(q.kind, Doubt::Episode | Doubt::Name),
+            Asked::Folder(_) | Asked::Videos(..) => true,
+        });
+        if identifying {
+            title = if more == 0 && all.iter().all(|item| matches!(item, Asked::Videos(..))) {
+                format!("{} shows with unidentified episodes", words::thousands(n as i64))
+            } else {
+                words::count(n as i64, "unidentified title")
+            };
+        } else {
+            if !matches!(first, Asked::Waiting(q) if q.kind == Doubt::Password) {
+                said = format!("{title}: {said}");
+            }
+            title = format!("{} to review", words::count(n as i64, "item"));
+        }
     }
     Some(leads(l, "questions", &title, &said, Route::Questions).max_w(720.0))
 }
@@ -232,7 +247,7 @@ pub fn view(m: &Model, l: &Look) -> El {
         if coming(m.questions.value.is_none(), m.questions.failed.as_ref()) {
             return sheet(col().gap(20.0).child(way).child(missing(l, m.questions.failed.as_ref())));
         }
-        let voice = if m.hand.put_off.is_empty() || m.asked().is_empty() { "All answered" } else { "Rest postponed" };
+        let voice = if m.hand.put_off.is_empty() || m.asked().is_empty() { "Review complete" } else { "Saved for later" };
         let home = Button::new("main", "Done", Loud::Main).go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Home, tx));
         return sheet(col().gap(18.0).child(way).child(l.voice(voice)).child(row().pt(8.0).child(home)));
     };
@@ -359,12 +374,12 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
                 l,
                 "Answers",
                 [
-                    answer(l, "no", "Get again", None, tell(Answer::Removed(false))),
+                    answer(l, "no", "Get again", Some("Retry the same downloads"), tell(Answer::Removed(false))),
                     answer(
                         l,
                         "yes",
                         if q.count == 1 { "I removed it" } else { "I removed them" },
-                        Some("Gets other copies"),
+                        Some("Look for other copies instead"),
                         tell(Answer::Removed(true)),
                     ),
                 ],
@@ -378,8 +393,14 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
                 l,
                 "Answers",
                 [
-                    answer(l, "no", "Wait for them", None, tell(Answer::Removed(false))),
-                    answer(l, "yes", "I removed them", Some("Not fetched again"), tell(Answer::Removed(true))),
+                    answer(l, "no", if q.count == 1 { "Wait for it" } else { "Wait for them" }, None, tell(Answer::Removed(false))),
+                    answer(
+                        l,
+                        "yes",
+                        if q.count == 1 { "I removed it" } else { "I removed them" },
+                        Some("Remove from the library without downloading again"),
+                        tell(Answer::Removed(true)),
+                    ),
                 ],
             )],
             never: None,

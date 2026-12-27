@@ -108,19 +108,26 @@ fn remove(m: &Model, l: &Look, t: &TitleDetail) -> Page {
         body = body.gap(12.0).child(row().w_full().child(forget("Remove, keep files", Loud::Main)));
         body = body.child(if m.asking.sure {
             let gone = if film { space.clone() } else { format!("{}, {space}", words::count(i64::from(t.here), "episode")) };
-            col().key("sure").w_full().gap(12.0).pt(8.0).pb(16.0).child(notice(l, "warning", Some("Delete for good?"), &gone)).child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(8.0)
-                    .child(
-                        Button::new("yes", "Delete", Loud::Main)
-                            .small()
-                            .busy(busy)
-                            .go(l, move |m: &mut Model, tx: &mut Tx| m.remove_title(id, true, tx)),
-                    )
-                    .child(Button::new("no", "Cancel", Loud::Soft).small().go(l, |m: &mut Model| m.asking.sure = false)),
-            )
+            col()
+                .key("sure")
+                .w_full()
+                .gap(12.0)
+                .pt(8.0)
+                .pb(16.0)
+                .child(notice(l, "warning", Some("Delete files?"), &format!("{gone} will be permanently deleted.")))
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(8.0)
+                        .child(
+                            Button::new("yes", "Delete", Loud::Main)
+                                .small()
+                                .busy(busy)
+                                .go(l, move |m: &mut Model, tx: &mut Tx| m.remove_title(id, true, tx)),
+                        )
+                        .child(Button::new("no", "Cancel", Loud::Soft).small().go(l, |m: &mut Model| m.asking.sure = false)),
+                )
         } else {
             let ask = Button::new("delete", "Remove and delete files", Loud::Soft).full(!l.wide).go(l, |m: &mut Model, tx: &mut Tx| {
                 m.asking.sure = true;
@@ -231,9 +238,9 @@ fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
             if it.is_some_and(|u| u.file.is_some()) {
                 body = body.child(l.soft("Taking another deletes your copy"));
             }
-            if o.offers.is_empty() && !o.looking {
-                let next = it.and_then(|u| u.next_try).map(|at| format!(" · next search {}", words::until(at, m.clock, now)));
-                body = body.child(empty(l, &format!("None available{}", next.unwrap_or_default())));
+            if o.offers.is_empty() && !o.looking && o.snag.is_none() {
+                let next = it.and_then(|u| u.next_try).map(|at| format!(" The next search is {}.", words::until(at, m.clock, now)));
+                body = body.child(empty(l, &format!("No copies found.{}", next.unwrap_or_default())));
             }
             // Beside one that is here or on its way, the best of the others is only that.
             let any = o.offers.iter().any(|x| matches!(x.verdict, Verdict::Coming | Verdict::Here));

@@ -444,7 +444,7 @@ fn locked_order() -> String {
     order["label"] = serde_json::Value::Null;
     order["name"] = q["name"].clone();
     order["snag"] = serde_json::Value::Null;
-    order["said"] = "Password needed".into();
+    order["said"] = "A password is required to unpack this download.".into();
     orders["now"].as_array_mut().unwrap().push(order);
     orders["next"].as_array_mut().unwrap().pop();
     orders.to_string()
@@ -835,6 +835,7 @@ pub fn scenes() -> Vec<Scene> {
             .tall(1400.0, 1000.0),
         Scene::new("requests-away", Route::Requests).with("GET /api/wants", Says::Nothing),
         Scene::new("requests-none", Route::Requests).with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
+        Scene::new("requests-disconnected", Route::Requests).with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())).with("GET /api/health", Says::Body(200, r#"{"connections":[],"roots":[],"backups":{"last":null,"snag":null}}"#.into())).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())),
         Scene::new("requests-later", Route::Requests).with("GET /api/wants", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
         Scene::new("activity-later", Route::Activity).with("GET /api/orders", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
         Scene::new("requests-answered", Route::Requests).act(|m, tx| m.answer(71, true, tx)),
@@ -915,6 +916,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connect", Route::Setting(Corner::Connect(Role::MediaServer))),
         Scene::new("settings-connect-source", Route::Setting(Corner::Connect(Role::Source))),
         Scene::new("settings-folders", Route::Setting(Corner::Folders)),
+        Scene::new("settings-folders-mismatch", Route::Setting(Corner::Folders)).with("GET /api/recognition", Says::Body(200, odd_folders())),
         Scene::new("settings-folders-away", Route::Setting(Corner::Folders)).with("GET /api/health", Says::File("health.trouble.json")).act(|m, _| m.desk.sure = Some("anew-shows".into())),
         Scene::new("settings-folders-unread", Route::Setting(Corner::Folders)).with("GET /api/folders", Says::File("folders.unread.json")),
         Scene::new("settings-folders-pick", Route::Setting(Corner::Folders)).act(|m, _| m.pick(Kind::Film, None)),

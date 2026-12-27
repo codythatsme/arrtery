@@ -5,7 +5,6 @@ use crate::form::Maybe;
 use crate::look::parts::{hair, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
-use crate::words;
 use rune::{El, Icon, ScrollSpec, Transition, Tx, col, el, row, text};
 
 static PLACES: [(Route, &str, &Icon); 5] = [
@@ -65,9 +64,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 
 /// What is on screen is not the newest: why, and from when it is. One quiet line above the page.
 fn old(m: &Model, l: &Look) -> Option<El> {
-    let (what, since) = m.stale()?;
-    let from = since.map_or_else(String::new, |at| format!(" · as of {}", words::time(at, m.clock)));
-    let words = l.small_strong(format!("{what}{from}")).grow(1.0).shrink();
+    let words = l.small_strong(m.stale()?).grow(1.0).shrink();
     let line = row().w_full().px(l.margin()).py(9.0).gap(10.0).child(sign(&icons::NOTICE, 18.0, l.c.amber)).child(words);
     Some(col().key("old").role("status").live_region(rune::LiveRegion::Polite).w(l.width).fill(l.c.wash).child(line))
 }

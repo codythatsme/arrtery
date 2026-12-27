@@ -5,9 +5,9 @@ use crate::api::Failure;
 use crate::api::asks::{self, Answer, Word};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Field, Loud, chip, chips, hair, notice, sign};
+use crate::look::parts::{Button, Field, Loud, chip, chips, hair, leads, notice, sign};
 use crate::look::{Look, icons, type_};
-use crate::model::{Model, Slot, to_field};
+use crate::model::{Corner, Model, Route, Slot, to_field};
 use crate::words;
 use rune::{El, Icon, TextEdit, Tx, col, row, text};
 
@@ -26,8 +26,6 @@ pub struct Draft {
     pub deaf: Option<Deaf>,
     pub foreign: Option<bool>,
     pub only_new: Option<bool>,
-    /// They chose the folder that the other kind has already.
-    pub taken: bool,
     pub busy: bool,
     pub wrong: Option<Failure>,
 }
@@ -49,29 +47,27 @@ fn root(kind: Kind) -> &'static str {
     if kind == Kind::Show { "tv" } else { "films" }
 }
 
-/// Somebody chose the two folders the wrong way round, as far as anybody can tell from what is in them. It is asked in
-/// place of what each of the things in them is.
+/// The scan pauses for a suspected mismatch. Only the owner can confirm what belongs in a folder.
+fn mismatch(m: &Model, kind: Kind) -> bool {
+    m.recognition.value.as_ref().is_some_and(|r| r.odd.iter().any(|id| id == root(kind)))
+}
+
 pub fn odd(m: &Model, l: &Look) -> Option<El> {
-    let odd = &m.recognition.value.as_ref()?.odd;
-    let kind = if odd.iter().any(|o| o == "films") { Kind::Film } else { Kind::Show };
-    if odd.is_empty() {
-        return None;
-    }
-    let (what, looks) = if kind == Kind::Film { ("films", "shows") } else { ("shows", "films") };
-    let name = m.folder(kind).and_then(|f| f.path.rsplit('/').next().filter(|n| !n.is_empty()).map(|n| format!("“{n}”")));
-    let both = m.folder(Kind::Show).is_some() && m.folder(Kind::Film).is_some();
-    let said = format!("{} holds {looks}, not {what}", name.unwrap_or_else(|| "A folder".into()));
-    let swap = if both { "Swap folders".to_owned() } else { format!("Use for {looks}") };
-    Some(
-        col().key("odd").w_full().max_w(720.0).gap(12.0).child(notice(l, "said", Some("Wrong folder"), &said)).child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .child(Button::new("swap", swap, Loud::Main).small().busy(m.draft.busy).go(l, |m: &mut Model| m.swap_folders()))
-                .child(Button::new("right", "Keep", Loud::Soft).small().go(l, move |m: &mut Model| m.folder_is_right(kind))),
-        ),
-    )
+    let films = mismatch(m, Kind::Film);
+    let shows = mismatch(m, Kind::Show);
+    let why = match (films, shows) {
+        (true, true) => "The films and shows folders appear to be reversed.",
+        (true, false) => "The films folder appears to contain shows.",
+        (false, true) => "The shows folder appears to contain films.",
+        (false, false) => return None,
+    };
+    let said = format!("{why} Check your folders in Settings to resume scanning.");
+    let warning = if m.setup.at == Some(Step::Done) {
+        notice(l, "odd", Some("Scan paused"), &said)
+    } else {
+        leads(l, "odd", "Scan paused", &said, Route::Setting(Corner::Folders))
+    };
+    Some(warning.max_w(720.0))
 }
 
 impl Model {
@@ -177,7 +173,6 @@ impl Model {
     }
     fn tell_folders(&mut self, kind: Kind, path: Option<String>, word: Word) {
         let other = self.folder(if kind == Kind::Show { Kind::Film } else { Kind::Show }).map(|f| f.path.clone());
-        self.draft.taken = path.is_some() && path == other;
         let (tv, films) = if kind == Kind::Show { (path, other) } else { (other, path) };
         self.send_folders(tv, films, word);
     }
@@ -194,13 +189,6 @@ impl Model {
             }
             m.load(asks::folders(), |m| &mut m.folders);
         });
-    }
-    /// Shows where the films were, and the other way round.
-    pub fn swap_folders(&mut self) {
-        let of = |kind| self.folder(kind).map(|f| f.path.clone());
-        let (tv, films) = (of(Kind::Film), of(Kind::Show));
-        self.draft.taken = false;
-        self.send_folders(tv, films, Word::Nothing);
     }
     fn send_folders(&mut self, tv: Option<String>, films: Option<String>, word: Word) {
         self.draft.busy = true;
@@ -324,16 +312,20 @@ pub fn folders(m: &Model, l: &Look) -> El {
         let field = if kind == Kind::Show { "tv" } else { "films" };
         if let Some(why) = m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)) {
             whole = whole.child(notice(l, "said", None, &why.said()));
-            if m.draft.taken && folder.is_some() {
-                whole = whole
-                    .child(row().child(Button::new("swap", "Swap folders", Loud::Soft).small().go(l, |m: &mut Model| m.swap_folders())));
-            }
         } else if let Some(said) = folder.and_then(|f| f.said.as_deref()) {
             whole = whole.child(notice(l, "said", None, said));
         } else if folder.is_some_and(|f| !f.there) {
-            whole = whole.child(notice(l, "said", None, "Folder missing"));
+            whole = whole.child(notice(l, "said", None, "Folder missing. Reconnect the disk or choose another folder."));
         } else if folder.is_some_and(|f| !f.writable) && !m.dry_run_on() {
-            whole = whole.child(notice(l, "said", None, "No permission to write here"));
+            whole = whole.child(notice(l, "said", None, "No permission to write here. Grant write access to the account running arrtery."));
+        }
+        if folder.is_some_and(|f| f.there) && mismatch(m, kind) {
+            let (expected, other) = if kind == Kind::Film { ("films", "shows") } else { ("shows", "films") };
+            let why = format!("This folder appears to contain {other}. Choose another folder or confirm it’s for {expected}.");
+            let confirm = Button::new("confirm", format!("Keep for {expected}"), Loud::Soft).small().busy(m.draft.busy);
+            whole = whole
+                .child(notice(l, "mismatch", Some("Scan paused"), &why))
+                .child(row().child(confirm.go(l, move |m: &mut Model| m.folder_is_right(kind))));
         }
         if let Some(u) = folder.filter(|f| f.there).and_then(|f| f.unread.as_ref()) {
             whole = whole.child(notice(l, "unread", None, &u.said));
