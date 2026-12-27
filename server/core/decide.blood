@@ -7,6 +7,7 @@ namespace core
 /// What a post's name was understood to mean. `parse` makes these; this is all that deciding needs from it.
 @derive(Eq, Show) pub struct Match {
     sure: Sure
+    pack: bool = false
     units: Vec<UnitId> = []               // every unit it holds, wanted or not
     resolution: Option<Resolution> = .None            // `.None`: the name does not say
     repack: u32 = 0                       // 1 for a first repair of the same thing, 2 for the next
@@ -300,6 +301,13 @@ fn SearchContext.judge(b: SearchContext, at: u64, c: Candidate, paces: Vec<Pace>
             return v
         }
     }
+    if !b.title.hold.is_empty() { v.no.push(.Other { said: b.title.hold.clone() }) }
+    if b.title.selected && (r.pack || r.units.len() != 1 || r.units.any({ id => !b.units.any({ u => u.id == id && !u.excluded }) })) {
+        v.no.push(.Other { said: "Outside the imported selection" })
+    }
+    if !b.title.allowed.is_empty() && !(r.resolution is .Some(l) && b.title.allowed.contains(l.text())) {
+        v.no.push(.Other { said: "Outside the allowed resolutions" })
+    }
     let held = b.really_in(c)
     if held.is_empty() {
         v.no.push(if r.units.is_empty() { No.Other { said: "Episodes unknown" } } else { No.TooEarly })
@@ -389,7 +397,7 @@ fn SearchContext.weigh_resolution(b: SearchContext, c: Candidate, held: Vec<Unit
     }
     let far = distance(want, has)
     if has is .Some(l) && step_of(l) > step_of(want) {
-        if l == .P1080 { v.why.push(.StandIn { resolution: has }) } else { v.no.push(.WrongResolution { resolution: l }) }
+        if (l == .P1080 && want == .P720) || b.title.allowed.contains(l.text()) { v.why.push(.StandIn { resolution: has }) } else { v.no.push(.WrongResolution { resolution: l }) }
         return far
     }
     let out = b.came_out(held)
