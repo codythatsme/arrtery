@@ -8,10 +8,12 @@
 #   ~/.local/share/arrtery/arrtery-0.1.0-linux-x86_64    and ~/.local/bin/arrtery leads there
 #   /opt/arrtery/arrtery-0.1.0-linux-x86_64              and /usr/local/bin/arrtery, when root runs it
 #
-# Nothing is started, nothing else is changed, and what arrtery knows (~/.arrtery) is not touched. With `--help` it says what
-# else it can do.
+# The version that was there before stays until the next one, because it may be running. Nothing is started, nothing else is
+# changed, and what arrtery knows (~/.arrtery) is not touched. With `--help` it says what else it can do.
 #
 # The checksum comes from the same place as the archive. It shows a download that broke off on the way, and not who made it.
+#
+# Settings, About updates an arrtery that is here already. server/app/installation.blood has to know these places.
 set -eu
 
 repo=codythatsme/arrtery
@@ -135,26 +137,34 @@ main() {
     fail "it does not run here: $(tail -n 1 "$work/said")"
   fi
 
-  # Which one was there before: it goes on running until it is started again.
+  # Which one was there before. It goes on running until it is started again, and has its pages in its folder.
   before=''
   if [ -L "$link" ] && [ -e "$link" ]; then before=$(basename "$(dirname "$(readlink "$link")")"); fi
   if [ -e "$link" ] && [ ! -L "$link" ]; then fail "$link is there already, and is not something this script made."; fi
   # Again the same version: what is there may be in use, so it is moved aside and not emptied.
   if [ -d "$base/$name" ]; then mv "$base/$name" "$work/old"; fi
   mv "$work/files/$name" "$base/$name"
-  ln -s "$base/$name/arrtery" "$work/link"
-  mv -f "$work/link" "$link"
-  for old in "$base"/arrtery-*; do
-    if [ "$(basename "$old")" != "$name" ]; then rm -rf "$old"; fi
-  done
+  # Beside the link, so that at any moment there is the one or the other.
+  rm -f "$(dirname "$link")/.arrtery.new"
+  ln -s "$base/$name/arrtery" "$(dirname "$link")/.arrtery.new"
+  mv -f "$(dirname "$link")/.arrtery.new" "$link"
+  if [ "$before" != "$name" ]; then
+    for old in "$base"/arrtery-*; do
+      case ${old##*/} in "$name" | "$before") ;; *) rm -rf "$old" ;; esac
+    done
+  fi
 
   say ""
   head -n 1 "$work/said"
   say "is in $base/$name, and $link leads there."
   if [ -n "$before" ] && [ "$before" != "$name" ]; then
     say ""
-    say "If arrtery is running, it goes on as the old one until it is started again:"
-    if [ "$(uname -s)" = Darwin ]; then say "  launchctl kickstart -k gui/$(id -u)/arrtery"; else say "  sudo systemctl restart arrtery"; fi
+    unit=$(service)
+    case $unit in
+      '') say "If arrtery is running, stop it and start it again. Until then it goes on as the old one." ;;
+      *.plist) say "arrtery goes on as the old one until it is started again:"; say "  launchctl kickstart -k gui/$(id -u)/arrtery" ;;
+      *) say "arrtery goes on as the old one until it is started again:"; say "  sudo systemctl restart arrtery" ;;
+    esac
     return
   fi
   say ""

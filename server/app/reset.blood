@@ -27,7 +27,12 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: HashCost) -> u8 nee
     let typed = if stdin { first_line()? } else { "" }
     try {
         provide { native.Db.Open("$home/arrtery.db", .{ readers: 1 }) } {
-            if !store.is_laid_out()? { fail StartupError { said: "$home/arrtery.db is not compatible with this version." } }
+            match store.state(store.schema())? {
+                .Current => {}
+                .Older { .. } => fail StartupError { said: "The database is from version ${store.used_by()}. Start arrtery once to upgrade it." }
+                .Newer { by } => fail StartupError { said: is_newer_said("$home/arrtery.db", by) }
+                .Empty | .Foreign => fail StartupError { said: "$home/arrtery.db is not a database arrtery can use." }
+            }
             let .Some(owner) = store.owner()? else { fail StartupError { said: "No owner yet. Start arrtery and open it in a browser within an hour." } }
             let password = if stdin { typed.clone() } else { made_up()? }
             let why = weak(password, owner.name)

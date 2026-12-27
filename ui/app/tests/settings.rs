@@ -3,11 +3,12 @@
 mod common;
 
 use arrtery_app::api::asks::Method;
+use arrtery_app::api::events::{Event, LOST};
 use arrtery_app::api::types::{Approve, Role};
-use arrtery_app::model::{Corner, Route};
+use arrtery_app::model::{Corner, Model, Route};
 use arrtery_app::proof::{Says, Stage, settle};
 use common::*;
-use rune::TextEdit;
+use rune::{Runtime, TextEdit};
 use serde_json::json;
 
 const TWO: &str = r#"{"connections":[
@@ -572,7 +573,62 @@ fn a_newer_version_is_told_only_to_whoever_wants_to_hear_of_it() {
     press_starting(&mut rt, "switch", "Check for updates");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"tell": true}));
     see(&rt, "arrtery 0.2.0 available");
-    see(&rt, "docker compose pull");
+}
+
+#[test]
+fn the_update_button_asks_for_the_version_on_screen_and_shows_the_progress() {
+    let stage = Stage::new(&[("GET /api/updates", Says::File("updates.newer.json"))]);
+    let mut rt = open(&stage, Route::Setting(Corner::About));
+    press(&mut rt, "button", "Update");
+    let ask = sent(&stage, Method::Post).pop().unwrap();
+    assert_eq!((ask.path.as_str(), ask.body.unwrap()), ("/api/updates", serde_json::json!({"version": "0.2.0"})));
+    see(&rt, "Downloading 40%");
+    let has =
+        |rt: &Runtime<Model>, name: &str| rt.elements().iter().any(|e| e.role == "button" && e.accessible_name.as_deref() == Some(name));
+    assert!(!has(&rt, "Update"), "one is under way");
+
+    for (progress, words) in [
+        (r#"{"step":"checking","percent":null,"files":null}"#, "Checking"),
+        (r#"{"step":"waiting","percent":null,"files":1}"#, "Waiting for 1 file"),
+        (r#"{"step":"restarting","percent":null,"files":null}"#, "Restarting"),
+        (r#"{"step":"something new","percent":null,"files":null}"#, "Updating"),
+    ] {
+        let mut said = example("updates.downloading.json");
+        said["progress"] = serde_json::from_str(progress).unwrap();
+        stage.say("GET /api/updates", Says::Body(200, said.to_string()));
+        rt.update(|m, _| m.heard(changed("\"updates\"")));
+        settle(&mut rt);
+        see(&rt, words);
+    }
+    // Its last word does not always arrive before the line breaks.
+    stage.say("GET /api/updates", Says::File("updates.downloading.json"));
+    rt.update(|m, _| m.heard(changed("\"updates\"")));
+    settle(&mut rt);
+    see(&rt, "Downloading 40%");
+    rt.update(|m, _| m.heard(Some(Event { name: LOST.into(), data: String::new() })));
+    settle(&mut rt);
+    see(&rt, "Restarting");
+}
+
+#[test]
+fn an_update_that_failed_says_why_and_can_be_tried_again() {
+    let stage = Stage::new(&[("GET /api/updates", Says::File("updates.failed.json"))]);
+    let mut rt = open(&stage, Route::Setting(Corner::About));
+    see(&rt, "Update failed");
+    see(&rt, "The download is damaged: wrong checksum");
+    stage.say("POST /api/updates", no(409, "not_the_newest", "Version 0.2.0 is not available"));
+    press(&mut rt, "button", "Update");
+    see(&rt, "Version 0.2.0 is not available");
+    press(&mut rt, "button", "Update");
+    assert_eq!(sent(&stage, Method::Post).len(), 2);
+}
+
+#[test]
+fn in_docker_the_commands_are_shown_and_no_button() {
+    let stage = Stage::new(&[("GET /api/updates", Says::File("updates.docker.json"))]);
+    let rt = open(&stage, Route::Setting(Corner::About));
+    see(&rt, "docker compose pull, then docker compose up -d");
+    assert!(!rt.elements().iter().any(|e| e.role == "button" && e.accessible_name.as_deref() == Some("Update")));
 }
 
 /// arrtery's own way to Usenet: somebody has an account by the month, and one by the gigabyte for what that lacks.

@@ -24,7 +24,7 @@ pub shareable service FilingWorker {
     fn stop()
 }
 /// `who`: the name under which its downloader's task waits. `waits_ms`: `FILING_WORKER_WAITS_MS`, and less in tests.
-pub layer BackgroundFiler(who: str, waits_ms: u64): core.Filer, FilingWorker needs { core.Filer, TaskSignals, std.sys.Clock } {
+pub layer BackgroundFiler(who: str, waits_ms: u64): core.Filer, FilingWorker needs { core.Filer, TaskSignals, FileMoves, std.sys.Clock } {
     let filing_slot: std.sync.Mutex<FilingSlot> = empty_filing_slot()
     defer drop_filing_slot(move filing_slot)
     fn take(download: core.Download, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> core.FilingResult fails { arrtery.Fault, arrtery.Problem } {
@@ -59,6 +59,8 @@ pub layer BackgroundFiler(who: str, waits_ms: u64): core.Filer, FilingWorker nee
                 let _ = TaskSignals.rest("load $who", 60_000)
                 continue
             }
+            while !FileMoves.begin() { if !TaskSignals.rest("load $who", 1_000) || is_over(filing_slot) { return } }
+            defer FileMoves.end()
             let b: Outcome = try { .FilingResult { filing_result: core.Filer.take(l.download, l.file, l.job, l.at, l.may_move, l.now)? } } catch {
                 arrtery.Fault { fault_kind, said } => .Fault { fault: arrtery.Fault { fault_kind, said } }
                 arrtery.Problem { cause, said, until } => .Problem { problem: arrtery.Problem { cause, said, until } }

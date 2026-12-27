@@ -34,7 +34,7 @@ test "it comes back whatever happens, and goes when told" { provide { TestEnv.Se
     assert of_its_process("Uid").starts_with("${must(["id", "-u"]).trim()}\t")
     assert of_its_process("CapEff") == "0000000000000000"
     assert of_its_process("NoNewPrivs") == "1"
-    assert must(["${unpacked()}/arrtery", "service", "status"]).contains("It is running.")
+    assert must(["${unpacked()}/arrtery", "service", "status"]).contains("\nRunning\n")
     let _ = must(["sudo", "kill", "-9", pid.clone()])
     let _ = eventually("it to come back", 60) { => is_another_process(of_the_unit("MainPID"), pid) }
     answers_on(4747)
@@ -45,7 +45,7 @@ test "it comes back whatever happens, and goes when told" { provide { TestEnv.Se
     assert !exists(UNIT)
     assert exists("${folder()}/home/arrtery.db")
     let gone = may(["${unpacked()}/arrtery", "service", "status"])
-    assert gone.code == 1 && gone.said().contains("not installed")
+    assert gone.code == 1 && gone.said().contains("Not installed")
 } }
 fn is_another_process(now: str, before: str) -> bool { now != "0" && now != before }
 
@@ -97,5 +97,32 @@ test "an evening inside the service" { provide { TestEnv.Set } {
     let _ = post("/api/backups", "{}")
     let log = std.text.lower(must(["sudo", "journalctl", "-u", "arrtery", "-n", "200", "--no-pager"]))
     for refused in ["not permitted", "bad system call", "sigsys"] { if log.contains(refused) { wrong("something was refused:\n$log") } }
+    nothing_installed()
+} }
+
+test "the service keeps its process through an update" { provide { TestEnv.Set } {
+    on_a_machine_of_its_own()
+    start_mock([])
+    prepare_install("page")
+    nothing_installed()
+    let _ = must(["sudo", "mkdir", "-p", "$UNIT.d"])
+    let user = "${folder()}/somebody"
+    let mock = "[Service]\nEnvironment=\"ARRTERY_MOCK=${mock_address()}\"\nEnvironment=\"ARRTERY_CLOCK_FILE=${folder()}/mock/clock\"\nEnvironment=\"ARRTERY_RELEASE_KEY=\"\nEnvironment=\"HOME=$user\"\n"
+    write_text("${folder()}/mock.conf", mock)
+    let _ = must(["sudo", "cp", "${folder()}/mock.conf", "$UNIT.d/mock.conf"])
+    let _ = must(["sudo", "env", "HOME=$user", install_link(), "service", "install", "--yes", "--user", must(["id", "-un"]).trim(), "--home", home(), "--port", "${Server.port()}"])
+    answers_on(Server.port())
+    owner()
+    let pid = of_the_unit("MainPID")
+    offer_release()
+    start_update()
+    upgraded()
+    proven()
+    assert of_the_unit("MainPID") == pid && of_the_unit("NRestarts") == "0" && of_the_unit("ActiveState") == "active"
+    let _ = must(["sudo", "systemctl", "restart", "arrtery"])
+    upgraded()
+    assert of_the_unit("MainPID") != pid
+    let log = std.text.lower(must(["sudo", "journalctl", "-u", "arrtery", "-n", "200", "--no-pager"]))
+    for refused in ["not permitted", "bad system call", "sigsys"] { assert !log.contains(refused) }
     nothing_installed()
 } }

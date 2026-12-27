@@ -21,4 +21,5 @@ The first version. It
 - waits for a disk that is away, and deletes nothing because of it
 - has a dry run: it changes nothing, and shows what it would do
 - makes a backup every day, and brings a forgotten password back at the machine
+- updates itself from Settings, where `install.sh` installed it, and goes back to the version before when the new one does not start
 - runs on Linux (x86-64 and ARM), macOS and in Docker
