@@ -88,7 +88,7 @@ def oddities():
         # Beside a film nobody misses it.
         "subtitles behind a lock": (volumes + rar([("a.film.srt", text)], "x.subs", 0, password="lantern"), [], *done((FILM, a))),
         "subtitles behind a lock, and the film as it is": ([(FILM, a)] + rar([("a.film.srt", text)], "x.subs", 0, password="lantern"), [], *done((FILM, a))),
-        "a film behind a lock": (rar([(FILM, a)], password="lantern"), [], "failed Flaw.Locked: Password needed", {}),
+        "a film behind a lock": (rar([(FILM, a)], password="lantern"), [], "failed Flaw.Locked: A password is required to unpack this download.", {}),
         # A hole that no set speaks of. Whoever plays it finds noughts in it, and it says how long it is all the same.
         "an episode with a hole, and the index of its set is gone": (each, ["2.4", "3.0"], *done(*season)),
         "archives of an episode with a hole, and the index of its set is gone": (packed, ["1.1", "{}.0".format(len(second) + 0)], *done(("e1.mkv", a), ("e2.mkv", b))),
