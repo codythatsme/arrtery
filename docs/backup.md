@@ -17,6 +17,8 @@ That helps when something went wrong, and not when the disk breaks, because it i
       - /mnt/nas/backups:/backups       # then say /backups in Settings
 ```
 
+Before a [newer version](install.md#a-newer-version) upgrades the database, it makes one more, `arrtery-<day>-before-<version>.db`, always in arrtery's own folder. The last three of those stay.
+
 When a backup cannot be made, Settings and Home say why, and it is tried again every hour.
 
 ## By hand
@@ -49,7 +51,8 @@ docker compose start arrtery
 
 On another machine it is the same, into an empty folder: `arrtery restore FILE` makes one. If your films are in another place there, choose the folders anew in Settings. arrtery finds out by itself that they are the same films.
 
-- A file that is damaged, or is not a backup that this arrtery can use, is refused, and nothing is changed.
+- A backup of an earlier version is upgraded. The file itself stays as it is.
+- A file that is damaged, is no backup, or comes from a newer version than this one, is refused, and nothing is changed.
 - What was there before is not deleted. It stays beside the new one as `arrtery-replaced-….db`, and can be put back the same way.
 - You sign in with the password you had when the backup was made. Every browser is signed out, so that a lost phone which you shut out since then does not get back in.
 - Keys of other programs work again that you had when the backup was made, also those you ended since. It names them, and Settings ends them.

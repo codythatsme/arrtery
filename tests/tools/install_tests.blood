@@ -68,16 +68,18 @@ test "a first time, and then newer ones" { provide { TestEnv.Set } {
     assert first.contains("${their_link()} service install")
     assert arrtery_says() == "arrtery 0.1.0"
     an_archive("0.2.0")
-    assert install(0).contains("systemctl restart")
-    assert versions_there() == ["arrtery-0.2.0-linux-x86_64"]
+    let said = install(0)
+    assert said.contains("stop it and start it again") && !said.contains("restart arrtery")
+    assert versions_there() == ["arrtery-0.1.0-linux-x86_64", "arrtery-0.2.0-linux-x86_64"]
     // The same once more.
     let _ = install(0)
-    assert versions_there() == ["arrtery-0.2.0-linux-x86_64"]
+    assert versions_there() == ["arrtery-0.1.0-linux-x86_64", "arrtery-0.2.0-linux-x86_64"]
     assert arrtery_says() == "arrtery 0.2.0"
     an_archive("0.3.0")
     let _ = install(0)
     assert arrtery_says() == "arrtery 0.3.0"
-    assert versions_there() == ["arrtery-0.3.0-linux-x86_64"]
+    assert versions_there() == ["arrtery-0.2.0-linux-x86_64", "arrtery-0.3.0-linux-x86_64"]
+    assert names_in(folder_of(their_link())) == ["arrtery"]
 } }
 
 test "an archive that is not whole changes nothing" { provide { TestEnv.Set } {
@@ -230,4 +232,35 @@ test "all of it is packed, and nothing says who did" { provide { TestEnv.Set } {
     assert names == ["LICENCES.txt", "LICENSE", "README.txt", "arrtery", "build.json", "web", "web/js", "web/js/a.js", "web/licences.txt"]
     assert read_text("$archive.sha256") == "${sum_of(archive)}  ${name_of(archive)}\n"
     assert sum_of(packed_into("b")) == sum_of(archive)
+} }
+
+test "the installer names the service to start again" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    a_computer(Computer { system: "Darwin", processor: "arm64" })
+    an_archive("0.1.0")
+    let _ = install(0)
+    let plist = "${their_home()}/Library/LaunchAgents/arrtery.plist"
+    mkdir(folder_of(plist))
+    write_text(plist, "<string>${their_link()}</string>")
+    an_archive("0.2.0")
+    let said = install(0)
+    assert said.contains("launchctl kickstart -k gui/") && said.contains("/arrtery")
+} }
+
+test "the release, installer and updater use the same files" { provide { TestEnv.Set } {
+    begin_alone()
+    let kinds = run_well(program(["python3", "-c", "import pack; print(' '.join(sorted(pack.PROCESSORS)))"], [("PYTHONPATH", "${root()}/tools")])).trim()
+    let source = read_text("${root()}/server/app/installation.blood")
+    let list = between(source, "const KINDS: ", "\n").split(" = ")[1].clone()
+    assert run_well(program(["python3", "-c", "import json,sys; print(' '.join(sorted(json.loads(sys.argv[1]))))", list], [])).trim() == kinds
+    let script = read_text("${root()}/install.sh")
+    for place in [".local/bin/arrtery", "/usr/local/bin/arrtery", ".arrtery.new"] {
+        assert source.contains(place) && script.contains(place)
+    }
+    for base in script.lines().filter({ l => l.trim().starts_with("base=") }) { assert base.trim().split(" ")[0].ends_with("/arrtery") }
+    let update = read_text("${root()}/server/app/updating.blood")
+    let release = read_text("${root()}/.github/workflows/release.yml")
+    assert update.contains("\"$$from/SHA256SUMS\"")
+    assert release.contains("cat ./*.sha256 | tee SHA256SUMS\n")
+    assert release.lines().any({ l => l.contains("gh release create ") && l.ends_with(" SHA256SUMS") })
 } }

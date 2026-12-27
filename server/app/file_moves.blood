@@ -1,0 +1,31 @@
+/// How many files are being moved or copied to the library right now, and whether another may begin. An update waits for those that
+/// are under way: a copy to another disk may take half an hour, and stopping in the middle would mean doing it again.
+namespace app
+
+pub shareable service FileMoves {
+    /// False: not now. Whoever may begin says `end` afterwards.
+    fn begin() -> bool
+    fn end()
+    fn running() -> u64
+    /// No other may begin until `release`.
+    fn hold()
+    fn release()
+}
+
+@derive(Copy) struct MoveCount { running: u64 = 0, held: bool = false }
+pub layer FileMoves.Counted: FileMoves {
+    let count: std.sync.Mutex<MoveCount> = no_moves()
+    defer drop_moves(move count)
+    fn begin() -> bool {
+        count.with { mut c =>
+            if !c.held { c.running += 1 }
+            !c.held
+        }
+    }
+    fn end() { count.with { mut c => { c.running = std.u64.saturating_sub(c.running, 1) } } }
+    fn running() -> u64 { count.with { mut c => c.running } }
+    fn hold() { count.with { mut c => { c.held = true } } }
+    fn release() { count.with { mut c => { c.held = false } } }
+}
+fn no_moves() -> std.sync.Mutex<MoveCount> { std.sync.Mutex.new(MoveCount {}) }
+fn drop_moves(move c: std.sync.Mutex<MoveCount>) { let _ = std.sync.Mutex.into_inner(move c) }

@@ -1,4 +1,4 @@
-//! What keeps arrtery itself in good download: a backup each day, and whether there is a newer version.
+//! What keeps arrtery itself in good order: a backup each day, and whether there is a newer version.
 
 use super::super::page::{Page, missing};
 use super::{save, saved};
@@ -8,7 +8,7 @@ use crate::api::types::*;
 use crate::form::{Maybe, switch};
 use crate::model::{Corner, Model, Route, to_field};
 use crate::theme::Theme;
-use crate::theme::parts::{Button, Field, Loud, facts, hair, notice};
+use crate::theme::parts::{Button, Field, Loud, facts, hair, notice, progress};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row};
 
@@ -159,23 +159,55 @@ fn hear_of_them(m: &mut Model) {
     m.tell(asks::tell_of_updates(tell), |m, new, _| m.updates.value = Some(new), move |m| m.updates.value = Some(was));
 }
 
-/// On the page about arrtery: that there is a newer one, and whether to look.
+fn update(m: &mut Model, tx: &mut Tx) {
+    let Some(newest) = m.updates.value.as_ref().and_then(|u| u.newest.as_ref()) else { return };
+    let ask = asks::update_to(&newest.version);
+    m.desk.updating = true;
+    m.tell(
+        ask,
+        |m, new, _| {
+            m.desk.updating = false;
+            m.updates.value = Some(new);
+        },
+        |m| m.desk.updating = false,
+    );
+    tx.announce("Updating", rune::LiveRegion::Polite);
+}
+
+/// How far that is, in a few words.
+fn step(p: &UpdateProgress) -> String {
+    match p.step {
+        UpdateStep::Downloading => format!("Downloading {}%", p.percent.unwrap_or(0)),
+        UpdateStep::Checking => "Checking".into(),
+        UpdateStep::Waiting => format!("Waiting for {}", words::count(p.files.unwrap_or(1) as i64, "file")),
+        UpdateStep::Restarting => "Restarting".into(),
+        UpdateStep::Other => "Updating".into(),
+    }
+}
+
+/// On the page about arrtery: a newer version, and whether to look for one.
 pub fn updates(m: &Model, l: &Theme) -> El {
     let Some(u) = &m.updates.value else { return missing(l, m.updates.failed.as_ref()) };
     let newer = u.newest.as_ref().map(|n| {
         let link = n.link.clone();
-        col()
-            .key("newer")
-            .w_full()
-            .gap(8.0)
-            .child(l.heading(format!("arrtery {} available", n.version)))
-            .child(l.soft(u.how.clone()))
-            .child(row().w_full().pt(4.0).child(Button::new("news", "Release notes", Loud::Soft).small().go(
-                l,
-                move |_: &mut Model, tx: &mut Tx| {
-                    let _ = tx.open_url(&link);
-                },
-            )))
+        let notes = Button::new("news", "Release notes", Loud::Soft).small().go(l, move |_: &mut Model, tx: &mut Tx| {
+            let _ = tx.open_url(&link);
+        });
+        let block = col().key("newer").w_full().gap(12.0).child(l.heading(format!("arrtery {} available", n.version)));
+        if let Some(p) = &u.progress {
+            // Its last word before it goes away does not always arrive.
+            let said = if m.is_lost() { "Restarting".to_owned() } else { step(p) };
+            let part = if p.step == UpdateStep::Downloading && !m.is_lost() { p.percent.unwrap_or(0) as f32 / 100.0 } else { 1.0 };
+            return block.child(progress(l, "progress", part, "Update")).child(l.soft(said).key("step"));
+        }
+        let buttons = row().w_full().gap(10.0).flex_wrap();
+        if u.can_update {
+            block
+                .child_if(u.failed.as_ref().map(|f| notice(l, "failed", Some("Update failed"), &f.said)))
+                .child(buttons.child(Button::new("update", "Update", Loud::Main).small().busy(m.desk.updating).go(l, update)).child(notes))
+        } else {
+            block.child(l.soft(u.how.clone())).child(buttons.child(notes))
+        }
     });
     let help = "Daily, from GitHub";
     col()

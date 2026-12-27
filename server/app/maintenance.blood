@@ -33,17 +33,19 @@ fn upkeep_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(.Post, "/api/backups", BACK_UP_NOW, SHORT)?
     b.add_with_plan(.Get, "/api/updates", UPDATES, SHORT)?
     b.add_with_plan(.Put, "/api/updates", TELL_UPDATES, SHORT)?
+    b.add_with_plan(.Post, "/api/updates", UPDATE, SHORT)?
     b.add_with_plan(.Get, PLAIN_AT, PLAIN, SHORT)?
     b.add_with_plan(.Post, PLAIN_AT, PLAIN_IN, SHORT)?
 }
 /// `.None`: that address is not one of ours.
-fn upkeep_answers(route: u32, req: http.Request, here: ServerContext) -> Option<http.Response> needs { native.Db, native.C, native.Disk, DryRun, TaskSignals, ChangeFeed, Now, std.sys.Fs } fails { native.DbError, ApiError } {
+fn upkeep_answers(route: u32, req: http.Request, caller: Option<Caller>, here: ServerContext) -> Option<http.Response> needs { native.Db, UpdateJob, native.C, native.Disk, DryRun, TaskSignals, ChangeFeed, Now, std.sys.Fs } fails { native.DbError, ApiError } {
     match route {
         BACKUPS => .Some(backups(here.home)?)
         PLAN_BACKUPS => .Some(set_backups(req, here.home)?)
         BACK_UP_NOW => .Some(back_up_now(here.home)?)
-        UPDATES => .Some(updates(here.how_to_update)?)
-        TELL_UPDATES => .Some(set_updates(req, here.how_to_update)?)
+        UPDATES => .Some(updates(here)?)
+        TELL_UPDATES => .Some(set_updates(req, here)?)
+        UPDATE => .Some(begin_update(req, caller, here)?)
         _ => .None
     }
 }

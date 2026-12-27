@@ -1371,6 +1371,25 @@ if (real) {
     await p.until('the films to be known', async () => /[1-9]\d* films?/.test(await p.words()), 60000);
     await p.picture('keyless-films');
   });
+
+  // A newer version, from the switch that lets arrtery look for one to the page of that version, which comes by itself.
+  plays.updating = () => visit({ size: [390, 844], touch: true, at: '#/settings/about' }, async (p) => {
+    p.expects = true;       // the server goes away for a moment
+    await signIn(p);
+    await p.press(await named(p, 'Check for updates', 'switch'), 'switch');
+    await p.see('available');
+    const newest = (await p.words()).match(/arrtery (\S+) available/)[1];
+    await p.picture('updating-1-available');
+    const page = () => p.run(`document.querySelector('title').textContent`).catch(() => '');        // it is being loaded
+    const before = await page();
+    await p.press('Update', 'button');
+    await p.until('the page of the new version', async () => (await page()) !== before, 90000);
+    await p.until('the new version on it', async () => {
+      const words = await p.words().catch(() => '');
+      return words.includes(newest) && !words.includes('available');
+    });
+    await p.picture('updating-2-updated');
+  });
 }
 
 /** What is measured is what is on the screen, also just after a line came in above it. Drawn in the very moment between the

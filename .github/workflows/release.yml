@@ -26,9 +26,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0        # with every release before this one, for tools/schemas.py
       - name: The tag says the version that is in the source
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(python3 -c 'import sys; sys.path.insert(0, "tools"); import pack; print(pack.version())')"
+      - name: The database of this version is written down, for the tests of the next ones
+        if: github.ref_type == 'tag'
+        run: python3 tools/schemas.py --release
       - name: Build the app
         run: |
           python3 tools/fetch.py blood rust bindgen
@@ -119,5 +123,5 @@ jobs:
           mkdir out && mv all/*/* out/ && cd out
           test "$(ls arrtery-*.tar.gz | wc -l)" = 3
           sha256sum --check ./*.sha256
-          cat ./*.sha256 > SHA256SUMS
+          cat ./*.sha256 | tee SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "arrtery ${GITHUB_REF_NAME#v}" --generate-notes ./*.tar.gz ./*.sha256 SHA256SUMS

@@ -541,6 +541,10 @@ impl Model {
         &self.settled.1
     }
 
+    /// Nothing is heard from the server, not even for a moment.
+    pub fn is_lost(&self) -> bool {
+        self.lost.is_some()
+    }
     /// Whether what is on screen is older than it should be, and since when.
     pub fn stale(&self) -> Option<String> {
         if let Some(at) = self.away {
@@ -641,6 +645,18 @@ impl Model {
                     tx.instant();
                 }
                 m.arrive();
+            }
+        });
+    }
+
+    /// arrtery was updated while this page was open: the page of the new version comes with it.
+    fn look_at_version(&mut self) {
+        self.api.send(asks::state(), |m, reply, _| {
+            if let (Ok(new), Some(was)) = (reply, &mut m.server.value)
+                && new.version != was.version
+            {
+                (was.version, was.build) = (new.version, new.build);
+                m.api.reload();
             }
         });
     }
@@ -1071,6 +1087,7 @@ impl Model {
             // The line opened, or opened again: anything may have happened meanwhile.
             self.lost = None;
             self.away = None;
+            self.look_at_version();
             if self.ready() {
                 self.visit(true);
             }

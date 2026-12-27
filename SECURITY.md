@@ -12,10 +12,11 @@ Only the newest release is mended. arrtery is young, and there is one line of it
 - A key or password that you gave it is never said again: not by the app, not by the API, not in the log.
 - It talks to what you connected, to the sites that know names and posters (TVmaze and TMDB), and to nobody else. No statistics, no look for updates unless you switch that on.
 - What comes from outside is not trusted: names, subtitles, archives, answers of sites, videos.
+- Only the owner, signed in, can have it update itself. A key for other programs cannot. It takes the newest release of this repository from GitHub, over https, and nothing that anybody names. What does not fit its checksum is thrown away, and never started.
 
 ## What it does not
 
 - **Whoever is root, or runs programs as the same user**, can read its database, and with it every key. The same goes for a [backup](docs/backup.md).
 - **Plain http** is readable by whoever is on the way. At home that may be fine. From outside, [put https in front](docs/https.md).
-- **The download.** The installer compares a checksum, but it comes from the same place as the archive. That finds one that broke on the way, and not one that somebody put there. Nobody signs the archives yet. To build from source, run `./dev setup` and then `./dev build`.
+- **The download.** The installer and *Update* in Settings compare a checksum, but it comes from the same place as the archive. That finds one that broke on the way, and not one that somebody put there: whoever can publish a release here can put a program on every machine that installs or updates. Nobody signs the archives yet. To build from source, run `./dev setup` and then `./dev build`.
 - **The first hour.** While there is no owner, whoever opens arrtery first can become it. It closes that door an hour after it starts.

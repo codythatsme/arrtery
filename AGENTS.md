@@ -14,6 +14,7 @@ arrtery finds, downloads and files films and shows for a home media server. `ser
 ./dev look                 # only the app, with example data, on http://localhost:4749
 ./dev build                # what people download, for this kind of machine: a folder and an archive in out/
 ./dev machine              # the image, the service, old processors, proxies. Only on a Linux machine of its own, as in CI
+./dev freeze               # before a release: writes down its database schema for the tests of later ones. Not part of verify
 ./dev week                 # a simulated week in half an hour: does anything grow, or get stuck? Not part of verify
 ./dev verify               # all of the above. CI runs exactly this.
 ```
