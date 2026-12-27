@@ -246,9 +246,10 @@ test "a media server that hangs holds up nobody" { provide { TestEnv.Set } {
     trouble("plex", "how: slow, seconds: 60")
     let since = last_asked()
     let _ = eventually_every(20, "Plex to be waited for", 20) { => asked_since("plex", "", since).len() > 0 }
-    // Plex answers nothing before this is over.
+    // Library and playback requests can overlap. Jellyfin must finish before Plex answers either.
     read_through([connect("jellyfin", "{}")])
-    assert asked_since("plex", "", since).len() == 1
+    let delayed = asked_since("plex", "", since)
+    assert !delayed.is_empty() && delayed.all({ r => !r.has("status") })
     trouble("jellyfin", "how: slow, seconds: 60")
     let after = last_asked()
     let _ = eventually_every(20, "both to be waited for", 20) { => asked_since("jellyfin", "", after).len() > 0 }
