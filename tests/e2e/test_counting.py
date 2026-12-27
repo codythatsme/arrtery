@@ -1,4 +1,5 @@
 """Shows that two lists count in two ways. Whatever a post calls an episode, what comes is the one that was asked for."""
+import os
 import re
 import unittest
 
@@ -124,11 +125,37 @@ class TwoLists(Counting):
         name = t["unsure"][0]["videos"][0]["name"]
         at = int(re.search(r"E(\d+)", name).group(1))
         self.api("POST", "/api/titles/{}/match".format(t["id"]), {"name": name, "units": [self.units(t["id"])["1x{:02d}".format(at + 1)]["id"]]})
-        self.assertEqual(self.here("Orbital Janitors"), ["1x{:02d}".format(e) for e in range(3, 11)])
+        # They keep the numbers they have, and each is the one that our list has one further on.
+        self.assertEqual(self.here("Orbital Janitors"), ["1x{:02d}".format(e) for e in range(2, 10)])
+        names = {u["key"].rsplit("/", 1)[1]: u["name"] for u in self.named("orbital-janitors")["units"]}
         for k, u in self.units(t["id"]).items():
             if u["status"] == "here":
-                self.assertTrue(u["file"]["path"].endswith("S01E{:02d}.mkv".format(int(k[2:]) - 1)), u["file"]["path"])
+                self.assertTrue(u["file"]["path"].endswith("S01E{}.mkv".format(k[2:])), u["file"]["path"])
+                self.assertEqual(u["title"], names["s01e{:02d}".format(int(k[2:]) + 1)])
         self.assertEqual(self.title("Orbital Janitors")["unsure"], [])
+
+
+    def test_what_comes_goes_on_from_the_numbers_that_are_here(self):
+        """A year and a half of a contest, named by the years as TMDB has them. TVmaze calls those seasons 1 and 2."""
+        title = self.named("marrow-contest")["title"]
+        at = {u["name"]: "S{}E{:02d}".format(*u["tmdb"]) for u in self.named("marrow-contest")["units"]}
+        there = {name: n for name, n in at.items() if n < "S2023E04"}
+        for name, n in there.items():
+            self.put(self.tv, "{0}/Season {1}/{0} - {2} - {3}.mkv".format(title, n[1:5], n, name))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        r = self.settled()
+        self.assertEqual((r["episodes"], len(there)), ([], 9))
+        id = self.title(title)["id"]
+        called = lambda: {u["title"]: "S{}E{}".format(*k.split("x")) for k, u in self.units(id).items()}
+        # Also what is not here yet, and the season of which nothing is.
+        self.assertEqual(called(), at)
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "all"})
+        self.eventually(lambda: self.one(id)["here"] == len(at), wait=120, every=0.5)
+        files = {u["title"]: u["file"]["path"] for u in self.units(id).values()}
+        for name, path in files.items():
+            self.assertRegex(os.path.basename(path), re.escape(" - {} - ".format(at[name])), name)
+            self.assertIn("/Season {}/".format(at[name][1:5]), path)
+        self.assertEqual((called(), self.questions()), (at, []))
 
 
 class OneList(Counting):

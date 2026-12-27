@@ -71,13 +71,13 @@ Want ──approved──▶ wanted Units ──seek──▶ Offers ──decid
 
 ## What decides between offers
 
-In order: is it certainly the unit; is the look allowed; is the size within the choice for its running time; is the post not set aside; then, best first: exact look, how likely it is to be complete (its age, or how many have it where that is known, and how its neighbours did), whose turn it is, closeness to the wanted size, repack over original, source preference. No scores for people to tune.
+In order: is it certainly the unit; is the look allowed; is the size anywhere near the choice for its running time; is the post not set aside; then, best first: exact look, a size that is what was chosen before one that is only near it, how likely it is to be complete (its age, or how many have it where that is known, and how its neighbours did), whose turn it is, closeness to the wanted size, repack over original, source preference. No scores for people to tune.
 
 The order of the downloaders in Settings says whose turn it is. Where one is for Usenet and another for torrents, that order says which of the two goes first, and the second takes over when nothing at the first is any good, when what it had came to nothing, and when the first one cannot work. In the first seconds after a start nobody gets what is the turn of a downloader that was not looked at yet. What will not do is listed after them, nearest first: what was tried before, then what misses the size by least. The status of a unit says how far off that one is, and whether another size would do.
 
-A lesser look is taken only when there has been time for the right one: two days after something came out for one step down, two weeks for more. 1080p may stand in for 720p if it fits the same room. 4K never stands in for anything.
+A lesser look is taken only when there has been time for the right one: two days after something came out for one step down, two weeks for more. 1080p may stand in for 720p if it fits the same room. 4K never stands in for anything. A size that is only near waits as well, for three hours after something came out: not everybody who posts it is equally fast, and it is still the same evening.
 
-A season pack is judged by how much of it is needed. Half or more: it goes before single episodes. A quarter or more: only when nothing else will do. Less: never. Anything posted before the thing itself came out is something else.
+A season pack is judged by how much of it is needed. Half or more: it goes before single episodes. A quarter or more: only when nothing else will do, and never when its size is only near. Less: never. Anything posted before the thing itself came out is something else.
 
 Neighbour memory: outcomes are kept per title and season. After two failures in a row from the same uploader group in a season, others go first. Nothing is ever banned by name; only the exact post is set aside.
 
@@ -92,6 +92,25 @@ Neighbour memory: outcomes are kept per title and season. After two failures in 
 SD (0.4, 0.8 and 1.5 GB/h) cannot be chosen and may stand in for old things that exist in nothing better.
 
 These are targets. A copy may be a third under to a half over; Best has no upper limit. The numbers live in one table in `core` and are shown to people as "about N GB an hour".
+
+**Sharpness goes before size.** What is further off, down to half of that and up to twice as much, is still taken when nothing in that look fits, the nearest first and before anything less sharp (`core.window`, `Window.weigh`). Beside it stands "It is a bit bigger than you like". Beyond that it is refused: a hundred megabytes are no episode in 1080p, and forty gigabytes are a disc. Two things are never stretched: the owner's own limit in Settings, and the room on the disk. When one that is only near does not fit there, the next is tried.
+
+**How long it runs** is known for certain only when it is here (`core.Unit.likely`). A film runs as long as the lists say. Lists of episodes count the advertisements, so the lower end goes by three quarters of what they say, and the upper end by all of it. Better than any list are the show's own videos that are here: how long those of the same season run for each minute of the list, or those of the whole show. Three of them are enough: the one in the middle counts, and of more the half in the middle. One or two may be a long first episode. So nothing gets more room because of them, and all that is believed of them is that the others may be shorter. That a list now and then has one episode where there are two is what twice as much makes room for.
+
+**x265 and AV1** need about half the room for the same picture, so for a post that has one of them in its name the lower end is half as high. What is aimed at stays the same, and nothing is taken under half of the least that Small asks for.
+
+**What is here is not traded for a guess.** One that would take the place of a less sharp file, and that nobody asked for, has to be the size that was chosen, going by the list and whatever it is made with. A repair of the very same copy may be as far off as that one was. Nor does a search end at a copy that is only near, as long as a site has more pages.
+
+Measured with 17,000 episodes in 1080p that were in one library, at Standard:
+
+| | what was chosen | taken as well, being near | refused |
+|---|---|---|---|
+| x264, by the list | 79% | 21% | 0.2% |
+| x264, by the show's other videos | 62% | 38% | 0.3% |
+| x265, by the list | 76% | 24% | 0.5% |
+| x265, by the show's other videos | 67% | 32% | 1.4% |
+
+With the minutes of the list as they are and one lower end for everything it would have been 65% and 14%, and the rest refused. What is refused now is mostly x265 of less than half a gigabyte an hour, and a little x264 of more than nine.
 
 ## Orders
 
@@ -166,8 +185,9 @@ put ─▶ drawer: list, order ─ look ─▶ fetch ───▶ check ─▶ m
 - **The disk may go away and come back.** A folder that the owner named has the same small file in it as those of the library ("Folders that come and go"), because the empty folder that a disk leaves behind would look like an upload with nothing in it, and fill the wrong disk. So the bench is asked again before a file is made, and before it is believed that something is not there. Meanwhile every order waits with `Storage`. When the disk is back, whatever was being fetched begins again from its log, as after a crash.
 - **Whoever is at an order says so first.** One that ended arrtery eight times in a row, without a hundredth of it coming in between or a minute passing, is left alone, because what is in a post is made by strangers. After three times nobody knows which of several it was. Then each is opened by itself, and those that get somewhere are cleared (`Board.to_open`).
 - **There is an end to mending.** A post may take half an hour and a second for each megabyte, and so many rounds for the keys of its locks. What is refused five times although the disk is well and has room is the post's own fault, and not the disk's. A disk that takes nothing more although it says that it has room is tried with a megabyte before anything is fetched again, and less and less often.
+- **What an order leaves behind goes, sooner or later** (`sweeping.blood`). A network share does not delete a file that somebody has open, whoever that is, and not at once when it is closed. So nobody mends before those who fetched have closed all they had open, also files for repairs of which only the first piece was needed. One file that cannot go keeps no others, which is what the bench promises (`Bench.remove`), and what is left is tried again after two seconds, four and so on, up to some ten minutes, for as long as it is there. A task of its own does that, and no download waits for it. The drawer of the order stays for as long, without the order in it, so a restart changes nothing about it. Only folders of this arrtery ever go, by the number of an order or because it has written them down, and that is so as well when its connection is taken away: another one may work beside it. None goes that an order still needs, and none while the disk is away. After an hour it is one of the `hints` of the connection: a sentence on its page, and no trouble. What is finished has its place a moment before anybody can say so. When the order is over in that moment nobody else knows of the folder, so it goes before the order does (`clear_untold`).
 - **What nobody needs holds nothing up.** A set for repairs may describe a sample that was never posted, or the film inside of the archives. When all that is listed came whole it goes on to unpacking, whose checksums decide. Folders in names stay.
-- **By hand.** A list that somebody puts into the folder `add`, beside what comes in, is fetched as well. It is theirs: copied, and forgotten when they take it away.
+- **By hand.** A list that somebody puts into the folder `add`, beside what comes in, is fetched as well. It is theirs: copied, and forgotten when they take it away. A list that cannot be deleted, because somebody still has it open, holds nothing up, and is not fetched again for as long as it lies there.
 
 **How fast.** `server/extensions/usenet/weigh` measures it, on a fast desktop processor. Decoding and summing take 4,700 MB/s of one processor, and with writing 1,800. From a server on the same machine over four connections with TLS 520 MB/s came in, and of a gigabyte that took 3.3 seconds of a processor: nearly all of that is TLS. A gigabit is 120 MB/s. So what limits it is the line, then TLS on processors that cannot do AES by themselves, then a disk that turns, which has to write everything twice when it was packed. An engine with nothing to do needs a thousandth of a percent.
 
@@ -305,11 +325,12 @@ Either way that post is not tried again anywhere. A file that is sharper than it
 | Not every disk can refuse a taken name in the same step as a rename: NFS, exFAT and some SMB servers | a second name is made and the first one removed, which can. Where there are no second names either, somebody looks right before. The gap is a moment, and only somebody using exactly that name in it would lose a file |
 | Times come in steps of a second or two | they are never compared between disks. Whether a file changed during a copy is asked of the same disk twice |
 | A file that is being played cannot be replaced or deleted | the disk says so, or says "not allowed" in a folder where arrtery may write. Both are taken for "in use", and it is tried again at every look |
+| Nor can one that arrtery has open itself, or closed a moment ago | it closes what it is about to delete. What a file was copied from need not go before the copy counts: it lies in its order's own folder, and that is cleared at every look until it is gone |
 | Asking what a file is takes milliseconds | no list is made of a library to file something: a filing asks about its own few places |
 | The other machine goes away in the middle | a copy fails and is begun again. A rename has happened or not, and the next look sees which |
 | It hangs | only what comes from that grabber waits, and the grabber is looked at all the same. After half a minute the root counts as away, and nothing new is begun there |
 
-What cannot be had there: a power cut on the *other* machine may lose what it said it had written.
+What cannot be had there: a power cut on the *other* machine may lose what it said it had written. And two things are different there. Whoever may only read a file may not settle it, so arrtery opens it to write to it even when somebody else wrote it. And the line may go away for a second and take along everything that was open: then a download begins anew from its log, as after a crash (`OnAShare` in `tests/e2e/test_usenet.py`, with a share that does both, and does not delete what is open).
 
 ### Room on the disk
 
@@ -395,7 +416,7 @@ Where its videos have nothing but numbers, nobody can know. Then the show has th
 
 ### Which episode each video is
 
-One name says little. Whoever named a season had one list in front of them, and it need not be ours: it may count an episode that ours has as a special, cut a long one in two, or go on where ours begins a new season. So `core.lay_out` (`server/core/together.blood`) takes all videos of a show with their numbers and names, and lays them beside the list, in this order:
+One name says little. Whoever named a season had one list in front of them, and it need not be ours: it may count an episode that ours has as a special, cut a long one in two, or go on where ours begins a new season. So `core.lay_out` (`server/core/together.blood`) takes all videos of a show with their numbers and names, and lays them beside the list that the show goes by, in this order. First of all, a season of which everything is here and a few more that are called alike and as nothing in the list ("Second Helpings #1", "Second Helpings #2") has those left out when they are just as many as there are too much: then the others are its episodes in turn (`leave_out`).
 
 1. **Number and name agree**: that is what it is. Names are compared by their words (`parse.Called`): dots, dashes, accents, "&" and an article make no difference, and "(2)", "Part Two" and "Pt. 2" are one. A name that only resembles counts when it resembles nothing else as much.
 2. **The name is another episode's than the number.** One such name proves nothing, because it may be one that any episode could have ("Semi-Final"), or the list may have been corrected since. It is believed when those before or behind it are off by as much, when the list has no such number, or among the specials, which nobody gives the same numbers. A special that was shown within weeks after a season may be what that season calls its reunion.
@@ -404,7 +425,7 @@ One name says little. Whoever named a season had one list in front of them, and 
 5. **A number alone** is believed when nothing beside it says that it means something else, another name than in the list or none notwithstanding: names are translated and changed. It is not believed when its episode is taken, or is another video's by its own number, or when the names around it lean to one side (`lean`).
 6. **What a media server calls it**, when nothing here says it: as long as its own name is no other episode's, no other video is that one, and the name is none that every season could have ("Reunion").
 
-What is left is either **Unlisted** or asked. No list has a video whose number the list does not go up to and whose name nobody has, or that lies between two others where the list has nothing between them. It gets a unit of its own (`unit.unlisted`), which is shown, and never wanted. Once the list has it, that unit becomes the list's, with its file and its plays (`core.assign`). A question says what each video would be if one had to say (`likely`), but never where two answers are as good as each other: then suggesting one invites a wrong yes.
+What is left is either **Unlisted** or asked. No list has a video whose number the list does not go up to and whose name nobody has, or that lies between two others where the list has nothing between them. It gets a unit of its own (`unit.unlisted`), which is shown, and never wanted. Once the list has it, that unit becomes the list's, with its file and its plays (`core.assign`). A question says what each video would be if one had to say (`likely`), but never where two answers are as good as each other, and never one episode for two videos: then suggesting one invites a wrong yes. The owner may also say that a video is in no list.
 
 **It is done anew** (`store.next_to_lay`, `server/app/laying.blood`) whenever something may tell more: the list or the second one changed, a video came, the owner said something about one of them, or somebody was heard counting. `title.laid` is 0 until it was done since. What the owner settled and what was fetched as a certain episode is known, and never moved: the others go by it. When something did move, the news says so in one line for the show. No video is ever touched by this. Subtitles that arrtery put beside one for the episode it is not are taken away, and others are looked for.
 
@@ -416,7 +437,7 @@ What a catalogue says is kept with its name beside every single fact (`facts`, `
 - **Asked again in time.** A show that is on every day, one between seasons every week, a finished one after three months, an old film after two. Never later than after 150 days, and each title at its own moment.
 - **An episode's day is the one on the wall where it was shown**, because daily shows are named by it.
 - **What was there already is not new.** A file counts from when it was first seen, not from when somebody could say what it is, and the front page calls new only what came after its folder was gone through for the first time (`found` in `/api/overview`), however late that folder was chosen.
-- **A second list for shows.** TVmaze is in charge of them. When there is a key for TMDB, it is asked as well how it counts each show, before anything that TVmaze said is used (`Catalogues.second`, `second_opinion`). What it says is kept beside the rest (`second`, `counted`) and changes no unit. When it does not answer the show goes on without, and it is asked again later. `store.forget_catalogue` takes this away too.
+- **A second list for shows.** TVmaze is in charge of them. When there is a key for TMDB, it is asked as well how it counts each show, before anything that TVmaze said is used (`Catalogues.second`, `second_opinion`). What it says is kept beside the rest (`second`, `counted`), with all that it has and ours does not, and changes no unit until the show goes by it: see "Numbering". When it does not answer the show goes on without, and it is asked again later. `store.forget_catalogue` takes this away too.
 - **Posters** are fetched once, made 480 wide, and kept in `posters/`. Another picture is another file with another name, so the name is its ETag. Those of titles that were only looked at go after a week.
 
 ## Lists
@@ -446,7 +467,11 @@ Measured with an invented library of 2,000 films and 500 shows with 40,000 episo
 
 ## Numbering
 
-A unit has an internal id. Numberings map onto it: `aired`, `absolute`, `scene`, and more when sources disagree. Changing where metadata comes from adds a numbering; it never renumbers a file. Release names are tried against every numbering a title has, and the answer is only certain when they agree or air date or episode name settles it. An episode's name even outweighs its number when it is long and clearly another episode's: shows get renumbered, and names stay.
+A unit has an internal id. Numberings map onto it: `aired`, `absolute`, `scene`, and more when sources disagree. Changing where metadata comes from adds a numbering; it never renumbers a file.
+
+**A show has one number for each episode, and that is the one its file has** (`core.numbers_here`, kept as `unit.season` and `unit.episode`). People know it by that, and so does every program that plays it. Lists count otherwise often enough, and none of them is right: one leaves out the weekly look back, one is a season ahead. So what is here keeps its number, whatever a list says. What is not here goes on from those beside it, by where the list has it: behind "S21E52" comes S21E53, also when the list calls that S20E53. A season of which nothing is here is called as those before it are. A new file gets that number, so it never lands beside the wrong ones. Where nothing is here the list has the word. No two episodes ever have the same number.
+
+**Which list** (`core.go_by_second`). Where a show has two lists that differ, its videos were named by one of them. It is found out which: that of which fewer of the numbers, names and days cannot be. It takes three videos and twice as many to leave the list in charge, and a tie changes nothing. The show goes by the other one from then on (`title.goes_by`), and what only that one has, such as a look back, is an episode like any other: shown, wanted with the rest, and looked for. An episode is only taken for one that the other list lacks when nothing of that list was left over within a week of it (`Spotted.apart`). Names, days and pictures still come from the catalogue in charge where it has them. Release names are tried against every numbering a title has, and the answer is only certain when they agree or air date or episode name settles it. An episode's name even outweighs its number when it is long and clearly another episode's: shows get renumbered, and names stay.
 
 ### Shows that are counted more than one way
 
@@ -459,7 +484,8 @@ One list calls the pilot episode 1 and another a special, one cuts a season in t
 1. the day or the title of the episode in the name;
 2. what the owner said about the same people, which is the uploader group that signed it;
 3. how the same people counted before (`heard`): by names of theirs that said more than a number, and by posts of three different episodes or more that each came within a day and a half of what one list means and days after what the other does. Several copies of one episode are one;
-4. what the owner said about the season, whoever wrote the name.
+4. what the owner said about the season, whoever wrote the name;
+5. how the videos that are here are counted, when three of them or more show it (`title.telling`): they came from people like these. Not for shows that are drawn, which those who post them cut otherwise, and never for an episode that was not shown yet when the post was made.
 
 Otherwise the owner is asked, once for a season of a show, and the answer counts for all names of that season. Half a season for one list is all of it for another, so a pack is taken only for what every count has in it, or for more when its people are known.
 

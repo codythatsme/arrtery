@@ -163,6 +163,165 @@ class NothingSaid(Ours):
         self.eventually(lambda: not os.path.exists(hidden), what="the hidden folder to go")
 
 
+class OnAShare(Ours):
+    """Films, and what comes for them, on another machine: see share.c. There somebody has to be allowed to write to a file to
+    settle it, nobody deletes what somebody has open, and now and then the line goes away and takes along all that was open."""
+    def setUp(self):
+        super().setUp()
+        settings = {k: v for k, v in self.usenet.settings().items() if k != "folder"}
+        self.api("PUT", "/api/connections/{}".format(self.ids["sabnzbd"]), {"part": "usenet", "settings": settings})
+        self.server.on_a_share(os.path.dirname(self.films))
+        self.server.restart(gently=True)
+
+    def tearDown(self):
+        # Whoever has a file open himself never gets rid of it.
+        self.assertEqual(self.server.refused("ours"), [])
+        super().tearDown()
+
+    def coming(self, seconds):
+        """A film of which a good part is there."""
+        self.usenet.set(seconds=seconds)
+        post = self.only()
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.world("news")["given"] and self.news_of()["articles"] * 3 >= self.pieces(), wait=30, what="a third of it")
+        return id, post
+
+    def is_whole(self, id, post):
+        self.is_what_was_posted(self.ready(id)["file"]["path"], post["id"])
+        given = self.world("news")["given"][post["name"]]
+        self.assertEqual(given["articles"], given["of"])
+        self.assertLess(given["again"], given["of"] / 2, "what was there is not fetched again")
+        self.assertEqual(self.blamed(), [])
+
+    def test_the_line_goes_away_in_the_middle(self):
+        id, post = self.coming(seconds=10)
+        self.server.hang_up()
+        self.assertIn("arrtery waits for it to come back", self.eventually(lambda: (self.snag() or {}).get("said")))
+        self.eventually(lambda: self.snag() is None, wait=30, what="it to go on")
+        self.is_whole(id, post)
+
+    def test_arrtery_ends_in_the_middle(self):
+        id, post = self.coming(seconds=10)
+        self.server.restart()
+        self.is_whole(id, post)
+
+    def left(self):
+        """Every file of a download that is not in the library: what came, and what is finished and waits."""
+        top = os.path.join(self.films, ".arrtery-downloads")
+        return sorted(os.path.relpath(os.path.join(d, f), top) for d, _, files in os.walk(top) for f in files if not f.startswith("."))
+
+    def an_episode(self, *strings):
+        """One that comes in a dozen .rar files, and belongs on another disk than the one they come to. It is ready, or on its way
+        when there is more that is to happen to it."""
+        self.server.pull("apart", *strings)
+        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
+        self.world("posts", title="kettle-and-co", sites=[])
+        post = self.world("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E01.720p.WEB-DL.H.264-SMALL", group="SMALL", units=["kettle-and-co/s01e01"], look=720, bytes=230_000_000, box="rar")
+        id = self.ask_for("kettle-and-co", want="none")
+        self.eventually(lambda: self.units(id))
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": self.units(id)["1x01"]["id"]})
+        if strings:
+            return id
+        self.is_what_was_posted(self.ready(id, "1x01")["file"]["path"], post["id"])
+        self.eventually(lambda: self.orders()["now"] == [], what="its order to end")
+
+    def hints(self):
+        return next(c["hints"] for c in self.api("GET", "/api/connections")["connections"] if c["id"] == self.ids["sabnzbd"])
+
+    def test_nothing_stays_of_what_an_episode_came_in(self):
+        self.an_episode()
+        self.eventually(lambda: self.left() == [], what="all of it to go")
+        self.assertTrue(self.server.refused("just"), "the share did not let go of everything at once")
+        # Names that say nothing: of the files that turn out to be there for repairs only the first piece is ever fetched.
+        self.world("posts", title="slow-thunder", sites=[])
+        self.world("posts", title="slow-thunder", group="MOSSY", sites=["newznab"])
+        self.ready(self.ask_for("slow-thunder"))
+        self.usenet.set(seconds=600)
+        self.show("copperwing")
+        self.ask_for("copperwing")
+        self.eventually(lambda: self.news_of()["open"] and not [f for f in self.left() if "Copperwing" not in f], what="all of that to go, while something else comes")
+
+    def test_a_file_that_somebody_has_open_keeps_no_others_and_goes_later(self):
+        self.server.somebody_has("part04")
+        self.an_episode()
+        (one,) = self.eventually(lambda: len(self.left()) == 1 and self.left(), what="all the others to go")
+        self.assertTrue(one.endswith(".part04.rar"), one)
+        news = [n for n in self.news() if "Kettle" in n]
+        # Something else comes in all the time, so nobody goes home and clears up on the way.
+        self.usenet.set(seconds=600)
+        self.show("copperwing")
+        film = self.ask_for("copperwing")
+        self.eventually(lambda: self.units(film)[""]["status"] == "fetching" and self.news_of()["open"])
+        self.never(lambda: self.hints() or self.snag() or one not in self.left(), wait=3)
+        self.server.somebody_has()
+        self.eventually(lambda: one not in self.left(), what="the last one to go")
+        self.assertEqual(self.units(film)[""]["status"], "fetching")
+        # Nobody hears of any of that.
+        self.assertEqual([n for n in self.news() if "Kettle" in n], news)
+
+    def test_half_a_copy_is_closed_before_it_is_deleted(self):
+        id = self.an_episode("slow 2000")
+        self.eventually(lambda: "before disk.copy" in self.server.passed(), wait=60, what="the copy to begin")
+        self.server.pull("apart", "full")
+        self.eventually(lambda: [o for o in self.orders()["now"] if o["snag"] and "full" in o["snag"]["said"]], what="it to be given up")
+        self.assertEqual(self.server.refused("ours"), [])
+        self.server.pull("apart")
+        self.ready(id, "1x01")
+        half = lambda: [f for d, _, files in os.walk(self.tv) for f in files if f.endswith(".part")]
+        self.eventually(lambda: half() == [] and self.left() == [], what="all of it to go")
+
+    def test_what_could_not_go_goes_after_a_restart_when_its_disk_is_there_and_nothing_of_others_ever_does(self):
+        self.server.somebody_has("part04")
+        self.an_episode()
+        (one,) = self.eventually(lambda: len(self.left()) == 1 and self.left())
+        self.server.kill()
+        # Another arrtery works in the same folder, and somebody put something there.
+        work = os.path.join(self.films, ".arrtery-downloads")
+        coming = os.path.join(work, *one.split("/")[:2])
+        theirs = ["0123456789-1/in/theirs.rar", "notes/film.rar"]
+        for path in theirs:
+            os.makedirs(os.path.dirname(os.path.join(coming, path)))
+            with open(os.path.join(coming, path), "w") as f:
+                f.write("theirs")
+        self.server.somebody_has()
+        away = self.films + ".away"
+        os.rename(self.films, away)
+        os.makedirs(self.films)
+        self.server.start()
+        time.sleep(3)
+        self.assertTrue(os.path.exists(os.path.join(away, ".arrtery-downloads", one)))
+        os.rmdir(self.films)
+        os.rename(away, self.films)
+        self.eventually(lambda: one not in self.left() or not self.world("clock", advance="1m"), wait=30, every=1, what="it to go")
+        time.sleep(1)
+        self.assertEqual(sorted(os.path.relpath(os.path.join(work, f), coming) for f in self.left()), theirs)
+        # Nor does it when the downloader is taken away.
+        own = os.path.join(self.server.home, "parts", "usenet", os.path.basename(coming))
+        self.assertTrue(os.path.isdir(own))
+        self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
+        self.eventually(lambda: not os.path.exists(own), what="all that is ours to go")
+        self.assertEqual(sorted(os.path.relpath(os.path.join(work, f), coming) for f in self.left()), theirs)
+
+    def test_one_that_never_goes_is_said_on_the_page_of_the_downloader(self):
+        self.server.somebody_has("part04")
+        self.an_episode()
+        (one,) = self.eventually(lambda: len(self.left()) == 1 and self.left())
+        news = self.news()
+        (said,) = self.eventually(lambda: self.hints() or not self.world("clock", advance="11m"), wait=60, every=1, what="it to be said")
+        self.assertIn(os.path.dirname(os.path.dirname(one)), said)
+        self.assertIn("cannot be deleted", said)
+        # It stops nothing, so it is no trouble, and no news.
+        self.assertEqual((self.snag(), self.news()), (None, news))
+        self.server.somebody_has()
+        self.eventually(lambda: self.left() == [] and self.hints() == [] or not self.world("clock", advance="11m"), wait=60, every=1, what="that to be over")
+
+    def test_what_comes_somewhere_else_is_copied_there(self):
+        self.api("PUT", "/api/connections/{}".format(self.ids["sabnzbd"]), {"part": "usenet", "settings": self.usenet.settings()})
+        self.server.pull("apart")
+        post = self.only()
+        self.is_whole(self.ask_for("copperwing"), post)
+
+
 class InSecret(Ours):
     """As nearly everybody has it: nobody on the way reads what is fetched, or the password."""
     def test_a_film_comes_over_an_encrypted_line_and_no_stranger_is_believed(self):

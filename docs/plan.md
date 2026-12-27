@@ -30,6 +30,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] A root that goes away stops work on that root only, and comes back by itself
 - [x] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
 - [x] A show that two lists count differently gets the episodes its uploads mean, or the owner is asked once for a season (`test_counting.py`)
+- [x] Each show goes by the numbers that its files have, and by the list that they were named by. What comes goes on from there (`test_counting.py`, `test_episodes.py`)
 
 ## 3. Media servers, requests, overview
 - [x] Who is watching what, live, from Plex and Jellyfin (`tests/e2e/test_watching.py`)
@@ -75,7 +76,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 **What people would notice**
 
 - The names and posters of films need a free TMDB key, which everybody makes for themselves. Setup asks for it. That is a decision, not an oversight.
-- A show is counted more than one way only when there is a key for TMDB. Without one, the four signs that a show is odd (docs/architecture.md, "Numbering") are a guess from what is known in public about such shows, and never met a real collection. An upload of a show without any of them is taken for the number in its name.
+- A show is counted more than one way only when there is a key for TMDB. Without one, the four signs that a show is odd (docs/architecture.md, "Numbering") are a guess from what is known in public about such shows, and never met a real collection. An upload of a show without any of them is taken for the number in its name. And a list that leaves out the weekly look back of a show that is on every evening is only found out when those have names of their own and all of the season is here: without a second list everything behind the first of them is taken for the next evening's.
 - A film in a language that nobody asked for is not refused when only the inside says so and there is no copy yet that somebody understands, though it is known then. Files that say nothing about their language count as English, so refusing by that would throw out good copies of anything that is not.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
 - Of two films with one name from one year the one is taken that thirty times as many people know. Whoever has the other one says so on its page. A media server that is connected later and knows better is heard, and how long the video really runs is not: only its size is held against the length of the film.
