@@ -7,7 +7,7 @@ const END_TO_END: [str; 4] = ["tests/e2e/dying_tests.blood", "tests/e2e/fetching
 /// The least that ./dev needs. Its Blood and its Cargo are always content, unless `blood_says` was called.
 fn small_repository() needs { Effects } {
     begin_alone()
-    for f in ["dev", "tools/unit.py", "tools/slot.py", "tools/fetch.py", "tools/pins.py"] {
+    for f in ["dev", "tools/unit.py", "tools/e2e.py", "tools/slot.py", "tools/fetch.py", "tools/pins.py"] {
         mkdir(folder_of("${folder()}/repo/$f"))
         copy("${root()}/$f", "${folder()}/repo/$f")
     }
@@ -23,7 +23,7 @@ fn small_repository() needs { Effects } {
     }
     // It notes what it was asked. `build` makes a program, and `test` says what was laid down for that target, if anything was.
     write_program("${folder()}/home/.blood/bin/blood", "#!/bin/sh
-echo \"usenet=$$ARRTERY_USENET bin=$$ARRTERY_BIN $$*\" >>\"$$HOME/blood.asked\"
+echo \"usenet=$$ARRTERY_USENET bin=$$ARRTERY_BIN jobs=$$BLOOD_JOBS epoch=$$SOURCE_DATE_EPOCH $$*\" >>\"$$HOME/blood.asked\"
 case \" $$* \" in
   *' build '*) while [ \"$$1\" != -o ]; do shift; done; echo '#!/bin/sh' >\"$$2\"; chmod +x \"$$2\" ;;
   *' test '*)
@@ -108,6 +108,49 @@ test "the end-to-end tests are run in two halves, and none is left out or run tw
     for h in halves { for w in h.split(" ") { if w.ends_with("_tests.blood") { all.push(w.clone()) } } }
     all.sort()
     assert same(all, END_TO_END)
+} }
+
+test "a long test gets a group to itself, even in a small file" { provide { TestEnv.Set } {
+    small_repository()
+    let repo = "${folder()}/repo"
+    let times = "$repo/.dev/blood-e2e/test-runs"
+    mkdir(times)
+    write_text("$times/timings.json", "{\"schema_version\":1,\"tick\":1,\"entries\":[{\"id\":\"tests.long\",\"ms\":9000,\"seen\":1},{\"id\":\"tests.short\",\"ms\":200,\"seen\":1}]}")
+    write_text("$repo/${END_TO_END[0]}", "test \"long\" {}")
+    for i in 1..4 { write_text("$repo/${END_TO_END[i]}", "test \"short\" {}") }
+    let around = around_dev()
+    around.push(("BLOOD_JOBS", "5"))
+    around.push(("SOURCE_DATE_EPOCH", "1234"))
+    let r = run(program(["$repo/dev", "e2e"], around))
+    if r.code != 0 { wrong(r.said()) }
+    let halves = read_text("${folder()}/home/blood.asked").lines().filter({ x => x.contains(" test ") })
+    assert halves.len() == 2 && halves.all({ x => x.contains("jobs=5 epoch=1234") })
+    let long = halves.find({ x => x.contains(END_TO_END[0]) }) ?? ""
+    assert long.split(" ").count({ w => w.ends_with("_tests.blood") }) == 1
+} }
+
+test "the install tests run once after the update builds and never after a failed build" { provide { TestEnv.Set } {
+    small_repository()
+    let repo = "${folder()}/repo"
+    let file = "tests/e2e/updates_installed_tests.blood"
+    write_text("$repo/$file", "test \"install\" {}")
+    write_text("$repo/tools/next_release.py", "import os\nopen('out/arrtery-next', 'w').close()\nos.chmod('out/arrtery-next', 0o755)\n")
+    let ok = dev_ends(["verify"], 0)
+    assert told_of(ok, "ok", "e2e-updates")
+    let asked = "${folder()}/home/blood.asked"
+    assert read_text(asked).lines().count({ x => x.contains(file) }) == 1
+    write_text("$repo/tools/next_release.py", "raise SystemExit(1)\n")
+    let bad = dev_ends(["verify"], 1)
+    assert told_of(bad, "FAIL", "build-next") && told_of(bad, "ok", "e2e-one") && told_of(bad, "ok", "e2e-two")
+    assert read_text(asked).lines().count({ x => x.contains(file) }) == 1
+} }
+
+test "a Blood name only runs that part and leaves the crash helpers alone" { provide { TestEnv.Set } {
+    small_repository()
+    let r = dev_ends(["test", "blood", "lid"], 0)
+    assert r.said().lines().len() == 2 && told_of(r, "ok", "blood-test")
+    let asked = read_text("${folder()}/home/blood.asked")
+    assert asked.contains("--db .dev/blood-unit test server tools ") && asked.contains("-k lid")
 } }
 
 test "what fetches is tested with both downloaders" { provide { TestEnv.Set } {
