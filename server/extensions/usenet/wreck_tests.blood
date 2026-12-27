@@ -27,29 +27,37 @@ fn wrecked(config: arrtery.PartConfig, body: Vec<u8>, at: u64, power: bool) -> W
     Wreck { at, power, first, said, names: std.text.join(names, ", "), film, changes: at - left }
 }
 /// Each number stands for one in forty of all changes. Every single one: `blood test -k "after any single change" --seeds 8:40`.
-test "ended after any single change of its disk, what comes out is whole, and nothing else ever is" (seed: u64) {
-    if seed >= 4 && seed < 8 { return }
-    provide { std.sys.Host, native.C, std.tasks.PoolTasks } {
-        let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
-        defer python.abort()
-        provide { native.Curl(.OnlyThisMachine, ""), native.TcpClient(.OnlyThisMachine, "") } {
-            mock.tell(base, "news", "{\"seconds\": 0, \"limit\": 200}")?
-            let title = "Copperwing.2025.Wreck.1080p.WEB-DL-MOSSY"
-            mock.tell(base, "posts/new", "{\"name\": \"$title\", \"group\": \"MOSSY\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\", \"box\": \"rar-shut\", \"password\": \"sesame\"}")?
-            mock.tell(base, "articles", "{\"words\": \"wreck\", \"lacks\": 1, \"spoil\": 1, \"crc\": \"right\"}")?
-            let body = (payload_named(base, "Wreck") ?? { fail arrtery.Problem { cause: .Unclear, said: "The mock server has no such post." } }).body
-            let settings = config_of(base, "", "1")?.settings.clone()
-            settings.insert("connections", "4")
-            let config = arrtery.PartConfig { settings, ..config_of(base, "", "1")? }
-            let calm = wrecked(config, body, 1_000_000, false)
-            assert "${calm.said}: ${calm.names}" == "done: Work/Paper Lanterns.[k1-1]/Paper Lanterns.mkv" && calm.film.len() > 100_000 && begins(calm.film, b"\x1A\x45\xDF\xA3")
-            let all: Vec<(u64, bool)> = []
-            for at in 0..calm.changes { if at % 40 == seed % 40 { all.push((at, false)); all.push((at, true)) } }
-            let wrecks = std.tasks.par_map_dynamic(all, 1) { x => wrecked(config, body, x.0, x.1) }
-            for w in wrecks {
-                assert "ended at ${w.at} of ${calm.changes}, power ${w.power}, ${w.first}: ${w.said}, ${w.names}" == "ended at ${w.at} of ${calm.changes}, power ${w.power}, ${w.first}: done, ${calm.names}"
-                assert first_wrong(w.film, calm.film) == "nothing"
-            }
-        }
+@tag("sweep")
+test "ended after any single change of its disk, what comes out is whole, and nothing else ever is" (seed: u64) { provide { std.sys.Host, native.C, std.tasks.PoolTasks } { after_disk_change(seed)? } }
+test "recover after a disk change, seed 0" { provide { std.sys.Host, native.C, std.tasks.PoolTasks } { after_disk_change(0)? } }
+test "recover after a disk change, seed 1" { provide { std.sys.Host, native.C, std.tasks.PoolTasks } { after_disk_change(1)? } }
+test "recover after a disk change, seed 2" { provide { std.sys.Host, native.C, std.tasks.PoolTasks } { after_disk_change(2)? } }
+test "recover after a disk change, seed 3" { provide { std.sys.Host, native.C, std.tasks.PoolTasks } { after_disk_change(3)? } }
+
+fn after_disk_change(seed: u64) -> () needs { std.sys.Process, std.sys.Clock, std.sys.Poll, native.C, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, arrtery.Problem } {
+    let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
+    defer python.abort()
+    provide { native.Curl(.OnlyThisMachine, ""), native.TcpClient(.OnlyThisMachine, "") } {
+        mock.tell(base, "news", "{\"seconds\": 0, \"limit\": 200}")?
+        let title = "Copperwing.2025.Wreck.1080p.WEB-DL-MOSSY"
+        mock.tell(base, "posts/new", "{\"name\": \"$title\", \"group\": \"MOSSY\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\", \"box\": \"rar-shut\", \"password\": \"sesame\"}")?
+        mock.tell(base, "articles", "{\"words\": \"wreck\", \"lacks\": 1, \"spoil\": 1, \"crc\": \"right\"}")?
+        let body = (payload_named(base, "Wreck") ?? { fail arrtery.Problem { cause: .Unclear, said: "The mock server has no such post." } }).body
+        let settings = config_of(base, "", "1")?.settings.clone()
+        settings.insert("connections", "4")
+        let config = arrtery.PartConfig { settings, ..config_of(base, "", "1")? }
+        check_wrecks(config, body, seed)
+    }
+}
+
+fn check_wrecks(config: arrtery.PartConfig, body: Vec<u8>, seed: u64) needs { arrtery.Tcp, std.sys.Clock, std.tasks.Tasks } {
+    let calm = wrecked(config, body, 1_000_000, false)
+    assert "${calm.said}: ${calm.names}" == "done: Work/Paper Lanterns.[k1-1]/Paper Lanterns.mkv" && calm.film.len() > 100_000 && begins(calm.film, b"\x1A\x45\xDF\xA3")
+    let all: Vec<(u64, bool)> = []
+    for at in 0..calm.changes { if at % 40 == seed % 40 { all.push((at, false)); all.push((at, true)) } }
+    let wrecks = std.tasks.par_map_dynamic(all, 1) { x => wrecked(config, body, x.0, x.1) }
+    for w in wrecks {
+        assert "ended at ${w.at} of ${calm.changes}, power ${w.power}, ${w.first}: ${w.said}, ${w.names}" == "ended at ${w.at} of ${calm.changes}, power ${w.power}, ${w.first}: done, ${calm.names}"
+        assert first_wrong(w.film, calm.film) == "nothing"
     }
 }

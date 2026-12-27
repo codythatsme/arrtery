@@ -168,11 +168,15 @@ JSON that a test writes needs no quotes around plain words: `"{monitor: season, 
 
 Each test is a process with its own mock server, server and folder. When one fails, the logs, the database and every request are in `out/e2e/<test>/`. `ARRTERY_BIN=path ./dev e2e` tests another build.
 
+`./dev e2e` splits whole files between two groups using Blood’s recent test times, or file sizes on a fresh checkout. It starts the installation tests separately once the update builds. Set `BLOOD_JOBS` to limit workers **per group** on a busy machine. Each group has its own log in `out/logs/`.
+
 Some tests are for some occasions only, and say so with a `@tag`: `program` needs a downloader that somebody else can use as well, so it does not run with arrtery's own (`./dev e2e --own`); `app` needs the app and a browser; `release` what people download (`./dev release`); `week` half an hour (`./dev week`). What needs a Linux machine of its own is in [`tests/machine/`](../tests/machine/).
 
 `play(["first-half"])` has somebody with a browser do something: the plays are in [`ui/browser.mjs`](../ui/browser.mjs), and their pictures in `out/ui/browser-*.png`. The whole first run, from the welcome to an evening on the sofa, is `out/ui/browser-first-run-*.png`. When a play waits in vain, `browser-failed.png` shows what was on the screen.
 
 An extension's own tests, in Blood, start a mock server for themselves with [`server/trial/mock`](../server/trial/mock/mock.blood), and it can play the stage for the rules in [`server/trial`](../server/trial/stage.blood).
+
+`./dev test blood "a noisy server"` runs the eight default examples independently. To replay a Usenet seed across the disk, restart and noisy server scenarios, run `./dev slot blood test server/extensions/usenet --tag sweep --seed 8`. Use `--seeds 8:40` for 40 consecutive seeds starting at 8.
 
 Changing the mock server? Its shapes are pinned in [`tests/mock/`](../tests/mock/), from each service's public documentation. Correct the test only when the documentation says so. A new title may want a poster: see [`tools/mock/posters/make.py`](../tools/mock/posters/make.py).
 
