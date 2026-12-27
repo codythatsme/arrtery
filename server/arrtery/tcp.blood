@@ -1,0 +1,26 @@
+/// For engines, which fetch by themselves and speak something else than HTTP: a connection that stays open, with bytes in
+/// both directions. Like `Web` it checks certificates, always ends, and says the same words when something is wrong.
+namespace arrtery
+
+pub struct TcpAddress {
+    host: str
+    port: u32
+    guarded: bool = true          // by TLS. Without it everybody on the way reads along, passwords as well
+    trust: Trust = .Usual
+    wait_ms: u64 = 15_000         // for all of it: looking up the name, connecting, shaking hands
+    on_trial: bool = false        // somebody only wants to know whether it answers. While arrtery only looks no other is opened
+}
+/// One that is open. It belongs to one task, and to nobody once it was closed.
+@derive(Copy, Eq, Show) pub struct TcpSocket { n: u64 }
+
+/// Whatever fails here fails with a `Problem`, and after that the socket is of no use any more: close it.
+pub shareable service Tcp {
+    fn open(to: TcpAddress) -> TcpSocket fails { Problem }
+    /// All of it, or a problem.
+    fn send(w: TcpSocket, bytes: [u8], wait_ms: u64) -> () fails { Problem }
+    /// Puts what has come into `into`, from the front, and says how much. When nothing has come yet it waits for as long as
+    /// that; 0 means that nothing did. That the other side hung up is a problem.
+    fn receive(w: TcpSocket, mut into: [u8], wait_ms: u64) -> u64 fails { Problem }
+    /// Never fails, and may be said twice.
+    fn close(w: TcpSocket) -> ()
+}

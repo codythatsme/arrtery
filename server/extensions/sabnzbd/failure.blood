@@ -2,7 +2,7 @@
 namespace sabnzbd
 
 @derive(Copy, Eq, Show) enum Why {
-    Post { flaw: arrtery.Flaw }
+    Post { fault_kind: arrtery.FaultKind }
     Room                                  // it could not write. The post may be fine
     Twice                                 // it was refused for looking like something it has had
     Script                                // the files are there, and a script of the owner's was not happy
@@ -11,8 +11,8 @@ namespace sabnzbd
 /// Sentences in English, and what they mean. `said` is searched for the words in this order.
 const MEANINGS: [(str, Why); 21] = [
     // This address is in the sentence in every language.
-    ("sabnzbd.org/not-complete", .Post { flaw: .Missing })
-    ("cannot be completed", .Post { flaw: .Missing })
+    ("sabnzbd.org/not-complete", .Post { fault_kind: .Missing })
+    ("cannot be completed", .Post { fault_kind: .Missing })
     ("disk is full", .Room)
     ("disk full", .Room)
     ("write error", .Room)
@@ -20,34 +20,34 @@ const MEANINGS: [(str, Why); 21] = [
     ("failed to move", .Room)
     ("cannot create", .Room)
     ("permission denied", .Room)
-    ("requires a password", .Post { flaw: .Locked })
-    ("encrypt", .Post { flaw: .Locked })
-    ("password", .Post { flaw: .Locked })
-    ("unwanted extension", .Post { flaw: .Unfit })
+    ("requires a password", .Post { fault_kind: .Locked })
+    ("encrypt", .Post { fault_kind: .Locked })
+    ("password", .Post { fault_kind: .Locked })
+    ("unwanted extension", .Post { fault_kind: .Unfit })
     ("duplicate", .Twice)
     ("script", .Script)
     ("skript", .Script)
-    ("repair", .Post { flaw: .Damaged })
-    ("crc", .Post { flaw: .Damaged })
-    ("corrupt", .Post { flaw: .Damaged })
-    ("damaged", .Post { flaw: .Damaged })
-    ("unpacking failed", .Post { flaw: .Damaged })
+    ("repair", .Post { fault_kind: .Damaged })
+    ("crc", .Post { fault_kind: .Damaged })
+    ("corrupt", .Post { fault_kind: .Damaged })
+    ("damaged", .Post { fault_kind: .Damaged })
+    ("unpacking failed", .Post { fault_kind: .Damaged })
 ]
 /// `theirs`: the same sentences in the language of this SABnzbd, where it has another one.
 fn why(said: str, theirs: Vec<(str, Why)>) -> Why {
     let s = std.text.lower(said)
     for (words, w) in theirs { if !words.is_empty() && s.contains(words) { return w } }
     for (words, w) in MEANINGS { if s.contains(words) { return w } }
-    .Post { flaw: .Unclear }
+    .Post { fault_kind: .Unclear }
 }
 /// What SABnzbd is asked to translate: whole sentences, for it knows no others. What they have in common with those
 /// it writes later is the longest piece between the gaps.
 const SENTENCES: [(str, Why); 5] = [
-    ("Unpacking failed, archive requires a password", .Post { flaw: .Locked })
-    ("Aborted, encryption detected", .Post { flaw: .Locked })
-    ("Repair failed, not enough repair blocks (%s short)", .Post { flaw: .Damaged })
+    ("Unpacking failed, archive requires a password", .Post { fault_kind: .Locked })
+    ("Aborted, encryption detected", .Post { fault_kind: .Locked })
+    ("Repair failed, not enough repair blocks (%s short)", .Post { fault_kind: .Damaged })
     ("Unpacking failed, write error or disk is full?", .Room)
-    ("Aborted, unwanted extension detected", .Post { flaw: .Unfit })
+    ("Aborted, unwanted extension detected", .Post { fault_kind: .Unfit })
 ]
 fn longest_piece(sentence: str) -> str {
     let best = ""
@@ -56,8 +56,8 @@ fn longest_piece(sentence: str) -> str {
 }
 
 /// For a person: what it means, and then the very words.
-fn in_words(flaw: arrtery.Flaw, said: str) -> str {
-    let plain = match flaw {
+fn in_words(fault_kind: arrtery.FaultKind, said: str) -> str {
+    let plain = match fault_kind {
         .Missing => "Incomplete"
         .Damaged => "Damaged"
         .Locked => "A password is required to unpack this download."

@@ -1,0 +1,85 @@
+namespace store
+
+fn a_claim(path: str, title: str, id: str, episode: u32) -> arrtery.FileMatch {
+    arrtery.FileMatch { place: arrtery.Place { root: "tv", path: path.clone() }, name: arrtery.Name { kind: .Show, title: title.clone(), year: .Some(2019), ids: [arrtery.Pair { key: "tvdb", value: id.clone() }] }, season: .Some(1), episodes: [episode], episode_title: "Night$episode" }
+}
+fn a_media_server() -> u64 needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"INSERT INTO connection(id, part, name, settings, place, since) VALUES (4, 'a', 'Attic', '{}', 1, 0)")?
+    let _ = server_state(4)?
+    4
+}
+fn open_ones() -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT folder || ' ' || tries || CASE WHEN asked IS NULL THEN '' ELSE ' asked' END FROM unmatched_folder ORDER BY id")? }
+
+fn ask_about_all() needs { native.Db } fails { native.DbError } { for n in native.column<u64>(sql"SELECT id FROM unmatched_folder")? { ask_unmatched_folder(n, "Which one is it?", [], 110)? } }
+
+test "a media server is asked when there is something nobody knows, and its word is looked at once" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        let s = a_media_server()?
+        assert !wants_held(s, 100)?
+        let accent = "Hafen/Été.mkv"
+        let _ = look_at("tv", 100, seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Other/a.mkv", accent.clone()]))?
+        assert wants_held(s, 100)? && claims_about("tv", ["Harbour/S01E01.mkv"])?.is_empty()
+        ask_about_all()?
+        // Another program spells an accent its own way.
+        assert keep_held(s, [a_claim("Harbour/S01E01.mkv", "Harbour Lights", "7", 1), a_claim("Harbour/S01E02.mkv", "Harbour Lights", "7", 2), a_claim(core.nfd(accent), "Summer", "8", 1), a_claim("Harbour/nothing.mkv", "", "9", 1)], 200)? == 4
+        assert all_held(s, 200)? == 2 && open_ones()? == ["Harbour 1 asked", "Other 0 asked", "Hafen 1 asked"]
+        let c = claims_about("tv", ["Harbour/S01E02.mkv", "Other/a.mkv", accent.clone()])?
+        assert c.len() == 2 && c[0].name.title == "Harbour Lights" && c[0].name.ids[0].value == "7" && c[0].episodes == [2] && c[0].called == "Night2" && c[1].path == accent && c[1].name.title == "Summer"
+        // Not again for the same, nor when it says the same once more; and again an hour later, for what it did not know.
+        assert !wants_held(s, 300)? && !wants_held(s, 200 + H)? && wants_held(s, 300 + H)?
+        ask_about_all()?
+        // It failed on the way after it had said something new, and says the same once more the next time.
+        let other = a_claim("Other/a.mkv", "Others", "5", 1)
+        let _ = keep_held(s, [other.clone()], 3_900)?
+        let _ = keep_held(s, [a_claim("Harbour/S01E01.mkv", "Harbour Lights", "7", 1), a_claim(accent, "Winter", "9", 1), other], 4_000)?
+        // It has put something right meanwhile, and does not have the other any more.
+        assert all_held(s, 4_000)? == 2 && open_ones()? == ["Harbour 0 asked", "Other 1 asked", "Hafen 1 asked"] && claims_about("tv", ["Harbour/S01E02.mkv", accent.clone()])?.map({ x => x.name.title.clone() }) == ["Winter"]
+        // Longer and longer, and after a day nobody expects anything any more.
+        assert !wants_held(s, 4_000 + H)? && wants_held(s, 8_000 + H)?
+        let _ = all_held(s, 2 * D)?
+        assert !wants_held(s, 9 * D)?
+        // What is known needs no word of anybody.
+        let _ = settle_unmatched_folder(1, core.TitleId { n: 1 }, [Placed { path: "Harbour/S01E01.mkv", units: [core.UnitId { n: 1 }] }], [], 5_000)?
+        assert claims_about("tv", ["Harbour/S01E01.mkv"])?.is_empty()
+    } }
+}
+test "videos of the wrong title are put back whole" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv"]))?
+        recognise_all(t, 20)?
+        assert paths("tv")?.len() == 2
+        let _ = put_back(t, "tv", seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv"]), "They are something else.", 30)?
+        assert paths("tv")?.is_empty() && waiting("tv")?.len() == 3 && native.value<u64>(sql"SELECT count(*) FROM title")? == 0 && native.value<u64>(sql"SELECT count(*) FROM unclear_name")? == 0
+        let .Some(n) = next_unmatched_folder("tv", 30)? else { return }
+        assert n.videos.len() == 3 && n.title is .None && news(0, 1)?[0].said == "They are something else." && open_ones()? == ["Harbour 0"]
+    } }
+}
+test "what the owner says that it is not is one question, and what was only likely is doubted by the folder" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv", "Quay/S01E03.mkv"]))?
+        recognise_all(t, 20)?
+        owner_says("tv", "Harbour", "", t, 25)?
+        let .Some(n) = something_else(t, "tv", seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv"]), "You said so.", 30)? else { return assert false }
+        assert paths("tv")? == ["Quay/S01E03.mkv"] && owner_title("tv", "Harbour", "")? is .None && something_else(t, "tv", seen(["Harbour/S01E01.mkv"]), "Again.", 31)? is .None
+        let .Some(q) = get_unmatched_folder(n)? else { return assert false }
+        assert q.videos.len() == 3 && q.asked == .Some(30) && q.said == "You said so." && q.isnt.contains(arrtery.Pair { key: "tvmaze", value: "77" }) && asked_unmatched_folders(0, 9)?[0].id == n
+        // It has other videos, so it stays, and its folder is where those are.
+        assert title_record(t)? is .Some(f) && f.title.home == .Some(place("tv", "Quay"))
+        // A media server knows the other folder as something else. It is heard only as long as that was a guess.
+        let s = a_media_server()?
+        let _ = keep_held(s, [a_claim("Quay/S01E03.mkv", "Another", "77", 3)], 40)?
+        assert claims_about("tv", ["Quay/S01E03.mkv"])?.is_empty()
+        note_odds(t)?
+        let _ = keep_held(s, [arrtery.FileMatch { name: arrtery.Name { kind: .Show, title: "Another", ids: [arrtery.Pair { key: "tvmaze", value: "8" }] }, ..a_claim("Quay/S01E03.mkv", "", "", 3) }], 50)?
+        // Nothing is done and nothing is said before somebody has weighed that.
+        let said = news(0, 1)?[0].said
+        assert all_held(s, 50)? == 1 && paths("tv")? == ["Quay/S01E03.mkv"] && news(0, 1)?[0].said == said
+        let .Some(d) = next_doubt()? else { return assert false }
+        assert d.title == t && "${d.root} ${d.folder} ${d.server} ${d.videos.map({ v => v.path.clone() })}" == "tv Quay Attic [Quay/S01E03.mkv]"
+        end_doubt(d)?
+        assert next_doubt()? is .None && all_held(s, 50)? == 1 && next_doubt()? is .Some(_)
+    } }
+}

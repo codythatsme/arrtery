@@ -7,15 +7,15 @@ use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{Maybe, switch};
-use crate::look::Look;
-use crate::look::parts::{Button, Field, Loud, chip, chips, hair};
 use crate::model::{Corner, Model, Route, to_field};
+use crate::theme::Theme;
+use crate::theme::parts::{Button, Field, Loud, chip, chips, hair};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row};
 
 /// A folder can be out of sight for good, because its disk was replaced. Only the owner knows.
-pub fn replaced(m: &Model, l: &Look) -> Option<El> {
-    let root = m.health.value.as_ref()?.roots.iter().find(|r| r.snag.is_some() && !r.there)?;
+pub fn replaced(m: &Model, l: &Theme) -> Option<El> {
+    let root = m.health.value.as_ref()?.roots.iter().find(|r| r.problem.is_some() && !r.there)?;
     let (kind, what) = if root.id == "tv" { (Kind::Show, "shows") } else { (Kind::Film, "films") };
     m.folder(kind)?;
     let this = format!("anew-{what}");
@@ -37,7 +37,7 @@ pub fn replaced(m: &Model, l: &Look) -> Option<El> {
 }
 
 /// Looking through the folders right now, and doing without films or without shows. One of the two has to stay.
-pub fn folder_ways(m: &Model, l: &Look) -> Option<El> {
+pub fn folder_ways(m: &Model, l: &Theme) -> Option<El> {
     let (tv, films) = (m.folder(Kind::Show).is_some(), m.folder(Kind::Film).is_some());
     if !tv && !films {
         return None;
@@ -148,7 +148,7 @@ fn keep(m: &mut Model, tx: &mut Tx) {
     });
 }
 
-pub fn advanced(m: &Model, l: &Look) -> Page {
+pub fn advanced(m: &Model, l: &Theme) -> Page {
     let body = match &m.desk.advanced {
         None => missing(l, m.advanced.failed.as_ref()),
         Some(w) => {
@@ -218,7 +218,7 @@ impl Model {
 }
 
 /// How many files lack one of these languages, and how long it takes until they have them. Nobody should be surprised.
-fn outlook(m: &Model, l: &Look) -> Option<El> {
+fn outlook(m: &Model, l: &Theme) -> Option<El> {
     let now = m.chosen_reading();
     // Then nothing is looked for among what is here.
     if now.subtitles.is_empty() || now.only_new {
@@ -244,10 +244,10 @@ fn outlook(m: &Model, l: &Look) -> Option<El> {
 }
 
 /// What most people never need: whom subtitles are for, and which files get them.
-fn finer(m: &Model, l: &Look) -> El {
+fn finer(m: &Model, l: &Theme) -> El {
     let now = m.chosen_reading();
-    let kinds = [(Deaf::Either, "Any"), (Deaf::Rather, "Prefer"), (Deaf::Never, "Never")]
-        .map(|(is, words)| chip(l, format!("{is:?}"), words, now.deaf == is, move |m: &mut Model| m.draft.deaf = Some(is)));
+    let kinds = [(Sdh::Either, "Any"), (Sdh::Rather, "Prefer"), (Sdh::Never, "Never")]
+        .map(|(is, words)| chip(l, format!("{is:?}"), words, now.sdh == is, move |m: &mut Model| m.draft.sdh = Some(is)));
     let (foreign, only_new) = (now.foreign, now.only_new);
     col()
         .key("finer")
@@ -261,7 +261,7 @@ fn finer(m: &Model, l: &Look) -> El {
         .child(switch(l, "only_new", "New files only", "", only_new, move |m: &mut Model| m.draft.only_new = Some(!only_new)))
 }
 
-pub fn languages(m: &Model, l: &Look) -> Page {
+pub fn languages(m: &Model, l: &Theme) -> Page {
     let now = sound(m);
     let mut spoken = vec![chip(l, "original", "Original", now.is_none(), |m: &mut Model| m.desk.sound = Some(None))];
     // How a country speaks a language is no language of its own to whoever names a copy.

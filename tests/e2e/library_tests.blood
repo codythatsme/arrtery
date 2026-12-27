@@ -1,0 +1,274 @@
+/// The library as the app sees it: looking for what exists, asking for it, lists, posters, and taking things out.
+namespace tests
+
+/// What there is of that name, once somebody has looked.
+fn found_by(words: str) -> Json needs { Effects } {
+    let _ = eventually("somebody to have looked", 20) { => !find_now(words).is("looking") }
+    find_now(words)
+}
+fn find_now(words: str) -> Json needs { Effects } { get("/api/find?words=${in_url(words)}&kind=") }
+fn found_moth() -> Json needs { Effects } { found_by("moth").at("found/[title=The Moth Department]") }
+/// "1: wanted" of each season and of every way its episodes are.
+fn seasons_are(t: Json) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for s in t.all("seasons") {
+        for u in s.all("units") {
+            let line = "${s.text("number")}: ${u.text("status")}"
+            if !out.contains(line) { out.push(line) }
+        }
+    }
+    out
+}
+
+test "what is found can be asked for" { provide { TestEnv.Set } {
+    library()
+    assert found_by("moth").is_null("problem")
+    let moth = found_moth()
+    assert moth.show("kind | id | status | year") == "show | null | null | 2025"
+    let _ = eventually("its picture", 20) { => found_moth().said("poster").starts_with("/api/posters/x") }
+    let whole = get("/api/find/show/${moth.text("ids/0/key")}%3A${moth.text("ids/0/value")}")
+    assert same(whole.rows("seasons", "number | units"), ["1 | 8", "2 | 8"])
+    let _ = refused(404, "GET", "/api/find/show/tvmaze%3A1", "")
+    // Asked for, it has its name at once and its episodes in a moment.
+    let ids = moth.text("ids")
+    let id = post("/api/titles", "{kind: show, ids: $ids, monitor: season, season: 2, quality: {resolution: 4k, size: small}}").num("id")
+    let t = one(id)
+    assert t.show("title | monitor") == "The Moth Department | some"
+    assert t.at("quality") == json("{resolution: 4k, size: small, own: true}")
+    let _ = eventually("its episodes", 20) { => one(id).is("seasons") }
+    assert same(seasons_are(one(id)), ["2: wanted", "1: unwanted"])
+    let _ = eventually("its picture", 20) { => one(id).said("poster") == "/api/posters/$id" }
+    assert found_moth().show("id | status") == "$id | wanted"
+    assert post("/api/titles", "{kind: show, ids: $ids, monitor: all}").num("id") == id
+    for (wanted, status) in [("new", "unwanted"), ("none", "unwanted"), ("all", "wanted")] {
+        monitor(id, "{monitor: $wanted}")
+        assert "$wanted: ${one(id).text("monitor")}" == "$wanted: $wanted"
+        assert same(seasons_are(one(id)), ["2: $status", "1: $status"])
+    }
+    let _ = put("/api/titles/$id/quality", "{own: null}")
+    assert !one(id).is("quality/own")
+} }
+
+test "a number alone will do" { provide { TestEnv.Set } {
+    library()
+    let nobodys = post("/api/titles", "{kind: film, ids: [{key: tmdb, value: '9000999'}], monitor: all}").text("id")
+    assert get("/api/titles/$nobodys").text("title") == "A film (tmdb 9000999)"
+    let _ = eventually("it to be said that nobody knows it", 20) { => news_with("not found. Search for it again.") }
+    let said = get("/api/news").all("news").filter({ n => n.encode().contains("not found. Search for it again.") })
+    assert said[0].text("title") == nobodys
+    let id = post("/api/titles", "{kind: film, ids: [{key: tmdb, value: '9000004'}], monitor: all}").num("id")
+    let _ = eventually("what it is about", 20) { => one(id).is("about") }
+} }
+
+test "nonsense about titles is refused" { provide { TestEnv.Set } {
+    library()
+    let good = json("{kind: film, ids: [{key: tmdb, value: '9000004'}], monitor: all}")
+    for change in ["{kind: song}", "{ids: []}", "{ids: [{key: '', value: ''}]}", "{monitor: maybe}", "{monitor: season}", "{quality: {resolution: 8k, size: small}}", "{kind: 7}", "{ids: x}"] {
+        let _ = refused(400, "POST", "/api/titles", good.with(change).encode())
+    }
+    for path in ["titles?kind=song", "titles?status=lost", "titles?sort=size", "titles?after=x", "titles?after=1-x", "news?after=x"] { let _ = refused(400, "GET", "/api/$path", "") }
+    for path in ["titles/99", "titles/0", "titles/x", "titles/99999999999999999999", "posters/99", "posters/arrtery.db", "posters/x", "find/song/tmdb:1", "find/film/tmdb"] { let _ = refused(404, "GET", "/api/$path", "") }
+    assert titles("").is_empty()
+} }
+
+/// The largest there are, one above what the database holds, and one that no longer is a number to anybody.
+test "a number too large is nonsense everywhere" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing]", "film")
+    let _ = choose_folders()
+    let _ = settled()
+    let id = title("Copperwing").text("id")
+    let site = quoted(key_of("newznab").text("address"))
+    for n in ["18446744073709551615", "9223372036854775808", "9000000000000001", "1${std.text.repeat("0", 30)}"] {
+        let cases: Vec<(str, str, str, str)> = [
+            ("GET", "news?after=$n", "", "400"), ("GET", "titles?after=$n-60", "", "400"), ("GET", "titles?after=1-$n", "", "400"), ("GET", "titles/$n", "", "404"), ("DELETE", "titles/$n", "", "404"),
+            ("GET", "posters/$n", "", "404"), ("POST", "titles/$n/monitor", "{monitor: all}", "404"), ("PUT", "titles/$n/quality", "{own: null}", "404"), ("POST", "titles/$n/match", "{name: x, never: true}", "404"),
+            ("POST", "recognition/$n", "{never: true}", "404"), ("PUT", "connections/$n", "{part: newznab, settings: {address: $site, key: k}}", "404"), ("DELETE", "connections/$n", "", "404"),
+            ("DELETE", "keys/$n", "", "404"), ("GET", "find/film/tmdb:$n", "", "404 503"),
+            ("POST", "titles/$id/monitor", "{monitor: unit, unit: $n}", "400 404"), ("POST", "titles/$id/monitor", "{monitor: season, season: $n}", "400 404"), ("POST", "titles/$id/match", "{name: x, units: [$n]}", "400"),
+            ("POST", "connections/try", "{part: newznab, id: $n, settings: {address: $site}}", "400 404"), ("POST", "connections/order", "{ids: [$n]}", "400"),
+            ("PUT", "advanced", "{avoid: [], prefer: [], most_gb_per_hour: $n, replace_by_itself: false}", "400"),
+        ]
+        for (method, path, body, fine) in cases {
+            let a = ask(method, "/api/$path", body)
+            if !fine.split(" ").contains("${a.status}") { wrong("$method $path $body answered ${a.shortly()}, not $fine") }
+        }
+    }
+    assert Server.alive()
+} }
+
+/// Another program on the same machine is the same site to a cookie.
+test "a page of somebody else cannot even ask" { provide { TestEnv.Set } {
+    library()
+    let nothing: Vec<u8> = []
+    for (site, status) in [("same-site", 403u64), ("cross-site", 403), ("same-origin", 200), ("none", 200)] {
+        let a = me().ask_with("GET", "/api/news", nothing, [("Sec-Fetch-Site", "$site")])
+        if a.status != status { wrong("a page that is $site was answered ${a.shortly()}, not $status") }
+    }
+    // A link to arrtery from elsewhere opens it, and a script with a key asks as it likes.
+    assert me().ask_with("GET", "/", nothing, [("Sec-Fetch-Site", "cross-site")]).status == 200
+    let key = post("/api/keys", "{name: x}").text("key")
+    assert with_key(key).ask_with("GET", "/api/news", nothing, [("Sec-Fetch-Site", "cross-site")]).status == 200
+} }
+
+// ---- taking out
+
+fn take_out(name: str, files: str) needs { Effects } { let _ = delete("/api/titles/${title(name).text("id")}?files=$files") }
+
+test "what is not the title's stays when it is deleted" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing, slow-thunder]", "film")
+    for f in [
+        "Copperwing (2025)/family letters.txt", "Copperwing (2025)/Copperwing (2025) 1080p.nl.srt", "Two Moons over Kessel (2022).mkv", "Two Moons over Kessel (2022).en.srt",
+        "Two Moons over Kessel (2022) and other stories.en.srt", "Two Moonshots.en.srt", "loose.txt",
+    ] { let _ = put_file(films(), f, 50_000 + f.len()) }
+    let _ = choose_folders()
+    let _ = settled()
+    take_out("Copperwing", "delete")
+    take_out("Two Moons over Kessel", "delete")
+    assert same(on_disk(films()), [
+        "Copperwing (2025)/family letters.txt", "Slow Thunder (2013)/Slow Thunder (2013) 1080p.mkv", "Two Moons over Kessel (2022) and other stories.en.srt", "Two Moonshots.en.srt", "loose.txt",
+    ])
+} }
+
+test "a video that somebody replaced is not deleted" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing]", "film")
+    let _ = choose_folders()
+    let _ = settled()
+    let theirs = put_file(films(), "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 777)
+    assert refused(409, "DELETE", "/api/titles/${title("Copperwing").text("id")}?files=delete", "").text("code") == "changed"
+    assert size_of(theirs) == 777
+    // It is still on the books, and can be taken out again.
+    assert title("Copperwing").is("id")
+} }
+
+test "nothing is deleted while the disk is away" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing, slow-thunder, marrow-and-tin]", "film")
+    let _ = choose_folders()
+    let _ = settled()
+    let id = title("Copperwing").text("id")
+    let away = "${films()}.away"
+    rename(films(), away)
+    mkdir(films())
+    // Something of the same name where the disk was, which nobody has looked at.
+    let film = "Copperwing (2025)/Copperwing (2025) 1080p.mkv"
+    let _ = put_file(films(), film, size_of("$away/$film"))
+    advance_clock("2m")
+    let _ = eventually("the disk to be missed", 20) { => !get("/api/folders").is("films/there") }
+    assert refused(409, "DELETE", "/api/titles/$id?files=delete", "").text("code") == "away"
+    assert same(on_disk(films()), [film])
+    assert on_disk(away).len() == 3
+    assert title("Copperwing").is("id")
+} }
+
+test "a title that is taken out comes back only when it is asked for" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing, slow-thunder]", "film")
+    let _ = put_file(films(), "Copperwing (2025)/notes.txt", 5)
+    let _ = put_file(films(), "Slow Thunder (2013)/Slow Thunder (2013) 1080p.en.srt", 5)
+    let _ = choose_folders()
+    let _ = settled()
+    let id = title("Copperwing").text("id")
+    take_out("Copperwing", "keep")
+    take_out("Slow Thunder", "delete")
+    let _ = refused(404, "GET", "/api/titles/$id", "")
+    assert titles("").is_empty()
+    assert exists("${films()}/Copperwing (2025)/Copperwing (2025) 1080p.mkv")
+    assert !exists("${films()}/Slow Thunder (2013)")
+    // Not by itself, whoever looks through the folders.
+    sweep("7h")
+    let _ = settled()
+    never("it to come back by itself", 2) { => titles("") }
+    let film = found_by("copperwing").at("found/[title=Copperwing]")
+    assert film.is_null("id")
+    let _ = post("/api/titles", "{kind: film, ids: ${film.text("ids")}, monitor: all}")
+    let _ = eventually("its file to be found again", 20) { => title("Copperwing").text("status") == "here" }
+} }
+
+// ---- posters and lists
+
+test "a poster is sent once" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing]", "film")
+    let _ = choose_folders()
+    let _ = settled()
+    let address = eventually("its poster", 20) { => title("Copperwing").said("poster") }
+    let a = ask("GET", address, "")
+    assert a.status == 200
+    assert a.header("Content-Type") == "image/jpeg"
+    assert a.body[0] == 0xff && a.body[1] == 0xd8
+    assert a.header("ETag") != ""
+    let nothing: Vec<u8> = []
+    let b = me().ask_with("GET", address, nothing, [("If-None-Match", a.header("ETag"))])
+    assert b.status == 304
+    assert b.body.len() == 0
+    assert asked("", "/t/p/w500/copperwing").len() == 1
+} }
+
+test "pages, search and order of the library" { provide { TestEnv.Set } {
+    library()
+    let made = shelve(films(), "all", "film").len()
+    let _ = shelve(tv(), "[casa-del-reloj]", "show")
+    let _ = choose_folders()
+    let _ = settled()
+    let names = titles("").map({ t => t.show("title | year") })
+    // An article does not count, and numbers go first.
+    assert same(names.slice(0, 5).map({ n => n.split(" | ").get_cloned(0) ?? "" }), ["1987 Kilometres", "2041: The Long Weekend", "Antarctica, Continued", "The Ballad of Tram 5", "The Cartographer's Apology"])
+    // A page has sixty, and the next one goes on behind it.
+    let first = get("/api/titles")
+    let rest_of_them = get("/api/titles?after=${in_url(first.text("next"))}")
+    assert first.len("titles") == 60
+    assert first.num("total").to_u64() == made + 1
+    assert rest_of_them.is_null("next")
+    // Nobody is on two pages or on none.
+    let once = names.clone()
+    once.sort()
+    once.dedup()
+    assert once.len() == made + 1
+    assert same(titles("?words=clock%20hou").map({ t => t.text("title") }), ["La Casa del Reloj"])
+    let thunder = titles("?words=THUND").map({ t => t.text("title") })
+    thunder.sort()
+    assert same(thunder, ["Slow Thunder", "Slow Thunder 2: Slightly Faster"])
+    assert same(titles("?words=orch").map({ t => t.text("title") }), ["The Unlikely Orchard"])
+    assert titles("?sort=year&kind=film")[0].num("year") == 2025
+    assert titles("?status=wanted").is_empty()
+} }
+
+/// Every address of the library answers with the names and kinds of its example in contract/.
+test "every answer about the library fits its example" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing, slow-thunder]", "film")
+    let _ = shelve(tv(), "[kettle-and-co, tidewater-office]", "show")
+    let _ = put_file(films(), "Harbour Nine/Harbour Nine.mkv", 100_000)
+    let _ = put_file(films(), "Home videos/the boat.mp4", 70_000)
+    let _ = put_file(films(), "Home videos/uncle falls in.mp4", 80_000)
+    for (name, size) in [("what", 90_000u64), ("that", 90_001), ("which", 90_002)] { let _ = put_file(tv(), "Kettle & Co. (2009)/$name.mkv", size) }
+    let _ = choose_folders()
+    let r = settled()
+    let _ = found_by("moth")
+    let (show, film) = (title("Kettle & Co."), title("Copperwing"))
+    let videos = show.rows("unsure/0/videos", "name")
+    let real: Vec<(str, str)> = [
+        ("/titles/12", "/titles/${show.text("id")}"), ("/titles/14", "/titles/${film.text("id")}"), ("/titles/24", "/titles/${show.text("id")}"),
+        ("/recognition/3", "/recognition/${r.text("unclear/[name=Harbour Nine]/id")}"), ("/recognition/12", "/recognition/${r.text("unclear/[name=the boat.mp4]/id")}"),
+        ("900044", "900010"), ("9000041", "9000013"), ("9000050", "9000009"),
+        ("1210", show.text("unsure/0/videos/0/could_be/0/unit")), ("1215", show.text("seasons/0/units/0/id")), ("2420", show.text("seasons/0/units/1/id")),
+        ("Lantern.Keepers.Special.1080p.WEB-EXAMPLE", videos[0].clone()), ("Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E02 - Salt & Smoke.mkv", videos[1].clone()),
+        ("Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E01 - A Word Before Dinner.mkv", videos[2].clone()), ("/media/films/Salt and Satellites (2025)", film.text("folders/0/path")),
+    ]
+    let seen: u64 = 0
+    for row in questions_about(["/api/titles", "/api/find", "/api/recognition", "/api/news", "/api/overview"]) {
+        let words = row.text("ask").split(" ")
+        // Title 31 is one that is not here yet, and there is none of these.
+        if words[0] == "DELETE" || words[1].starts_with("/api/titles/31") { continue }
+        let path = with_real(words[1], real)
+        let body = if row.has("body") { with_real(row.text("body"), real) } else { "" }
+        let a = ask(words[0], path, body)
+        if a.status != 200 { wrong("${row.text("ask")} $body answered ${a.shortly()}") }
+        fits_example(a.json(), example(row.text("answer"), []), row.text("ask"))
+        seen += 1
+    }
+    assert seen > 18
+} }

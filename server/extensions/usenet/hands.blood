@@ -36,7 +36,7 @@ struct Hand {
     took: u64 = 0                         // bytes of the article that is just coming in, as far as they were read
 }
 
-fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>, s: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
+fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>, s: u64) needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock } {
     let h = Hand { own: own.clone(), s, server: board.with { mut b => b.desks[s].server.clone() } }
     let losses: u64 = 0
     while board.with({ mut b => !b.closing }) && !std.tasks.scope_cancelled() {
@@ -72,6 +72,7 @@ fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel
                 h.hang_up(board, false)
                 losses += 1
                 // Connections break. That the next one breaks as well, before anything came, is no accident.
+                if x.why == .Stopping { continue }
                 if x.why != .Lost { turned_away(board, s, x) } else if losses >= 2 { turned_away(board, s, Barrier { why: .Away, said: x.said.clone() }) }
             }
         }
@@ -87,7 +88,7 @@ fn wall() -> u64 needs { std.sys.Clock } { (std.num.max(std.sys.Clock.wall().ns,
 fn wait_for_bell(bell: std.sync.Channel<bool>, ns: u64) { let _ = bell.recv_timeout(ns) }
 fn ring(bell: std.sync.Channel<bool>, n: u64) { for _ in 0..n { if bell.try_send(true) is .Err(_) { break } } }
 
-fn Hand.hang_up(mut h: Hand, board: std.sync.Mutex<Board>, politely: bool) needs { arrtery.Line } {
+fn Hand.hang_up(mut h: Hand, board: std.sync.Mutex<Board>, politely: bool) needs { arrtery.Tcp } {
     let c = std.mem.take(mut h.caller) ?? return
     if politely { c.leave() } else { c.drop() }
     let s = h.s
@@ -96,7 +97,7 @@ fn Hand.hang_up(mut h: Hand, board: std.sync.Mutex<Board>, politely: bool) needs
 
 /// Fetches until there is nothing more to fetch, or something is wrong with the connection. Whatever it was sent for and did
 /// not bring goes back to the board.
-fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
+fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock } fails { Barrier } {
     let ahead: Vec<Errand> = []
     let c = std.mem.take(mut h.caller) ?? return
     let r = try h.serve_with(mut c, mut ahead, board, bell, pen)
@@ -118,7 +119,7 @@ fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>, bell: std.sync.Channel<
     if lost && h.no is .Some(x) { fail x.clone() }
     r?
 }
-fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
+fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock } fails { Barrier } {
     let s = h.s
     // It had nothing to do for a while, or nothing yet. Whatever it said meanwhile is no answer to what it is asked now: servers
     // say goodbye, or that an account is used up, and an hour later that is old news. Another connection hears what is true.
@@ -196,7 +197,7 @@ fn how_far_ahead(way_ns: u64, each_ns: u64) -> u64 { if each_ns == 0 { 2 } else 
 
 /// Whether some articles are there. What it was asked and did not answer counts as not asked. A server that does not know the
 /// question, or does not want to hear it, is not asked again: it is sent for the articles themselves.
-fn Hand.hear_answers(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, key: u64, which: Vec<u64>) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+fn Hand.hear_answers(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, key: u64, which: Vec<u64>) needs { arrtery.Tcp, std.sys.Clock } fails { Barrier } {
     h.partly = []
     // That it answers these does not mean that it hands out articles.
     let (s, refused, before) = (h.s, false, h.no.clone())
@@ -232,7 +233,7 @@ fn barrier_in(r: Reply, s: Server) -> Barrier {
 }
 
 /// One article, from its first line to the dot. An answer is what the server said in its place.
-fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, key: u64, a: u64, bytes: u64) -> Option<Barrier> needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
+fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, key: u64, a: u64, bytes: u64) -> Option<Barrier> needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock } fails { Barrier } {
     let (s, now) = (h.s, wall())
     let said = c.reply(SILENCE_MS, h.server)?
     match heard(said.code) {
@@ -247,7 +248,7 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
     }
     c.within(ANSWER_NS + std.num.min(bytes, MOST_ARTICLE) * 1_000_000_000 / CRAWL)
     let r = yenc.Reader.new()
-    let (to, refused, trouble): (Option<(arrtery.Sheet, yenc.Piece)>, bool, Option<arrtery.Snag>) = (.None, false, .None)
+    let (to, refused, trouble): (Option<(arrtery.OpenFile, yenc.Piece)>, bool, Option<arrtery.Problem>) = (.None, false, .None)
     let (made, wrote, head) = (0u64, 0u64, Vec.new<u8>())
     h.took = 0
     while !r.is_over() {
@@ -274,7 +275,7 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
             // Not one byte behind its end, whatever else it has.
             let n = std.num.min(made, p.bytes - std.num.min(p.bytes, wrote))
             if wrote == 0 { head = h.palm.slice(0, std.num.min(n, 16)) }
-            if (try arrtery.Bench.write(sheet, p.at + wrote, h.palm.view_of()[..n])) is .Err(e) { trouble = .Some(e.clone()); refused = true }
+            if (try arrtery.Workspace.write(sheet, p.at + wrote, h.palm.view_of()[..n])) is .Err(e) { trouble = .Some(e.clone()); refused = true }
             wrote += n
         }
         made = 0
@@ -291,15 +292,15 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
     .None
 }
 /// The open file a piece goes into. `.None`: nobody wants it, or what it says about itself cannot be.
-fn place_for(own: str, board: std.sync.Mutex<Board>, key: u64, a: u64, p: yenc.Piece) -> Option<arrtery.Sheet> needs { arrtery.Bench } fails { arrtery.Snag } {
+fn place_for(own: str, board: std.sync.Mutex<Board>, key: u64, a: u64, p: yenc.Piece) -> Option<arrtery.OpenFile> needs { arrtery.Workspace } fails { arrtery.Problem } {
     if p.bytes > ENDLESS { return .None }
     let room: Room = board.with { mut b => b.begin(key, a, p) }
     let .Goes { name, size, sheet, id } = room else { return .None }
     if sheet is .Some(s) { return .Some(s) }
     // Opening may take a moment, and nobody should wait for the board that long. Whoever comes second uses the first one's.
-    let mine = arrtery.Bench.open(coming(own, id).below(IN).below(name), size)?
-    let first: Option<arrtery.Sheet> = board.with { mut b => b.opened(key, a, mine) }
-    if first != .Some(mine) { arrtery.Bench.close(mine) }
+    let mine = arrtery.Workspace.open(coming(own, id).below(IN).below(name), size)?
+    let first: Option<arrtery.OpenFile> = board.with { mut b => b.opened(key, a, mine) }
+    if first != .Some(mine) { arrtery.Workspace.close(mine) }
     // It was let go meanwhile, and this file was made after its folder was deleted.
     if first is .None { board.with { mut b => b.leaves(key_for(id)) } }
     first

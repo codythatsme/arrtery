@@ -4,7 +4,7 @@
 mod about;
 mod address;
 mod connection;
-pub mod looking;
+pub mod dry_run;
 pub mod people;
 mod taste;
 mod upkeep;
@@ -17,9 +17,9 @@ use super::shell::scroller;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{Doorway, Form, Maybe};
-use crate::look::parts::{Button, Loud, hair, leads, notice, sign};
-use crate::look::{Look, icons, motion, type_};
 use crate::model::{Corner, Model, Route};
+use crate::theme::parts::{Button, Loud, hair, leads, notice, sign};
+use crate::theme::{Theme, icons, motion, type_};
 use crate::words;
 use rune::{El, Icon, TextEdit, Tx, col, el, row, text};
 
@@ -54,7 +54,7 @@ impl Model {
                 self.fetch_parts();
                 self.load(asks::connections(), |m| &mut m.connections);
                 // What is still on its way there matters to whoever takes it away.
-                self.load(asks::orders(), |m| &mut m.orders);
+                self.load(asks::downloads(), |m| &mut m.downloads);
             }
             Corner::Folders => {
                 self.load(asks::folders(), |m| &mut m.folders);
@@ -82,7 +82,7 @@ impl Model {
             Corner::Keys => self.load(asks::keys(), |m| &mut m.keys),
             Corner::Address => self.load(asks::address(), |m| &mut m.address),
             Corner::Backups => self.load(asks::backups(), |m| &mut m.backups),
-            Corner::Looking => self.load(asks::looking(), |m| &mut m.looking),
+            Corner::DryRun => self.load(asks::dry_run(), |m| &mut m.dry_run),
             Corner::About => {
                 self.fetch_parts();
                 self.load(asks::updates(), |m| &mut m.updates);
@@ -186,12 +186,12 @@ fn saved(m: &mut Model, tx: &mut Tx) {
 }
 
 /// A button for keeping what was changed, dead until something is.
-fn save(l: &Look, m: &Model, changed: bool, press: fn(&mut Model, &mut Tx)) -> El {
+fn save(l: &Theme, m: &Model, changed: bool, press: fn(&mut Model, &mut Tx)) -> El {
     Button::new("main", "Save", Loud::Main).full(true).busy(m.draft.busy).off(!changed).go(l, press).default_button()
 }
 
 /// "Do you mean it?": what would happen, and both ways on. It stands where the button was.
-fn sure(l: &Look, title: &str, said: &str, yes: &str, no: &str, press: impl Fn(&mut Model, &mut Tx) + 'static) -> El {
+fn sure(l: &Theme, title: &str, said: &str, yes: &str, no: &str, press: impl Fn(&mut Model, &mut Tx) + 'static) -> El {
     // The room below keeps the answers off the bar when it has just come into the window.
     col().key("sure").w_full().gap(12.0).pb(16.0).child(notice(l, "warning", Some(title), said)).child(
         row()
@@ -211,7 +211,7 @@ fn ask_first(m: &mut Model, about: &str, tx: &mut Tx) {
 }
 
 /// One corner of Settings.
-pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
+pub fn corner(m: &Model, l: &Theme, now: i64, corner: Corner) -> El {
     let page = match corner {
         Corner::Connection(id) => connection::change(m, l, now, id),
         Corner::Connect(role) => connection::add(m, l, role),
@@ -253,7 +253,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
         Corner::Keys => you::keys(m, l, now),
         Corner::Address => address::view(m, l),
         Corner::Backups => upkeep::backups(m, l, now),
-        Corner::Looking => looking::view(m, l),
+        Corner::DryRun => dry_run::view(m, l),
         Corner::About => about::view(m, l),
     };
     sheet(m, l, page, "Back", |m: &mut Model, tx: &mut Tx| m.corner_back(tx))
@@ -265,7 +265,7 @@ struct Piece<'a> {
     name: String,
     part: &'a str,
     role: Role,
-    snag: Option<&'a Snag>,
+    problem: Option<&'a Problem>,
 }
 fn pieces(m: &Model) -> Option<Vec<Piece<'_>>> {
     let health = m.health.value.as_ref();
@@ -275,15 +275,15 @@ fn pieces(m: &Model) -> Option<Vec<Piece<'_>>> {
                 .iter()
                 .map(|c| {
                     let now = health.and_then(|h| h.connections.iter().find(|h| h.id == c.id));
-                    let snag = now.map_or(c.snag.as_ref(), |h| h.snag.as_ref());
-                    Piece { id: c.id, name: called(&c.part, &c.name), part: &c.part, role: c.role, snag }
+                    let problem = now.map_or(c.problem.as_ref(), |h| h.problem.as_ref());
+                    Piece { id: c.id, name: called(&c.part, &c.name), part: &c.part, role: c.role, problem }
                 })
                 .collect(),
         ),
         (None, Some(h)) => Some(
             h.connections
                 .iter()
-                .map(|c| Piece { id: c.id, name: called(&c.part, &c.name), part: &c.part, role: c.role, snag: c.snag.as_ref() })
+                .map(|c| Piece { id: c.id, name: called(&c.part, &c.name), part: &c.part, role: c.role, problem: c.problem.as_ref() })
                 .collect(),
         ),
         (None, None) => None,
@@ -295,7 +295,7 @@ struct Line<'a> {
     to: Corner,
     name: String,
     second: String,
-    snag: Option<&'a Snag>,
+    problem: Option<&'a Problem>,
 }
 
 /// One step on the way from finding to watching.
@@ -309,10 +309,10 @@ struct Step<'a> {
 /// How all of it is, in a few words.
 fn state(m: &Model, all: Option<&[Piece]>) -> String {
     let Some(all) = all else { return "Settings".into() };
-    let broken = all.iter().filter(|p| p.snag.is_some_and(|s| words::needs_you(s.cause))).count()
+    let broken = all.iter().filter(|p| p.problem.is_some_and(|s| words::needs_you(s.cause))).count()
         // A folder that is away comes back by itself or not at all, so somebody has to look.
-        + m.health.value.iter().flat_map(|h| &h.roots).filter(|r| r.snag.is_some()).count()
-        + m.health.value.iter().filter(|h| h.backups.snag.is_some()).count();
+        + m.health.value.iter().flat_map(|h| &h.roots).filter(|r| r.problem.is_some()).count()
+        + m.health.value.iter().filter(|h| h.backups.problem.is_some()).count();
     match broken {
         0 => {}
         n => return words::count(n as i64, "problem"),
@@ -321,7 +321,7 @@ fn state(m: &Model, all: Option<&[Piece]>) -> String {
     if !has(Role::Source) {
         return "No search site".into();
     }
-    if !has(Role::Grabber) {
+    if !has(Role::Downloader) {
         return "No downloader".into();
     }
     "All working".into()
@@ -331,42 +331,42 @@ fn steps<'a>(m: &'a Model, all: &[Piece<'a>]) -> Vec<Step<'a>> {
     let who = |role: Role| {
         all.iter()
             .filter(|p| p.role == role)
-            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: String::new(), snag: p.snag })
+            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: String::new(), problem: p.problem })
             .collect::<Vec<_>>()
     };
     let mut choose = Vec::new();
     if let Some(q) = &m.quality.value {
         for (kind, c) in [("Shows", q.tv), ("Films", q.films)] {
             let gb = gb_of(q, c).map(|gb| format!(" · {}", words::an_hour(gb))).unwrap_or_default();
-            choose.push(Line { to: Corner::Quality, name: kind.into(), second: format!("{}{gb}", look_and_size(c)), snag: None });
+            choose.push(Line { to: Corner::Quality, name: kind.into(), second: format!("{}{gb}", look_and_size(c)), problem: None });
         }
         let second = m.advanced.value.as_ref().map_or_else(String::new, taste::in_short);
-        choose.push(Line { to: Corner::Advanced, name: "More rules".into(), second, snag: None });
+        choose.push(Line { to: Corner::Advanced, name: "More rules".into(), second, problem: None });
     }
     let roots = m.health.value.iter().flat_map(|h| &h.roots).map(|r| Line {
         to: Corner::Folders,
         name: words::root(&r.id, &r.path),
         second: r.free_bytes.map_or_else(|| r.path.clone(), |b| format!("{} · {} free", r.path, words::space(b))),
-        snag: r.snag.as_ref(),
+        problem: r.problem.as_ref(),
     });
     let mut subtitles = Vec::new();
     if let Some(languages) = &m.languages.value {
         let names: Vec<String> = languages.subtitles.iter().map(|c| words::language(c)).collect();
         let second = if names.is_empty() { "None".to_owned() } else { words::listed(&names) };
-        subtitles.push(Line { to: Corner::Languages, name: "Languages".into(), second, snag: None });
+        subtitles.push(Line { to: Corner::Languages, name: "Languages".into(), second, problem: None });
     }
     subtitles.extend(who(Role::Subtitles));
     vec![
         Step { glyph: &icons::FIND, name: "Find", lines: who(Role::Source), add: Some(("Add a site", Role::Source)) },
         Step { glyph: &icons::EYE, name: "Choose", lines: choose, add: None },
-        Step { glyph: &icons::FETCH, name: "Download", lines: who(Role::Grabber), add: Some(("Add a downloader", Role::Grabber)) },
+        Step { glyph: &icons::FETCH, name: "Download", lines: who(Role::Downloader), add: Some(("Add a downloader", Role::Downloader)) },
         Step { glyph: &icons::FOLDER, name: "File", lines: roots.collect(), add: None },
         Step { glyph: &icons::WORDS, name: "Subtitles", lines: subtitles, add: Some(("Add a source", Role::Subtitles)) },
         Step { glyph: &icons::SCREEN, name: "Watch", lines: who(Role::MediaServer), add: Some(("Add a media server", Role::MediaServer)) },
     ]
 }
 
-pub fn view(m: &Model, l: &Look, now: i64) -> El {
+pub fn view(m: &Model, l: &Theme, now: i64) -> El {
     let all = pieces(m);
     let voice = state(m, all.as_deref());
     let mut top = col().w_full().gap(if l.wide { 24.0 } else { 18.0 }).child(l.voice(voice));
@@ -399,26 +399,26 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 }
 
 /// Whatever needs a look, each leading to the thing it is about. `Home` and Activity show the same.
-pub fn trouble(m: &Model, l: &Look) -> Option<El> {
+pub fn trouble(m: &Model, l: &Theme) -> Option<El> {
     let health = m.health.value.as_ref()?;
     let roots = health.roots.iter().filter_map(|r| {
-        let snag = r.snag.as_ref()?;
-        Some(leads(l, &format!("root-{}", r.id), &words::root(&r.id, &r.path), &snag.said, Route::Setting(Corner::Folders)))
+        let problem = r.problem.as_ref()?;
+        Some(leads(l, &format!("root-{}", r.id), &words::root(&r.id, &r.path), &problem.said, Route::Setting(Corner::Folders)))
     });
     // What mends itself is not worth more than a clock, and that is in Settings.
     let connections = health.connections.iter().filter_map(|c| {
-        let snag = c.snag.as_ref().filter(|s| words::needs_you(s.cause))?;
-        Some(leads(l, &format!("trouble-{}", c.id), &headed(c, snag), &snag.said, Route::Setting(Corner::Connection(c.id))))
+        let problem = c.problem.as_ref().filter(|s| words::needs_you(s.cause))?;
+        Some(leads(l, &format!("trouble-{}", c.id), &headed(c, problem), &problem.said, Route::Setting(Corner::Connection(c.id))))
     });
     let backups =
-        health.backups.snag.iter().map(|s| leads(l, "trouble-backups", "Backup failed", &s.said, Route::Setting(Corner::Backups)));
+        health.backups.problem.iter().map(|s| leads(l, "trouble-backups", "Backup failed", &s.said, Route::Setting(Corner::Backups)));
     let all: Vec<El> = roots.chain(connections).chain(backups).collect();
     (!all.is_empty()).then(|| col().key("trouble").w_full().max_w(720.0).gap(10.0).children(all))
 }
 
 /// What a notice about a connection is headed with. The name of a catalogue says nothing to somebody who never chose it.
-fn headed(c: &HealthOf, snag: &Snag) -> String {
-    match (c.role, snag.cause, c.part.as_str()) {
+fn headed(c: &HealthOf, problem: &Problem) -> String {
+    match (c.role, problem.cause, c.part.as_str()) {
         (Role::Catalogue, Cause::Setup, "tmdb") => "TMDB key missing".into(),
         _ => called(&c.part, &c.name),
     }
@@ -431,7 +431,7 @@ pub fn why_unnamed(m: &Model, kind: Option<Kind>) -> Option<(Route, String)> {
         _ => true,
     };
     let all = m.health.value.as_ref()?.connections.iter().filter(|c| c.role == Role::Catalogue).filter(about);
-    all.filter_map(|c| Some((c, c.snag.as_ref().filter(|s| words::needs_you(s.cause))?)))
+    all.filter_map(|c| Some((c, c.problem.as_ref().filter(|s| words::needs_you(s.cause))?)))
         .map(|(c, s)| {
             // The whole of it stands where this leads.
             let why = if c.part == "tmdb" && s.cause == Cause::Setup { "TMDB key missing".into() } else { s.said.clone() };
@@ -440,22 +440,21 @@ pub fn why_unnamed(m: &Model, kind: Option<Kind>) -> Option<(Route, String)> {
         .next()
 }
 /// The connection that somebody else's trouble comes from, by what is said of it: what to call it, and where it is mended.
-pub fn whose_snag(m: &Model, snag: &Snag) -> Option<(String, Route)> {
+pub fn whose_problem(m: &Model, problem: &Problem) -> Option<(String, Route)> {
     let c = m
         .health
         .value
         .as_ref()?
         .connections
         .iter()
-        .find(|c| c.snag.as_ref().is_some_and(|s| s.said == snag.said && words::needs_you(s.cause)))?;
-    Some((headed(c, snag), Route::Setting(Corner::Connection(c.id))))
+        .find(|c| c.problem.as_ref().is_some_and(|s| s.said == problem.said && words::needs_you(s.cause)))?;
+    Some((headed(c, problem), Route::Setting(Corner::Connection(c.id))))
 }
 
-fn dot(l: &Look, step: &Step, size: f32) -> El {
-    let broken = step
-        .lines
-        .iter()
-        .any(|line| line.snag.is_some_and(|s| words::needs_you(s.cause)) || matches!(line.to, Corner::Folders) && line.snag.is_some());
+fn dot(l: &Theme, step: &Step, size: f32) -> El {
+    let broken = step.lines.iter().any(|line| {
+        line.problem.is_some_and(|s| words::needs_you(s.cause)) || matches!(line.to, Corner::Folders) && line.problem.is_some()
+    });
     let empty = step.lines.is_empty();
     let (fill, ink, edge) = if broken {
         (l.c.wash, l.c.amber, l.c.amber)
@@ -472,7 +471,7 @@ fn dot(l: &Look, step: &Step, size: f32) -> El {
 }
 
 /// A step as one of six across a desk.
-fn beside(m: &Model, l: &Look, step: &Step, last: bool, now: i64) -> El {
+fn beside(m: &Model, l: &Theme, step: &Step, last: bool, now: i64) -> El {
     let head = row().w_full().items_center().child(dot(l, step, 52.0));
     let head = if last { head } else { head.child(el().grow(1.0).h(2.0).fill(l.c.line).a11y_hidden()) };
     col()
@@ -488,7 +487,7 @@ fn beside(m: &Model, l: &Look, step: &Step, last: bool, now: i64) -> El {
 }
 
 /// A step as one of six down a phone.
-fn below(m: &Model, l: &Look, step: &Step, last: bool, now: i64) -> El {
+fn below(m: &Model, l: &Theme, step: &Step, last: bool, now: i64) -> El {
     let rail = col().w(44.0).self_stretch().items_center().child(dot(l, step, 44.0));
     let rail = if last { rail } else { rail.child(el().grow(1.0).w(2.0).fill(l.c.line).a11y_hidden()) };
     row().key(step.name).role("listitem").label(step.name).w_full().gap(16.0).items_start().child(rail).child(
@@ -503,7 +502,7 @@ fn below(m: &Model, l: &Look, step: &Step, last: bool, now: i64) -> El {
     )
 }
 
-fn lines(m: &Model, l: &Look, step: &Step, now: i64) -> El {
+fn lines(m: &Model, l: &Theme, step: &Step, now: i64) -> El {
     let mut out = col().w_full();
     for (i, one) in step.lines.iter().enumerate() {
         out = out.child(line(m, l, one, i, now));
@@ -518,7 +517,7 @@ fn lines(m: &Model, l: &Look, step: &Step, now: i64) -> El {
     out
 }
 
-fn add(l: &Look, words: &str, role: Role) -> El {
+fn add(l: &Theme, words: &str, role: Role) -> El {
     let to = Corner::Connect(role);
     col().key(to.word()).w_full().child(
         face(l)
@@ -530,7 +529,7 @@ fn add(l: &Look, words: &str, role: Role) -> El {
 }
 
 /// What all of these lines have in common: they can be pressed, and lead somewhere.
-fn face(l: &Look) -> El {
+fn face(l: &Theme) -> El {
     row()
         .key("open")
         .role("link")
@@ -546,10 +545,10 @@ fn face(l: &Look) -> El {
         .motion(motion::TOUCH)
 }
 
-fn line(m: &Model, l: &Look, one: &Line, i: usize, now: i64) -> El {
+fn line(m: &Model, l: &Theme, one: &Line, i: usize, now: i64) -> El {
     let mut about = col().grow(1.0).shrink().gap(1.0).child(text(one.name.clone()).font(type_::STRONG).color(l.c.ink).wrap_anywhere());
     let mut said = String::new();
-    let mark = match one.snag {
+    let mark = match one.problem {
         None => {
             if !one.second.is_empty() {
                 about = about.child(l.small(one.second.clone()));
@@ -583,11 +582,11 @@ fn line(m: &Model, l: &Look, one: &Line, i: usize, now: i64) -> El {
 }
 
 /// What is not on that way: who asks, where names come from, and the owner.
-fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
+fn rest(m: &Model, l: &Theme, all: &[Piece], now: i64) -> El {
     let some = |roles: &[Role]| {
         all.iter()
             .filter(|p| roles.contains(&p.role))
-            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: String::new(), snag: p.snag })
+            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: String::new(), problem: p.problem })
             .collect::<Vec<_>>()
     };
     let part = |words: &'static str, list: Vec<Line>, roles: &[(&'static str, Role)]| {
@@ -606,7 +605,7 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
     if let Some(people) = &m.requesters.value
         && !people.requesters.is_empty()
     {
-        asking.push(Line { to: Corner::People, name: "People".into(), second: people::in_short(&people.requesters), snag: None });
+        asking.push(Line { to: Corner::People, name: "People".into(), second: people::in_short(&people.requesters), problem: None });
     }
     asking.extend(some(&[Role::Requests]));
     let missing_requests = !all.iter().any(|p| p.role == Role::Requests);
@@ -616,7 +615,7 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
         .filter(|p| p.role == Role::Catalogue)
         .map(|p| {
             let second = m.part(p.part).map(|part| part.about.clone()).unwrap_or_default();
-            Line { to: Corner::Connection(p.id), name: p.name.clone(), second, snag: p.snag }
+            Line { to: Corner::Connection(p.id), name: p.name.clone(), second, problem: p.problem }
         })
         .collect();
     // These work without anybody doing anything. A key of one's own is a choice.
@@ -625,11 +624,11 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
         to: Corner::Connect(Role::Catalogue),
         name: p.name.clone(),
         second: p.about.clone(),
-        snag: None,
+        problem: None,
     }));
     let mut telling = some(&[Role::Notifier, Role::Other]);
     if let Some(a) = m.address.value.as_ref().filter(|_| !telling.is_empty()) {
-        telling.push(Line { to: Corner::Address, name: "Address".into(), second: address::in_short(a), snag: None });
+        telling.push(Line { to: Corner::Address, name: "Address".into(), second: address::in_short(a), problem: None });
     }
 
     let named = m.owner.value.as_ref().map_or_else(String::new, |o| o.name.clone());
@@ -642,16 +641,16 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
     let version = version + &newer;
     let backups = m.health.value.as_ref().map(|h| &h.backups);
     let you = vec![
-        Line { to: Corner::Password, name: "Password".into(), second: named, snag: None },
-        Line { to: Corner::Keys, name: "API keys".into(), second: keys, snag: None },
+        Line { to: Corner::Password, name: "Password".into(), second: named, problem: None },
+        Line { to: Corner::Keys, name: "API keys".into(), second: keys, problem: None },
         Line {
             to: Corner::Backups,
             name: "Backups".into(),
             second: backups.map_or_else(String::new, |b| upkeep::in_short(b, m, now)),
-            snag: backups.and_then(|b| b.snag.as_ref()),
+            problem: backups.and_then(|b| b.problem.as_ref()),
         },
-        Line { to: Corner::Looking, name: "Dry run".into(), second: if m.dry_run_on() { "On" } else { "Off" }.into(), snag: None },
-        Line { to: Corner::About, name: "About".into(), second: version, snag: None },
+        Line { to: Corner::DryRun, name: "Dry run".into(), second: if m.dry_run_on() { "On" } else { "Off" }.into(), problem: None },
+        Line { to: Corner::About, name: "About".into(), second: version, problem: None },
     ];
     let people: &[(&str, Role)] = if missing_requests { &[("Connect watchlists", Role::Requests)] } else { &[] };
     let mut parts = vec![part("Requests", asking, people), part("Names and posters", names, &[])];

@@ -1,0 +1,53 @@
+/// Somebody whom arrtery is made to call: a site that says odd things, or a thief who waits for a key.
+///
+///     let thief = fake_server([("", "")])
+///     let _ = post("/api/connections/try", "{part: newznab, settings: {address: ${quoted(thief.address())}, key: k}}")
+///     assert thief.heard().contains("apikey=k")
+///
+/// Nothing runs beside the test. They pick up while it waits for an answer from anybody, or asks what they heard.
+namespace tests
+
+@derive(Copy) pub struct FakeServer { line: u64, port: u16 }
+
+/// `says`: what is in the address that they are asked for, and what they answer then. The first that fits counts, and
+/// `ASKED` in it is that address, spelled for XML.
+pub fn fake_server(says: [(str, str)]) -> FakeServer needs { Effects } {
+    let (line, port) = TestEnv.listen()
+    TestEnv.note("fake server $line", "listens")
+    for (asked, text) in says { TestEnv.note("says $line $asked", text) }
+    FakeServer { line, port }
+}
+pub fn FakeServer.address(s: FakeServer) -> str { "http://127.0.0.1:${s.port}" }
+/// Every question they were asked, headers and all, one behind the other.
+pub fn FakeServer.heard(s: FakeServer) -> str needs { Effects } { attend(); TestEnv.noted("heard ${s.line}") }
+pub fn FakeServer.times(s: FakeServer) -> u64 needs { Effects } { s.heard().split(" HTTP/1.1\r\n").len() - 1 }
+
+/// Whoever has called one gets their answer. `call` does this while it waits.
+pub fn attend() needs { Effects } {
+    for (line, _) in TestEnv.noted_under("fake server ") {
+        let place = std.num.parse_u64(line) ?? 0
+        loop {
+            let caller = TestEnv.accept(place)
+            if caller == 0 { break }
+            answer_caller(place, caller)
+            TestEnv.hang_up(caller)
+        }
+    }
+}
+fn answer_caller(place: u64, caller: u64) needs { Effects } {
+    let end = std.sys.Clock.now() + 5_000_000_000
+    let got = std.bytes.Bytes.new()
+    while after_head(got.view_of(), 0) == 0 && std.sys.Clock.now() < end {
+        let more = TestEnv.take(caller, 65_536) ?? break
+        if more.is_empty() { rest(1) } else { got.push_bytes(more.view_of()) }
+    }
+    let question = std.text.from_utf8_lossy(got.view_of())
+    TestEnv.note("heard $place", "${TestEnv.noted("heard $place")}$question")
+    let asked = question.split(" ").get_cloned(1) ?? ""
+    for (what, text) in TestEnv.noted_under("says $place ") {
+        if !asked.contains(what) { continue }
+        let body = text.replace("ASKED", asked.replace("&", "&amp;"))
+        say(caller, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"), end)
+        return
+    }
+}

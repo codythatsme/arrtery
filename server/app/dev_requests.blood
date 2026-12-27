@@ -1,0 +1,34 @@
+/// A development build has two addresses more, for tests of what the first extensions will do all day: a task asks
+/// somebody outside, writes the answer down, and open pages hear of it.
+///
+///     POST /dev/ask {"url": "https://api.tvmaze.com/shows/1"}      GET /dev/asked
+namespace app.dev_requests
+
+@derive(std.Json) pub struct Ask { url: str, wait_ms: Option<u64> = .None }
+@derive(std.Json) struct Asked { url: str, status: u32, said: str, at: u64 }
+
+pub fn ask(req: http.Request, asks: std.sync.Channel<Ask>) -> http.Response {
+    let a = std.json.decode_bytes<Ask>(req.body_bytes()) catch { std.json.Bad { .. } => return app.refuse(400, "bad_input", "Send {\"url\": …}.") }
+    if asks.try_send(move a) is .Err(_) { return app.refuse(503, "busy", "There is a line already.") }
+    app.answer(true)
+}
+
+pub fn asked() -> http.Response needs { native.Db } fails { native.DbError } {
+    http.Response.text(200, store.setting("dev.asked")? ?? "null").with_content_type("application/json").with_header("Cache-Control", "no-store")
+}
+
+/// Runs until the channel is closed.
+pub fn work(asks: std.sync.Channel<Ask>) needs { arrtery.Web, native.Db, app.ChangeFeed, app.Now, std.sys.Stdio, std.sys.Clock } {
+    loop {
+        let a = asks.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let url = a.url.clone()
+        let ask = arrtery.WebRequest { url: url.clone(), changes: false }
+        if a.wait_ms is .Some(ms) { ask.wait_ms = ms }
+        let (status, said) = match (try arrtery.Web.send(ask)) {
+            .Ok(a) => (a.status, "")
+            .Err(s) => (0u32, s.said)
+        }
+        try { store.set("dev.asked", std.json.encode(Asked { url, status, said, at: app.Now.seconds() }))? } catch { t => app.log_error(t.said) }
+        app.ChangeFeed.changed(["dev"])
+    }
+}

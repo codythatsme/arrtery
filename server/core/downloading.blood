@@ -1,0 +1,421 @@
+/// From a list of verdicts to downloads that are written down, and what the owner can do to them afterwards.
+namespace core
+
+/// Every source there is, by connection. `app` decides which extension answers.
+pub shareable service Sources {
+    fn find(source: ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Problem }
+    fn fetch(source: ConnectionId, key: str) -> arrtery.Payload fails { arrtery.Fault, arrtery.Problem }
+}
+
+const MOST_AT_ONCE: u64 = 3
+/// What is locked, or does not say what is in it, waits for a person and is in nobody's way.
+pub fn Download.waits_for_a_word(o: Download) -> bool { o.is_locked() || o.is_asking() }
+
+/// True when nothing we can hope for is coming of this download for now, so that another may start beside it.
+pub fn stuck(o: Download, downloader_statuses: Vec<DownloaderStatus>, now: u64) -> bool {
+    // Not seen is not gone. And what is finished only waits for us.
+    if !o.is_live() || o.absent > 0 { return false }
+    let wait = patience(o.urgency).beside
+    match o.stage {
+        .Asked => {
+            // Standing in line for a downloader that works is not being stuck.
+            downloader_statuses.any({ d => d.id == o.downloader && d.problem.is_some() }) && now - std.num.min(now, o.made) > wait
+        }
+        .Held => {
+            // An answer may take days. Whoever waits for the unit should not.
+            if o.is_locked() || o.is_asking() { return true }
+            let .Some(job) = o.job else { return false }
+            let its_turn = job.state is .Waiting { on } && on.cause == .Turn
+            if its_turn || job.state is .Done { return false }
+            now - std.num.min(now, o.moved) > wait
+        }
+        .Leaving { .. } | .Closed { .. } => false
+    }
+}
+/// When a download that does not move from now on will count as stuck.
+pub fn stuck_at(o: Download) -> u64 { (if o.stage == .Asked { o.made } else { o.moved }) + patience(o.urgency).beside + 1 }
+/// True when nothing that was started for the unit is getting anywhere.
+pub fn needs_more(unit: UnitId, running: Vec<Download>, downloader_statuses: Vec<DownloaderStatus>, now: u64) -> bool {
+    let mine = running.filter({ o => o.is_live() && o.units.contains(unit) })
+    let idle = mine.filter({ o => o.waits_for_a_word() })
+    // Those came whole and cost all of their size, so the next one has to wait as after any that was no good.
+    let last: u64 = 0
+    for o in idle { last = std.num.max(last, o.moved) }
+    if now < std.u64.saturating_add(last, pause_after(idle.len())) { return false }
+    mine.len() - idle.len() < MOST_AT_ONCE && mine.all({ o => stuck(o, downloader_statuses, now) })
+}
+
+/// The first downloader, in the owner's order, that takes this kind and has not failed with this very post.
+/// One that was not looked at yet is passed over. If our book was put back to an older day, the downloader may still have
+/// a job under the very number that the next download gets, and would hand us that one's files.
+/// It never learns what a kind means. `any`: one that cannot work right now will do, so that the download keeps its place.
+/// Whether there is room in the line of the one it answers is for whoever asks.
+pub fn downloader_status_for(b: SearchContext, running: Vec<Download>, prints: Vec<str>, kind: str, units: Vec<UnitId>, any: bool) -> Option<ConnectionId> {
+    let waiting: Option<ConnectionId> = .None
+    for d in b.downloader_statuses {
+        if !d.accepts.contains(kind) || !d.met { continue }
+        if b.tried.any({ t => t.rules_out(prints, d.id, units, b.now) }) { continue }
+        if running.any({ o => o.downloader == d.id && share_print(o.prints, prints) }) { continue }
+        if d.problem is .None { return .Some(d.id) }
+        if waiting is .None { waiting = .Some(d.id) }
+    }
+    if any { waiting } else { .None }
+}
+
+/// What came of trying to download.
+pub struct StartedDownloads {
+    downloads: Vec<DownloadId> = []
+    problems: Vec<arrtery.Problem> = []
+    left: Vec<UnitId> = []                // something good is there for these, and there was no room for more downloads
+}
+
+/// Downloads the best for every needed unit that has nothing promising on its way. Downloaders hear of it at their next look.
+/// `verdicts` are what `decide` made of the same context and candidates.
+pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Vec<Verdict>) -> StartedDownloads needs { DownloadStore, Sources } fails { arrtery.Problem } {
+    let done = StartedDownloads {}
+    for d in b.downloader_statuses {
+        if !d.met { done.problems.push(d.problem.clone() ?? arrtery.Problem { cause: .Turn, said: "Checking downloaders" }) }
+    }
+    let left = verdicts.filter({ v => v.good() })
+    let running = DownloadStore.running(.None)?
+    let needed = b.needed.filter({ u => needs_more(u, running, b.downloader_statuses, b.now) })
+    loop {
+        let picks = choose(left, needed)
+        let .Some(v) = picks.get_view(0) else { break }
+        let (at, units, replaces, holds, off) = (v.at, v.units.clone(), v.replaces, v.of, v.is_off())
+        left.retain({ x => x.at != at })
+        if replaces && !units.all({ u => needs_more(u, running, b.downloader_statuses, b.now) }) { continue }
+        let c = candidates[at].clone()
+        if b.waits_for_first(c.offer.kind) {
+            for u in units { if !done.left.contains(u) { done.left.push(u) } }
+            needed.retain({ u => !units.contains(u) })
+            continue
+        }
+        let alone = !running.any({ o => o.is_live() && shares_unit(o, units) })
+        let known: Vec<str> = [offer_print(c.source, c.offer.key)]
+        let .Some(there) = downloader_status_for(b, running, known, c.offer.kind, units, alone) else { continue }
+        if b.line_is_full(there) {
+            for u in units { if !done.left.contains(u) { done.left.push(u) } }
+            // Its turn comes. Where nothing moves, whoever else can fetch it goes first.
+            if b.works(there) { needed.retain({ u => !units.contains(u) }) }
+            continue
+        }
+        // Before a source is asked for it, because most count how often they are.
+        if b.no_room_for(c) is .Some(full) {
+            if !done.problems.contains(full) { done.problems.push(full.clone()) }
+            // A smaller one of what they chose would fit, and they did not choose that. Nor did they choose one that is only near
+            // it, so whatever comes after that may have the room.
+            if !off { needed.retain({ u => !units.contains(u) }) }
+            continue
+        }
+
+        let got: Option<arrtery.Payload> = .None
+        try { got = .Some(Sources.fetch(c.source, c.offer.key)?) } catch {
+            arrtery.Fault { fault_kind, .. } => {
+                let t = b.not_worth(c, units, .None, .Bad { fault_kind })
+                DownloadStore.note(t)?
+            }
+            arrtery.Problem { cause, said, until } => {
+                done.problems.push(arrtery.Problem { cause, said, until })
+                // Whatever is in the way there is in the way of all it has, and every question is counted.
+                left.retain({ x => candidates[x.at].source != c.source })
+            }
+        }
+        // A source may take a minute to answer. Whatever was settled, stopped or ordered in it counts.
+        running = DownloadStore.running(.None)?
+        b.tried = DownloadStore.tried(b.title.id)?
+        needed.retain({ u => needs_more(u, running, b.downloader_statuses, b.now) && !b.came(u, running) })
+        let .Some(payload) = move got else { continue }
+        // Only now does anybody know how large it is. A list may say anything, or nothing.
+        let real = c.of_size(payload.bytes)
+        if b.is_other_size(c, real) {
+            let t = b.not_worth(c, units, .None, .Bad { fault_kind: .Unfit })
+            DownloadStore.note(t)?
+            b.tried.push(move t)
+            continue
+        }
+        if b.no_room_for(real) is .Some(full) {
+            if !done.problems.contains(full) { done.problems.push(full.clone()) }
+            if !off { needed.retain({ u => !units.contains(u) }) }
+            continue
+        }
+        if !units.all({ u => if replaces { needs_more(u, running, b.downloader_statuses, b.now) } else { needed.contains(u) } }) { continue }
+        for p in payload.prints {
+            if !known.contains(p) { known.push(p.clone()) }
+        }
+        let .Some(downloader_status) = downloader_status_for(b, running, known, payload.kind, units, alone) else {
+            // Opened, it turns out to be a post we know. Remember its offer as well, so that it is not fetched again.
+            if b.tried.find({ t => share_print(t.prints, known) && t.end.blames() }) is .Some(t) {
+                let again = b.not_worth(c, units, t.downloader, t.end)
+                DownloadStore.note(again)?
+                b.tried.push(move again)
+            }
+            continue
+        }
+        if b.line_is_full(downloader_status) {
+            for u in units { if !done.left.contains(u) { done.left.push(u) } }
+            if b.works(downloader_status) { needed.retain({ u => !units.contains(u) }) }
+            continue
+        }
+        let download = Download { holds, replaces, instead: if replaces { b.instead_of(units) } else { [] }, ..b.download_of(c, payload, known, units, downloader_status) }
+        let beside = running.filter({ o => shares_unit(o, units) }).map({ o => o.id })
+        // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
+        if DownloadStore.open(download, payload, beside, told_people(download, .Ordered, "{it}: found, on its way", b.now))? is .Some(id) {
+            done.downloads.push(id)
+            for d in mut b.downloader_statuses { if d.id == downloader_status { d.room -= std.num.min(d.room, 1) } }
+            done.left.retain({ u => !units.contains(u) })
+            if b.space is .Some(s) { b.space = .Some(s.with(download.bytes)) }
+            needed.retain({ u => !units.contains(u) })
+        }
+        running = DownloadStore.running(.None)?
+        needed.retain({ u => needs_more(u, running, b.downloader_statuses, b.now) })
+    }
+    done
+}
+fn SearchContext.line_is_full(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuses.any({ d => d.id == downloader_status && d.room == 0 }) }
+fn SearchContext.works(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuses.any({ d => d.id == downloader_status && d.problem is .None }) }
+fn Candidate.of_size(c: Candidate, bytes: u64) -> Candidate { if bytes == 0 { c.clone() } else { Candidate { offer: arrtery.Offer { bytes, ..c.offer.clone() }, ..c.clone() } } }
+/// Whether what was opened is not the size that was offered, and that size will not do. A tenth more or less is only
+/// another way of counting.
+fn SearchContext.is_other_size(b: SearchContext, offered: Candidate, real: Candidate) -> bool {
+    let (said, is) = (offered.offer.bytes, real.offer.bytes)
+    if said > 0 && far_from(is, said) <= said / 10 { return false }
+    b.judge(0, real, b.paces()).no.any({ n => n is .TooSmall { .. } | .TooBig { .. } })
+}
+/// Why the disk it would go to cannot take it. `.None`: it can, or nobody could look.
+pub fn SearchContext.no_room_for(b: SearchContext, c: Candidate) -> Option<arrtery.Problem> { if b.space is .Some(s) { s.refuses(c.offer.bytes, whose_of(b.title.name.kind)) } else { .None } }
+/// True when a unit that was needed has arrived since the context was made.
+fn SearchContext.came(b: SearchContext, u: UnitId, running: Vec<Download>) -> bool {
+    running.any({ o => o.filled.contains(u) }) || b.tried.any({ t => t.at >= b.now && t.filled.contains(u) })
+}
+fn shares_unit(o: Download, units: Vec<UnitId>) -> bool { o.units.any({ u => units.contains(u) }) }
+pub fn End.blames(e: End) -> bool {
+    match e {
+        .Beaten | .Unplaced | .Excused | .Filed => false
+        .Bad { .. } | .Stalled | .Removed | .Cancelled => true
+    }
+}
+fn SearchContext.not_worth(b: SearchContext, c: Candidate, units: Vec<UnitId>, downloader: Option<ConnectionId>, end: End) -> Tried {
+    Tried {
+        title: b.title.id, units: units.clone(), prints: [offer_print(c.source, c.offer.key)], downloader,
+        season: b.season_of(units), group: c.read.group.clone(), end, at: b.now,
+    }
+}
+fn SearchContext.season_of(b: SearchContext, units: Vec<UnitId>) -> Option<u32> {
+    let .Some(id) = units.get_cloned(0) else { return .None }
+    let .Some(x) = b.unit(id) else { return .None }
+    x.season()
+}
+fn SearchContext.download_of(b: SearchContext, c: Candidate, payload: arrtery.Payload, prints: Vec<str>, units: Vec<UnitId>, downloader_status: ConnectionId) -> Download {
+    Download {
+        title: b.title.id, units: units.clone(), what: b.what(units), downloader: downloader_status, source: c.source,
+        post: c.offer.title.clone(), prints: prints.clone(), season: b.season_of(units), group: c.read.group.clone(),
+        bytes: if payload.bytes > 0 { payload.bytes } else { c.offer.bytes },
+        resolution: c.read.resolution, urgency: b.urgency_of(units), made: b.now, looked: b.now, moved: b.now,
+    }
+}
+/// The units in words: "Harbour Lights, season 1, episode 2", or "8 episodes of Harbour Lights".
+fn SearchContext.what(b: SearchContext, units: Vec<UnitId>) -> str {
+    if units.len() == 1 && b.unit(units[0]) is .Some(x) { return said_unit(b.title, x) }
+    if units.len() < 2 { return b.title.name.title.clone() }
+    "${units.len()} episodes of ${b.title.name.title}"
+}
+fn SearchContext.urgency_of(b: SearchContext, units: Vec<UnitId>) -> arrtery.Urgency {
+    let best: arrtery.Urgency = .Whenever
+    for x in b.urgent {
+        if units.contains(x.unit) && rank_of(x.urgency) < rank_of(best) { best = x.urgency }
+    }
+    best
+}
+
+/// Somebody asked by name for what was already in line behind a back catalogue. It moves up, and its downloader is told.
+/// Never the other way: what was once urgent stays so.
+pub fn hurry(b: SearchContext) -> u64 needs { DownloadStore } fails { arrtery.Problem } {
+    let n: u64 = 0
+    for o in DownloadStore.running(.None)? {
+        if o.title != b.title.id || !o.is_live() { continue }
+        let now = b.urgency_of(o.units)
+        if rank_of(now) >= rank_of(o.urgency) { continue }
+        let r = change(o.id, .None, b.now) { mut o =>
+            o.urgency = now
+            // One that is locked waits for a password, and hears of this together with it.
+            if o.stage == .Held && !o.is_locked() { o.untold = true }
+            true
+        }?
+        if r.is_some() { n += 1 }
+    }
+    n
+}
+
+// ---- what the owner can do ----------------------------------------------------------------------
+
+/// The owner picked this very post for these units. What arrtery thinks of it does not count, and neither does what
+/// became of it before. Whatever was on its way for them gives way, and no post is blamed for that.
+/// `instead`: the files it takes the place of, as the owner saw them. A `Fault`: its source says that it is no good.
+pub fn download_this(b: SearchContext, c: Candidate, units: Vec<UnitId>, instead: Vec<ReplacedFile>) -> StartedDownloads needs { DownloadStore, Sources } fails { arrtery.Fault, arrtery.Problem } {
+    let done = StartedDownloads {}
+    if b.no_room_for(c) is .Some(full) {
+        done.problems.push(full)
+        return done
+    }
+    let payload = Sources.fetch(c.source, c.offer.key)?
+    if c.offer.bytes > 0 && payload.bytes / 2 > c.offer.bytes { fail arrtery.Fault { fault_kind: .Unfit, said: "Offered as ${said_bytes(c.offer.bytes)}, is ${said_bytes(payload.bytes)}" } }
+    if b.no_room_for(c.of_size(payload.bytes)) is .Some(full) {
+        done.problems.push(full)
+        return done
+    }
+    let known: Vec<str> = [offer_print(c.source, c.offer.key)]
+    for p in payload.prints { if !known.contains(p) { known.push(p.clone()) } }
+    let running = DownloadStore.running(.None)?
+    // It is on its way already.
+    if running.any({ o => o.is_live() && share_print(o.prints, known) && shares_unit(o, units) }) { return done }
+    let able = b.downloader_statuses.filter({ d => d.accepts.contains(payload.kind) && d.met && !running.any({ o => o.downloader == d.id && share_print(o.prints, known) }) })
+    let downloader_status = able.find({ d => d.problem is .None }) ?? able.get_cloned(0) ?? {
+        done.problems.push(arrtery.Problem { cause: .Setup, said: "No downloader available for this" })
+        return done
+    }
+    let here = units.any({ u => b.copy_of(u).is_some() })
+    let beside = running.filter({ o => o.is_live() && shares_unit(o, units) }).map({ o => o.id })
+    let download = Download { chosen: true, replaces: here, instead: instead.clone(), rivals: beside.clone(), holds: std.num.max(c.read.units.len(), units.len()), ..b.download_of(c, payload, known, units, downloader_status.id) }
+    download.urgency = .Now
+    let .Some(id) = DownloadStore.open(download, payload, beside, told_people(download, .Ordered, "{it}: found, on its way", b.now))? else { return done }
+    done.downloads.push(id)
+    for old in beside {
+        let _ = change(old, .None, b.now) { mut o => give_way(mut o, units, b.now) }?
+    }
+    done
+}
+/// One that has more to bring than these units goes on.
+fn give_way(mut o: Download, units: Vec<UnitId>, now: u64) -> bool {
+    let open = o.units.filter({ u => !o.filled.contains(u) })
+    if !o.is_live() || !open.all({ u => units.contains(u) }) { return false }
+    o.stage = .Leaving { how: .Beaten }
+    o.ended = now
+    true
+}
+/// A finished job that nobody ordered becomes a download, so that its files are filed like any other's. Its downloader is
+/// asked for nothing but the files. `.None`: it is being filed already.
+pub fn adopt(b: SearchContext, downloader: ConnectionId, job: arrtery.Job, units: Vec<UnitId>) -> Option<DownloadId> needs { DownloadStore } fails { arrtery.Problem } {
+    let running = DownloadStore.running(.None)?
+    let print = "job:${downloader.n}:${job.id}"
+    let download = Download {
+        title: b.title.id, units: units.clone(), what: b.what(units), replaces: units.any({ u => b.copy_of(u).is_some() }), chosen: true, goes_by: job.id.clone(), downloader, source: ConnectionId { n: 0 },
+        post: job.title.clone(), prints: [print], season: b.season_of(units), bytes: job.bytes, holds: units.len(), urgency: .Now, made: b.now, looked: b.now, moved: b.now, stage: .Held, job: .Some(job.clone())
+    }
+    let beside = running.filter({ o => o.is_live() && shares_unit(o, units) }).map({ o => o.id })
+    DownloadStore.open(download, arrtery.Payload { kind: "", body: [], prints: [] }, beside, [])?
+}
+
+/// Changes a download whoever else is busy with it. `.None`: there is no such download, or it has ended.
+fn change(id: DownloadId, news: Option<(NewsKind, str)>, now: u64, how: |mut Download| -> bool) -> Option<Download> needs { DownloadStore } fails { arrtery.Problem } {
+    for _ in 0..5 {
+        let .Some(o) = DownloadStore.get(id)? else { return .None }
+        if !o.is_open() || !how(mut o) { return .None }
+        let told = if news is .Some(n) { told_people(o, n.0, n.1, now) } else { quiet() }
+        if DownloadStore.save(o, told)? { return .Some(o) }
+    }
+    fail arrtery.Problem { cause: .Unclear, said: "Try again" }
+}
+
+/// The owner stops it. Its post is not tried again. The downloader hears of it at the next look.
+pub fn cancel(id: DownloadId, now: u64) -> bool needs { DownloadStore } fails { arrtery.Problem } {
+    let r = change(id, .Some((.SetAside, "{it}: copy stopped")), now) { mut o =>
+        if !o.is_live() { false } else {
+            o.stage = .Leaving { how: .Cancelled }
+            o.ended = now
+            true
+        }
+    }?
+    r.is_some()
+}
+/// One more password to try. What was fetched so far is kept.
+pub fn add_password(id: DownloadId, word: str, now: u64) -> bool needs { DownloadStore } fails { arrtery.Problem } {
+    let r = change(id, .Some((.Answered, "{it}: trying your password")), now) { mut o =>
+        if !o.is_live() || word == "" { false } else {
+            if !o.passwords.contains(word) { o.passwords.push(word.clone()) }
+            o.untold = true
+            true
+        }
+    }?
+    r.is_some()
+}
+/// The same for every copy of these units that is locked, because the owner is asked about one of them only.
+pub fn try_password(id: DownloadId, word: str, now: u64) -> bool needs { DownloadStore } fails { arrtery.Problem } {
+    let .Some(o) = DownloadStore.get(id)? else { return false }
+    let locked = DownloadStore.running(.None)?.filter({ x => x.is_live() && x.is_locked() && shares_unit(x, o.units) })
+    // It may just be busy with the word before this one, while the others wait.
+    let .Some(first) = locked.get_view(0) else { return false }
+    let asked = first.id
+    let tried = add_password(asked, word, now)?
+    for x in locked {
+        if x.id == asked { continue }
+        let _ = change(x.id, .None, now) { mut o =>
+            if !o.passwords.contains(word) { o.passwords.push(word.clone()) }
+            o.untold = true
+            true
+        }?
+    }
+    tried
+}
+/// The owner's answer when everything vanished at once. Not removed: it is asked for again, under the same number.
+pub fn answer_lost(downloader: ConnectionId, removed: bool, now: u64) -> u64 needs { DownloadStore } fails { arrtery.Problem } {
+    let n: u64 = 0
+    for o in DownloadStore.running(.Some(downloader))? {
+        if !o.is_lost() { continue }
+        let r = change(o.id, .Some((.Answered, if removed { "{it}: removed from the downloader" } else { "{it}: downloading again" })), now) { mut o =>
+            if !o.is_lost() { false } else {
+                if removed {
+                    o.stage = .Closed { how: .Removed }
+                    o.ended = now
+                } else {
+                    o.stage = .Asked
+                    o.absent = 0
+                    o.together = false
+                }
+                true
+            }
+        }?
+        if r.is_some() { n += 1 }
+    }
+    n
+}
+/// The owner disconnected a downloader. Nobody is left to let these go, and no post is to blame.
+pub fn forget_downloader(downloader: ConnectionId, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem } {
+    let all = DownloadStore.running(.Some(downloader))?
+    // A dozen seasons that waited there are one thing that happened, and not twelve.
+    let said = if all.len() == 1 { "{it}: stopped, downloader disconnected" } else { "${all.len()} downloads stopped, downloader disconnected" }
+    for i in 0..all.len() {
+        let _ = change(all[i].id, if i == 0 { .Some((.LetGo, said.clone())) } else { .None }, now) { mut o =>
+            o.stage = .Closed { how: .Unplaced }
+            o.ended = now
+            true
+        }?
+    }
+}
+
+/// Something about downloads that only the owner can answer.
+@derive(Eq, Show) pub enum Question {
+    Vanished { downloader: ConnectionId, downloads: Vec<DownloadId> }      // `answer_lost`
+    Password { download: DownloadId, post: str }                        // `add_password`
+    Which { download: DownloadId, file: str }                           // what it is. `Names` keeps the answer, and the next look reads it
+}
+/// Of several locked copies of the same thing the first is asked about, and the answer is tried on all of them.
+pub fn questions(running: Vec<Download>) -> Vec<Question> {
+    let out: Vec<Question> = []
+    let asked: Vec<ConnectionId> = []
+    for o in running {
+        if o.is_lost() && !asked.contains(o.downloader) {
+            asked.push(o.downloader)
+            out.push(.Vanished { downloader: o.downloader, downloads: running.filter({ x => x.is_lost() && x.downloader == o.downloader }).map({ x => x.id }) })
+        }
+        if asks_for_password(o, running) == .Some(o.id) { out.push(.Password { download: o.id, post: o.post.clone() }) }
+        if o.is_live() { for file in o.unsure { out.push(.Which { download: o.id, file: file.clone() }) } }
+    }
+    out
+}
+/// The download about whose password the owner is asked when this one is locked: itself, or another of the same units.
+pub fn asks_for_password(o: Download, running: Vec<Download>) -> Option<DownloadId> {
+    if !o.is_live() || !o.is_locked() || o.untold { return .None }
+    for x in running { if x.is_live() && x.is_locked() && !x.untold && shares_unit(x, o.units) { return .Some(x.id) } }
+    .None
+}

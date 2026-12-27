@@ -10,9 +10,9 @@ use super::videos;
 use crate::api::asks::{self, Answer};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Field, Loud, answer, answers, back, leads, poster, sign, subject};
-use crate::look::{Look, icons, motion};
 use crate::model::{Model, Route, to_field};
+use crate::theme::parts::{Button, Field, Loud, answer, answers, back, leads, poster, sign, subject};
+use crate::theme::{Theme, icons, motion};
 use crate::words;
 use rune::{El, Icon, TextEdit, Transition, Tx, col, row};
 
@@ -177,9 +177,9 @@ impl Model {
         self.settle::<Questions>(key, said.into(), asks::settle_question(id, &answer), move |m| m.hand.word = typed, tx);
     }
     /// Nobody knows the password, so this copy is given up for another.
-    fn no_password(&mut self, id: &str, order: &str, tx: &mut Tx) {
+    fn no_password(&mut self, id: &str, download: &str, tx: &mut Tx) {
         let Some(q) = self.questions_open().find(|q| q.id == id) else { return };
-        self.settle::<Questions>(q.key(), "Trying another".into(), asks::drop_order(order, true), |_| {}, tx);
+        self.settle::<Questions>(q.key(), "Trying another".into(), asks::drop_download(download, true), |_| {}, tx);
     }
     fn try_password(&mut self, id: &str, tx: &mut Tx) {
         let word = self.hand.word.text.trim().to_owned();
@@ -192,7 +192,7 @@ impl Model {
 }
 
 /// The one line that leads to all of them, from wherever somebody is. `but`: those that are on the page already.
-pub fn way_in(m: &Model, l: &Look, but: &[String]) -> Option<El> {
+pub fn way_in(m: &Model, l: &Theme, but: &[String]) -> Option<El> {
     let all: Vec<Asked> = m.asked().into_iter().filter(|q| !but.contains(&q.key())).collect();
     let first = all.first()?;
     let more = m.recognition.value.as_ref().map_or(0, |r| r.more);
@@ -232,7 +232,7 @@ pub struct Sheet {
     pub never: Option<El>,
 }
 
-pub fn view(m: &Model, l: &Look) -> El {
+pub fn view(m: &Model, l: &Theme) -> El {
     let way = back(l, "Back to the front page", |m: &mut Model, tx: &mut Tx| m.go(Route::Home, tx));
     let sheet = |page: El| {
         let wide = if l.wide { 720.0 } else { l.inside() };
@@ -295,7 +295,15 @@ pub fn view(m: &Model, l: &Look) -> El {
 }
 
 /// What a question is about: its picture or a sign, what it is called, what is unclear, and the first few names of `count`.
-pub fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, head: &str, said: &str, names: &[String], count: u64) -> El {
+pub fn about(
+    l: &Theme,
+    art: Option<(&Model, &TitleRef)>,
+    glyph: &'static Icon,
+    head: &str,
+    said: &str,
+    names: &[String],
+    count: u64,
+) -> El {
     let art = match art {
         Some((m, title)) => poster(&m.posters, l, title, 64.0, 96.0, 8.0),
         None => sign(glyph, 28.0, l.c.soft),
@@ -319,7 +327,7 @@ pub fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, h
 }
 
 /// What the server keeps until somebody says.
-fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
+fn waiting(m: &Model, l: &Theme, q: &Question) -> Sheet {
     let id = q.id.clone();
     let tell = |answer: Answer| {
         let id = id.clone();
@@ -360,9 +368,9 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
                 ask,
                 what: what(&icons::FETCH),
                 body: vec![field, row().w_full().child(go)],
-                never: q.order.clone().map(|order| {
+                never: q.download.clone().map(|download| {
                     let id = id.clone();
-                    let give_up = move |m: &mut Model, tx: &mut Tx| m.no_password(&id, &order, tx);
+                    let give_up = move |m: &mut Model, tx: &mut Tx| m.no_password(&id, &download, tx);
                     Button::new("never", "Try another copy", Loud::Plain).small().go(l, give_up)
                 }),
             }

@@ -33,7 +33,8 @@ struct Growing {
     here: u64 = 0
     gone: u64 = 0
     have: u64 = 0                         // so many bytes of the file are here
-    sheet: Option<arrtery.Sheet> = .None
+    mixed: bool = false                   // its articles do not lie in the order of their numbers
+    sheet: Option<arrtery.OpenFile> = .None
 }
 /// A stretch of one file that nobody was sent for yet. Counted in articles of the list.
 @derive(Copy) struct Run { file: u64, next: u64, end: u64 }
@@ -431,7 +432,7 @@ fn Post.name_of(p: Post, a: u64) -> str { p.list.name(p.article(a)) }
 // ---- what comes
 
 /// Where it goes, or why it does not go anywhere.
-enum Room { Goes { name: str, size: u64, sheet: Option<arrtery.Sheet>, id: str }, Refused { why: str } }
+enum Room { Goes { name: str, size: u64, sheet: Option<arrtery.OpenFile>, id: str }, Refused { why: str } }
 
 /// An article has begun, and says what it is a piece of. Nothing is written before this says so.
 fn Post.begin(mut p: Post, a: u64, piece: yenc.Piece) -> Room {
@@ -452,18 +453,18 @@ fn Post.begin(mut p: Post, a: u64, piece: yenc.Piece) -> Room {
     .Goes { name: p.files[f].name.clone(), size: p.files[f].size, sheet: p.files[f].sheet, id: "" }
 }
 fn Post.holds(p: Post, a: u64) -> bool { p.state[a] == HERE || (p.state[a] == OUT && p.got[a].bytes > 0) }
-/// Whether something of the file is there already. Nearly always they come in the order of their numbers, so that the
-/// nearest ones before and behind decide.
-fn Post.is_taken(p: Post, f: u64, a: u64, from: u64, to: u64) -> bool {
+/// Whether something of the file is there already. Nearly always they lie in the order of their numbers, so that the
+/// nearest ones before and behind decide. One that does not may be in the place of any other, so from then on all are looked at.
+fn Post.is_taken(mut p: Post, f: u64, a: u64, from: u64, to: u64) -> bool {
     let (first, end) = (p.files[f].first, p.files[f].first + p.files[f].count)
-    let (before, behind) = (true, true)
+    let (before, behind) = (!p.files[f].mixed, true)
     let i = a
-    while i > first {
+    while before && i > first {
         i -= 1
         if p.holds(i) { before = p.got[i].at + p.got[i].bytes.to_u64() <= from; break }
     }
     i = a + 1
-    while i < end {
+    while before && i < end {
         if p.holds(i) { behind = to <= p.got[i].at; break }
         i += 1
     }
@@ -471,6 +472,17 @@ fn Post.is_taken(p: Post, f: u64, a: u64, from: u64, to: u64) -> bool {
     // Somebody numbered them in another order. That is looked at properly, unless it would take for ever.
     if end - first > 20_000 { return true }
     for k in first..end { if k != a && p.holds(k) && p.got[k].at < to && from < p.got[k].at + p.got[k].bytes.to_u64() { return true } }
+    p.files[f].mixed = true
+    false
+}
+/// Whether those that are there lie in the order of their numbers.
+fn Post.is_mixed(p: Post, f: u64) -> bool {
+    let end = 0u64
+    for a in p.files[f].first..p.files[f].first + p.files[f].count {
+        if !p.holds(a) { continue }
+        if p.got[a].at < end { return true }
+        end = p.got[a].at + p.got[a].bytes.to_u64()
+    }
     false
 }
 /// It is on the disk. `head`: how its file begins, when this was the beginning.
@@ -540,7 +552,7 @@ fn tail_at(name: str) -> u64 {
 }
 fn is_number(text: str) -> bool { text != "" && std.text.skip_bytes(text, 0, { b => b >= '0' && b <= '9' }) == text.len() }
 /// One step of a path, without anything that a disk refuses or a line cannot hold. Cleaned once more it stays as it is: the log
-/// of an order is only believed when its names are clean.
+/// of a download is only believed when its names are clean.
 fn clean_name(name: str) -> str {
     let last = arrtery.last_of(name)
     // Nobody reads a name as long as a book, but its end counts.
@@ -621,14 +633,18 @@ fn Post.toll(p: Post) -> (u64, u64, u64) {
         if g.count == 0 { never += g.lost; continue }
         let gap = g.gap()
         if gap == 0 { continue }
-        // The largest that came says how much is in one.
+        // The largest that came says how much is in one. The last of a file may be shorter.
         let each: u64 = 0
-        for a in g.first..g.first + g.count { if p.state[a] == HERE { each = std.num.max(each, p.got[a].bytes.to_u64()) } }
+        for a in g.first..g.first + g.count { if p.state[a] == HERE && std.u64.saturating_add(p.got[a].at, p.got[a].bytes.to_u64()) < g.size { each = std.num.max(each, p.got[a].bytes.to_u64()) } }
         if each == 0 { each = std.num.max(g.bytes / g.count, 1) }
-        let some = (std.u64.saturating_add(gap, each / 2)) / each
-        never += if some > g.gone { some - g.gone } else if g.gone == 0 { 1 } else { 0 }
+        // While some are on their way, the gap goes by how large they are as posted, which is more than what is in them.
+        let some = if g.here + g.gone < g.count {
+            let whole = (g.size - 1) / each + 1
+            std.u64.saturating_add(whole - std.num.min(whole, g.count), g.gone)
+        } else { (std.u64.saturating_add(gap, each / 2)) / each }
+        never = std.u64.saturating_add(never, if some > g.gone { some - g.gone } else if g.gone == 0 { 1 } else { 0 })
     }
-    (gone, never, p.state.len() + never)
+    (gone, never, std.u64.saturating_add(p.state.len(), never))
 }
 /// How many blocks have a hole in them, going by where the articles that are gone would have been.
 fn Post.blocks_hit(p: Post, g: Growing) -> u64 {

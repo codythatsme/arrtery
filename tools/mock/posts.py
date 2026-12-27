@@ -66,10 +66,10 @@ class Post:
             out.append(("Sample/sample-{}.mkv".format(self.name.lower()), video.matroska(self.id + "sample", 1, self.height, sound, (), "sample", 60_000)))
         return out
 
-    def sizes(self):
+    def sizes(self, files=None):
         """How long each video is on disk: together they are what the post says. A clip that only claims to be the film stays
-        as short as it is, and so does a sample."""
-        videos = [n for n, data in self.files() if n.endswith(".mkv") and not n.startswith("Sample/")]
+        as short as it is, and so does a sample. `files`: for whoever has made them already."""
+        videos = [n for n, data in files or self.files() if n.endswith(".mkv") and not n.startswith("Sample/")]
         return {} if self.trouble == "fake" or self._files is not None else {n: self.bytes // len(videos) for n in videos}
 
     def each(self, units):
@@ -86,7 +86,7 @@ class Post:
         return self.upload().nzb()
 
     def about(self, now):
-        return {"id": self.id, "name": self.name, "title": self.title.key, "units": [u.key for u in self.units], "look": self.height,
+        return {"id": self.id, "name": self.name, "title": self.title.key, "units": [u.key for u in self.units], "resolution": self.height,
                 "source": self.source, "group": self.group, "bytes": self.bytes, "posted": int(self.posted), "out": self.posted <= now,
                 "trouble": self.trouble, "password": self.password, "tells": self.tells, "seeds": self.seeds, "sites": list(self.sites), "whole": self.whole, "harm": self.harm.about()}
 

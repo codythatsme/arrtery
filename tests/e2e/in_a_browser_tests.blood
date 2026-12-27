@@ -1,0 +1,126 @@
+/// What somebody does with the app once it is set up, in a real browser, against the real server and the mock server.
+namespace tests
+
+/// Everything setup leaves behind, without going through it.
+fn set_up_with_a_site() needs { Effects } {
+    owner()
+    for s in ["newznab", "sabnzbd"] { let _ = connect(s, "{}") }
+    let _ = choose_folders()
+    setup_is_done()
+}
+fn keyless_arrtery() needs { Effects } {
+    start_mock([])
+    Server.env("ARRTERY_KEYLESS", "1")
+    Server.start()
+}
+fn first_look_is_over() needs { Effects } { let _ = eventually("the first look to be over", 60) { => !recognition().is("first") } }
+
+@tag("app") test "films need a key as long as arrtery brings none" { provide { TestEnv.Set } {
+    keyless_arrtery()
+    let _ = shelve(films(), "[copperwing, whale-post-office]", "film")
+    owner()
+    let _ = put("/api/folders", "{tv: null, films: ${quoted(films())}}")
+    setup_is_done()
+    play(["keyless"])
+    no_strangers()
+} }
+
+@tag("app") test "setup without keys and with the folders swapped" { provide { TestEnv.Set } {
+    keyless_arrtery()
+    let _ = shelve(films(), "[copperwing, slow-thunder, slow-thunder-2, whale-post-office, marrow-and-tin, two-moons]", "film")
+    let _ = shelve(tv(), "[kettle-and-co, sable-junction]", "show")
+    owner()
+    let _ = put("/api/folders", "{tv: ${quoted(films())}, films: ${quoted(tv())}}")
+    play(["keyless-setup"])
+    assert get("/api/folders").show("tv/path | films/path") == "${tv()} | ${films()}"
+    assert get("/api/overview").show("films/count | shows/count") == "6 | 2"
+    no_strangers()
+} }
+
+@tag("app") test "everything in settings can be changed" { provide { TestEnv.Set } {
+    arrtery()
+    set_up_with_a_site()
+    play(["change-it-all"])
+    // The other browser is signed out by the new password.
+    let _ = refused(401, "GET", "/api/connections", "")
+    let _ = post("/api/session", "{name: rowan, password: 'another sentence entirely'}")
+    let sources: Vec<str> = []
+    for c in get("/api/connections").those("connections", "role=source") { sources.push(c.text("settings/address")) }
+    assert listed(sources) == listed([key_of("newznab2").text("address")])
+    assert get("/api/quality").text("tv/resolution") == "4k"
+    assert get("/api/languages").rows("subtitles", "").contains("fr")
+    assert get("/api/advanced").rows("avoid", "").contains("screener")
+    assert listed(get("/api/keys").rows("keys", "name")) == listed(["Doorbell"])
+} }
+
+@tag("app") test "the first day" { provide { TestEnv.Set } {
+    arrtery()
+    let made = shelve(films(), "[copperwing, slow-thunder, slow-thunder-2, whale-post-office, button-museum, grandmother-moon]", "film")
+    let _ = shelve(tv(), "[tidewater-office, paper-comets, sable-junction]", "show")
+    // A name two films have, and no year.
+    mkdir("${films()}/Harbour Nine")
+    copy(made[0], "${films()}/Harbour Nine/Harbour Nine.mkv")
+    for service in ["tmdb", "tvmaze"] { trouble(service, "how: slow, seconds: 1.5") }
+    set_up_with_a_site()
+    play(["first-day"])
+    assert get("/api/recognition").len("unclear") == 0
+    let _ = eventually("the one they chose", 20) { => title_of("Harbour Nine", "2025") }
+} }
+
+fn minutes_of_the_lodge_keeper() -> str needs { Effects } { title("The Lodge Keeper").text("minutes") }
+@tag("app") test "a film that is another one than arrtery took it for" { provide { TestEnv.Set } {
+    arrtery()
+    let made = shelve(films(), "[copperwing]", "film")
+    mkdir("${films()}/The Lodge Keeper (2014)")
+    copy(made[0], "${films()}/The Lodge Keeper (2014)/The Lodge Keeper (2014).mkv")
+    set_up_with_a_site()
+    knows_films()
+    first_look_is_over()
+    assert minutes_of_the_lodge_keeper() == "100"
+    play(["something-else"])
+    let _ = eventually("the film to be the one they said", 20) { => minutes_of_the_lodge_keeper() == "92" }
+    no_strangers()
+} }
+
+@tag("app") test "who is watching and what friends would like" { provide { TestEnv.Set } {
+    arrtery()
+    let _ = shelve(films(), "[copperwing, slow-thunder]", "film")
+    servers_look()
+    set_up_with_a_site()
+    let _ = connect("plex", "{}")
+    add_to_watchlist("imke", "moth-department")
+    add_to_watchlist("teodor", "grandmother-moon")
+    let _ = lists()
+    first_look_is_over()
+    let _ = watch("who: imke, unit: copperwing, at: 600")
+    let _ = eventually("somebody to watch and two to wait", 20) { => playbacks().len() > 0 && requests("asked").len() == 2 }
+    play(["company"])
+    let answers = get("/api/requests").rows("requests", "title/title | state")
+    answers.sort()
+    assert listed(answers) == listed(["Grandmother Versus the Moon | approved", "The Moth Department | declined"])
+    // There is a site and a client here, so what got a yes may be further than wanted by now.
+    let film = title("Grandmother Versus the Moon").text("status")
+    if !(film is "wanted" | "ordered" | "fetching" | "filing" | "here") { wrong("the film that got a yes is $film") }
+    assert title("The Moth Department").encode() == "null"
+    no_strangers()
+} }
+
+/// In which languages arrtery has put subtitles beside the film.
+fn languages_from_arrtery() -> str needs { Effects } {
+    let out: Vec<str> = []
+    for t in title("Copperwing").those("unit/file/tracks", "ours") { out.push(t.text("language")) }
+    out.sort()
+    std.text.join(out, " ")
+}
+@tag("app") test "subtitles that are wrong and others in their place" { provide { TestEnv.Set } {
+    arrtery()
+    let _ = shelve(films(), "[copperwing, slow-thunder, two-moons, marrow-and-tin]", "film")
+    set_up_with_a_site()
+    let _ = put("/api/languages", "{subtitles: [en], sound: null}")
+    let _ = subtitle_site()
+    first_look_is_over()
+    let _ = eventually("its first subtitles", 20) { => languages_from_arrtery() }
+    play(["subtitles"])
+    let _ = eventually("all three", 40) { => languages_from_arrtery() == "de en nl" }
+    no_strangers()
+} }

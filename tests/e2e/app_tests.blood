@@ -1,0 +1,60 @@
+/// The real app from the real server; and ./dev run, which starts both and the mock server.
+namespace tests
+
+@tag("app") test "everything the list of the app names can be had in every packing" { provide { TestEnv.Set } {
+    arrtery()
+    let all = json(read_text("${root()}/out/web/files.json")).all("files")
+    assert all.len() > 5
+    let programs: u64 = 0
+    for f in all {
+        let name = f.text("name")
+        for (takes, bytes) in [("br", "br"), ("gzip", "gz"), ("identity", "bytes")] {
+            let a = call(Server.port(), Ask { path: "/$name", headers: [("Accept-Encoding", takes.clone())] })
+            // What gets no smaller is there as it is.
+            let long = f.num(if f.has(bytes) { bytes } else { "bytes" })
+            if a.status != 200 || a.body.len().to_i64() != long { wrong("/$name as $takes answered ${a.status} with ${a.body.len()} bytes, not $long") }
+            if name.ends_with(".wasm") {
+                programs += 1
+                assert a.header("Content-Type") == "application/wasm"
+            }
+        }
+    }
+    assert programs > 0
+} }
+
+/// Nobody but the mock server looks after what a test leaves running when it fails, and it knows only arrtery. So this does it here.
+fn ends_with_this_test(pid: u64) needs { Effects } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", "while kill -0 $$0; do sleep 1; done; kill $$1; sleep 10; rm -rf \"$$2\"", "${std.sys.Process.pid()}", "$pid", folder()]
+    assert TestEnv.begin("whoever clears up", c, "/dev/null") != 0
+}
+/// What a person does first.
+@tag("app") test "everything comes up with one command and goes away again" { provide { TestEnv.Set } {
+    make_folder("arrtery-run-")
+    let mock_at = free_port()
+    let set = [("ARRTERY_BIN", binary()), ("ARRTERY_DEV", folder()), ("ARRTERY_PORT", "${Server.port()}"), ("ARRTERY_MOCK_PORT", "$mock_at")]
+    let around: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !set.any({ x => x.0 == k }) { around.push("$k=$v") } }
+    for (k, v) in set { around.push("$k=$v") }
+    let c = std.sys.command("${root()}/dev")
+    c.args = ["run"]
+    c.env = .Some(around)
+    let log = "${folder()}/run.log"
+    let pid = TestEnv.begin("dev run", c, log).to_u64()
+    ends_with_this_test(pid)
+    let _ = eventually("arrtery to answer", 30) { => get("/api/state").text("setup") == "owner" }
+    assert call(mock_at, Ask { path: "/mock/clock" }).status == 200
+    // Somebody new sets it up with what is said on the screen: nothing to look up, and no file to change.
+    TestEnv.note("mock", "http://127.0.0.1:$mock_at")
+    play_at(folder(), ["first-half"])
+    // As Ctrl-C does.
+    std.sys.Process.kill(pid, 2) ?? ()
+    let _ = eventually("all of it to stop", 20) { => TestEnv.over("dev run").is_some() }
+    let said = read_text(log)
+    if !(TestEnv.over("dev run") is .Some(.Code { code: 0 })) { wrong("./dev run did not end well:\n$said") }
+    for words in ["http://localhost:${Server.port()}", "arrtery stopped", "http://127.0.0.1:$mock_at/newznab", "mock-newznab-key", "http://127.0.0.1:$mock_at/sabnzbd", "mock-sabnzbd-key", "${folder()}/mock/media"] {
+        if !said.contains(words) { wrong("./dev run does not say \"$words\":\n$said") }
+    }
+    assert TestEnv.dial(Server.port()) == 0
+    assert TestEnv.dial(mock_at) == 0
+} }

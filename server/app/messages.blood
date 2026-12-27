@@ -3,28 +3,31 @@
 namespace app
 
 const TELL: str = "tell"
-const TELLS: [str; 4] = ["Everything worth knowing", "When somebody asks, and when arrtery needs you", "Only when arrtery needs you", "Only when something is ready to watch"]
 /// The one setting that every messenger has, whoever made it.
 fn what_to_tell() -> arrtery.Setting {
-    arrtery.Setting { key: TELL, label: "Send", input: .Choice { of: TELLS.to_vec() } }
+    arrtery.Setting { key: TELL, label: "Send", input: arrtery.choice([
+        ("all", "Everything worth knowing"), ("requests_and_problems", "When somebody asks, and when arrtery needs you")
+        ("problems", "Only when arrtery needs you"), ("ready", "Only when something is ready to watch")
+    ]) }
 }
-fn what_it_hears(settings: Map<str, str>) -> core.Hears {
-    let said = settings.lookup(TELL) ?? ""
-    if said == TELLS[1] { return core.Hears { ready: false } }
-    if said == TELLS[2] { return core.Hears { ready: false, asked: false } }
-    if said == TELLS[3] { return core.Hears { needs: false, asked: false } }
-    core.Hears {}
+fn what_it_hears(settings: Map<str, str>) -> core.NoticeFilter {
+    match settings.lookup(TELL) ?? "" {
+        "requests_and_problems" => core.NoticeFilter { ready: false }
+        "problems" => core.NoticeFilter { ready: false, asked: false }
+        "ready" => core.NoticeFilter { needs: false, asked: false }
+        _ => core.NoticeFilter {}
+    }
 }
 
 /// Something that happened longer ago than this is no news, should a messenger have been out of reach.
 const STALE: u64 = 86_400
 
-fn keep_told(v: Visit) needs { arrtery.Notifier, Looking, Deadline, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn keep_told(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let hears = what_it_hears(v.settings)
     let (at, fails) = (0u64, 0u64)
     while v.goes_on()? {
         let ms = std.sys.Clock.now() / 1_000_000
-        if ms >= at || !Minding.knows(v.id) {
+        if ms >= at || !CrashGuard.knows(v.id) {
             let all = store.untold(v.id)?
             let now = Now.seconds()
             if core.is_time(all, now) {
@@ -32,25 +35,25 @@ fn keep_told(v: Visit) needs { arrtery.Notifier, Looking, Deadline, Company, Min
                 let mine = all.filter({ n => hears.hears(n.worth) && n.at + STALE > now })
                 let was = store.notified_upto(v.id)?
                 // Whoever only looks sends nothing, and later on it is no news any more.
-                if mine.is_empty() || Looking.only() { store.notified(v.id, upto)? } else if v.may_ask()? {
+                if mine.is_empty() || DryRun.only() { store.notified(v.id, upto)? } else if v.may_ask()? {
                     // First written down and then sent. Should arrtery end in between, one message is lost, and none comes twice.
                     store.notified(v.id, upto)?
                     store.asking(v.id, VERSION, now)?
                     Deadline.have(60)
                     let r = try arrtery.Notifier.tell(core.one_note(mine, reached_at()?))
                     store.asked(v.id)?
-                    let snag: Option<arrtery.Snag> = if r is .Err(s) { .Some(s.clone()) } else { .None }
-                    fails = if snag is .None { 0 } else { fails + 1 }
-                    if snag is .Some(_) {
+                    let problem: Option<arrtery.Problem> = if r is .Err(s) { .Some(s.clone()) } else { .None }
+                    fails = if problem is .None { 0 } else { fails + 1 }
+                    if problem is .Some(_) {
                         // It did not arrive, so it has not been told.
                         store.notified(v.id, was)?
                         at = ms + v.after_trouble(fails + 1, 3_600_000)
                     }
-                    v.heard(snag)?
+                    v.heard(problem)?
                 }
             }
         }
-        if !Company.rest(1_000) { return }
+        if !ActiveStreams.rest(1_000) { return }
     }
 }
 
@@ -66,7 +69,7 @@ const FORGOTTEN: u64 = 4 * 3_600
 
 /// Whether trouble that has gone on for so many seconds is worth telling somebody who is not looking, and as what.
 /// `source`: it is a site, which nobody at home can mend. `elsewhere`: another one answers. `waits`: something waits for it.
-fn worth_a_word(s: arrtery.Snag, lasted: u64, now: u64, source: bool, elsewhere: bool, waits: bool) -> Option<core.Topic> {
+fn worth_a_word(s: arrtery.Problem, lasted: u64, now: u64, source: bool, elsewhere: bool, waits: bool) -> Option<core.Topic> {
     if s.cause == .Paused { return if waits && lasted >= FORGOTTEN { .Some(.Needs) } else { .None } }
     if s.cause is .Login | .Setup { return if s.until <= now && lasted >= SOON { .Some(.Needs) } else { .None } }
     // What mends itself at a known time is no trouble, unless that time comes again and again.
@@ -75,19 +78,19 @@ fn worth_a_word(s: arrtery.Snag, lasted: u64, now: u64, source: bool, elsewhere:
     if lasted >= LATER { .Some(.Needs) } else { .None }
 }
 
-fn note_what_matters() needs { native.Db, Roots, Now } fails { native.DbTrouble } {
+fn note_what_matters() needs { native.Db, Roots, Now } fails { native.DbError } {
     if !store.has_listener()? { return }
     let now = Now.seconds()
     while store.note_ready(now)? {}
     store.note_questions(store.setting(FIRST_DONE)? is .None, now)?
     let all = store.connections()?
     for c in all {
-        let .Some(s) = c.connection.snag else { continue }
+        let .Some(s) = c.connection.problem else { continue }
         // That a media server has other files than arrtery is said where it is looked after, and nobody has to get up for it.
         if s.cause == .Setup && s.said == store.lost_there(c.connection.id.n)? { continue }
         // Once a day at most, however often it comes and goes.
         let key = "connection ${c.connection.id.n} ${store.cause_word(s.cause)} ${c.connection.since / 86_400}"
-        let elsewhere = is_source(c) && all.any({ x => is_source(x) && x.connection.snag is .None })
+        let elsewhere = is_source(c) && all.any({ x => is_source(x) && x.connection.problem is .None })
         let waits = s.cause == .Paused && store.waits_for(c.connection.id.n)? > 0
         if worth_a_word(s, now - std.num.min(now, c.connection.since), now, is_source(c), elsewhere, waits) is .Some(worth) { store.note_need(key, worth, core.told_by(c.connection.name, s.said), "settings/connection/${c.connection.id.n}", now)? }
     }

@@ -8,7 +8,7 @@ struct Entry {
     nzo: str                              // its own number for it
     name: str
     title: str
-    order: str                            // ours, read out of the name. Empty: nobody ordered it here
+    download: str                            // ours, read out of the name. Empty: nobody ordered it here
     stage: Stage
     state: arrtery.State
     got: u64
@@ -23,13 +23,13 @@ struct Entry {
     held: bool = false                    // it stands still by itself, until a person does something about it
 }
 fn Entry.job(e: Entry) -> arrtery.Job {
-    arrtery.Job { id: if e.order.is_empty() { e.nzo.clone() } else { e.order.clone() }, title: e.title.clone(), state: e.state.clone(), got: e.got, bytes: e.bytes }
+    arrtery.Job { id: if e.download.is_empty() { e.nzo.clone() } else { e.download.clone() }, title: e.title.clone(), state: e.state.clone(), got: e.got, bytes: e.bytes }
 }
 
-struct Survey { entries: Vec<Entry>, stuck: Option<arrtery.Snag>, warnings: bool }
+struct Survey { entries: Vec<Entry>, stuck: Option<arrtery.Problem>, warnings: bool }
 
-fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
-fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: snag(cause, said) } }
+fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
 fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
 
 // ---- the queue -----------------------------------------------------------------------------------
@@ -38,7 +38,7 @@ fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
 const PIECE: u64 = 500
 
 /// All of `what`, however many answers that takes.
-fn slots(c: Client, what: str, more: Vec<arrtery.Pair>) -> (std.json.Value, Vec<std.json.Value>) needs { arrtery.Web } fails { arrtery.Snag } {
+fn slots(c: Client, what: str, more: Vec<arrtery.Pair>) -> (std.json.Value, Vec<std.json.Value>) needs { arrtery.Web } fails { arrtery.Problem } {
     let all: Vec<std.json.Value> = []
     loop {
         let ask = more.clone()
@@ -48,49 +48,49 @@ fn slots(c: Client, what: str, more: Vec<arrtery.Pair>) -> (std.json.Value, Vec<
         let top = part(v, what)
         // "history": false. Nothing has happened there since we last asked.
         if top.as_bool() == .Some(false) { return (top, []) }
-        if !top.is_object() || top.get_view("slots") is .None { fail snag(.Unclear, "SABnzbd did not show its $what: “${text(v, "error")}”") }
+        if !top.is_object() || top.get_view("slots") is .None { fail problem(.Unclear, "SABnzbd did not show its $what: “${text(v, "error")}”") }
         let some = list(top, "slots")
         let n = some.len()
         all.append_cloned(some)
         // Fewer than it says there are would look as if the rest were gone.
-        if n == 0 && all.len() < count(top, "noofslots") { fail snag(.Unclear, "SABnzbd showed only part of its $what.") }
+        if n == 0 && all.len() < count(top, "noofslots") { fail problem(.Unclear, "SABnzbd showed only part of its $what.") }
         if n == 0 || all.len() >= count(top, "noofslots") { return (top, all) }
     }
 }
 
 /// Why nothing at all moves there. The words stay the same for as long as it lasts.
-fn stuck_by(q: std.json.Value, full_before: bool) -> Option<arrtery.Snag> {
+fn stuck_by(q: std.json.Value, full_before: bool) -> Option<arrtery.Problem> {
     // Gigabytes: where it puts things while they come, and where they go when they are done.
     let (paused, total1, total2) = (is_on(q, "paused") || is_on(q, "paused_all"), number(q, "diskspacetotal1"), number(q, "diskspacetotal2"))
-    if text(q, "diskspacetotal1") != "" && (total1 <= 0.0 || total2 <= 0.0) { return .Some(snag(.Storage, "SABnzbd cannot see its disk.")) }
+    if text(q, "diskspacetotal1") != "" && (total1 <= 0.0 || total2 <= 0.0) { return .Some(problem(.Storage, "SABnzbd cannot see its disk.")) }
     let free = std.num.min(number(q, "diskspace1"), number(q, "diskspace2"))
     // It stops by itself when half a gigabyte is left, unless told otherwise.
-    if text(q, "diskspace1") != "" && free < (if paused { 0.6 } else { 0.1 }) { return .Some(snag(.Storage, "SABnzbd's disk is full.")) }
-    if is_on(q, "have_quota") && number_of(text(q, "left_quota").split(" ")[0]) <= 0.0 { return .Some(snag(.Offline, "SABnzbd's quota is used up. See Config, Switches, Quota.")) }
+    if text(q, "diskspace1") != "" && free < (if paused { 0.6 } else { 0.1 }) { return .Some(problem(.Storage, "SABnzbd's disk is full.")) }
+    if is_on(q, "have_quota") && number_of(text(q, "left_quota").split(" ")[0]) <= 0.0 { return .Some(problem(.Offline, "SABnzbd's quota is used up. See Config, Switches, Quota.")) }
     if !paused { return .None }
-    if full_before { return .Some(snag(.Paused, "SABnzbd stopped when its disk was full. Resume it.")) }
-    .Some(snag(.Paused, "SABnzbd is paused. Resume it there."))
+    if full_before { return .Some(problem(.Paused, "SABnzbd stopped when its disk was full. Resume it.")) }
+    .Some(problem(.Paused, "SABnzbd is paused. Resume it there."))
 }
 fn number(v: std.json.Value, key: str) -> f64 { number_of(text(v, key)) }
 fn number_of(t: str) -> f64 { std.num.parse_f64(t.trim()) ?? 0.0 }
 
-fn queued(slot: std.json.Value, stuck: Option<arrtery.Snag>) -> Entry {
+fn queued(slot: std.json.Value, stuck: Option<arrtery.Problem>) -> Entry {
     let name = text(slot, "filename")
-    let (title, order) = read_name(name)
+    let (title, download) = read_name(name)
     let (bytes, left) = (megabytes(slot, "mb"), megabytes(slot, "mbleft"))
     let labels = words_in(slot, "labels").map({ l => std.text.upper(l) })
     let status = text(slot, "status")
     let e = Entry {
-        nzo: text(slot, "nzo_id"), name, title, order, stage: .Fetching, bytes, got: bytes - std.num.min(bytes, left),
+        nzo: text(slot, "nzo_id"), name, title, download, stage: .Fetching, bytes, got: bytes - std.num.min(bytes, left),
         password: text(slot, "password"), priority: text(slot, "priority"), state: works("Downloading"),
     }
     if status == "Paused" {
         e.held = true
         if labels.any({ l => l.contains("ENCRYPTED") }) {
             e.locked = true
-            e.state = .Failed { fault: arrtery.Fault { flaw: .Locked, said: in_words(.Locked, "") } }
+            e.state = .Failed { fault: arrtery.Fault { fault_kind: .Locked, said: in_words(.Locked, "") } }
         } else if labels.any({ l => l.contains("UNWANTED") }) {
-            e.state = .Failed { fault: arrtery.Fault { flaw: .Unfit, said: in_words(.Unfit, "") } }
+            e.state = .Failed { fault: arrtery.Fault { fault_kind: .Unfit, said: in_words(.Unfit, "") } }
         } else if labels.any({ l => l.contains("DUPLICATE") || l.contains("ALTERNATIVE") }) {
             e.twice = true
             e.state = waits(.Setup, "Paused by SABnzbd as a duplicate. Turn that off under Config, Switches.")
@@ -119,12 +119,12 @@ fn queued(slot: std.json.Value, stuck: Option<arrtery.Snag>) -> Entry {
 
 // ---- the history ---------------------------------------------------------------------------------
 
-fn finished(slot: std.json.Value, stuck: Option<arrtery.Snag>, theirs: Vec<(str, Why)>) -> Entry {
+fn finished(slot: std.json.Value, stuck: Option<arrtery.Problem>, theirs: Vec<(str, Why)>) -> Entry {
     let name = text(slot, "name")
-    let (title, order) = read_name(name)
+    let (title, download) = read_name(name)
     let status = text(slot, "status")
     let bytes = count(slot, "bytes")
-    let e = Entry { nzo: text(slot, "nzo_id"), name, title, order, stage: .Ended, state: .Done, got: bytes, bytes, at: text(slot, "storage"), password: text(slot, "password") }
+    let e = Entry { nzo: text(slot, "nzo_id"), name, title, download, stage: .Ended, state: .Done, got: bytes, bytes, at: text(slot, "storage"), password: text(slot, "password") }
     if status == "Completed" { return e }
     if status != "Failed" {
         e.stage = .Unpacking
@@ -152,9 +152,9 @@ fn finished(slot: std.json.Value, stuck: Option<arrtery.Snag>, theirs: Vec<(str,
     }
     let said = text(slot, "fail_message")
     match why(said, theirs) {
-        .Post { flaw } => {
-            e.locked = flaw == .Locked
-            e.state = .Failed { fault: arrtery.Fault { flaw, said: in_words(flaw, said) } }
+        .Post { fault_kind } => {
+            e.locked = fault_kind == .Locked
+            e.state = .Failed { fault: arrtery.Fault { fault_kind, said: in_words(fault_kind, said) } }
         }
         .Room => {
             e.room = true
@@ -164,7 +164,7 @@ fn finished(slot: std.json.Value, stuck: Option<arrtery.Snag>, theirs: Vec<(str,
         // Scripts run last, when everything is unpacked and in its place.
         .Script => {
             e.script = true
-            if e.at.is_empty() || last_part(e.at).starts_with("_FAILED_") { e.state = .Failed { fault: arrtery.Fault { flaw: .Unclear, said: in_words(.Unclear, said) } } }
+            if e.at.is_empty() || last_part(e.at).starts_with("_FAILED_") { e.state = .Failed { fault: arrtery.Fault { fault_kind: .Unclear, said: in_words(.Unclear, said) } } }
         }
     }
     e
@@ -181,7 +181,7 @@ fn percent(line: str) -> str {
 
 /// The queue first and then the history: a job on its way from one to the other is then seen in the second. For a
 /// moment it may be in neither. `Memory.missed` is for that.
-fn survey(c: Client, memory: std.sync.Mutex<Memory>, theirs: Vec<(str, Why)>) -> Survey needs { arrtery.Web } fails { arrtery.Snag } {
+fn survey(c: Client, memory: std.sync.Mutex<Memory>, theirs: Vec<(str, Why)>) -> Survey needs { arrtery.Web } fails { arrtery.Problem } {
     let (q, waiting) = slots(c, "queue", [])?
     let was_full = memory.with { mut m => m.full }
     let stuck = stuck_by(q, was_full)
@@ -231,7 +231,7 @@ fn scope_of(c: Client, memory: std.sync.Mutex<Memory>) -> Vec<arrtery.Pair> {
     [say("cat", if name == "*" { "*" } else { "$name,*" })]
 }
 
-/// Which of several entries with one number stands for the order: what still moves, then what is finished, then a failure.
+/// Which of several entries with one number stands for the download: what still moves, then what is finished, then a failure.
 fn better(a: Entry, b: Entry) -> bool { rank(a) < rank(b) }
 fn rank(e: Entry) -> u64 {
     match e.stage {
@@ -240,10 +240,10 @@ fn rank(e: Entry) -> u64 {
         .Ended => if e.state == .Done { 2 } else { 3 }
     }
 }
-fn entry_for(all: Vec<Entry>, order: str) -> Option<Entry> {
+fn entry_for(all: Vec<Entry>, download: str) -> Option<Entry> {
     let best: Option<Entry> = .None
     for e in all {
-        if order.is_empty() || e.order != order { continue }
+        if download.is_empty() || e.download != download { continue }
         if best is .Some(b) && !better(e, b) { continue }
         best = .Some(e.clone())
     }

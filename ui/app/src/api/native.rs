@@ -143,7 +143,7 @@ mod tests {
         assert!(first.starts_with("POST /api/session "), "{first}");
         assert!(first.contains("X-Arrtery: 1"), "{first}");
         assert!(first.ends_with(r#"{"name":"Robin","password":"secret words"}"#), "{first}");
-        client.fetch(&base, &super::super::asks::orders().raw).unwrap();
+        client.fetch(&base, &super::super::asks::downloads().raw).unwrap();
         let second = asked.recv().unwrap();
         assert!(second.contains("Cookie: arrtery=abc\r\n"), "{second}");
         assert!(!second.contains("X-Arrtery"), "{second}");
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_line_that_drops_is_opened_again() {
-        let stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: changed\ndata: {\"what\":[\"orders\"]}\n\n";
+        let stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: changed\ndata: {\"what\":[\"downloads\"]}\n\n";
         let (base, _asked) = server(vec![stream.into(), stream.into()]);
         let (tx, rx) = mpsc::channel();
         Client::default().listen(&base, move |event| {

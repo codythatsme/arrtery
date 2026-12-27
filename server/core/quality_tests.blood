@@ -1,0 +1,83 @@
+namespace core
+
+const GB: u64 = 1_000_000_000
+
+test "megabytes an hour for each quality" {
+    let got: Vec<u64> = []
+    for l in [Resolution.P720, Resolution.P1080, Resolution.K4] {
+        for s in [Size.Small, Size.Standard, Size.Best] { got.push(mb_per_hour(l, s)) }
+    }
+    assert got == [700, 1300, 2500, 1300, 3000, 14000, 5000, 9000, 28000]
+    assert Choice { resolution: .P1080, size: .Small }.said() == "about 1.3 GB an hour"
+    assert Choice { resolution: .K4, size: .Standard }.said() == "about 9 GB an hour"
+}
+test "a copy may be a third under to a half over, and will do at half and at twice that" {
+    let w = window(.P1080, .Standard, Minutes.exactly(120), .None)
+    assert w == SizeRange { floor: 2 * GB, least: 4 * GB, aim: 6 * GB, most: .Some(9 * GB), top: .Some(18 * GB) }
+    assert w.weigh(4 * GB) == .Right && w.weigh(9 * GB) == .Right && w.weigh(0) == .Unknown
+    assert w.weigh(4 * GB - 1) == .Small && w.weigh(9 * GB + 1) == .Big && w.weigh(2 * GB) == .Small && w.weigh(18 * GB) == .Big
+    assert w.weigh(2 * GB - 1) == .TooSmall && w.weigh(18 * GB + 1) == .TooBig
+    let strict = w.strictly()
+    assert strict.weigh(4 * GB - 1) == .TooSmall && strict.weigh(9 * GB + 1) == .TooBig && strict.weigh(4 * GB) == .Right
+}
+test "x265 needs half the room, and nothing is ever under half of the least that Small asks for" {
+    let (plain, thrifty) = (window(.P1080, .Standard, Minutes.exactly(120), .None), window(.P1080, .Standard, Minutes.exactly(120), .None, true))
+    assert thrifty == SizeRange { floor: GB, least: 2 * GB, ..plain }
+    for (size, mb) in [(Size.Small, 866u64), (Size.Standard, 1_000), (Size.Best, 4_666)] { assert window(.P1080, size, Minutes.exactly(120), .None, true).floor / 1_000_000 == mb }
+    // Below a limit as low as that there would be nothing left, so there it gives way.
+    let low = window(.P1080, .Standard, Minutes.exactly(120), .Some(300))
+    assert low.floor == low.least && low.least < low.aim && low.top == .Some(600_000_000)
+}
+test "Best has no upper limit, unless the owner sets one" {
+    let free = window(.K4, .Best, Minutes.exactly(60), .None)
+    assert free.most is .None && free.weigh(500 * GB) == .Right
+    let held = window(.K4, .Best, Minutes.exactly(60), .Some(10_000))
+    assert held.most == .Some(10 * GB) && held.top == held.most && held.weigh(10 * GB + 1) == .TooBig
+    // The aim comes down with the limit, or nothing at all would fit.
+    assert held.least < 10 * GB && held.aim == 10 * GB
+}
+test "an owner's limit above the choice changes nothing" {
+    assert window(.P720, .Small, Minutes.exactly(40), .Some(9_000)) == window(.P720, .Small, Minutes.exactly(40), .None)
+}
+test "not knowing how long it is makes room at both ends" {
+    let w = window(.P1080, .Standard, Minutes.usual(.Show), .None)
+    assert w.weigh(700_000_000) == .Right && w.weigh(4 * GB) == .Right && w.weigh(20 * GB) == .TooBig
+}
+test "closer to the aim is less off, and Best does not mind being bigger" {
+    let w = window(.P1080, .Standard, Minutes.exactly(60), .None)
+    assert w.off_by(3 * GB) == 0 && w.off_by(4 * GB) == 3 && w.off_by(2 * GB) == 5 && w.off_by(0) == 100
+    // Twice as much is as far off as half.
+    assert w.off_by(6 * GB) == 10 && w.off_by(3 * GB / 2) == 10 && w.off_by(1) == 100 && w.off_by(std.u64.MAX) == 100
+    let best = window(.P1080, .Best, Minutes.exactly(60), .None)
+    assert best.off_by(28 * GB) < best.off_by(10 * GB)
+}
+test "nothing overflows, whatever a post claims" {
+    let w = window(.K4, .Best, Minutes.exactly(std.u64.MAX), .Some(std.u64.MAX))
+    assert w.weigh(std.u64.MAX) is .Right | .TooBig
+    let _ = w.off_by(std.u64.MAX)
+    let _ = SizeRange { floor: 0, least: 0, aim: 5, most: .None, top: .None }.off_by(std.u64.MAX)
+}
+test "a wide 4K film is still 4K" {
+    assert Resolution.from_picture(3840, 1600) == .Some(.K4)
+    assert Resolution.from_picture(1920, 800) == .Some(.P1080)
+    assert Resolution.from_picture(1440, 1080) == .Some(.P1080)
+    assert Resolution.from_picture(1280, 536) == .Some(.P720)
+    assert Resolution.from_picture(720, 576) == .Some(.Sd)
+    assert Resolution.from_picture(0, 0) is .None
+}
+test "a title's own choice wins, then its kind's" {
+    let q = Quality { shows: Choice { resolution: .P720, size: .Small }, films: Choice { resolution: .K4, size: .Best } }
+    let own = Choice { resolution: .P1080, size: .Standard }
+    assert q.of(.Show, .None) == q.shows && q.of(.Film, .None) == q.films && q.of(.Film, .Some(own)) == own
+}
+test "looks and sizes read back what they wrote" {
+    for l in [Resolution.Sd, Resolution.P720, Resolution.P1080, Resolution.K4] { assert Resolution.from_text(l.text()) == .Some(l) }
+    for s in [Size.Small, Size.Standard, Size.Best] { assert Size.from_text(s.text()) == .Some(s) }
+}
+test "a download's name comes back as its number, and nobody else's does" {
+    assert DownloadId { n: 17 }.told("k3") == "k3-17"
+    assert DownloadId.from_told("k3-17", "k3") == .Some(DownloadId { n: 17 })
+    for x in ["k4-17", "k3-", "k3-1x", "k3-017", "k3", "", "k3-99999999999999999999999", "nzo_17"] {
+        assert DownloadId.from_told(x, "k3") is .None
+    }
+}

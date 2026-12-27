@@ -1,0 +1,476 @@
+/// What somebody at the machine can ask for: arrtery version, check, backup, restore, owner reset, service.
+namespace tests
+
+/// An arrtery with an app, so that `check` finds nothing wrong, and an owner.
+fn installed() needs { Effects } {
+    Usenet.is("sabnzbd")
+    start_mock([])
+    small_app()
+    Server.start()
+    owner()
+}
+/// Not only some line that says it, but one of those that count.
+fn is_wrong(said: str, what: str) -> bool { said.lines().any({ l => l.contains("ERROR  ") && l.contains(what) }) }
+
+test "it says which one it is, and what it was made from only to its owner" { provide { TestEnv.Set } {
+    arrtery()
+    let said = cli(["version"], 0)
+    let version = get("/api/state").text("version")
+    assert version.split(".").len() == 3
+    assert said.starts_with("arrtery $version\n")
+    assert said.contains("SQLite 3.") && said.contains("libcurl/")
+    assert cli(["--version"], 0).starts_with("arrtery $version")
+    assert get("/api/state").is_null("build")
+    owner()
+    let build = get("/api/state").at("build")
+    // Nobody packed this one.
+    assert build.show("commit | made") == "null | null"
+    assert build.text("system").starts_with("Linux ") || build.text("system").starts_with("macOS on ")
+    assert build.text("parts").starts_with("SQLite 3.") && build.text("parts").contains(", curl ")
+    let looks = with_key(post("/api/keys", "{name: wall, read_only: true}").text("key"))
+    assert looks.get("/api/state").is_null("build")
+} }
+
+test "help names every command" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let said = cli(["--help"], 0)
+    for word in ["version", "check", "backup", "restore", "owner", "service", "--home", "--port"] { assert said.contains(word) }
+    assert cli(["bakcup"], 2).contains("unexpected argument")
+} }
+
+// ---- check
+
+test "everything is fine" { provide { TestEnv.Set } {
+    installed()
+    let _ = choose_folders()
+    let _ = connect("sabnzbd", "{}")
+    let _ = eventually("the first backup", 20) { => get("/api/backups").is("last") }
+    let said = cli(["check"], 0)
+    assert said.contains("Server running at http://localhost:${Server.port()}")
+    assert said.contains("SABnzbd: OK")
+    assert said.contains("${films()}: films")
+    assert said.contains("Last backup: ")
+    assert !said.contains("ERROR")
+    assert said.contains("No problems found")
+} }
+
+test "everything that is wrong is said" { provide { TestEnv.Set } {
+    installed()
+    let _ = choose_folders()
+    let _ = connect("sabnzbd", "{}")
+    remove(films())
+    trouble("sabnzbd", "how: refuse")
+    permit(home(), "0755")
+    let said = cli(["check"], 1)
+    assert is_wrong(said, "films: Disk for films not found")
+    assert is_wrong(said, "SABnzbd: ")
+    assert is_wrong(said, "Other users can read the data folder")
+    assert said.lines().any({ l => l.ends_with(" problems found") })
+    keeps_quiet(said, [key_of("sabnzbd").text("key")])
+} }
+
+test "check works while arrtery does not run and changes nothing" { provide { TestEnv.Set } {
+    installed()
+    assert cli(["check", "--alive"], 0).contains("Server responding at")
+    let _ = Server.stop()
+    let before = read(database())
+    assert cli(["check"], 0).contains("Server not running")
+    if read(database()) != before { wrong("looking at the database changed it") }
+    assert cli(["check", "--alive"], 1).contains("not responding")
+    assert cli(["check", "--home", "${folder()}/nowhere"], 1).contains("No database in")
+} }
+
+/// Something in the middle of it is written over.
+fn tear(path: str) needs { Effects } {
+    let bytes = read(path)
+    for i in 12_288u64..36_864 { bytes[i] = 0xaa }
+    write(path, bytes)
+}
+const NONSENSE: str = "nothing of this makes any sense"
+fn make_nonsense_of(path: str) needs { Effects } { write_text(path, std.text.repeat(NONSENSE, 400)) }
+
+test "a damaged database is said to be one" { provide { TestEnv.Set } {
+    installed()
+    let _ = Server.stop()
+    tear(database())
+    let said = cli(["check"], 1)
+    assert is_wrong(said, "damaged") || is_wrong(said, "cannot")
+} }
+
+test "a database with another layout is left alone" { provide { TestEnv.Set } {
+    installed()
+    let _ = Server.stop()
+    db_run(sql"ALTER TABLE doubt ADD COLUMN said TEXT")
+    let before = layout_and_owner()
+    assert why_it_does_not_start([]).contains("is not compatible with this version. Nothing was changed.")
+    assert is_wrong(cli(["check"], 1), "Database not compatible with this version")
+    assert cli(["owner", "reset"], 1).contains("is not compatible with this version.")
+    assert layout_and_owner() == before
+} }
+fn layout_and_owner() -> Vec<str> needs { Effects } {
+    let all = db_texts(sql"SELECT name || ': ' || coalesce(sql, '') FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name")
+    for o in db_texts(sql"SELECT name || ' ' || password FROM owner") { all.push(o.clone()) }
+    all
+}
+
+test "a database that is rubbish names the backup that is there" { provide { TestEnv.Set } {
+    installed()
+    let _ = eventually("the backup of the day", 20) { => get("/api/backups").len("backups") }
+    let _ = cli(["backup"], 0)
+    let backups = names_in("${home()}/backups").filter({ f => f.ends_with(".db") })
+    backups.sort()
+    Server.kill()
+    for f in [database(), "${database()}-wal"] { make_nonsense_of(f) }
+    let line = "restore ${home()}/backups/${last_of(backups)} --home ${home()}"
+    for said in [cli(["check"], 1), why_it_does_not_start([])] {
+        if !said.contains("damaged") || !said.contains("arrtery $line") { wrong("it should say that it is damaged, and to type \"arrtery $line\":\n$said") }
+    }
+    let _ = cli(line.split(" "), 0)
+    Server.start()
+    after_a_restore()
+    let _ = Server.stop()
+    // Without one it says so.
+    remove("${home()}/backups")
+    make_nonsense_of(database())
+    assert cli(["check"], 1).contains("No backup in")
+} }
+/// Nobody is signed in any more.
+fn after_a_restore() needs { Effects } {
+    assert !get("/api/state").is("signed_in")
+    let _ = post("/api/session", OWNER)
+}
+
+// ---- owner reset
+
+test "a new password for somebody at the machine" { provide { TestEnv.Set } {
+    installed()
+    let script = with_key(post("/api/keys", "{name: Doorbell}").text("key"))
+    let said = cli(["owner", "reset"], 0)
+    assert said.contains("User name: rowan")
+    assert said.contains("Doorbell")
+    let password = (said.split("New password:").get_cloned(1) ?? "").trim().split("\n")[0].trim()
+    assert password.len() >= 20
+    // Everybody is out at once, though it was running all the time.
+    assert !get("/api/state").is("signed_in")
+    let _ = refused(401, "POST", "/api/session", OWNER)
+    assert post("/api/session", "{name: rowan, password: ${quoted(password)}}") == json("{name: rowan}")
+    assert script.get("/api/owner") == json("{name: rowan}")
+    keeps_quiet(Server.tail(500), [password])
+    assert news()[0].contains("Your password was reset on the server")
+    // The keys can end with it.
+    let _ = cli(["owner", "reset", "--end-keys"], 0)
+    let _ = script.refused(401, "GET", "/api/owner", "")
+} }
+
+test "after a reset a page that was open hears nothing more" { provide { TestEnv.Set } {
+    installed()
+    let old = another_browser("old")
+    let _ = old.post("/api/session", OWNER)
+    let page = old.opens_a_page()
+    let _ = eventually("the page to hear a bell", 10) { => hears_bell(page) }
+    assert !cli_with_input(["owner", "reset", "--stdin"], "a whole new sentence\n", 0).contains("a whole new sentence")
+    // Every second it looks who may still listen.
+    rest(3000)
+    let before = page.heard("changed").len()
+    let _ = post("/api/session", "{name: rowan, password: 'a whole new sentence'}")
+    let mine = open_page()
+    let _ = eventually("somebody who is signed in to hear one", 10) { => hears_bell(mine) }
+    never("a sound for whoever was signed out", 1) { => page.heard("changed").len() > before }
+} }
+
+test "what will not do for a new password" { provide { TestEnv.Set } {
+    arrtery()
+    assert cli(["owner", "reset"], 1).contains("No owner yet")
+    owner()
+    assert cli_with_input(["owner", "reset", "--stdin"], "short\n", 1).contains("At least 8")
+    assert get("/api/state").is("signed_in")
+    assert cli(["owner", "reset", "--home", folder()], 1).contains("No database in")
+} }
+
+// ---- backup and restore
+
+fn backs_up(to: str, ends: i64) -> str needs { Effects } { cli(["backup", to.clone()], ends) }
+fn restores(from: str, ends: i64) -> str needs { Effects } { cli(["restore", from.clone()], ends) }
+
+/// All that arrtery says of itself, but for what moves on by itself.
+fn all_it_knows() -> Vec<(str, str)> needs { Effects } {
+    let out: Vec<(str, str)> = []
+    for path in ["titles", "connections", "quality", "languages", "advanced", "keys", "news", "requesters", "owner"] { out.push((path.clone(), get("/api/$path").whole())) }
+    let folders = get("/api/folders")
+    for f in ["tv", "films"] { out.push((f.clone(), folders.at(f).with("{free_bytes: 0, counting: 0}").whole())) }
+    out
+}
+
+test "one file brings everything back into an empty folder" { provide { TestEnv.Set } {
+    installed()
+    // Something of everything, so that a comparison is worth it.
+    let _ = knows_films()
+    let _ = shelve(films(), "[copperwing]", "film")
+    let _ = choose_folders()
+    let _ = connect("sabnzbd", "{}")
+    let _ = put("/api/languages", "{subtitles: [en, nl], sound: null}")
+    let _ = put("/api/advanced", "{avoid: [cam], prefer: [], most_gb_per_hour: null, replace_by_itself: true}")
+    let _ = post("/api/keys", "{name: Doorbell}")
+    let _ = post("/api/setup/step", "{at: done}")
+    let _ = eventually("a film with its poster", 30) { => first_poster() }
+    let _ = settled()
+    let _ = eventually("the news that the library was read", 20) { => news() }
+    let (before, poster) = (all_it_knows(), first_poster())
+    let there = "${folder()}/mine.db"
+    let said = backs_up(there, 0)
+    assert said.contains(there)
+    assert said.contains("keys and passwords")
+    assert permissions(there) == 0o600
+    assert names_in(folder()).filter({ f => f.starts_with("mine.db") }) == ["mine.db"]
+    let _ = Server.stop()
+    remove(home())
+    let restored = restores(there, 0)
+    assert restored.contains("Sign in as rowan")
+    assert restored.contains("All browsers are signed out")
+    assert restored.lines().any({ l => l.contains("API keys from the backup work again") && l.contains("Doorbell") })
+    assert permissions(home()) == 0o700
+    assert permissions(database()) == 0o600
+    Server.start()
+    after_a_restore()
+    // The poster is fetched again.
+    let _ = eventually("the poster to be there again", 30) { => first_poster() == poster && ask("GET", poster, "").status == 200 }
+    let now = all_it_knows()
+    for i in 0..before.len() { if now[i] != before[i] { wrong("${now[i].0} came back as\n${now[i].1}\nand was\n${before[i].1}") } }
+} }
+fn first_poster() -> str needs { Effects } { get("/api/titles").said("titles/0/poster") }
+
+test "what was there stays beside what is put back" { provide { TestEnv.Set } {
+    installed()
+    let early = "${folder()}/early.db"
+    let _ = backs_up(early, 0)
+    let _ = post("/api/keys", "{name: Later}")
+    assert restores(early, 1).contains("Another arrtery is using")
+    // Killed, so that some of it is still in the log beside the database.
+    Server.kill()
+    let _ = restores(early, 0)
+    Server.start()
+    after_a_restore()
+    assert get("/api/keys").len("keys") == 0
+    let _ = Server.stop()
+    let old = put_aside()
+    assert old.len() == 1
+    let _ = restores("${home()}/${old[0]}", 0)
+    Server.start()
+    after_a_restore()
+    assert get("/api/keys").rows("keys", "name") == ["Later"]
+} }
+/// The databases that a restore has moved out of the way.
+fn put_aside() -> Vec<str> needs { Effects } { names_in(home()).filter({ f => f.starts_with("arrtery-replaced-") && f.ends_with(".db") }) }
+
+/// Whoever turned that on since wants nothing touched, whatever arrtery did when the backup was made.
+test "a backup from before does not end a dry run" { provide { TestEnv.Set } {
+    installed()
+    let (early, late) = ("${folder()}/early.db", "${folder()}/late.db")
+    let _ = backs_up(early, 0)
+    // All of it in one file, and some of it still in the log beside it.
+    for killed in [false, true] {
+        let _ = put("/api/dry-run", "{only: true}")
+        if !exists(late) { let _ = backs_up(late, 0) }
+        if killed { Server.kill() } else { let _ = Server.stop() }
+        assert restores(early, 0).contains("Dry run stays on.")
+        assert names_in(home()).filter({ f => (f.ends_with("-wal") || f.ends_with("-shm")) && !f.contains("replaced") }).is_empty()
+        assert only_looks_after_start()
+        // Turned off again it stays off, and a restore says nothing of it.
+        let _ = put("/api/dry-run", "{only: false}")
+        let _ = Server.stop()
+        assert !restores(early, 0).contains("ry run")
+        assert !only_looks_after_start()
+    }
+    // The other way round it is in dry run again, and that is said as well.
+    let _ = Server.stop()
+    assert restores(late, 0).contains("Dry run is on, as in the backup.")
+    assert only_looks_after_start()
+} }
+fn only_looks_after_start() -> bool needs { Effects } {
+    Server.start()
+    after_a_restore()
+    get("/api/dry-run").is("only")
+}
+
+test "a backup can be put in place of a damaged database" { provide { TestEnv.Set } {
+    installed()
+    let good = "${folder()}/good.db"
+    let _ = backs_up(good, 0)
+    Server.kill()
+    for f in [database(), "${database()}-wal"] { make_nonsense_of(f) }
+    assert restores(good, 0).contains("start arrtery with --only-look")
+    Server.start()
+    after_a_restore()
+    let aside = "${home()}/${put_aside()[0]}"
+    assert exists("$aside-wal")
+    assert read_text(aside).starts_with(NONSENSE)
+} }
+
+test "a restore that is killed at any moment leaves one or the other" { provide { TestEnv.Set } {
+    installed()
+    let early = "${folder()}/early.db"
+    let _ = backs_up(early, 0)
+    let _ = post("/api/keys", "{name: Later}")
+    let _ = Server.stop()
+    let seen: Vec<i64> = []
+    let restore = std.sys.command(binary())
+    restore.args = ["restore", early]
+    restore.env = .Some(around())
+    // Thirty moments close together, and then later ones, until one comes after the end: that depends on the machine.
+    let pause: i64 = 120
+    for i in 0i64..50 {
+        if i > 30 && seen.contains(0) { break }
+        let _ = TestEnv.begin("restore", restore, "${folder()}/restore.log")
+        if i < 30 { rest(4 * i) } else { rest(pause); pause = pause * 6 / 5 }
+        TestEnv.end("restore")
+        // Looked at in a copy, because looking at one changes the files around it.
+        let look = "${folder()}/look-$i.db"
+        for end in ["", "-wal"] { if exists("${database()}$end") { copy("${database()}$end", "$look$end") } }
+        if db_texts_in(look, sql"PRAGMA quick_check") != ["ok"] { wrong("killed at moment $i it left a damaged database") }
+        let keys = db_number_in(look, sql"SELECT count(*) FROM api_key")
+        if !seen.contains(keys) { seen.push(keys) }
+    }
+    assert seen == [1, 0]
+} }
+
+test "what is no backup changes nothing" { provide { TestEnv.Set } {
+    installed()
+    let _ = Server.stop()
+    let before = read(database())
+    let (rubbish, other, torn, unlike) = ("${folder()}/rubbish", "${folder()}/other.db", "${folder()}/torn.db", "${folder()}/unlike.db")
+    write_text(rubbish, std.text.repeat("hello", 5000))
+    db_run_in(other, sql"CREATE TABLE a(x)")
+    let _ = backs_up(torn, 0)
+    copy(torn, unlike)
+    tear(torn)
+    // An arrtery database with one column more than this version makes.
+    db_run_in(unlike, sql"ALTER TABLE doubt ADD COLUMN said TEXT")
+    for (file, why) in [(rubbish.clone(), "database"), (other, "not a backup this version can use"), (torn, "damaged"), (unlike, "not a backup this version can use"), ("${folder()}/nowhere", "not found"), (database(), "in use")] {
+        let said = restores(file, 1)
+        if !said.contains(why) { wrong("of $file it should say \"$why\":\n$said") }
+        if read(database()) != before { wrong("$file changed the database") }
+        if put_aside().len() > 0 { wrong("because of $file the database was put aside") }
+    }
+    assert backs_up(rubbish, 1).contains("already exists")
+} }
+
+test "one backup a day and the last few stay" { provide { TestEnv.Set } {
+    installed()
+    let _ = eventually("the first backup", 20) { => get("/api/backups").is("last") }
+    let first = get("/api/backups")
+    assert first.show("keep | named | problem | folder") == "7 | false | null | ${home()}/backups"
+    let daily = first.text("backups/0/name")
+    assert daily.starts_with("arrtery-20") && daily.len() == DAILY
+    assert names_in(first.text("folder")) == [daily]
+    let _ = put("/api/backups", "{folder: null, keep: 2}")
+    let by_hand = post("/api/backups", "{}").rows("backups", "name").filter({ n => n.len() > DAILY })
+    assert by_hand.len() == 1
+    for _ in 0..3 {
+        let last = get("/api/backups").num("last")
+        advance_clock("25h")
+        let _ = eventually("the backup of the next day", 20) { => get("/api/backups").num("last") > last }
+    }
+    let names = get("/api/backups").rows("backups", "name")
+    assert names.filter({ n => n.len() == DAILY }).len() == 2
+    // What somebody asked for is theirs to delete.
+    assert names.contains(by_hand[0])
+    assert db_texts_in("${first.text("folder")}/${names[0]}", sql"SELECT name FROM owner") == ["rowan"]
+} }
+/// As long as "arrtery-2026-12-25.db".
+const DAILY: u64 = 21
+
+test "backups go into a folder that the owner names" { provide { TestEnv.Set } {
+    installed()
+    let _ = choose_folders()
+    let _ = eventually("the first backup", 20) { => get("/api/backups").is("last") }
+    for (there, status) in [("relative", 400u64), ("${folder()}/nowhere", 422), (films(), 422)] { assert refused(status, "PUT", "/api/backups", "{folder: ${quoted(there)}}").text("field") == "folder" }
+    let _ = refused(400, "PUT", "/api/backups", "{keep: 0}")
+    let nas = "${folder()}/nas"
+    mkdir(nas)
+    assert put("/api/backups", "{folder: ${quoted("$nas/")}, keep: 3}").show("folder | named | keep | last") == "$nas | true | 3 | null"
+    let _ = eventually("the first one there", 20) { => get("/api/backups").is("last") }
+    assert names_in(nas).len() == 1
+    // It goes away, and everybody who looks after things hears of it.
+    remove(nas)
+    advance_clock("25h")
+    assert eventually("it to be a problem", 20) { => backups_snag() }.text("said").contains(nas)
+    assert Server.tail(40).contains("error: Backup failed")
+    mkdir(nas)
+    advance_clock("2h")
+    let _ = eventually("it to be well", 20) { => backups_snag() == .Null }
+    assert names_in(nas).len() == 1
+} }
+fn backups_snag() -> Json needs { Effects } { get("/api/health").at("backups/problem") }
+
+// ---- service. Everything goes into a folder of the test's own. Nothing is started, and nobody asks launchd or systemd
+
+fn service_says(words: str, typed: str, ends: i64) -> str needs { Effects } { cli_with_input("service $words".split(" "), typed, ends) }
+
+test "the service keeps Dry run whether set by option or environment" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    for env in [false, true] {
+        let top = "${folder()}/root-$env"
+        if env { Server.env("ARRTERY_ONLY_LOOK", "true") }
+        let option = if env { "" } else { " --only-look" }
+        let _ = service_says("install --root $top --yes$option", "", 0)
+        let file = service_file(top)
+        if file.ends_with(".plist") {
+            let c = std.sys.command("plutil")
+            c.args = ["-convert", "json", "-o", "-", file.clone()]
+            assert json(run_well(c)).rows("ProgramArguments", "").contains("--only-look")
+        } else {
+            assert read_text(file).lines().any({ l => l.starts_with("ExecStart=") && l.ends_with(" --only-look") })
+            assert read_text(file).contains("Wants=network-online.target")
+        }
+    }
+} }
+
+test "a service is shown first and then written" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let top = "${folder()}/root"
+    let shown = service_says("install --show --root $top", "", 0)
+    assert shown.contains("Would write $top")
+    // Where it listens is said first.
+    assert shown.contains("reachable from your network")
+    assert !exists(top)
+    assert service_says("install --root $top", "n\n", 1).contains("Cancelled")
+    assert !exists(top)
+    assert service_says("status --root $top", "", 1).contains("Not installed")
+    assert service_says("install --root $top --port 5000", "y\n", 0).contains("Written, not started")
+    let program = std.sys.Fs.resolve(binary()) ?? ""
+    let file = service_file(top)
+    if file.ends_with(".plist") {
+        let c = std.sys.command("plutil")
+        c.args = ["-convert", "json", "-o", "-", file.clone()]
+        let p = json(run_well(c))
+        assert p.rows("ProgramArguments", "") == [program, "--home", home(), "--port", "5000"]
+        assert p.is("KeepAlive") && p.is("RunAtLoad")
+    } else {
+        assert read_text(file).contains("ExecStart=\"$program\" --home \"${home()}\" --port 5000\n")
+        assert !read_text(file).contains("User=root")
+    }
+    assert service_says("status --root $top", "", 0).contains("Installed: ")
+    let _ = service_says("remove --root $top --yes", "", 0)
+    assert !exists(file)
+    // It goes along, whether it was typed or is in the environment.
+    for typed in [true, false] {
+        Server.env("ARRTERY_ADDRESS", if typed { "192.0.2.1" } else { "127.0.0.1" })
+        let said = service_says("install --root $top --yes${if typed { " --address 127.0.0.1" } else { "" }}", "", 0)
+        assert said.contains("only reachable from this machine")
+        let written = read_text(service_file(top))
+        assert written.contains("--address \"127.0.0.1\"") || written.contains("<string>--address</string>") && written.contains("<string>127.0.0.1</string>")
+    }
+    assert service_says("install --root $top --yes --address home", "", 1).contains("is not a valid listen address")
+    // What it names it takes.
+    let page = service_says("install --help", "", 0)
+    assert page.contains("--address")
+    assert !page.contains("--web")
+    let _ = service_says("remove --root $top --yes", "", 0)
+    assert service_says("remove --root $top", "", 0).contains("Not installed")
+} }
+/// The only one it has written.
+fn service_file(top: str) -> str needs { Effects } {
+    let found = everything_in(top)
+    if found.len() != 1 || !(name_of(found[0]) is "arrtery.plist" | "arrtery.service") { wrong("there should be one file for the service: $found") }
+    "$top/${found[0]}"
+}

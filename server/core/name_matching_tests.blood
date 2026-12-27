@@ -1,0 +1,112 @@
+namespace core
+
+fn a_matcher(v: TitleUnits, others: Vec<TitleUnits>, habits: Vec<NumberingRule>) -> NameMatcher { NameMatcher.of(v, others, [], habits, []) }
+/// Two shows of one name.
+fn twins() -> (TitleUnits, TitleUnits) {
+    let (old, new) = (a_show(1), a_show(2))
+    old.name.year = .Some(2008)
+    old.namesake = true
+    new.namesake = true
+    let theirs: Vec<Unit> = [Unit { id: u(9101), ..an_episode(old, 1, 1) }, Unit { id: u(9102), ..an_episode(old, 1, 2) }]
+    (TitleUnits { title: new.clone(), units: [an_episode(new, 1, 1), an_episode(new, 1, 2), an_episode(new, 2, 1)] }, TitleUnits { title: old, units: theirs })
+}
+/// A show whose pilot one list counts and the other does not: S01E02 is the second episode, or the third.
+fn two_counts() -> TitleUnits {
+    let t = a_show(1)
+    let units: Vec<Unit> = []
+    for e in 1u32..=5 {
+        let x = an_episode(t, 1, e)
+        if e > 1 { x.numbers.push(Number { by: .Other { name: "elsewhere" }, season: 1, episode: e - 1 }) }
+        units.push(move x)
+    }
+    t.lists = 2
+    TitleUnits { title: t, units }
+}
+fn is_unsure(m: Match) -> bool { m.sure is .Unsure { .. } }
+
+test "one answer about a namesake settles all that the same people write that way" {
+    let (new, old) = twins()
+    let l = a_matcher(new, [old.clone()], [])
+    let name = "Harbour.Lights.S01E01.1080p.WEB.H264-EXAMPLE"
+    assert is_unsure(l.read(name, 0)) && !is_unsure(l.read("Harbour.Lights.2021.S01E01.1080p.WEB.H264-EXAMPLE", 0))
+    let .Some(h) = l.learn(name, [u(101)]).get_cloned(0) else { return assert false }
+    assert h.how == "yes"
+    let wiser = a_matcher(new, [old.clone()], [h.clone()])
+    let next = wiser.read("Harbour.Lights.S01E02.720p.HDTV.x264-EXAMPLE", 0)
+    assert next.sure == .Settled && next.units == [u(102)] && next.resolution == .Some(.P720) && next.proven
+    assert wiser.read("Harbour.Lights.S02.1080p.WEB.H264-EXAMPLE", 0).units == [u(201)]
+    // Others may mean the other one.
+    assert is_unsure(wiser.read("Harbour.Lights.S01E02.720p.HDTV.x264-SOMEBODY", 0))
+    // And what is unclear for another reason stays so.
+    assert is_unsure(wiser.read("Harbour.Lights.S02.Part.1.1080p.WEB.H264-EXAMPLE", 0))
+    let .Some(no) = l.learn(name, []).get_cloned(0) else { return assert false }
+    assert a_matcher(new, [old], [no]).read("Harbour.Lights.S01E02.720p.HDTV.x264-EXAMPLE", 0).sure is .No { .. }
+}
+test "one answer about an episode tells how these people count" {
+    let v = two_counts()
+    let l = a_matcher(v, [], [])
+    let name = "Harbour.Lights.S01E02.1080p.WEB.H264-EXAMPLE"
+    assert is_unsure(l.read(name, 0))
+    for (unit, next) in [(102u64, 103u64), (103, 104)] {
+        let .Some(h) = l.learn(name, [u(unit)]).get_cloned(0) else { return assert false }
+        let wiser = a_matcher(v, [], [h])
+        assert wiser.read("Harbour.Lights.S01E03.1080p.WEB.H264-EXAMPLE", 0).units == [u(next)]
+        assert wiser.read(name, 0).units == [u(unit)]
+        // The last one there is only counted one way, and of somebody else nothing is known.
+        assert is_unsure(wiser.read("Harbour.Lights.S01E03.1080p.WEB.H264-SOMEBODY", 0))
+    }
+    // An answer that no way of counting explains is about this one name.
+    assert l.learn(name, [u(105)]).is_empty() && l.learn(name, []).is_empty()
+}
+test "a film without its year, and a name nobody signed" {
+    let f = a_film(1)
+    let v = TitleUnits { title: f.clone(), units: [a_unit(f, 7, .Unknown)] }
+    let l = a_matcher(v, [], [])
+    let name = "Paper.Lanterns.1080p.WEB.H264-EXAMPLE"
+    assert is_unsure(l.read(name, 0))
+    let .Some(h) = l.learn(name, [u(7)]).get_cloned(0) else { return assert false }
+    let m = a_matcher(v, [], [h]).read("Paper.Lanterns.2160p.WEB.H265-EXAMPLE", 0)
+    assert m.sure == .Settled && m.units == [u(7)]
+    assert l.learn("Paper Lanterns 1080p", [u(7)]).is_empty() && crew_of("Paper Lanterns 1080p") == ""
+}
+test "an answer about one name is about that name, wherever it turns up" {
+    let (new, old) = twins()
+    let name = "Harbour.Lights.S01E01.1080p.WEB.H264-EXAMPLE"
+    let l = NameMatcher.of(new, [old], [Answered { name: name.clone(), units: [u(102)] }, Answered { name: "Harbour.Lights.S01E02.HDTV-X", units: [] }], [], [])
+    assert l.read(name, 0).units == [u(102)] && l.read_file("a.[k1-3]/$name").units == [u(102)]
+    assert l.read("Harbour.Lights.S01E02.HDTV-X", 0).sure is .No { .. }
+}
+test "when it was posted tells a new episode from a namesake's" {
+    let (new, old) = twins()
+    new.units[2].out = .At { secs: JAN }
+    new.units[2].day = "2027-01-15"
+    let l = a_matcher(new, [old], [])
+    assert is_unsure(l.read("Harbour.Lights.S02E01.1080p.WEB.H264-EXAMPLE", 0))
+    assert l.read("Harbour.Lights.S02E01.1080p.WEB.H264-EXAMPLE", JAN + HOUR).sure == .Certain
+}
+test "where nobody has said how a show is counted, its videos that are here do" {
+    let v = two_counts()
+    let name = "Harbour.Lights.S01E02.1080p.WEB.H264-SOMEBODY"
+    v.title.telling = 2
+    assert is_unsure(a_matcher(v, [], []).read(name, 0))
+    v.title.telling = 3
+    let l = a_matcher(v, [], [])
+    assert l.read(name, 0).sure == .Certain && l.read(name, 0).units == [u(102)] && !l.read(name, 0).proven
+    // What the owner said of these people, or what was heard of them, counts for more.
+    assert a_matcher(v, [], [NumberingRule { crew: crew_of(name), how: "other elsewhere" }]).read(name, 0).units == [u(103)]
+    assert is_unsure(NameMatcher.of(v, [], [], [], [Heard { crew: crew_of(name), season: 1, ways: [] }]).read(name, 0))
+    // Nobody posts what was not shown yet.
+    v.units[1].day = "2026-03-05"
+    let .Day { day } = Out.from_text("2026-03-05") else { return assert false }
+    let dated = a_matcher(v, [], [])
+    assert dated.read(name, seconds_at(day + 1)).units == [u(102)]
+    let early = dated.read(name, seconds_at(day - 3))
+    assert early.units != [u(102)] || is_unsure(early)
+}
+test "a drawn show is cut up by those who post it, whatever its videos here are called" {
+    let v = two_counts()
+    v.title.telling = 9
+    for t in [Title { drawn: true, ..v.title.clone() }, Title { country: "JP", ..v.title.clone() }, Title { language: "ja", ..v.title.clone() }] {
+        assert is_unsure(a_matcher(TitleUnits { title: t.clone(), units: v.units.clone() }, [], []).read("Harbour.Lights.S01E02.1080p.WEB.H264-SOMEBODY", 0))
+    }
+}

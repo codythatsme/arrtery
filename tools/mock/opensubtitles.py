@@ -119,7 +119,7 @@ class OpenSubtitles:
         return [s for s in out if hidden or self.spoilt.get(s[0]) != "missing"]
 
     def everything(self, title=None, unit=None, language=None):
-        """For the strings: also those that nobody can find just now."""
+        """For the control endpoints: also those that nobody can find just now."""
         return [(u, s) for t in self.mock.catalogue.titles for u in t.units if title in (None, t.key) and unit in (None, u.key) for s in self.subtitles(u, True) if language in (None, s[1])]
 
     def words(self, unit, s):

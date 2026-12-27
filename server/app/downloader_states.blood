@@ -1,0 +1,106 @@
+/// What each connected downloader was like when it was last looked at. Only the task that looks after it writes here, and
+/// everybody else reads. After a start nobody has been looked at.
+namespace app
+
+pub struct PolledDownloader {
+    id: u64
+    met: bool = false                     // core.PollResult.met was true once since arrtery started
+    looked: bool = false                  // it was tried, whether or not it answered
+    problem: Option<arrtery.Problem> = .None
+    untracked_downloads: Vec<arrtery.Job> = []         // finished jobs nobody ordered, and nobody has said anything about
+}
+/// How fast a download comes in.
+@derive(Copy) struct DownloadSpeed { download: u64, got: u64, at: u64, rate: u64 = 0 }
+
+pub shareable service DownloaderStates {
+    fn all() -> Vec<PolledDownloader>
+    fn put(t: PolledDownloader)
+    fn gone(id: u64)
+    /// So much of a download is there now.
+    fn moved(download: u64, got: u64)
+    /// Bytes a second. 0: nobody can say yet.
+    fn rate(download: u64) -> u64
+}
+pub layer DownloaderStates.Kept: DownloaderStates needs { std.sys.Clock } {
+    let seen: std.sync.Mutex<Vec<PolledDownloader>> = nobody_tended()
+    defer drop_tended(move seen)
+    let paces: std.sync.Mutex<Vec<DownloadSpeed>> = no_paces()
+    defer drop_paces(move paces)
+    fn all() -> Vec<PolledDownloader> { seen.with { mut s => s.clone() } }
+    fn put(t: PolledDownloader) { seen.with { mut s => { if s.find_index({ x => x.id == t.id }) is .Some(i) { s[i] = t.clone() } else { s.push(t.clone()) } } } }
+    fn gone(id: u64) { seen.with { mut s => s.retain({ x => x.id != id }) } }
+    fn moved(download: u64, got: u64) {
+        let now = std.sys.Clock.now() / 1_000_000
+        paces.with { mut p => note_pace(mut p, download, got, now) }
+    }
+    fn rate(download: u64) -> u64 { paces.with { mut p => if p.find({ x => x.download == download }) is .Some(x) { x.rate } else { 0 } } }
+}
+fn note_pace(mut all: Vec<DownloadSpeed>, download: u64, got: u64, now: u64) {
+    let .Some(i) = all.find_index({ x => x.download == download }) else {
+        if all.len() >= 50 { let _ = all.try_remove(0) }
+        all.push(DownloadSpeed { download, got, at: now })
+        return
+    }
+    let was = all[i]
+    // From nothing to something is no pace either: after a restart it is all that was there before.
+    if got < was.got || was.got == 0 && got > 0 { all[i] = DownloadSpeed { download, got, at: now }; return }
+    // Less than a second says little.
+    if now < was.at + 900 || got == was.got { return }
+    let fresh = std.u64.saturating_mul((got - was.got) / std.num.max((now - was.at) / 100, 1), 10)
+    // One slow moment should not make it look like an hour.
+    all[i] = DownloadSpeed { download, got, at: now, rate: if was.rate == 0 { fresh } else { was.rate / 3 * 2 + fresh / 3 } }
+}
+fn nobody_tended() -> std.sync.Mutex<Vec<PolledDownloader>> { std.sync.Mutex.new([]) }
+fn drop_tended(move s: std.sync.Mutex<Vec<PolledDownloader>>) { let _ = std.sync.Mutex.into_inner(move s) }
+fn no_paces() -> std.sync.Mutex<Vec<DownloadSpeed>> { std.sync.Mutex.new([]) }
+fn drop_paces(move s: std.sync.Mutex<Vec<DownloadSpeed>>) { let _ = std.sync.Mutex.into_inner(move s) }
+
+// ---- what is true for every title
+
+fn is_downloader(c: store.SavedConnection) -> bool { part_of(c.connection.part) is .Some(p) && p.role is .Downloader { .. } }
+fn is_source(c: store.SavedConnection) -> bool { part_of(c.connection.part) is .Some(p) && p.role is .Source }
+
+/// The downloaders as deciding sees them, in the owner's order.
+fn downloader_statuses_of(all: Vec<store.SavedConnection>, seen: Vec<PolledDownloader>) -> Vec<core.DownloaderStatus> {
+    let out: Vec<core.DownloaderStatus> = []
+    for c in all {
+        let .Some(p) = part_of(c.connection.part) else { continue }
+        let .Downloader { accepts } = p.role else { continue }
+        let t = seen.find({ s => s.id == c.connection.id.n }) ?? PolledDownloader { id: c.connection.id.n }
+        out.push(core.DownloaderStatus { id: c.connection.id, accepts: accepts.clone(), met: t.met, problem: if t.looked { t.problem.clone() } else { c.connection.problem.clone() } })
+    }
+    out
+}
+
+/// Everything outside of the database that bears on what is said of titles.
+fn summary_context() -> store.SummaryContext needs { native.Db, Roots, DownloaderStates, Now } fails { native.DbError } {
+    let all = store.connections()?
+    let away = roots_away()?
+    let roots = store.roots()?.map({ r => r.id.clone() })
+    let new = store.looks()?.filter({ l => l.swept == 0 }).map({ l => l.id.clone() })
+    // Whatever is the matter, more of the same would only cost more.
+    let thrown = store.thrown(Now.seconds())?
+    let wasted = if thrown.too_much() { thrown.said() } else { "" }
+    let downloader_statuses = downloader_statuses_of(all, DownloaderStates.all())
+    // What is found next is for the one whose turn it is. One that cannot work holds up nobody else.
+    let busy = if core.whose_turn(downloader_statuses) is .Some(d) { store.downloads_waiting(d.id.n)? >= LINE } else { false }
+    let (films, shows) = (kept_from(.Film, all, roots, away, new), kept_from(.Show, all, roots, away, new))
+    store.SummaryContext {
+        downloader_statuses, names: all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
+        films: if films == "" { wasted } else { films }, shows: if shows == "" { wasted } else { shows }, away, busy
+    }
+}
+/// Why nothing of a kind can be looked for, or would have nowhere to go. Empty: it can. `new`: roots that were never gone
+/// through to the end.
+fn kept_from(kind: arrtery.Kind, all: Vec<store.SavedConnection>, roots: Vec<str>, away: Vec<str>, new: Vec<str>) -> str {
+    let sources = all.filter({ c => is_source(c) })
+    let root = store.root_of(kind)
+    if sources.is_empty() { return "No search site connected. Add one in Settings." }
+    if !all.any({ c => is_downloader(c) }) { return "No downloader connected. Add one in Settings." }
+    if !roots.contains(root) { return no_root(root).said }
+    if away.contains(root) { return "Disk for ${what_is_in(root)} not found. $WAITS" }
+    if new.contains(root) { return "Still reading your ${what_is_in(root)}" }
+    let well = sources.filter({ c => c.connection.problem is .None })
+    if !well.is_empty() { return "" }
+    if sources[0].connection.problem is .Some(s) { "${sources[0].connection.name}: ${s.said}" } else { "" }
+}

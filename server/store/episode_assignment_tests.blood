@@ -1,0 +1,125 @@
+namespace store
+
+const FOLDER: str = "Harbour Lights"
+fn at_path(name: str) -> str { "$FOLDER/Season 1/Harbour Lights - $name.mkv" }
+/// The library of unmatched_folders_tests, with these videos found and known to be of its show.
+fn found_there(names: [str]) -> core.TitleId needs { native.Db } fails { native.DbError, std.Malformed, std.Overflow } {
+    let t = library()?
+    let there: Vec<core.Entry> = []
+    for n in names { there.push(core.Entry { path: at_path(n), bytes: 100 }) }
+    let _ = look_at("tv", 10, there)?
+    while next_unmatched_folder("tv", 10)? is .Some(n) {
+        assert give_title(n.id, t)?
+        let _ = native.run(sql"UPDATE unmatched_folder SET asked = 10 WHERE id = ${n.id}")?
+    }
+    t
+}
+fn is_of(t: core.TitleId, name: str) -> Vec<u64> needs { native.Db } fails { native.DbError } {
+    let .Some(f) = title_record(t)? else { return [] }
+    if f.around.files.find({ x => x.place.path == at_path(name) }) is .Some(x) { x.units.map({ u => u.n }) } else { [] }
+}
+fn laid_at(name: str, units: [u64]) -> Placed {
+    let p = Placed { path: at_path(name), units: [] }
+    for n in units { p.units.push(core.UnitId { n }) }
+    p
+}
+fn files_now(t: core.TitleId) -> Vec<core.File> needs { native.Db } fails { native.DbError } { if title_record(t)? is .Some(f) { f.around.files.clone() } else { [] } }
+
+test "a season is put to its episodes in one step, and what nobody can tell is asked once" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = found_there(["S01E01", "S01E02 - Night3", "S01E05 - Odd"])?
+        assert videos_waiting(t)?.len() == 3 && next_to_lay()? == .Some(t) && is_listed(t)?
+        let ask = Unsure { name: at_path("S01E05 - Odd"), said: "?", could_be: [core.UnitId { n: 5 }], likely: [core.UnitId { n: 5 }] }
+        let l = EpisodeAssignment { was: [], placed: [laid_at("S01E01", [1]), laid_at("S01E02 - Night3", [3])], unsure: [ask.clone()] }
+        let done = keep_laying(t, l, 20)?
+        assert done.placed == 2 && done.asked == [at_path("S01E05 - Odd")] && done.moved.is_empty()
+        assert is_of(t, "S01E02 - Night3")? == [3] && next_to_lay()? is .None
+        assert unsure_names(t)?[0].likely == [core.UnitId { n: 5 }] && asked_videos()?.len() == 1 && asked_titles()? == 1 && progress("tv")?.asked == 1
+        // Looked at again, it is no news.
+        assert keep_laying(t, EpisodeAssignment { was: files_now(t)?, placed: [laid_at("S01E01", [1]), laid_at("S01E02 - Night3", [3])], unsure: [ask.clone()] }, 30)? == AssignmentChanges {}
+        // And when the names tell more, nobody is asked any longer.
+        let _ = keep_laying(t, EpisodeAssignment { was: files_now(t)?, placed: [laid_at("S01E05 - Odd", [6])] }, 40)?
+        assert unsure_names(t)?.is_empty() && asked_titles()? == 0 && is_of(t, "S01E05 - Odd")? == [6]
+    } }
+}
+test "what was taken for another episode is put right, unless it has changed meanwhile" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = found_there(["S01E01", "S01E02"])?
+        let _ = keep_laying(t, EpisodeAssignment { was: [], placed: [laid_at("S01E01", [1]), laid_at("S01E02", [2])] }, 20)?
+        let before = files_now(t)?
+        // Subtitles of ours are beside both of them.
+        for f in before {
+            native.run(sql"INSERT INTO caption(root, path) VALUES ('tv', ${"${f.place.path}.srt"})")?
+            let text = OwnSubtitle { at: arrtery.Place { root: "tv", path: "${f.place.path}.srt" }, video_bytes: f.bytes, ..a_text(f.id, f.units[0], "", f.place.path) }
+            assert text_placed(place_text(text)? ?? 0, text, 25)?
+        }
+        assert adrift()?.is_empty()
+        let done = keep_laying(t, EpisodeAssignment { was: before.clone(), placed: [laid_at("S01E01", [1]), laid_at("S01E02", [3, 4])] }, 30)?
+        // Those for the episode that it is not have to go.
+        assert adrift()?.map({ p => p.video.clone() }) == [at_path("S01E02")]
+        assert done.moved == [at_path("S01E02")] && is_of(t, "S01E02")? == [3, 4]
+        // It is the same file, and what the disk calls it means the new episode from now on.
+        assert files_now(t)?.map({ f => f.id }) == before.map({ f => f.id })
+        assert native.column<u64>(sql"SELECT unit FROM number WHERE catalogue = '' AND season = 1 AND episode = 2")?.is_empty()
+        // Worked out from how it was before that: not believed.
+        let late = keep_laying(t, EpisodeAssignment { was: before.clone(), placed: [laid_at("S01E02", [5])] }, 40)?
+        assert late.moved.is_empty() && is_of(t, "S01E02")? == [3, 4]
+        // It is none of those, and nobody knows what it is: asked about, and no file until somebody says so.
+        let gone = keep_laying(t, EpisodeAssignment { was: files_now(t)?, placed: [laid_at("S01E01", [1])], unsure: [Unsure { name: at_path("S01E02"), said: "?", could_be: [core.UnitId { n: 7 }] }] }, 50)?
+        assert gone.asked.len() == 1 && is_of(t, "S01E02")?.is_empty() && videos_waiting(t)?.len() == 1 && asked_titles()? == 1
+        assert settle_name(t, at_path("S01E02"), [core.UnitId { n: 7 }], 60)? && is_of(t, "S01E02")? == [7]
+    } }
+}
+test "what no list has is kept with the others, and goes with its video" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = found_there(["S01E01", "S01E10 - The Reunion", "S01E10 - The Reunion 720p"])?
+        let two: Vec<Unlisted> = [Unlisted { path: at_path("S01E10 - The Reunion"), season: 1, episode: .Some(10), name: "The Reunion" }, Unlisted { path: at_path("S01E10 - The Reunion 720p"), season: 1, episode: .Some(10), name: "The Reunion" }]
+        let done = keep_laying(t, EpisodeAssignment { was: [], placed: [laid_at("S01E01", [1])], unlisted: two.clone() }, 20)?
+        assert done.unlisted.len() == 2 && asked_titles()? == 0
+        let .Some(f) = title_record(t)? else { return }
+        let .Some(u) = f.units.find({ u => u.unlisted }) else { fail std.NotFound {} }
+        // Two copies of one thing, under the number and the name that the disk has for it.
+        assert u.name == "The Reunion" && u.season() == .Some(1) && u.label() == "S01E10" && f.around.files.count({ x => x.units == [u.id] }) == 2
+        assert keep_laying(t, EpisodeAssignment { was: files_now(t)?, placed: [laid_at("S01E01", [1])], unlisted: two }, 30)? == AssignmentChanges {}
+        // Nobody ever looks for it, whatever is asked for.
+        assert monitor_title(t, .All, 40)?
+        let .Some(g) = title_record(t)? else { return }
+        assert !core.needed(g.title, g.units, core.TitleState { files: [], ..g.around.clone() }, 2_000_000_000).contains(u.id)
+        // When its videos are gone it is gone as well.
+        for i in 1u64..=4 { let _ = look_at("tv", i * 2 * D, seen(["Harbour Lights/Season 1/Harbour Lights - S01E01.mkv|100"]))? }
+        let _ = answer_vanished("tv", true, 9 * D)?
+        let _ = look_at("tv", 10 * D, seen(["Harbour Lights/Season 1/Harbour Lights - S01E01.mkv|100"]))?
+        assert (title_record(t)? ?? { return }).units.all({ u => !u.unlisted })
+    } }
+}
+test "a list that has it one day has it from then on" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = found_there(["S01E01", "S01E10 - The Reunion"])?
+        let _ = keep_laying(t, EpisodeAssignment { was: [], placed: [laid_at("S01E01", [1])], unlisted: [Unlisted { path: at_path("S01E10 - The Reunion"), season: 1, episode: .Some(10), name: "The Reunion" }] }, 20)?
+        let unit = is_of(t, "S01E10 - The Reunion")?
+        assert next_to_lay()? is .None
+        let list: Vec<str> = []
+        for e in 1u64..=9 { list.push("1x$e Night$e 2020-01-0$e #$e") }
+        // The same again is no reason to look at anything again.
+        let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 30)?
+        assert next_to_lay()? is .None
+        // By its name, whatever number the list gives it.
+        list.push("0x1 The Reunion 2020-02-01 #77")
+        let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 40)?
+        assert next_to_lay()? == .Some(t)
+        let .Some(f) = title_record(t)? else { return }
+        let .Some(u) = f.units.find({ u => [u.id.n] == unit }) else { fail std.NotFound {} }
+        // It still goes by the number that its file has.
+        assert !u.unlisted && u.label() == "S01E10" && u.listed is .Some(n) && n.season == 0 && n.episode == 1 && is_of(t, "S01E10 - The Reunion")? == unit
+    } }
+}
+test "what the owner said is not looked at again, and tells what lies beside it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = found_there(["S01E01", "S01E02"])?
+        let _ = keep_laying(t, EpisodeAssignment { was: [], placed: [laid_at("S01E01", [1]), laid_at("S01E02", [2])] }, 20)?
+        // Also about one that is a file already.
+        assert settle_name(t, at_path("S01E02"), [core.UnitId { n: 4 }], 30)? && is_of(t, "S01E02")? == [4] && next_to_lay()? == .Some(t)
+        assert settled_names(t)?.any({ s => s.name == at_path("S01E02") })
+        assert settle_name(t, at_path("S01E01"), [], 40)? && is_of(t, "S01E01")?.is_empty() && progress("tv")?.left == 1 && asked_titles()? == 0
+    } }
+}

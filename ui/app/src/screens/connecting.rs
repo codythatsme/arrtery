@@ -3,9 +3,9 @@
 use super::page::{Page, missing};
 use crate::api::types::*;
 use crate::form::{self, Doorway, Form, Maybe, house};
-use crate::look::parts::{Button, Loud, hair, sign};
-use crate::look::{Look, icons, type_};
 use crate::model::Model;
+use crate::theme::parts::{Button, Loud, hair, sign};
+use crate::theme::{Theme, icons, type_};
 use crate::words;
 use rune::{El, col, row, text};
 
@@ -26,7 +26,7 @@ impl Model {
 }
 
 /// Everything that can do this job, to choose one from.
-pub fn list(m: &Model, l: &Look, role: Role) -> El {
+pub fn list(m: &Model, l: &Theme, role: Role) -> El {
     if m.parts.value.is_none() {
         return missing(l, m.parts.failed.as_ref());
     }
@@ -65,12 +65,12 @@ pub fn list(m: &Model, l: &Look, role: Role) -> El {
 }
 
 /// The main button, with why it did not work right above it.
-pub fn with_trouble(l: &Look, form: &Form, main: El) -> El {
+pub fn with_trouble(l: &Theme, form: &Form, main: El) -> El {
     col().w_full().gap(12.0).child_if(form::trouble(l, form)).child(main)
 }
 
 /// The form of the one that was chosen. `onward` is the way on once it works, `later` the way past it.
-pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
+pub fn page(l: &Theme, form: &Form, onward: El, later: Option<El>) -> Page {
     let name = form.part.name.clone();
     let done = form.done.is_some();
     if let Some(on) = form.asks {
@@ -137,7 +137,7 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
 }
 
 /// To the other page and back. While that one is open there is nothing to press here.
-pub fn door(l: &Look, form: &Form, words: &str) -> Option<El> {
+pub fn door(l: &Theme, form: &Form, words: &str) -> Option<El> {
     (!matches!(form.door, Doorway::Open(_))).then(|| {
         Button::new("main", words, Loud::Main).full(true).glyph(&icons::AWAY).busy(form.door == Doorway::Opening).go(l, form::knock)
     })

@@ -29,14 +29,14 @@ fn part(ours: str) -> arrtery.Part {
 }
 
 /// `ours`: the key arrtery brings, which is `OURS` everywhere but in the mock server.
-pub layer Tmdb(kit: arrtery.Kit, ours: str): arrtery.Catalogue needs { arrtery.Web, std.sys.Clock } {
-    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+pub layer Tmdb(config: arrtery.PartConfig, ours: str): arrtery.Catalogue needs { arrtery.Web, std.sys.Clock } {
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         if words.trim().is_empty() { return [] }
-        if kind == .Show { return shows_called(key_in(kit, ours)?, words.trim())? }
-        look_for(key_in(kit, ours)?, words.trim())?.map({ f => f.found() })
+        if kind == .Show { return shows_called(key_in(config, ours)?, words.trim())? }
+        look_for(key_in(config, ours)?, words.trim())?.map({ f => f.found() })
     }
-    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
-        let key = key_in(kit, ours)?
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } {
+        let key = key_in(config, ours)?
         if name.kind == .Show { return facts_of_show(key, name)? }
         let .Some(id) = number_of(key, name)? else { return .None }
         match read<Film>(key, "/movie/$id?append_to_response=alternative_titles,release_dates")? {
@@ -50,11 +50,11 @@ pub layer Tmdb(kit: arrtery.Kit, ours: str): arrtery.Catalogue needs { arrtery.W
 
 struct Key { text: str, theirs: bool }        // no Show: it is somebody's
 
-fn key_in(kit: arrtery.Kit, ours: str) -> Key fails { arrtery.Snag } {
-    let own = (kit.settings.get("key") ?? "").trim()
+fn key_in(config: arrtery.PartConfig, ours: str) -> Key fails { arrtery.Problem } {
+    let own = (config.settings.get("key") ?? "").trim()
     if !own.is_empty() { return Key { text: own, theirs: true } }
     if !ours.is_empty() { return Key { text: ours.clone(), theirs: false } }
-    fail arrtery.Snag { cause: .Setup, said: "Needed for films" }
+    fail arrtery.Problem { cause: .Setup, said: "Needed for films" }
 }
 /// TMDB shows people two keys: a short one that goes into the address, and a long "read access token" with dots in it.
 fn Key.is_token(k: Key) -> bool { k.text.contains(".") }
@@ -64,8 +64,8 @@ fn Key.is_token(k: Key) -> bool { k.text.contains(".") }
 const TRIES: u64 = 4
 
 /// `.None`: there is no such thing. `path` may have a `?` of its own.
-fn read<T: std.Json>(key: Key, path: str) -> Option<T> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    let ask = arrtery.Ask { url: "$SITE$path", headers: [arrtery.Pair { key: "Accept", value: "application/json" }], changes: false }
+fn read<T: std.Json>(key: Key, path: str) -> Option<T> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    let ask = arrtery.WebRequest { url: "$SITE$path", headers: [arrtery.Pair { key: "Accept", value: "application/json" }], changes: false }
     if key.is_token() { ask.headers.push(arrtery.Pair { key: "Authorization", value: "Bearer ${key.text}" }) } else {
         ask.url.push(if path.contains("?") { "&api_key=" } else { "?api_key=" })
         std.enc.push_percent(mut ask.url, key.text, .Component)
@@ -75,35 +75,35 @@ fn read<T: std.Json>(key: Key, path: str) -> Option<T> needs { arrtery.Web, std.
         let a = arrtery.Web.send(ask)?
         match a.status {
             200 => {
-                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TMDB sent an unreadable answer" } }
+                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Problem { cause: .Unclear, said: "TMDB sent an unreadable answer" } }
                 return .Some(v)
             }
             404 => { return .None }
-            401 | 403 => fail arrtery.Snag { cause: .Login, said: if key.theirs { "TMDB rejects your key. Check it at themoviedb.org: Settings, API." } else { "TMDB rejects arrtery's key. Add your own, free." } }
+            401 | 403 => fail arrtery.Problem { cause: .Login, said: if key.theirs { "TMDB rejects your key. Check it at themoviedb.org: Settings, API." } else { "TMDB rejects arrtery's key. Add your own, free." } }
             429 => {
                 // Too fast. It says for how long, and doubling is for when it does not. For longer than a moment nobody
                 // is kept waiting: whoever asked comes back.
                 let pause = seconds_in(a, wait)
-                if pause > PAUSE { fail arrtery.Snag { cause: .Offline, said: BUSY, until: (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() + pause } }
+                if pause > PAUSE { fail arrtery.Problem { cause: .Offline, said: BUSY, until: (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() + pause } }
                 if i + 1 < TRIES { std.sys.Clock.sleep(std.time.seconds(pause.to_i64())) }
                 wait *= 2
             }
-            _ => fail arrtery.Snag { cause: .Offline, said: "TMDB has a problem (error ${a.status}), retrying" }
+            _ => fail arrtery.Problem { cause: .Offline, said: "TMDB has a problem (error ${a.status}), retrying" }
         }
     }
-    fail arrtery.Snag { cause: .Offline, said: BUSY }
+    fail arrtery.Problem { cause: .Offline, said: BUSY }
 }
 const BUSY: str = "TMDB's request limit is reached, retrying"
 /// The longest pause between two tries of one question, in seconds.
 const PAUSE: u64 = 4
-fn seconds_in(a: arrtery.Answer, otherwise: u64) -> u64 { std.num.clamp(std.num.parse_u64(a.header("Retry-After") ?? "") ?? otherwise, 1, 3_600) }
+fn seconds_in(a: arrtery.WebResponse, otherwise: u64) -> u64 { std.num.clamp(std.num.parse_u64(a.header("Retry-After") ?? "") ?? otherwise, 1, 3_600) }
 
 // ---- which film ----------------------------------------------------------------------------------
 
 @derive(std.Json) struct Results { results: Vec<Film> }
 @derive(std.Json) struct Match { @std.Json(rename: "movie_results") films: Option<Vec<Film>> }
 
-fn ask_for(key: Key, words: str, year: str) -> Vec<Film> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn ask_for(key: Key, words: str, year: str) -> Vec<Film> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let q = ""
     std.enc.push_percent(mut q, words, .Component)
     let dated = if year.is_empty() { "" } else { "&year=$year" }
@@ -115,7 +115,7 @@ fn ask_for(key: Key, words: str, year: str) -> Vec<Film> needs { arrtery.Web, st
 
 /// People write "harbour nine 2025" and mean the year. They also write "1987 Kilometres" and mean the name, and at the
 /// end of the words nobody can tell. So both are asked, and a film that is called exactly that comes first.
-fn look_for(key: Key, words: str) -> Vec<Film> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn look_for(key: Key, words: str) -> Vec<Film> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let (name, year) = split_year(words)
     // In brackets it is a year and nothing else.
     let bare = year != "" && words.ends_with(")")
@@ -140,7 +140,7 @@ fn split_year(words: str) -> (str, str) {
 }
 
 /// TMDB's number for a film. By name only when one film and no other fits.
-fn number_of(key: Key, name: arrtery.Name) -> Option<u64> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn number_of(key: Key, name: arrtery.Name) -> Option<u64> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let known = false
     for id in name.ids {
         if id.key != "tmdb" { continue }

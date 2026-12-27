@@ -1,0 +1,518 @@
+/// Subtitles: found, looked at before they are believed, put beside the video, and kept with it. And everything in the way of that.
+namespace tests
+
+const COPPER: str = "Copperwing (2025)"
+const SLOW: str = "Slow Thunder (2013)"
+const MOONS: str = "Two Moons over Kessel"
+
+/// A server that knows films, and these in its folders, which nobody chose yet. "" for none.
+fn a_shelf(films_there: str, shows_there: str) needs { Effects } {
+    library()
+    if films_there != "" { let _ = shelve(films(), films_there, "film") }
+    if shows_there != "" { let _ = shelve(tv(), shows_there, "show") }
+}
+/// What people want to read: `everybody_reads("en, nl")`, or "" for nothing.
+fn everybody_reads(languages: str) needs { Effects } { let _ = put("/api/languages", "{subtitles: [$languages], sound: null}") }
+fn spoil(unit: str, language: str, how: str) needs { Effects } { let _ = mock_set("subtitles", "{unit: $unit, language: $language, trouble: $how}") }
+
+/// What lies in the folder of a film and is no video.
+fn beside(name: str) -> Vec<str> needs { Effects } { on_disk("${films()}/$name").filter({ f => !f.ends_with(".mkv") }) }
+fn video_in(name: str) -> str needs { Effects } { "${films()}/$name/${on_disk("${films()}/$name").filter({ f => f.ends_with(".mkv") })[0]}" }
+fn film_file(name: str) -> Json needs { Effects } { title(name).at("unit/file") }
+/// The subtitles that its page knows, and whether they are arrtery's own: ["en | true"].
+fn subtitles_of(name: str) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for t in film_file(name).those("tracks", "kind=subtitles") { out.push(t.show("language | ours")) }
+    out.sort()
+    out
+}
+/// Why it has none in this language, or "" when it lacks none.
+fn why_none(name: str, language: str) -> str needs { Effects } {
+    for x in film_file(name).those("lacks", "language=$language") { return x.text("said") }
+    ""
+}
+/// Until exactly these lie beside a film, and its page knows of them, which is a moment later.
+fn comes(folder: str, files: [str]) needs { Effects } {
+    let want = files.to_vec()
+    want.sort()
+    let _ = eventually("$want beside $folder", 40) { => lie_beside(folder, want) }
+    let name = folder.split(" (")[0]
+    let _ = eventually("the page to know of $want", 20) { => subtitles_of(name).len() >= want.len() }
+}
+fn lie_beside(folder: str, want: Vec<str>) -> bool needs { Effects } {
+    let there = beside(folder)
+    if there != want { wrong("there is $there") }
+    there == want
+}
+/// How many were fetched from the site.
+fn fetched() -> u64 needs { Effects } { asked("opensubtitles", "/download").filter({ q => q.text("method") == "POST" }).len() }
+/// Somebody presses the button on the page of a film.
+fn look_for_texts(name: str) needs { Effects } { let _ = post("/api/units/${title(name).num("unit/id")}/subtitles", "{do: search}") }
+
+// ---- finding them
+
+test "what is missing comes and everybody hears of it" { provide { TestEnv.Set } {
+    a_shelf("[copperwing, slow-thunder]", "")
+    servers_look()
+    spoil("copperwing", "nl", "old")
+    everybody_reads("en, nl")
+    let _ = known()
+    let _ = connect("plex", "{}")
+    // Without somebody to ask, that is what the page says.
+    let _ = eventually("the page to say why", 20) { => why_none("Copperwing", "nl").contains("No subtitle source") }
+    let _ = subtitle_site()
+    let stem = "$COPPER 1080p"
+    comes(COPPER, ["$stem.en.srt", "$stem.nl.srt"])
+    assert same(subtitles_of("Copperwing"), ["en | true", "nl | true"])
+    assert film_file("Copperwing").text("lacks") == "[]"
+    let dutch = read_text("${films()}/$COPPER/$stem.nl.srt")
+    assert dutch.contains("Heb je de haven afgesloten?\n")
+    assert !dutch.contains("\r")
+    assert dutch.starts_with("1\n00:00:00,500 --> ")
+    // What people see of the library changed, so the media server is told of the folder.
+    let _ = eventually("the media server to be told", 20) { => asked("plex", "/refresh").any({ q => q.encode().contains("Copperwing") }) }
+    // Both languages of a film are one question.
+    let _ = eventually("those of the other film", 20) { => subtitles_of("Slow Thunder") == ["en | true", "nl | true"] }
+    assert asked("opensubtitles", "/subtitles").filter({ q => q.num("status") == 200 && q.encode().contains("moviehash") }).len() == 2
+    assert fetched() == 4
+    // Once it is here, nobody is asked again.
+    Server.restart_gently()
+    let _ = settled()
+    never("any to be fetched again", 2) { => fetched() > 4 }
+    no_strangers()
+} }
+
+test "subtitles that are there already are left alone" { provide { TestEnv.Set } {
+    a_shelf("[copperwing, slow-thunder]", "")
+    let stem = "$COPPER 1080p"
+    write_text("${films()}/$COPPER/$stem.en.srt", "mine")
+    write_text("${films()}/$COPPER/$stem.srt", "1\n00:00:01,000 --> 00:00:02,000\n${std.text.repeat("Heb je de haven afgesloten? Hij was open toen ik kwam. Dan heeft iemand de andere sleutel, en ik niet.\n", 20)}")
+    everybody_reads("en, nl, de")
+    let _ = known()
+    let _ = subtitle_site()
+    comes(COPPER, ["$stem.de.srt", "$stem.en.srt", "$stem.srt"])
+    // The one without a language in its name was read.
+    assert same(subtitles_of("Copperwing"), ["de | true", "en | false", "nl | false"])
+    let theirs = film_file("Copperwing").those("tracks", "kind=subtitles").filter({ t => t.text("language") == "en" })[0]
+    assert refused(422, "POST", "/api/tracks/${theirs.num("id")}", "{do: wrong}").text("code") == "not_ours"
+    assert read_text("${films()}/$COPPER/$stem.en.srt") == "mine"
+} }
+
+test "what came from a site is looked at before it is believed" { provide { TestEnv.Set } {
+    a_shelf("[copperwing, slow-thunder]", "")
+    for (language, how) in [("nl", "tongue"), ("es", "short"), ("de", "empty"), ("fr", "page")] { spoil("copperwing", language, how) }
+    for (language, how) in [("nl", "long"), ("es", "halves"), ("de", "adverts"), ("fr", "gone")] { spoil("slow-thunder", language, how) }
+    everybody_reads("nl, es, de, fr")
+    let _ = known()
+    let _ = subtitle_site()
+    comes(SLOW, ["$SLOW 1080p.de.srt"])
+    let _ = eventually("the page to say that none of the four was any good", 20) { => film_file("Copperwing").rows("lacks", "said").filter({ s => s.contains("Rejected from") }).len() == 4 }
+    for (name, language, why) in [
+        ("Copperwing", "nl", "Language is Spanish"), ("Copperwing", "es", "End after "), ("Copperwing", "de", "Only advertisements"), ("Copperwing", "fr", "did not send subtitles"),
+        ("Slow Thunder", "nl", "longer than yours"), ("Slow Thunder", "es", "Split in two parts"), ("Slow Thunder", "fr", "no longer has these"),
+    ] {
+        let said = eventually("a word about $language of $name", 20) { => why_none(name, language) }
+        if !said.contains(why) { wrong("of $language for $name it says \"$said\", and not \"$why\"") }
+    }
+    assert beside(COPPER).is_empty()
+    // Advertisements from an uploader are gone. What the site itself says is between it and the people who use it.
+    let german = read_text("${films()}/$SLOW/$SLOW 1080p.de.srt")
+    assert !german.contains("Example-SUBS")
+    assert german.contains("OpenSubtitles.com")
+    // None of them is fetched twice, however often somebody asks.
+    let n = fetched()
+    look_for_texts("Copperwing")
+    let _ = eventually("another look", 20) { => why_none("Copperwing", "nl").contains("for this copy") }
+    assert fetched() == n
+    no_strangers()
+} }
+
+test "when somebody has uploaded some at last" { provide { TestEnv.Set } {
+    a_shelf("[copperwing, slow-thunder]", "")
+    let _ = mock_set("subtitles", "{all: 1, trouble: missing}")
+    everybody_reads("nl")
+    let _ = known()
+    let _ = subtitle_site()
+    let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "nl") == "None at OpenSubtitles yet" }
+    // It was here before arrtery, so it can wait for a week. A film that came tonight cannot.
+    assert film_file("Copperwing").num("lacks/0/next_try") > mock_now() + 6 * 86_400
+    let _ = mock_set("subtitles", "{all: 1, trouble: fine}")
+    advance_clock("12d")
+    comes(COPPER, ["$COPPER 1080p.nl.srt"])
+} }
+
+// ---- what is in the way
+
+test "a day of subtitles is used up and the next one comes" { provide { TestEnv.Set } {
+    a_shelf("[copperwing, slow-thunder]", "")
+    everybody_reads("nl")
+    let _ = known()
+    // A day's allowance is twenty there, and five of those are kept for what comes tonight.
+    let _ = mock_set("limits", "{service: opensubtitles, downloads: 6}")
+    let site = subtitle_site()
+    let _ = eventually("the first", 20) { => beside(COPPER).len() + beside(SLOW).len() == 1 }
+    let missing = if beside(COPPER).is_empty() { "Copperwing" } else { "Slow Thunder" }
+    // Somebody asks for it, and the rest of the day is for that.
+    let _ = mock_set("limits", "{service: opensubtitles, downloads: 0}")
+    look_for_texts(missing)
+    let problem = eventually("Settings to say so", 20) { => problem_of(site) }
+    assert problem.text("cause") == "offline"
+    assert problem.text("said").contains("Daily limit reached")
+    let x = film_file(missing).at("lacks/0")
+    assert x.text("said").contains("Daily limit reached")
+    assert x.num("next_try") > mock_now()
+    let n = fetched()
+    advance_clock("25h")
+    let _ = eventually("the next day", 40) { => subtitles_of(missing) == ["nl | true"] }
+    assert fetched() <= n + 2
+} }
+
+/// Another program replaced one of them, and nobody has gone through the folders since.
+test "a video that somebody traded holds up no other" { provide { TestEnv.Set } {
+    a_shelf("[copperwing, slow-thunder, gravelmouth, marrow-and-tin, slow-thunder-2]", "")
+    let _ = known()
+    // Before arrtery has looked into one nobody looks for its subtitles, and so nobody misses it.
+    let _ = eventually("all of them to be looked into", 20) { => all_looked_into() }
+    let names = names_in(films()).filter({ n => !n.starts_with(".") })
+    names.sort()
+    assert names.len() == 5
+    for name in names.slice(0, 3) { let v = video_in(name); rename(v, v.replace(".mkv", " Proper.mkv")) }
+    let _ = subtitle_site()
+    everybody_reads("en")
+    let _ = eventually("subtitles beside the others", 40) { => have_texts(names.slice(3, 5)) }
+    // Those go on where they went.
+    advance_clock("20m")
+    let _ = eventually("subtitles beside all of them", 60) { => have_texts(names) }
+} }
+fn all_looked_into() -> bool needs { Effects } {
+    for t in titles("") { if one(t.num("id")).len("unit/file/tracks") == 0 { return false } }
+    true
+}
+fn have_texts(names: Vec<str>) -> bool needs { Effects } {
+    for n in names { if beside(n).is_empty() { return false } }
+    true
+}
+
+test "a site with subtitles that is away is waited for" { provide { TestEnv.Set } {
+    a_shelf("[copperwing, slow-thunder]", "")
+    everybody_reads("nl")
+    let _ = known()
+    let site = subtitle_site()
+    let _ = eventually("both", 20) { => have_texts([COPPER.clone(), SLOW.clone()]) }
+    trouble("opensubtitles", "how: away")
+    let _ = shelve(films(), "[two-moons]", "film")
+    look_now()
+    let _ = eventually("Settings to say so", 20) { => problem_of(site) }
+    let _ = eventually("the page to say the same", 20) { => why_none(MOONS, "nl") == problem_of(site).text("said") }
+    no_trouble()
+    let _ = eventually("them to come", 40) { => subtitles_of(MOONS).contains("nl | true") }
+    let _ = eventually("all to be well", 20) { => problem_of(site) == .Null }
+    no_strangers()
+} }
+
+test "killed while it fetches subtitles and while it writes them" { provide { TestEnv.Set } {
+    a_shelf("[copperwing, slow-thunder]", "")
+    everybody_reads("nl")
+    let _ = known()
+    Server.die_when("opensubtitles", "/download", "after", 0)
+    let _ = subtitle_site()
+    let _ = Server.wait_dead()
+    Server.start()
+    comes(COPPER, ["$COPPER 1080p.nl.srt"])
+    comes(SLOW, ["$SLOW 1080p.nl.srt"])
+    for (place, key, name) in [("before disk.rename", "two-moons", MOONS), ("after disk.rename", "marrow-and-tin", "Marrow & Tin")] {
+        Server.inject(["die $place"])
+        let _ = shelve(films(), "[$key]", "film")
+        look_now()
+        let _ = Server.wait_dead()
+        Server.inject([])
+        Server.start()
+        let _ = eventually("those of $name, after it died $place", 40) { => subtitles_of(name).contains("nl | true") }
+        // One film, and one file beside it, under the name it should have.
+        let path = film_file(name).text("path")
+        let stem = name_of(path).replace(".mkv", "")
+        let there = names_in(folder_of(path))
+        there.sort()
+        assert same(there, ["$stem.mkv", "$stem.nl.srt"])
+    }
+    assert same(everything_in(films()).filter({ p => p.contains(".arrtery-") && !p.ends_with("-folder") }), [])
+} }
+
+// ---- deciding
+
+/// All that there is for a film in one language, once the site has answered.
+fn texts_for(name: str, language: str) -> Json needs { Effects } {
+    let path = "/api/units/${title(name).num("unit/id")}/subtitles${if language == "" { "" } else { "?language=$language" }}"
+    let _ = eventually("the list", 20) { => !get(path).is("looking") }
+    get(path)
+}
+/// The track that arrtery put there itself.
+fn own_track(name: str) -> i64 needs { Effects } { eventually("its own subtitles", 20) { => film_file(name).those("tracks", "ours=true") }[0].num("id") }
+/// A film with its English subtitles beside it.
+fn a_film_in_english() needs { Effects } {
+    a_shelf("[copperwing]", "")
+    everybody_reads("en")
+    let _ = known()
+    let _ = subtitle_site()
+    comes(COPPER, ["$COPPER 1080p.en.srt"])
+}
+
+test "these subtitles are wrong and the next ones come" { provide { TestEnv.Set } {
+    a_film_in_english()
+    let unit = title("Copperwing").num("unit/id")
+    assert same(texts_for("Copperwing", "").rows("found", "verdict | for_sdh"), ["here | false", "best | true", "no | false"])
+    let _ = post("/api/tracks/${own_track("Copperwing")}", "{do: wrong}")
+    comes(COPPER, ["$COPPER 1080p.en.sdh.srt"])
+    assert texts_for("Copperwing", "").rows("found", "said").contains("Marked wrong")
+    // And those too. Now there is nothing left, and nothing comes back by itself.
+    let _ = post("/api/tracks/${own_track("Copperwing")}", "{do: wrong}")
+    let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "en").contains("for this copy") }
+    assert beside(COPPER).is_empty()
+    // Whoever wants them all the same gets them.
+    let chosen = texts_for("Copperwing", "").those("found", "for_sdh=false").filter({ f => f.text("said") == "Marked wrong" })[0]
+    let _ = post("/api/units/$unit/subtitles", "{do: take, id: ${quoted(chosen.text("id"))}, language: en}")
+    comes(COPPER, ["$COPPER 1080p.en.srt"])
+    assert refused(404, "POST", "/api/tracks/99999", "{do: wrong}").text("code") == "nothing"
+} }
+
+test "choosing subtitles in a language that nobody wants" { provide { TestEnv.Set } {
+    a_film_in_english()
+    let unit = title("Copperwing").num("unit/id")
+    let all = texts_for("Copperwing", "fr")
+    assert all.text("language") == "fr"
+    assert same(all.rows("found", "verdict"), ["best"])
+    assert refused(409, "POST", "/api/units/$unit/subtitles", "{do: take, id: f1, language: fr}").text("code") == "gone"
+    let _ = post("/api/units/$unit/subtitles", "{do: take, id: ${quoted(all.text("found/0/id"))}, language: fr}")
+    comes(COPPER, ["$COPPER 1080p.en.srt", "$COPPER 1080p.fr.srt"])
+} }
+
+test "one film in other languages than the rest" { provide { TestEnv.Set } {
+    a_film_in_english()
+    let t = title("Copperwing")
+    assert t.at("languages").whole() == json("{subtitles: [en], own: false}").whole()
+    let _ = put("/api/titles/${t.num("id")}/languages", "{own: [de]}")
+    comes(COPPER, ["$COPPER 1080p.de.srt", "$COPPER 1080p.en.srt"])
+    assert title("Copperwing").at("languages").whole() == json("{subtitles: [de], own: true}").whole()
+    let _ = put("/api/titles/${t.num("id")}/languages", "{own: null}")
+    assert title("Copperwing").at("languages").whole() == json("{subtitles: [en], own: false}").whole()
+} }
+
+test "what another language would mean" { provide { TestEnv.Set } {
+    a_shelf("all", "")
+    everybody_reads("en")
+    let _ = known()
+    let _ = eventually("every video to be opened", 20) { => get("/api/languages/outlook").num("unseen") == 0 }
+    let o = get("/api/languages/outlook?subtitles=en,nl")
+    assert o.num("files") > 50
+    assert o.text("said").contains("No subtitle source")
+    everybody_reads("")
+    let _ = subtitle_site()
+    let _ = eventually("the allowance to be known", 20) { => get("/api/languages/outlook?subtitles=nl").is("per_day") }
+    let o = get("/api/languages/outlook?subtitles=nl")
+    assert o.num("per_day") == 20
+    // Some sixty films at fifteen a day, because five are kept for what comes tonight.
+    assert o.text("said").starts_with("about 5 days at 20 a day")
+    // Only for what is new: then what is here is left alone, and says so.
+    let _ = put("/api/languages", "{subtitles: [nl], sound: null, only_new: true}")
+    let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "nl").contains("Not searched, older file") }
+    assert get("/api/languages").is("only_new")
+    assert fetched() == 0
+    let _ = refused(400, "PUT", "/api/languages", "{subtitles: [nl], sound: null, sdh: loud}")
+} }
+
+// ---- staying with the video
+
+/// A film with Dutch subtitles that arrtery put there.
+fn a_film_in_dutch() needs { Effects } {
+    a_shelf("[copperwing]", "")
+    everybody_reads("nl")
+    let _ = known()
+    let _ = subtitle_site()
+    comes(COPPER, ["$COPPER 1080p.nl.srt"])
+}
+
+test "subtitles follow a video that is called something else now" { provide { TestEnv.Set } {
+    a_film_in_dutch()
+    rename(video_in(COPPER), "${films()}/$COPPER/Copperwing.mkv")
+    look_now()
+    comes(COPPER, ["Copperwing.nl.srt"])
+    let _ = eventually("the page to know", 20) { => subtitles_of("Copperwing") == ["nl | true"] }
+    assert fetched() == 1
+} }
+
+test "subtitles thrown away by hand stay away" { provide { TestEnv.Set } {
+    a_film_in_dutch()
+    remove("${films()}/$COPPER/$COPPER 1080p.nl.srt")
+    look_now()
+    let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "nl").contains("Removed by you") }
+    advance_clock("30d")
+    never("them to come back", 2) { => beside(COPPER) }
+    look_for_texts("Copperwing")
+    comes(COPPER, ["$COPPER 1080p.nl.srt"])
+} }
+
+test "somebody put another cut in the place of a video" { provide { TestEnv.Set } {
+    a_film_in_dutch()
+    let video = video_in(COPPER)
+    let was = size_of(video)
+    rename(shelve(films(), "[slow-thunder]", "film")[0], video)
+    write(video, joined_bytes(read(video), Vec.filled(1_000, 0)))
+    assert size_of(video) != was
+    look_now()
+    // They were made for one that ran longer or shorter, so they go, and others are looked for.
+    let _ = eventually("the old ones to go", 20) { => fetched() > 1 || beside(COPPER).is_empty() }
+} }
+fn joined_bytes(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let out = a.clone()
+    out.append_cloned(b)
+    out
+}
+
+test "subtitles that somebody has mended are theirs" { provide { TestEnv.Set } {
+    a_film_in_dutch()
+    let path = "${films()}/$COPPER/$COPPER 1080p.nl.srt"
+    let id = own_track("Copperwing")
+    write_text(path, "${read_text(path)}mended")
+    assert refused(422, "POST", "/api/tracks/$id", "{do: wrong}").text("code") == "not_ours"
+    assert read_text(path).ends_with("mended")
+    assert same(subtitles_of("Copperwing"), ["nl | false"])
+} }
+
+test "a film that is another one does not keep the subtitles of the first" { provide { TestEnv.Set } {
+    a_film_in_dutch()
+    let _ = post("/api/titles/${title("Copperwing").num("id")}/not-it", "{path: ${quoted("${films()}/$COPPER")}}")
+    let _ = eventually("arrtery's own to go", 20) { => beside(COPPER).is_empty() }
+    let unclear = recognition().all("unclear")
+    assert unclear.len() == 1
+    let _ = post("/api/recognition/${unclear[0].text("id")}", "{kind: film, ids: [{key: tmdb, value: '${mock("titles/marrow-and-tin").text("tmdb")}'}]}")
+    let _ = eventually("the film to be what they said", 20) { => !here("Marrow & Tin").is_empty() }
+    never("it to have those of the first", 2) { => subtitles_of("Marrow & Tin").contains("nl | false") }
+} }
+
+test "the subtitles of a title that is taken out" { provide { TestEnv.Set } {
+    a_film_in_dutch()
+    let _ = delete("/api/titles/${title("Copperwing").num("id")}?files=keep")
+    Server.restart_gently()
+    let _ = settled()
+    assert same(beside(COPPER), ["$COPPER 1080p.nl.srt"])
+    let _ = eventually("it to be found again", 20) { => !get("/api/find?words=copperwing").is("looking") }
+    let id = ask_for("copperwing")
+    let _ = eventually("it to be back", 20) { => one(id).text("status") == "here" }
+    let _ = delete("/api/titles/$id?files=delete")
+    assert !exists("${films()}/$COPPER")
+} }
+
+// ---- a library that needs more than a day allows
+
+test "who goes first and what is kept for tonight" { provide { TestEnv.Set } {
+    library()
+    let keys: Vec<str> = []
+    for t in mock("titles").those("", "kind=film") { if keys.len() < 30 && t.text("key") != "two-moons" { keys.push(t.text("key")) } }
+    let _ = shelve(films(), listed(keys), "film")
+    let _ = shelve(tv(), "[kettle-and-co, paper-comets]", "show")
+    servers_look()
+    let _ = mock_set("watched", "{who: imke, unit: kettle-and-co/s01e02, at: '2026-12-20T20:00:00Z'}")
+    let _ = connect("plex", "{}")
+    let _ = known()
+    let _ = eventually("who watched what to be known", 20) { => units_in(title("Kettle & Co.")).any({ x => x.1.encode().contains("\"watched_by\": [\"") }) }
+    let _ = eventually("every video to be opened", 60) { => get("/api/languages/outlook").num("unseen") == 0 }
+    everybody_reads("es")
+    let _ = subtitle_site()
+    // Twenty a day, and five of them are kept for what comes tonight.
+    let _ = eventually("the day's share", 60) { => fetched() >= 15 }
+    never("more than that", 3) { => fetched() > 15 }
+    let shows = on_disk(tv()).filter({ f => f.ends_with(".srt") })
+    // The next episodes of what somebody watches, and not the one that was seen.
+    if !shows.any({ f => f.contains("S01E03") }) { wrong("the next episode has none: $shows") }
+    if shows.any({ f => f.contains("Kettle") && (f.contains("S01E01") || f.contains("S01E02")) }) { wrong("what was seen has some: $shows") }
+    // And one of each title before the second of any, so the films had a share as well.
+    assert on_disk(films()).filter({ f => f.ends_with(".srt") }).len() >= 3
+    assert first_word_of_waiting(title("Kettle & Co.")) == "Queued"
+    // What comes now does not have to wait for tomorrow.
+    let _ = shelve(films(), "[two-moons]", "film")
+    look_now()
+    let _ = eventually("tonight's film", 40) { => subtitles_of(MOONS).contains("es | true") }
+    assert fetched() == 16
+} }
+
+/// Why the first episode without subtitles has none.
+fn first_word_of_waiting(show: Json) -> str needs { Effects } {
+    for (_, u) in units_in(show) { if u.len("file/lacks") > 0 { return u.text("file/lacks/0/said") } }
+    "all of them have some"
+}
+
+// ---- what arrtery fetches itself
+
+fn languages_beside(id: i64) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for t in unit(id, "").those("file/tracks", "ours=true") { out.push(t.text("language")) }
+    out.sort()
+    out
+}
+
+test "a film that came a moment ago and another copy of it" { provide { TestEnv.Set } {
+    fetching()
+    posts_of("copperwing", "{words: repack, sites: ''}")
+    everybody_reads("nl")
+    let _ = subtitle_site()
+    let id = ask_for("copperwing")
+    let _ = ready(id, "")
+    // The site is asked about this very file, and for that the mock server first makes every upload there is of it.
+    let _ = eventually("its subtitles", 90) { => languages_beside(id) == ["nl"] }
+    let there: Vec<str> = ["$COPPER/$COPPER - 1080p.mkv", "$COPPER/$COPPER - 1080p.nl.srt"]
+    assert same(on_disk(films()), there)
+    // The site knows this very file, whatever it is called.
+    let u = unit(id, "").num("id")
+    let _ = eventually("the list", 20) { => get("/api/units/$u/subtitles?language=nl").all("found") }
+    assert get("/api/units/$u/subtitles?language=nl").at("found/0").show("verdict | said") == "here | For this exact file"
+    assert fetched() == 1
+    // Another copy that runs just as long is cut alike, so what was made for the first one goes with it.
+    posts_of("copperwing", "{words: repack, sites: newznab}")
+    let was = name_inside(unit(id, "").text("file/path"))
+    let _ = post("/api/units/$u/another", "")
+    let _ = eventually("another one than $was", 60) { => is_another(id, was) }
+    let _ = eventually("them to be with it", 30) { => languages_beside(id) == ["nl"] && on_disk(films()) == there }
+    assert fetched() == 1
+} }
+
+/// Copies may be of one size and have one name on the disk. What their makers called them stands in the file.
+fn is_another(id: i64, was: str) -> bool needs { Effects } {
+    let now = name_inside(unit(id, "").text("file/path"))
+    now != "" && now != was
+}
+
+test "nobody has any subtitles yet on the first evening" { provide { TestEnv.Set } {
+    fetching()
+    spoil("copperwing", "nl", "missing")
+    everybody_reads("nl")
+    let _ = subtitle_site()
+    let id = ask_for("copperwing")
+    let _ = ready(id, "")
+    let _ = eventually("a first look", 90) { => unit(id, "").is("file/lacks/0/next_try") }
+    let x = unit(id, "").at("file/lacks/0")
+    assert x.text("said") == "None at OpenSubtitles yet"
+    // Somebody is making them just now, so it is worth looking again tonight.
+    assert x.num("next_try") < mock_now() + 2 * 3600
+    spoil("copperwing", "nl", "fine")
+    advance_clock("2h")
+    let _ = eventually("them to come", 40) { => languages_beside(id) == ["nl"] }
+} }
+
+// ---- the addresses
+
+test "every answer about subtitles fits its example" { provide { TestEnv.Set } {
+    a_film_in_english()
+    let unit = title("Copperwing").text("unit/id")
+    let _ = eventually("something to choose", 20) { => get("/api/units/$unit/subtitles?language=nl").all("found") }
+    let real: Vec<(str, str)> = [("/units/1400", "/units/$unit"), ("/units/1213", "/units/$unit"), ("/tracks/238", "/tracks/${own_track("Copperwing")}"), ("f3b", get("/api/units/$unit/subtitles?language=nl").text("found/0/id"))]
+    let seen: u64 = 0
+    for row in questions_about(["/api/units/", "/api/tracks/"]) {
+        let words = row.text("ask").split(" ")
+        if !words[1].contains("/subtitles") && !words[1].starts_with("/api/tracks/") { continue }
+        let a = ask(words[0], with_real(words[1], real), if row.has("body") { with_real(row.at("body").encode(), real) } else { "" })
+        if a.status != 200 { wrong("${row.encode()} was answered ${a.shortly()}") }
+        fits_example(a.json(), example(row.text("answer"), []), row.text("ask"))
+        seen += 1
+    }
+    assert seen == 5
+} }

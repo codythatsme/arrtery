@@ -116,8 +116,8 @@ pub fn v1_of(said: str) -> str {
 }
 fn is_hash(s: str, digits: u64) -> bool { s.len() == digits && std.text.skip_bytes(s, 0, { b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) == digits }
 
-/// The torrent in a parcel, whichever way it came.
-pub fn in_parcel(p: arrtery.Parcel) -> Option<Torrent> {
+/// The torrent in a payload, whichever way it came.
+pub fn in_payload(p: arrtery.Payload) -> Option<Torrent> {
     if p.kind == FILE { read(p.body) } else if p.kind == MAGNET { read_magnet(std.text.from_utf8_lossy(p.body)) } else { .None }
 }
 
@@ -150,7 +150,7 @@ pub fn is_video(path: str) -> bool {
 /// Why nobody should fetch this. `.None`: it holds a video of about the size that was promised, as far as a list of names
 /// and sizes can say. `promised`: 0 when nobody said.
 pub fn doubt(files: Vec<Piece>, promised: u64) -> Option<arrtery.Fault> {
-    if files.is_empty() { return .Some(arrtery.Fault { flaw: .Damaged, said: "Empty torrent" }) }
+    if files.is_empty() { return .Some(arrtery.Fault { fault_kind: .Damaged, said: "Empty torrent" }) }
     let (all, video): (u64, u64) = (0, 0)
     let (packed, programs, discs) = (false, false, false)
     for f in files {
@@ -166,7 +166,7 @@ pub fn doubt(files: Vec<Piece>, promised: u64) -> Option<arrtery.Fault> {
     if promised > 0 && video < promised / 3 { return unfit("Offered as ${said_bytes(promised)}, video is ${said_bytes(video)}") }
     .None
 }
-fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { flaw: .Unfit, said: said.clone() }) }
+fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { fault_kind: .Unfit, said: said.clone() }) }
 /// As disks are sold: "4 GB", "4.2 GB" and "740 MB".
 pub fn said_bytes(n: u64) -> str {
     if n >= 10_000_000_000 { return "${n / 1_000_000_000} GB" }

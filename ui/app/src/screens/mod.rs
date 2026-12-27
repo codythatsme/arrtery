@@ -23,13 +23,13 @@ pub mod videos;
 mod watching;
 
 use crate::api::types::Step;
-use crate::look::parts::{beat, notice, sign};
-use crate::look::{Look, icons};
 use crate::model::{Model, Route};
+use crate::theme::parts::{beat, notice, sign};
+use crate::theme::{Theme, icons};
 use rune::{Cx, El, Transition, col, row};
 
 pub fn view(m: &Model, cx: &mut Cx<Model>) -> El {
-    let l = Look::of(cx);
+    let l = Theme::of(cx);
     let now = m.clock.now(cx.unix_ms());
     let whole = match &m.server.value {
         None => waiting(m, &l),
@@ -44,7 +44,7 @@ pub fn view(m: &Model, cx: &mut Cx<Model>) -> El {
 }
 
 /// Before the first answer. Nothing moves until it has taken a while, so a quick start stays still.
-fn waiting(m: &Model, l: &Look) -> El {
+fn waiting(m: &Model, l: &Theme) -> El {
     let page = col().w_full().h_full().center().gap(24.0).px(l.margin()).role("main").child(sign(&icons::MARK, 64.0, l.c.ink));
     match &m.server.failed {
         None => page,

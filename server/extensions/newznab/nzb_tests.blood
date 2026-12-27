@@ -14,7 +14,7 @@ fn list(post: str, files: Vec<str>, head: str) -> str {
 fn parts_of(n: u64) -> Vec<str> { [ "e.part$i.rar" for i in 0..n ] }
 
 const GET: str = "t=get&id=a1"
-test "a parcel is opened: what it is, how large, and every password anybody knows" {
+test "a payload is opened: what it is, how large, and every password anybody knows" {
     let files = parts_of(2)
     files.push("e.vol0+1.par2")
     let nzb = list("p", files, "<meta type=\"password\"> open &amp; shut </meta><meta type=\"password\">two</meta><meta type=\"title\">x</meta>")
@@ -22,7 +22,7 @@ test "a parcel is opened: what it is, how large, and every password anybody know
     provide { std.sys.Clock.Test, arrtery.Web.Canned([
         told("t=caps", CAPS), told("t=search&cat=5000,5070,2000,2040&extended=1&limit=3", listed)
         arrtery.Exchange { headers: [arrtery.Pair { key: "X-DNZB-Password", value: "two" }], ..told(GET, nzb) }
-    ]) } { provide { Newznab(kit()) } {
+    ]) } { provide { Newznab(config()) } {
         let _ = arrtery.Source.find(arrtery.Query { want: .Newest }, "")?
         let p = arrtery.Source.fetch("a1")?
         assert p.kind == "application/x-nzb" && p.body == std.bytes.of_str(nzb) && p.passwords == ["open & shut", "two", "sesame"]
@@ -35,27 +35,27 @@ test "a parcel is opened: what it is, how large, and every password anybody know
 test "what is no list of articles is the post's fault, and a site in trouble is not" {
     let good = list("p", parts_of(2), "")
     let cut = good[0..good.len() - 40].clone()
-    let faults: Vec<(u32, str, arrtery.Flaw)> = [
+    let faults: Vec<(u32, str, arrtery.FaultKind)> = [
         (200, "", .Damaged), (200, "Sorry", .Damaged), (200, "<rss></rss>", .Damaged), (200, "<nzb></nzb>", .Damaged), (200, "<nzb><file><segments><segment bytes=\"1\" number=\"1\"> </segment></segments></file></nzb>", .Damaged), (200, cut, .Damaged),
         (404, "", .Missing), (200, "<error code=\"300\" description=\"No such item\"/>", .Missing), (404, "<error code=\"300\" description=\"No such item\"/>", .Missing),
     ]
-    for (status, body, flaw) in faults {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { status, ..told(GET, body) }]) } { provide { Newznab(kit()) } { assert end_of() == "fault $flaw" } }
+    for (status, body, fault_kind) in faults {
+        provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { status, ..told(GET, body) }]) } { provide { Newznab(config()) } { assert end_of() == "fault $fault_kind" } }
     }
-    let snags: Vec<(u32, str, arrtery.Cause)> = [
+    let problems: Vec<(u32, str, arrtery.Cause)> = [
         (200, "<!DOCTYPE html><html>Back soon</html>", .Offline), (200, "<error code=\"501\" description=\"Download limit reached\"/>", .Offline), (200, "<error code=\"100\" description=\"no\"/>", .Login), (429, "", .Offline), (500, "", .Offline),
     ]
-    for (status, body, cause) in snags {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { status, ..told(GET, body) }]) } { provide { Newznab(kit()) } { assert end_of() == "snag $cause" } }
+    for (status, body, cause) in problems {
+        provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { status, ..told(GET, body) }]) } { provide { Newznab(config()) } { assert end_of() == "problem $cause" } }
     }
 }
 /// What comes of fetching it.
 fn end_of() -> str needs { arrtery.Source } {
     try {
         let _ = arrtery.Source.fetch("a1")?
-        "a parcel"
+        "a payload"
     } catch {
-        arrtery.Fault { flaw, .. } => "fault $flaw"
-        arrtery.Snag { cause, .. } => "snag $cause"
+        arrtery.Fault { fault_kind, .. } => "fault $fault_kind"
+        arrtery.Problem { cause, .. } => "problem $cause"
     }
 }

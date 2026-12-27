@@ -145,7 +145,7 @@ def posts(mock, method, rest, ask):
         t = title(mock, ask.get("title", "").split("/")[0])
         units = [need(mock.catalogue.unit(k), "no unit " + k) for k in ask.get("units", [])] or list(t.units[:1])
         files = None if "files" not in ask else [(f["name"], f.get("text", "")) for f in ask["files"]]
-        p = Post(ask["name"], t, units, int(ask.get("look", 1080)), ask.get("source", "WEB-DL"), ask.get("group", "HARBR"), moment(ask.get("posted", mock.now())), bytes=ask.get("bytes"),
+        p = Post(ask["name"], t, units, int(ask.get("resolution", 1080)), ask.get("source", "WEB-DL"), ask.get("group", "HARBR"), moment(ask.get("posted", mock.now())), bytes=ask.get("bytes"),
                  seed=ask.get("seed", ""), password=ask.get("password", ""), files=files, sites=tuple(ask.get("sites", ("newznab", "newznab2", "tide", "quay"))))
         p.seeds = int(ask.get("seeds", p.seeds))
         p.whole = yes(ask.get("whole", False))
@@ -180,10 +180,10 @@ def posts(mock, method, rest, ask):
 
 def which_posts(mock, method, rest, ask):
     found = [p for p in mock.posts if (not rest or p.id == rest) and (not ask.get("title") or p.title.key == ask["title"]) and (not ask.get("unit") or ask["unit"] in [u.key for u in p.units])
-             and (not ask.get("look") or p.height == int(ask["look"])) and (not ask.get("group") or p.group == ask["group"]) and all(w in p.name.lower() for w in ask.get("words", "").lower().split())]
+             and (not ask.get("resolution") or p.height == int(ask["resolution"])) and (not ask.get("group") or p.group == ask["group"]) and all(w in p.name.lower() for w in ask.get("words", "").lower().split())]
     if rest and not found:
         raise Wrong("no post " + rest)
-    if method == "POST" and not rest and not any(ask.get(k) for k in ("title", "unit", "look", "group", "words", "all")):
+    if method == "POST" and not rest and not any(ask.get(k) for k in ("title", "unit", "resolution", "group", "words", "all")):
         raise Wrong("which posts? Give an id, title, unit, look, group or words, or all=1")
     return found
 
@@ -384,12 +384,12 @@ def watched(mock, method, rest, ask):
 def watchlist(mock, method, rest, ask):
     if method == "POST":
         wanted = title(mock, ask.get("title"))
-        mock.plextv.wish(who(mock, ask), wanted)
+        mock.plextv.add_to_watchlist(who(mock, ask), wanted)
         if "nameless" in ask:
             (mock.plextv.nameless.add if yes(ask["nameless"]) else mock.plextv.nameless.discard)(wanted)
     if method == "DELETE":
-        mock.plextv.unwish(who(mock, ask), title(mock, ask.get("title")))
-    return [{"who": w["key"], "title": t.key, "at": iso(at)} for w, t, at in mock.plextv.wishes]
+        mock.plextv.remove_from_watchlist(who(mock, ask), title(mock, ask.get("title")))
+    return [{"who": w["key"], "title": t.key, "at": iso(at)} for w, t, at in mock.plextv.watchlist]
 
 
 def signin(mock, method, rest, ask):
@@ -469,21 +469,22 @@ def is_ours(pid):
         if again:
             time.sleep(0.05)
         command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
-        if "arrtery" in command or "tests/e2e/stand_in" in command:
+        if "arrtery" in command:
             return True
     return False
 
 
 def guard(mock, method, rest, ask):
-    """If the tests are killed outright, the mock server ends this server and removes this folder before it goes itself."""
+    """If the test ends without clearing up, the mock server ends its servers and removes its folder before it goes itself. What tells why is put into `keep`."""
     if method == "POST":
-        pid, folder = int(ask["pid"]), ask.get("folder", "")
-        if not is_ours(pid):
+        # A test that starts no server has only its folder.
+        pid, folder, keep = int(ask.get("pid", 0)), ask.get("folder", ""), ask.get("keep", "")
+        if pid and not is_ours(pid):
             raise Wrong("process {} is not arrtery".format(pid))
         if folder and not os.path.basename(folder).startswith("arrtery-"):
             raise Wrong("the folder must be a temporary arrtery-… one")
-        mock.guarded = [(pid, folder)]
-    return [{"pid": p, "folder": f} for p, f in mock.guarded]
+        mock.guarded.append((pid, folder, keep))
+    return [{"pid": p, "folder": f} for p, f, _ in mock.guarded]
 
 
 def snare(mock, method, rest, ask):
@@ -529,7 +530,7 @@ def liven(mock, films, tv):
     mock.plex.library.play(mock.person("teodor"), c.unit("two-moons"), {"at": 4000, "player": "Phone", "product": "Phone App", "away": True, "delivery": "convert", "sound": "convert", "kbps": 3000, "why": "The connection is too slow for the original"})
     mock.jellyfin.library.play(mock.person("sunniva"), c.unit("paper-comets/s02e03"), {"at": 300, "player": "Bedroom", "product": "Jellyfin Web", "paused": True})
     for name, key in (("imke", "marrow-and-tin"), ("sunniva", "moth-department"), ("mirele", "grandmother-moon"), ("rowan", "tidewater-office"), ("teodor", "tomorrows-bread")):
-        mock.plextv.wish(mock.person(name), c.title(key))
+        mock.plextv.add_to_watchlist(mock.person(name), c.title(key))
     for i, p in enumerate(mock.posts):
         if i % 17 == 3:
             p.trouble = "dead" if i % 2 else "damaged"

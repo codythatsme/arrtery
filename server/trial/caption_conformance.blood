@@ -1,0 +1,70 @@
+namespace trial
+
+pub shareable service Shelf {
+    fn known() -> arrtery.VideoFile             // something with subtitles in English and in a second language
+    fn second() -> str                      // that language, as "es"
+    fn unknown() -> arrtery.VideoFile           // something nobody ever made any for
+    fn use_up(on: bool) -> ()               // nothing more may be fetched today
+}
+
+fn found(rule: str, about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Subtitles, Stage } fails { Broken } {
+    try { arrtery.Subtitles.find(about, languages)? } catch { s => { let s = hushed(s)?; fail broken(rule, s.said) } }
+}
+fn nothing_found(about: arrtery.VideoFile) -> Option<arrtery.Problem> needs { arrtery.Subtitles } { try { let _ = arrtery.Subtitles.find(about, ["en"])?; .None } catch { s => .Some(s) } }
+fn not_fetched(rule: str, key: str) -> Option<arrtery.Problem> needs { arrtery.Subtitles } fails { Broken } {
+    try { let _ = arrtery.Subtitles.fetch(key)?; .None } catch {
+        arrtery.Problem { cause, said, until } => .Some(arrtery.Problem { cause, said, until })
+        arrtery.Fault { said, .. } => fail broken(rule, "it blames the subtitles: $said")
+    }
+}
+fn allowed(rule: str) -> Option<arrtery.DownloadQuota> needs { arrtery.Subtitles, Stage } fails { Broken } {
+    try { arrtery.Subtitles.allowance()? } catch { s => { let s = hushed(s)?; fail broken(rule, s.said) } }
+}
+
+pub fn subtitles() needs { arrtery.Subtitles, Stage, Shelf } fails { Broken } {
+    let both = found("subtitles are found in every language asked for", Shelf.known(), ["en", Shelf.second()])?
+    for l in ["en", Shelf.second()] { if !both.any({ c => c.language == l }) { fail broken("subtitles are found in every language asked for", "none in $l") } }
+    unique("every one has a key of its own", [c.key.clone() for c in both])?
+    let one = found("only in the languages asked for", Shelf.known(), ["en"])?
+    if one.is_empty() || one.any({ c => c.language != "en" }) { fail broken("only in the languages asked for", "$one") }
+    if one.any({ c => !both.contains(c) }) || found("the same question has the same answer", Shelf.known(), ["en"])? != one { fail broken("the same question has the same answer", "it does not") }
+    if !found("no language is no question", Shelf.known(), [])?.is_empty() { fail broken("no language is no question", "it found some") }
+    if !found("nothing found is an empty list", Shelf.unknown(), ["en"])?.is_empty() { fail broken("nothing found is an empty list", "it found some") }
+
+    let text = try { arrtery.Subtitles.fetch(one[0].key)? } catch {
+        arrtery.Problem { said, .. } => fail broken("what was found can be fetched", said)
+        arrtery.Fault { said, .. } => fail broken("what was found can be fetched", said)
+    }
+    if text.is_empty() { fail broken("what was found can be fetched", "it is empty") }
+    let blamed = try { let _ = arrtery.Subtitles.fetch("999999999999")?; false } catch { arrtery.Problem { .. } => false, arrtery.Fault { .. } => true }
+    if !blamed { fail broken("one that is not there is no trouble of ours", "it is said to be") }
+
+    let whole = allowed("what may be fetched can be asked")?
+    if whole is .Some(a) && (a.left > a.per_day || a.left == 0) { fail broken("what may be fetched can be asked", "$a") }
+    Shelf.use_up(true)
+    if whole is .Some(_) && !(allowed("what may be fetched can be asked")? is .Some(a) && a.left == 0) { fail broken("a used up allowance is said before anybody tries", "it is not") }
+    let spent = not_fetched("a used up allowance is not the subtitles' fault", one[0].key)?
+    let still = nothing_found(Shelf.known())
+    Shelf.use_up(false)
+    refused("a used up allowance is said as such", spent, .Offline)?
+    if spent is .Some(s) && s.until == 0 { fail broken("a used up allowance says until when", s.said) }
+    if still is .Some(s) { fail broken("looking is still allowed when fetching is not", hushed(s)?.said) }
+
+    Stage.stumble(true)
+    let torn = try arrtery.Subtitles.find(Shelf.known(), ["en", Shelf.second()])
+    Stage.stumble(false)
+    match torn {
+        .Ok(l) => if l.len() != both.len() { fail broken("all there are, or a failure", "${l.len()} of ${both.len()}") }
+        .Err(s) => { let _ = hushed(s)? }
+    }
+    Stage.hide(true)
+    let blind = nothing_found(Shelf.known())
+    let far = not_fetched("a service that cannot be reached says so", one[0].key)?
+    Stage.hide(false)
+    refused("a service that cannot be reached says so", blind, .Offline)?
+    refused("a service that cannot be reached says so", far, .Offline)?
+    Stage.refuse(true)
+    let shut = nothing_found(Shelf.known())
+    Stage.refuse(false)
+    refused("a key that is not taken is said to be one", shut, .Login)?
+}

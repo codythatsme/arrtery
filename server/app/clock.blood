@@ -1,0 +1,77 @@
+namespace app
+
+/// What time it is. Everything that is remembered or compared uses this one, so a test can let a week pass.
+pub shareable service Now {
+    /// Seconds since 1970.
+    fn seconds() -> u64
+    /// Seconds since arrtery started. Setting the machine's clock does not change it: a small computer begins its day in
+    /// 1970 and finds out later.
+    fn running() -> u64
+    /// How many seconds the clocks on the walls here are ahead of UTC just now.
+    fn zone() -> i64
+    /// And how many it was at another moment. In summer it is another number than in winter.
+    fn zone_at(seconds: u64) -> i64
+}
+
+/// `file` is empty, or the mock server's clock: `+3600` is an hour from now, `=1798135200` is exactly then. It is
+/// read each time, because the mock server moves it whenever a test says so. A second number says how much of that is no time
+/// that passed: somebody set the clock.
+pub layer Now.Of(file: str): Now needs { std.sys.Clock, std.sys.Fs } {
+    let began: u64 = passed(file)
+    fn seconds() -> u64 { seconds_by(file) }
+    fn running() -> u64 { since(began, passed(file)) }
+    fn zone() -> i64 { offset_at(seconds_by(file)) }
+    fn zone_at(seconds: u64) -> i64 { offset_at(seconds) }
+}
+
+fn offset_at(seconds: u64) -> i64 needs { std.sys.Clock } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: std.num.min(seconds, 100_000_000_000).to_i64() * 1_000_000_000 }) ?? 0 }
+
+/// Days since 1970, as the people here count them.
+fn day_at(seconds: u64) -> u64 needs { Now } { std.num.max(seconds.to_i64() + Now.zone_at(seconds), 0).to_u64() / 86_400 }
+/// The moment at which such a day began. The clocks may have changed since.
+fn midnight_of(day: u64) -> u64 needs { Now } {
+    let near = std.num.max((day * 86_400).to_i64() - Now.zone(), 0).to_u64()
+    std.num.max((day * 86_400).to_i64() - Now.zone_at(near), 0).to_u64()
+}
+/// What was watched, by the day on which people went to sit down.
+fn by_day(all: Vec<store.Quarter>) -> Map<u64, DaySaid> needs { Now } {
+    let ms: Map<u64, (u64, u64)> = Map.new()
+    for w in all {
+        let day = day_at(w.at)
+        let had = ms.lookup(day) ?? (0, 0)
+        ms.insert(day, (had.0 + w.ms, had.1 + w.plays))
+    }
+    let out: Map<u64, DaySaid> = Map.new()
+    for day in ms.keys() { if ms.lookup(day) is .Some((m, n)) { out.insert(day, DaySaid { day: day_text(day), minutes: m / 60_000, plays: n }) } }
+    out
+}
+
+fn real_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+fn seconds_by(file: str) -> u64 needs { std.sys.Clock, std.sys.Fs } {
+    let real = real_seconds()
+    if file.is_empty() { real } else { shifted(real, std.sys.Fs.read_text(file) ?? "") }
+}
+/// How much time has passed since some moment that stays the same, in nanoseconds. With the mock server's clock it goes by that one
+/// alone: two clocks begin their seconds at different moments, so their sum would now and then go back by one.
+fn passed(file: str) -> u64 needs { std.sys.Clock, std.sys.Fs } {
+    if file.is_empty() { return std.sys.Clock.now() }
+    let line = std.sys.Fs.read_text(file) ?? ""
+    let at = shifted(real_seconds(), line).to_i64() - set_by(line)
+    std.num.clamp(at, 0, 9_000_000_000).to_u64() * 1_000_000_000
+}
+fn since(began: u64, now: u64) -> u64 { (now - std.num.min(now, began)) / 1_000_000_000 }
+
+fn set_by(line: str) -> i64 {
+    let words = line.trim().split(" ")
+    std.num.parse_i64((words.get_cloned(1) ?? "").split(".")[0]) ?? 0
+}
+fn shifted(real: u64, line: str) -> u64 {
+    let text = line.trim()
+    let whole = text.split(".")[0]      // the mock server writes thousandths too
+    let n = std.num.parse_i64(arrtery.cut(whole, 1, whole.len())) ?? 0
+    if n < 0 { return real }
+    if text.starts_with("=") { return if n > 0 { n.to_u64() } else { real } }
+    let by = std.num.min(n, 100_000_000_000)
+    let there = if text.starts_with("-") { real.to_i64() - by } else { real.to_i64() + by }
+    if there > 0 { there.to_u64() } else { 0 }
+}

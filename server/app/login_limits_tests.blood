@@ -1,0 +1,43 @@
+namespace app
+
+fn rowan() -> LoginClient { LoginClient { name: "Rowan" } }
+
+test "a few wrong tries cost nothing, and then each costs more, up to a minute" {
+    let s = LoginDelay {}
+    let waits: Vec<u64> = []
+    for _ in 0..13 {
+        s = s.after_wrong(1_000, FOR_ONE)
+        waits.push(s.wait(1_000))
+    }
+    assert waits == [0, 0, 0, 0, 0, 2, 4, 8, 16, 32, 60, 60, 60]
+    assert s.wait(1_059) == 1 && s.wait(1_060) == 0
+    // A quarter of an hour without one, and it begins again.
+    assert s.after_wrong(1_000 + FORGOTTEN_AFTER - 1, FOR_ONE).wrong == 14
+    assert s.after_wrong(1_000 + FORGOTTEN_AFTER, FOR_ONE).wrong == 1
+}
+
+test "whoever knows a browser gets in while a stranger keeps trying" {
+    provide { std.sys.Random.Live, LoginLimits.Remembered } {
+        for _ in 0..20 { LoginLimits.wrong(rowan(), 1_000) }
+        assert LoginLimits.wait(rowan(), 1_000) == 60
+        assert LoginLimits.wait(LoginClient { name: "ROWAN" }, 1_000) == 60
+        assert LoginLimits.wait(LoginClient { name: "somebody else" }, 1_000) == 0
+        assert LoginLimits.wait(LoginClient { name: "Rowan", browser: "b7" }, 1_000) == 0
+        // That browser is counted too, by itself.
+        for _ in 0..6 { LoginLimits.wrong(LoginClient { name: "Rowan", browser: "b7" }, 1_000) }
+        assert LoginLimits.wait(LoginClient { name: "Rowan", browser: "b7" }, 1_000) == 2
+        assert LoginLimits.wait(LoginClient { name: "Rowan", browser: "b8" }, 1_000) == 0
+        LoginLimits.right(rowan())
+        assert LoginLimits.wait(rowan(), 1_000) == 0
+    }
+}
+
+test "another name each time is slowed down as well, and takes no more memory than so much" {
+    provide { std.sys.Random.Live, LoginLimits.Remembered } {
+        for i in 0..31 { LoginLimits.wrong(LoginClient { name: "name $i" }, 1_000) }
+        assert LoginLimits.wait(LoginClient { name: "a new one" }, 1_000) == 2
+        for i in 0..2_000 { LoginLimits.wrong(LoginClient { name: "other $i" }, 1_001 + i) }
+        assert LoginLimits.wait(LoginClient { name: "a new one" }, 3_000) == 5
+        assert LoginLimits.wait(LoginClient { name: "Rowan", browser: "b7" }, 3_000) == 0
+    }
+}

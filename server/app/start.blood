@@ -1,15 +1,15 @@
 namespace app
 
 pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
-    let told = cli.try_parse_env_as<Told>("arrtery", "arrtery $VERSION") catch { u => {
+    let told = cli.try_parse_env_as<Command>("arrtery", "arrtery $VERSION") catch { u => {
         // Below a command it would name what only running takes, and the command refuses it.
         if u.kind is .Help { .. } { u.message = without_globals(u.message) }
         return cli.report(move u)
     } }
     let runs = told is .Run { .. }
     do_as_told(told, development) catch {
-        Hitch { said } => {
-            if runs { problem(said) } else { std.sys.Stdio.eprintln(said) }
+        StartupError { said } => {
+            if runs { log_error(said) } else { std.sys.Stdio.eprintln(said) }
             1
         }
     }
@@ -24,34 +24,34 @@ fn without_globals(page: str) -> str {
     "${arrtery.cut(page, 0, from)}${arrtery.cut(rest, std.num.min(end + 1, rest.len()), rest.len())}"
 }
 
-fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { Hitch } {
+fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     // First of all: on Linux a signal ends the process if it reaches a thread begun before this.
-    let signals = std.sys.Signals.open([.Int, .Term]) catch { e => fail Hitch { said: "This machine does not let arrtery hear when to stop: $e." } }
+    let signals = std.sys.Signals.open([.Int, .Term]) catch { e => fail StartupError { said: "Cannot handle stop signals: $e" } }
     defer std.sys.Signals.close(move signals) ?? ()
     let lock = take_home(s.home)?
     defer std.sys.Fs.close_quiet(move lock)
-    let site = Site.open(s.web) catch { Hitch { said } => {
-        problem(said)
+    let site = Site.open(s.web) catch { StartupError { said } => {
+        log_error(said)
         Site.of(s.web, Listing { scripts: [], files: [] }, "")
     } }
     try {
-        provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.Lines(s.reach, s.paper), native.Disk.Real, http.SseHub.Memory(.{}), Tries.Remembered } {
+        provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate), native.Disk.Real, http.SseHub.Memory(.{}), LoginLimits.Remembered } {
             ready_database(s.home)?
             // The inner ones stand before everything else: whatever is to be changed anywhere comes by them. (Blood 0.0.19 loses its
             // way when there are more than so many in one list.)
-            provide { Modest, Strings.In(s.strings), MockServerDisk(s.room), Looking.Said(s.dry_run) } {
-                provide { HandsOff(s.home), HandsOffDisk(s.home), OnlyAsks, OnlyTries } { serve(s, site, signals)? }
+            provide { SmallBuffers, FaultInjection.In(s.faults), MockServerDisk(s.room), DryRun.Said(s.dry_run) } {
+                provide { ReadOnlyFs(s.home), ReadOnlyDisk(s.home), ReadOnlyWeb, ReadOnlyTcp } { serve(s, site, signals)? }
             }
         }
     } catch {
-        native.DbTrouble { why, said } => fail Hitch { said: if why == .Damaged { "$said ${way_back(s.home)}" } else { said } }
-        std.sys.IoError { kind, .. } => fail Hitch { said: "arrtery cannot go on: $kind." }
+        native.DbError { why, said } => fail StartupError { said: if why == .Damaged { "$said ${way_back(s.home)}" } else { said } }
+        std.sys.IoError { kind, .. } => fail StartupError { said: "Unexpected error: $kind" }
         _ => ?
     }
 }
 
-/// Makes the folder, and holds a lock in it for as long as arrtery runs: two at once would order everything twice.
-fn take_home(home: str) -> std.os.Fd needs { std.sys.Fs } fails { Hitch } {
+/// Makes the folder, and holds a lock in it for as long as arrtery runs: two at once would download everything twice.
+fn take_home(home: str) -> std.os.Fd needs { std.sys.Fs } fails { StartupError } {
     try {
         if !std.sys.Fs.exists(home)? {
             std.sys.Fs.make_dir_all(std.path.parent(home) ?? "/")?
@@ -62,14 +62,14 @@ fn take_home(home: str) -> std.os.Fd needs { std.sys.Fs } fails { Hitch } {
         std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
         lock
     } catch {
-        std.sys.IoError { kind: .WouldBlock, .. } => fail Hitch { said: "Another arrtery is using $home. Stop that one first." }
-        e => fail Hitch { said: "arrtery cannot use its folder $home: ${e.kind}." }
+        std.sys.IoError { kind: .WouldBlock, .. } => fail StartupError { said: "Another arrtery is using $home. Stop it first." }
+        e => fail StartupError { said: "Cannot use data folder $home: ${e.kind}" }
     }
 }
 
 /// Lays out an empty database. Anything else is left as it is: this arrtery would not know what is in it.
-fn ready_database(home: str) needs { native.Db, native.C } fails { Hitch, native.DbTrouble } {
-    if !store.is_empty()? && !store.is_laid_out()? { fail Hitch { said: "$home/arrtery.db is not a database that this arrtery can use, and nothing in it was changed." } }
+fn ready_database(home: str) needs { native.Db, native.C } fails { StartupError, native.DbError } {
+    if !store.is_empty()? && !store.is_laid_out()? { fail StartupError { said: "$home/arrtery.db is not compatible with this version. Nothing was changed." } }
     store.lay_out()?
 }
 
@@ -87,16 +87,16 @@ fn whereabouts(listens: u32, port: u16, mine: str) -> str {
     let here = "http://localhost:$port"
     if listens == http.LOOPBACK { return here }
     if listens != 0 { return "http://${listens / 16_777_216}.${listens / 65_536 % 256}.${listens / 256 % 256}.${listens % 256}:$port" }
-    if mine.is_empty() { here } else { "$here, or http://$mine:$port from another machine," }
+    if mine.is_empty() { here } else { "$here and http://$mine:$port" }
 }
 
 /// So many work, and so many more may wait before the next is told to come back later.
-fn workers(n: u64, waiting: u64) -> http.WorkerPool needs { std.tasks.Tasks } fails { Hitch } {
+fn workers(n: u64, waiting: u64) -> http.WorkerPool needs { std.tasks.Tasks } fails { StartupError } {
     let config = http.WorkerConfig { workers: std.num.min(n, http.WorkerPool.max_workers()), max_response_bytes: LARGEST, offload: http.OffloadOptions { max_in_flight: n + waiting, retry_after_secs: .Some(2) } }
-    http.WorkerPool.new(config) catch { _ => fail Hitch { said: "This machine does not give arrtery enough threads." } }
+    http.WorkerPool.new(config) catch { _ => fail StartupError { said: "Cannot start enough threads." } }
 }
 
-fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Db, native.Disk, Strings, arrtery.Web, arrtery.Line, http.SseHub, Tries, Looking } fails { Hitch, native.DbTrouble } {
+fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Db, native.Disk, FaultInjection, arrtery.Web, arrtery.Tcp, http.SseHub, LoginLimits, DryRun } fails { StartupError, native.DbError } {
     let pool = workers(4, 64)?
     defer pool.release()
     // Somebody trying a connection waits up to twenty seconds, and a disk that went away can keep a worker for longer.
@@ -105,7 +105,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     // One, because each needs 64 MB and all of a processor.
     let secret_pool = workers(1, 24)?
     defer secret_pool.release()
-    let asks: std.sync.Channel<bench.Ask> = std.sync.Channel.new(16)
+    let asks: std.sync.Channel<dev_requests.Ask> = std.sync.Channel.new(16)
     defer std.sync.Channel.release(move asks)
     let config = http.Config { write_ms: SLOWEST_MS, queue_at_cap: true }
     let began = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
@@ -114,14 +114,14 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     read_looking()?
     let ownerless = store.owner()? is .None
     let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: s.address, port: s.port, max_conns: CONNECTIONS, drain_ms: DRAIN_MS, config }) catch { e =>
-        fail Hitch { said: "arrtery cannot listen on port ${s.port}: ${e.kind}. If another program has it, choose one with --port or ARRTERY_PORT." }
+        fail StartupError { said: "Cannot listen on port ${s.port}: ${e.kind}. Set another with --port or ARRTERY_PORT." }
     }
     defer handle.release()
-    note("arrtery $VERSION${if s.development { ", for development," } else { "" }} is at ${whereabouts(s.address, handle.port(), native.my_address())} and keeps its things in ${s.home}")
-    if Looking.only() { note("$ONLY_LOOKS${if Looking.fixed() { ", set by --only-look" } else { "" }}") }
-    if ownerless { note("It has no owner yet. Open that address in a browser within the hour and make it yours. After that it has to be restarted first.") }
+    log_info("arrtery $VERSION${if s.development { " (development)" } else { "" }} listening at ${whereabouts(s.address, handle.port(), native.my_address())}, data in ${s.home}")
+    if DryRun.only() { log_info("$DRY_RUN_TEXT${if DryRun.fixed() { ", set by --only-look" } else { "" }}") }
+    if ownerless { log_info("No owner yet. Open that address in a browser within an hour. After that, restart arrtery first.") }
     let keys = keys_for(s.mock, s.keyless)
-    provide { ToMock(s.mock), Brought.These(keys), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), Errands.Handed, Peeks.Kept, Searches.Remembered, Doings.Remembered, Calls.Kept, Desks.Kept, Lines.Kept, Finds.Kept, Texts.Kept, Company.Kept, store.Glances.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), Desk(site, Here { home: s.home.clone(), mock: s.mock.clone(), media: s.media.clone(), build: build_said(details(myself()), native.about()), how_to_update: how_to_update(std.sys.Env.snapshot()) }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
+    provide { ToMock(s.mock), BundledKeys.These(keys), Now.Of(s.clock_file), ChangeFeed.At(handle), Pages.Listening, Roots.Watched, PendingSignIns.Kept, CrashGuard.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), LibrarySignals.Handed, FolderChecks.Kept, Searches.Remembered, LibraryProgressStore.Remembered, TaskSignals.Kept, DownloaderStates.Kept, SourceQueues.Kept, OfferCache.Kept, SubtitleOffers.Kept, ActiveStreams.Kept, store.TitleSummaries.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), ApiHandler(site, ServerContext { home: s.home.clone(), mock: s.mock.clone(), media: s.media.clone(), build: build_said(details(myself()), native.about()), how_to_update: how_to_update(std.sys.Env.snapshot()) }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), LaneWorkers(.Slow, slow_pool), LaneWorkers(.Secret, secret_pool), PublicPages(site, s.development), http.Ticker.None, http.PipeLane.None } {
     // By itself, because what stands beside it would have its time shifted twice.
     provide { MockClock(s.clock_file) } {
         let stopping: std.sync.Channel<bool> = std.sync.Channel.new(1)
@@ -133,10 +133,10 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             let working = fork { pool.run() }
             let slowly = fork { slow_pool.run() }
             let secretly = fork { secret_pool.run() }
-            let asking = fork { bench.work(asks) }
+            let asking = fork { dev_requests.work(asks) }
             let shows = fork { watch("tv") }
             let films = fork { watch("films") }
-            let minding = fork { mind(s.home) }
+            let crash_guard = fork { mind(s.home) }
             let library = fork { tend_library(s.development, s.home) }
             let fetching = fork { fetch_things(s.home, s.development) }
             let company = fork { keep_company(s.development, s.home) }
@@ -153,10 +153,10 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             native.hang_up()
             asks.close()
             Roots.close()
-            Minding.close()
-            Errands.close()
-            Calls.close()
-            Company.close()
+            CrashGuard.close()
+            LibrarySignals.close()
+            TaskSignals.close()
+            ActiveStreams.close()
             pool.close()
             slow_pool.close()
             secret_pool.close()
@@ -166,7 +166,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             secretly.join_ok()
             shows.join_ok()
             films.join_ok()
-            minding.join_ok()
+            crash_guard.join_ok()
             library.join_ok()
             fetching.join_ok()
             company.join_ok()
@@ -174,10 +174,10 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             stopped.close()
             insisting.join_ok()
             store.end_run()?
-            if !trouble.is_empty() { fail Hitch { said: "The web server stopped: $trouble." } }
+            if !trouble.is_empty() { fail StartupError { said: "Web server stopped: $trouble" } }
         }
     } }
-    note("arrtery has stopped")
+    log_info("arrtery stopped")
 }
 
 /// A disk that hangs holds whoever asked it something, for as long as it likes, and so does an extension that takes a
@@ -187,7 +187,7 @@ const PATIENCE_NS: u64 = 3_000_000_000
 fn insist(stopping: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
     let _ = stopping.recv() ?? true
     if stopped.recv_timeout(PATIENCE_NS) is .Err(.Timeout) {
-        problem("A disk or somebody outside does not answer, so arrtery stops without waiting for it.")
+        log_error("A disk or connection is not responding, stopping without it")
         std.sys.Process.exit(0)
     }
 }

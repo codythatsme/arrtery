@@ -1,0 +1,91 @@
+/// The mock server of this test, and what it is told: docs/mock-server.md.
+///
+///     mock("titles/copperwing").num("tmdb")
+///     mock_set("posts", "{title: copperwing, trouble: dead}")
+///     mock_delete("watching")
+namespace tests
+
+/// Begins a mock server of its own, and an arrtery that has not been started. `flags` are those of tools/mock, such as
+/// "--lively". Most tests begin with `arrtery()` or something larger.
+pub fn start_mock(flags: [str]) needs { Effects } {
+    make_folder("arrtery-e2e-")
+    std.sys.Fs.make_dir_all("${folder()}/mock") ?? ()
+    let c = std.sys.command("python3")
+    c.args = ["${root()}/tools/mock", "--port", "0", "--home", "${folder()}/mock", "--with", "${std.sys.Process.pid()}"]
+    for f in flags { c.args.push(f.clone()) }
+    let log = "${folder()}/mock.log"
+    let _ = TestEnv.begin("mock", c, log)
+    let end = tick() + 20_000 * slowly()
+    loop {
+        let said = read_text(log)
+        // Its first line is "mock http://127.0.0.1:51234/mock", once it can answer.
+        if said.starts_with("mock ") && said.contains("\n") {
+            TestEnv.note("mock", said.lines()[0]["mock ".len()..].clone().replace("/mock", ""))
+            break
+        }
+        if TestEnv.over("mock").is_some() || tick() > end { give_up("the mock server did not start: $said") }
+        rest(20)
+    }
+    mkdir(films())
+    mkdir(tv())
+    // The runner gives it the name of the test, and says where it is.
+    TestEnv.note("kept", "${root()}/out/e2e/${std.sys.Process.pid()}")
+    // From now on it clears the folder away when the test ends without doing so. A server that is started comes on top.
+    let _ = mock_set("guard", "{folder: ${quoted(folder())}, keep: ${quoted(TestEnv.noted("kept"))}}")
+    std.sys.Stdio.eprintln("kept in out/e2e/${std.sys.Process.pid()}")
+}
+
+/// Where it answers, such as "http://127.0.0.1:51234".
+pub fn mock_address() -> str needs { Effects } { TestEnv.noted("mock") }
+pub fn mock_port() -> u16 needs { Effects } { port_in(mock_address()) }
+pub fn port_in(address: str) -> u16 {
+    (std.num.parse_u64(last_of(address.split(":")).split("/").get_cloned(0) ?? "") ?? 0).to_u16()
+}
+
+/// What it says of something.
+pub fn mock(path: str) -> Json needs { Effects } { mock_answers("GET", path, "") }
+/// Pulls one of its strings.
+pub fn mock_set(path: str, body: str) -> Json needs { Effects } { mock_answers("POST", path, body) }
+/// Takes something back.
+pub fn mock_delete(path: str) -> Json needs { Effects } { mock_answers("DELETE", path, "") }
+fn mock_answers(method: str, path: str, body: str) -> Json needs { Effects } {
+    let ask = Ask { method: method.clone(), path: "/mock/$path" }
+    if body != "" { ask.body = std.bytes.of_str(json(body).encode()) }
+    let a = call(mock_port(), ask)
+    if a.status != 200 { wrong("the mock server says to $method $path $body: ${a.shortly()}"); return .Null }
+    a.json()
+}
+
+/// So much time passes: "6h", "90m", "2d".
+pub fn advance_clock(much: str) needs { Effects } { let _ = mock_set("clock", "{advance: '$much'}") }
+/// What time it is there, in seconds.
+pub fn mock_now() -> i64 needs { Effects } { mock("clock").num("now") }
+/// `trouble("newznab", "how: slow, seconds: 25")`
+pub fn trouble(service: str, how: str) needs { Effects } { let _ = mock_set("trouble", "{service: '$service', $how}") }
+pub fn no_trouble() needs { Effects } { let _ = mock_delete("trouble") }
+/// `address`, `key`, and whatever else that service needs.
+pub fn key_of(service: str) -> Json needs { Effects } { mock("").at("services/$service") }
+
+/// What the server asked a service, oldest first: those whose address has `path` in it.
+pub fn asked(service: str, path: str) -> Vec<Json> needs { Effects } { asked_since(service, path, 0) }
+/// The same without the first ones. `n` is the number of each.
+pub fn asked_since(service: str, path: str, since: i64) -> Vec<Json> needs { Effects } {
+    mock("requests?path=${in_url(path)}&since=$since${if service == "" { "" } else { "&service=$service" }}").all("")
+}
+/// The number of the last question that anybody was asked.
+pub fn last_asked() -> i64 needs { Effects } { mock("requests").num("-1/n") }
+/// The server asked only for what the mock server has. Something else means a wrong address, or a gap in the mock server.
+pub fn no_strangers() needs { Effects } {
+    let odd = mock("requests?unknown=1").rows("", "method | service | host | path")
+    if odd.len() > 0 { wrong("arrtery asked for what the mock server does not have: ${std.text.join(odd, ", ")}") }
+}
+
+/// A text as it stands in an address.
+pub fn in_url(text: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(text) {
+        let plain = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b is '-' | '_' | '.' | '~'
+        if plain { out.push(std.text.from_scalar(b.to_u32())) } else { out.push("%${std.text.upper(std.enc.hex_str([b]))}") }
+    }
+    out
+}

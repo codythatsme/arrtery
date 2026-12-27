@@ -3,29 +3,29 @@
 namespace plex
 
 /// `servers`: also find the servers of whoever signed in, one `Earned` for each. Otherwise only the token.
-pub layer Door(kit: arrtery.Kit, servers: bool): arrtery.SignIn needs { arrtery.Web } {
-    fn open() -> arrtery.Door fails { arrtery.Snag } {
-        let a = arrtery.Web.send(arrtery.Ask { method: "POST", url: "https://plex.tv/api/v2/pins?strong=true", headers: headers(kit, ""), changes: false })?
+pub layer Door(config: arrtery.PartConfig, servers: bool): arrtery.SignIn needs { arrtery.Web } {
+    fn open() -> arrtery.SignInPage fails { arrtery.Problem } {
+        let a = arrtery.Web.send(arrtery.WebRequest { method: "POST", url: "https://plex.tv/api/v2/pins?strong=true", headers: headers(config, ""), changes: false })?
         if a.status != 201 && a.status != 200 { fail refusal(a.status, "plex.tv") }
         let doc = document(a, "plex.tv")?
         let (id, code) = (arrtery.text(doc.root(), "id"), arrtery.text(doc.root(), "code"))
-        if id.is_empty() || code.is_empty() { fail snag(.Unclear, "plex.tv did not start a sign-in") }
+        if id.is_empty() || code.is_empty() { fail problem(.Unclear, "plex.tv did not start a sign-in") }
         let about = arrtery.query([
-            arrtery.Pair { key: "clientID", value: headers(kit, "")[3].value.clone() }
+            arrtery.Pair { key: "clientID", value: headers(config, "")[3].value.clone() }
             arrtery.Pair { key: "code", value: code }
             arrtery.Pair { key: "context[device][product]", value: "arrtery" }
         ])
-        arrtery.Door { url: "https://app.plex.tv/auth#$about", ticket: id }
+        arrtery.SignInPage { url: "https://app.plex.tv/auth#$about", ticket: id }
     }
-    fn passed(ticket: str) -> Option<Vec<arrtery.Earned>> fails { arrtery.Snag } {
-        let _ = std.num.parse_u64(ticket) ?? fail snag(.Login, "Unknown sign-in. Start again.")
-        let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/pins/$ticket", headers: headers(kit, ""), changes: false })?
-        if a.status == 404 { fail snag(.Login, "Sign-in expired. Start again.") }
+    fn passed(ticket: str) -> Option<Vec<arrtery.SignInResult>> fails { arrtery.Problem } {
+        let _ = std.num.parse_u64(ticket) ?? fail problem(.Login, "Unknown sign-in. Start again.")
+        let a = arrtery.Web.send(arrtery.WebRequest { url: "https://plex.tv/api/v2/pins/$ticket", headers: headers(config, ""), changes: false })?
+        if a.status == 404 { fail problem(.Login, "Sign-in expired. Start again.") }
         if a.status != 200 { fail refusal(a.status, "plex.tv") }
         let token = arrtery.text(document(a, "plex.tv")?.root(), "authToken")
         if token.is_empty() { return .None }
-        if !servers { return .Some([arrtery.Earned { settings: [arrtery.Pair { key: "token", value: token }] }]) }
-        .Some(servers_of(kit, token)?)
+        if !servers { return .Some([arrtery.SignInResult { settings: [arrtery.Pair { key: "token", value: token }] }]) }
+        .Some(servers_of(config, token)?)
     }
 }
 
@@ -33,12 +33,12 @@ pub layer Door(kit: arrtery.Kit, servers: bool): arrtery.SignIn needs { arrtery.
 struct Way { url: str, near: bool }
 
 /// The servers this person owns, each with an address that answers from here if there is one.
-fn servers_of(kit: arrtery.Kit, token: str) -> Vec<arrtery.Earned> needs { arrtery.Web } fails { arrtery.Snag } {
-    let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/resources?includeHttps=1", headers: headers(kit, token), changes: false })?
+fn servers_of(config: arrtery.PartConfig, token: str) -> Vec<arrtery.SignInResult> needs { arrtery.Web } fails { arrtery.Problem } {
+    let a = arrtery.Web.send(arrtery.WebRequest { url: "https://plex.tv/api/v2/resources?includeHttps=1", headers: headers(config, token), changes: false })?
     if a.status != 200 { fail refusal(a.status, "plex.tv") }
     let doc = document(a, "plex.tv")?
-    let answering: Vec<arrtery.Earned> = []
-    let silent: Vec<arrtery.Earned> = []
+    let answering: Vec<arrtery.SignInResult> = []
+    let silent: Vec<arrtery.SignInResult> = []
     let i = 0u64
     while doc.root().at(i) is .Some(d) {
         i += 1
@@ -46,18 +46,18 @@ fn servers_of(kit: arrtery.Kit, token: str) -> Vec<arrtery.Earned> needs { arrte
         let machine = arrtery.text(d, "clientIdentifier")
         let ways = ways_to(d)
         let own = arrtery.text(d, "accessToken")
-        let found = ways.find_index { w => is_here(kit, w.url, machine) }
+        let found = ways.find_index { w => is_here(config, w.url, machine) }
         let name = arrtery.text(d, "name")
         if own.is_empty() { own = token.clone() }
         if found is .Some(n) {
-            answering.push(arrtery.Earned { name: if ways[n].near { name } else { "$name (only by way of the internet)" }, settings: way_in(ways[n].url, own) })
+            answering.push(arrtery.SignInResult { name: if ways[n].near { name } else { "$name (only by way of the internet)" }, settings: way_in(ways[n].url, own) })
         } else {
             // The address Plex gives is still the best guess. Trying it says what is wrong.
-            silent.push(arrtery.Earned { name: "$name (does not answer from here)", settings: way_in(if ways.is_empty() { "" } else { ways[0].url.clone() }, own) })
+            silent.push(arrtery.SignInResult { name: "$name (does not answer from here)", settings: way_in(if ways.is_empty() { "" } else { ways[0].url.clone() }, own) })
         }
     }
     answering.append_cloned(silent)
-    if answering.is_empty() { fail snag(.Setup, "This account owns no server. Sign in with the one that does.") }
+    if answering.is_empty() { fail problem(.Setup, "This account owns no server. Sign in with the one that does.") }
     answering
 }
 
@@ -83,8 +83,8 @@ fn ways_to(d: std.json.DocNode) -> Vec<Way> {
 
 /// Whether that very server answers there. Another one may live at the same address in this home, so it is asked who
 /// it is before it is sent a token.
-fn is_here(kit: arrtery.Kit, url: str, machine: str) -> bool needs { arrtery.Web } {
-    let a = arrtery.Web.send(arrtery.Ask { url: "$url/identity", headers: headers(kit, ""), wait_ms: 3_000, changes: false }) ?? return false
+fn is_here(config: arrtery.PartConfig, url: str, machine: str) -> bool needs { arrtery.Web } {
+    let a = arrtery.Web.send(arrtery.WebRequest { url: "$url/identity", headers: headers(config, ""), wait_ms: 3_000, changes: false }) ?? return false
     let doc = document(a, "Plex") ?? return false
     let .Some(m) = doc.root().get("MediaContainer") else { return false }
     a.status == 200 && !machine.is_empty() && arrtery.text(m, "machineIdentifier") == machine

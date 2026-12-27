@@ -25,7 +25,7 @@ test "a file is private, kept in WAL and flushed right" {
                 assert tx.value<u64>(sql"PRAGMA checkpoint_fullfsync")? == 1
             }?
             // A reader cannot write, even when asked to.
-            assert (try value<i64>(sql"INSERT INTO films(name) VALUES ('x') RETURNING id")) is .Err(DbTrouble { why: .Wrong, .. })
+            assert (try value<i64>(sql"INSERT INTO films(name) VALUES ('x') RETURNING id")) is .Err(DbError { why: .Wrong, .. })
             assert write { mut tx => tx.value<i64>(sql"INSERT INTO films(name) VALUES ('x') RETURNING id")? }? == 1
         }
         // Closing folded the log back into the file.
@@ -38,7 +38,7 @@ test "a file is private, kept in WAL and flushed right" {
         provide { Db.Open("$dir/b.db", .{}) } { assert count()? == 1 && mode_of("$dir/b.db")? == 384 }
         provide { Db.Open(path, read_only: true) } {
             assert count()? == 1
-            assert (try run(sql"DELETE FROM films")) is .Err(DbTrouble { why: .Wrong, .. })
+            assert (try run(sql"DELETE FROM films")) is .Err(DbError { why: .Wrong, .. })
         }
     }
 }
@@ -55,8 +55,8 @@ test "what cannot be opened says why" {
         assert opening("$dir/junk.db") == .Some(.Damaged)
     }
 }
-fn opening(path: str) -> Option<DbWhy> needs { C } {
-    try { provide { Db.Open(path, .{}) } { .None } } catch { DbTrouble { why, .. } => .Some(why) }
+fn opening(path: str) -> Option<DbErrorKind> needs { C } {
+    try { provide { Db.Open(path, .{}) } { .None } } catch { DbError { why, .. } => .Some(why) }
 }
 
 test "two read while one writes, and every read adds up" {
@@ -91,7 +91,7 @@ fn sevens(done: std.sync.Atomic<bool>) -> bool needs { Db } {
             }?
         }
         true
-    } catch { DbTrouble { .. } => false }
+    } catch { DbError { .. } => false }
 }
 /// How often it looked, or 0 when something did not add up.
 fn watch(done: std.sync.Atomic<bool>) -> u64 needs { Db } {
@@ -112,7 +112,7 @@ fn watch(done: std.sync.Atomic<bool>) -> u64 needs { Db } {
             if !agree { return 0 }
             if last { break looks }
         }
-    } catch { DbTrouble { .. } => 0 }
+    } catch { DbError { .. } => 0 }
 }
 
 test "many tasks write at once and none is lost" {
@@ -145,11 +145,11 @@ test "what a write has read stays true until it ends" {
         }
     }
 }
-fn meddle(path: str) -> Option<DbWhy> needs { C } {
-    try { provide { Db.Open(path, wait_ms: 50) } { let _ = run(sql"UPDATE n SET v = 100")? } } catch { DbTrouble { why, .. } => return .Some(why) }
+fn meddle(path: str) -> Option<DbErrorKind> needs { C } {
+    try { provide { Db.Open(path, wait_ms: 50) } { let _ = run(sql"UPDATE n SET v = 100")? } } catch { DbError { why, .. } => return .Some(why) }
     .None
 }
-fn add_one() needs { Db } fails { DbTrouble } {
+fn add_one() needs { Db } fails { DbError } {
     write { mut tx =>
         let v = tx.value<i64>(sql"SELECT v FROM n")?
         let _ = tx.run(sql"UPDATE n SET v = ${v + 1}")?
@@ -172,7 +172,7 @@ test "a backup is whole, private, and taken while others write" {
                 backup(to)?
             }?
             assert count()? == 301
-            assert (try backup("$dir/no/such/copy.db")) is .Err(DbTrouble { why: .Broken, .. })
+            assert (try backup("$dir/no/such/copy.db")) is .Err(DbError { why: .Broken, .. })
         }
         assert mode_of(to)? == 384 && !std.sys.Fs.exists("$to.part")?
         provide { Db.Open(to, .{}) } {

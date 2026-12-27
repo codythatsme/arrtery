@@ -1,0 +1,110 @@
+/// arrtery is killed at every place in its code that has a name, and at any moment, all the way from a request to a file in its
+/// place with its subtitles beside it, whether it came from Usenet or as a torrent. After each death it is looked at at once:
+/// whatever it says then has to be true. What has to be so in the end is `Life.ends_well`.
+///
+///     ARRTERY_SEED=42 ./dev e2e -k "at any moment"       the same moments again
+///     ARRTERY_LONG=1 ./dev e2e -k "at any moment"        ten times as many of them
+namespace tests
+
+fn from_everywhere() -> Household { Household { seconds: 4, sites: "newznab torznab", grabbers: "sabnzbd qbittorrent" } }
+/// Every other film is to be had as a torrent only.
+fn on_usenet_and_torrents(all: [str]) needs { Effects } {
+    for i in 0..all.len() { posts_of(all[i], if i % 2 == 0 { "{sites: [newznab]}" } else { "{sites: [tide]}" }) }
+}
+/// All that come when they are asked for.
+fn every_film_that_comes() -> Vec<str> needs { Effects } {
+    mock("titles").those("", "kind=film").map({ t => t.text("key") }).filter({ k => !(k is "tomorrows-bread" | "paper-astronaut" | "o" | "harbour-nine-2017") })
+}
+
+/// Films that only have to be renamed, or are given a second name because they are still shared.
+test "killed at every place that has a name" { provide { TestEnv.Set } {
+    let l = begin_crash_run(from_everywhere(), ["en"])
+    // Where a start takes a second, which is ten here, a film is done in each life, and there are more lives than SOME_FILMS.
+    l.films_left = SOME_FILMS.to_vec()
+    for f in every_film_that_comes() { if !l.films_left.contains(f) { l.films_left.push(f.clone()) } }
+    on_usenet_and_torrents(l.films_left)
+    for _ in 0..2 { l.request_more() }
+    l.arrives(20)
+    let want: Vec<str> = []
+    for p in ["download.open", "download.asked", "download.held", "download.leaving", "download.closed", "site.find", "site.fetch", "job.put", "job.drop", "filing.begin", "filing.finish", "disk.folder", "disk.rename", "disk.link", "disk.remove"] {
+        want.push("before $p")
+        want.push("after $p")
+    }
+    // The last of them is tidying up, a moment after the film is here.
+    let _ = eventually("each place to be passed: $want", 20) { => places_not_among(want, places_passed()).is_empty() }
+    // Each of them lives through many of the places that come after it.
+    let known = places_passed()
+    for place in known { l.die(place, 40) }
+    assert "${places_not_among(known, l.deaths)}" == "[]"
+    assert "${places_not_among(l.deaths, known)}" == "[]"
+    l.ends_well(90)
+} }
+fn places_not_among(some: [str], all: [str]) -> Vec<str> { some.to_vec().filter({ p => !all.to_vec().contains(p) }) }
+
+/// Episodes that have to be copied, so that there is something half done.
+test "killed at every place of a copy" { provide { TestEnv.Set } {
+    let l = begin_crash_run(Household { seconds: 4, always: "apart\nslow 200" }, [])
+    l.episodes = true
+    small_copies()
+    posts_of("kettle-and-co", "{trouble: dead}")
+    for i in 0..24 {
+        let (season, episode) = (1 + i / 8, 1 + i % 8)
+        // Two of each: one that arrtery was at three times in a row when it ended is left alone, which is right, and here it is luck.
+        for group in ["SMALL", "SPARE"] {
+            let _ = new_post("kettle-and-co", "Kettle.and.Co.S0${season}E0$episode.720p.WEB-DL.H.264-$group", "{group: $group, units: ['kettle-and-co/s0${season}e0$episode'], resolution: 720, bytes: 35000000}")
+        }
+    }
+    let show = l.request("kettle-and-co", 0, "{monitor: none}")
+    let _ = eventually("its episodes", 20) { => units(show) }
+    for _ in 0..2 { l.request_more() }
+    l.arrives(20)
+    for place in ["before disk.copy", "during disk.copy", "after disk.copy", "before disk.rename", "after disk.rename", "before filing.finish", "after filing.finish", "before disk.remove", "after disk.remove", "during disk.copy 2"] {
+        if !Server.passed().contains(place.replace(" 2", "")) { wrong("it never came by \"$place\"") }
+        l.die(place, 40)
+    }
+    l.ends_well(90)
+} }
+
+/// Wherever it is: at the fortieth place from now, or after so many milliseconds. Some uploads are gone for good as well, some
+/// films are only to be had as torrents, and a media server wants to hear of everything.
+test "killed at any moment" { provide { TestEnv.Set } {
+    let long = std.sys.Env.var("ARRTERY_LONG") is .Some("1")
+    let seed = seed_of_the_day()
+    let rng = std.rand.seeded(seed)
+    let l = begin_crash_run(from_everywhere(), ["en"])
+    l.seed = "$seed"
+    servers_look()
+    let _ = connect("plex", "{}")
+    let all = every_film_that_comes()
+    rng.shuffle(mut all)
+    on_usenet_and_torrents(all)
+    for i in 0..all.len() {
+        if i % 4 == 0 {
+            let _ = mock_set("posts", "{title: ${all[i]}, group: HARBR, trouble: dead}")
+            l.dead.push(mock("titles/${all[i]}").text("title"))
+        }
+        // Whoever fetches by itself also has to repair: of every other film an article is gone.
+        if is_own() && i % 2 == 0 { let _ = mock_set("articles", "{title: ${all[i]}, lacks: 1}") }
+    }
+    rng.shuffle(mut all)
+    l.films_left = if long { all.clone() } else { all.slice(0, 16) }
+    if long { may_ask(20_000) }
+    let _ = l.request("moth-department", 8, "{monitor: season, season: 2}")
+    let lives: u64 = if long { 150 } else { 15 }
+    for _ in 0..lives {
+        if l.coming() < 3 { l.request_more() }
+        if l.films_left.len() > 0 && rng.below(10) < 7 {
+            // An engine comes by many more places for each film.
+            l.die("any ${rng.range_u64(1, if is_own() { 160 } else { 40 })}", 40)
+        } else {
+            rest(rng.range_i64(0, 1_500))
+            let gently = rng.below(10) < 3
+            l.deaths.push(if gently { "a moment, gently" } else { "a moment" })
+            if gently { Server.restart_gently() } else { Server.restart() }
+            l.is_truthful(false)
+        }
+    }
+    l.ends_well(120)
+    let _ = eventually_every(1000, "the media server to have all of it${l.died_at()}", 60) { => not_at_media_server(l.videos()).is_empty() }
+} }
+fn not_at_media_server(videos: [str]) -> Vec<str> needs { Effects } { places_not_among(videos, mock("library").rows("plex/files", "path")) }

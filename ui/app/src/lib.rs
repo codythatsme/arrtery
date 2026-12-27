@@ -9,12 +9,12 @@ pub const CHECKOUT: Option<&str> = option_env!("ARRTERY_CHECKOUT");
 
 pub mod api;
 pub mod form;
-pub mod look;
 pub mod model;
 pub mod posters;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod proof;
 pub mod screens;
+pub mod theme;
 pub mod words;
 
 use api::{Api, Line};
@@ -26,8 +26,8 @@ use words::{Clock, Habits};
 /// The app around a model. The headless proof uses the same one.
 pub fn spec() -> AppSpec<Model> {
     let mut spec = AppSpec::new("arrtery", (1280.0, 860.0), || unreachable!("App::init makes the model"), screens::view);
-    spec.fonts = look::FONTS;
-    spec.families = (look::FAMILY, "ui-monospace");
+    spec.fonts = theme::FONTS;
+    spec.families = (theme::FAMILY, "ui-monospace");
     spec.setup = Some(|m: &mut Model, waker| m.posters.start(waker));
     spec.poll = Some(|m: &mut Model, _, tx| {
         let filled = m.fill_corner();

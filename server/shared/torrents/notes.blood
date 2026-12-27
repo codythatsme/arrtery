@@ -2,7 +2,7 @@
 namespace torrents
 
 /// One that was handed over a moment ago, and what is still to be said about it once it is listed.
-pub struct Coming { order: str, hash: str, title: str, bytes: u64, skip: Vec<str>, at: u64 }
+pub struct Coming { download: str, hash: str, title: str, bytes: u64, skip: Vec<str>, at: u64 }
 
 pub struct Notes {
     coming: Vec<Coming> = []
@@ -11,7 +11,7 @@ pub struct Notes {
     tried_at: Map<str, u64> = Map.new()   // when those that could not be written were last started again
     promised: Map<str, u64> = Map.new()   // how large a magnet link was said to be
     unfit: Map<str, str> = Map.new()      // what is no good, and why
-    last: Vec<Seen> = []                  // the jobs of orders as they last were
+    last: Vec<Seen> = []                  // the jobs of downloads as they last were
 }
 /// `gone_at`: since when it is not listed. 0: it is.
 struct Seen { job: arrtery.Job, gone_at: u64 = 0 }
@@ -20,7 +20,7 @@ struct Seen { job: arrtery.Job, gone_at: u64 = 0 }
 /// was started anew answers while it is still reading its list, and what is not in it yet is not gone.
 pub fn Notes.missed(mut n: Notes, all: Vec<Held>, jobs: Vec<arrtery.Job>, now: u64) -> Vec<arrtery.Job> {
     let was = std.mem.take(mut n.last)
-    for j in jobs { if all.any({ h => h.orders.contains(j.id) }) { n.last.push(Seen { job: j.clone() }) } }
+    for j in jobs { if all.any({ h => h.downloads.contains(j.id) }) { n.last.push(Seen { job: j.clone() }) } }
     let out: Vec<arrtery.Job> = []
     for x in was {
         if jobs.any({ j => j.id == x.job.id }) { continue }
@@ -32,7 +32,7 @@ pub fn Notes.missed(mut n: Notes, all: Vec<Held>, jobs: Vec<arrtery.Job>, now: u
     out
 }
 /// Whether this one is such a job.
-pub fn Notes.misses(n: Notes, order: str) -> bool { n.last.any({ x => x.job.id == order && x.gone_at > 0 }) }
+pub fn Notes.misses(n: Notes, download: str) -> bool { n.last.any({ x => x.job.id == download && x.gone_at > 0 }) }
 
 /// It is gone, and whatever was remembered of it.
 pub fn Notes.forget(mut n: Notes, hash: str) {
@@ -51,17 +51,17 @@ pub fn Notes.keep(mut n: Notes, there: Vec<str>) {
     n.unfit.retain({ hash, _ => there.contains(hash) || on_its_way.contains(hash) })
 }
 /// It was handed over. `link`: as a magnet link, so that what is in it shows only later.
-pub fn Notes.handed_over(mut n: Notes, o: arrtery.Order, hash: str, link: bool, now: u64) {
+pub fn Notes.handed_over(mut n: Notes, o: arrtery.Download, hash: str, link: bool, now: u64) {
     n.forget(hash)
-    n.coming.retain({ x => x.order != o.id })
-    n.coming.push(Coming { order: o.id.clone(), hash: hash.clone(), title: o.title.clone(), bytes: o.parcel.bytes, skip: o.skip.clone(), at: now })
-    if link { n.promised.insert(hash.clone(), o.parcel.bytes) }
+    n.coming.retain({ x => x.download != o.id })
+    n.coming.push(Coming { download: o.id.clone(), hash: hash.clone(), title: o.title.clone(), bytes: o.payload.bytes, skip: o.skip.clone(), at: now })
+    if link { n.promised.insert(hash.clone(), o.payload.bytes) }
 }
-pub fn Notes.is_settled(mut n: Notes, order: str) { n.coming.retain({ x => x.order != order }) }
+pub fn Notes.is_settled(mut n: Notes, download: str) { n.coming.retain({ x => x.download != download }) }
 /// Nobody here wants it any more, so nobody misses it.
-pub fn Notes.let_go(mut n: Notes, order: str) {
-    n.is_settled(order)
-    n.last.retain({ x => x.job.id != order })
+pub fn Notes.let_go(mut n: Notes, download: str) {
+    n.is_settled(download)
+    n.last.retain({ x => x.job.id != download })
 }
 
 /// Whether one that is said to be downloading gets anywhere. `silent`: nobody sends anything just now. Somebody who
@@ -83,7 +83,7 @@ const BREATHER: u64 = 300_000_000_000
 pub fn Notes.to_start(mut n: Notes, all: Vec<Held>, me: str, now: u64) -> Vec<Step> {
     let out: Vec<Step> = []
     for h in all {
-        if !h.may_go_on || h.whole || h.orders.is_empty() || !is_own(h.folder, me) { continue }
+        if !h.may_go_on || h.whole || h.downloads.is_empty() || !is_own(h.folder, me) { continue }
         if n.tried_at.get_cloned(h.hash) is .Some(at) && now < at + BREATHER { continue }
         n.tried_at.insert(h.hash.clone(), now)
         out.push(.Start { hash: h.hash.clone() })
@@ -97,19 +97,19 @@ pub fn Notes.look_into(mut n: Notes, h: Held, parts: Vec<Part>, me: str) {
     if doubt(parts.map({ p => Piece { path: p.name.clone(), bytes: p.bytes } }), n.promised.get_cloned(h.hash) ?? 0) is .Some(f) { n.unfit.insert(h.hash.clone(), f.said.clone()) }
 }
 /// Its state, unless it is known to be no good.
-pub fn Notes.judge(n: Notes, hash: str, state: arrtery.State) -> arrtery.State { if n.unfit.get_cloned(hash) is .Some(said) { .Failed { fault: arrtery.Fault { flaw: .Unfit, said } } } else { state.clone() } }
+pub fn Notes.judge(n: Notes, hash: str, state: arrtery.State) -> arrtery.State { if n.unfit.get_cloned(hash) is .Some(said) { .Failed { fault: arrtery.Fault { fault_kind: .Unfit, said } } } else { state.clone() } }
 
 /// Everything there is, and what was handed over and is not listed yet.
 pub fn Notes.jobs(n: Notes, all: Vec<Held>, me: str, client: str) -> Vec<arrtery.Job> {
     let out = jobs_of(all, me)
-    for x in n.coming { if !out.any({ j => j.id == x.order }) { out.push(arrtery.Job { id: x.order.clone(), title: x.title.clone(), state: .Working { doing: "Sending to $client" }, bytes: x.bytes }) } }
+    for x in n.coming { if !out.any({ j => j.id == x.download }) { out.push(arrtery.Job { id: x.download.clone(), title: x.title.clone(), state: .Working { doing: "Sending to $client" }, bytes: x.bytes }) } }
     out
 }
 /// So long something may take to be listed that was taken. After that it is not there.
 const TURNS_UP_WITHIN: u64 = 60_000_000_000
 pub fn Coming.is_late(x: Coming, now: u64) -> bool { now > x.at + TURNS_UP_WITHIN }
 
-/// Which files to switch on and which off, for what an order may say about them.
+/// Which files to switch on and which off, for what a download may say about them.
 pub fn to_switch(parts: Vec<Part>, skip: Vec<str>, rights: Rights) -> (Vec<u64>, Vec<u64>) {
     let (on, off): (Vec<u64>, Vec<u64>) = ([], [])
     if rights == .Nothing { return (on, off) }
@@ -120,5 +120,5 @@ pub fn to_switch(parts: Vec<Part>, skip: Vec<str>, rights: Rights) -> (Vec<u64>,
     }
     (on, off)
 }
-/// A person has it already, and may not be fetching what an order needs. What they chose is theirs.
+/// A person has it already, and may not be fetching what a download needs. What they chose is theirs.
 pub fn is_cut_down(parts: Vec<Part>, skip: Vec<str>) -> bool { parts.any({ p => !p.wanted && is_video(p.name) && !skip.contains(p.name) }) }

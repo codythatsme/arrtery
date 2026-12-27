@@ -1,0 +1,229 @@
+/// Which title some videos are, going by all there is: what the list says about everybody of that name, what the episodes are called,
+/// what media servers take the videos for, and what somebody wrote down beside them. The rules are in `core.pick`; this fetches what
+/// they want to know, a piece at a time and no more than it takes.
+namespace app
+
+/// Videos, and what is wondered about them. `own`: the folder is theirs alone.
+struct LookupInput { kind: arrtery.Kind, root: str, folder: str, own: bool, videos: Vec<core.Entry>, guesses: Vec<core.Guess> }
+enum LookupResult {
+    /// `found`: whatever came of looking for it, that one first. `like`: what the videos say of its episodes. `by_odds`: it is only the
+    /// likeliest.
+    Is { of: arrtery.Name, facts: Option<arrtery.Facts>, guess: core.Guess, found: Vec<arrtery.Found>, like: core.EpisodeListMatch, by_odds: bool }
+    Open { said: str, likely: Vec<arrtery.Found> }
+}
+/// One of those a name could mean, as the list has it, with all it knows once it was asked. `called`: what a media server calls it, when
+/// its numbers lead to this one and to no other. `by`: the numbers it was found by.
+struct CatalogueHit { found: arrtery.Found, facts: Option<arrtery.Facts> = .None, called: str = "", by: Vec<arrtery.Pair> = [] }
+/// What a media server takes the videos for, and which one of the list that is. `.None`: the list does not know its numbers.
+struct ServerMatch { server: str, name: arrtery.Name, met: Option<CatalogueHit> }
+fn ServerMatch.means(v: ServerMatch) -> str { if v.met is .Some(m) { core.with_year(m.found.name) } else { "“${core.with_year(v.name)}”, which the list does not have" } }
+/// What came of one guess. `title_candidates` stand beside `all`.
+struct Field { guess: core.Guess, all: Vec<CatalogueHit> = [], title_candidates: Vec<core.TitleCandidate> = [] }
+
+/// Looks for the title in the list, and weighs who it could be: `core.pick`. Media servers are asked nothing here: what they said is
+/// in the database. Small files beside the videos are the last thing that is looked at.
+fn find_out(w: LookupInput) -> LookupResult needs { native.Db, Catalogues, NfoIds } fails { native.DbError, arrtery.Problem } {
+    let lead = Catalogues.lead(w.kind)
+    for x in w.guesses {
+        if x.ids.is_empty() { continue }
+        let name = arrtery.Name { kind: w.kind, title: x.title.clone(), year: x.year, ids: x.ids.clone() }
+        if Catalogues.facts(lead, name)? is .Some(f) { return .Is { of: f.name.clone(), facts: .Some(f.clone()), guess: x.clone(), found: [], like: core.EpisodeListMatch {}, by_odds: false } }
+    }
+    let sayings = core.name_infos_of(w.videos)
+    let known: Option<Vec<ServerMatch>> = .None
+    let fields: Vec<Field> = []
+    let guesses: Vec<core.Guess> = if w.guesses.is_empty() { [core.Guess { title: "" }] } else { w.guesses.clone() }
+    for x in guesses {
+        let f = Field { guess: x.clone() }
+        // "Larder USA" is asked for whole, and only then as "Larder" from there: it may be what a show is called.
+        if w.kind == .Show && x.country != "" && x.whole != "" { put_found(mut f, Catalogues.search(w.kind, x.whole)?) }
+        if x.title != "" { put_found(mut f, Catalogues.search(w.kind, words_for(w.kind, x.title, x.year))?) }
+        // A film with its name and its year is what it says, whatever somebody else takes it for, as long as there is only one. One
+        // year off it is not that plain.
+        let open = w.kind == .Film && core.has_double(x, f.title_candidates)
+        if w.kind == .Film && !open && weigh_up(w, sayings, lead, mut f)? is .Sure { at } {
+            if !core.is_a_year_off(f.title_candidates[at], x) { return found_out(f, at) }
+            open = true
+        }
+        if known is .None { known = .Some(vouchers(w, lead)?) }
+        if known is .Some(all) { for v in all { if v.met is .Some(m) { vouch(mut f, m, false) } } }
+        if open && !f.title_candidates.any({ h => h.vouched }) && nfo_ids_of(w, lead)? is .Some(m) { vouch(mut f, m, true) }
+        if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
+        // What looked like a year may be part of the name.
+        if x.whole != "" && x.year.is_some() {
+            put_found(mut f, Catalogues.search(w.kind, x.whole)?)
+            if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
+        }
+        fields.push(f)
+    }
+    if nfo_ids_of(w, lead)? is .Some(m) {
+        for i in 0..fields.len() {
+            let f = fields[i].clone()
+            for h in mut f.title_candidates { h.vouched = false }
+            vouch(mut f, m, true)
+            if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
+        }
+    }
+    if w.kind == .Show && Catalogues.second() != "" {
+        for i in 0..std.num.min(fields.len(), 2) {
+            let f = fields[i].clone()
+            if f.guess.title == "" || !by_other_names(mut f, lead)? { continue }
+            if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
+            fields[i] = f
+        }
+    }
+    let said = ""
+    let likely: Vec<arrtery.Found> = []
+    for f in fields {
+        if f.guess.title == "" && f.all.is_empty() { continue }
+        let .Ask { said: why, likely: some } = core.pick(w.kind, f.guess, f.title_candidates) else { continue }
+        if f.guess.title != "" && (said == "" || (likely.is_empty() && !some.is_empty())) { said = why.clone() }
+        for i in some { if likely.len() < MOST_OFFERED && !likely.any({ l => l.name.ids == f.all[i].found.name.ids }) { likely.push(f.all[i].found.clone()) } }
+    }
+    if said == "" { said = "Maybe a home video" }
+    .Open { said: "$said${if known is .Some(all) { said_there(all) } else { "" }}", likely }
+}
+/// What media servers take it for, for whoever has to say what it is. It is the first of the guesses, as long as the list has it.
+fn said_there(all: Vec<ServerMatch>) -> str {
+    let out = ""
+    let told: Vec<str> = []
+    for v in all {
+        let what = v.means()
+        if told.contains(what) { continue }
+        let who = all.filter({ x => x.means() == what }).map({ x => x.server.clone() })
+        out.push(" · $what, says ${std.text.join(who, " and ")}")
+        told.push(what)
+    }
+    out
+}
+/// What a small file beside the videos says that they are.
+fn nfo_ids_of(w: LookupInput, lead: str) -> Option<CatalogueHit> needs { Catalogues, NfoIds } fails { arrtery.Problem } {
+    let ids = NfoIds.beside(w.kind, w.root, w.folder, w.own, w.videos.map({ v => v.path.clone() }))
+    if ids.is_empty() { .None } else { told_of(w.kind, ids, lead)? }
+}
+fn found_out(f: Field, at: u64) -> LookupResult {
+    let found: Vec<arrtery.Found> = [f.all[at].found.clone()]
+    for i in 0..f.all.len() { if i != at { found.push(f.all[i].found.clone()) } }
+    let kind = f.all[at].found.name.kind
+    .Is { of: f.all[at].found.name.clone(), facts: f.all[at].facts.clone(), guess: f.guess.clone(), found, like: f.title_candidates[at].like ?? core.EpisodeListMatch {}, by_odds: core.is_by_odds(kind, f.guess, f.title_candidates, at) }
+}
+/// A list gives a page of a name that many films have, and the one from 1977 may not be on it.
+fn words_for(kind: arrtery.Kind, title: str, year: Option<u32>) -> str { if kind == .Film && year is .Some(y) { "$title ($y)" } else { title.clone() } }
+fn put_found(mut f: Field, some: Vec<arrtery.Found>) -> () {
+    for x in some {
+        if f.all.any({ m => m.found.name.ids == x.name.ids }) { continue }
+        f.all.push(CatalogueHit { found: x.clone() })
+        f.title_candidates.push(core.TitleCandidate { name: x.name.clone(), country: x.country.clone(), votes: x.votes })
+    }
+}
+/// `noted`: a file beside the videos says so, and not a media server. One that a media server calls just as it stands here goes by that
+/// name as well, whatever the list calls it.
+fn vouch(mut f: Field, m: CatalogueHit, noted: bool) -> () {
+    let called = if f.guess.names().any({ n => core.same_name(n, m.called) }) { m.called.clone() } else { "" }
+    if f.all.find_index({ x => x.found.name.ids.any({ p => m.found.name.ids.contains(p) }) }) is .Some(i) {
+        f.title_candidates[i].vouched = true
+        f.title_candidates[i].noted = noted
+        if called != "" { f.title_candidates[i].called_there = called }
+        return
+    }
+    f.all.push(m.clone())
+    let aliases: Vec<str> = if m.facts is .Some(x) { x.aliases.map({ a => a.title.clone() }) } else { [] }
+    f.title_candidates.push(core.TitleCandidate { name: m.found.name.clone(), aliases, country: m.found.country.clone(), vouched: true, noted, called_there: called })
+}
+
+/// The list in charge knows a show by the name it has at home, and somebody has it under the one it has here. The second list knows
+/// both, and the number by which the first one finds it. True: there are some more.
+fn by_other_names(mut f: Field, lead: str) -> bool needs { Catalogues } fails { arrtery.Problem } {
+    let (more, asked) = (false, 0u64)
+    // When it has trouble the question is asked without it.
+    for x in Catalogues.search_second(f.guess.title) ?? [] {
+        if asked >= MOST_BY_OTHER_NAMES || !core.may_be_called(x.name, f.guess) { continue }
+        asked += 1
+        let .Some(m) = told_of(.Show, x.name.ids, lead)? else { continue }
+        if f.all.any({ o => o.found.name.ids.any({ p => m.found.name.ids.contains(p) }) }) { continue }
+        f.all.push(m.clone())
+        f.title_candidates.push(core.TitleCandidate { name: m.found.name.clone(), aliases: [x.name.title.clone()], country: m.found.country.clone(), known_as: x.name.title.clone() })
+        more = true
+    }
+    more
+}
+const MOST_BY_OTHER_NAMES: u64 = 3
+
+/// Asks the list for all it knows of those that are in question, one after the other, for as long as it may settle anything.
+fn weigh_up(w: LookupInput, sayings: Vec<core.VideoNameInfo>, lead: str, mut f: Field) -> core.Pick needs { Catalogues } fails { arrtery.Problem } {
+    while core.worth_asking(w.kind, f.guess, f.title_candidates) is .Some(i) {
+        f.title_candidates[i].looked = true
+        if f.all[i].facts is .None { f.all[i].facts = Catalogues.facts(lead, f.all[i].found.name)? }
+        let .Some(x) = f.all[i].facts.clone() else { continue }
+        let h = f.title_candidates[i].clone()
+        h.aliases = x.aliases.map({ a => a.title.clone() })
+        if h.known_as != "" { h.aliases.push(h.known_as.clone()) }
+        if h.country == "" { h.country = x.country.clone() }
+        if w.kind == .Film { h.lasts = may_last(w.videos, x.minutes) } else {
+            let units = as_volume(x).units
+            h.over = x.ended
+            h.years = core.years_of(units)
+            h.like = .Some(like_either(units, x.name, sayings))
+        }
+        f.title_candidates[i] = h
+    }
+    core.pick(w.kind, f.guess, f.title_candidates)
+}
+/// Two halves of a film are as large together as one, and of two copies of it each is as long as the film.
+fn may_last(videos: Vec<core.Entry>, minutes: u32) -> core.RuntimeFit {
+    let (largest, all, resolution): (u64, u64, Option<core.Resolution>) = (0, 0, .None)
+    for v in videos { all = std.u64.saturating_add(all, v.bytes); if v.bytes > largest { largest = v.bytes; resolution = core.label_of(v.path).resolution } }
+    let one = core.lasts(largest, minutes, resolution)
+    if one != .Fits && core.lasts(all, minutes, resolution) == .Fits { .Fits } else { one }
+}
+/// What the videos say of a show's episodes. Where the list in charge calls them all otherwise, another list may have the names in
+/// another language, or have them at all. Where it has none, another one may say that they are others.
+fn like_either(units: Vec<core.Unit>, name: arrtery.Name, sayings: Vec<core.VideoNameInfo>) -> core.EpisodeListMatch needs { Catalogues } {
+    let l = core.liken(units, sayings)
+    let silent = l.same == 0 && l.silent >= 2
+    if !(l.denies() || silent) || Catalogues.second() == "" { return l }
+    let .Some(f) = Catalogues.facts(Catalogues.second(), name) ?? .None else { return l }
+    let other = core.liken(as_volume(f).units, sayings)
+    if other.proves() || (silent && other.denies()) { core.EpisodeListMatch { there: l.there, missing: l.missing, wide: l.wide, ..other } } else { l }
+}
+
+/// What media servers take these videos for. One that takes them for several things says nothing.
+fn vouchers(w: LookupInput, lead: str) -> Vec<ServerMatch> needs { native.Db, Catalogues } fails { native.DbError, arrtery.Problem } {
+    let out: Vec<ServerMatch> = []
+    let claims = store.claims_about(w.root, w.videos.map({ v => v.path.clone() }))?
+    let servers: Vec<u64> = []
+    for c in claims { if !servers.contains(c.server) { servers.push(c.server) } }
+    for s in servers {
+        let theirs = claims.filter({ c => c.server == s && c.name.kind == w.kind })
+        let .Some(first) = theirs.get_view(theirs.len() / 2) else { continue }
+        let name = first.name.clone()
+        if name.ids.is_empty() || theirs.count({ c => c.name.ids == name.ids }) * 10 < theirs.len() * 9 { continue }
+        let met = told_of(w.kind, name.ids, lead)?
+        if met is .Some(m) && core.are_one(m.found.name.ids, m.by) { met = .Some(CatalogueHit { called: name.title.clone(), ..m.clone() }) }
+        out.push(ServerMatch { server: if store.connection(s)? is .Some(c) { c.connection.name.clone() } else { "Your media server" }, name, met })
+    }
+    out
+}
+/// What the list in charge has under one of these numbers. Where it knows none of them, another list may know what others call it.
+fn told_of(kind: arrtery.Kind, ids: Vec<arrtery.Pair>, lead: str) -> Option<CatalogueHit> needs { Catalogues } fails { arrtery.Problem } {
+    let facts = Catalogues.facts(lead, arrtery.Name { kind, title: "", ids: ids.clone() })?
+    let by = ids.clone()
+    if facts is .None && kind == .Show && Catalogues.second() != "" {
+        let other = Catalogues.facts(Catalogues.second(), arrtery.Name { kind, title: "", ids: ids.clone() }) ?? .None
+        let more: Vec<arrtery.Pair> = if other is .Some(o) { o.name.ids.filter({ p => !ids.contains(p) }) } else { [] }
+        if !more.is_empty() { facts = Catalogues.facts(lead, arrtery.Name { kind, title: "", ids: more.clone() })? }
+        by.append_move(move more)
+    }
+    let .Some(f) = facts else { return .None }
+    .Some(CatalogueHit { found: arrtery.Found { name: f.name.clone(), about: f.about.clone(), poster: f.poster.clone(), country: f.country.clone() }, facts: .Some(f), by })
+}
+/// Facts as a title with units, before either is in the database.
+fn as_volume(f: arrtery.Facts) -> core.TitleUnits {
+    let t = core.Title { id: core.TitleId { n: 1 }, name: f.name.clone(), country: f.country.clone(), language: f.language.clone(), aliases: f.aliases.clone() }
+    let v = core.TitleUnits { title: t, units: [] }
+    for i in 0..f.episodes.len() {
+        let e = f.episodes[i]
+        v.units.push(core.Unit { id: core.UnitId { n: i + 1 }, title: core.TitleId { n: 1 }, name: e.title.clone(), day: arrtery.day_of(e.airs), numbers: [core.Number { by: .Aired, season: e.season, episode: e.episode }] })
+    }
+    v
+}

@@ -1,0 +1,97 @@
+namespace app
+
+const TODAY: u64 = 1_800_000_000
+const A_DAY: u64 = 86_400
+/// A show of two seasons of three, all out long ago but for the last, and everything asked for `ago` seconds ago.
+fn a_title_record(ago: u64) -> store.TitleRecord {
+    let t = core.Title { id: core.TitleId { n: 1 }, name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021) }, minutes: 45 }
+    let units: Vec<core.Unit> = []
+    for i in 0u64..6 {
+        let (season, episode) = ((i / 3 + 1).to_u32(), (i % 3 + 1).to_u32())
+        units.push(core.Unit { id: core.UnitId { n: i + 1 }, title: t.id, numbers: [core.Number { by: .Aired, season, episode }], out: .At { secs: if i == 5 { TODAY + A_DAY } else { TODAY - 400 * A_DAY } } })
+    }
+    let w = core.Request { id: core.RequestId { n: 1 }, title: t.id, who: core.RequesterId { n: 1 }, of: .All, answer: .Approved, at: TODAY - ago }
+    store.TitleRecord { title: t, units, around: core.TitleState { requests: [w] } }
+}
+fn hunted(f: store.TitleRecord, unit: u64, h: core.SearchRecord) -> store.TitleRecord {
+    let out = f.clone()
+    out.around.search_records.push(core.SearchRecord { unit: core.UnitId { n: unit }, ..h.clone() })
+    out
+}
+fn ids(p: Purpose) -> Vec<u64> { p.all.map({ w => w.unit.n }) }
+
+test "the season people begin with is for tonight, the rest of a show for later, and what is not out for nobody" {
+    let f = a_title_record(60)
+    let p = purpose(f, f.around, TODAY)
+    assert ids(p) == [1, 2, 3, 4, 5] && ids(p.only({ u => u == .Now })) == [1, 2, 3]
+    // A week later nothing of it is urgent any more.
+    let old = a_title_record(8 * A_DAY)
+    assert ids(purpose(old, old.around, TODAY).only({ u => u == .Now })).is_empty()
+    // What is here is looked for only when its owner wants another copy.
+    old.around.files = [core.File { id: core.FileId { n: 1 }, title: old.title.id, units: [core.UnitId { n: 1 }, core.UnitId { n: 2 }], place: arrtery.Place { root: "tv", path: "x" }, bytes: 1 }]
+    old.around.again = [core.UnitId { n: 2 }]
+    let q = purpose(old, old.around, TODAY)
+    assert ids(q) == [2, 3, 4, 5] && q.all[0].again && q.all[0].urgency == .Now
+}
+test "a title is left alone until something about it is due" {
+    let f = a_title_record(60)
+    for i in 1u64..=5 { f = hunted(f, i, core.SearchRecord { unit: core.UnitId { n: i }, looked: TODAY, tries: 9 }) }
+    // The last one comes out tomorrow.
+    assert next_moment(f, f.around, TODAY) == TODAY + 6 * 3_600
+    f.units[5].out = .At { secs: TODAY + 600 }
+    assert next_moment(f, f.around, TODAY) == TODAY + 600
+    f.around.search_records[0].until = TODAY + 300
+    assert next_moment(f, f.around, TODAY) == TODAY + 300
+}
+test "what is known already is used before anybody is asked again" {
+    let u = core.UnitId { n: 1 }
+    let f = a_title_record(60)
+    assert !known_good(f, u, TODAY)
+    assert !known_good(hunted(f, 1, core.SearchRecord { unit: u, looked: TODAY, tries: 1 }), u, TODAY)
+    for h in [core.SearchRecord { unit: u }, core.SearchRecord { unit: u, looked: TODAY, turn: true }] { assert known_good(hunted(f, 1, h), u, TODAY) }
+    let failed = hunted(f, 1, core.SearchRecord { unit: u, looked: TODAY - 60, tries: 1 })
+    failed.around.tried = [core.Tried { title: f.title.id, units: [u], prints: ["p"], end: .Bad { fault_kind: .Missing }, at: TODAY - 30 }]
+    assert known_good(failed, u, TODAY)
+}
+test "whose turn is still to come is remembered, and what is not good any more is looked for anew" {
+    let f = hunted(hunted(a_title_record(60), 1, core.SearchRecord { unit: core.UnitId { n: 1 }, looked: 5, tries: 2, turn: true }), 2, core.SearchRecord { unit: core.UnitId { n: 2 }, looked: 5, tries: 2, asks: 1 })
+    let all: Vec<core.UnitId> = [core.UnitId { n: 1 }, core.UnitId { n: 2 }, core.UnitId { n: 3 }]
+    let out = turns_after(f, all, [core.UnitId { n: 2 }])
+    assert out == [core.SearchRecord { unit: core.UnitId { n: 1 } }, core.SearchRecord { unit: core.UnitId { n: 2 }, looked: 5, tries: 2, turn: true }]
+    assert turns_after(f, all, [core.UnitId { n: 1 }]).is_empty()
+}
+fn may_be(f: store.TitleRecord, called: str) -> bool { maybe_here(f, [store.UnknownItem { id: 1, called: called.clone(), asked: false }]).is_some() }
+test "what lies in the folders without a name may be what somebody asks for" {
+    let f = a_title_record(60)
+    f.title.aliases = [arrtery.Alias { title: "Havenlichten" }]
+    for called in ["Harbour Lights", "Harbour Lights (2021)", "harbour.lights.s01e02.1080p.mkv", "Havenlichten S01"] { assert may_be(f, called) }
+    for called in ["Harbour Lights (2008)", "Harbour Lights Junior", "Harbour", "holiday 2019"] { assert !may_be(f, called) }
+    let x = store.UnknownItem { id: 1, called: "Harbour Lights", asked: true }
+    // One of which the owner has said that it is not this holds nobody up, whatever it is called.
+    f.title.name.ids = [arrtery.Pair { key: "tvmaze", value: "77" }]
+    assert maybe_here(f, [x.clone()]).is_some() && maybe_here(f, [store.UnknownItem { isnt: [arrtery.Pair { key: "tvmaze", value: "77" }], ..x.clone() }]) is .None
+    assert maybe_here(f, [store.UnknownItem { isnt: [arrtery.Pair { key: "tvmaze", value: "78" }], ..x.clone() }]).is_some()
+    let held = held_back(f, [core.UnitId { n: 1 }], x, "")
+    assert held.len() == 1 && held[0].turn && held[0].said.contains("needs your answer")
+    // Said once, it is not written down again and again.
+    f.around.search_records = held
+    assert held_back(f, [core.UnitId { n: 1 }], x, "").is_empty()
+}
+test "names are compared loosely first, so that none is missed for how it is written" {
+    for (title, post) in [("The Glass Parish", "Glass.Parish.S01E02.1080p"), ("Marrow & Tin", "Marrow.and.Tin.2023.1080p"), ("Kettle & Co.", "[site] Kettle Co S01")] {
+        assert squashed(core.plain_words(post)).contains(squashed(core.plain_words(title)))
+    }
+    assert !squashed(core.plain_words("Harbour.Lights.S01")).contains(squashed(core.plain_words("Harbour Nights")))
+}
+test "why something good was not ordered is said" {
+    let u = core.UnitId { n: 1 }
+    let h = core.SearchRecord { unit: u, looked: TODAY, tries: 1 }
+    let downloader_status = core.DownloaderStatus { id: core.ConnectionId { n: 3 }, accepts: ["x"], met: false }
+    let a = core.TitleState { downloader_statuses: [downloader_status.clone()], names: [arrtery.Pair { key: "3", value: "SABnzbd" }] }
+    assert waiting_search_record(h, core.StartedDownloads { left: [u] }, a, u, TODAY).turn
+    assert waiting_search_record(h, core.StartedDownloads {}, a, u, TODAY).said == "Found, waiting for SABnzbd"
+    downloader_status.met = true
+    a.downloader_statuses = [downloader_status]
+    let silent = waiting_search_record(h, core.StartedDownloads { problems: [arrtery.Problem { cause: .Offline, said: "The site is not responding" }] }, a, u, TODAY)
+    assert !silent.turn && silent.said == "The site is not responding" && silent.until == TODAY + 600
+}

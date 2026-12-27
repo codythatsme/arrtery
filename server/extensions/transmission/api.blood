@@ -5,11 +5,11 @@ namespace transmission
 /// Where it is, and what must never be said aloud.
 struct Client { rpc: str, host: str, name: str, secret: str, trust: arrtery.Trust }
 
-fn Client.of(kit: arrtery.Kit) -> Client {
-    let base = arrtery.address(kit.setting("address"), "/transmission")
+fn Client.of(config: arrtery.PartConfig) -> Client {
+    let base = arrtery.address(config.setting("address"), "/transmission")
     let host = (base.split("://").get_cloned(1) ?? "").split("/")[0].split("@")
-    let print = kit.setting("trust").trim()
-    Client { rpc: if base == "" { "" } else { "$base/transmission/rpc" }, host: host[host.len() - 1].clone(), name: kit.setting("name").trim(), secret: kit.setting("password").trim(), trust: if print == "" { .Own } else { .Key { print } } }
+    let print = config.setting("trust").trim()
+    Client { rpc: if base == "" { "" } else { "$base/transmission/rpc" }, host: host[host.len() - 1].clone(), name: config.setting("name").trim(), secret: config.setting("password").trim(), trust: if print == "" { .Own } else { .Key { print } } }
 }
 
 /// A question: each value is JSON already.
@@ -54,8 +54,8 @@ struct Reply { body: Vec<u8>, no: str = "" }
 /// After a wrong password nobody tries again for so long. Some have it count wrong tries, and shut everybody out.
 const NOT_AGAIN: u64 = 900_000_000_000
 
-fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Reply needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    if c.rpc == "" { fail snag(.Setup, "The address of Transmission is missing.") }
+fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Reply needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    if c.rpc == "" { fail problem(.Setup, "The address of Transmission is missing.") }
     let now = std.sys.Clock.now()
     let refused = memory.with { mut m => m.still_refused(now) }
     if refused is .Some(s) { fail s.clone() }
@@ -64,7 +64,7 @@ fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) 
         let headers: Vec<arrtery.Pair> = [say("Content-Type", "application/json")]
         if session != "" { headers.push(say("X-Transmission-Session-Id", session)) }
         if c.name != "" || c.secret != "" { headers.push(say("Authorization", "Basic ${std.enc.base64_str(std.bytes.of_str("${c.name}:${c.secret}"), .Standard)}")) }
-        let a = c.send(arrtery.Ask { method: "POST", url: c.rpc.clone(), headers, body: std.bytes.of_str(body_of(newer, method, all)), most: 134_217_728, trust: c.trust.clone(), changes: !(method is "torrent_get" | "session_get" | "free_space") })?
+        let a = c.send(arrtery.WebRequest { method: "POST", url: c.rpc.clone(), headers, body: std.bytes.of_str(body_of(newer, method, all)), most: 134_217_728, trust: c.trust.clone(), changes: !(method is "torrent_get" | "session_get" | "free_space") })?
         if a.status == 409 && a.header("X-Transmission-Session-Id") is .Some(id) {
             // It says there how old it is, if it is new.
             memory.with { mut m =>
@@ -74,16 +74,16 @@ fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) 
             continue
         }
         if a.status == 401 || a.status == 403 {
-            let s = snag(.Login, if a.status == 403 { "Transmission blocks this address. Check its Remote settings, and restart it after too many wrong sign-ins." } else if c.secret == "" { "Transmission needs a name and password." } else { "Transmission: wrong name or password." })
+            let s = problem(.Login, if a.status == 403 { "Transmission blocks this address. Check its Remote settings, and restart it after too many wrong sign-ins." } else if c.secret == "" { "Transmission needs a name and password." } else { "Transmission: wrong name or password." })
             memory.with { mut m => m.refuse(s, now) }
             fail s
         }
-        if a.status == 421 { fail snag(.Setup, "Transmission rejects the host name “${c.host}”. Add it to rpc-host-whitelist, or use the IP address.") }
+        if a.status == 421 { fail problem(.Setup, "Transmission rejects the host name “${c.host}”. Add it to rpc-host-whitelist, or use the IP address.") }
         if a.status == 404 || a.status == 405 { fail c.stranger() }
-        if a.status != 200 { fail snag(.Offline, "Transmission has a problem (error ${a.status}). It may be starting.") }
+        if a.status != 200 { fail problem(.Offline, "Transmission has a problem (error ${a.status}). It may be starting.") }
         return Reply { no: refusal_in(a.body) ?? { fail c.stranger() }, body: a.body.clone() }
     }
-    fail snag(.Unclear, "Transmission keeps asking for a new session")
+    fail problem(.Unclear, "Transmission keeps asking for a new session")
 }
 fn is_newer(version: str) -> bool { (std.num.parse_u64(version.trim().split(".")[0]) ?? 0) >= 6 }
 /// Why it did not do it, in its own words. Empty: it did. `.None`: that is no answer of Transmission's.
@@ -100,17 +100,17 @@ fn refusal_in(body: Vec<u8>) -> Option<str> {
     .Some(if word == "success" { "" } else { word })
 }
 /// The facts alone, for whoever has no use for a no.
-fn ask_facts(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn ask_facts(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let r = ask(c, memory, method, all)?
-    if r.no != "" { fail snag(.Unclear, "Transmission says: “${r.no}”") }
+    if r.no != "" { fail problem(.Unclear, "Transmission says: “${r.no}”") }
     r.body.clone()
 }
-fn Client.send(c: Client, ask: arrtery.Ask) -> arrtery.Answer needs { arrtery.Web } fails { arrtery.Snag } {
-    try { arrtery.Web.send(ask)? } catch { arrtery.Snag { cause, said, until } => {
-        if said.contains("sha256//") { fail arrtery.Snag { cause, said: "$said. If it is yours, copy sha256… into “Trust this certificate”.", until } }
-        fail arrtery.Snag { cause, said, until }
+fn Client.send(c: Client, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { arrtery.Web } fails { arrtery.Problem } {
+    try { arrtery.Web.send(ask)? } catch { arrtery.Problem { cause, said, until } => {
+        if said.contains("sha256//") { fail arrtery.Problem { cause, said: "$said. If it is yours, copy sha256… into “Trust this certificate”.", until } }
+        fail arrtery.Problem { cause, said, until }
     } }
 }
-fn Client.stranger(c: Client) -> arrtery.Snag { snag(.Setup, "That is not Transmission. Its address looks like http://192.0.2.10:9091.") }
+fn Client.stranger(c: Client) -> arrtery.Problem { problem(.Setup, "That is not Transmission. Its address looks like http://192.0.2.10:9091.") }
 fn say(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
-fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }

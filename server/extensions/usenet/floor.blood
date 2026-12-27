@@ -6,49 +6,49 @@ namespace usenet
 const OPEN_FILES: u64 = 48
 
 /// `writes`: it was opened to be written to. What was opened to be read cannot be.
-@derive(Eq) struct Lying { at: arrtery.Spot, sheet: arrtery.Sheet, writes: bool }
+@derive(Eq) struct Lying { at: arrtery.WorkPath, sheet: arrtery.OpenFile, writes: bool }
 struct Drawer { all: Vec<Lying> = [] }
-fn Drawer.lying(d: Drawer, at: arrtery.Spot, writes: bool) -> Option<arrtery.Sheet> { if d.all.find({ x => x.at == at && (x.writes || !writes) }) is .Some(x) { .Some(x.sheet) } else { .None } }
+fn Drawer.lying(d: Drawer, at: arrtery.WorkPath, writes: bool) -> Option<arrtery.OpenFile> { if d.all.find({ x => x.at == at && (x.writes || !writes) }) is .Some(x) { .Some(x.sheet) } else { .None } }
 fn empty_drawer() -> std.sync.Mutex<Drawer> { std.sync.Mutex.new(Drawer {}) }
-fn shut_drawer(move d: std.sync.Mutex<Drawer>) needs { arrtery.Bench } { for x in std.sync.Mutex.into_inner(move d).all { arrtery.Bench.close(x.sheet) } }
+fn shut_drawer(move d: std.sync.Mutex<Drawer>) needs { arrtery.Workspace } { for x in std.sync.Mutex.into_inner(move d).all { arrtery.Workspace.close(x.sheet) } }
 
 /// `size`: it is made when it is not there, and so long at least. `.None`: it has to be there.
-fn sheet_at(d: std.sync.Mutex<Drawer>, at: arrtery.Spot, size: Option<u64>) -> arrtery.Sheet needs { arrtery.Bench } fails { arrtery.Snag } {
+fn sheet_at(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath, size: Option<u64>) -> arrtery.OpenFile needs { arrtery.Workspace } fails { arrtery.Problem } {
     let writes = size.is_some()
-    let held: Option<arrtery.Sheet> = d.with { mut d => d.lying(at, writes) }
+    let held: Option<arrtery.OpenFile> = d.with { mut d => d.lying(at, writes) }
     if held is .Some(s) { return s }
     let s = match size {
-        .Some(n) => arrtery.Bench.open(at, n)?
-        .None => arrtery.Bench.find(at)? ?? { fail arrtery.Snag { cause: .Storage, said: "${arrtery.last_of(at.path)} is gone" } }
+        .Some(n) => arrtery.Workspace.open(at, n)?
+        .None => arrtery.Workspace.find(at)? ?? { fail arrtery.Problem { cause: .Storage, said: "${arrtery.last_of(at.path)} is gone" } }
     }
-    let (use_this, shut): (arrtery.Sheet, Option<arrtery.Sheet>) = d.with { mut d => {
+    let (use_this, shut): (arrtery.OpenFile, Option<arrtery.OpenFile>) = d.with { mut d => {
         if d.lying(at, writes) is .Some(x) { (x, .Some(s)) } else {
             d.all.push(Lying { at: at.clone(), sheet: s, writes })
             (s, if d.all.len() > OPEN_FILES && d.all.try_remove(0) is .Some(old) { .Some(old.sheet) } else { .None })
         }
     } }
-    if shut is .Some(x) { arrtery.Bench.close(x) }
+    if shut is .Some(x) { arrtery.Workspace.close(x) }
     use_this
 }
 /// It gets another name, goes, or is made anew.
-fn put_away(d: std.sync.Mutex<Drawer>, at: arrtery.Spot) needs { arrtery.Bench } {
-    let gone: Vec<arrtery.Sheet> = d.with { mut d => {
+fn put_away(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath) needs { arrtery.Workspace } {
+    let gone: Vec<arrtery.OpenFile> = d.with { mut d => {
         let out = d.all.filter({ x => x.at == at }).map({ x => x.sheet })
         d.all.retain({ x => x.at != at })
         out
     } }
-    for s in gone { arrtery.Bench.close(s) }
+    for s in gone { arrtery.Workspace.close(s) }
 }
 /// Deletes one that was open a moment ago. A network share may not have let go of it yet, and whoever mends has the time to wait.
-fn remove_closed(at: arrtery.Spot) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
+fn remove_closed(at: arrtery.WorkPath) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
     for _ in 0..10u64 {
-        if (try arrtery.Bench.remove(at)) is .Ok(_) { return }
+        if (try arrtery.Workspace.remove(at)) is .Ok(_) { return }
         std.sys.Clock.sleep(std.time.millis(200))
     }
-    arrtery.Bench.remove(at)?
+    arrtery.Workspace.remove(at)?
 }
-fn piece_at(d: std.sync.Mutex<Drawer>, at: arrtery.Spot, from: u64, n: u64, mut into: std.bytes.Bytes) needs { arrtery.Bench } fails { arrtery.Snag } {
-    let _ = arrtery.Bench.read(sheet_at(d, at, .None)?, from, n, mut into)?
+fn piece_at(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath, from: u64, n: u64, mut into: std.bytes.Bytes) needs { arrtery.Workspace } fails { arrtery.Problem } {
+    let _ = arrtery.Workspace.read(sheet_at(d, at, .None)?, from, n, mut into)?
 }
 
 /// Whoever waits for the end of it: whether to go on, and how far it is.
@@ -67,27 +67,27 @@ layer Patience.Endless: Patience {
 }
 
 /// For par2. All names are below `top`.
-layer Repairs(top: arrtery.Spot): par2.Bytes, par2.Folder, par2.Watch needs { arrtery.Bench, Patience, std.sys.Clock } {
+layer Repairs(top: arrtery.WorkPath): par2.Bytes, par2.Folder, par2.Watch needs { arrtery.Workspace, Patience, std.sys.Clock } {
     let open: std.sync.Mutex<Drawer> = empty_drawer()
     defer shut_drawer(move open)
-    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Snag } {
+    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
         let b = std.bytes.Bytes.with_capacity(n)
         piece_at(open, top.below(name), at, n, mut b)?
         std.bytes.Bytes.into_vec(move b)
     }
-    fn create(name: str, bytes: u64) -> () fails { arrtery.Snag } {
+    fn create(name: str, bytes: u64) -> () fails { arrtery.Problem } {
         put_away(open, top.below(name))
         remove_closed(top.below(name))?
         let _ = sheet_at(open, top.below(name), .Some(bytes))?
     }
-    fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(sheet_at(open, top.below(name), .Some(0))?, at, bytes)? }
-    fn flush(name: str) -> () fails { arrtery.Snag } { arrtery.Bench.settle(sheet_at(open, top.below(name), .Some(0))?)? }
-    fn rename(from: str, to: str) -> () fails { arrtery.Snag } {
+    fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Problem } { arrtery.Workspace.write(sheet_at(open, top.below(name), .Some(0))?, at, bytes)? }
+    fn flush(name: str) -> () fails { arrtery.Problem } { arrtery.Workspace.settle(sheet_at(open, top.below(name), .Some(0))?)? }
+    fn rename(from: str, to: str) -> () fails { arrtery.Problem } {
         put_away(open, top.below(from))
         put_away(open, top.below(to))
-        arrtery.Bench.rename(top.below(from), top.below(to))?
+        arrtery.Workspace.rename(top.below(from), top.below(to))?
     }
-    fn remove(name: str) -> () fails { arrtery.Snag } {
+    fn remove(name: str) -> () fails { arrtery.Problem } {
         put_away(open, top.below(name))
         remove_closed(top.below(name))?
     }
@@ -102,12 +102,12 @@ const NOTE_NS: u64 = 5_000_000_000
 struct Outputs { made: Vec<str> = [], noted: u64, toil: u64 = unpack.MOST_TOIL }
 
 /// For unpack. What came is in `from`, and what comes out goes into `to`. `keep` writes down how far it is.
-layer Unpacking(from: arrtery.Spot, to: arrtery.Spot): unpack.Folder needs { arrtery.Bench, Patience, Notebook, std.sys.Clock } {
+layer Unpacking(from: arrtery.WorkPath, to: arrtery.WorkPath): unpack.Folder needs { arrtery.Workspace, Patience, Notebook, std.sys.Clock } {
     let open: std.sync.Mutex<Drawer> = empty_drawer()
     defer shut_drawer(move open)
     let since: std.sync.Mutex<Outputs> = no_outputs()
     defer forget_outputs(move since)
-    fn size(file: unpack.File) -> u64 fails { unpack.Trouble } { try { arrtery.Bench.size(sheet_at(open, place_of(from, to, file), .None)?)? } catch { e => fail no_disk(e) } }
+    fn size(file: unpack.File) -> u64 fails { unpack.Trouble } { try { arrtery.Workspace.size(sheet_at(open, place_of(from, to, file), .None)?)? } catch { e => fail no_disk(e) } }
     fn piece(file: unpack.File, at: u64, n: u64, mut into: std.bytes.Bytes) -> () fails { unpack.Trouble } { piece_at(open, place_of(from, to, file), at, n, mut into) catch { e => fail no_disk(e) } }
     fn make(name: str, size: u64, goes_on: bool) -> () fails { unpack.Trouble } {
         try {
@@ -119,7 +119,7 @@ layer Unpacking(from: arrtery.Spot, to: arrtery.Spot): unpack.Folder needs { arr
         } catch { e => fail no_disk(e) }
     }
     fn put(name: str, at: u64, bytes: [u8]) -> () fails { unpack.Trouble } {
-        try { arrtery.Bench.write(sheet_at(open, to.below(name), .Some(0))?, at, bytes)? } catch { e => fail no_disk(e) }
+        try { arrtery.Workspace.write(sheet_at(open, to.below(name), .Some(0))?, at, bytes)? } catch { e => fail no_disk(e) }
         since.with { mut o => if !o.made.contains(name) { o.made.push(name.clone()) } }
     }
     fn toil(rounds: u64) -> () fails { unpack.Trouble } {
@@ -138,15 +138,15 @@ layer Unpacking(from: arrtery.Spot, to: arrtery.Spot): unpack.Folder needs { arr
         let due: Vec<str> = since.with { mut o => if now < o.noted + NOTE_NS { [] } else { o.noted = now; std.mem.take(mut o.made) } }
         if due.is_empty() { return }
         try {
-            for name in due { arrtery.Bench.settle(sheet_at(open, to.below(name), .Some(0))?)? }
+            for name in due { arrtery.Workspace.settle(sheet_at(open, to.below(name), .Some(0))?)? }
             Notebook.write(work.write())?
         } catch { e => fail no_disk(e) }
     }
 }
 /// Where it is written down how far unpacking is.
-shareable service Notebook { fn write(work: str) -> () fails { arrtery.Snag } }
+shareable service Notebook { fn write(work: str) -> () fails { arrtery.Problem } }
 
 fn no_outputs() -> std.sync.Mutex<Outputs> needs { std.sys.Clock } { std.sync.Mutex.new(Outputs { noted: std.sys.Clock.now() }) }
 fn forget_outputs(move o: std.sync.Mutex<Outputs>) { let _ = std.sync.Mutex.into_inner(move o) }
-fn place_of(from: arrtery.Spot, to: arrtery.Spot, f: unpack.File) -> arrtery.Spot { if f.made { to.below(f.name) } else { from.below(f.name) } }
-fn no_disk(e: arrtery.Snag) -> unpack.Trouble { unpack.Trouble { what: .Disk, said: e.said.clone() } }
+fn place_of(from: arrtery.WorkPath, to: arrtery.WorkPath, f: unpack.File) -> arrtery.WorkPath { if f.made { to.below(f.name) } else { from.below(f.name) } }
+fn no_disk(e: arrtery.Problem) -> unpack.Trouble { unpack.Trouble { what: .Disk, said: e.said.clone() } }

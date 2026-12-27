@@ -1,28 +1,28 @@
 namespace store
 
 test "after the clock was set back nothing counts from a day that has not come" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         lay_out()?
         let (now, then) = (1_798_000_000u64, 1_800_000_000u64)
         let t = add_title(NewTitle { kind: .Film, lead: "list", name: "A" }, then)?
         let _ = keep_facts(t, "list", arrtery.Facts { name: arrtery.Name { kind: .Film, title: "A" }, out: "2020-01-01" }, false, then)?
-        let _ = want_title(t, .All, then)?
-        let .Some(f) = folio(t)? else { return }
-        keep_hunts([core.Hunt { unit: f.units[0].id, looked: then, tries: 3, until: then + 5 }])?
-        let o = core.Order { title: t, units: [f.units[0].id], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: ["p"], made: then, moved: then, looked: now }
-        let id = core.Ledger.open(o, arrtery.Parcel { kind: "x", body: [], prints: [] }, [], [])? ?? core.OrderId { n: 0 }
-        let rev = if core.Ledger.get(id)? is .Some(x) { x.rev } else { 0 }
+        let _ = monitor_title(t, .All, then)?
+        let .Some(f) = title_record(t)? else { return }
+        keep_search_records([core.SearchRecord { unit: f.units[0].id, looked: then, tries: 3, until: then + 5 }])?
+        let o = core.Download { title: t, units: [f.units[0].id], downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: ["p"], made: then, moved: then, looked: now }
+        let id = core.DownloadStore.open(o, arrtery.Payload { kind: "x", body: [], prints: [] }, [], [])? ?? core.DownloadId { n: 0 }
+        let rev = if core.DownloadStore.get(id)? is .Some(x) { x.rev } else { 0 }
         native.run(sql"INSERT INTO connection(part, name, settings, place, since) VALUES ('a', 'A', '{}', 1, 0)")?
         native.run(sql"INSERT INTO file(title, root, path, bytes, added) VALUES (${t.n}, 'films', 'a.mkv', 1, 1)")?
-        keep_quest(Quest { file: 1, language: "nl", foreign_only: false, connection: 1, looked: then, tries: 2, next: then + 9_000_000, said: "" })?
+        keep_subtitle_search(SubtitleSearch { file: 1, language: "nl", foreign_only: false, connection: 1, looked: then, tries: 2, next: then + 9_000_000, said: "" })?
         nothing_from_tomorrow(now)?
-        assert quests()?[0].next == now && quests()?[0].looked == now
-        let .Some(g) = folio(t)? else { return }
-        assert g.around.wants[0].at == now && g.around.hunts[0].looked == 0 && g.around.hunts[0].tries == 3
-        // Whoever read the order before must not write over this.
-        assert core.Ledger.get(id)? is .Some(x) && x.made == now && x.moved == now && x.looked == now && x.rev == rev + 1
+        assert subtitle_searches()?[0].next == now && subtitle_searches()?[0].looked == now
+        let .Some(g) = title_record(t)? else { return }
+        assert g.around.requests[0].at == now && g.around.search_records[0].looked == 0 && g.around.search_records[0].tries == 3
+        // Whoever read the download before must not write over this.
+        assert core.DownloadStore.get(id)? is .Some(x) && x.made == now && x.moved == now && x.looked == now && x.rev == rev + 1
         // On a day like any other nothing changes.
         nothing_from_tomorrow(now + 5)?
-        assert core.Ledger.get(id)? is .Some(x) && x.moved == now && x.rev == rev + 1
+        assert core.DownloadStore.get(id)? is .Some(x) && x.moved == now && x.rev == rev + 1
     } }
 }

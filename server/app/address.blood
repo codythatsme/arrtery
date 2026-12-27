@@ -11,7 +11,7 @@ fn address_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(.Put, "/api/address", SET_ADDRESS, SHORT)?
 }
 /// `.None`: that address is not one of ours.
-fn address_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db } fails { native.DbTrouble, No } {
+fn address_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db } fails { native.DbError, ApiError } {
     match route {
         ADDRESS => .Some(address()?)
         SET_ADDRESS => .Some(set_address(req)?)
@@ -27,14 +27,14 @@ const NO_LINKS: str = "none"
 
 /// `address`: what the owner said, or null. `seen`: what arrtery found out, or null. `links`: whether messages have any.
 @derive(std.Json, Eq, Show) struct AddressSaid { address: Option<str>, seen: Option<str>, links: bool }
-fn address() -> http.Response needs { native.Db } fails { native.DbTrouble } {
+fn address() -> http.Response needs { native.Db } fails { native.DbError } {
     let said = store.setting(SAID)? ?? ""
     let seen = store.setting(SEEN)? ?? ""
     answer(AddressSaid { address: if said == NO_LINKS { .None } else { some_text(said) }, seen: if how_good(seen) > 0 { .Some(seen) } else { .None }, links: said != NO_LINKS })
 }
 
 @derive(std.Json) struct AddressAsked { address: Option<str>, links: Option<bool> }
-fn set_address(req: http.Request) -> http.Response needs { native.Db } fails { native.DbTrouble, No } {
+fn set_address(req: http.Request) -> http.Response needs { native.Db } fails { native.DbError, ApiError } {
     let a = body_of<AddressAsked>(req)?
     let text = (a.address ?? "").trim()
     if a.links == .Some(false) { store.set(SAID, NO_LINKS)? } else if text == "" { store.unset(SAID)? } else {
@@ -44,7 +44,7 @@ fn set_address(req: http.Request) -> http.Response needs { native.Db } fails { n
 }
 
 /// Where a link in a message begins, or nothing.
-pub fn reached_at() -> str needs { native.Db } fails { native.DbTrouble } {
+pub fn reached_at() -> str needs { native.Db } fails { native.DbError } {
     let said = store.setting(SAID)? ?? ""
     if said == NO_LINKS { return "" }
     if said != "" { return said }
@@ -54,7 +54,7 @@ pub fn reached_at() -> str needs { native.Db } fails { native.DbTrouble } {
 
 /// Somebody who is signed in came by this. The first such address stays, unless one comes along that is of more use: a
 /// name of this very machine leads nowhere from a phone, and what has https is what the owner put in front of arrtery.
-fn note_address(req: http.Request) needs { native.Db } fails { native.DbTrouble } {
+fn note_address(req: http.Request) needs { native.Db } fails { native.DbError } {
     let is = came_by(req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "", came_by_https(req))
     let was = store.setting(SEEN)? ?? ""
     if is != "" && is != was && (was == "" || how_good(is) > how_good(was)) { store.set(SEEN, is)? }

@@ -11,7 +11,7 @@ fn finding(grade: Grade, said: str, mut wrong: u64) needs { std.sys.Stdio } {
         .Note => "  note   "
         .Wrong => {
             wrong += 1
-            "  WRONG  "
+            "  ERROR  "
         }
     }
     say("$mark$said")
@@ -23,21 +23,21 @@ const LITTLE_ROOM: u64 = 500_000_000
 fn check(s: Settings) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
     let home = s.home.clone()
     let wrong = 0u64
-    say("arrtery $VERSION, with its things in $home")
-    provide { native.Disk.Real, native.Curl(s.reach, ""), native.Lines(s.reach, s.paper) } {
-        provide { ToMock(s.mock), Now.Of(s.clock_file), Looking.Said(true) } {
+    say("arrtery $VERSION, data in $home")
+    provide { native.Disk.Real, native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate) } {
+        provide { ToMock(s.mock), Now.Of(s.clock_file), DryRun.Said(true) } {
             check_folder(s, mut wrong)
             match running_at(s) {
-                .Some(at) => finding(.Fine, "It is running, and answers at $at.", mut wrong)
-                .None => if is_held(home) { finding(.Wrong, "It is running, but does not answer at ${asked_at(s)}. If it listens somewhere else, say where with --port.", mut wrong) } else { finding(.Note, "It is not running.", mut wrong) }
+                .Some(at) => finding(.Fine, "Server running at $at", mut wrong)
+                .None => if is_held(home) { finding(.Wrong, "Server running, but not responding at ${asked_at(s)}. Set another port with --port.", mut wrong) } else { finding(.Note, "Server not running", mut wrong) }
             }
-            if std.sys.Fs.exists("$home/arrtery.db") ?? false { check_database(s, mut wrong) } else { finding(.Wrong, "There is no database in $home. If arrtery keeps its things somewhere else, say where with --home. If it never ran, start it.", mut wrong) }
+            if std.sys.Fs.exists("$home/arrtery.db") ?? false { check_database(s, mut wrong) } else { finding(.Wrong, "No database in $home. Set another folder with --home, or start arrtery once.", mut wrong) }
         }
     }
     say(match wrong {
-        0 => "Everything is as it should be."
-        1 => "One thing is wrong."
-        n => "$n things are wrong."
+        0 => "No problems found"
+        1 => "1 problem found"
+        n => "$n problems found"
     })
     if wrong == 0 { 0 } else { 1 }
 }
@@ -45,19 +45,19 @@ fn check(s: Settings) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
 fn check_folder(s: Settings, mut wrong: u64) needs { std.sys.Fs, std.sys.Stdio, native.C, native.Disk } {
     let home = s.home.clone()
     let st = std.sys.Fs.stat(home) catch { std.sys.IoError { kind, .. } => {
-        finding(.Wrong, "Its folder cannot be opened: $kind.", mut wrong)
+        finding(.Wrong, "Cannot open data folder: $kind", mut wrong)
         return
     } }
     let (theirs, me) = (native.owner_of(home), native.person(""))
-    if theirs is .Some(n) && me is .Some(p) && n != p.id { finding(.Note, "Its folder belongs to somebody else than you. What follows is what you may see.", mut wrong) }
-    if st.mode.to_u64() % 64 != 0 { finding(.Wrong, "Others on this machine can look into its folder, and it has your keys. Do: chmod 700 ${quoted(home)}", mut wrong) }
-    let room = native.Disk.room(home) catch { native.DiskTrouble { said, .. } => {
+    if theirs is .Some(n) && me is .Some(p) && n != p.id { finding(.Note, "Data folder belongs to another user. Some checks may be incomplete.", mut wrong) }
+    if st.mode.to_u64() % 64 != 0 { finding(.Wrong, "Other users can read the data folder, which contains your keys. Run: chmod 700 ${quoted(home)}", mut wrong) }
+    let room = native.Disk.room(home) catch { native.DiskError { said, .. } => {
         finding(.Wrong, said, mut wrong)
         return
     } }
-    if room.free < LITTLE_ROOM { finding(.Wrong, "Only ${room.free / 1_000_000} MB are free where its folder is.", mut wrong) } else { finding(.Fine, "Its folder is there, and has ${room.free / 1_000_000_000} GB of room.", mut wrong) }
+    if room.free < LITTLE_ROOM { finding(.Wrong, "Only ${room.free / 1_000_000} MB free on the disk with the data folder", mut wrong) } else { finding(.Fine, "Data folder: ${room.free / 1_000_000_000} GB free", mut wrong) }
     match (try Site.open(s.web)) {
-        .Ok(_) => finding(.Fine, "The app is in ${s.web}.", mut wrong)
+        .Ok(_) => finding(.Fine, "Web app in ${s.web}", mut wrong)
         .Err(h) => finding(.Wrong, h.said, mut wrong)
     }
 }
@@ -67,7 +67,7 @@ fn asked_at(s: Settings) -> str { whereabouts(if s.address == 0 { http.LOOPBACK 
 /// Where it answers, if it does.
 fn running_at(s: Settings) -> Option<str> needs { arrtery.Web } {
     let at = asked_at(s)
-    let a = arrtery.Web.send(arrtery.Ask { url: "$at/api/state", wait_ms: 5_000, most: 100_000, changes: false }) catch { arrtery.Snag { .. } => return .None }
+    let a = arrtery.Web.send(arrtery.WebRequest { url: "$at/api/state", wait_ms: 5_000, most: 100_000, changes: false }) catch { arrtery.Problem { .. } => return .None }
     if a.status == 200 && std.text.from_utf8_lossy(a.body).contains("\"setup\"") { .Some(at) } else { .None }
 }
 /// Whether an arrtery has this folder. It holds a lock in it for as long as it runs.
@@ -79,69 +79,69 @@ fn is_held(home: str) -> bool needs { std.sys.Fs } {
 }
 
 /// For Docker, which asks every half minute.
-fn answers(s: Settings) -> u8 needs { native.C, std.sys.Stdio } {
+fn answers(s: Settings) -> u8 needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Stdio } {
     provide { native.Curl(s.reach, "") } { if running_at(s) is .Some(at) {
-        say("arrtery answers at $at.")
+        say("Server responding at $at")
         0
     } else {
-        std.sys.Stdio.eprintln("arrtery does not answer at ${asked_at(s)}.")
+        std.sys.Stdio.eprintln("Server not responding at ${asked_at(s)}")
         1
     } }
 }
 
-fn check_database(s: Settings, mut wrong: u64) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Disk, arrtery.Web, arrtery.Line, Looking, Now } {
+fn check_database(s: Settings, mut wrong: u64) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Disk, arrtery.Web, arrtery.Tcp, DryRun, Now } {
     let file = "${s.home}/arrtery.db"
     try { provide { native.Db.Open(file, .{ read_only: true, readers: 1 }) } {
         let bad = store.wrong_with_it()?
         if bad != "" {
-            finding(.Wrong, "Its database is damaged: $bad. ${way_back(s.home)}", mut wrong)
+            finding(.Wrong, "Database damaged: $bad. ${way_back(s.home)}", mut wrong)
             return
         }
         if !store.is_laid_out()? {
-            finding(.Wrong, "Its database is not one that this arrtery can use.", mut wrong)
+            finding(.Wrong, "Database not compatible with this version", mut wrong)
             return
         }
         let h = store.holds()?
-        finding(.Fine, "Its database is whole: ${h.titles} titles, ${h.files} videos, ${size_said(file)}.", mut wrong)
+        finding(.Fine, "Database: ${h.titles} titles, ${h.files} videos, ${size_said(file)}", mut wrong)
         if store.owner()? is .None {
-            finding(.Note, "It has no owner yet. Open it in a browser within an hour after it starts.", mut wrong)
+            finding(.Note, "No owner yet. Open arrtery in a browser within an hour after it starts.", mut wrong)
             return
         }
         check_roots(mut wrong)?
         check_backups(s.home, mut wrong)?
         check_connections(s, mut wrong)?
-    } } catch { native.DbTrouble { why, said } => finding(.Wrong, if why == .Damaged { "$said ${way_back(s.home)}" } else { said }, mut wrong) }
+    } } catch { native.DbError { why, said } => finding(.Wrong, if why == .Damaged { "$said ${way_back(s.home)}" } else { said }, mut wrong) }
 }
 
-fn check_roots(mut wrong: u64) needs { native.Db, native.Disk, std.sys.Fs, std.sys.Stdio } fails { native.DbTrouble } {
+fn check_roots(mut wrong: u64) needs { native.Db, native.Disk, std.sys.Fs, std.sys.Stdio } fails { native.DbError } {
     let all = store.roots()?
-    if all.is_empty() { finding(.Note, "No folder for films or shows has been chosen yet.", mut wrong) }
+    if all.is_empty() { finding(.Note, "No films or shows folder set", mut wrong) }
     for r in all {
         let what = what_is_in(r.id)
         let g = look_at(r.path, what)
-        if g.snag is .Some(x) { finding(.Wrong, "${r.path}: ${x.said}", mut wrong) }
-        else if r.mark != "" && g.mark != r.mark { finding(.Wrong, "${r.path}: this is not the disk that was there before. $WAITS", mut wrong) }
-        else if !g.writable && store.setting(ONLY_LOOK)? is .Some(_) { finding(.Note, "${r.path}: arrtery may look at your $what and put nothing there. That is enough while it only looks. To have it do more, give the user it runs as permission to write.", mut wrong) }
-        else if !g.writable { finding(.Wrong, "${r.path}: arrtery may look at your $what and put nothing there. Give the user it runs as permission to write.", mut wrong) }
-        else { finding(.Fine, "Your $what are in ${r.path}${if g.free is .Some(n) { ", with ${n / 1_000_000_000} GB of room" } else { "" }}.", mut wrong) }
+        if g.problem is .Some(x) { finding(.Wrong, "${r.path}: ${x.said}", mut wrong) }
+        else if r.mark != "" && g.mark != r.mark { finding(.Wrong, "${r.path}: different disk than before. $WAITS", mut wrong) }
+        else if !g.writable && store.setting(DRY_RUN)? is .Some(_) { finding(.Note, "${r.path}: read only. Enough for dry run; otherwise give the user arrtery runs as write permission.", mut wrong) }
+        else if !g.writable { finding(.Wrong, "${r.path}: read only. Give the user arrtery runs as write permission.", mut wrong) }
+        else { finding(.Fine, "${r.path}: $what${if g.free is .Some(n) { ", ${n / 1_000_000_000} GB free" } else { "" }}", mut wrong) }
     }
 }
-fn check_backups(home: str, mut wrong: u64) needs { native.Db, Now, std.sys.Stdio } fails { native.DbTrouble } {
+fn check_backups(home: str, mut wrong: u64) needs { native.Db, Now, std.sys.Stdio } fails { native.DbError } {
     let p = store.backup_plan()?
     let folder = if p.folder == "" { own_backups(home) } else { p.folder.clone() }
     let now = Now.seconds()
-    if p.snag != "" { finding(.Wrong, "The last backup came to nothing. ${p.snag}", mut wrong) }
-    else if p.last == 0 { finding(.Note, "There is no backup yet. arrtery makes one a day while it runs.", mut wrong) }
-    else if now > p.last + 3 * DAY_S { finding(.Note, "The last backup is ${(now - p.last) / DAY_S} days old. arrtery makes one a day while it runs.", mut wrong) }
-    else { finding(.Fine, "There is a backup from ${day_text(p.last / DAY_S)} in $folder.", mut wrong) }
+    if p.problem != "" { finding(.Wrong, "Last backup failed. ${p.problem}", mut wrong) }
+    else if p.last == 0 { finding(.Note, "No backup yet. One is made every day while arrtery runs.", mut wrong) }
+    else if now > p.last + 3 * DAY_S { finding(.Note, "Last backup is ${(now - p.last) / DAY_S} days old. One is made every day while arrtery runs.", mut wrong) }
+    else { finding(.Fine, "Last backup: ${day_text(p.last / DAY_S)}, in $folder", mut wrong) }
 }
 
 const CHECK_S: u64 = 20
 
 /// Asks each of them the question that Settings asks when somebody connects it.
-fn check_connections(s: Settings, mut wrong: u64) needs { native.Db, native.Disk, arrtery.Web, arrtery.Line, Looking, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn check_connections(s: Settings, mut wrong: u64) needs { native.Db, native.Disk, arrtery.Web, arrtery.Tcp, DryRun, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let keys = keys_for(s.mock, s.keyless)
-    provide { Brought.These(keys), tvmaze.Pace.Shared, opensubtitles.Desk.Shared(keys.opensubtitles) } {
+    provide { BundledKeys.These(keys), tvmaze.Pace.Shared, opensubtitles.Desk.Shared(keys.opensubtitles) } {
         for c in store.connections()? {
             let name = c.connection.name.clone()
             let part = part_of(c.connection.part) ?? {
@@ -149,21 +149,21 @@ fn check_connections(s: Settings, mut wrong: u64) needs { native.Db, native.Disk
                 continue
             }
             if part.role is .Notifier {
-                match c.connection.snag {
+                match c.connection.problem {
                     .Some(x) => finding(.Wrong, "$name: ${x.said}", mut wrong)
-                    .None => finding(.Fine, "$name: nothing has gone wrong with it. It was not asked, because that would send you a message.", mut wrong)
+                    .None => finding(.Fine, "$name: no errors. Not tested, because a test sends a message.", mut wrong)
                 }
                 continue
             }
             // It said itself until when it is no use to ask, and some sites count those who do.
-            if c.connection.snag is .Some(x) && x.until > Now.seconds() {
+            if c.connection.problem is .Some(x) && x.until > Now.seconds() {
                 finding(.Note, "$name: ${x.said}", mut wrong)
                 continue
             }
-            let kit = kit_as(part.id, c.settings, s.home, store.setting("me")? ?? "check")?
-            match (try do_within(CHECK_S, part.id, kit, .Try)) {
+            let config = config_as(part.id, c.settings, s.home, store.setting("me")? ?? "check")?
+            match (try do_within(CHECK_S, part.id, config, .Try)) {
                 .Ok(w) => {
-                    if w.snag is .Some(x) { finding(if x.cause is .Login | .Setup | .Storage { .Wrong } else { .Note }, "$name: ${x.said}", mut wrong) } else { finding(.Fine, "$name answers.", mut wrong) }
+                    if w.problem is .Some(x) { finding(if x.cause is .Login | .Setup | .Storage { .Wrong } else { .Note }, "$name: ${x.said}", mut wrong) } else { finding(.Fine, "$name: OK", mut wrong) }
                     for hint in w.hints { finding(.Note, "$name: $hint", mut wrong) }
                     if w.puts is .Some(p) && nowhere(part, p)? is .Some(said) { finding(.Wrong, "$name: $said", mut wrong) }
                 }

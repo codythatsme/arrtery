@@ -2,21 +2,21 @@ namespace par2
 
 /// The same files, and how many bytes were asked for.
 layer Bytes.Counted(files: Vec<(str, Vec<u8>)>, read: std.sync.Shared<std.sync.Atomic<u64>>): Bytes {
-    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Snag } {
+    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
         for (own, all) in files {
             if own != name { continue }
             let out = all.slice(std.num.min(at, all.len()), std.num.min(at + n, all.len()))
             let _ = read.with({ a => a.fetch_add(out.len(), .AcqRel) })
             return out
         }
-        fail arrtery.Snag { cause: .Storage, said: "There is no $name." }
+        fail arrtery.Problem { cause: .Storage, said: "There is no $name." }
     }
 }
 fn nothing(n: u64) -> Vec<u8> { Vec.filled(n, 0) }
 /// What it makes of a folder, and how many bytes it read for that.
 fn seen(set: Set, files: Vec<(str, Vec<u8>)>, there: Vec<There>) -> (Look, u64) needs { std.tasks.Tasks } {
     let read = std.sync.Shared.new_atomic(0u64)
-    let l = provide { Watch.Nobody, Bytes.Counted(files, read) } { look(set, there, How { hands: 3 }) catch { arrtery.Snag { .. } | Stopped {} => Look {} } }
+    let l = provide { Watch.Nobody, Bytes.Counted(files, read) } { look(set, there, How { hands: 3 }) catch { arrtery.Problem { .. } | Stopped {} => Look {} } }
     let n = read.with({ a => a.load(.Acquire) })
     std.sync.Shared.release_atomic(move read)
     (l, n)

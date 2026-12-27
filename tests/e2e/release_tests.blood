@@ -1,0 +1,206 @@
+/// What people run: the build that does not know the mock server, and the archive that they download.
+namespace tests
+
+// Neither knows that this is a test, on purpose, and both would ask real sites as soon as they have an owner. So nothing here
+// is started before `Server.stays_home`.
+
+fn made_by_build(path: str) -> str needs { Effects } {
+    if !exists(path) { give_up("there is no $path. ./dev program and python3 tools/pack.py make it, and ./dev build makes all of it.") }
+    path.clone()
+}
+/// The build itself, in the mock server of this test, of which it takes no notice.
+fn as_released() needs { Effects } {
+    start_mock([])
+    Server.is_released(made_by_build(std.sys.Env.var("ARRTERY_RELEASE") ?? "${root()}/out/arrtery-release"))
+    Server.stays_home()
+}
+/// As the archives are called.
+fn kind_of_machine() -> str needs { Effects } {
+    let c = std.sys.command("uname")
+    c.args = ["-s", "-m"]
+    match run_well(c).trim() {
+        "Linux x86_64" => "linux-x86_64"
+        "Linux aarch64" => "linux-arm64"
+        "Darwin arm64" => "macos-arm64"
+        other => { give_up("arrtery is not made for $other"); "" }
+    }
+}
+/// The folder in which the archives are.
+fn packed() -> str needs { Effects } {
+    let at = std.sys.Env.var("ARRTERY_PACKED") ?? "${root()}/out"
+    let _ = made_by_build("$at/arrtery-${kind_of_machine()}.tar.gz")
+    at
+}
+
+@tag("release")
+test "what people run lets nobody in and cannot be made a development build" { provide { TestEnv.Set } {
+    as_released()
+    Server.start()
+    assert get("/api/state").text("setup") == "owner"
+    assert refused(401, "GET", "/api/events", "").text("code") == "signed_out"
+    // It was given a mock server and its clock.
+    assert !Server.tail(40).contains("(development)")
+    assert ask("POST", "/dev/ask", "{url: 'https://api.tvmaze.com/'}").status == 404
+    assert ask("GET", "/dev/asked", "").status == 404
+    let _ = Server.stop()
+    assert Server.ended_with() == 0
+} }
+
+@tag("release")
+test "a password costs what it should and not more" { provide { TestEnv.Set } {
+    as_released()
+    Server.start()
+    owner()
+    let quickest = 1_000_000u64
+    for _ in 0..4 {
+        let began = tick()
+        let _ = post("/api/session", OWNER)
+        quickest = std.num.min(quickest, tick() - began)
+    }
+    let _ = Server.stop()
+    let kept = db_texts(sql"SELECT password FROM owner")[0].clone()
+    if !kept.contains("$$argon2id$$v=19$$m=65536,t=4,p=1$$") { wrong("the password is kept as ${cut_at(kept, 40)}") }
+    // A tenth of a second on a new Mac. A shared machine that builds other things at the same time needs longer.
+    if quickest <= 30 || quickest >= 3000 { wrong("signing in takes $quickest ms") }
+} }
+
+// ---- the archive, installed
+
+/// install.sh, by somebody whose home is `at`.
+fn installs(at: str, words: [str]) -> str needs { Effects } {
+    let c = std.sys.command("/bin/sh")
+    c.args = ["${root()}/install.sh"]
+    for w in words { c.args.push(w.clone()) }
+    c.env = .Some(["HOME=$at", "PATH=$at/.local/bin:/usr/bin:/bin"])
+    let r = run(c)
+    if r.code != 0 { wrong("install.sh ${std.text.join(words.to_vec(), " ")} ended with ${r.code}:\n${r.said()}") }
+    r.said()
+}
+/// By install.sh, into a home of the test's own, and started by the name it has there.
+fn installed_from_the_archive() -> str needs { Effects } {
+    start_mock([])
+    let _ = installs(folder(), ["--from", packed()])
+    let name = "${folder()}/.local/bin/arrtery"
+    Server.is_released(name)
+    Server.env("HOME", folder())
+    // It finds these two by itself.
+    Server.no_env("ARRTERY_HOME")
+    Server.no_env("ARRTERY_WEB")
+    Server.stays_home()
+    name
+}
+
+@tag("release")
+test "started by its name it finds everything it came with" { provide { TestEnv.Set } {
+    let _ = installed_from_the_archive()
+    Server.start()
+    assert exists("${folder()}/.arrtery/arrtery.db")
+    if Server.tail(40).contains("error:") { wrong("it has trouble:\n${Server.tail(40)}") }
+    let page = call(Server.port(), Ask { path: "/" })
+    assert page.status == 200
+    assert page.header("Content-Type") == "text/html; charset=utf-8"
+    assert call(Server.port(), Ask { path: "/licences.txt" }).text().contains("SIL OPEN FONT LICENSE")
+    owner()
+    let c = std.sys.command("git")
+    c.args = ["rev-parse", "HEAD"]
+    let head = run_well(c).trim()
+    assert get("/api/state").text("build/commit").replace("+", "") == head
+    assert cli(["version"], 0).contains(head[0..12])
+    // Nobody has connected anything, so these two are all it ever wants to talk to by itself.
+    let said = cli(["check"], 1)
+    assert said.contains("Server running at")
+    assert said.contains("ERROR  TVmaze: Cannot find api.tvmaze.com. Check the address and your DNS.")
+    assert wanted_besides(["api.themoviedb.org"]) == listed(["api.tvmaze.com"])
+    let _ = cli(["backup"], 0)
+    let _ = Server.stop()
+} }
+/// Whom it wanted to talk to, once each. 192.0.2.* is nobody: it only finds out which way a packet to somewhere would leave,
+/// and sends none.
+fn wanted_besides(known: [str]) -> str needs { Effects } {
+    let out: Vec<str> = []
+    for w in Server.wanted() { if !w.starts_with("192.0.2.") && !out.contains(w) && !known.any({ k => k == w }) { out.push(w.clone()) } }
+    out.sort()
+    listed(out)
+}
+
+@tag("release")
+test "a service starts it by the name that stays" { provide { TestEnv.Set } {
+    let name = installed_from_the_archive()
+    let said = cli(["service", "install", "--show", "--root", "${folder()}/root"], 0)
+    assert said.contains(name)
+    // The folder with its version in the name is gone after the next update.
+    assert !said.contains("/arrtery-0")
+} }
+
+// ---- the archive, unpacked
+
+/// Nothing but the archive, for somebody who has no compiler and never saw this repository.
+fn unpacked_by_a_stranger() needs { Effects } {
+    start_mock([])
+    let there = "${folder()}/unpacked"
+    mkdir(there)
+    let c = std.sys.command("tar")
+    c.args = ["-xzf", "${packed()}/arrtery-${kind_of_machine()}.tar.gz", "-C", there.clone()]
+    let _ = run_well(c)
+    Server.is_released("$there/${names_in(there)[0]}/arrtery")
+    knows_nothing_of_us()
+}
+/// What `Server` has around it is what such a person has.
+fn knows_nothing_of_us() needs { Effects } {
+    for (name, _) in std.sys.Env.vars() {
+        for ours in ["ARRTERY", "BLOOD", "CARGO", "RUST"] { if name.starts_with(ours) { Server.no_env(name) } }
+    }
+    for ours in ["ARRTERY_MOCK", "ARRTERY_CLOCK_FILE", "ARRTERY_FAULTS"] { Server.no_env(ours) }
+    Server.env("ARRTERY_ADDRESS", "127.0.0.1")
+    Server.env("HOME", "${folder()}/nobody")
+    Server.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+    Server.stays_home()
+}
+/// What somebody has set up. How the connections are just now is something else.
+fn everything_set_up() -> str needs { Effects } {
+    let out: Vec<str> = []
+    for path in ["/api/owner", "/api/keys", "/api/quality", "/api/languages"] { out.push("$path ${get(path).whole()}") }
+    for c in get("/api/connections").all("connections") { out.push("connection ${c.with("{problem: null}").whole()}") }
+    std.text.join(out, "\n")
+}
+
+/// From the first run to the day when it has to come back from a backup.
+@tag("release")
+test "a first run and a backup and another machine" { provide { TestEnv.Set } {
+    unpacked_by_a_stranger()
+    let _ = shelve(films(), "[copperwing, marrow-and-tin]", "film")
+    let _ = shelve(tv(), "[sable-junction]", "show")
+    Server.start()
+    assert get("/api/state").text("setup") == "owner"
+    assert call(Server.port(), Ask { path: "/" }).text().contains("<html")
+    owner()
+    let _ = choose_folders()
+    let _ = put("/api/languages", "{subtitles: [nl], sound: null}")
+    let _ = put("/api/quality", "{tv: {resolution: 720p, size: small}, films: {resolution: 4k, size: best}}")
+    let c = key_of("qbittorrent")
+    let _ = post("/api/connections", "{part: qbittorrent, settings: {address: ${quoted(c.text("address"))}, name: ${quoted(c.text("name"))}, password: ${quoted(c.text("password"))}}}")
+    let _ = post("/api/keys", "{name: Doorbell}")
+    let _ = post("/api/setup/step", "{at: done}")
+    let _ = eventually("its films to be counted", 20) { => get("/api/folders").num("films/videos") == 2 }
+    let was = everything_set_up()
+    // It is started again, and goes on. Whoever was signed in still is.
+    Server.restart_gently()
+    assert everything_set_up() == was
+    let saved = "${folder()}/saved.db"
+    let _ = cli(["backup", saved.clone()], 0)
+    let _ = Server.stop()
+    // Another machine, with nothing on it.
+    Server.other("two")
+    knows_nothing_of_us()
+    let _ = cli(["restore", saved], 0)
+    Server.start()
+    let _ = post("/api/session", OWNER)
+    assert everything_set_up() == was
+    // And there somebody has forgotten the password.
+    let reset = cli(["owner", "reset"], 0)
+    let password = (reset.split("New password:").get_cloned(1) ?? "").trim().split("\n")[0].trim()
+    assert !get("/api/state").is("signed_in")
+    let _ = post("/api/session", "{name: rowan, password: ${quoted(password)}}")
+    assert everything_set_up() == was
+    assert wanted_besides(["api.themoviedb.org", "api.tvmaze.com"]) == "[]"
+} }

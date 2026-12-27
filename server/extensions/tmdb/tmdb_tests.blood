@@ -1,9 +1,9 @@
 namespace tmdb
 
-fn kit(key: str) -> arrtery.Kit {
+fn config(key: str) -> arrtery.PartConfig {
     let settings = Map.new<str, str>()
     if !key.is_empty() { settings.insert("key", key.clone()) }
-    arrtery.Kit { settings, roots: [], home: "" }
+    arrtery.PartConfig { settings, roots: [], home: "" }
 }
 fn named(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Film, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
 fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://api.themoviedb.org/3$path", answer: std.bytes.of_str(answer) } }
@@ -16,7 +16,7 @@ const FERRY: str = r#"{"adult": false, "id": 12, "title": "The Night Ferry", "or
                                   {"iso_3166_1": "US", "release_dates": [{"release_date": "2024-04-02T00:00:00.000Z", "type": 4}, {"release_date": null, "type": 4}]}]}}"#
 
 test "a film comes with its names, its country and the day it can be watched at home" {
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("/movie/12$MORE", FERRY)]) } { provide { Tmdb(kit(" k "), OURS) } {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("/movie/12$MORE", FERRY)]) } { provide { Tmdb(config(" k "), OURS) } {
         let .Some(f) = arrtery.Catalogue.facts(named("tmdb", "12"))? else { fail std.NotFound {} }
         assert f.name == arrtery.Name { kind: .Film, title: "The Night Ferry", year: .Some(2024), ids: [arrtery.Pair { key: "tmdb", value: "12" }, arrtery.Pair { key: "imdb", value: "tt0000012" }] }
         assert f.about == "A boat." && f.language == "no" && f.country == "NO" && f.minutes == 104 && f.episodes.is_empty()
@@ -57,7 +57,7 @@ test "a year behind the words is a year, unless a film is called that" {
         told("/search/movie?query=Moon%20Base%202049$q&api_key=k", "{\"results\": [${hit(3, "Moon", "2009-01-01")}, ${hit(4, "Moon Base 2049", "2021-01-01")}]}")
         told("/search/movie?query=Moon%20Base$q&year=2049&api_key=k", "{\"results\": [${hit(5, "Moon Base", "2049-01-01")}]}")
         told("/search/movie?query=2012$q&api_key=k", "{\"results\": [${hit(6, "2012", "")}]}")
-    ]) } { provide { Tmdb(kit("k"), OURS) } {
+    ]) } { provide { Tmdb(config("k"), OURS) } {
         assert arrtery.Catalogue.search("harbour nine (2025)", .Film)?.map({ f => f.name.year }) == [.Some(2025u32), .Some(2017)]
         assert arrtery.Catalogue.search("Moon Base 2049", .Film)?.map({ f => f.name.title.clone() }) == ["Moon Base 2049", "Moon Base", "Moon"]
         let one = arrtery.Catalogue.search("2012", .Film)?
@@ -75,7 +75,7 @@ test "a film is found by IMDb's number, and by name only when no other fits" {
         told("/search/movie?query=Harbour%20Nine$q&api_key=k", "{\"results\": [${hit(1, "Harbour Nine", "2017-03-01")}, ${hit(2, "Harbour Nine", "2025-03-01")}]}")
         told("/search/movie?query=Nattfergen$q&year=2024&api_key=k", "{\"results\": [{\"id\": 12, \"title\": \"The Night Ferry\", \"original_title\": \"Nattfergen\", \"release_date\": \"2024-02-01\"}]}"), told("/movie/12$MORE", FERRY)
         arrtery.Exchange { url: "https://api.themoviedb.org/3/movie/13$MORE", status: 404, answer: b"{\"status_code\": 34}" }
-    ]) } { provide { Tmdb(kit("k"), OURS) } {
+    ]) } { provide { Tmdb(config("k"), OURS) } {
         assert arrtery.Catalogue.facts(named("imdb", "tt0000012"))? is .Some(_)
         assert arrtery.Catalogue.facts(arrtery.Name { title: "The Night Ferry", ..named("imdb", "tt9") })? is .None
         assert arrtery.Catalogue.facts(arrtery.Name { kind: .Film, title: "Harbour Nine" })? is .None
@@ -86,14 +86,14 @@ test "a film is found by IMDb's number, and by name only when no other fits" {
 }
 
 test "without any key it says so, and where to get one" {
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([]) } { provide { Tmdb(kit(""), OURS) } {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([]) } { provide { Tmdb(config(""), OURS) } {
         let s = try arrtery.Catalogue.search("x", .Film)
         // Until arrtery brings a key. Then this is about the settings form alone.
         if OURS.is_empty() { assert s is .Err(x) && x.cause == .Setup && x.said == "Needed for films" }
         assert arrtery.Canned.asks().len() == 0 || !OURS.is_empty()
     } }
     assert part("").settings[0].help.contains("themoviedb.org") && part("k").settings[0].help == "Replaces arrtery's key" && part("").settings[0].needed && !part("k").settings[0].needed
-    assert key_in(kit(""), "ours")?.text == "ours" && key_in(kit("mine"), "ours")?.text == "mine"
+    assert key_in(config(""), "ours")?.text == "ours" && key_in(config("mine"), "ours")?.text == "mine"
 }
 test "a long key goes where nobody writes it down, and a refused key is said to be one" {
     let auth = arrtery.Pair { key: "Authorization", value: "Bearer aaa.bbb.ccc" }
@@ -101,7 +101,7 @@ test "a long key goes where nobody writes it down, and a refused key is said to 
     provide { std.sys.Clock.Test, arrtery.Web.Canned([
         arrtery.Exchange { url: bare.clone(), sends: [auth], answer: b"{\"results\": []}" }
         arrtery.Exchange { url: bare, status: 401, answer: b"{\"status_code\": 7, \"status_message\": \"Invalid API key\"}" }
-    ]) } { provide { Tmdb(kit("aaa.bbb.ccc"), OURS) } {
+    ]) } { provide { Tmdb(config("aaa.bbb.ccc"), OURS) } {
         assert arrtery.Catalogue.search("x", .Film)? == []
         assert (try arrtery.Catalogue.search("x", .Film)) is .Err(s) && s.cause == .Login && !s.said.contains("aaa")
         assert arrtery.Canned.unmet() == []
@@ -112,10 +112,10 @@ test "told to slow down, it waits longer each time and then gives up for now" {
     let slow = arrtery.Exchange { headers: [arrtery.Pair { key: "retry-after", value: "4" }], ..busy.clone() }
     let long = arrtery.Exchange { headers: [arrtery.Pair { key: "retry-after", value: "999999" }], ..busy.clone() }
     let fine = arrtery.Exchange { status: 200, answer: b"{\"results\": []}", ..busy.clone() }
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([busy.clone(), slow, fine, busy.clone(), busy.clone(), busy.clone(), busy, long]) } { provide { Tmdb(kit("k"), OURS) } {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([busy.clone(), slow, fine, busy.clone(), busy.clone(), busy.clone(), busy, long]) } { provide { Tmdb(config("k"), OURS) } {
         assert arrtery.Catalogue.search("x", .Film)? == []
         assert std.sys.Clock.now() == 5_000_000_000
-        assert (try arrtery.Catalogue.search("x", .Film)) is .Err(arrtery.Snag { cause: .Offline, .. })
+        assert (try arrtery.Catalogue.search("x", .Film)) is .Err(arrtery.Problem { cause: .Offline, .. })
         assert std.sys.Clock.now() == 12_000_000_000
         // Told to be quiet for days, it says so at once and keeps nobody waiting.
         let r = try arrtery.Catalogue.search("x", .Film)
@@ -123,10 +123,10 @@ test "told to slow down, it waits longer each time and then gives up for now" {
         assert arrtery.Canned.unmet() == []
     } }
 }
-test "what cannot be read, and trouble over there, is a snag" {
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("/movie/1$MORE", "<html>"), arrtery.Exchange { url: "https://api.themoviedb.org/3/movie/1$MORE", status: 503 }]) } { provide { Tmdb(kit("k"), OURS) } {
-        assert (try arrtery.Catalogue.facts(named("tmdb", "1"))) is .Err(arrtery.Snag { cause: .Unclear, .. })
-        assert (try arrtery.Catalogue.facts(named("tmdb", "1"))) is .Err(arrtery.Snag { cause: .Offline, .. })
+test "what cannot be read, and trouble over there, is a problem" {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("/movie/1$MORE", "<html>"), arrtery.Exchange { url: "https://api.themoviedb.org/3/movie/1$MORE", status: 503 }]) } { provide { Tmdb(config("k"), OURS) } {
+        assert (try arrtery.Catalogue.facts(named("tmdb", "1"))) is .Err(arrtery.Problem { cause: .Unclear, .. })
+        assert (try arrtery.Catalogue.facts(named("tmdb", "1"))) is .Err(arrtery.Problem { cause: .Offline, .. })
     } }
 }
 
@@ -148,7 +148,7 @@ test "a show of more than twenty seasons is asked for in pieces, and the parts o
         told("/tv/7?append_to_response=external_ids,episode_groups&api_key=k", "{\"id\": 7, \"name\": \"Long\", \"first_air_date\": null, \"seasons\": [${std.text.join(numbers, ", ")}], \"external_ids\": {\"imdb_id\": null, \"tvdb_id\": null}, \"episode_groups\": {\"results\": [{\"id\": \"disc\", \"type\": 3}, {\"id\": \"abs\", \"type\": 2}]}}")
         some_seasons(0, 20), some_seasons(20, 23)
         told("/tv/episode_group/abs?api_key=k", r#"{"id": "abs", "type": 2, "groups": [{"name": "Specials", "order": 0, "episodes": [{"id": 100, "order": 0}]}, {"name": "Later", "order": 2, "episodes": [{"id": 101, "order": 0}]}, {"name": "First", "order": 1, "episodes": [{"id": 103, "order": 1}, {"id": 102, "order": 0}]}]}"#)
-    ]) } { provide { Tmdb(kit("k"), OURS) } {
+    ]) } { provide { Tmdb(config("k"), OURS) } {
         let .Some(f) = arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: "tmdb", value: "7" }] })? else { return assert false }
         assert f.episodes.len() == 22 && f.name.ids.len() == 1 && f.name.year is .None
         assert f.episodes.slice(0, 5).map({ e => e.absolute }) == [.None, .Some(3u32), .Some(1u32), .Some(2u32), .None]
@@ -157,7 +157,7 @@ test "a show of more than twenty seasons is asked for in pieces, and the parts o
 }
 
 test "a show is found by the name it has here, with where and when it is from" {
-    provide { std.sys.Clock.Test } { provide { arrtery.Web.Canned([told("/search/tv?query=The%20Ward&include_adult=false&api_key=k", "{\"results\": [{\"id\": 9, \"name\": \"The Ward\", \"original_name\": \"Riksby\", \"first_air_date\": \"1994-11-24\", \"origin_country\": [\"DK\"], \"vote_count\": 410}, {\"id\": 10, \"name\": \"Wards\", \"first_air_date\": null}]}")]) } { provide { Tmdb(kit("k"), "") } {
+    provide { std.sys.Clock.Test } { provide { arrtery.Web.Canned([told("/search/tv?query=The%20Ward&include_adult=false&api_key=k", "{\"results\": [{\"id\": 9, \"name\": \"The Ward\", \"original_name\": \"Riksby\", \"first_air_date\": \"1994-11-24\", \"origin_country\": [\"DK\"], \"vote_count\": 410}, {\"id\": 10, \"name\": \"Wards\", \"first_air_date\": null}]}")]) } { provide { Tmdb(config("k"), "") } {
         let all = arrtery.Catalogue.search("The Ward", .Show)?
         assert all.map({ f => "${f.name.title} ${f.name.year ?? 0} ${f.country} ${f.votes ?? 0} ${f.name.ids[0].value}" }) == ["The Ward 1994 DK 410 9", "Wards 0  0 10"]
     } } }

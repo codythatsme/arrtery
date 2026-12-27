@@ -68,24 +68,24 @@ fn Board.comes(mut b: Board, key: str) -> bool {
 }
 
 /// Deletes what is left in one folder, if nobody needs it. What cannot go now is tried again by `sweep_for_ever`.
-fn sweep(own: str, board: std.sync.Mutex<Board>, key: str) needs { arrtery.Bench, std.sys.Clock } {
+fn scan(own: str, board: std.sync.Mutex<Board>, key: str) needs { arrtery.Workspace, std.sys.Clock } {
     if !board.with({ mut b => b.may_sweep(key) }) { return }
     let at = coming(own, key)
     // Where a disk was taken away there is an empty folder, and that says nothing about what is on the disk.
-    let gone = has_disk() && (try arrtery.Bench.remove(at)) is .Ok(_) && (try arrtery.Bench.list(at)) is .Ok(left) && left.is_empty()
+    let gone = has_disk() && (try arrtery.Workspace.remove(at)) is .Ok(_) && (try arrtery.Workspace.list(at)) is .Ok(left) && left.is_empty()
     // One that is finished is still to be taken, and needs its drawer for that.
-    if gone && !board.with({ mut b => b.jobs.any({ j => key_for(j.kept.id) == key }) }) { gone = (try arrtery.Bench.remove(drawer(own, key))) is .Ok(_) }
+    if gone && !board.with({ mut b => b.jobs.any({ j => key_for(j.kept.id) == key }) }) { gone = (try arrtery.Workspace.remove(drawer(own, key))) is .Ok(_) }
     let there = gone || has_disk()
     let bytes = if gone || !there { 0 } else { (all_below(at, "", 0) ?? []).fold(0u64, { n, o => std.u64.saturating_add(n, o.bytes) }) }
     let now = wall()
     board.with { mut b => b.swept(key, gone, there, bytes, now) }
 }
-fn has_disk() -> bool needs { arrtery.Bench } { (try arrtery.Bench.room(.Work)) is .Ok(_) }
+fn has_disk() -> bool needs { arrtery.Workspace } { (try arrtery.Workspace.room(.Work)) is .Ok(_) }
 /// For as long as the engine is there.
-fn sweep_for_ever(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock } {
+fn sweep_for_ever(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace, std.sys.Clock } {
     while !std.tasks.scope_cancelled() {
         let now = wall()
-        for key in board.with({ mut b => b.to_sweep(now) }) { if !std.tasks.scope_cancelled() { sweep(own, board, key) } }
+        for key in board.with({ mut b => b.to_sweep(now) }) { if !std.tasks.scope_cancelled() { scan(own, board, key) } }
         std.sys.Clock.sleep(std.time.seconds(1))
     }
 }
@@ -94,8 +94,8 @@ fn sweep_for_ever(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench,
 /// folder, and what does not say that it is ours is left alone.
 fn is_ours(name: str, me: str) -> bool { name == TRYING || (me != "" && name.starts_with("$me-")) }
 /// What orders left behind that nobody has a drawer for any more.
-fn find_leftovers(own: str, me: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
-    for t in arrtery.Bench.list(arrtery.Spot { shelf: .Work, path: "$COMING/$own" })? { if is_ours(t.name, me) { board.with { mut b => { if !b.needs(t.name) { b.leaves(t.name) } } } } }
+fn find_leftovers(own: str, me: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace } fails { arrtery.Problem } {
+    for t in arrtery.Workspace.list(arrtery.WorkPath { shelf: .Work, path: "$COMING/$own" })? { if is_ours(t.name, me) { board.with { mut b => { if !b.needs(t.name) { b.leaves(t.name) } } } } }
 }
 
 /// What has been in the way for an hour, for whoever looks at the connection.

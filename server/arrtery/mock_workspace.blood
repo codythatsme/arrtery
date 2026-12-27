@@ -1,0 +1,203 @@
+/// A mock disk for an engine's own tests. It outlives the layer, so a test can end the engine and begin it anew, and it
+/// can be taken away, filled up, and lose its power.
+namespace arrtery
+
+pub struct MockDisk {
+    files: Map<str, MockFile> = Map.new()      // by "Work/k3-1/film.mkv"
+    away: Option<WorkArea> = .None
+    free: u64 = 1_000_000_000_000
+    quota: Option<u64> = .None                    // no more than that is taken, whatever is said to be free
+    changes: Option<u64> = .None                  // after so many more nothing changes any more, as when somebody is killed right then
+    refuses: Vec<(str, u64)> = []                 // so many more writes to files with this in their name are refused, and the disk is well
+    keeps: Vec<(str, u64)> = []                   // so many more times a file with this in its name cannot be deleted: somebody else has it open
+    fills: Vec<(str, u64)> = []                   // the same, and from then on it is full, until somebody makes room
+    priv open: Vec<(u64, str)> = []
+    priv only_read: Vec<u64> = []                 // those of them that were found, and nobody may change or settle
+    priv last: u64 = 0
+    written: u64 = 0                              // how much ever was
+}
+pub struct MockFile { bytes: Vec<u8> = [], settled: Vec<u8> = [] }
+
+pub fn MockDisk.new() -> MockDisk { MockDisk {} }
+/// Of every file only what was settled is left.
+pub fn MockDisk.power_cut(mut d: MockDisk) {
+    d.open.clear()
+    for k in d.files.keys() {
+        let f = d.files.get_cloned(k) ?? MockFile {}
+        d.files.insert(k.clone(), MockFile { bytes: f.settled.clone(), settled: f.settled.clone() })
+    }
+}
+/// The disk is pulled out: nothing on this shelf answers any more, no file that was open there ever will again, and what was
+/// not settled never got there.
+pub fn MockDisk.pull_out(mut d: MockDisk, shelf: WorkArea) {
+    d.away = .Some(shelf)
+    let mine = "${shelf_name(shelf)}/"
+    for o in mut d.open { if o.1.starts_with(mine) { o.1 = "" } }
+    for k in d.files.keys() {
+        if !k.starts_with(mine) { continue }
+        let f = d.files.get_cloned(k) ?? MockFile {}
+        // Its length is known to the disk sooner than what is in it.
+        let left = f.settled.clone()
+        while left.len() < f.bytes.len() { left.push(0) }
+        d.files.insert(k.clone(), MockFile { bytes: left, settled: f.settled.clone() })
+    }
+}
+/// What is in a file, to look at. Empty when it is not there.
+pub fn MockDisk.read(d: MockDisk, at: WorkPath) -> Vec<u8> { (d.files.get_cloned(key_of(at)) ?? MockFile {}).bytes.clone() }
+/// How many files somebody holds open.
+pub fn MockDisk.held(d: MockDisk) -> u64 { d.open.len() }
+/// Every file, in order.
+pub fn MockDisk.names(d: MockDisk) -> Vec<str> {
+    let all = d.files.keys()
+    all.sort()
+    all
+}
+
+pub layer Workspace.Mock(disk: std.sync.Shared<std.sync.Mutex<MockDisk>>): Workspace {
+    fn open(at: WorkPath, bytes: u64) -> OpenFile fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.start(at, bytes)? } }
+    fn find(at: WorkPath) -> Option<OpenFile> fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.look_up(at)? } }
+    fn size(s: OpenFile) -> u64 fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.file(s)?.bytes.len() } }
+    fn write(s: OpenFile, at: u64, bytes: [u8]) -> () fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.put(s, at, bytes)? } }
+    fn read(s: OpenFile, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { Problem } {
+        let some = std.sync.Shared.with_mutex(disk) { mut d => d.some(s, at, n)? }
+        into.push_bytes(some)
+        some.len()
+    }
+    fn cut(s: OpenFile, bytes: u64) -> () fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.cut(s, bytes)? } }
+    fn settle(s: OpenFile) -> () fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.settle(s)? } }
+    fn close(s: OpenFile) -> () { std.sync.Shared.with_mutex(disk) { mut d => d.open.retain({ o => o.0 != s.n }) } }
+    fn list(at: WorkPath) -> Vec<DirEntry> fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.list(at)? } }
+    fn rename(from: WorkPath, to: WorkPath) -> () fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.rename(from, to)? } }
+    fn remove(at: WorkPath) -> () fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.remove(at)? } }
+    fn room(shelf: WorkArea) -> DiskSpace fails { Problem } { std.sync.Shared.with_mutex(disk) { mut d => d.room(shelf)? } }
+}
+
+priv fn MockFile.grow(mut f: MockFile, bytes: u64) { if f.bytes.len() < bytes { f.bytes.append_move(Vec.filled(bytes - f.bytes.len(), 0)) } }
+priv fn key_of(at: WorkPath) -> str { if at.path == "" { "${shelf_name(at.shelf)}" } else { "${shelf_name(at.shelf)}/${at.path}" } }
+priv fn shelf_name(s: WorkArea) -> str { if s == .Home { "Home" } else { "Work" } }
+priv fn MockDisk.there(d: MockDisk, at: WorkPath) -> str fails { Problem } {
+    if d.away == .Some(at.shelf) { fail Problem { cause: .Storage, said: "Disk not found" } }
+    if !at.sound() { fail Problem { cause: .Setup, said: "“${at.path}” is no place." } }
+    key_of(at)
+}
+/// One more change, when there may be one.
+priv fn MockDisk.change(mut d: MockDisk) fails { Problem } {
+    if d.changes is .Some(n) {
+        if n == 0 { fail Problem { cause: .Storage, said: "Nobody writes any more." } }
+        d.changes = .Some(n - 1)
+    }
+}
+priv fn MockDisk.hold(mut d: MockDisk, key: str) -> OpenFile {
+    d.last += 1
+    d.open.push((d.last, key.clone()))
+    OpenFile { n: d.last }
+}
+priv fn MockDisk.key(d: MockDisk, s: OpenFile) -> str fails { Problem } {
+    let .Some(o) = d.open.find({ o => o.0 == s.n }) else { fail Problem { cause: .Unclear, said: "That file is closed." } }
+    if o.1 == "" { fail Problem { cause: .Storage, said: "The disk does not answer." } }
+    if d.away is .Some(a) && o.1.starts_with(shelf_name(a)) { fail Problem { cause: .Storage, said: "Disk not found" } }
+    o.1.clone()
+}
+priv fn MockDisk.file(d: MockDisk, s: OpenFile) -> MockFile fails { Problem } { d.files.get_cloned(d.key(s)?) ?? MockFile {} }
+priv fn MockDisk.start(mut d: MockDisk, at: WorkPath, bytes: u64) -> OpenFile fails { Problem } {
+    let k = d.there(at)?
+    if !d.files.contains(k) || bytes > 0 { d.change()? }
+    let f = d.files.get_cloned(k) ?? MockFile {}
+    f.grow(bytes)
+    d.files.insert(k.clone(), f)
+    d.hold(k)
+}
+priv fn MockDisk.look_up(mut d: MockDisk, at: WorkPath) -> Option<OpenFile> fails { Problem } {
+    let k = d.there(at)?
+    if !d.files.contains(k) { return .None }
+    let s = d.hold(k)
+    d.only_read.push(s.n)
+    .Some(s)
+}
+priv fn one_less(mut all: Vec<(str, u64)>, key: str) -> bool {
+    let i = all.find_index({ x => x.1 > 0 && key.contains(x.0) }) ?? return false
+    all[i].1 -= 1
+    true
+}
+/// The same as `key`, for whoever changes it or settles it. As strict as a share.
+priv fn MockDisk.key_to_write(d: MockDisk, s: OpenFile) -> str fails { Problem } {
+    let k = d.key(s)?
+    if d.only_read.contains(s.n) { fail Problem { cause: .Setup, said: "It was only opened to be read." } }
+    k
+}
+priv fn MockDisk.put(mut d: MockDisk, s: OpenFile, at: u64, bytes: [u8]) fails { Problem } {
+    let k = d.key_to_write(s)?
+    d.change()?
+    if one_less(mut d.fills, k) { d.free = 0 }
+    if one_less(mut d.refuses, k) { fail Problem { cause: .Storage, said: "The disk refused it." } }
+    if bytes.len > d.free { fail Problem { cause: .Storage, said: "There is no space left." } }
+    let f = d.files.get_cloned(k) ?? MockFile {}
+    if d.quota is .Some(most) {
+        // What nobody wrote takes no room, and a mock film has no nought in it for long.
+        let held = d.files.values().fold(0u64, { (n: u64, f: MockFile) -> u64 => n + f.bytes.count({ b => b != 0 }) })
+        if held + bytes.len > most { fail Problem { cause: .Storage, said: "There is no space left." } }
+    }
+    f.grow(at + bytes.len)
+    for i in 0..bytes.len { f.bytes[at + i] = bytes[i] }
+    d.written += bytes.len
+    d.files.insert(k, f)
+}
+priv fn MockDisk.some(d: MockDisk, s: OpenFile, at: u64, n: u64) -> Vec<u8> fails { Problem } {
+    let f = d.file(s)?
+    if at >= f.bytes.len() { return [] }
+    f.bytes.slice(at, at + std.num.min(n, f.bytes.len() - at))
+}
+priv fn MockDisk.cut(mut d: MockDisk, s: OpenFile, bytes: u64) fails { Problem } {
+    let k = d.key_to_write(s)?
+    d.change()?
+    let f = d.files.get_cloned(k) ?? MockFile {}
+    f.bytes.truncate(bytes)
+    f.grow(bytes)
+    d.files.insert(k, f)
+}
+priv fn MockDisk.settle(mut d: MockDisk, s: OpenFile) fails { Problem } {
+    let k = d.key_to_write(s)?
+    d.change()?
+    let f = d.files.get_cloned(k) ?? MockFile {}
+    f.settled = f.bytes.clone()
+    d.files.insert(k, f)
+}
+priv fn MockDisk.list(d: MockDisk, at: WorkPath) -> Vec<DirEntry> fails { Problem } {
+    let k = "${d.there(at)?}/"
+    let out: Vec<DirEntry> = []
+    for name in d.names() {
+        if !name.starts_with(k) { continue }
+        let below: str = name[k.len()..].clone()
+        let rest = below.split("/")
+        if rest.len() == 1 { out.push(DirEntry { name: rest[0].clone(), bytes: (d.files.get_cloned(name) ?? MockFile {}).bytes.len() }) } else if !out.any({ t => t.name == rest[0] }) { out.push(DirEntry { name: rest[0].clone(), bytes: 0, folder: true }) }
+    }
+    out
+}
+priv fn MockDisk.rename(mut d: MockDisk, from: WorkPath, to: WorkPath) fails { Problem } {
+    let (a, b) = (d.there(from)?, d.there(to)?)
+    d.change()?
+    let mine = d.names().filter({ n => n == a || n.starts_with("$a/") })
+    if mine.is_empty() { fail Problem { cause: .Storage, said: "${from.path} is not there." } }
+    if d.names().any({ n => n.starts_with("$b/") }) { fail Problem { cause: .Storage, said: "There is something at ${to.path} already." } }
+    for n in mine {
+        let f = d.files.remove(n) ?? MockFile {}
+        let name = "$b${n[a.len()..]}"
+        d.files.insert(name.clone(), f)
+        for o in mut d.open { if o.1 == n { o.1 = name.clone() } }
+    }
+}
+/// As strict as a share: what is open stays, whoever has it open.
+priv fn MockDisk.remove(mut d: MockDisk, at: WorkPath) fails { Problem } {
+    let k = d.there(at)?
+    d.change()?
+    let first = ""
+    for n in d.names() {
+        if n != k && !n.starts_with("$k/") { continue }
+        if d.open.any({ o => o.1 == n }) || one_less(mut d.keeps, n) { if first == "" { first = n.clone() } } else { let _ = d.files.remove(n) }
+    }
+    if first != "" { fail Problem { cause: .Storage, said: "Somebody is using $first just now." } }
+}
+priv fn MockDisk.room(d: MockDisk, shelf: WorkArea) -> DiskSpace fails { Problem } {
+    let _ = d.there(WorkPath { shelf, path: "" })?
+    DiskSpace { free: d.free, all: 4_000_000_000_000 }
+}

@@ -75,10 +75,12 @@ class Clock:
         return line + (" {:.3f}\n".format(self.jumped) if self.jumped else "\n")
 
     def _publish(self):
-        if self.path:
-            with open(self.path + ".new", "w") as f:
-                f.write(self.line())
-            os.replace(self.path + ".new", self.path)
+        # Several threads move the clock, and they share the one temporary file.
+        with self._lock:
+            if self.path:
+                with open(self.path + ".new", "w") as f:
+                    f.write(self.line())
+                os.replace(self.path + ".new", self.path)
 
 
 def left_at(path):

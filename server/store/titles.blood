@@ -13,52 +13,52 @@ fn among(column: sql.Query, w: Which) -> sql.Query {
 }
 
 /// Everything around one title: what `core.status` and a page about it need.
-pub struct Folio {
+pub struct TitleRecord {
     title: core.Title
     units: Vec<core.Unit>                 // in the order people count them, specials last
-    around: core.Around                   // without what only `app` knows: roots that are away, and desks
+    around: core.TitleState                   // without what only `app` knows: roots that are away, and downloader statuses
     removed: bool = false
     changed: u64 = 0
     poster: str = ""                      // the name of its picture's file, if there is one
 }
 
-@derive(sql.Row) struct TitleRow { id: u64, kind: str, lead: str, added: u64, home_root: Option<str>, home_path: Option<str>, look: Option<str>, size: Option<str>, removed: Option<u64>, changed: u64, poster: Option<str>, goes_by: str, telling: u64 }
+@derive(sql.Row) struct TitleRow { id: u64, kind: str, lead: str, added: u64, home_root: Option<str>, home_path: Option<str>, resolution: Option<str>, size: Option<str>, removed: Option<u64>, changed: u64, poster: Option<str>, goes_by: str, telling: u64 }
 @derive(sql.Row) struct FactsRow { title: u64, catalogue: str, name: str, year: Option<u32>, about: str, poster: str, language: str, country: str, minutes: u32, out: str, ended: bool, drawn: bool, namesake: bool }
 @derive(sql.Row) struct IdentRow { title: u64, catalogue: str, key: str, value: str }
 @derive(sql.Row) struct AliasRow { title: u64, name: str, season: Option<u32>, country: str }
 @derive(Copy, sql.Row) struct UnitRow { id: u64, title: u64, let_go: Option<u64>, unlisted: bool, season: Option<u32>, episode: Option<u32> }
 @derive(sql.Row) struct UnitFactsRow { unit: u64, title: u64, catalogue: str, name: str, airs: str, minutes: u32 }
 @derive(sql.Row) struct NumberRow { title: u64, unit: u64, catalogue: str, by: str, season: u32, episode: u32 }
-@derive(sql.Row) struct FileRow { id: u64, title: u64, root: str, path: str, bytes: u64, look: Option<str>, length_ms: u64, credits_ms: u64, post: str, crew: str, repack: u32, brought_by: Option<u64>, added: u64, absent_since: Option<u64>, absent_looks: u32 }
+@derive(sql.Row) struct FileRow { id: u64, title: u64, root: str, path: str, bytes: u64, resolution: Option<str>, length_ms: u64, credits_ms: u64, post: str, crew: str, repack: u32, brought_by: Option<u64>, added: u64, absent_since: Option<u64>, absent_looks: u32 }
 @derive(Copy, sql.Row) struct FileUnitRow { file: u64, unit: u64 }
-@derive(sql.Row) struct WantRow { id: u64, title: u64, who: u64, part: str, season: Option<u32>, unit: Option<u64>, answer: str, at: u64, key: str, early: bool, back: bool }
-@derive(sql.Row) struct HuntRow { unit: u64, title: u64, looked: u64, tries: u32, found: u32, asks: u32, said: str, until: u64, turn: bool, would: u64 }
+@derive(sql.Row) struct RequestRow { id: u64, title: u64, who: u64, part: str, season: Option<u32>, unit: Option<u64>, answer: str, at: u64, key: str, early: bool, back: bool }
+@derive(sql.Row) struct SearchRecordRow { unit: u64, title: u64, looked: u64, tries: u32, found: u32, asks: u32, said: str, until: u64, turn: bool, would: u64 }
 @derive(Copy, sql.Row) struct AgainRow { unit: u64, title: u64 }
-@derive(Copy, sql.Row) struct PardonRow { unit: u64, title: u64, at: u64 }
+@derive(Copy, sql.Row) struct RetryOverrideRow { unit: u64, title: u64, at: u64 }
 @derive(sql.Row) struct PickedRow { title: u64, units: str, said: str, next: u64 }
 
 /// How much a catalogue's word counts: the one in charge, then any other catalogue, then what the disk says.
 fn rank_of_word(catalogue: str, lead: str) -> u64 { if catalogue == lead { 0 } else if catalogue != "" { 1 } else { 2 } }
 
 /// The titles asked for, by number. All that was read agrees with itself.
-pub fn folios(which: Which) -> Vec<Folio> needs { native.Db } fails { native.DbTrouble } { native.read { mut tx => folios_in(mut tx, which)? }? }
-pub fn folio(title: core.TitleId) -> Option<Folio> needs { native.Db } fails { native.DbTrouble } {
-    let found = folios(.These { ids: [title.n] })?
+pub fn title_records(which: Which) -> Vec<TitleRecord> needs { native.Db } fails { native.DbError } { native.read { mut tx => title_records_in(mut tx, which)? }? }
+pub fn title_record(title: core.TitleId) -> Option<TitleRecord> needs { native.Db } fails { native.DbError } {
+    let found = title_records(.These { ids: [title.n] })?
     found.try_pop()
 }
 
-fn folios_in(mut tx: native.Tx, which: Which) -> Vec<Folio> needs { native.Db } fails { native.DbTrouble } {
-    let out: Vec<Folio> = []
+fn title_records_in(mut tx: native.Tx, which: Which) -> Vec<TitleRecord> needs { native.Db } fails { native.DbError } {
+    let out: Vec<TitleRecord> = []
     let leads: Vec<str> = []
     let at: Map<u64, u64> = Map.new()
-    for r in tx.rows<TitleRow>(sql"SELECT t.id, t.kind, t.lead, t.added, t.home_root, t.home_path, t.look, t.size, t.removed, t.changed, nullif(p.file, '') AS poster, t.goes_by, t.telling FROM title t LEFT JOIN poster p ON p.title = t.id WHERE ${among(sql"t.id", which)} ORDER BY t.id")? {
+    for r in tx.rows<TitleRow>(sql"SELECT t.id, t.kind, t.lead, t.added, t.home_root, t.home_path, t.resolution, t.size, t.removed, t.changed, nullif(p.file, '') AS poster, t.goes_by, t.telling FROM title t LEFT JOIN poster p ON p.title = t.id WHERE ${among(sql"t.id", which)} ORDER BY t.id")? {
         at.insert(r.id, out.len())
         leads.push(r.lead.clone())
         let home: Option<arrtery.Place> = if r.home_root is .Some(root) && r.home_path is .Some(path) { .Some(arrtery.Place { root: root.clone(), path: path.clone() }) } else { .None }
-        let choice: Option<core.Choice> = if look_of(r.look) is .Some(look) && core.Size.from_text(r.size ?? "") is .Some(size) { .Some(core.Choice { look, size }) } else { .None }
-        out.push(Folio {
+        let choice: Option<core.Choice> = if resolution_of(r.resolution) is .Some(resolution) && core.Size.from_text(r.size ?? "") is .Some(size) { .Some(core.Choice { resolution, size }) } else { .None }
+        out.push(TitleRecord {
             title: core.Title { id: core.TitleId { n: r.id }, name: arrtery.Name { kind: kind_of(r.kind), title: "" }, home, choice, added: r.added, goes_by: r.goes_by.clone(), telling: r.telling }
-            units: [], around: core.Around {}, removed: r.removed.is_some(), changed: r.changed, poster: text_or_none(r.poster)
+            units: [], around: core.TitleState {}, removed: r.removed.is_some(), changed: r.changed, poster: text_or_none(r.poster)
         })
     }
     if out.is_empty() { return out }
@@ -71,7 +71,7 @@ fn folios_in(mut tx: native.Tx, which: Which) -> Vec<Folio> needs { native.Db } 
 
 fn text_or_none(s: Option<str>) -> str { if s is .Some(x) { x.clone() } else { "" } }
 
-fn read_facts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
+fn read_facts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str>, mut out: Vec<TitleRecord>) needs { native.Db } fails { native.DbError } {
     let best: Vec<u64> = Vec.filled(out.len(), 9)
     for r in tx.rows<FactsRow>(sql"SELECT title, catalogue, name, year, about, poster, language, country, minutes, out, ended, drawn, namesake FROM facts WHERE ${among(sql"title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
@@ -104,7 +104,7 @@ fn nameless(n: arrtery.Name) -> str {
     if n.ids.get_view(0) is .Some(p) { "$what (${p.key} ${p.value})" } else { what }
 }
 
-fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
+fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str>, mut out: Vec<TitleRecord>) needs { native.Db } fails { native.DbError } {
     let place: Map<u64, (u64, u64)> = Map.new()
     for r in tx.rows<UnitRow>(sql"SELECT id, title, let_go, unlisted, season, episode FROM unit WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
@@ -144,7 +144,7 @@ fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str
     }
     for f in mut out {
         f.units.sort_by({ (a: core.Unit, b: core.Unit) -> Ordering => {
-            let o = order_of(a).cmp(order_of(b))
+            let o = download_of(a).cmp(download_of(b))
             if o != .Equal { return o }
             a.id.n.cmp(b.id.n)
         } })
@@ -163,25 +163,25 @@ fn stand_in_list(mut u: core.Unit, followed: core.Numbering, needless: Option<co
 fn drop_needless(mut u: core.Unit, needless: Option<core.Numbering>) -> () {
     if needless is .Some(by) { u.numbers = u.numbers.filter({ n => n.by != by }) }
 }
-fn order_of(u: core.Unit) -> u64 {
+fn download_of(u: core.Unit) -> u64 {
     let .Some(n) = u.number(.Aired) else { return std.u64.MAX }
     (if n.season == 0 { 1_000_000u64 } else { n.season.to_u64() }) * 100_000 + std.num.min(n.episode.to_u64(), 99_999)
 }
 
-fn read_files(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
+fn read_files(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<TitleRecord>) needs { native.Db } fails { native.DbError } {
     for f in files_where(mut tx, among(sql"f.title", which))? {
         let i = at.get_cloned(f.title.n) ?? continue
         out[i].around.files.push(f.clone())
     }
 }
-fn files_where(mut tx: native.Tx, cond: sql.Query) -> Vec<core.File> needs { native.Db } fails { native.DbTrouble } {
+fn files_where(mut tx: native.Tx, cond: sql.Query) -> Vec<core.File> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.File> = []
     let place: Map<u64, u64> = Map.new()
-    for r in tx.rows<FileRow>(sql"SELECT f.id, f.title, f.root, f.path, f.bytes, f.look, f.length_ms, f.credits_ms, f.post, f.crew, f.repack, f.brought_by, f.added, f.absent_since, f.absent_looks FROM file f WHERE $cond ORDER BY f.id")? {
+    for r in tx.rows<FileRow>(sql"SELECT f.id, f.title, f.root, f.path, f.bytes, f.resolution, f.length_ms, f.credits_ms, f.post, f.crew, f.repack, f.brought_by, f.added, f.absent_since, f.absent_looks FROM file f WHERE $cond ORDER BY f.id")? {
         place.insert(r.id, out.len())
         out.push(core.File {
-            id: core.FileId { n: r.id }, title: core.TitleId { n: r.title }, units: [], place: arrtery.Place { root: r.root.clone(), path: r.path.clone() }, bytes: r.bytes, look: look_of(r.look), length_ms: r.length_ms, credits_ms: r.credits_ms,
-            post: r.post.clone(), group: r.crew.clone(), repack: r.repack, order: if r.brought_by is .Some(n) { .Some(core.OrderId { n }) } else { .None }, added: r.added,
+            id: core.FileId { n: r.id }, title: core.TitleId { n: r.title }, units: [], place: arrtery.Place { root: r.root.clone(), path: r.path.clone() }, bytes: r.bytes, resolution: resolution_of(r.resolution), length_ms: r.length_ms, credits_ms: r.credits_ms,
+            post: r.post.clone(), group: r.crew.clone(), repack: r.repack, download: if r.brought_by is .Some(n) { .Some(core.DownloadId { n }) } else { .None }, added: r.added,
             absent: if r.absent_since is .Some(since) { .Some(core.Absence { since, looks: r.absent_looks }) } else { .None },
         })
     }
@@ -192,70 +192,70 @@ fn files_where(mut tx: native.Tx, cond: sql.Query) -> Vec<core.File> needs { nat
     out
 }
 
-fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
-    for r in tx.rows<WantRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key, early, back FROM want WHERE ${among(sql"title", which)} ORDER BY id")? {
+fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<TitleRecord>) needs { native.Db } fails { native.DbError } {
+    for r in tx.rows<RequestRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key, early, back FROM request WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
-        out[i].around.wants.push(r.want())
+        out[i].around.requests.push(r.request())
     }
-    for r in tx.rows<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE ${among(sql"title", which)} ORDER BY id")? {
+    for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
-        let o = r.order()?
+        let o = r.download()?
         if o.tried() is .Some(t) { out[i].around.tried.push(t.clone()) }
-        if o.is_open() { out[i].around.orders.push(o) }
+        if o.is_open() { out[i].around.downloads.push(o) }
     }
-    for r in tx.rows<NotedRow>(sql"SELECT title, grabber, season, crew, how, at, prints, units, filled FROM noted WHERE ${among(sql"title", which)} ORDER BY id")? {
+    for r in tx.rows<NotedRow>(sql"SELECT title, downloader, season, crew, how, at, prints, units, filled FROM rejected_post WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.tried.push(r.tried()?)
     }
-    for r in tx.rows<HuntRow>(sql"SELECT h.unit, u.title, h.looked, h.tries, h.found, h.asks, h.said, h.until, h.turn, h.would FROM hunt h JOIN unit u ON u.id = h.unit WHERE ${among(sql"u.title", which)}")? {
+    for r in tx.rows<SearchRecordRow>(sql"SELECT h.unit, u.title, h.looked, h.tries, h.found, h.asks, h.said, h.until, h.turn, h.would FROM search_record h JOIN unit u ON u.id = h.unit WHERE ${among(sql"u.title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
-        out[i].around.hunts.push(core.Hunt { unit: core.UnitId { n: r.unit }, looked: r.looked, tries: r.tries, found: r.found, asks: r.asks, said: r.said.clone(), until: r.until, turn: r.turn, would: r.would })
+        out[i].around.search_records.push(core.SearchRecord { unit: core.UnitId { n: r.unit }, looked: r.looked, tries: r.tries, found: r.found, asks: r.asks, said: r.said.clone(), until: r.until, turn: r.turn, would: r.would })
     }
-    for r in tx.rows<AgainRow>(sql"SELECT a.unit, u.title FROM again a JOIN unit u ON u.id = a.unit WHERE ${among(sql"u.title", which)}")? {
+    for r in tx.rows<AgainRow>(sql"SELECT a.unit, u.title FROM replace_request a JOIN unit u ON u.id = a.unit WHERE ${among(sql"u.title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.again.push(core.UnitId { n: r.unit })
     }
-    for r in tx.rows<PardonRow>(sql"SELECT p.unit, u.title, p.at FROM pardon p JOIN unit u ON u.id = p.unit WHERE ${among(sql"u.title", which)}")? {
+    for r in tx.rows<RetryOverrideRow>(sql"SELECT p.unit, u.title, p.at FROM retry_override p JOIN unit u ON u.id = p.unit WHERE ${among(sql"u.title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
-        out[i].around.pardons.push(core.Pardon { unit: core.UnitId { n: r.unit }, at: r.at })
+        out[i].around.retry_overrides.push(core.RetryOverride { unit: core.UnitId { n: r.unit }, at: r.at })
     }
     for r in tx.rows<PickedRow>(sql"SELECT title, units, said, next FROM pick WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.picks.push(core.Picked { units: unit_ids_in(r.units)?, said: r.said.clone(), next: r.next })
     }
-    for r in tx.rows<FilingRow>(sql"SELECT f.id, f.orders, f.parcel, f.to_root, f.to_path, f.done, f.rest FROM filing f JOIN orders o ON o.id = f.orders WHERE f.done = 0 AND o.stage <> 'closed' AND ${among(sql"o.title", which)}")? {
+    for r in tx.rows<FilingRow>(sql"SELECT f.id, f.download, f.payload, f.to_root, f.to_path, f.done, f.rest FROM filing f JOIN download o ON o.id = f.download WHERE f.done = 0 AND o.stage <> 'closed' AND ${among(sql"o.title", which)}")? {
         if r.filing()?.file is .Some(f) {
             let i = at.get_cloned(f.title.n) ?? continue
             out[i].around.filing.append_cloned(f.units)
         }
     }
 }
-fn WantRow.want(r: WantRow) -> core.Want {
+fn RequestRow.request(r: RequestRow) -> core.Request {
     let of: core.Of = match r.part {
         "new" => .New
         "season" => .Season { season: r.season ?? 0 }
         "one" => .One { unit: core.UnitId { n: r.unit ?? 0 } }
         _ => .All
     }
-    core.Want { id: core.WantId { n: r.id }, title: core.TitleId { n: r.title }, who: core.RequesterId { n: r.who }, of, answer: answer_of(r.answer), at: r.at, key: r.key.clone(), early: r.early, back: r.back }
+    core.Request { id: core.RequestId { n: r.id }, title: core.TitleId { n: r.title }, who: core.RequesterId { n: r.who }, of, answer: answer_of(r.answer), at: r.at, key: r.key.clone(), early: r.early, back: r.back }
 }
 
 // ---- finding one
 
 /// The title that goes by one of these numbers, if we have it.
 /// Whether we have a title with one of these numbers.
-pub fn titled(kind: arrtery.Kind, ids: Vec<arrtery.Pair>) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } { native.read { mut tx => titled_by(mut tx, kind, ids)? }? }
-fn titled_by(mut tx: native.Tx, kind: arrtery.Kind, ids: Vec<arrtery.Pair>) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+pub fn titled(kind: arrtery.Kind, ids: Vec<arrtery.Pair>) -> Option<core.TitleId> needs { native.Db } fails { native.DbError } { native.read { mut tx => titled_by(mut tx, kind, ids)? }? }
+fn titled_by(mut tx: native.Tx, kind: arrtery.Kind, ids: Vec<arrtery.Pair>) -> Option<core.TitleId> needs { native.Db } fails { native.DbError } {
     for p in ids {
         let found = tx.column<u64>(sql"SELECT DISTINCT t.id FROM ident i JOIN title t ON t.id = i.title WHERE i.key = ${p.key} AND i.value = ${p.value} AND t.kind = ${kind_word(kind)} ORDER BY t.id LIMIT 1")?
         if found.get_cloned(0) is .Some(id) { return .Some(core.TitleId { n: id }) }
     }
     .None
 }
-pub fn title_by_ids(kind: arrtery.Kind, ids: Vec<arrtery.Pair>) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } { native.read { mut tx => titled_by(mut tx, kind, ids)? }? }
+pub fn title_by_ids(kind: arrtery.Kind, ids: Vec<arrtery.Pair>) -> Option<core.TitleId> needs { native.Db } fails { native.DbError } { native.read { mut tx => titled_by(mut tx, kind, ids)? }? }
 
 /// The titles we have that somebody could mean by this name: the same first word, whatever comes behind it.
-pub fn titles_like(kind: arrtery.Kind, name: str) -> Vec<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+pub fn titles_like(kind: arrtery.Kind, name: str) -> Vec<core.TitleId> needs { native.Db } fails { native.DbError } {
     let plain = core.sort_words(name)
     let first = plain.split(" ")[0]
     if first == "" { return [] }
@@ -265,10 +265,10 @@ pub fn titles_like(kind: arrtery.Kind, name: str) -> Vec<core.TitleId> needs { n
 
 // ---- taking one out
 
-/// Takes a title out. It goes for good as soon as no order for it runs. `keep`: its videos stay in their folder, and
+/// Takes a title out. It goes for good as soon as no download for it runs. `keep`: its videos stay in their folder, and
 /// are left alone from now on. Answers the videos and subtitles that were its own. No upload is blamed for it: whoever took it
 /// out by mistake and asks for it again gets the best one there is.
-pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
+pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let out: Vec<arrtery.Place> = []
         for f in files_where(mut tx, sql"f.title = ${title.n}")? {
@@ -277,26 +277,26 @@ pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Pl
         }
         for p in tx.rows<PlaceRow>(sql"SELECT t.root, t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.path IS NOT NULL")? { out.push(arrtery.Place { root: p.root.clone(), path: p.path.clone() }) }
         tx.run(sql"DELETE FROM file WHERE title = ${title.n}")?
-        for id in tx.column<u64>(sql"SELECT id FROM newcomer WHERE title = ${title.n}")? { tx.run(sql"UPDATE newcomer SET title = NULL, asked = NULL, left = $now WHERE id = $id")? }
-        for r in tx.rows<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE title = ${title.n} AND stage IN ('asked', 'held')")? {
-            tx.run(sql"UPDATE orders SET rev = rev + 1, stage = 'leaving', how = 'beaten', ended = $now WHERE id = ${r.id}")?
+        for id in tx.column<u64>(sql"SELECT id FROM unmatched_folder WHERE title = ${title.n}")? { tx.run(sql"UPDATE unmatched_folder SET title = NULL, asked = NULL, left = $now WHERE id = $id")? }
+        for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE title = ${title.n} AND stage IN ('asked', 'held')")? {
+            tx.run(sql"UPDATE download SET rev = rev + 1, stage = 'leaving', how = 'beaten', ended = $now WHERE id = ${r.id}")?
         }
         note_taken_out(mut tx, title, now)?
         tx.run(sql"UPDATE title SET removed = $now, home_root = NULL, home_path = NULL WHERE id = ${title.n}")?
-        tx.run(sql"DELETE FROM want WHERE title = ${title.n}")?
+        tx.run(sql"DELETE FROM request WHERE title = ${title.n}")?
         out
     }?
 }
 /// Its video stays where it is, and is nobody's.
-fn leave_file(mut tx: native.Tx, f: core.File, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found, left) VALUES (${f.place.root}, ${f.place.path}, '', $now, $now) ON CONFLICT(root, folder, name) DO UPDATE SET left = excluded.left RETURNING id")?
-    let _ = tx.run(sql"INSERT OR REPLACE INTO newcomer_file(root, path, bytes, newcomer) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, $id)")?
+fn leave_file(mut tx: native.Tx, f: core.File, now: u64) needs { native.Db } fails { native.DbError } {
+    let id = tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found, left) VALUES (${f.place.root}, ${f.place.path}, '', $now, $now) ON CONFLICT(root, folder, name) DO UPDATE SET left = excluded.left RETURNING id")?
+    let _ = tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_file(root, path, bytes, unmatched_folder) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, $id)")?
 }
 /// Forgets the titles that were taken out and have nothing running any more. Answers the names of their pictures.
-pub fn purge_removed() -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+pub fn purge_removed() -> Vec<str> needs { native.Db } fails { native.DbError } {
     if native.value<u64>(sql"SELECT count(*) FROM title WHERE removed IS NOT NULL")? == 0 { return [] }
     native.write { mut tx =>
-        let gone = sql"SELECT t.id FROM title t WHERE t.removed IS NOT NULL AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.title = t.id AND o.stage <> 'closed')"
+        let gone = sql"SELECT t.id FROM title t WHERE t.removed IS NOT NULL AND NOT EXISTS (SELECT 1 FROM download o WHERE o.title = t.id AND o.stage <> 'closed')"
         let pictures = tx.column<str>(sql"SELECT file FROM poster WHERE file <> '' AND title IN ($gone)")?
         tx.run(sql"DELETE FROM title WHERE id IN ($gone)")?
         pictures
@@ -304,20 +304,20 @@ pub fn purge_removed() -> Vec<str> needs { native.Db } fails { native.DbTrouble 
 }
 /// Videos that were left alone when their title was taken out are looked at again, now that somebody wants it back: together, as they
 /// lie there, and not one by one. What was left alone and never had a title stays so.
-pub fn look_again(root: str, folder: str) needs { native.Db } fails { native.DbTrouble } {
+pub fn look_again(root: str, folder: str) needs { native.Db } fails { native.DbError } {
     if folder == "" { return }
     native.write { mut tx =>
         let (from, to) = ("$folder/", "${folder}0")
-        let alone = tx.rows<VideoRow>(sql"SELECT f.newcomer, f.root, f.path, f.bytes FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NOT NULL AND n.folder = f.path AND n.folder >= $from AND n.folder < $to")?
-        for b in core.bands_of(kind_of_root(root), alone.map({ v => core.Entry { path: v.path.clone(), bytes: v.bytes } })) {
+        let alone = tx.rows<VideoRow>(sql"SELECT f.unmatched_folder, f.root, f.path, f.bytes FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.root = $root AND n.left IS NOT NULL AND n.folder = f.path AND n.folder >= $from AND n.folder < $to")?
+        for b in core.video_groups_of(kind_of_root(root), alone.map({ v => core.Entry { path: v.path.clone(), bytes: v.bytes } })) {
             if b.videos.is_empty() { continue }
-            let since = tx.value<u64>(sql"SELECT min(found) FROM newcomer WHERE root = $root AND folder IN ${sql.list(b.videos.map({ v => v.path.clone() }))}")?
+            let since = tx.value<u64>(sql"SELECT min(found) FROM unmatched_folder WHERE root = $root AND folder IN ${sql.list(b.videos.map({ v => v.path.clone() }))}")?
             // The folder itself may have been left alone as well, for the few in it that were in question then.
-            let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES ($root, ${b.folder}, ${b.name}, $since) ON CONFLICT(root, folder, name) DO UPDATE SET left = NULL, title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
-            for v in b.videos { tx.run(sql"UPDATE newcomer_file SET newcomer = $id WHERE root = $root AND path = ${v.path}")? }
+            let id = tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found) VALUES ($root, ${b.folder}, ${b.name}, $since) ON CONFLICT(root, folder, name) DO UPDATE SET left = NULL, title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
+            for v in b.videos { tx.run(sql"UPDATE unmatched_folder_file SET unmatched_folder = $id WHERE root = $root AND path = ${v.path}")? }
         }
-        tx.run(sql"UPDATE newcomer SET left = NULL, next = 0 WHERE root = $root AND left IS NOT NULL AND folder >= $from AND folder < $to AND EXISTS (SELECT 1 FROM newcomer_file f WHERE f.newcomer = newcomer.id)")?
-        tx.run(sql"DELETE FROM newcomer WHERE root = $root AND left IS NOT NULL AND folder >= $from AND folder < $to AND NOT EXISTS (SELECT 1 FROM newcomer_file f WHERE f.newcomer = newcomer.id) AND NOT EXISTS (SELECT 1 FROM newcomer_gone g WHERE g.newcomer = newcomer.id)")?
+        tx.run(sql"UPDATE unmatched_folder SET left = NULL, next = 0 WHERE root = $root AND left IS NOT NULL AND folder >= $from AND folder < $to AND EXISTS (SELECT 1 FROM unmatched_folder_file f WHERE f.unmatched_folder = unmatched_folder.id)")?
+        tx.run(sql"DELETE FROM unmatched_folder WHERE root = $root AND left IS NOT NULL AND folder >= $from AND folder < $to AND NOT EXISTS (SELECT 1 FROM unmatched_folder_file f WHERE f.unmatched_folder = unmatched_folder.id) AND NOT EXISTS (SELECT 1 FROM unmatched_folder_gone g WHERE g.unmatched_folder = unmatched_folder.id)")?
         ()
     }?
 }
@@ -325,13 +325,13 @@ pub fn look_again(root: str, folder: str) needs { native.Db } fails { native.DbT
 // ---- wanting
 
 /// What the owner asks of a title from now on. Whatever they said about it before does not count any more.
-@derive(Copy, Eq, Show) pub enum Ask { All, New, Nothing, Season { season: u32 }, One { unit: core.UnitId } }
+@derive(Copy, Eq, Show) pub enum MonitorChange { All, New, Nothing, Season { season: u32 }, One { unit: core.UnitId } }
 
 /// False: there is no such title, or no such unit in it.
-pub fn want_title(title: core.TitleId, ask: Ask, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
-    native.write { mut tx => want_in(mut tx, title, ask, now)? }?
+pub fn monitor_title(title: core.TitleId, ask: MonitorChange, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+    native.write { mut tx => request_in(mut tx, title, ask, now)? }?
 }
-fn want_in(mut tx: native.Tx, title: core.TitleId, ask: Ask, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+fn request_in(mut tx: native.Tx, title: core.TitleId, ask: MonitorChange, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     if tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${title.n} AND removed IS NULL")? == 0 { return false }
     let owner = tx.value<u64>(sql"SELECT id FROM requester WHERE owner = 1")?
     // Given up and asked for again in the same second is asked for.
@@ -339,51 +339,51 @@ fn want_in(mut tx: native.Tx, title: core.TitleId, ask: Ask, now: u64) -> bool n
     match ask {
         .All | .New | .Nothing => {
             // Their own list has it as well. From now on it goes by what they say here, and nobody took anything out.
-            if ask != .Nothing { tx.run(sql"UPDATE wish SET standing = 'at_hand', want = NULL WHERE want IN (SELECT id FROM want WHERE title = ${title.n} AND who = $owner)")? }
-            tx.run(sql"DELETE FROM want WHERE title = ${title.n} AND who = $owner")?
+            if ask != .Nothing { tx.run(sql"UPDATE watchlist_item SET standing = 'at_hand', request = NULL WHERE request IN (SELECT id FROM request WHERE title = ${title.n} AND who = $owner)")? }
+            tx.run(sql"DELETE FROM request WHERE title = ${title.n} AND who = $owner")?
             // Whoever else asked is told no as well: the owner has the last word.
-            if ask != .All { tx.run(sql"UPDATE want SET answer = 'declined' WHERE title = ${title.n} AND answer <> 'declined'")? }
+            if ask != .All { tx.run(sql"UPDATE request SET answer = 'declined' WHERE title = ${title.n} AND answer <> 'declined'")? }
             // And yes to all of it is a yes to everybody who waits for that.
-            if ask == .All { tx.run(sql"UPDATE want SET answer = 'approved', at = $at, back = 1 WHERE title = ${title.n} AND answer = 'asked'")? }
+            if ask == .All { tx.run(sql"UPDATE request SET answer = 'approved', at = $at, back = 1 WHERE title = ${title.n} AND answer = 'asked'")? }
             if ask == .Nothing {
                 tx.run(sql"DELETE FROM pick WHERE title = ${title.n}")?
-                tx.run(sql"DELETE FROM again WHERE unit IN (SELECT id FROM unit WHERE title = ${title.n})")?
+                tx.run(sql"DELETE FROM replace_request WHERE unit IN (SELECT id FROM unit WHERE title = ${title.n})")?
                 return true
             }
             let part = if ask == .All { "all" } else { "new" }
-            tx.run(sql"INSERT INTO want(title, who, part, answer, at) VALUES (${title.n}, $owner, $part, 'approved', ${if ask == .All { at } else { now }})")?
+            tx.run(sql"INSERT INTO request(title, who, part, answer, at) VALUES (${title.n}, $owner, $part, 'approved', ${if ask == .All { at } else { now }})")?
         }
         .Season { season } => {
-            tx.run(sql"DELETE FROM want WHERE title = ${title.n} AND who = $owner AND part = 'season' AND season = $season")?
-            tx.run(sql"INSERT INTO want(title, who, part, season, answer, at) VALUES (${title.n}, $owner, 'season', $season, 'approved', $at)")?
+            tx.run(sql"DELETE FROM request WHERE title = ${title.n} AND who = $owner AND part = 'season' AND season = $season")?
+            tx.run(sql"INSERT INTO request(title, who, part, season, answer, at) VALUES (${title.n}, $owner, 'season', $season, 'approved', $at)")?
         }
         .One { unit } => {
             if tx.value<u64>(sql"SELECT count(*) FROM unit WHERE id = ${unit.n} AND title = ${title.n}")? == 0 { return false }
-            tx.run(sql"DELETE FROM want WHERE title = ${title.n} AND who = $owner AND part = 'one' AND unit = ${unit.n}")?
-            tx.run(sql"INSERT INTO want(title, who, part, unit, answer, at) VALUES (${title.n}, $owner, 'one', ${unit.n}, 'approved', $at)")?
+            tx.run(sql"DELETE FROM request WHERE title = ${title.n} AND who = $owner AND part = 'one' AND unit = ${unit.n}")?
+            tx.run(sql"INSERT INTO request(title, who, part, unit, answer, at) VALUES (${title.n}, $owner, 'one', ${unit.n}, 'approved', $at)")?
         }
     }
     true
 }
 /// Asks for a title, which is made if we do not have it: both or neither.
-pub fn ask_for(n: NewTitle, ask: Ask, own: Option<core.Choice>, now: u64) -> core.TitleId needs { native.Db } fails { native.DbTrouble } {
+pub fn ask_for(n: NewTitle, ask: MonitorChange, own: Option<core.Choice>, now: u64) -> core.TitleId needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let t = add_title_in(mut tx, n, now)?
-        let _ = want_in(mut tx, t, ask, now)?
-        if own is .Some(c) { tx.run(sql"UPDATE title SET look = ${c.look.text()}, size = ${c.size.text()} WHERE id = ${t.n}")? }
+        let _ = request_in(mut tx, t, ask, now)?
+        if own is .Some(c) { tx.run(sql"UPDATE title SET resolution = ${c.resolution.text()}, size = ${c.size.text()} WHERE id = ${t.n}")? }
         t
     }?
 }
 /// `.None`: as the others of its kind. False: there is no such title.
-pub fn choose_for(title: core.TitleId, own: Option<core.Choice>) -> bool needs { native.Db } fails { native.DbTrouble } {
-    let look: Option<str> = if own is .Some(c) { .Some(c.look.text()) } else { .None }
+pub fn choose_for(title: core.TitleId, own: Option<core.Choice>) -> bool needs { native.Db } fails { native.DbError } {
+    let resolution: Option<str> = if own is .Some(c) { .Some(c.resolution.text()) } else { .None }
     let size: Option<str> = if own is .Some(c) { .Some(c.size.text()) } else { .None }
-    native.run(sql"UPDATE title SET look = $look, size = $size, changed = changed + 1 WHERE id = ${title.n} AND removed IS NULL")?.changed > 0
+    native.run(sql"UPDATE title SET resolution = $resolution, size = $size, changed = changed + 1 WHERE id = ${title.n} AND removed IS NULL")?.changed > 0
 }
 /// Folders in a root in which something was left alone.
-pub fn left_folders(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+pub fn left_folders(root: str) -> Vec<str> needs { native.Db } fails { native.DbError } {
     let out: Vec<str> = []
-    for f in native.column<str>(sql"SELECT DISTINCT folder FROM newcomer WHERE root = $root AND left IS NOT NULL AND instr(folder, '/') > 0")? {
+    for f in native.column<str>(sql"SELECT DISTINCT folder FROM unmatched_folder WHERE root = $root AND left IS NOT NULL AND instr(folder, '/') > 0")? {
         let top = f.split("/")[0].clone()
         if !out.contains(top) { out.push(top) }
     }
@@ -391,10 +391,10 @@ pub fn left_folders(root: str) -> Vec<str> needs { native.Db } fails { native.Db
 }
 /// The subtitles that can only be about this title's videos, and may go with them. Those whose name says something more
 /// are left out: they may be about another video that lies there.
-pub fn captions_of(title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
+pub fn captions_of(title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbError } {
     native.read { mut tx => captions_in(mut tx, title)? }?
 }
-fn captions_in(mut tx: native.Tx, title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
+fn captions_in(mut tx: native.Tx, title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbError } {
     let out: Vec<arrtery.Place> = []
     for root in tx.column<str>(sql"SELECT DISTINCT root FROM file WHERE title = ${title.n}")? {
         let mine = tx.column<str>(sql"SELECT t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.root = $root AND t.path IS NOT NULL")?

@@ -21,13 +21,13 @@ pub struct Exchange {
     status: u32 = 200
     headers: Vec<Pair> = []
     answer: Vec<u8> = []
-    snag: Option<Snag> = .None        // no answer at all, but this
+    problem: Option<Problem> = .None        // no answer at all, but this
 }
 
 /// What a test wants to know afterwards.
 pub shareable service Canned {
     /// Everything that was asked, in order.
-    fn asks() -> Vec<Ask>
+    fn asks() -> Vec<WebRequest>
     /// What was expected and never asked, and what was asked and not expected. Empty when all went as written.
     fn unmet() -> Vec<str>
 }
@@ -36,11 +36,11 @@ pub shareable service Canned {
 pub layer Web.Canned(exchanges: Vec<Exchange>): Web, Canned {
     let book: std.sync.Mutex<Book> = open_book(exchanges)
     defer close_book(move book)
-    fn send(ask: Ask) -> Answer fails { Snag } {
+    fn send(ask: WebRequest) -> WebResponse fails { Problem } {
         let heard = book.with { mut b => b.play(ask) }
         match move heard { .Ok(a) => a, .Err(s) => fail s }
     }
-    fn asks() -> Vec<Ask> { book.with { mut b => b.asks.clone() } }
+    fn asks() -> Vec<WebRequest> { book.with { mut b => b.asks.clone() } }
     fn unmet() -> Vec<str> {
         book.with { mut b =>
             let all = b.strange.clone()
@@ -50,24 +50,24 @@ pub layer Web.Canned(exchanges: Vec<Exchange>): Web, Canned {
     }
 }
 
-priv struct Book { left: Vec<Exchange>, asks: Vec<Ask> = [], strange: Vec<str> = [] }
+priv struct Book { left: Vec<Exchange>, asks: Vec<WebRequest> = [], strange: Vec<str> = [] }
 
 priv fn open_book(exchanges: Vec<Exchange>) -> std.sync.Mutex<Book> { std.sync.Mutex.new(Book { left: exchanges.clone() }) }
 priv fn close_book(move book: std.sync.Mutex<Book>) { let _ = std.sync.Mutex.into_inner(move book) }
 
-priv fn Book.play(mut b: Book, ask: Ask) -> Result<Answer, Snag> {
+priv fn Book.play(mut b: Book, ask: WebRequest) -> Result<WebResponse, Problem> {
     b.asks.push(ask.clone())
     let fit = b.left.find_index { x => x.fits(ask) }
     let .Some(i) = fit else {
         b.strange.push("not expected: ${ask.method} ${ask.url}")
-        return .Err(Snag { cause: .Unclear, said: "This test did not expect ${ask.method} ${ask.url}." })
+        return .Err(Problem { cause: .Unclear, said: "This test did not expect ${ask.method} ${ask.url}." })
     }
-    let .Some(x) = b.left.try_remove(i) else { return .Err(Snag { cause: .Unclear, said: "" }) }
-    if x.snag is .Some(s) { return .Err(s.clone()) }
-    .Ok(Answer { status: x.status, headers: x.headers.clone(), body: x.answer.clone() })
+    let .Some(x) = b.left.try_remove(i) else { return .Err(Problem { cause: .Unclear, said: "" }) }
+    if x.problem is .Some(s) { return .Err(s.clone()) }
+    .Ok(WebResponse { status: x.status, headers: x.headers.clone(), body: x.answer.clone() })
 }
 
-priv fn Exchange.fits(x: Exchange, ask: Ask) -> bool {
+priv fn Exchange.fits(x: Exchange, ask: WebRequest) -> bool {
     if x.method != ask.method || x.url != ask.url { return false }
     if x.body is .Some(b) && b != ask.body { return false }
     let sent = x.sends.filter { h => ask.headers.find_index { s => std.text.eq_ignore_ascii_case(s.key, h.key) && s.value == h.value } is .Some(_) }

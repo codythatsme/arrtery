@@ -24,7 +24,7 @@ fn an_episode_says_what_it_lacks_and_why_and_somebody_can_look_now() {
     press(&mut rt, "button", "Search now for subtitles: episode 4");
     let all = sent(&stage, Method::Post);
     let ask = all.last().unwrap();
-    assert_eq!((ask.path.as_str(), ask.body.clone()), ("/api/units/1213/subtitles", Some(json!({"do": "look"}))));
+    assert_eq!((ask.path.as_str(), ask.body.clone()), ("/api/units/1213/subtitles", Some(json!({"do": "search"}))));
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn another_language_says_what_it_means_before_anybody_saves_it() {
     let put = sent(&stage, Method::Put);
     let body = put[0].body.clone().unwrap();
     assert_eq!(
-        (body["deaf"].clone(), body["only_new"].clone(), body["subtitles"].clone()),
+        (body["sdh"].clone(), body["only_new"].clone(), body["subtitles"].clone()),
         (json!("rather"), json!(true), json!(["en", "nl"]))
     );
 }

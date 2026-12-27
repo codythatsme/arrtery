@@ -1,40 +1,40 @@
 use super::choices::look_and_size;
 use super::page::{missing, top};
 use super::shell::scroller;
-use crate::api::asks::{self, HowMuch};
+use crate::api::asks::{self, Monitor};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, beat, chip, chips, glow, hair, notice, poster, progress, sign};
-use crate::look::{Look, icons, motion, parts, type_};
 use crate::model::{Corner, Model, Route, Whose};
+use crate::theme::parts::{Button, Loud, beat, chip, chips, glow, hair, notice, poster, progress, sign};
+use crate::theme::{Theme, icons, motion, parts, type_};
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
 
 impl Model {
     /// How much of it they would like from now on. The screen moves at once, and moves back if the server says no.
-    fn want(&mut self, id: u64, how_much: HowMuch, tx: &mut Tx) {
+    fn monitor(&mut self, id: u64, what: Monitor, tx: &mut Tx) {
         let Some(t) = self.title.get_mut(&id).and_then(|t| t.value.as_mut()) else { return };
-        let was = t.want.clone();
-        let (word, said) = match how_much {
-            HowMuch::All => ("all", "Added"),
-            HowMuch::New => ("new", "Saved"),
-            HowMuch::None => ("none", "Stopped"),
-            HowMuch::Season(_) => (was.as_str(), "Added"),
-            HowMuch::Unit(_) => (was.as_str(), "Added"),
-            HowMuch::Without(_) => (was.as_str(), "Stopped"),
+        let was = t.monitor.clone();
+        let (word, said) = match what {
+            Monitor::All => ("all", "Added"),
+            Monitor::New => ("new", "Saved"),
+            Monitor::None => ("none", "Stopped"),
+            Monitor::Season(_) => (was.as_str(), "Added"),
+            Monitor::Unit(_) => (was.as_str(), "Added"),
+            Monitor::Without(_) => (was.as_str(), "Stopped"),
         };
-        t.want = word.to_owned();
+        t.monitor = word.to_owned();
         self.say(said, tx);
-        let before = match how_much {
-            HowMuch::Without(unit) => self.unit_says(id, unit, Status::Unwanted, "Stopped").map(|u| (unit, u)),
+        let before = match what {
+            Monitor::Without(unit) => self.unit_says(id, unit, Status::Unwanted, "Stopped").map(|u| (unit, u)),
             _ => None,
         };
         self.tell(
-            asks::want(id, how_much),
+            asks::monitor(id, what),
             move |m, _, _| m.fetch_title(id),
             move |m| {
                 if let Some(t) = m.title.get_mut(&id).and_then(|t| t.value.as_mut()) {
-                    t.want = was;
+                    t.monitor = was;
                 }
                 if let Some((unit, was)) = before {
                     m.unit_was(id, unit, Some(was));
@@ -43,13 +43,13 @@ impl Model {
         );
     }
 
-    fn want_early(&mut self, id: u64, tx: &mut Tx) {
+    fn monitor_early(&mut self, id: u64, tx: &mut Tx) {
         self.say("Searching", tx);
-        self.tell(asks::want_early(id), move |m, _, _| m.fetch_title(id), |_| {});
+        self.tell(asks::monitor_early(id), move |m, _, _| m.fetch_title(id), |_| {});
     }
 
-    /// The order that brings a unit right now.
-    fn order_of(&self, unit: u64) -> Option<&Order> {
+    /// The download that brings a unit right now.
+    fn download_of(&self, unit: u64) -> Option<&Download> {
         self.moving().find(|o| o.unit == unit)
     }
     pub(super) fn unit_mut(&mut self, id: u64, unit: u64) -> Option<&mut Unit> {
@@ -76,24 +76,24 @@ impl Model {
         }
     }
 
-    /// Ends the order for a unit, and leaves it at that.
+    /// Ends the download for a unit, and leaves it at that.
     fn stop(&mut self, id: u64, unit: u64, tx: &mut Tx) {
-        let Some(order) = self.order_of(unit).map(|o| o.id.clone()) else {
+        let Some(download) = self.download_of(unit).map(|o| o.id.clone()) else {
             // It has come or gone meanwhile.
             self.fetch_title(id);
             return;
         };
         self.say("Stopped", tx);
         let was = self.unit_says(id, unit, Status::Unwanted, "Stopped");
-        let key = format!("order-{order}");
+        let key = format!("download-{download}");
         self.gone.insert(key.clone());
         let back = key.clone();
         self.tell(
-            asks::drop_order(&order, false),
+            asks::drop_download(&download, false),
             move |m, _, _| {
                 m.gone.remove(&key);
                 m.fetch_title(id);
-                m.load(asks::orders(), |m| &mut m.orders);
+                m.load(asks::downloads(), |m| &mut m.downloads);
             },
             move |m| {
                 m.gone.remove(&back);
@@ -111,7 +111,7 @@ impl Model {
     }
 }
 
-pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
+pub fn view(m: &Model, l: &Theme, now: i64, id: u64) -> El {
     let slot = m.title.get(&id);
     let Some(t) = slot.and_then(|s| s.value.as_ref()) else {
         let failed = slot.and_then(|s| s.failed.as_ref());
@@ -191,15 +191,15 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
 pub const TEXT: f32 = 720.0;
 
 /// The poster a page is about.
-pub fn art(m: &Model, l: &Look, title: &TitleRef, w: f32) -> El {
+pub fn art(m: &Model, l: &Theme, title: &TitleRef, w: f32) -> El {
     let shade = rune::Color::BLACK.alpha(if l.dark { 0.55 } else { 0.28 });
     el().radius(14.0).shadow(18.0, 48.0, shade).child(poster(&m.posters, l, title, w, w * 1.5, 14.0))
 }
 
 /// What concerns all of it, and is not needed every day.
-fn more(l: &Look, t: &TitleDetail) -> El {
+fn more(l: &Theme, t: &TitleDetail) -> El {
     let id = t.title.id;
-    let choice = look_and_size(Choice { look: t.quality.look, size: t.quality.size });
+    let choice = look_and_size(Choice { resolution: t.quality.resolution, size: t.quality.size });
     let quality = if t.quality.own { format!("{choice} · custom") } else { choice };
     let files = (t.bytes > 0).then(|| words::space(t.bytes));
     let seen = t.here > 0 || t.unit.iter().chain(t.seasons.iter().flat_map(|s| &s.units)).any(|u| !u.watched_by.is_empty());
@@ -240,7 +240,7 @@ fn more(l: &Look, t: &TitleDetail) -> El {
 }
 
 /// What can be done about one unit, as it stands now.
-fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
+fn ways(m: &Model, l: &Theme, t: &TitleDetail, u: &Unit) -> El {
     let (id, unit) = (t.title.id, u.id);
     let what = u.episode.map_or_else(|| t.title.title.clone(), |n| format!("episode {n}"));
     let button = |key: &'static str, words: &'static str, loud: Loud, press: fn(&mut Model, u64, u64, &mut Tx)| {
@@ -251,7 +251,7 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
     };
     let film = t.title.kind == Kind::Film;
     let get: fn(&mut Model, u64, u64, &mut Tx) =
-        if film { |m, id, _, tx| m.want(id, HowMuch::All, tx) } else { |m, id, unit, tx| m.want(id, HowMuch::Unit(unit), tx) };
+        if film { |m, id, _, tx| m.monitor(id, Monitor::All, tx) } else { |m, id, unit, tx| m.monitor(id, Monitor::Unit(unit), tx) };
     let choose = button("choose", "Choose copy", Loud::Soft, |m, id, unit, tx| m.go(Route::Copies(id, unit), tx));
     let mut out = row().key("ways").w_full().flex_wrap().gap(8.0);
     match u.status {
@@ -260,7 +260,7 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
         }
         // Some things can be had before the day they come out.
         Status::NotOut if film => {
-            out = out.child(button("early", "Search now", Loud::Soft, |m, id, _, tx| m.want_early(id, tx))).child(choose);
+            out = out.child(button("early", "Search now", Loud::Soft, |m, id, _, tx| m.monitor_early(id, tx))).child(choose);
         }
         Status::NotOut => {}
         Status::Wanted => {
@@ -269,15 +269,19 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
                 "stop",
                 "Stop",
                 Loud::Soft,
-                if film { |m, id, _, tx| m.want(id, HowMuch::None, tx) } else { |m, id, unit, tx| m.want(id, HowMuch::Without(unit), tx) },
+                if film {
+                    |m, id, _, tx| m.monitor(id, Monitor::None, tx)
+                } else {
+                    |m, id, unit, tx| m.monitor(id, Monitor::Without(unit), tx)
+                },
             ));
         }
         Status::Ordered | Status::Fetching | Status::Filing => {
             out = out
-                .child_if(m.order_of(unit).and_then(|o| super::activity::answer(m, l, o, &what)))
+                .child_if(m.download_of(unit).and_then(|o| super::activity::answer(m, l, o, &what)))
                 .child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, false, tx)))
                 .child(choose);
-            if m.order_of(unit).is_some() {
+            if m.download_of(unit).is_some() {
                 out = out.child(button("stop", "Stop", Loud::Soft, |m, id, unit, tx| m.stop(id, unit, tx)));
             }
         }
@@ -306,7 +310,7 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
 
 /// What is unclear about this title. An upload is asked about here. For videos in the folders there is a page that has all of a
 /// season at once, and this leads there.
-fn unsure(m: &Model, l: &Look, t: &TitleDetail) -> Option<El> {
+fn unsure(m: &Model, l: &Theme, t: &TitleDetail) -> Option<El> {
     if let Some(u) = t.unsure.iter().flat_map(|d| &d.videos).find(|v| !v.name.contains('/')) {
         return Some(which(m, l, t.title.id, u));
     }
@@ -331,7 +335,7 @@ fn unsure(m: &Model, l: &Look, t: &TitleDetail) -> Option<El> {
 /// A name that could mean several things, and the ways to say which. It is asked once, and the answer is kept.
 ///
 /// Whoever remembers the story and not the number finds it by its name, so every answer has both.
-fn which(m: &Model, l: &Look, title: u64, u: &Unsure) -> El {
+fn which(m: &Model, l: &Theme, title: u64, u: &Unsure) -> El {
     let answers = super::naming::which(
         m,
         l,
@@ -352,7 +356,7 @@ fn which(m: &Model, l: &Look, title: u64, u: &Unsure) -> El {
 /// The episodes a video could be, a way to the others, and that it is none of them. What is chosen goes to `tell`, with the
 /// name it is about.
 pub fn which_episode(
-    l: &Look,
+    l: &Theme,
     could_be: &[UnitName],
     tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static,
     name: &str,
@@ -379,12 +383,12 @@ pub fn which_episode(
     parts::answers(l, "Episodes", all)
 }
 
-pub fn back(l: &Look) -> El {
+pub fn back(l: &Theme) -> El {
     parts::back(l, "Back to the library", |m: &mut Model, tx: &mut Tx| m.go(Route::Library, tx))
 }
 
 /// Where this title stands, in one line.
-fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
+fn standing(m: &Model, l: &Theme, t: &TitleDetail, now: i64) -> El {
     // The day a film comes out stands nowhere else on its page.
     let out = t.unit.iter().filter(|_| t.status == Status::NotOut).find_map(|u| u.airs.as_deref());
     let said = t.said.clone().unwrap_or_else(|| match (t.status, t.title.kind) {
@@ -417,7 +421,7 @@ fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
 }
 
 /// Whoever has seen it knows better than its name: which episode this file really is.
-fn another_episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> Option<El> {
+fn another_episode(m: &Model, l: &Theme, t: &TitleDetail, u: &Unit) -> Option<El> {
     let file = u.file.as_ref().filter(|_| m.hand.is_open(&format!("other-{}", u.id)))?;
     let id = t.title.id;
     let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| {
@@ -437,9 +441,9 @@ fn another_episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> Option<El>
 
 /// How sharp and how large. What nobody could measure is not said.
 fn copy(file: &VideoFile) -> String {
-    match file.look {
-        crate::api::types::Look::Other => words::space(file.bytes),
-        look => format!("{} · {}", words::look(look), words::space(file.bytes)),
+    match file.resolution {
+        crate::api::types::Resolution::Other => words::space(file.bytes),
+        resolution => format!("{} · {}", words::resolution(resolution), words::space(file.bytes)),
     }
 }
 
@@ -455,7 +459,7 @@ fn spoken(file: &VideoFile) -> Vec<String> {
     names
 }
 /// What is really there of one unit, line by line, and who saw it.
-fn facts(m: &Model, l: &Look, unit: &Unit, now: i64) -> Option<El> {
+fn facts(m: &Model, l: &Theme, unit: &Unit, now: i64) -> Option<El> {
     let mut lines: Vec<(&str, String)> = Vec::new();
     if let Some(file) = &unit.file {
         lines.push(("File", copy(file)));
@@ -488,7 +492,7 @@ fn facts(m: &Model, l: &Look, unit: &Unit, now: i64) -> Option<El> {
     Some(list.child(hair(l)))
 }
 
-fn film(m: &Model, l: &Look, t: &TitleDetail, unit: &Unit, now: i64) -> El {
+fn film(m: &Model, l: &Theme, t: &TitleDetail, unit: &Unit, now: i64) -> El {
     col()
         .w_full()
         .gap(20.0)
@@ -497,7 +501,7 @@ fn film(m: &Model, l: &Look, t: &TitleDetail, unit: &Unit, now: i64) -> El {
         .child_if(super::subtitles::block(m, l, t, unit, now).map(|b| b.pt(12.0)))
 }
 
-fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
+fn show(m: &Model, l: &Theme, t: &TitleDetail, now: i64) -> El {
     // The season that has something going on, or the newest.
     let busy = t.seasons.iter().find(|s| s.units.iter().any(|u| matches!(u.status, Status::Fetching | Status::Filing | Status::Ordered)));
     // One that nobody can have yet is not where people go on.
@@ -534,7 +538,7 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
         row().child(
             Button::new("get-season", words, Loud::Soft)
                 .small()
-                .go(l, move |m: &mut Model, tx: &mut Tx| m.want(id, HowMuch::Season(number), tx)),
+                .go(l, move |m: &mut Model, tx: &mut Tx| m.monitor(id, Monitor::Season(number), tx)),
         )
     });
     let tally = format!("{} of {} here", season.here, season.of);
@@ -542,7 +546,7 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
         .w_full()
         .gap(16.0)
         .pt(4.0)
-        .child(how_much(l, t))
+        .child(what(l, t))
         .child(rune::el().h(8.0))
         .child(chips("Season", picks.collect::<Vec<_>>()))
         .child(l.small(tally))
@@ -551,14 +555,14 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
 }
 
 /// Asking for a show and stopping are one question: how much of it.
-fn how_much(l: &Look, t: &TitleDetail) -> El {
+fn what(l: &Theme, t: &TitleDetail) -> El {
     let id = t.title.id;
     // Then none of the answers is chosen.
-    let parts = !matches!(t.want.as_str(), "all" | "new" | "none");
-    let answers = [("all", "All", HowMuch::All), ("new", "New only", HowMuch::New), ("none", "None", HowMuch::None)]
+    let parts = !matches!(t.monitor.as_str(), "all" | "new" | "none");
+    let answers = [("all", "All", Monitor::All), ("new", "New only", Monitor::New), ("none", "None", Monitor::None)]
         .into_iter()
-        .filter(|(word, ..)| *word != "new" || !t.ended || t.want == "new")
-        .map(|(word, words, how_much)| chip(l, word, words, t.want == word, move |m: &mut Model, tx: &mut Tx| m.want(id, how_much, tx)));
+        .filter(|(word, ..)| *word != "new" || !t.ended || t.monitor == "new")
+        .map(|(word, words, what)| chip(l, word, words, t.monitor == word, move |m: &mut Model, tx: &mut Tx| m.monitor(id, what, tx)));
     col()
         .key("how-much")
         .w_full()
@@ -574,7 +578,7 @@ fn by_days(season: u32) -> bool {
     season >= 1900
 }
 
-fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64, daily: bool) -> El {
+fn episode(m: &Model, l: &Theme, t: &TitleDetail, u: &Unit, now: i64, daily: bool) -> El {
     let here = u.status == Status::Here;
     let quiet = matches!(u.status, Status::NotOut | Status::Unwanted);
     let day = u.airs.as_deref().map(|d| words::day(d, m.clock, now));

@@ -1,0 +1,37 @@
+namespace trial
+
+/// Where messages arrive.
+pub shareable service Inbox { fn heard() -> Vec<str> }      // everything since this was last asked, as it was sent
+
+fn told(rule: str, note: arrtery.Message) needs { arrtery.Notifier, Stage } fails { Broken } {
+    try { arrtery.Notifier.tell(note)? } catch { s => { let s = hushed(s)?; fail broken(rule, s.said) } }
+}
+fn not_said(note: arrtery.Message) -> Option<arrtery.Problem> needs { arrtery.Notifier } { try { arrtery.Notifier.tell(note)?; .None } catch { s => .Some(s) } }
+
+pub fn notifier() needs { arrtery.Notifier, Stage, Inbox } fails { Broken } {
+    let note = arrtery.Message { subject: "Copperwing is here", words: "It can be watched now." }
+    let _ = Inbox.heard()
+    told("a message arrives", note)?
+    let came = Inbox.heard()
+    if came.len() != 1 { fail broken("a message arrives, once", "${came.len()} times") }
+    if !came[0].contains(note.subject) || !came[0].contains(note.words) { fail broken("a message arrives whole", came[0]) }
+    for weight in [arrtery.Priority.Quiet, .Normal, .Urgent] {
+        told("a message may weigh anything, and lead somewhere or nowhere", arrtery.Message { weight, link: "http://192.0.2.10:4747/titles/12", ..note.clone() })?
+    }
+    if Inbox.heard().len() != 3 { fail broken("a message arrives, once", "not three for three") }
+    // What people call their films, and what a mischievous friend would.
+    told("odd signs do no harm", arrtery.Message { subject: "“O” \\ <b>\"1987\"</b> & @everyone", words: "Zeile eins\nZeile zwei\t{\"a\": 1} 紙の彗星" })?
+    if Inbox.heard().len() != 1 { fail broken("odd signs do no harm", "not one for one") }
+    told("a message needs no more than a subject", arrtery.Message { subject: "Hello", words: "" })?
+    let _ = Inbox.heard()
+
+    Stage.hide(true)
+    let lost = not_said(note)
+    Stage.hide(false)
+    refused("a message that did not arrive is said not to have", lost, .Offline)?
+    Stage.refuse(true)
+    let shut = not_said(note)
+    Stage.refuse(false)
+    refused("a key that is not taken is said to be one", shut, .Login)?
+    if !Inbox.heard().is_empty() { fail broken("a message that did not arrive is said not to have", "it did") }
+}

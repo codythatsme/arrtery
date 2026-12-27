@@ -1,19 +1,19 @@
 namespace app
 
 @derive(cli.Command)
-@cli.Command(name: "arrtery", about: "Keeps films and shows present, playable and subtitled.")
+@cli.Command(name: "arrtery", about: "Finds, downloads and files films and shows.")
 pub struct Flags {
-    @cli.Command(env: "ARRTERY_HOME", help: "The folder for its database and keys. ~/.arrtery if you say nothing")
+    @cli.Command(env: "ARRTERY_HOME", help: "Folder for the database and keys. Default: ~/.arrtery")
     home: Option<str>
-    @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Where to listen")
+    @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Port to listen on")
     port: u16
-    @cli.Command(env: "ARRTERY_ADDRESS", help: "Which of this machine's addresses to listen on. All of them if you say nothing")
+    @cli.Command(env: "ARRTERY_ADDRESS", help: "Address to listen on. Default: all")
     address: Option<str>
-    @cli.Command(env: "ARRTERY_WEB", help: "The folder with the app. `web` beside this program if you say nothing")
+    @cli.Command(env: "ARRTERY_WEB", help: "Folder with the web app. Default: `web` beside this program")
     web: Option<str>
-    @cli.Command(env: "ARRTERY_MEDIA", help: "Where choosing the folders for films and shows begins. / if you say nothing")
+    @cli.Command(env: "ARRTERY_MEDIA", help: "Folder where the folder picker opens. Default: /")
     media: Option<str>
-    @cli.Command(env: "ARRTERY_ONLY_LOOK", help: "Change nothing, and show what would be done. Also a switch in Settings")
+    @cli.Command(env: "ARRTERY_ONLY_LOOK", help: "Dry run: change nothing, show what would be done. Also in Settings")
     only_look: bool
 }
 
@@ -27,29 +27,29 @@ pub struct Settings {
     development: bool
     mock: str              // the mock server's address, or empty
     clock_file: str         // the mock server's clock, or empty
-    keyless: bool           // in the mock server too, arrtery has no keys of its own: see brought.blood
+    keyless: bool           // in the mock server too, arrtery has no keys of its own: see bundled_keys.blood
     room: u64               // GB that every disk has free, as the mock server has it. 0: what it really has
-    strings: str            // what a test may do to it, or empty: strings.blood
-    paper: str              // the certificate of the mock server's news servers, or empty
+    faults: str             // what a test may do to it, or empty: fault_injection.blood
+    test_certificate: str              // the certificate of the mock server's news servers, or empty
     reach: native.Reach
-    dry_run: bool         // for as long as it runs, whatever anybody says on a page: looking.blood
+    dry_run: bool         // for as long as it runs, whatever anybody says on a page: dry_run.blood
 }
 
 /// Something that keeps arrtery from running, in words for whoever starts it.
-@derive(Eq, Show) pub struct Hitch { said: str }
+@derive(Eq, Show) pub struct StartupError { said: str }
 
-pub fn settle(flags: Flags, development: bool, program: str, env: std.sys.EnvMap) -> Settings fails { Hitch } {
+pub fn settle(flags: Flags, development: bool, program: str, env: std.sys.EnvMap) -> Settings fails { StartupError } {
     let home = match flags.home {
         .Some(h) if !h.is_empty() => h.clone()
         _ => {
             let user = env.get("HOME") ?? ""
-            if user.is_empty() { fail Hitch { said: "Say where arrtery may keep its database: --home FOLDER, or ARRTERY_HOME." } }
+            if user.is_empty() { fail StartupError { said: "No home folder. Set --home FOLDER or ARRTERY_HOME." } }
             "$user/.arrtery"
         }
     }
     // A person's machine may ask about every new program that listens to the network. Development builds are new all day.
     let address = match flags.address {
-        .Some(a) if !a.is_empty() => read_address(a) ?? fail Hitch { said: "$a is not an address to listen on. It should look like 0.0.0.0 or 192.0.2.10." }
+        .Some(a) if !a.is_empty() => read_address(a) ?? fail StartupError { said: "$a is not a valid listen address. Example: 192.0.2.10" }
         _ => if development { http.LOOPBACK } else { 0 }
     }
     let web = match flags.web {
@@ -63,8 +63,8 @@ pub fn settle(flags: Flags, development: bool, program: str, env: std.sys.EnvMap
         clock_file: if development { env.get("ARRTERY_CLOCK_FILE") ?? "" } else { "" }
         keyless: development && (env.get("ARRTERY_KEYLESS") ?? "") == "1"
         room: if development && (env.get("ARRTERY_MOCK") ?? "") != "" { std.num.min(std.num.parse_u64(env.get("ARRTERY_ROOM") ?? "") ?? 2_000, 1_000_000) } else { 0 }
-        strings: if development { env.get("ARRTERY_STRINGS") ?? "" } else { "" }
-        paper: if development { env.get("ARRTERY_PAPER") ?? "" } else { "" }
+        faults: if development { env.get("ARRTERY_FAULTS") ?? "" } else { "" }
+        test_certificate: if development { env.get("ARRTERY_TEST_CERTIFICATE") ?? "" } else { "" }
         reach: native.Reach.of(development, env.get("ARRTERY_ALLOW_REAL") ?? ""), dry_run: flags.only_look
     }
 }
