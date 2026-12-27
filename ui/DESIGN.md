@@ -193,7 +193,7 @@ The words are English. What comes out soon is on the reader's own day: an evenin
 
 ## The mark
 
-A lower-case *a* whose bowl is a play button. `assets/icon.svg` is the mark on its tile, `assets/icon-180.png` the same without rounded corners for phones that round it themselves, `look::icons::MARK` the mark alone. At 16 pixels the triangle is four pixels wide and still a triangle.
+An upright drop of blood with a play button cut out of the middle. The app and the page that waits for it share `ui/app/assets/mark.svg`, drawn in the colour of the words beside it. On the red tile the drop is white. `assets/icon.svg` has rounded corners and `assets/icon-180.png` leaves the corners to the phone. At 16 pixels the triangle is four pixels wide and still a triangle.
 
 Icons are drawn for arrtery on a 24 grid with one round pen, 1.8 wide.
 
