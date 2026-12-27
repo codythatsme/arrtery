@@ -19,5 +19,3 @@ Only the newest release is mended. arrtery is young, and there is one line of it
 - **Plain http** is readable by whoever is on the way. At home that may be fine. From outside, [put https in front](docs/https.md).
 - **The download.** The installer compares a checksum, but it comes from the same place as the archive. That finds one that broke on the way, and not one that somebody put there. Nobody signs the archives yet. Whoever wants to be sure [builds it](CONTRIBUTING.md#one-command).
 - **The first hour.** While there is no owner, whoever opens arrtery first can become it. It closes that door an hour after it starts.
-
-How it is done, and why: [architecture, Security](docs/architecture.md#security).

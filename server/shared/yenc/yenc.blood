@@ -92,13 +92,13 @@ pub fn Reader.wrote(r: Reader) -> u64 { r.got }
 /// What is wrong with an article that has ended. `.None`: all of it came, and it is what was posted.
 @derive(Eq, Show) pub struct Spoiled { said: str, old: bool = false }
 pub fn Reader.trouble(r: Reader) -> Option<Spoiled> {
-    if r.old { return .Some(Spoiled { said: "It is written the way of before 2001, which arrtery does not read.", old: true }) }
+    if r.old { return .Some(Spoiled { said: "uuencode is not supported", old: true }) }
     if r.bad != "" { return .Some(Spoiled { said: r.bad.clone() }) }
-    if r.stage != .Over { return .Some(Spoiled { said: "It stops in the middle." }) }
-    if !r.begun { return .Some(Spoiled { said: if r.any { "There is no piece of a file in it." } else { "It is empty." } }) }
-    if !r.ended { return .Some(Spoiled { said: "Its end is missing." }) }
-    if r.got != r.piece.bytes { return .Some(Spoiled { said: "${r.piece.bytes} bytes should be in it, and ${r.got} are." }) }
-    if r.said is .Some(sum) && sum != r.crc { return .Some(Spoiled { said: "Its sum is not right." }) }
+    if r.stage != .Over { return .Some(Spoiled { said: "Truncated" }) }
+    if !r.begun { return .Some(Spoiled { said: if r.any { "No file data" } else { "Empty" } }) }
+    if !r.ended { return .Some(Spoiled { said: "End missing" }) }
+    if r.got != r.piece.bytes { return .Some(Spoiled { said: "${r.got} of ${r.piece.bytes} bytes" }) }
+    if r.said is .Some(sum) && sum != r.crc { return .Some(Spoiled { said: "Wrong checksum" }) }
     .None
 }
 /// Whether it said a sum to hold it against. Without one only its length is certain.
@@ -123,12 +123,12 @@ fn Reader.said_in(mut r: Reader, whole: std.bytes.Bytes) {
     match r.stage {
         .Before => if begins(line, "=ybegin ") { r.begin(line) } else if begins(line, "begin ") && is_mode(line) { r.old = true }
         .Second => if begins(line, "=ypart ") { r.second(line) } else {
-            r.spoil("The line that says where it belongs is missing.")
+            r.spoil("Position missing")
             // Something is wrong with it, and it is read to its end all the same: the next article comes behind it.
             r.stage = .Behind
         }
         .End => if begins(line, "=yend ") { r.end(line) } else {
-            r.spoil("There is something else in the middle of it.")
+            r.spoil("Damaged data")
             r.stage = .Behind
         }
         .Data | .Behind | .Over => {}
@@ -141,7 +141,7 @@ fn Reader.begin(mut r: Reader, line: [u8]) {
     let part = number(line, "part")
     r.begun = true
     r.piece = Piece { name: name_in(line), size: size ?? 0, number: part ?? 0, of: number(line, "total") ?? 0, at: 0, bytes: size ?? 0 }
-    if size is .None || r.piece.size > LARGEST { r.spoil("It does not say how large its file is.") }
+    if size is .None || r.piece.size > LARGEST { r.spoil("File size missing") }
     r.stage = if part is .Some(_) { .Second } else { .Data }
     if r.bad != "" { r.stage = .Behind }
     r.spot = .Start
@@ -150,7 +150,7 @@ fn Reader.second(mut r: Reader, line: [u8]) {
     let (from, to) = (number(line, "begin") ?? 0, number(line, "end") ?? 0)
     // An empty file has nothing at 1 either.
     if from == 0 || to + 1 < from || to > r.piece.size {
-        r.spoil("The place it says it belongs is not in its file.")
+        r.spoil("Invalid position")
         r.stage = .Behind
         return
     }
@@ -166,7 +166,7 @@ fn Reader.end(mut r: Reader, line: [u8]) {
     // Of a file in many pieces, "crc32" is the sum of the whole.
     if sum is .None && r.piece.number == 0 { sum = hex(line, "crc32") }
     r.said = sum
-    if number(line, "size") is .Some(n) && n != r.piece.bytes && n != r.piece.size { r.spoil("Its beginning and its end disagree about how large it is.") }
+    if number(line, "size") is .Some(n) && n != r.piece.bytes && n != r.piece.size { r.spoil("Conflicting sizes") }
 }
 
 fn begins(line: [u8], with: str) -> bool { line.len >= with.len() && line[..with.len()] == std.bytes.of_str(with).view_of() }
@@ -310,7 +310,7 @@ fn run(src: [u8], used: u64, mut out: [u8], made: u64) -> Ran {
 
 // ---- writing
 
-/// One piece as an article carries it, dots doubled, with the dot at its end. For tests, and for whoever pretends to be a
+/// One piece as an article carries it, dots doubled, with the dot at its end. For tests, and for a test that acts as a
 /// server. `long`: how many signs a line has.
 @overflow(wrap)
 pub fn write(p: Piece, bytes: [u8], long: u64) -> Vec<u8> {

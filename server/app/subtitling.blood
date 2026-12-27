@@ -100,7 +100,7 @@ fn count(v: Visit, mut r: Round, ms: u64) needs { arrtery.Subtitles, Captioning 
 fn used_up(v: Visit, now: u64) -> Option<arrtery.Snag> needs { native.Db } fails { native.DbTrouble } {
     let .Some(a) = store.allowance(v.id, now)? else { return .None }
     if a.left > 0 { return .None }
-    .Some(arrtery.Snag { cause: .Offline, until: if a.renews > now { a.renews } else { now + 3_600 }, said: "Your account at ${v.name} may fetch no more today." })
+    .Some(arrtery.Snag { cause: .Offline, until: if a.renews > now { a.renews } else { now + 3_600 }, said: "Daily limit reached at ${v.name}" })
 }
 fn trouble(v: Visit, mut r: Round, s: arrtery.Snag, ms: u64) needs { Captioning } fails { native.DbTrouble } {
     if is_stopping(s.said) { return }
@@ -280,7 +280,7 @@ fn look_for(v: Visit, mut r: Round, s: core.Short, ms: u64) needs { arrtery.Subt
         if has_gone(s.file)? is .Some(root) {
             // Another program traded it or gave it another name. That holds up nobody else: it waits until it is known where it went.
             store.go_through_again(root)?
-            for n in s.needs { store.keep_quest(store.Quest { file: s.file.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: 1, next: now + 600, said: "The video is not where it was. arrtery looks where it went." })? }
+            for n in s.needs { store.keep_quest(store.Quest { file: s.file.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: 1, next: now + 600, said: "The video was moved, looking for it" })? }
             return
         }
         shoot_of(s.file, now)?
@@ -338,7 +338,7 @@ fn settle_need(v: Visit, mut r: Round, j: Shoot, n: core.Need, turn: core.Haste,
     if waits { next = std.num.min(next, j.file.added + core.BETTER_COME) }
     next = std.num.max(next, now + 60)
     r.next = sooner(r.next, next)
-    let said = if waits { core.Unlike.Waits.said() } else if last != "" { "What ${v.name} had was no good: ${last}" } else if fits.is_empty() { "${v.name} has none yet." } else { "${v.name} has none that are for this copy." }
+    let said = if waits { core.Unlike.Waits.said() } else if last != "" { "Rejected from ${v.name}: ${last}" } else if fits.is_empty() { "None at ${v.name} yet" } else { "None at ${v.name} for this copy" }
     store.keep_quest(store.Quest { file: j.file.id.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: count, next, said })?
     // Whoever pressed has had their look.
     if turn == .Asked && goes_last(v.id)? { store.unsay_of_text(j.file.id, n)? }
@@ -462,13 +462,13 @@ fn fetch_picked(v: Visit, mut r: Round, s: store.Said, ms: u64) needs { arrtery.
         .Here | .Later => {}
         .Nowhere { said } => {
             store.unsay_of_text(s.file, s.need)?
-            store.tell([core.News { at: now, what: .Trouble, said: "The subtitles you chose for “${core.name_of(j.file.place.path)}” could not be put beside it. $said", title: .Some(j.file.title), units: j.file.units.clone() }])?
+            store.tell([core.News { at: now, what: .Trouble, said: "“${core.name_of(j.file.place.path)}”: subtitles not saved · $said", title: .Some(j.file.title), units: j.file.units.clone() }])?
             Bell.changed(["news"])
         }
         .Wrong { said } => {
             store.spurn(s.file, core.Spurned { source: core.ConnectionId { n: v.id }, key: c.key.clone(), said: said.clone() })?
             store.unsay_of_text(s.file, s.need)?
-            store.tell([core.News { at: now, what: .Trouble, said: "The subtitles you chose for “${core.name_of(j.file.place.path)}” are no good. $said What was there stays.", title: .Some(j.file.title), units: j.file.units.clone() }])?
+            store.tell([core.News { at: now, what: .Trouble, said: "“${core.name_of(j.file.place.path)}”: subtitles rejected · $said", title: .Some(j.file.title), units: j.file.units.clone() }])?
             Bell.changed(["news"])
         }
     }

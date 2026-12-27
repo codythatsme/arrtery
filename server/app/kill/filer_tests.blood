@@ -17,18 +17,18 @@ const OWN: str = "A.Download.[k1-1]/Harbour.Lights.S01E0"
 test "each download ends where it belongs, and nothing else is touched" {
     let show = "tv/$STEM"
     let endings: Vec<Ending> = [
-        Ending { tale: "film", disk: ["$FILM.en.srt", "$FILM.mkv", "$FILM.nl.srt"], says: ["It is ready to watch."] }
-        Ending { tale: "pack", disk: ["${show}1 - Low Water.mkv", "${show}2-E03 - High Water + Salt.mkv", "${show}5 - Rope.en.forced.srt", "${show}5 - Rope.mkv"], says: ["4 of It are ready to watch.", "“Harbour.Lights.S01E04.1080p.WEB.x264-NONE.mkv” came with It and is no good, so it stays out. It runs for 3 minutes and should run for about 45."] }
-        Ending { tale: "lent", disk: ["down/${OWN}1.1080p.WEB.x264-NONE.mkv", "down/${OWN}2.1080p.WEB.x264-NONE.mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water.mkv"], says: ["2 episodes of Harbour Lights are ready to watch."] }
-        Ending { tale: "better", disk: ["${show}1 - Low Water.mkv", "${show}2 - High Water.mkv"], says: ["It are ready to watch. These made way and were deleted: “Harbour Lights (2021) - S01E01 - Low Water.mkv”, “two.avi”."] }
-        Ending { tale: "taken", disk: ["${show}1 - Low Water (2).en.srt", "${show}1 - Low Water (2).mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water (2).mkv", "${show}2 - High Water.mkv"], says: ["It are ready to watch."] }
+        Ending { tale: "film", disk: ["$FILM.en.srt", "$FILM.mkv", "$FILM.nl.srt"], says: ["It: ready to watch"] }
+        Ending { tale: "pack", disk: ["${show}1 - Low Water.mkv", "${show}2-E03 - High Water + Salt.mkv", "${show}5 - Rope.en.forced.srt", "${show}5 - Rope.mkv"], says: ["It: 4 ready to watch", "It: “Harbour.Lights.S01E04.1080p.WEB.x264-NONE.mkv” rejected · Runs 3 minutes, expected about 45"] }
+        Ending { tale: "lent", disk: ["down/${OWN}1.1080p.WEB.x264-NONE.mkv", "down/${OWN}2.1080p.WEB.x264-NONE.mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water.mkv"], says: ["Harbour Lights: 2 episodes ready to watch"] }
+        Ending { tale: "better", disk: ["${show}1 - Low Water.mkv", "${show}2 - High Water.mkv"], says: ["It: ready to watch · replaced and deleted “Harbour Lights (2021) - S01E01 - Low Water.mkv”, “two.avi”"] }
+        Ending { tale: "taken", disk: ["${show}1 - Low Water (2).en.srt", "${show}1 - Low Water (2).mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water (2).mkv", "${show}2 - High Water.mkv"], says: ["It: ready to watch"] }
     ]
     for e in endings {
         provide { std.sys.Host, native.C } {
             let t = std.r#test.TempDir.with_prefix("arrtery-tale-")?
             defer t.close()?
             let top = std.sys.Fs.resolve(t.path())?
-            provide { native.Disk.Pretend(top), native.Db.Memory, store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, app.Puts.Remembered, Steps.To(0, false) } {
+            provide { native.Disk.Mock(top), native.Db.Memory, store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, app.Puts.Remembered, Steps.To(0, false) } {
                 std.sys.write_text("$top/tale", e.tale)?
                 lay_out(top, tale(e.tale))?
                 go(top)?
@@ -50,7 +50,7 @@ test "a disk that is full in the middle of a season keeps what has come, says wh
         let t = std.r#test.TempDir.with_prefix("arrtery-tale-")?
         defer t.close()?
         let top = std.sys.Fs.resolve(t.path())?
-        provide { native.Disk.Pretend(top), native.Db.Memory, store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, app.Puts.Remembered, Steps.To(0, false) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, app.Puts.Remembered, Steps.To(0, false) } {
             std.sys.write_text("$top/tale", "pack-from-afar")?
             lay_out(top, tale("pack-from-afar"))?
             // Room for the largest of them, and a little more.
@@ -59,7 +59,7 @@ test "a disk that is full in the middle of a season keeps what has come, says wh
             let half = things(top)?
             assert with_word(half, "file").len() == 1 && on_disk(half).filter({ p => p.starts_with("tv/") }).len() == 1 && on_disk(half).filter({ p => p.starts_with("down/") }).len() == 5
             let .Some(o) = core.Ledger.get(core.OrderId { n: 1 })? else { return }
-            assert o.is_live() && o.hitch is .Some(h) && h.cause == .Storage && h.said.starts_with("The disk with your shows has 20 GB free. arrtery leaves 20 GB of it alone.")
+            assert o.is_live() && o.hitch is .Some(h) && h.cause == .Storage && h.said.starts_with("Disk for shows is full: 20 GB free, 20 GB kept free")
             native.Drives.set_free("tv", 900_000_000_000)
             go(top)?
             let all = things(top)?

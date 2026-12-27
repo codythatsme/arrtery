@@ -91,7 +91,7 @@ pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool, today: i64 = s
     let guessed: Map<str, u64> = Map.new()
     for x in out { if x is .Ask { likely, .. } && !likely.is_empty() { let key = std.text.join(likely.map({ u => "${u.n}" }), " "); guessed.insert(key.clone(), (guessed.get_cloned(key) ?? 0) + 1) } }
     for i in 0..out.len() { if out[i] is .Ask { said, likely, could_be } && (guessed.get_cloned(std.text.join(likely.map({ u => "${u.n}" }), " ")) ?? 0) > 1 { out[i] = .Ask { said: said.clone(), likely: [], could_be: could_be.clone() } } }
-    for i in 0..all.len() { if out[i] is .Unlisted && is_elsewhere(all[i].path, l.volume.title) { out[i] = .Ask { said: "Its name says another title.", likely: [], could_be: [] } } }
+    for i in 0..all.len() { if out[i] is .Unlisted && is_elsewhere(all[i].path, l.volume.title) { out[i] = .Ask { said: "Named after another title", likely: [], could_be: [] } } }
     for i in 0..all.len() { if all[i].heard != "" && !(out[i] is .Is { .. }) && r.heard_of(all[i], out) is .Some(u) { out[i] = .Is { units: [u], by_name: true } } }
     out
 }
@@ -120,7 +120,7 @@ fn Lexicon.placed_alone(l: Lexicon, k: parse.Known, v: Volume, path: str, alone:
     let known = if m.sure is .Unsure { .. } && m.two_ways { l.by_crew(parse.read(name_of(path))) } else { Option<Vec<UnitId>>.None }
     if known is .Some(units) { Match { sure: .Certain, units: units.clone(), two_ways: false, ..m } } else { m }
 }
-const NO_EPISODE_SAID: str = "The name does not say which episode it is."
+const NO_EPISODE_SAID: str = "No episode in the name"
 fn alone_said(m: Match) -> Laid {
     match m.sure {
         .Certain | .Settled if !m.units.is_empty() => .Is { units: m.units.clone(), by_name: false }
@@ -758,7 +758,7 @@ fn Listing.as_first_season(r: Listing, mine: Vec<u64>, clues: Vec<Clue>) -> Laid
         for p in s.numbered { could.push(r.spots[p].unit) }
     }
     for u in likely { if !could.contains(u) { could.push(u) } }
-    .Ask { said: "The list has several seasons of this show, and counts them from its own beginning.", likely, could_be: could }
+    .Ask { said: "Season numbers differ from the episode list", likely, could_be: could }
 }
 
 /// Seasons that begin somewhere else in the list than here, though it has as many episodes in all: 12 and 14 there are 13 and 13 here.
@@ -1008,9 +1008,9 @@ fn Listing.goes_on(r: Listing, clues: Vec<Clue>, s: Clue) -> Option<u64> {
     .Some(p)
 }
 fn Listing.why(r: Listing, clues: Vec<Clue>, s: Clue, likely: Vec<u64>) -> str {
-    if s.maybe.len() > 1 { return "The list has more than one episode with this name." }
-    if s.maybe.len() == 1 { return "Its name is that of another episode than its number." }
-    if s.numbered.is_empty() { return "The list of episodes has no such number." }
-    if r.cuts.contains(s.season ?? 0) { return "The list has as many episodes, and begins this season with another one." }
-    "The numbers here are not those of the list, and it has no episode with this name."
+    if s.maybe.len() > 1 { return "Several episodes have this name" }
+    if s.maybe.len() == 1 { return "Name and number are different episodes" }
+    if s.numbered.is_empty() { return "No such episode number" }
+    if r.cuts.contains(s.season ?? 0) { return "Season starts with another episode" }
+    "Neither name nor number is in the episode list"
 }

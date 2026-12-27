@@ -11,7 +11,7 @@ pub bundle Seeking = { native.Db, Fetching, Peeks, Roots, Bell, Now, core.Ledger
 struct Seeker {
     tonight: bool
     dues: Map<u64, Due> = Map.new()
-    sign: str = ""                        // what the world was like when those were worked out
+    sign: str = ""                        // what the mock server was like when those were worked out
     unwell: Vec<(u64, u64)> = []          // sources that could not be asked, and since when
     held: Vec<(u64, store.Stranger)> = [] // titles that may be in a folder already, and what may be them
     dark: Vec<Dark> = []                  // folders that cannot be read, as they were at `darkened`
@@ -40,7 +40,7 @@ priv fn seek(tonight: bool, development: bool) needs { Seeking } {
     while Calls.rest(name, ms) {
         ms = try {
             let rest = seek_once(mut s)?
-            // A back catalogue of hundreds is gone through at a pace no site minds. A pretend world moves its clock without
+            // A back catalogue of hundreds is gone through at a pace no site minds. A mock server moves its clock without
             // telling anybody, and in the real one nobody needs to look every second.
             if rest == 0 { if tonight || development { 1 } else { AT_LEISURE_MS } } else { std.num.min(rest, if development { 1 } else { 600 }) * 1_000 }
         } catch {
@@ -262,8 +262,8 @@ fn darkness() -> Vec<Dark> needs { native.Db } fails { native.DbTrouble } {
 }
 /// Why something is not looked for that may be in a folder nobody can look into.
 fn dark_said(path: str, drawer: bool, answer: Option<bool>) -> str {
-    let end = if !drawer { "Nothing is fetched before it can." } else if answer is .Some(_) { "arrtery waits until it can, as you said. In Settings, under your folders, you can say otherwise." } else { "Only you can say whether to fetch it all the same." }
-    "It may be in “$path” in your folder, which arrtery cannot read. $end"
+    let end = if !drawer || answer is .Some(_) { "waiting" } else { "needs your answer" }
+    "Folder “$path” is unreadable, $end"
 }
 /// Units that may be in a folder that cannot be read, and what to say of each. A title of which nothing is here may be in any
 /// folder with a name that says nothing, until the owner says that it is not.
@@ -286,11 +286,11 @@ fn ask_about_dark(f: store.Folio, dark: Vec<Dark>, held: Vec<(core.UnitId, str)>
     let open = dark.filter({ d => d.root == root && d.drawer && d.answer is .None })
     if !open.any({ d => !d.asked && held.any({ h => h.1 == dark_said(d.path, true, .None) }) }) { return }
     let what = if open.len() == 1 { "“${open[0].path}”" } else { "“${open[0].path}” and ${open.len() - 1} more" }
-    let said = "arrtery cannot read $what in the folder with your ${what_is_in(root)}, and ${f.title.name.title} may be in there. Is it to be fetched all the same?"
+    let said = "${f.title.name.title}: may be in $what, which cannot be read"
     if store.ask_unread(root, open.map({ d => d.path.clone() }), core.News { at: now, what: .Question, said, title: .Some(f.title.id) })? { Bell.changed(["questions", "news", "title:${f.title.id.n}"]) }
 }
 fn held_back(f: store.Folio, units: Vec<core.UnitId>, x: store.Stranger, rests: str) -> Vec<core.Hunt> {
-    let said = "“${x.called}” in your folder may be this. ${if x.asked { "Only you can say so, and nothing is fetched before that." } else if rests != "" { rests } else { "arrtery looks at it first." }}"
+    let said = "May be “${x.called}” in your folder, ${if x.asked { "needs your answer" } else if rests != "" { rests } else { "checking" }}"
     held(f, units.map({ u => (u, said.clone()) }))
 }
 /// Units that a video in the folder of this title could be, which does not say what it is, and what to say of each.
@@ -304,7 +304,7 @@ fn held_for_videos(f: store.Folio, units: Vec<core.UnitId>) -> Vec<(core.UnitId,
         // What came out only after the video was found is not in it.
         let mine = asked.filter({ x => x.could_be.contains(u.id) && core.real_from(u) <= x.at })
         if mine.is_empty() { continue }
-        out.push((u.id, "${if mine.len() == 1 { "“${core.name_of(mine[0].name)}” in your folder" } else { "${mine.len()} videos in your folder" }} may be this. Only you can say so, on the page of the show, and nothing is fetched before that."))
+        out.push((u.id, "May be ${if mine.len() == 1 { "“${core.name_of(mine[0].name)}”" } else { "one of ${mine.len()} videos" }} in your folder, needs your answer"))
     }
     out
 }
@@ -323,7 +323,7 @@ fn tell_of_rest(f: store.Folio, a: core.Around, now: u64) needs { native.Db, Bel
     let r = rest_in(f, a, now)
     let .Some(x) = r.longest else { return }
     let what = if f.title.name.kind == .Film || r.units.len() > 1 { f.title.name.title.clone() } else if f.units.find({ u => u.id == r.units[0] }) is .Some(u) { core.said_unit(f.title, u) } else { f.title.name.title.clone() }
-    if store.tell_rest(f.title.id, x.until, core.News { at: now, what: .Question, said: "${x.copies} copies of $what came, and none of them was any good. Is arrtery to go on trying?", title: .Some(f.title.id) })? {
+    if store.tell_rest(f.title.id, x.until, core.News { at: now, what: .Question, said: "$what: ${x.copies} bad copies", title: .Some(f.title.id) })? {
         Bell.changed(["questions", "news", "orders", "title:${f.title.id.n}"])
     }
 }
@@ -556,9 +556,9 @@ fn has_enough(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, q: core.
 fn waiting_hunt(h: core.Hunt, placed: core.Placed, a: core.Around, u: core.UnitId, now: u64) -> core.Hunt {
     if placed.left.contains(u) { return core.Hunt { turn: true, ..h.clone() } }
     if a.desks.find({ d => !d.met }) is .Some(d) && !a.desks.any({ x => x.met }) {
-        return core.Hunt { turn: true, said: "Found. It is fetched as soon as ${name_in(a.names, d.id)} answers.", ..h.clone() }
+        return core.Hunt { turn: true, said: "Found, waiting for ${name_in(a.names, d.id)}", ..h.clone() }
     }
-    let why = if placed.snags.get_view(0) is .Some(s) { s.said.clone() } else { "It could not be had from where it was found." }
+    let why = if placed.snags.get_view(0) is .Some(s) { s.said.clone() } else { "No longer available" }
     core.Hunt { said: why, until: now + 600, ..h.clone() }
 }
 fn name_in(names: Vec<arrtery.Pair>, c: core.ConnectionId) -> str { if names.find({ n => n.key == "${c.n}" }) is .Some(n) { n.value.clone() } else { "the downloader" } }
@@ -587,13 +587,13 @@ fn ask_about(f: store.Folio, o: Ordered, open: Vec<core.UnitId>, now: u64) needs
             if seasons.contains(season) { continue }
             seasons.push(season)
         }
-        let said = match c.read.sure { .Unsure { said } => said.clone(), _ => "Another title has the same name, and this does not say which one it is." }
+        let said = match c.read.sure { .Unsure { said } => said.clone(), _ => "Several titles have this name" }
         store.ask_name(f.title.id, store.Unsure { name: name.clone(), said, could_be: meanings(f, c) }, now)?
         crews.push(crew)
         new.push(name)
     }
     if new.is_empty() { return }
-    store.tell([core.News { at: now, what: .Question, said: ended("“${new[0]}” was found, and only you can say whether it is ${f.title.name.title}"), title: .Some(f.title.id) }])?
+    store.tell([core.News { at: now, what: .Question, said: "${f.title.name.title}: title unclear, “${new[0]}”", title: .Some(f.title.id) }])?
     Bell.changed(["questions", "titles", "title:${f.title.id.n}", "news"])
 }
 /// Each unit a name could mean, the likeliest first. One that holds several is one answer all the same.
@@ -643,9 +643,7 @@ fn improve(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, now: u64) n
 }
 fn why_better(instead: Vec<core.Old>, c: core.Candidate) -> str {
     let old: Option<core.Look> = if instead.get_view(0) is .Some(x) { x.look } else { .None }
-    if old == c.read.look { return "This is a repaired version of the copy you have." }
-    let is = if old is .Some(l) { "Yours is ${l.text()}" } else { "Yours does not say how sharp it is" }
-    if c.read.look is .Some(l) { "$is, and this one is ${l.text()}." } else { "$is." }
+    if old == c.read.look { "Repaired version" } else { "" }
 }
 
 // ---- what came in by itself, and what the owner picked
@@ -710,19 +708,19 @@ fn take_picks(ab: store.Abroad, all: Vec<store.Linked>, now: u64) -> u64 needs {
         let .Some(f) = store.folio(p.title)? else { store.drop_pick(p.id)?; continue }
         if f.removed { store.drop_pick(p.id)?; continue }
         let units = p.units.filter({ u => f.units.any({ x => x.id == u }) })
-        let r = if units.is_empty() { Taken { gone: "It is not in the list any more." } } else { take_pick(p, units, f, ab, all, now)? }
+        let r = if units.is_empty() { Taken { gone: "No longer in the episode list" } } else { take_pick(p, units, f, ab, all, now)? }
         if is_stopping(r.gone) || is_stopping(r.waits) { return wait }
         if r.waits != "" && now < p.at + PICK_KEPT {
             // Trouble on our side never counts against it. What they chose is still what they want.
             let next = std.num.max(now + PICK_GAPS[std.num.min(p.tries, 6)], std.num.min(r.until, now + 86_400))
             store.pick_waits(p.id, r.waits, next)?
-            if p.tries == 0 { store.tell([core.News { at: now, what: .Trouble, said: "“${p.offer.title}” cannot be fetched just now. ${r.waits} arrtery tries it again by itself.", title: .Some(p.title) }])? }
+            if p.tries == 0 { store.tell([core.News { at: now, what: .Trouble, said: "“${p.offer.title}” unavailable · ${r.waits}", title: .Some(p.title) }])? }
             wait = std.num.min(wait, next - now)
         } else {
             store.drop_pick(p.id)?
-            let trouble = if r.waits != "" { "${r.waits} That has been so for a month, so arrtery gives it up." } else { r.gone }
+            let trouble = if r.waits != "" { "unavailable for a month · ${r.waits}" } else { r.gone }
             if trouble != "" {
-                store.tell([core.News { at: now, what: .Trouble, said: "“${p.offer.title}” cannot be fetched. $trouble", title: .Some(p.title) }])?
+                store.tell([core.News { at: now, what: .Trouble, said: "“${p.offer.title}” dropped · $trouble", title: .Some(p.title) }])?
                 store.look_soon(units)?
             }
             store.drop_suggestions(units)?
@@ -741,7 +739,7 @@ fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.Folio, ab: store.A
     let places: Vec<Offered> = [Offered { source: p.source, offer: p.offer.clone(), at: now }]
     for o in Finds.of(f.title.id.n, now) { if o.source != p.source && is_same_upload(o.offer, p.offer) { places.push(o.clone()) } }
     places.retain({ o => all.any({ c => c.connection.id == o.source }) })
-    let r = Taken { gone: "The site it was found at is not connected any more." }
+    let r = Taken { gone: "Its site is disconnected" }
     for o in places {
         let c = core.Candidate { source: o.source, offer: o.offer.clone(), read: read.clone() }
         let snag: Option<arrtery.Snag> = .None
@@ -795,7 +793,7 @@ fn look_for_page(unit: core.UnitId) -> Option<arrtery.Snag> needs { Seeking } fa
     let .Some(f) = store.folio(t)? else { return .None }
     let .Some(u) = f.units.find({ x => x.id == unit }) else { return .None }
     let all = store.connections()?.filter({ c => is_source(c) })
-    if all.is_empty() { return .Some(arrtery.Snag { cause: .Setup, said: "arrtery has nowhere to look yet. Connect a site that knows what exists, in Settings." }) }
+    if all.is_empty() { return .Some(arrtery.Snag { cause: .Setup, said: "No search site connected. Add one in Settings." }) }
     let queries = core.queries_for(f.title, u, false)
     if f.title.name.kind == .Show { queries.append_cloned(core.queries_for(f.title, u, true)) }
     let well = all.filter({ c => c.connection.snag is .None })

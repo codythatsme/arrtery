@@ -9,9 +9,9 @@ from harness import E2E
 
 class Household(E2E):
     def taken_for(self):
-        """{path: "copperwing" or "sable-junction/s01e02"} of every video that arrtery knows, in the world's words."""
+        """{path: "copperwing" or "sable-junction/s01e02"} of every video that arrtery knows, in the mock server's words."""
         name, units = {}, {}
-        for t in self.world("titles"):
+        for t in self.mock("titles"):
             by = "tmdb" if t["kind"] == "film" else "tvmaze"
             name[by, str(t[by])] = t["key"]
         with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
@@ -23,7 +23,7 @@ class Household(E2E):
         return units
 
     def test_everything_is_what_it_is_or_is_asked_about(self):
-        made = self.world("mess", films=self.films, tv=self.tv)["made"]
+        made = self.mock("mess", films=self.films, tv=self.tv)["made"]
         self.owner()
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         def settled():
@@ -31,7 +31,7 @@ class Household(E2E):
             return r if not r["first"] and not r["busy"] else None
         r = self.eventually(settled, wait=120, every=0.3, what="everything to be looked at")
         known = self.taken_for()
-        wrong = {p[len(self.world.home):]: (k, made.get(p)) for p, k in known.items() if made.get(p) != k}
+        wrong = {p[len(self.mock.home):]: (k, made.get(p)) for p, k in known.items() if made.get(p) != k}
         self.assertEqual(wrong, {})
         # What it does not know, nobody could: two films have that name, and the rest are somebody's own.
         self.assertEqual({p[len(self.films) + 1:] if p.startswith(self.films) else p[len(self.tv) + 1:] for p in set(made) - set(known)},
@@ -45,8 +45,8 @@ class Household(E2E):
         # All of that was there already. What comes from now on is new.
         fresh = self.api("GET", "/api/overview")["fresh"]
         self.assertTrue(fresh and all(f["found"] for f in fresh), fresh)
-        self.world("shelve", folder=self.films, titles=["marrow-and-tin"])
-        self.world("clock", advance="1m")
+        self.mock("shelve", folder=self.films, titles=["marrow-and-tin"])
+        self.mock("clock", advance="1m")
         self.api("POST", "/api/recognition", {"do": "go"})
         new = self.eventually(lambda: next((f for f in self.api("GET", "/api/overview")["fresh"] if not f["found"]), None), what="the new film")
         self.assertEqual(new["title"]["title"], "Marrow & Tin")

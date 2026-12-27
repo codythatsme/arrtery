@@ -36,13 +36,13 @@ test "what an answer means for the article that was asked for" {
 }
 test "its words are passed on, and never a name or a password" {
     let b = no(482, "rowan/sesame: wrong\u{7}\u{0}  password.")
-    assert b.said == "news.example does not know this name, or the password is wrong. It says: “…/…: wrong password.”"
-    assert no(481, "").said == "news.example does not know this name, or the password is wrong."
+    assert b.said == "news.example: wrong name or password. “…/…: wrong password.”"
+    assert no(481, "").said == "news.example: wrong name or password."
     assert no(481, "x".repeat(5_000)).said.len() < 300
 }
 test "at the form it is said where to look" {
     let both = no(502, "Account suspended / Wrong username/password").at_the_form()
-    assert both.cause == .Login && both.said == "news.example says that the name or the password is wrong, or that your account has ended. It says: “Account suspended / Wrong username/password”."
+    assert both.cause == .Login && both.said == "news.example: wrong name or password, or the account has ended. “Account suspended / Wrong username/password”."
     // No field is wrong, and nobody has to look at the address again.
     for (code, said) in [(482u64, "Account expired"), (502, "Access from your IP address is blocked")] { assert no(code, said).at_the_form().cause == .Unclear && no(code, said).snag(0).cause != .Unclear }
     assert no(481, "no").at_the_form().cause == .Login && no(400, "x").at_the_form().cause == .Offline && no(483, "x").at_the_form().cause == .Setup
@@ -80,11 +80,11 @@ test "signing in, and all that may come in between" {
 
 /// A connection that has fetched something already, and what comes of it when there is more to fetch. `after`: what the server
 /// said or did meanwhile.
-fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, after: Vec<arrtery.Turn>) -> str needs { std.sys.Clock } {
+fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, after: Vec<arrtery.Turn>) -> str needs { std.sys.Clock } {
     let turns: Vec<arrtery.Turn> = [told("200 hello\r\n"), .Hears { bytes: b"AUTHINFO USER rowan\r\n" }, told("281 welcome\r\n")]
     turns.append_cloned(after)
     let (bell, pen) = (hang_bell(8), hang_bell(8))
-    let said: str = provide { arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns }]), arrtery.Bench.Pretend(disk) } {
+    let said: str = provide { arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns }]), arrtery.Bench.Mock(disk) } {
         let h = Hand { own: "c1", s: 0, server: board.with { mut b => b.desks[0].server.clone() }, good: 1, lone: true, palm: Vec.filled(PALM, 0) }
         if (try dial(somebody(), 9_000, false)) is .Ok(c) { h.caller = .Some(c) }
         let r = try h.serve(board, bell, pen)
@@ -96,13 +96,13 @@ fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<a
 }
 test "a no to an article is about no password, once the server has let us in" {
     let not_for_you = Reply { code: 502, said: "Not for you" }
-    assert barrier_in(not_for_you, somebody()) == Barrier { why: .Away, said: "news.example lets arrtery in and then hands out nothing. It says: “Not for you”.", inside: true }
+    assert barrier_in(not_for_you, somebody()) == Barrier { why: .Away, said: "news.example accepts the sign-in but refuses downloads. “Not for you”.", inside: true }
     // Where nobody signed in, that is what it wants.
     assert barrier_in(Reply { code: 480, said: "Authentication required" }, Server { name: "", ..somebody() }).why == .Refused && barrier_in(Reply { code: 502, said: "Block used up" }, somebody()).why == .Spent
 }
 test "somebody who says no and then hangs up did not mean the one article" {
     provide { std.sys.Clock.Test } {
-        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         // Something came from there before, so that it could be found out by asking for it again.
         board.with { mut b => { b.jobs.push(job_of("a", 1, [("a.rar", 1)], 1)); b.desks[0].good = .Some(("b.rar.1@x", 1_000)) } }
         let said = going_on(board, disk, [.Hears { bytes: b"BODY <a.rar.1@x>\r\n" }, told("502 Your block is used up\r\n"), .HangsUp])
@@ -115,7 +115,7 @@ test "somebody who says no and then hangs up did not mean the one article" {
 }
 test "what a server said while nobody asked for anything is no answer to what it is asked later" {
     provide { std.sys.Clock.Test } {
-        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         board.with { mut b => b.jobs.push(job_of("a", 1, [("a.rar", 3)], 1)) }
         let used_up = told("502 Your block is used up\r\n")
         let all: Vec<str> = [going_on(board, disk, [used_up.clone(), .HangsUp]), going_on(board, disk, [used_up]), going_on(board, disk, [.HangsUp])]

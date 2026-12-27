@@ -22,10 +22,10 @@ class Run(unittest.TestCase):
         self.root = pathlib.Path(tempfile.mkdtemp(prefix="arrtery-run-")).resolve()
         self.addCleanup(shutil.rmtree, self.root)
         shutil.copytree(ROOT / "tools", self.root / "tools", ignore=shutil.ignore_patterns("__pycache__"))
-        self.port, self.world = free_port(), free_port()
+        self.port, self.mock = free_port(), free_port()
 
     def run_it(self, **env):
-        p = subprocess.Popen([sys.executable, str(self.root / "tools" / "run.py")], env=dict(os.environ, ARRTERY_PORT=str(self.port), ARRTERY_WORLD_PORT=str(self.world), **env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        p = subprocess.Popen([sys.executable, str(self.root / "tools" / "run.py")], env=dict(os.environ, ARRTERY_PORT=str(self.port), ARRTERY_MOCK_PORT=str(self.mock), **env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
         self.addCleanup(p.stdout.close)
         self.addCleanup(lambda: p.poll() is None and p.kill())
         return p
@@ -43,15 +43,15 @@ class Run(unittest.TestCase):
 
     def pids(self):
         out = subprocess.run(["ps", "-axo", "pid,command"], capture_output=True, text=True).stdout
-        return {("world" if "tools/world" in l else "server"): int(l.split()[0]) for l in out.splitlines() if str(self.root) in l and ("tools/world" in l or "stand_in" in l) and "run.py" not in l}
+        return {("mock" if "tools/mock" in l else "server"): int(l.split()[0]) for l in out.splitlines() if str(self.root) in l and ("tools/mock" in l or "stand_in" in l) and "run.py" not in l}
 
     def test_from_start_to_stop(self):
         shutil.copy(ROOT / "tests" / "e2e" / "stand_in.py", self.root / "stand_in.py")
         p = self.run_it(ARRTERY_BIN=str(self.root / "stand_in.py"))
         self.assertEqual(self.get(self.port, "/api/state")["setup"], "owner")
-        self.assertEqual(len(self.get(self.world, "/world/watching")), 3)
-        # As `./dev world` does, which has to find it there as well.
-        told = subprocess.run([sys.executable, str(self.root / "tools" / "world"), "ask", "clock"], env=dict(os.environ, ARRTERY_WORLD_PORT=str(self.world)), capture_output=True, text=True, timeout=30)
+        self.assertEqual(len(self.get(self.mock, "/mock/watching")), 3)
+        # As `./dev mock` does, which has to find it there as well.
+        told = subprocess.run([sys.executable, str(self.root / "tools" / "mock"), "ask", "clock"], env=dict(os.environ, ARRTERY_MOCK_PORT=str(self.mock)), capture_output=True, text=True, timeout=30)
         self.assertIn("now", json.loads(told.stdout or "{}"), told.stderr)
         first = self.pids()["server"]
         os.kill(first, signal.SIGKILL)
@@ -65,21 +65,21 @@ class Run(unittest.TestCase):
             self.assertIn(said, out)
         self.assertEqual(self.pids(), {})
 
-    def test_without_a_server_the_world_runs_alone(self):
+    def test_without_a_server_the_mock_server_runs_alone(self):
         p = self.run_it()
         said = ""
         while "Ctrl-C stops everything" not in said:
             line = p.stdout.readline()
             self.assertTrue(line, said)
             said += line
-        self.assertIn("Only the world is running", said)
-        self.get(self.world, "/world/clock")
+        self.assertIn("Only the mock server is running", said)
+        self.get(self.mock, "/mock/clock")
         os.killpg(p.pid, signal.SIGINT)
         self.assertEqual(p.communicate(timeout=15)[0], "stopped\n")
 
     def test_stopping_at_once(self):
         p = self.run_it()
-        self.get(self.world, "/world/clock")
+        self.get(self.mock, "/mock/clock")
         os.killpg(p.pid, signal.SIGINT)
         out, _ = p.communicate(timeout=15)
         self.assertEqual((p.returncode, self.pids()), (0, {}), out)

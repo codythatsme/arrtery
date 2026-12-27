@@ -89,7 +89,7 @@ impl Model {
         let Some(it) = self.stray().map(|s| (s.id.clone(), s.key())) else { return };
         // It leaves the list there, and comes back with the reason when it cannot be put in its place.
         self.go(Route::Activity, tx);
-        self.settle::<Strays>(it.1, "Putting it in its place.".into(), asks::name_stray(&it.0, &units), |_| {}, tx);
+        self.settle::<Strays>(it.1, "Added".into(), asks::name_stray(&it.0, &units), |_| {}, tx);
     }
 }
 
@@ -106,22 +106,16 @@ pub fn view(m: &Model, l: &Look) -> El {
     let Some(it) = m.stray() else {
         let gone = m.strays.value.is_some();
         let page = col().gap(20.0).child(way);
-        return sheet(if gone {
-            page.child(l.voice("That is not there any more.")).child(l.soft("Somebody put it in its place already, or removed it."))
-        } else {
-            page.child(missing(l, m.strays.failed.as_ref()))
-        });
+        return sheet(if gone { page.child(l.voice("Download gone")) } else { page.child(missing(l, m.strays.failed.as_ref())) });
     };
     let what = subject(
         l,
         sign(&icons::FETCH, 28.0, l.c.soft),
-        col().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!("{}, in {}", words::space(it.bytes), it.grabber))),
+        col().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!("{} · {}", words::space(it.bytes), it.grabber))),
     );
     let (ask, body) = match m.naming.title {
-        Some(id) => {
-            ("Which episode is it?", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_stray(units, tx), ""))
-        }
-        None => ("What is this?", look_up(m, l)),
+        Some(id) => ("Choose episode", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_stray(units, tx), "")),
+        None => ("Not recognised", look_up(m, l)),
     };
     sheet(
         col()
@@ -130,8 +124,7 @@ pub fn view(m: &Model, l: &Look) -> El {
             .child(way)
             .child(l.voice(ask))
             .child(what)
-            .child(body)
-            .child(l.small("The download stays where it is, and the copy in your library gets its proper name.")),
+            .child(body),
     )
 }
 
@@ -141,13 +134,13 @@ fn look_up(m: &Model, l: &Look) -> El {
     let inside = if l.wide { 720.0 } else { l.inside() };
     let columns = if l.wide { 4 } else { 3 };
     let w = ((inside - gap * (columns as f32 - 1.0)) / columns as f32).floor();
-    let page = col().w_full().gap(22.0).child(search(m, l, "Which film or show is it?"));
+    let page = col().w_full().gap(22.0).child(search(m, l, "Search films and shows"));
     if m.look_up.text.trim().chars().count() < 2 {
         return page;
     }
     match (&m.finds.value, &m.finds.failed) {
         (Some(finds), _) if finds.found.is_empty() && !finds.looking => {
-            page.child(l.soft(format!("Nothing is called “{}”. Check the spelling, or try fewer words.", m.look_up.text.trim())))
+            page.child(l.soft("No matches. Check the spelling or try fewer words."))
         }
         (Some(finds), _) => {
             let mut grid = col().role("list").label("Films and shows").w_full().gap(20.0);
@@ -160,7 +153,7 @@ fn look_up(m: &Model, l: &Look) -> El {
             if finds.looking || m.naming.busy { page.child(grid).child(dots(l.c.soft)) } else { page.child(grid) }
         }
         (None, Some(why)) => page.child(notice(l, "failed", None, &why.said())),
-        (None, None) => page.child(row().role("status").label("Looking it up").h(40.0).items_center().child(dots(l.c.soft))),
+        (None, None) => page.child(row().role("status").label("Searching").h(40.0).items_center().child(dots(l.c.soft))),
     }
 }
 
@@ -176,7 +169,7 @@ pub fn which(
     if m.naming.title == Some(title) {
         return episodes(m, l, title, false, tell, name);
     }
-    let any = answer(l, "any", "Another episode", Some("Choose it from all there are"), move |m: &mut Model| m.any_of(title));
+    let any = answer(l, "any", "Another episode", None, move |m: &mut Model| m.any_of(title));
     // Only of a video that is here: what somebody posts is looked for by what the list has.
     let unlisted = name.contains('/').then(|| {
         let (name, tell) = (name.to_owned(), tell.clone());
@@ -209,7 +202,7 @@ fn episodes(
     let first = seasons.iter().find(|s| s.number > 0).or(seasons.first());
     let Some(season) = m.naming.season.and_then(|n| seasons.iter().find(|s| s.number == n)).or(first) else {
         // It was taken in a moment ago, and somebody is being asked for its episodes.
-        return col().w_full().gap(8.0).child(l.soft("Its episodes are being looked up.")).child(soon(l));
+        return col().w_full().child(soon(l));
     };
     let called = |n: u32| match n {
         0 => "Specials".to_owned(),
@@ -227,8 +220,7 @@ fn episodes(
     let mut all = Vec::new();
     if whole && season.units.len() > 1 {
         let out: Vec<u64> = season.units.iter().filter(|u| u.listed && u.status != Status::NotOut).map(|u| u.id).collect();
-        let words =
-            if season.number == 0 { "All of the specials".to_owned() } else { format!("All of {}", called(season.number).to_lowercase()) };
+        let words = if season.number == 0 { "All specials".to_owned() } else { format!("All of {}", called(season.number).to_lowercase()) };
         all.push(answer(l, "whole", &words, Some(&words::count(out.len() as i64, "episode")), press(out)));
     }
     for u in season.units.iter().filter(|u| u.listed && u.status != Status::NotOut) {
@@ -237,13 +229,13 @@ fn episodes(
             (Some(n), _) => format!("Episode {n}"),
             (None, _) => called(season.number),
         };
-        let here = if u.status == Status::Here { "You have this one already" } else { "Not here yet" };
-        let (first, second) = if u.title == place { (place, here.to_owned()) } else { (u.title.clone(), format!("{place}. {here}")) };
-        all.push(answer(l, format!("is-{}", u.id), &first, Some(&second), press(vec![u.id])));
+        let here = (u.status == Status::Here).then(|| "In library".to_owned());
+        let (first, second) = match (u.title == place, here) {
+            (true, here) => (place, here),
+            (false, Some(here)) => (u.title.clone(), Some(words::side_by_side(&[place, here]))),
+            (false, None) => (u.title.clone(), Some(place)),
+        };
+        all.push(answer(l, format!("is-{}", u.id), &first, second.as_deref(), press(vec![u.id])));
     }
-    col().key("episodes").w_full().gap(16.0).child(chips("Season", picks.collect::<Vec<_>>())).child(answers(
-        l,
-        "Which episode is it?",
-        all,
-    ))
+    col().key("episodes").w_full().gap(16.0).child(chips("Season", picks.collect::<Vec<_>>())).child(answers(l, "Episodes", all))
 }

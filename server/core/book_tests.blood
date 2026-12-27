@@ -1,4 +1,4 @@
-/// The whole order book against pretend grabbers: one that hands files over, one that lends them.
+/// The whole order book against mock grabbers: one that hands files over, one that lends them.
 namespace core
 
 // ---- a library that remembers what it took -------------------------------------------------------
@@ -36,7 +36,7 @@ layer Crate.Shelf(l: std.sync.Shared<std.sync.Mutex<Crate>>): Shelf {
         if empty { fail arrtery.Snag { cause: .Supply, said: "Nothing is there." } }
         let busy = std.sync.Shared.with_mutex(l) { mut c => c.carrying.is_some() }
         if busy { return Haul { units: [], busy: true } }
-        if away { fail arrtery.Snag { cause: .Storage, said: "The library is not there." } }
+        if away { fail arrtery.Snag { cause: .Storage, said: "The library does not exist" } }
         if broken { fail arrtery.Fault { flaw: .Damaged, said: "It does not play." } }
         std.sync.Shared.with_mutex(l) { mut c => {
             if !c.beaten { return Haul { units: c.take(order, file, may_move) } }
@@ -70,13 +70,13 @@ const HANDS: ConnectionId = ConnectionId { n: 1 }     // hands its files over
 const LENDS: ConnectionId = ConnectionId { n: 2 }     // goes on using them
 
 linear struct Bench {
-    client: std.sync.Shared<std.sync.Mutex<pretend.Client>>
+    client: std.sync.Shared<std.sync.Mutex<fakes.Client>>
     engine: std.sync.Shared<std.sync.Mutex<swarm.Engine>>
     lib: std.sync.Shared<std.sync.Mutex<Crate>>
 }
 fn Bench.new() -> Bench {
     Bench {
-        client: std.sync.Shared.new_mutex(pretend.Client {}),
+        client: std.sync.Shared.new_mutex(fakes.Client {}),
         engine: std.sync.Shared.new_mutex(swarm.Engine {}),
         lib: std.sync.Shared.new_mutex(Crate {}),
     }
@@ -92,7 +92,7 @@ struct Mind { me: str, now: u64 = JAN, pages: Pages, desks: Vec<Desk>, hands: Ro
 fn a_mind(me: str) -> Mind {
     Mind {
         me: me.clone(), pages: Pages {}, hands: Round {}, lends: Round {},
-        desks: [Desk { id: HANDS, accepts: [pretend.KIND.clone()], met: true }, Desk { id: LENDS, accepts: [swarm.KIND.clone()], met: true }],
+        desks: [Desk { id: HANDS, accepts: [fakes.KIND.clone()], met: true }, Desk { id: LENDS, accepts: [swarm.KIND.clone()], met: true }],
     }
 }
 /// The outside world moves on by one, and both grabbers are looked at.
@@ -105,7 +105,7 @@ fn Bench.look(b: Bench, mut m: Mind) -> () {
     m.now += 30
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
     provide { Ledger.Memory(pages), Crate.Shelf(b.lib) } {
-        provide { pretend.Pretend(b.client) } { m.hands = tend(HANDS, m.me, m.now) }
+        provide { fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, m.now) }
         provide { swarm.Swarm(b.engine) } { m.lends = tend(LENDS, m.me, m.now) }
     }
     m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
@@ -145,7 +145,7 @@ fn a_plain_order(post: str, unit: u64, grabber: ConnectionId) -> Order {
 }
 /// Writes an order straight into the book, as if deciding had come to it.
 fn Mind.write(mut m: Mind, post: str, units: Vec<UnitId>, grabber: ConnectionId, files: u64) -> u64 {
-    let parcel = if grabber == HANDS { pretend.parcel(post) } else { swarm.parcel(post, files) }
+    let parcel = if grabber == HANDS { fakes.parcel(post) } else { swarm.parcel(post, files) }
     let all = m.pages.orders.map({ o => o.id })
     let id = m.pages.open(Order { units: units.clone(), ..a_plain_order(post, 0, grabber) }, parcel, all, [])
     if id is .Some(x) { x.n } else { 0 }
@@ -178,7 +178,7 @@ fn Bench.chase(b: Bench, mut m: Mind, units: Vec<UnitId>, offers: Vec<(str, arrt
 
 // ---- scenarios -----------------------------------------------------------------------------------
 
-fn hands(print: str) -> (str, arrtery.Parcel) { (print.clone(), pretend.parcel(print)) }
+fn hands(print: str) -> (str, arrtery.Parcel) { (print.clone(), fakes.parcel(print)) }
 fn lends(print: str, files: u64) -> (str, arrtery.Parcel) { (print.clone(), swarm.parcel(print, files)) }
 fn Bench.library(b: Bench) -> Vec<str> { std.sync.Shared.with_mutex(b.lib) { mut l => l.files.clone() } }
 fn Bench.adds(b: Bench) -> u64 {
@@ -191,7 +191,7 @@ fn Bench.left(b: Bench) -> u64 {
 test "one grabber fails and the other takes over, and the same post under another name is not tried again" {
     let b = Bench.new()
     let m = a_mind("a1")
-    let twin = pretend.parcel("dead-1")
+    let twin = fakes.parcel("dead-1")
     let offers: Vec<(str, arrtery.Parcel)> = [hands("dead-1"), ("the same again", twin), lends("swarm:ep", 1)]
     for _ in 0..30 {
         let _ = b.chase(mut m, [u(1)], offers)
@@ -203,7 +203,7 @@ test "one grabber fails and the other takes over, and the same post under anothe
     assert adds == 1 && lib == ["swarm:ep.E1.mkv"]
     // It was opened once to find out, and remembered so that it is not opened again.
     assert m.pages.notes.len() == 1
-    assert m.said(.SetAside) == ["A copy of Harbour Lights, season 1, episode 1 came to nothing. Parts of it are gone for good. It is set aside, and arrtery looks for another."]
+    assert m.said(.SetAside) == ["Harbour Lights, season 1, episode 1: copy failed, trying another · Incomplete"]
 }
 test "nothing is ordered that the disk has no room for, and what is on its way there counts" {
     let b = Bench.new()
@@ -212,7 +212,7 @@ test "nothing is ordered that the disk has no room for, and what is on its way t
     for o in mut offers { o.1.bytes = 3 * GIGA }
     m.space = .Some(Space { free: 7 * GIGA, total: 100 * GIGA })
     let no = b.chase(mut m, [u(1)], offers)
-    assert no.orders.is_empty() && no.snags.len() == 1 && no.snags[0].cause == .Storage && no.snags[0].said.starts_with("The disk with your shows has 7 GB free. arrtery leaves 5 GB of it alone.")
+    assert no.orders.is_empty() && no.snags.len() == 1 && no.snags[0].cause == .Storage && no.snags[0].said.starts_with("Disk for shows is full: 7 GB free, 5 GB kept free")
     // Nobody is to blame, so nothing is remembered of it.
     assert m.pages.notes.is_empty() && m.pages.orders.is_empty()
     // Somebody made room for one of them.
@@ -221,7 +221,7 @@ test "nothing is ordered that the disk has no room for, and what is on its way t
     m.space = .Some((m.space ?? Space { free: 0, total: 0 }).with(3 * GIGA))
     let second = b.chase(mut m, [u(2)], offers)
     b.end()
-    assert second.orders.is_empty() && second.snags.len() == 1 && second.snags[0].said.contains("alone and has 3 GB on their way there. This one takes 2.2 GB.")
+    assert second.orders.is_empty() && second.snags.len() == 1 && second.snags[0].said.contains("2.2 GB needed")
 }
 test "being killed after anything the outside world saw never doubles, loses or strands a job" {
     for lent in [false, true] { for lost in 0..8 { for lost2 in 0..8 {
@@ -326,7 +326,7 @@ test "days without the grabber's disk, then without the library: nothing is judg
         b.turn(mut m)
     }
     assert m.end(1) is .None && b.left() == 1
-    assert m.order(1).hitch is .Some(h) && h.said == "The library is not there."
+    assert m.order(1).hitch is .Some(h) && h.said == "The library does not exist"
     // It is finished and only waits for us, so nothing else is fetched in its place.
     assert !needs_more(u(1), m.pages.orders, m.desks, m.now)
     std.sync.Shared.with_mutex(b.lib) { mut l => l.away = false }
@@ -441,7 +441,7 @@ test "each time an order is handed over the book says so before, and that nobody
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
     let none: Vec<(bool, u32)> = []
     let seen = std.sync.Shared.new_mutex(none)
-    provide { Ledger.Memory(pages), Crate.Shelf(b.lib), pretend.Pretend(b.client) } { provide { Witness(pages, seen) } {
+    provide { Ledger.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { provide { Witness(pages, seen) } {
         std.sync.Shared.with_mutex(b.client) { mut c => c.full = true }
         // It takes nothing the first time, the second time, and the third. Between two tries there are two looks.
         for i in 0u64..6 { let _ = tend(HANDS, m.me, m.now + 30 * i) }
@@ -477,12 +477,12 @@ test "one single job that is gone was removed by somebody, unless the client was
         b.look(mut m)
         std.sync.Shared.with_mutex(b.client) { mut c => {
             c.items.clear()
-            if others { c.items.push(pretend.Item { id: "theirs", title: "Theirs", parcel: pretend.parcel("good-9"), got: 1 }) }
+            if others { c.items.push(fakes.Item { id: "theirs", title: "Theirs", parcel: fakes.parcel("good-9"), got: 1 }) }
         } }
         for _ in 0..5 {
             m.now += 30
             let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
-            provide { Ledger.Memory(pages), Crate.Shelf(b.lib), pretend.Pretend(b.client) } { m.hands = tend(HANDS, m.me, m.now, if away { .Some(m.now) } else { .None }) }
+            provide { Ledger.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, m.now, if away { .Some(m.now) } else { .None }) }
             m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
             std.sync.Shared.release_mutex(move pages)
         }
@@ -514,7 +514,7 @@ test "what its client does not list for a while and then has lost was lost while
             }
             m.now += 15
             let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
-            provide { Ledger.Memory(pages), Crate.Shelf(b.lib), pretend.Pretend(b.client) } { m.hands = tend(HANDS, m.me, m.now, .Some(came_back)) }
+            provide { Ledger.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, m.now, .Some(came_back)) }
             m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
             std.sync.Shared.release_mutex(move pages)
         }
@@ -588,7 +588,7 @@ test "a locked post keeps its data while another is tried, and opens when the pa
         b.turn(mut m)
     }
     assert m.end(1) is .None && needs_more(u(1), m.pages.orders, m.desks, m.now)
-    assert m.said(.Question) == ["A copy of Harbour Lights, season 1, episode 1 is locked, and nobody says what its password is."]
+    assert m.said(.Question) == ["Harbour Lights, season 1, episode 1: enter the password to unpack this download"]
     assert questions(m.pages.orders) == [Question.Password { order: OrderId { n: 1 }, post: "locked-1" }]
     m.owner(.Password { word: "wrong" })
     for _ in 0..5 { b.turn(mut m) }
@@ -641,7 +641,7 @@ test "a job with one of our numbers is let go only where its order was" {
     let _ = m.write("swarm:ep", [u(1)], LENDS, 1)
     for _ in 0..12 { b.turn(mut m) }
     assert m.end(1) == .Some(.Filed)
-    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(pretend.Item { id: "a1-1", title: "something else", parcel: pretend.parcel("good-1") }) }
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(fakes.Item { id: "a1-1", title: "something else", parcel: fakes.parcel("good-1") }) }
     b.turn(mut m)
     let left = std.sync.Shared.with_mutex(b.client) { mut c => c.items.len() }
     b.end()
@@ -843,9 +843,9 @@ test "a job that comes back after we were done with it is let go again; one we k
     for _ in 0..8 { b.turn(mut m) }
     assert m.end(1) == .Some(.Filed)
     std.sync.Shared.with_mutex(b.client) { mut c => {
-        c.items.push(pretend.Item { id: "a1-1", title: "from a backup", parcel: pretend.parcel("good-1") })
-        c.items.push(pretend.Item { id: "a1-44", title: "from an older book", parcel: pretend.parcel("good-9") })
-        c.items.push(pretend.Item { id: "theirs", title: "by hand", parcel: pretend.parcel("good-8") })
+        c.items.push(fakes.Item { id: "a1-1", title: "from a backup", parcel: fakes.parcel("good-1") })
+        c.items.push(fakes.Item { id: "a1-44", title: "from an older book", parcel: fakes.parcel("good-9") })
+        c.items.push(fakes.Item { id: "theirs", title: "by hand", parcel: fakes.parcel("good-8") })
     } }
     b.turn(mut m)
     let left = std.sync.Shared.with_mutex(b.client) { mut c => c.items.map({ i => i.id.clone() }) }
@@ -858,7 +858,7 @@ test "after the book was put back to an older day, no order gets the number of a
     let b = Bench.new()
     let m = a_mind("a1")
     for i in 0..2 { m.desks[i].met = false }              // arrtery has only just started
-    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(pretend.Item { id: "a1-1", title: "old", parcel: pretend.parcel("good-old"), got: 3 }) }
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(fakes.Item { id: "a1-1", title: "old", parcel: fakes.parcel("good-old"), got: 3 }) }
     let early = b.chase(mut m, [u(1)], [hands("good-new")])
     assert early.orders.is_empty() && early.snags.len() == 2 && m.pages.orders.is_empty()
     for _ in 0..12 {
@@ -909,7 +909,7 @@ test "disconnecting a grabber ends its orders and blames nobody" {
 test "sources: rubbish is remembered, silence is not held against a post" {
     let b = Bench.new()
     let m = a_mind("a1")
-    let offers: Vec<(str, arrtery.Parcel)> = [("rubbish", pretend.parcel("x")), ("offline", pretend.parcel("y")), hands("good-1")]
+    let offers: Vec<(str, arrtery.Parcel)> = [("rubbish", fakes.parcel("x")), ("offline", fakes.parcel("y")), hands("good-1")]
     let p = b.chase(mut m, [u(1)], offers)
     // It is not asked for the next one in the same breath. That is silent for the same reason, and every question counts.
     assert p.orders.is_empty() && p.snags.len() == 1 && m.pages.notes.map({ n => n.prints[0].clone() }) == ["offer:9:rubbish"]
@@ -968,7 +968,7 @@ test "what is missing at one grabber is asked of the next, and what is broken is
     for broken in [false, true] {
         let b = Bench.new()
         let m = a_mind("a1")
-        m.desks[1].accepts.push(pretend.KIND.clone())
+        m.desks[1].accepts.push(fakes.KIND.clone())
         let offers: Vec<(str, arrtery.Parcel)> = [hands(if broken { "half-1" } else { "dead-1" })]
         for _ in 0..6 {
             let _ = b.chase(mut m, [u(4)], offers)
@@ -1011,11 +1011,11 @@ test "of several locked copies the owner is asked about one, and the word is tri
 }
 fn said_unfit(o: Order) -> Vec<str> { news_of(o, .Bad { flaw: .Unfit }, 5).map({ n => n.said.clone() }) }
 test "why a downloader could not use an upload is said in its own words" {
-    let words = "arrtery ended several times while it was at it, so it leaves it alone."
+    let words = "Skipped, caused crashes"
     let job = arrtery.Job { id: "1", title: "p", state: .Failed { fault: arrtery.Fault { flaw: .Unfit, said: words.clone() } } }
     let o = Order { title: TitleId { n: 1 }, units: [u(1)], what: "Harbour Lights", grabber: ConnectionId { n: 1 }, source: ConnectionId { n: 2 }, post: "p", prints: [], job: .Some(job) }
-    assert said_unfit(o) == ["A copy of Harbour Lights came to nothing. $words It is set aside, and arrtery looks for another."]
+    assert said_unfit(o) == ["Harbour Lights: copy failed, trying another · $words"]
     // A file that came and was looked at here says more than that.
-    let bad = Order { refused: [Refused { name: "x", fault: arrtery.Fault { flaw: .Unfit, said: "It runs for 15 minutes." } }], ..o.clone() }
-    assert said_unfit(bad) == ["A copy of Harbour Lights came to nothing. It is not what it says it is. It runs for 15 minutes. It is set aside, and arrtery looks for another."]
+    let bad = Order { refused: [Refused { name: "x", fault: arrtery.Fault { flaw: .Unfit, said: "Runs 15 minutes" } }], ..o.clone() }
+    assert said_unfit(bad) == ["Harbour Lights: copy failed, trying another · Not what it claims · Runs 15 minutes"]
 }

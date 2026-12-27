@@ -104,7 +104,7 @@ fn myself(kit: arrtery.Kit) -> arrtery.Person needs { arrtery.Web } fails { arrt
     let a = hear(kit, "https://plex.tv/api/v2/user", [])? ?? fail refusal(404, "plex.tv")
     let doc = document(a, "plex.tv")?
     let u = doc.root()
-    if arrtery.text(u, "uuid").is_empty() { fail snag(.Unclear, "plex.tv did not say whose account this is.") }
+    if arrtery.text(u, "uuid").is_empty() { fail snag(.Unclear, "plex.tv did not return the account") }
     arrtery.Person { id: arrtery.text(u, "uuid"), name: if arrtery.text(u, "username") != "" { arrtery.text(u, "username") } else { arrtery.text(u, "title") }, own: true }
 }
 
@@ -156,7 +156,7 @@ const WISHES: str = "query Wishes($$uuid: ID!, $$first: PaginationInt!, $$after:
 
 /// They owe nobody an explanation when they change this, so say what to do until arrtery has caught up.
 fn changed_their_mind() -> arrtery.Snag {
-    snag(.Setup, "Plex does not tell what your friends would like in the way arrtery knows. Until there is a new arrtery, turn on “Only my own watchlist”, or fill in the address of your friends' feed.")
+    snag(.Setup, "Cannot read friends' watchlists. Turn on “Only my own watchlist”, or enter the friends' feed address.")
 }
 
 /// `f` gets what is in `data`.
@@ -217,9 +217,9 @@ const SOME_FRIEND: str = "A friend"
 /// The newest of what all friends would like, without saying who. What falls off its end is not taken back.
 fn feed(kit: arrtery.Kit) -> Vec<arrtery.Wish> needs { arrtery.Web } fails { arrtery.Snag } {
     let address = arrtery.address(kit.setting("feed"), "")
-    if !address.starts_with("https://rss.plex.tv/") { fail snag(.Setup, "That is not the address of a feed from Plex. It begins with https://rss.plex.tv/.") }
+    if !address.starts_with("https://rss.plex.tv/") { fail snag(.Setup, "Not a Plex feed. It begins with https://rss.plex.tv/.") }
     let a = arrtery.Web.send(arrtery.Ask { url: "$address?format=json", changes: false })?
-    if a.status is 404 | 401 | 403 | 410 { fail snag(.Setup, "Plex does not know that feed any more. Copy its address again from the settings of Plex, under Watchlist.") }
+    if a.status is 404 | 401 | 403 | 410 { fail snag(.Setup, "Feed no longer exists. Copy it again from Plex: Settings, Watchlist.") }
     if a.status != 200 { fail refusal(a.status, "plex.tv") }
     let doc = document(a, "plex.tv")?
     arrtery.gather(doc.root(), "items", { i => {

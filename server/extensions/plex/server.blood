@@ -120,7 +120,7 @@ fn send(kit: arrtery.Kit, method: str, path: str, more: Vec<arrtery.Pair>) -> Op
     let all = headers(kit, kit.setting("token"))
     all.append_cloned(more)
     let a = arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "${at(kit)}$path", headers: all, most: 67_108_864, trust: trust(kit), changes: method != "GET" }) catch {
-        arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said Is Plex running, and is that its address?", until }
+        arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said. Is Plex running?", until }
         s => fail s
     }
     if a.status == 404 { return .None }
@@ -136,7 +136,7 @@ fn or_stranger(kit: arrtery.Kit, s: arrtery.Snag) -> arrtery.Snag needs { arrter
     let doc = std.json.Doc.parse_bytes(a.body) catch { std.json.Bad { .. } => return not_plex() }
     if a.status == 200 && doc.root().get("MediaContainer") is .Some(c) && arrtery.text(c, "machineIdentifier") != "" { s.clone() } else { not_plex() }
 }
-fn not_plex() -> arrtery.Snag { snag(.Setup, "Something answers at that address, but it is not Plex. Plex usually has 32400 behind the colon.") }
+fn not_plex() -> arrtery.Snag { snag(.Setup, "That is not Plex. Its port is usually 32400.") }
 
 /// Reads something. `f` gets the container that everything of theirs comes in.
 fn read<T>(kit: arrtery.Kit, path: str, more: Vec<arrtery.Pair>, f: |std.json.DocNode| -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Snag } {
@@ -294,15 +294,15 @@ fn delivery(how: str) -> arrtery.Delivery { match how { "transcode" | "burn" => 
 fn why(t: Tone) -> str {
     let all: Vec<str> = []
     if t.video == .Converted {
-        all.push(if t.burned { "The subtitles have to be drawn into the picture." }
-            else if t.from != "" && t.to != "" && t.from != t.to { "The picture is turned from ${codec(t.from)} into ${codec(t.to)}, because the player cannot show it as it is." }
-            else { "The picture is made smaller. The connection is too slow for it, or the player was set that way." })
+        all.push(if t.burned { "burning in subtitles" }
+            else if t.from != "" && t.to != "" && t.from != t.to { "video ${codec(t.from)} → ${codec(t.to)}, unsupported by the player" }
+            else { "limited by connection or player setting" })
     }
     if t.sound == .Converted {
-        all.push(if t.sound_from != "" && t.sound_to != "" && t.sound_from != t.sound_to { "The sound is turned from ${codec(t.sound_from)} into ${codec(t.sound_to)}, because the player cannot play it as it is." } else { "The sound is made simpler for the player." })
+        all.push(if t.sound_from != "" && t.sound_to != "" && t.sound_from != t.sound_to { "audio ${codec(t.sound_from)} → ${codec(t.sound_to)}, unsupported by the player" } else { "simplifying audio" })
     }
-    if all.is_empty() && (t.video == .Remuxed || t.sound == .Remuxed) { return "The player cannot open this kind of file, so it is packed anew on the way. Nothing is lost." }
-    std.text.join(all, " ")
+    if all.is_empty() && (t.video == .Remuxed || t.sound == .Remuxed) { return "unsupported container" }
+    std.text.join(all, ", ")
 }
 fn codec(c: str) -> str {
     match c {
@@ -392,8 +392,8 @@ fn look_again(kit: arrtery.Kit, places: Vec<arrtery.Place>) needs { arrtery.Web 
     let trouble: Option<arrtery.Snag> = .None
     let asked: Vec<str> = []
     for p in places {
-        let .Some(path) = kit.theirs(p) else { trouble = .Some(snag(.Setup, "arrtery does not know what Plex calls one of your folders.")); continue }
-        let .Some(s) = section_of(all, path) else { trouble = .Some(snag(.Setup, "No library in Plex looks into ${arrtery.above(path)}. Add its folder to one, in Plex under Settings, Libraries. If Plex has another name for it, as in a container, say so here.")); continue }
+        let .Some(path) = kit.theirs(p) else { trouble = .Some(snag(.Setup, "A folder's name in Plex is unknown")); continue }
+        let .Some(s) = section_of(all, path) else { trouble = .Some(snag(.Setup, "No Plex library has ${arrtery.above(path)}. Add it in Plex, or enter its name there.")); continue }
         let there = "/library/sections/${s.id}/refresh${arrtery.query([arrtery.Pair { key: "path", value: folder_of(path, s.folder) }])}"
         if asked.contains(there) { continue }
         // What went wrong with one place must not keep the others waiting.
@@ -405,7 +405,7 @@ fn look_again(kit: arrtery.Kit, places: Vec<arrtery.Place>) needs { arrtery.Web 
 
 /// Looks where a new or changed file must be, then under its title. Never through the whole library.
 fn is_there(kit: arrtery.Kit, place: arrtery.Place) -> bool needs { arrtery.Web } fails { arrtery.Snag } {
-    let path = kit.theirs(place) ?? fail snag(.Setup, "arrtery does not know what Plex calls one of your folders.")
+    let path = kit.theirs(place) ?? fail snag(.Setup, "A folder's name in Plex is unknown")
     let s = section_of(sections(kit)?, path) ?? return false
     let all = "/library/sections/${s.id}/all"
     let kind = arrtery.Pair { key: "type", value: if s.films { "1" } else { "4" } }

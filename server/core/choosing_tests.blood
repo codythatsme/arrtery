@@ -62,7 +62,7 @@ test "picking a copy of what is here replaces it, once the new one has come" {
 test "a finished job that nobody ordered is filed like any other, and stays its owner's" {
     let b = Bench.new()
     let m = a_mind("a1")
-    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(pretend.Item { id: "nzo_x", title: "Theirs", parcel: pretend.parcel("good-8"), got: 3 }) }
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(fakes.Item { id: "nzo_x", title: "Theirs", parcel: fakes.parcel("good-8"), got: 3 }) }
     b.look(mut m)
     let seen = m.hands.strays.clone()
     let board = Board { units: [an_episode(a_show(1), 1, 1)], now: m.now, ..a_board(1) }
@@ -145,12 +145,12 @@ test "what a look came to is remembered by its best post, and when that will do"
     let other = Candidate { read: Match { sure: .No { said: "Another show." }, units: [u(101)] }, ..a_post("other", []) }
     let all: Vec<Candidate> = [rough.clone(), small, other]
     let f = finding(b, all, decide(b, all), u(101))
-    assert f == Finding { found: 2, said: "It is only 720p. Something better may still come.", until: JAN - HOUR + 2 * DAY }
+    assert f == Finding { found: 2, said: "Only 720p, waiting for better", until: JAN - HOUR + 2 * DAY }
     // Then it is time to look, though the next look would be later.
     let h = Hunt { said: f.said.clone(), until: f.until, tries: 9, ..Hunt { unit: u(101) }.after(JAN - HOUR, f.found, f.asks, JAN) }
     assert h.due(JAN - HOUR, 0) == f.until && h.due(JAN - HOUR, JAN + 5) == JAN + 5
     let only: Vec<Candidate> = [rough]
-    assert finding(b, only, decide(b, only), u(101)) == Finding { found: 1, said: "It was filmed off a screen." }
+    assert finding(b, only, decide(b, only), u(101)) == Finding { found: 1, said: "Cam recording" }
     let good: Vec<Candidate> = [a_post("good", [u(101)])]
     b.units[0].out = .At { secs: JAN - 100 * DAY }
     assert finding(b, good, decide(b, good), u(101)) == Finding { found: 1, good: true }
@@ -159,22 +159,22 @@ test "each unit says what came of looking for it, or why nobody can" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
     let a = around(t)
-    a.hunts = [Hunt { unit: e.id, looked: JAN, tries: 4, found: 2, said: "It is only 720p.", until: JAN + 60 }]
-    assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Something was found that will do if nothing better comes. It is only 720p.", next_try: .Some(JAN + 60) }
+    a.hunts = [Hunt { unit: e.id, looked: JAN, tries: 4, found: 2, said: "Only 720p, waiting for better", until: JAN + 60 }]
+    assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Lower quality found, waiting for better · Only 720p, waiting for better", next_try: .Some(JAN + 60) }
     a.hunts[0].until = 0
-    assert status(t, e, a, JAN + 5).said == "2 uploads were found, and none of them will do. It is only 720p."
+    assert status(t, e, a, JAN + 5).said == "2 copies found, all rejected · Only 720p, waiting for better"
     a.hunts[0].turn = true
     a.hunts[0].said = ""
-    assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Found. It is fetched when what is ahead of it is done." }
+    assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Found, queued" }
     let waits = Around { hunts: [], busy: true, wants: [a_want(t, .All, JAN - 40 * DAY)], ..around(t) }
-    assert status(t, e, waits, JAN + 5) == Status { is: .Wanted, said: "Others go first. It is looked for when they are done." }
+    assert status(t, e, waits, JAN + 5) == Status { is: .Wanted, said: "Queued" }
     // What came out today does not wait for them.
-    assert status(t, Unit { out: .At { secs: JAN - HOUR }, ..e.clone() }, waits, JAN + 5).said == "Looking for it now."
+    assert status(t, Unit { out: .At { secs: JAN - HOUR }, ..e.clone() }, waits, JAN + 5).said == "Searching"
     a.nowhere = "There is no downloader yet."
     assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "There is no downloader yet." }
     a.files = [a_file(1, [e.id], .P1080)]
     a.again = [e.id]
-    assert status(t, e, a, JAN + 5) == Status { is: .Here, said: "Here. Another copy is being looked for." }
+    assert status(t, e, a, JAN + 5) == Status { is: .Here, said: "In library · searching for another copy" }
 }
 test "no more is ordered at once than there is room for, and what is left is known to be there" {
     let b = Bench.new()
@@ -185,7 +185,7 @@ test "no more is ordered at once than there is room for, and what is left is kno
     let parcels: Vec<(str, arrtery.Parcel)> = []
     for i in 101u64..=105 {
         let c = a_post("good-$i", [u(i)])
-        c.offer.kind = pretend.KIND.clone()
+        c.offer.kind = fakes.KIND.clone()
         all.push(move c)
         parcels.push(hands("good-$i"))
     }
@@ -266,10 +266,10 @@ test "whatever comes first, the copy that somebody picked is taken when it comes
     assert m.end(2) == .Some(.Filed) && lib == ["good-2.[a1-2]"]
 }
 test "a pick that is far larger than it said is not fetched, and why is said" {
-    let board = Board { desks: [Desk { id: HANDS, accepts: [pretend.KIND.clone()], met: true }], ..a_board(1) }
+    let board = Board { desks: [Desk { id: HANDS, accepts: [fakes.KIND.clone()], met: true }], ..a_board(1) }
     for (said, is, fine) in [(6 * GIG, 6 * GIG, true), (6 * GIG, 12 * GIG, true), (6 * GIG, 13 * GIG, false), (0u64, 99 * GIG, true)] {
         let c = with_bytes(a_post("good-1", [u(101)]), said)
-        let post = arrtery.Parcel { bytes: is, ..pretend.parcel("good-1") }
+        let post = arrtery.Parcel { bytes: is, ..fakes.parcel("good-1") }
         let pages = std.sync.Shared.new_mutex(Pages {})
         let why = ""
         provide { Ledger.Memory(pages), Stall([("good-1", post)]) } { try { let _ = order_this(board, c, [u(101)], [])? } catch {
@@ -278,6 +278,6 @@ test "a pick that is far larger than it said is not fetched, and why is said" {
         } }
         let n = std.sync.Shared.with_mutex(pages) { mut p => p.orders.len() }
         std.sync.Shared.release_mutex(move pages)
-        assert (n == 1) == fine && (why == "") == fine && (fine || why == "It was offered with ${said_bytes(said)}, and it is ${said_bytes(is)}.")
+        assert (n == 1) == fine && (why == "") == fine && (fine || why == "Offered as ${said_bytes(said)}, is ${said_bytes(is)}")
     }
 }

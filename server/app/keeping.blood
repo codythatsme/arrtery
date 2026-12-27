@@ -13,7 +13,7 @@ pub layer OnTheClock: arrtery.Web, Stopwatch needs { arrtery.Web, std.sys.Clock 
     fn start(seconds: u64) { until.store(std.sys.Clock.now() + seconds * 1_000_000_000, .SeqCst) }
     fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
         let (now, end) = (std.sys.Clock.now(), until.load(.SeqCst))
-        if now + 50_000_000 > end { fail arrtery.Snag { cause: .Offline, said: "That took too long, so arrtery gave up." } }
+        if now + 50_000_000 > end { fail arrtery.Snag { cause: .Offline, said: "Timed out" } }
         arrtery.Web.send(arrtery.Ask { wait_ms: std.num.min(ask.wait_ms, (end - now) / 1_000_000), ..ask.clone() })?
     }
 }
@@ -37,7 +37,7 @@ fn tell_back(what: str, since: u64) needs { native.Db, Now } fails { native.DbTr
     let lasted = (now - std.num.min(now, since)) / 3_600
     if since == 0 || lasted == 0 { return }
     let long = if lasted == 1 { "an hour" } else if lasted < 48 { "$lasted hours" } else { "${lasted / 24} days" }
-    store.tell([core.News { at: now, what: .Back, said: "After $long this is over: “$what”" }])?
+    store.tell([core.News { at: now, what: .Back, said: "Fixed after $long: $what" }])?
 }
 /// `.None`: it is not the same connection any more, or none.
 fn still_there(c: store.Linked) -> Option<store.Linked> needs { native.Db } fails { native.DbTrouble } {
@@ -68,7 +68,7 @@ fn serve_source(c: store.Linked, hidden: Vec<str>, development: bool) needs { Ho
             problem("Asking ${c.connection.name}: $said")
             .Some(30)
         } }
-        // A pretend world moves its clock without telling anybody.
+        // A mock server moves its clock without telling anybody.
         let .Some(s) = wait else { break }
         if s > 0 && !Calls.rest("source $id", if development { std.num.min(s, 1) * 1_000 } else { s * 1_000 }) { break }
     }
@@ -93,7 +93,7 @@ fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding,
     let due = if s is .Some(x) && x.looked > 0 { x.looked + every } else { 0 }
     // Somebody may have set the clock back.
     if now < due && due <= now + every { return .Some(std.num.min(due - now, 60)) }
-    if too_dangerous(id, c.connection.name)? is .Some(x) {
+    if too_dangerous(id)? is .Some(x) {
         hear(c, .Some(x), [])?
         return .Some(60)
     }
@@ -120,7 +120,7 @@ fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding,
 /// Puts one question to it, for whoever stands in the line.
 fn put_to(c: store.Linked, hidden: Vec<str>, q: ToSource) -> FromSource needs { Holding, arrtery.Source } fails { native.DbTrouble } {
     let id = c.connection.id.n
-    if too_dangerous(id, c.connection.name)? is .Some(s) { return .Snag { snag: s } }
+    if too_dangerous(id)? is .Some(s) { return .Snag { snag: s } }
     Stopwatch.start(QUESTION_S)
     store.asking(id, VERSION, Now.seconds())?
     let spent: Option<arrtery.Spent> = .None
@@ -150,7 +150,7 @@ const LOOK_S: u64 = 120
 const PUT_S: u64 = 240
 
 /// Writes down that a grabber is being asked, for as long as it is and no longer: what arrtery does with the answers, such
-/// as copying a film for half an hour, is nobody's fault but its own. docs/architecture.md, "ends arrtery".
+/// as copying a film for half an hour, is nobody's fault but its own.
 layer Wary(id: u64): arrtery.Grabber needs { arrtery.Grabber, native.Db, Now } {
     fn look() -> arrtery.View fails { arrtery.Snag } {
         beware(id)
@@ -177,7 +177,7 @@ layer Wary(id: u64): arrtery.Grabber needs { arrtery.Grabber, native.Db, Now } {
 layer WaryDisk: core.Disk needs { core.Disk, native.Db, Now } {
     fn probe(at: arrtery.Place) -> core.Probe fails { arrtery.Fault, arrtery.Snag } {
         let path = "${at.root}/${at.path}"
-        if !(store.may_open(path, Now.seconds()) ?? true) { fail arrtery.Fault { flaw: .Unfit, said: "arrtery ended several times while it looked into it, so it leaves it alone." } }
+        if !(store.may_open(path, Now.seconds()) ?? true) { fail arrtery.Fault { flaw: .Unfit, said: "Skipped, caused crashes" } }
         defer store.opened(path) ?? ()
         core.Disk.probe(at)?
     }
@@ -302,7 +302,7 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
     let id = c.connection.id.n
     // The switch was turned: whatever is at work here ends, and it begins anew the other way.
     if still_there(c)? is .None || Looking.only() != w.only { return .None }
-    if too_dangerous(id, c.connection.name)? is .Some(s) {
+    if too_dangerous(id)? is .Some(s) {
         hear(c, .Some(s.clone()), [])?
         w.t.looked = true
         w.t.snag = .Some(s)

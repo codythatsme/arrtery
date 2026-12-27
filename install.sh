@@ -16,7 +16,7 @@ set -eu
 
 repo=codythatsme/arrtery
 usage() {
-  cat <<TEXT
+  cat <<'TEXT'
 install.sh [--version 0.2.0] [--from FOLDER-OR-URL] [--remove]
 
 --version  this one, and not the newest

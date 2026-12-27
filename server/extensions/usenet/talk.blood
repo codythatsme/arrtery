@@ -76,24 +76,24 @@ fn barrier_for(r: Reply, s: Server) -> Barrier {
     let text = std.text.lower(r.said)
     let at = s.address
     let words = its_words(r.said, s)
-    let crowded = Barrier { why: .Crowded, said: "All connections of your account at $at are in use. Another program or another machine may be using it.$words" }
+    let crowded = Barrier { why: .Crowded, said: "All connections at $at are in use.$words" }
     if says(text, LIMIT) && is_about_connections(text) { return crowded }
     if says(text, ANEW) { return Barrier { why: .Lost, said: "$at ended the connection.$words" } }
-    if says(text, LIMIT) && says(text, TRIES) { return Barrier { why: .Refused, said: "$at has had too many tries with a wrong name or password, and lets nobody in for a while.$words" } }
+    if says(text, LIMIT) && says(text, TRIES) { return Barrier { why: .Refused, said: "$at: too many wrong sign-ins, blocked for a while.$words" } }
     if says(text, LIMIT) { return crowded }
-    if says(text, KEPT_OUT) { return Barrier { why: .Shut, said: "$at does not let arrtery in from this address.$words" } }
-    if says(text, OVER) && says(text, NAMELY) { return Barrier { why: .Refused, said: "$at says that the name or the password is wrong, or that your account has ended.$words" } }
-    if says(text, OVER) { return Barrier { why: .Spent, said: "Your account at $at has ended, or is used up.$words" } }
+    if says(text, KEPT_OUT) { return Barrier { why: .Shut, said: "$at blocks this IP address.$words" } }
+    if says(text, OVER) && says(text, NAMELY) { return Barrier { why: .Refused, said: "$at: wrong name or password, or the account has ended.$words" } }
+    if says(text, OVER) { return Barrier { why: .Spent, said: "$at: account expired or used up.$words" } }
     match r.code {
-        480 | 481 | 482 | 452 | 502 => Barrier { why: .Refused, said: "$at does not know this name, or the password is wrong.$words" }
-        483 => Barrier { why: .Wrong, said: "$at wants to be asked with encryption only.$words" }
-        c if c is 400 | 403 || (c >= 500 && c < 600) => Barrier { why: .Away, said: "$at has trouble of its own.$words" }
-        _ => Barrier { why: .Away, said: "$at gave an answer that arrtery does not understand.$words" }
+        480 | 481 | 482 | 452 | 502 => Barrier { why: .Refused, said: "$at: wrong name or password.$words" }
+        483 => Barrier { why: .Wrong, said: "$at requires encryption.$words" }
+        c if c is 400 | 403 || (c >= 500 && c < 600) => Barrier { why: .Away, said: "$at has a problem.$words" }
+        _ => Barrier { why: .Away, said: "$at: unexpected answer.$words" }
     }
 }
 fn its_words(said: str, s: Server) -> str {
     let own = quoted(said, s)
-    if own == "" { "" } else if own.ends_with(".") || own.ends_with("!") || own.ends_with("?") { " It says: “$own”" } else { " It says: “$own”." }
+    if own == "" { "" } else if own.ends_with(".") || own.ends_with("!") || own.ends_with("?") { " “$own”" } else { " “$own”." }
 }
 /// Its own words, as far as they fit on one line, and never with the name or the password in it.
 fn quoted(said: str, s: Server) -> str {

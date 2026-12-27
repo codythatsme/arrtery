@@ -118,14 +118,14 @@ test "what is urgent goes first, and everybody knows why they wait" {
     assert word(b, 1) == "b Downloading, a waits Cause.Turn; room 2"
     for _ in 0..3 { assert b.claim(0, 1) is .Some(.Fetch { key: 2, .. }) }
     assert b.claim(0, 1) is .Some(.Fetch { key: 1, .. }) && word(b, 1) == "b Downloading, a Downloading; room 2"
-    b.storage = .Some(arrtery.Snag { cause: .Storage, said: "The disk is not there." })
-    assert b.claim(0, 1) is .None && word(b, 1) == "b waits Cause.Storage, a waits Cause.Storage; room 2; The disk is not there."
+    b.storage = .Some(arrtery.Snag { cause: .Storage, said: "The disk does not exist" })
+    assert b.claim(0, 1) is .None && word(b, 1) == "b waits Cause.Storage, a waits Cause.Storage; room 2; The disk does not exist"
     b.storage = .None
     b.jobs[1].fail_with(.Locked, "locked")
     assert word(b, 1) == "b Flaw.Locked, a Downloading; room 3"
     b.turned_away(0, Barrier { why: .Refused, said: "no" }, 1)
     assert word(b, 1) == "b Flaw.Locked, a waits Cause.Login; room 3; no"
-    assert word(Board.of([]), 1) == "; room 4; There is no news server yet. Add one in Settings."
+    assert word(Board.of([]), 1) == "; room 4; No news server"
 }
 test "one server of two in trouble is a hint and no more" {
     let b = Board.of([at("one", false), at("two", true)])
@@ -142,7 +142,7 @@ test "one server of two in trouble is a hint and no more" {
     b.turned_away(1, Barrier { why: .Spent, said: "used up" }, 901)
     assert b.jobs[0].post is .Some(p) && p.files[0].gone == 1
     assert b.go_on(0, 20_000)
-    assert b.jobs[0].stage is .Failed { fault } && fault == arrtery.Fault { flaw: .Unasked, said: "1 of its 3 pieces are gone from the news server, and there is not enough to repair it with. One news server could not be asked for it. used up" }
+    assert b.jobs[0].stage is .Failed { fault } && fault == arrtery.Fault { flaw: .Unasked, said: "1 of 3 articles missing from the news server, not repairable · one news server was unreachable: used up" }
 }
 test "one that lets us in and does not do any more is not well yet" {
     let b = Board.of([at("one", false)])
@@ -172,7 +172,7 @@ test "a post from the future is young from when it was ordered" {
 test "a job goes from one step to the next by what is there" {
     let b = Board.of([at("one", false)])
     b.jobs.push(job_of("a", 1, [("a.rar", 60)], 1))
-    assert b.jobs[0].stage is .Looking && word(b, 1) == "a Looking whether all of it is there; room 3"
+    assert b.jobs[0].stage is .Looking && word(b, 1) == "a Checking availability; room 3"
     let .Some(.Ask { which, .. }) = b.claim(0, 1) else { fail std.NotFound {} }
     // The connection broke after ten answers. The others are asked again.
     b.told(1, which, [ true for _ in 0..10 ], 0, 1)
@@ -233,7 +233,7 @@ test "a post that a server refuses does not hold up the next one, and is asked f
         if b.jobs[0].stage is .Refused { .. } && !before { tries.push(now) }
         now += 5
     }
-    assert b.jobs[0].stage is .Failed { fault } && fault == arrtery.Fault { flaw: .Unasked, said: "The news server would not hand over 30 of its pieces, however often it was asked for an hour, and did not say that they are gone." }
+    assert b.jobs[0].stage is .Failed { fault } && fault == arrtery.Fault { flaw: .Unasked, said: "News server refused 30 articles for an hour" }
     assert "${tries.len()} ${now > 23_791 && now < 25_600}" == "6 true"
 }
 test "one that is refused and alone does not keep others from coming, and one of those shows that the server is well" {

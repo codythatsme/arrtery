@@ -1,8 +1,8 @@
-/// Recognising with a pretend catalogue. The names are invented, and so is what it says.
+/// Recognising with a mock catalogue. The names are invented, and so is what it says.
 namespace app
 
 /// `trouble`: what it says instead of anything else.
-layer PretendList(all: Vec<arrtery.Facts>, trouble: Option<arrtery.Snag>): arrtery.Catalogue {
+layer MockList(all: Vec<arrtery.Facts>, trouble: Option<arrtery.Snag>): arrtery.Catalogue {
     fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
         if trouble is .Some(s) { fail s.clone() }
         // As catalogues do: every word is somewhere in one of its names, and a year in brackets is none of them.
@@ -72,7 +72,7 @@ fn known(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbTr
 fn asked() -> Vec<str> needs { native.Db } fails { native.DbTrouble } { store.asked_newcomers(0, 20)?.map({ n => "${n.folder}: ${n.said} ${n.guesses.map({ g => g.year ?? 0 })}" }) }
 
 test "sure, or ask, with whatever helps" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Harbour Nine (2025)/a.mkv", "Harbour Nine/b.mkv", "Die letzte Glut (2017)/c.mkv", "Something {tmdb-4}/d.mkv", "Nobody Knows This (1999)/e.mkv"])?
         stock("tv", ["The Glass Parish/S01E02 - The Distant Signal.mkv", "Tin Orchard/Season 1/03.mkv", "Tin Orchard/Season 1/what.mkv"])?
@@ -82,7 +82,7 @@ test "sure, or ask, with whatever helps" {
         assert known(.Show)? == ["The Glass Parish 2021: The Glass Parish/S01E02 - The Distant Signal.mkv > 1x2", "Tin Orchard 2020: Tin Orchard/Season 1/03.mkv > 1x3"]
         let q = asked()?
         q.sort()
-        assert q == ["Harbour Nine: There are 2 films called “Harbour Nine”. [2017, 2025]", "Nobody Knows This (1999): No film called “Nobody Knows This” is known. []", "Something {tmdb-4}: No film called “Something” is known. []"]
+        assert q == ["Harbour Nine: 2 films have this name [2017, 2025]", "Nobody Knows This (1999): No film “Nobody Knows This” found []", "Something {tmdb-4}: No film “Something” found []"]
         // The film that has a namesake knows it, and its folder is where its next copy goes.
         let .Some(f) = store.folio(core.TitleId { n: store.cards(.Some(.Film), "harbour", .Name)?[0].id })? else { return }
         assert f.title.namesake && f.title.home == .Some(arrtery.Place { root: "films", path: "Harbour Nine (2025)" })
@@ -93,7 +93,7 @@ test "sure, or ask, with whatever helps" {
     } }
 }
 test "the owner's word is taken, and what comes later to the same folder needs no word" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("tv", ["The Glass Parish/S01E01.mkv"])?
         let _ = read_all()?
@@ -108,17 +108,17 @@ test "the owner's word is taken, and what comes later to the same folder needs n
     } }
 }
 test "a catalogue that has trouble is left in peace, and nothing is asked of the owner for it" {
-    let off = arrtery.Snag { cause: .Offline, said: "The list does not answer." }
+    let off = arrtery.Snag { cause: .Offline, said: "The list is not responding" }
     provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Ember (2017)/a.mkv", "Harbour Nine (2025)/b.mkv"])?
-        provide { PretendList(known_things(), .Some(off.clone())), Catalogues.Only("list") } {
+        provide { MockList(known_things(), .Some(off.clone())), Catalogues.Only("list") } {
             let r = read_all()?
             // One try, and then quiet: whatever stops one stops the next.
             assert r.films.fails == 1 && r.films.until > 1_798_134_000 && r.shows.fails == 0
             assert Doings.now().snag(.Film) == .Some(off) && asked()?.is_empty() && store.progress("films")?.waiting == 2
         }
-        provide { PretendList(known_things(), .None), Catalogues.Only("list") } {
+        provide { MockList(known_things(), .None), Catalogues.Only("list") } {
             let _ = read_all()?
             // The one that was in the way is not to blame for it, and does not wait any longer than the other.
             assert Doings.now().snag(.Film) is .None && known(.Film)?.len() == 2
@@ -130,11 +130,11 @@ test "only what fails again and again waits by itself, and stopping is no failur
         furnish()?
         stock("films", ["Ember (2017)/a.mkv", "Harbour Nine (2025)/b.mkv"])?
         let .Some(first) = store.next_newcomer("films", 1_798_134_000)? else { return }
-        provide { PretendList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "arrtery is stopping." })), Catalogues.Only("list") } {
+        provide { MockList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: native.STOPPING })), Catalogues.Only("list") } {
             let _ = read_all()?
             assert store.get_newcomer(first.id)? is .Some(n) && n.tries == 0 && Doings.now().snag(.Film) is .None
         }
-        provide { PretendList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "The list does not answer." })), Catalogues.Only("list") } {
+        provide { MockList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "The list is not responding" })), Catalogues.Only("list") } {
             let r = Reading {}
             assert read_one(mut r)? && store.next_newcomer("films", 1_798_134_000)? is .Some(n) && n.id != first.id
             for _ in 0u64..5 {
@@ -146,7 +146,7 @@ test "only what fails again and again waits by itself, and stopping is no failur
     } }
 }
 test "the first day ends when everything was looked at, once" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Ember (2017)/a.mkv", "Harbour Nine/b.mkv"])?
         let r = read_all()?
@@ -160,15 +160,15 @@ test "the first day ends when everything was looked at, once" {
         let r = read_all()?
         for _ in 0u64..2 { finish_first(mut r)? }
         let news = store.news(0, 5)?
-        assert news.len() == 1 && news[0].said == "arrtery went through your folders and knows 2 videos. 2 titles need a word from you."
+        assert news.len() == 1 && news[0].said == "Library read: 2 videos · 2 unclear"
     } }
 }
 /// The same list, and about one of them it never gets any further.
 layer Grudge(all: Vec<arrtery.Facts>, about: str): arrtery.Catalogue {
-    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } { provide { PretendList(all, .None) } { arrtery.Catalogue.search(words, kind)? } }
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } { provide { MockList(all, .None) } { arrtery.Catalogue.search(words, kind)? } }
     fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
         if name.ids.any({ p => p.value == about }) { fail arrtery.Snag { cause: .Unclear, said: "The list stumbled." } }
-        provide { PretendList(all, .None) } { arrtery.Catalogue.facts(name)? }
+        provide { MockList(all, .None) } { arrtery.Catalogue.facts(name)? }
     }
 }
 /// Goes on for so long, looking every quarter of an hour.
@@ -194,7 +194,7 @@ test "one that a list always fails for is set aside, the first day ends without 
         assert store.asked_newcomers(0, 9)?[0].tries == tries
         provide { Grudge(known_things(), "12"), Catalogues.Only("list") } { read_from(mut r, began + 90_000, 2)? }
         assert store.asked_newcomers(0, 9)?[0].tries == tries + 1
-        provide { PretendList(known_things(), .None), Catalogues.Only("list") } { read_from(mut r, began + 190_000, 1)? }
+        provide { MockList(known_things(), .None), Catalogues.Only("list") } { read_from(mut r, began + 190_000, 1)? }
         assert store.asked_newcomers(0, 9)?.is_empty() && known(.Show)?.len() == 2
     } }
 }
@@ -204,9 +204,9 @@ test "a list that says nothing at all is not one title's fault" {
         stock("tv", ["Tin Orchard/Season 1/Tin Orchard S01E01.mkv"])?
         stock("films", [])?
         let r = Reading {}
-        provide { PretendList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "It is away." })), Catalogues.Only("list") } { read_from(mut r, 1_798_134_000, 30)? }
+        provide { MockList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "It is away." })), Catalogues.Only("list") } { read_from(mut r, 1_798_134_000, 30)? }
         assert store.asked_newcomers(0, 9)?.is_empty() && store.setting(FIRST_DONE)? is .None && Doings.now().snag(.Show) is .Some(_)
-        provide { PretendList(known_things(), .None), Catalogues.Only("list") } { read_from(mut r, 1_798_234_000, 1)? }
+        provide { MockList(known_things(), .None), Catalogues.Only("list") } { read_from(mut r, 1_798_234_000, 1)? }
         assert store.setting(FIRST_DONE)? is .Some(_) && known(.Show)?.len() == 1
     } }
 }
@@ -239,7 +239,7 @@ fn piers() -> Vec<arrtery.Facts> {
 }
 test "a counting word in front of its names does not make a show a question" {
     let list: Vec<arrtery.Facts> = [with_episodes(listed(.Show, "The Ferry: What Ida Moor Saw at Night", 2012, "40"), FERNSIDE), with_episodes(listed(.Show, "The Ferry Boys", 2011, "41"), ["Rope", "Tar", "Nets"])]
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         let there: Vec<str> = []
         for i in 0..FERNSIDE.len { there.push("The Ferry/The Ferry - S01E0${i + 1} - Chapter ${i + 1} - ${FERNSIDE[i]}.mkv") }
@@ -249,17 +249,17 @@ test "a counting word in front of its names does not make a show a question" {
     } }
 }
 test "a show that a media server calls as the folder is called is that one, and a season that is another show is asked about" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(piers(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(piers(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         let (paths, numbers) = two_seasons("Quill Marsh", 4)
         stock("tv", paths)?
         let _ = read_all()?
-        assert asked()?.map({ q => q.split(" [")[0].clone() }) == ["Quill Marsh: No show is called exactly “Quill Marsh”."]
+        assert asked()?.map({ q => q.split(" [")[0].clone() }) == ["Quill Marsh: No exact match"]
         let _ = attic_says("Quill Marsh", "Quill Marsh", "30", numbers)?
         let _ = read_all()?
         // The first season is known. Of the second one the likeliest is the one with that number, and the last guess is that it is of the first show all the same.
         assert known(.Show)?.len() == 4 && known(.Show)?.all({ k => k.starts_with("Quill Marsh: Pier 1 2022: Quill Marsh/Quill Marsh - S01E0") })
-        assert asked()? == ["Quill Marsh: The list has no season 2 of “Quill Marsh: Pier 1 (2022)”. It may be a show of its own there. Attic says that it is Quill Marsh: Pier 1 (2022). [2025, 2022]"]
+        assert asked()? == ["Quill Marsh: No season 2 in the episode list · Quill Marsh: Pier 1 (2022), says Attic [2025, 2022]"]
         // Looked at once more, it is the same question.
         let q = store.asked_newcomers(0, 5)?[0]
         native.run(sql"UPDATE newcomer SET tries = 1, next = 0")?
@@ -282,12 +282,12 @@ test "a season that the list has a week later is no question any more" {
         stock("tv", paths)?
         let _ = attic_says("Quill Marsh", "Quill Marsh", "30", numbers)?
         let now = 1_798_134_000u64
-        provide { PretendList(piers(), .None), Catalogues.Only("list"), Now.At(now) } { let _ = read_all()? }
+        provide { MockList(piers(), .None), Catalogues.Only("list"), Now.At(now) } { let _ = read_all()? }
         assert asked()?.len() == 1 && known(.Show)?.len() == 4
         let later = piers()
         for e in 1u32..=4 { later[0].episodes.push(arrtery.Episode { season: 2, episode: e, title: "Episode $e", airs: "2023-01-0$e", ids: [arrtery.Pair { key: "list", value: "30-2-$e" }] }) }
-        provide { PretendList(later.clone(), .None), Catalogues.Only("list"), Now.At(now + 6 * 86_400) } { let _ = read_all()?; assert asked()?.len() == 1 }
-        provide { PretendList(later, .None), Catalogues.Only("list"), Now.At(now + 8 * 86_400) } {
+        provide { MockList(later.clone(), .None), Catalogues.Only("list"), Now.At(now + 6 * 86_400) } { let _ = read_all()?; assert asked()?.len() == 1 }
+        provide { MockList(later, .None), Catalogues.Only("list"), Now.At(now + 8 * 86_400) } {
             // As it does when it is time to ask for the show again.
             let .Some(t) = store.title_by_ids(.Show, [arrtery.Pair { key: "list", value: "30" }])? else { return assert false }
             let _ = store.keep_facts(t, "list", later[0], false, now + 8 * 86_400)?
@@ -297,7 +297,7 @@ test "a season that the list has a week later is no question any more" {
     } }
 }
 test "a season that nobody has is no question, and what the owner said of all of it is not asked again" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(piers(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(piers(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         // Four of them, and nothing else: whoever says what they are says it of them.
         let (paths, _) = two_seasons("Quill Marsh", 4)
@@ -311,7 +311,7 @@ test "a season that nobody has is no question, and what the owner said of all of
     } }
     // Without another show that it could be, it is only a season that the list does not have yet.
     let alone: Vec<arrtery.Facts> = [numbered(listed(.Show, "Tin Orchard", 2020, "12"), 4), numbered(listed(.Show, "Tin Orchard: The First Years", 1999, "13"), 9), numbered(listed(.Show, "Tin Orchard in Short", 2024, "14"), 2)]
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(alone, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(alone, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         let (paths, _) = two_seasons("Tin Orchard", 4)
         stock("tv", paths)?
@@ -320,12 +320,12 @@ test "a season that nobody has is no question, and what the owner said of all of
     } }
     // Unless it is over, as far as the list knows. Then nobody can say what this is, and it is the last guess that it is of that show.
     alone[0].ended = true
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(alone, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(alone, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         let (paths, _) = two_seasons("Tin Orchard", 4)
         stock("tv", paths)?
         let _ = read_all()?
-        assert asked()? == ["Tin Orchard: The list has no season 2 of “Tin Orchard (2020)”. It may be a show of its own there. [2020]"] && known(.Show)?.len() == 4
+        assert asked()? == ["Tin Orchard: No season 2 in the episode list [2020]"] && known(.Show)?.len() == 4
         let q = store.asked_newcomers(0, 5)?[0]
         assert store.tell_newcomer(q.id, q.guesses[0])?
         let _ = read_all()?
@@ -349,7 +349,7 @@ fn whose_are(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.
 }
 test "a number in the name of a folder outweighs a film of the same name that is here already" {
     let list: Vec<arrtery.Facts> = [with_number(listed(.Film, "The Lodge Keeper", 2014, "50"), "500"), with_number(listed(.Film, "The Lodge Keeper", 2014, "51"), "501")]
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["The Lodge Keeper (2014) {tmdb-500}/a.mkv"])?
         let _ = read_all()?
@@ -369,7 +369,7 @@ fn larders() -> Vec<arrtery.Facts> { [numbered(listed(.Show, "Larder", 2024, "70
 fn so_many(front: str, from: u32, to: u32) -> Vec<str> { let out: Vec<str> = []; for e in from..=to { out.push("$front${if e < 10 { "0" } else { "" }}$e.mkv") }; out }
 test "two editions of a show in one folder are two shows, together or one after the other" {
     for later in [false, true] { for (own, other) in [("Larder/Larder.S01E", "Larder/Larder.USA.S01E"), ("Larder/Season 01/Larder - S01E", "Larder/Season 01/Larder USA - S01E")] {
-        provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(larders(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(larders(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
             furnish()?
             let all = so_many(own, 1, 8)
             if later { stock("tv", all)?; let _ = read_all()? }
@@ -381,7 +381,7 @@ test "two editions of a show in one folder are two shows, together or one after 
     } }
 }
 test "a season that says where the show is from is no other show, and neither are two copies of one episode" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList([arrtery.Facts { country: "US", ..numbered(listed(.Show, "Tin Orchard", 2020, "12"), 9) }], .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList([arrtery.Facts { country: "US", ..numbered(listed(.Show, "Tin Orchard", 2020, "12"), 9) }], .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         let all = so_many("Tin Orchard/Tin.Orchard.S01E", 1, 5)
         all.append_move(so_many("Tin Orchard/Tin.Orchard.US.S01E", 5, 9))
@@ -391,7 +391,7 @@ test "a season that says where the show is from is no other show, and neither ar
     } }
 }
 test "a folder in which all videos say where the show is from is that edition" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(larders(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(larders(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("tv", so_many("Larder/Larder.USA.S01E", 1, 9))?
         let _ = read_all()?
@@ -402,7 +402,7 @@ const MARSH: [str; 6] = ["Reeds", "The Second Boat", "Low Bridge", "Nobody Rows"
 fn ferries() -> Vec<arrtery.Facts> { [with_episodes(listed(.Show, "The Night Ferry", 2016, "60"), FERNSIDE), with_episodes(listed(.Show, "The Night Ferry: Marsh Line", 2020, "61"), MARSH), numbered(listed(.Show, "Tin Orchard", 2020, "62"), 6)] }
 fn title_no(id: str) -> core.TitleId needs { native.Db } fails { native.DbTrouble } { store.title_by_ids(.Show, [arrtery.Pair { key: "list", value: id.clone() }])? ?? core.TitleId { n: 0 } }
 test "what the owner says of one of two shows in a folder is said of that one alone" {
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(ferries(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(ferries(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         let all: Vec<str> = ["The Night Ferry/what is this.mkv"]
         for i in 0..5 { all.push("The Night Ferry/The Night Ferry - S01E0${i + 1} - ${FERNSIDE[i]}.mkv") }
@@ -438,7 +438,7 @@ test "what the owner says of one of two shows in a folder is said of that one al
 test "a season that was taken for another show and is of the first one after all has its own numbers" {
     let list = ferries()
     for e in 1u32..=6 { list[0].episodes.push(arrtery.Episode { season: 2, episode: e, title: ["Tar", "Oakum", "The Bell Buoy", "Slack Tide", "A Cold Engine", "Moorings"][e.to_u64() - 1].clone(), airs: "2018-02-0$e", ids: [arrtery.Pair { key: "list", value: "60-2-$e" }] }) }
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         let all: Vec<str> = []
         for i in 0..FERNSIDE.len { all.push("The Night Ferry/The Night Ferry - S01E0${i + 1} - ${FERNSIDE[i]}.mkv") }
@@ -462,9 +462,9 @@ test "a season that was taken for another show and is of the first one after all
 layer Meanwhile(all: Vec<arrtery.Facts>, says: arrtery.Name): arrtery.Catalogue needs { native.Db } {
     fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
         try { for n in native.column<u64>(sql"SELECT id FROM newcomer WHERE told = ''")? { let _ = store.tell_newcomer(n, store.guess_doc(arrtery.Found { name: says.clone() }))? } } catch { t => fail t.snag() }
-        provide { PretendList(all, .None) } { arrtery.Catalogue.search(words, kind)? }
+        provide { MockList(all, .None) } { arrtery.Catalogue.search(words, kind)? }
     }
-    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { provide { PretendList(all, .None) } { arrtery.Catalogue.facts(name)? } }
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { provide { MockList(all, .None) } { arrtery.Catalogue.facts(name)? } }
 }
 test "an answer that comes while somebody is still looking it up counts" {
     let list: Vec<arrtery.Facts> = [with_number(listed(.Film, "The Lodge Keeper", 2014, "50"), "500"), with_number(listed(.Film, "The Lodge Keeper", 2014, "51"), "501"), listed(.Film, "Ember", 2017, "3")]
@@ -480,7 +480,7 @@ test "an answer that comes while somebody is still looking it up counts" {
 }
 test "the year of a folder is no question any more when the owner has said which film it is" {
     let list: Vec<arrtery.Facts> = [listed(.Film, "Fernside Story", 1961, "80"), listed(.Film, "Fernside Story", 2014, "81")]
-    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
         stock("films", ["Fernside Story (2014)/Fernside Story (2014).mkv"])?
         let _ = read_all()?
@@ -498,7 +498,7 @@ test "the year of a folder is no question any more when the owner has said which
 test "a folder that gets another name while it is asked about is not taken for the same again, and a number in it is an answer" {
     let list: Vec<arrtery.Facts> = [with_number(listed(.Film, "The Lodge Keeper", 2014, "50"), "500"), with_number(listed(.Film, "Ember", 2017, "3"), "501")]
     for (to, comes_to) in [("The Lodge Keeper (2014) [festival film]", "[] [2014 The Lodge Keeper]"), ("The Lodge Keeper (2014) {tmdb-501}", "[Ember 2017] []")] {
-        provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
             furnish()?
             for (at, folder) in [(50u64, "The Lodge Keeper (2014)"), (70, to.clone())] {
                 let _ = store.take_stock(core.Sweep { root: "films", at, seen: [core.Entry { path: "$folder/film.mkv", bytes: 9_000 }], mark: .There }, [], store.files_in_root("films")?)?

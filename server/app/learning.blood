@@ -37,7 +37,7 @@ fn learn(v: Visit) needs { arrtery.MediaServer, Deadline, Company, Errands, Bell
 fn learn_all(v: Visit, names: bool) -> Result<u64, arrtery.Snag> needs { arrtery.MediaServer, Deadline, Company, Errands, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     // Something in it may be more than arrtery can read. Then only that is left alone, and not the server.
     let what = "what ${v.id} has"
-    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Err(arrtery.Snag { cause: .Unclear, said: "arrtery ended several times while it read that, so it leaves it alone." }) }
+    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Err(arrtery.Snag { cause: .Unclear, said: "Skipped, caused crashes" }) }
     let (began, after, count): (u64, str, u64) = (Now.seconds(), "", 0)
     let b = core.bearings_of(store.all_videos()?)
     loop {
@@ -58,7 +58,7 @@ fn learn_all(v: Visit, names: bool) -> Result<u64, arrtery.Snag> needs { arrtery
         // It is somebody's server, and people watch there.
         if !Company.rest(v.pace(200, 5)) || !v.goes_on()? {
             store.asked_about(0, what)?
-            return .Err(arrtery.Snag { cause: .Offline, said: "Nobody wants to know any more." })
+            return .Err(arrtery.Snag { cause: .Offline, said: "No longer needed" })
         }
     }
     store.asked_about(0, what)?
@@ -93,7 +93,7 @@ fn settle_names(v: Visit, b: core.Bearings) -> bool needs { native.Db, Bell, Now
     let was = store.lost_there(v.id)?
     let lost = b.lost(v.name, ours)
     let news = store.keep_names(v.id, found, ours.filter({ n => n.typed }).map({ n => n.root.clone() }), lost, Now.seconds())?
-    if news { for r in roots { if found.find({ f => f.id == r.id }) is .Some(f) && f.theirs != r.path && name_typed(v.settings, r.id) == "" { note("${v.name} calls ${r.path} “${f.theirs}”, going by the files in it. arrtery goes by that as well.") } } }
+    if news { for r in roots { if found.find({ f => f.id == r.id }) is .Some(f) && f.theirs != r.path && name_typed(v.settings, r.id) == "" { note("${v.name} calls ${r.path} “${f.theirs}”") } } }
     if news || lost != was { Bell.changed(["connections", "health"]) }
     news
 }

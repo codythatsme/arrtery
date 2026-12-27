@@ -19,6 +19,11 @@ test "flags say otherwise" {
     assert s.address == 192 * 16_777_216 + 2 * 256 + 10
 }
 
+test "the service launch flag forces dry run" {
+    assert given(["--home", "/data", "--only-look"], [], false)?.dry_run
+    assert !given(["--home", "/data"], [], false)?.dry_run
+}
+
 test "without a home folder it asks for one, and refuses an address that is none" {
     assert (try given([], [], false)) is .Err(_)
     for a in ["1.2.3", "1.2.3.256", "localhost", "1.2.3.4.5", "1..2.3"] {
@@ -27,17 +32,17 @@ test "without a home folder it asks for one, and refuses an address that is none
 }
 
 test "a development build keeps to this machine unless it is let out" {
-    let s = given(["--home", "/data"], [("ARRTERY_WORLD", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock")], true)?
+    let s = given(["--home", "/data"], [("ARRTERY_MOCK", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock")], true)?
     assert s.address == http.LOOPBACK
     assert s.reach == .OnlyThisMachine
-    assert s.world == "http://127.0.0.1:4748" && s.clock_file == "/w/clock" && s.room == 2_000
-    assert given(["--home", "/data"], [("ARRTERY_WORLD", "http://127.0.0.1:4748"), ("ARRTERY_ROOM", "60")], true)?.room == 60 && given(["--home", "/data"], [("ARRTERY_ROOM", "60")], true)?.room == 0
+    assert s.mock == "http://127.0.0.1:4748" && s.clock_file == "/w/clock" && s.room == 2_000
+    assert given(["--home", "/data"], [("ARRTERY_MOCK", "http://127.0.0.1:4748"), ("ARRTERY_ROOM", "60")], true)?.room == 60 && given(["--home", "/data"], [("ARRTERY_ROOM", "60")], true)?.room == 0
     assert given(["--home", "/data"], [("ARRTERY_ALLOW_REAL", "1")], true)?.reach == .Anywhere
 }
 
 test "nothing in the environment turns the real one into a development build" {
-    let s = given(["--home", "/data"], [("ARRTERY_WORLD", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock"), ("ARRTERY_ALLOW_REAL", "0"), ("ARRTERY_KEYLESS", "1"), ("ARRTERY_ROOM", "60"), ("ARRTERY_STRINGS", "/w/strings"), ("ARRTERY_PAPER", "/w/paper")], false)?
-    assert s.world.is_empty() && s.clock_file.is_empty() && s.room == 0 && s.strings.is_empty() && s.paper.is_empty()
+    let s = given(["--home", "/data"], [("ARRTERY_MOCK", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock"), ("ARRTERY_ALLOW_REAL", "0"), ("ARRTERY_KEYLESS", "1"), ("ARRTERY_ROOM", "60"), ("ARRTERY_STRINGS", "/w/strings"), ("ARRTERY_PAPER", "/w/paper")], false)?
+    assert s.mock.is_empty() && s.clock_file.is_empty() && s.room == 0 && s.strings.is_empty() && s.paper.is_empty()
     assert s.reach == .Anywhere && !s.development && !s.keyless
 }
 
@@ -47,11 +52,11 @@ test "arrtery has a key of its own at OpenSubtitles, and people bring theirs for
     assert (real.opensubtitles == opensubtitles.OURS) && !real.opensubtitles.is_empty()
     assert real.tmdb.is_empty()
 }
-test "the pretend world never sees a real key" {
-    let world = "http://127.0.0.1:4748"
-    let all = keys_for(world, false)
-    let none = keys_for(world, true)
-    assert all.tmdb.starts_with("pretend-") && all.opensubtitles.starts_with("pretend-")
+test "the mock server never sees a real key" {
+    let mock = "http://127.0.0.1:4748"
+    let all = keys_for(mock, false)
+    let none = keys_for(mock, true)
+    assert all.tmdb.starts_with("mock-") && all.opensubtitles.starts_with("mock-")
     assert none.tmdb.is_empty() && none.opensubtitles.is_empty()
     assert part_said("tmdb", none) != part_said("tmdb", all)
 }

@@ -54,10 +54,10 @@ pub struct Form {
     pub asks: Option<OnList>,
     /// And what they said.
     pub begin: Option<String>,
+    /// Titles that were on the list before and were skipped.
+    passed: u64,
     /// Much would begin to come in as soon as this is connected, in words. They have not said yet that it may.
     pub waits: Option<String>,
-    /// So many titles were on the list before, and are left alone.
-    passed: u64,
     /// What it said when it was opened.
     was: NewConnection,
 }
@@ -299,7 +299,7 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
     form.done = None;
     if let Some((key, label)) = form.missing() {
         form.open = which(&key);
-        form.failed = Some(Failure::No { code: "empty".into(), said: format!("{label} is still empty."), field: Some(key.clone()) });
+        form.failed = Some(Failure::No { code: "empty".into(), said: format!("Enter {}", words::lower(&label)), field: Some(key.clone()) });
         show_field(&key, tx);
         return;
     }
@@ -360,25 +360,19 @@ fn begins(m: &mut Model, how: &str) {
 
 /// What has waited for a downloader may be a hundred episodes, asked for days ago.
 pub fn whether_to_begin(l: &Look) -> El {
-    let begin = answer(l, "begin", "Connect it, and begin", None, |m: &mut Model, _: &mut Tx| {
+    let begin = answer(l, "begin", "Connect and download", None, |m: &mut Model, _: &mut Tx| {
         let Some(form) = &mut m.form else { return };
         form.waits = None;
         form.busy = true;
         let new = form.connection();
         keep(m, new);
     });
-    let not_yet = answer(
-        l,
-        "not-yet",
-        "Not yet",
-        Some("You can take titles out first, or ask for less of them, on their pages."),
-        |m: &mut Model, _: &mut Tx| {
-            if let Some(form) = &mut m.form {
-                form.waits = None;
-            }
-        },
-    );
-    answers(l, "Whether to begin", [begin, not_yet])
+    let not_yet = answer(l, "not-yet", "Not yet", None, |m: &mut Model, _: &mut Tx| {
+        if let Some(form) = &mut m.form {
+            form.waits = None;
+        }
+    });
+    answers(l, "Answers", [begin, not_yet])
 }
 
 /// "124 episodes and 3 films".
@@ -391,34 +385,22 @@ fn how_many(on: &OnList) -> String {
 /// answer is what happens when nobody says anything.
 pub fn beginning(l: &Look, on: OnList) -> El {
     let others = on.count - on.yours.min(on.count);
-    let much = if on.episodes + on.films == 0 {
-        String::new()
-    } else {
-        format!("What is not here yet is {}, about {}. ", how_many(&on), words::space(on.about_bytes))
-    };
+    let much =
+        if on.episodes + on.films == 0 { String::new() } else { format!("{}, about {}", how_many(&on), words::space(on.about_bytes)) };
     let all = match (on.yours, others) {
-        (0, _) => "Each of them waits for your yes.".to_owned(),
-        (_, 0) => format!("{much}arrtery looks for all of it at once."),
+        (0, _) => "Each needs your approval".to_owned(),
+        (_, 0) => much,
         (_, others) => {
-            format!("{much}arrtery looks for all of yours at once. The {} of others wait for your yes.", words::thousands(others as i64))
+            let theirs = format!("{} from others need your approval", words::thousands(others as i64));
+            words::side_by_side(&[much, theirs].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>())
         }
     };
-    let new = answer(
-        l,
-        "new",
-        "Only what is added from now on",
-        Some("What is on it now stays there, and arrtery leaves it alone. You can still take it later, in Settings."),
-        |m: &mut Model, _: &mut Tx| begins(m, "new"),
-    );
-    let whole = answer(l, "all", "Everything on it", Some(&all), |m: &mut Model, _: &mut Tx| begins(m, "all"));
-    let none = answer(
-        l,
-        "none",
-        "Nothing of mine",
-        Some("Only what others add counts, and waits for your yes. Your own list is left alone, now and later."),
-        |m: &mut Model, _: &mut Tx| begins(m, "none"),
-    );
-    answers(l, "What arrtery should go by", [new, whole, none])
+    let new = answer(l, "new", "New additions only", None, |m: &mut Model, _: &mut Tx| begins(m, "new"));
+    let all = Some(all.as_str()).filter(|all| !all.is_empty());
+    let whole = answer(l, "all", "Everything", all, |m: &mut Model, _: &mut Tx| begins(m, "all"));
+    let none =
+        answer(l, "none", "None of mine", Some("Only what others add, with your approval"), |m: &mut Model, _: &mut Tx| begins(m, "none"));
+    answers(l, "Answers", [new, whole, none])
 }
 
 fn keep(m: &mut Model, new: NewConnection) {
@@ -528,7 +510,7 @@ fn picked(m: &mut Model, i: usize, tx: &mut Tx) {
 }
 
 fn pick(l: &Look, form: &Form) -> El {
-    let mut list = col().key("picks").role("list").label("Which one").w_full().child(l.body("Which one should arrtery work with?").pb(8.0));
+    let mut list = col().key("picks").role("list").label("Servers").w_full().child(l.heading("Choose server").pb(8.0));
     for (i, one) in form.picks.iter().enumerate() {
         let address = match one.settings.get("address") {
             Some(Given::Text(address)) => address.clone(),
@@ -609,7 +591,7 @@ pub fn fields(l: &Look, form: &Form) -> El {
     if !several.is_empty() {
         // Whoever connects the first one has enough to fill in.
         if form.id.is_some() && count < MOST_OF_ONE {
-            let words = format!("Add another {}", lower(&several));
+            let words = format!("Add {}", words::lower(&several));
             out = out.child(row().child(
                 Button::new("add-one", words, Loud::Soft).small().glyph(&icons::PLUS).go(l, |m: &mut Model, tx: &mut Tx| add_one(m, tx)),
             ));
@@ -620,8 +602,7 @@ pub fn fields(l: &Look, form: &Form) -> El {
     }
     if form.has_a_name() {
         if more || form.failed.as_ref().is_some_and(|f| f.field() == Some("name")) {
-            let field = Field::new("called", "What to call it here", &form.name)
-                .help("Worth it when you have several. Left empty, it has a name of its own.")
+            let field = Field::new("called", "Display name", &form.name)
                 .wrong(form.failed.as_ref().filter(|f| f.field() == Some("name") && !form.text.contains_key("name")).map(Failure::said));
             out = out.child(field.build(l, |m: &mut Model| m.form.as_mut().map(|f| &mut f.name), connect, None));
         } else {
@@ -629,21 +610,17 @@ pub fn fields(l: &Look, form: &Form) -> El {
         }
     }
     if let Some(now) = form.begin.as_deref().filter(|_| form.id.is_some()) {
-        let ways = [("new", "Only what is added from now on"), ("all", "Everything on it"), ("none", "Nothing of mine")];
-        let left = form.done.as_ref().and_then(|c| c.list.as_ref()).map_or(form.passed, |l| l.passed);
-        let said = match (now, left) {
-            ("new", 1..) => format!("arrtery leaves {} alone that were on it before.", crate::words::count(left as i64, "title")),
-            ("none", _) => "Your own list is left alone. What others add waits for your yes.".into(),
-            _ => String::new(),
-        };
+        let ways = [("new", "New additions only"), ("all", "Everything"), ("none", "None of mine")];
+        let passed = form.done.as_ref().and_then(|c| c.list.as_ref()).map_or(form.passed, |l| l.passed);
+        let skipped = (now == "new" && passed > 0).then(|| l.small(format!("{} skipped", words::count(passed as i64, "older title"))));
         out = out.child(
             col()
                 .key("begin")
                 .w_full()
                 .gap(10.0)
-                .child(l.small_strong("What counts of the list").a11y_hidden())
+                .child(l.small_strong("Use from the list").a11y_hidden())
                 .child(chips(
-                    "What counts of the list",
+                    "Use from the list",
                     ways.map(|(how, words)| {
                         chip(l, format!("begin-{how}"), words, how == now, move |m: &mut Model| {
                             touched(m);
@@ -653,11 +630,11 @@ pub fn fields(l: &Look, form: &Form) -> El {
                         })
                     }),
                 ))
-                .child_if((!said.is_empty()).then(|| l.small(said))),
+                .child_if(skipped),
         );
     }
     if folded {
-        out = out.child(row().child(Button::new("more", "More choices", Loud::Soft).small().go(l, |m: &mut Model| {
+        out = out.child(row().child(Button::new("more", "More", Loud::Soft).small().go(l, |m: &mut Model| {
             if let Some(form) = &mut m.form {
                 form.more = true;
             }
@@ -715,10 +692,7 @@ fn asked(l: &Look, form: &Form, setting: &Setting, n: usize, more: bool, folded:
             let edit = form.text.get(&key)?;
             let label = setting.label.clone();
             let found = form.found.get(&key).filter(|_| edit.text.trim().is_empty());
-            let help = found.map_or_else(
-                || setting.help.clone(),
-                |is| format!("It is {is}. arrtery found that out by itself. Fill in another one only when that is wrong."),
-            );
+            let help = if found.is_some() { "Found automatically".to_owned() } else { setting.help.clone() };
             let mut field = Field::new(key.clone(), label, edit).help(help).wrong(form.wrong_with(&key)).address();
             if let Some(is) = found {
                 field = field.placeholder(is.clone());
@@ -740,12 +714,6 @@ fn asked(l: &Look, form: &Form, setting: &Setting, n: usize, more: bool, folded:
     }
 }
 
-/// "News server" in the middle of a sentence.
-fn lower(name: &str) -> String {
-    let mut letters = name.chars();
-    letters.next().map_or_else(String::new, |first| first.to_lowercase().chain(letters).collect())
-}
-
 const MOST_OF_ONE: usize = 9;
 
 /// One more of what there may be several of.
@@ -763,11 +731,10 @@ fn head(l: &Look, form: &Form, n: usize) -> El {
     let several = form.part.several.as_deref().unwrap_or_default();
     let first = form.part.settings.iter().find(|s| s.each && s.needed).map(|s| nth(&s.key, n));
     let named = first.and_then(|key| form.text.get(&key)).map(|e| e.text.trim().to_owned()).filter(|t| !t.is_empty());
-    let name = named.unwrap_or_else(|| format!("A new {}", lower(several)));
+    let name = named.unwrap_or_else(|| format!("New {}", words::lower(several)));
     // A switch that is on says best what is different about it.
     let on = form.part.settings.iter().find(|s| s.each && s.input == Input::Switch && form.switch.get(&nth(&s.key, n)) == Some(&true));
-    const PLACES: [&str; MOST_OF_ONE] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"];
-    let place = PLACES.get(n - 1).map_or_else(String::new, |place| format!("The {place} choice"));
+    let place = format!("Priority {n}");
     let about = on.map_or(place, |s| s.label.clone());
     let open = form.open == n;
     row()
@@ -806,14 +773,14 @@ fn ways(l: &Look, form: &Form, n: usize, count: usize) -> El {
             }
         })
     };
-    let several = lower(form.part.several.as_deref().unwrap_or_default());
+    let several = words::lower(form.part.several.as_deref().unwrap_or_default());
     row()
         .w_full()
         .flex_wrap()
         .gap(8.0)
-        .child_if((n > 1).then(|| button("earlier", "Ask it earlier", |f, n| f.swap(n - 1, n))))
-        .child_if((n < count).then(|| button("later", "Ask it later", |f, n| f.swap(n, n + 1))))
-        .child(button("drop-one", &format!("Take this {several} out"), |f, n| f.drop_one(n)))
+        .child_if((n > 1).then(|| button("earlier", "Move up", |f, n| f.swap(n - 1, n))))
+        .child_if((n < count).then(|| button("later", "Move down", |f, n| f.swap(n, n + 1))))
+        .child(button("drop-one", &format!("Remove {several}"), |f, n| f.drop_one(n)))
 }
 
 /// Their words, and the way to them.
@@ -840,7 +807,7 @@ pub fn credit(l: &Look, credit: &Credit) -> El {
 fn good(l: &Look, form: &Form) -> Option<El> {
     if form.done.is_some() || form.tried.as_ref().is_some_and(|t| t.ok) {
         let tried = form.tried.as_ref();
-        let said = tried.map_or("It works.", |t| t.said.as_str());
+        let said = tried.map_or("Connected", |t| t.said.as_str());
         let mut good = col().key("worked").role("status").w_full().gap(14.0).child(
             row()
                 .w_full()
@@ -867,7 +834,7 @@ pub fn trouble(l: &Look, form: &Form) -> Option<El> {
         if tried.field.is_some() {
             return None; // said under that field
         }
-        let mut bad = col().key("failed").w_full().gap(10.0).child(notice(l, "said", Some("That did not work"), &tried.said));
+        let mut bad = col().key("failed").w_full().gap(10.0).child(notice(l, "said", None, &tried.said));
         for hint in &tried.hints {
             bad = bad.child(l.soft(hint.clone()));
         }
@@ -883,10 +850,7 @@ fn door(l: &Look, form: &Form) -> El {
     if let Doorway::Open(door) = &form.door {
         let url = door.url.clone();
         out = out
-            .child(l.body(format!(
-                "A page has opened at {}. Sign in there, then come back here. This page notices by itself.",
-                host(&door.url)
-            )))
+            .child(l.body(format!("Sign in at {}", host(&door.url))))
             .child(
                 row()
                     .w_full()
@@ -895,14 +859,12 @@ fn door(l: &Look, form: &Form) -> El {
                     .child(crate::look::parts::beat(l))
                     .child(l.soft(format!("Waiting for {name}")).live_region(rune::LiveRegion::Polite)),
             )
-            .child(row().child(Button::new("open-again", "It did not open. Open it now", Loud::Soft).small().glyph(&icons::AWAY).go(
+            .child(row().child(Button::new("open-again", "Open again", Loud::Soft).small().glyph(&icons::AWAY).go(
                 l,
                 move |_: &mut Model, tx: &mut Tx| {
                     let _ = tx.open_url(&url);
                 },
             )));
-    } else {
-        out = out.child(l.body(format!("You sign in on {name}'s own page. arrtery never sees your password.")));
     }
     if let Some(failed) = &form.failed {
         out = out.child(notice(l, "failed", None, &failed.said()));

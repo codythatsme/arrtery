@@ -8,7 +8,7 @@ use crate::api::Failure;
 use crate::api::asks::{self, HowMuch};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, beat, calm, empty, hair, halted, poster, progress, sign};
+use crate::look::parts::{Button, Loud, beat, facts, hair, halted, poster, progress, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -32,21 +32,20 @@ impl Model {
     pub fn drop_order(&mut self, id: &str, next: bool, tx: &mut Tx) {
         let Some(order) = self.moving().find(|o| o.id == id) else { return };
         let key = order.key();
-        let said = if next { "Trying another one." } else { "Stopped. Nothing you have is touched." };
+        let said = if next { "Trying another" } else { "Stopped" };
         self.settle::<Orders>(key, said.into(), asks::drop_order(id, next), |_| {}, tx);
     }
     /// Stops looking for a film, from the list of what is looked for.
     fn stop_looking(&mut self, unit: u64, tx: &mut Tx) {
         let Some(n) = self.orders.value.iter().flat_map(|o| &o.next).find(|n| n.unit == unit) else { return };
         let (key, title) = (n.key(), n.title.id);
-        self.settle::<Orders>(key, "arrtery stops looking. What is here stays.".into(), asks::want(title, HowMuch::None), |_| {}, tx);
+        self.settle::<Orders>(key, "Stopped".into(), asks::want(title, HowMuch::None), |_| {}, tx);
     }
     /// A finished thing nobody ordered goes into the library, or is not shown again.
     pub fn settle_stray(&mut self, id: &str, file: bool, tx: &mut Tx) {
         let Some(it) = self.strays.value.iter().flat_map(|s| &s.strays).find(|s| s.id == id) else { return };
-        let name = it.title.as_ref().map_or_else(|| "It".to_owned(), |t| words::in_full(t, it.label.as_deref()));
-        let said = if file { format!("{name} goes into your library.") } else { "Forgotten. Its files stay where they are.".into() };
-        self.settle::<Strays>(it.key(), said, asks::settle_stray(id, file), |_| {}, tx);
+        let said = if file { "Added" } else { "Ignored" };
+        self.settle::<Strays>(it.key(), said.into(), asks::settle_stray(id, file), |_| {}, tx);
     }
     /// The next piece of the news, further back.
     fn more_news(&mut self) {
@@ -77,60 +76,55 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let (asking, rest): (Vec<&Order>, Vec<&Order>) = m.moving().partition(|o| m.question_about(o).is_some());
     let (moving, waiting): (Vec<&Order>, Vec<&Order>) = rest.into_iter().partition(|o| o.status != Status::Ordered);
     let voice = match (orders.map(|_| moving.len() + waiting.len()), asking.len()) {
-        (None, _) if unbuilt => "Nothing is on its way.".into(),
-        (None, _) => String::new(),
-        (Some(0), 0) => "Nothing is on its way right now.".into(),
-        (Some(0), 1) => "One thing waits for a word from you.".into(),
-        (Some(0), n) => format!("{} things wait for a word from you.", words::number(n)),
-        (Some(1), _) => "One thing is on its way.".into(),
-        (Some(n), _) => format!("{} things are on their way.", words::number(n)),
+        (None, _) if !unbuilt => String::new(),
+        (None, _) | (Some(0), 0) => "No active downloads".into(),
+        (Some(0), n) => format!("{} waiting for you", words::thousands(n as i64)),
+        (Some(n), _) => format!("{} on the way", words::thousands(n as i64)),
     };
+    let only_asking = moving.is_empty() && waiting.is_empty();
     // What vanished all at once is one question about many of these, and stays one line.
     let here: Vec<String> =
         asking.iter().filter_map(|o| m.question_about(o)).filter(|q| q.kind != Doubt::Downloads).map(Question::key).collect();
-    let mut left = col()
-        .key("left")
-        .grow(1.0)
-        .flex_basis(0.0)
-        .shrink()
-        .gap(44.0)
-        .child_if(super::settings::trouble(m, l))
-        .child_if(questions::way_in(m, l, &here));
-    if orders.is_none() {
-        left = left.child(if unbuilt {
-            calm(l, "unbuilt", "Downloading is not built yet", "arrtery looks after what you have. What it fetches will show up here.")
-        } else {
-            missing(l, m.orders.failed.as_ref())
-        });
-    }
     let list = |words: &'static str, rows: Vec<El>| {
         (!rows.is_empty()).then(|| col().key(words).role("list").label(words).w_full().gap(20.0).child(l.heading(words)).children(rows))
     };
     let looking: Vec<&NextUp> = orders.iter().flat_map(|o| &o.next).filter(|n| !m.gone.contains(&n.key())).collect();
-    let nothing = orders.is_some() && asking.is_empty() && moving.is_empty() && waiting.is_empty() && looking.is_empty();
-    left = left
-        .child_if(list("Waiting for you", asking.into_iter().map(|o| whole(m, l, o)).collect()))
-        // The sentence at the top says what these are.
-        .child_if((!moving.is_empty()).then(|| {
-            col()
-                .key("moving")
-                .role("list")
-                .label("On its way")
-                .w_full()
-                .gap(20.0)
-                .children(moving.into_iter().map(|o| whole(m, l, o)).collect::<Vec<_>>())
-        }))
-        .child_if(list("Next in line", waiting.into_iter().map(|o| whole(m, l, o)).collect()))
-        .child_if(list("Still looking", looking.into_iter().map(|n| next(m, l, n, now)).collect()))
-        .child_if(orders.map(|o| o.more).filter(|n| *n > 0).map(|n| {
-            l.small(if n == 1 { "And one more title.".to_owned() } else { format!("And {} more titles.", words::thousands(n as i64)) })
-                .key("more-looking")
-        }))
-        .child_if(nothing.then(|| empty(l, "All caught up", "When you ask for something, you can follow it here.")))
-        .child_if(better(m, l))
-        .child_if(strays(m, l));
+    let (trouble, ask, better, strays) = (super::settings::trouble(m, l), questions::way_in(m, l, &here), better(m, l), strays(m, l));
+    let nothing = (orders.is_some() || unbuilt)
+        && asking.is_empty()
+        && moving.is_empty()
+        && waiting.is_empty()
+        && looking.is_empty()
+        && [&trouble, &ask, &better, &strays].iter().all(|part| part.is_none());
+    let mut left = col().key("left").grow(1.0).flex_basis(0.0).shrink().gap(44.0).child_if(trouble).child_if(ask);
+    if orders.is_none() {
+        left = left.child_if((!unbuilt).then(|| missing(l, m.orders.failed.as_ref())));
+    }
+    // What the page opens with needs no name of its own.
+    let first = |key: &'static str, words: &'static str, rows: Vec<El>| {
+        (!rows.is_empty()).then(|| col().key(key).role("list").label(words).w_full().gap(20.0).children(rows))
+    };
+    let asking: Vec<El> = asking.into_iter().map(|o| whole(m, l, o)).collect();
+    left =
+        left.child_if(if only_asking { first("Waiting for you", "Waiting for you", asking) } else { list("Waiting for you", asking) })
+            .child_if(first("moving", "On its way", moving.into_iter().map(|o| whole(m, l, o)).collect()))
+            .child_if(list("Queued", waiting.into_iter().map(|o| whole(m, l, o)).collect()))
+            .child_if(list("Searching", looking.into_iter().map(|n| next(m, l, n, now)).collect()))
+            .child_if(orders.map(|o| o.more).filter(|n| *n > 0).map(|n| {
+                l.small(format!("{} more title{}", words::thousands(n as i64), if n == 1 { "" } else { "s" })).key("more-looking")
+            }))
+            .child_if(better)
+            .child_if(strays);
     let news = news(m, l, now);
-    let page = if l.wide {
+    let page = if nothing {
+        // With nothing beside it the news would hang in half the page.
+        col()
+            .w_full()
+            .max_w(720.0)
+            .gap(20.0)
+            .child_if(news.is_none().then(|| l.soft("Search for a film or show to start a download.")))
+            .child_if(news)
+    } else if l.wide {
         row().w_full().gap(72.0).items_start().child(left).child(col().grow(1.0).flex_basis(0.0).shrink().child_if(news))
     } else {
         // Growing from nothing only means something in a row.
@@ -150,8 +144,14 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 
 // ---- one thing on its way
 
-/// What it is, what is happening with it, and how far it is.
+/// What it is, and how it is.
 fn about(l: &Look, o: &Order, whole: bool, asks: bool) -> El {
+    let name = text(o.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate();
+    col().grow(1.0).shrink().gap(3.0).child(name).child(state(l, o, whole, asks))
+}
+
+/// Which part of it this is, what is happening with it, and how far it is.
+pub fn state(l: &Look, o: &Order, whole: bool, asks: bool) -> El {
     let moving = matches!(o.status, Status::Fetching | Status::Filing);
     // What is in the way matters more than how long it would take without it.
     let mut said = match (&o.snag, o.left_s) {
@@ -161,11 +161,11 @@ fn about(l: &Look, o: &Order, whole: bool, asks: bool) -> El {
     };
     // Once all of it is here it is checked, repaired and unpacked, and the words say which.
     if whole && o.status == Status::Fetching && o.snag.is_none() && o.got < o.bytes {
-        said = format!("{said}, {} of {}", words::space(o.got), words::space(o.bytes));
-        said.extend(o.rate.map(|rate| format!(", {}", words::speed(rate))));
+        said = format!("{said} · {} of {}", words::space(o.got), words::space(o.bytes));
+        said.extend(o.rate.map(|rate| format!(" · {}", words::speed(rate))));
     }
     let trouble = asks || o.snag.as_ref().is_some_and(|s| s.cause != Cause::Turn);
-    let mut out = col().grow(1.0).shrink().gap(3.0).child(text(o.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate());
+    let mut out = col().w_full().gap(3.0);
     if let Some(label) = &o.label {
         out = out.child(l.small(words::label(label)));
     }
@@ -228,19 +228,19 @@ fn under(l: &Look) -> El {
 }
 fn page_of(l: &Look, title: &TitleRef) -> El {
     let id = title.id;
-    Button::new("page", "Open its page", Loud::Soft)
+    Button::new("page", "Open", Loud::Soft)
         .small()
-        .label(format!("Open its page: {}", title.title))
+        .label(format!("Open {}", title.title))
         .go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
 }
 /// The way to what an order waits for, when only the owner can say it.
 pub fn answer(m: &Model, l: &Look, o: &Order, what: &str) -> Option<El> {
     let q = m.question_about(o)?;
     let words = match q.kind {
-        Doubt::Password => "Give the password",
-        Doubt::Spoilt => "Say whether to go on",
+        Doubt::Password => "Enter password",
+        Doubt::Spoilt => "Answer",
         Doubt::Downloads | Doubt::Unread => return None,
-        _ => "Say which episode it is",
+        _ => "Choose episode",
     };
     let key = q.key();
     let button = Button::new("answer", words, Loud::Main).small().label(format!("{words}: {what}"));
@@ -249,9 +249,9 @@ pub fn answer(m: &Model, l: &Look, o: &Order, what: &str) -> Option<El> {
 /// To the list of copies of a unit.
 fn choose(l: &Look, title: &TitleRef, unit: u64, what: &str) -> El {
     let id = title.id;
-    Button::new("choose", "Choose one myself", Loud::Soft)
+    Button::new("choose", "Choose copy", Loud::Soft)
         .small()
-        .label(format!("Choose one myself: {what}"))
+        .label(format!("Choose copy: {what}"))
         .go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Copies(id, unit), tx))
 }
 
@@ -275,43 +275,35 @@ fn whole(m: &Model, l: &Look, o: &Order) -> El {
                 .go(l, move |m: &mut Model, tx: &mut Tx| m.drop_order(&id, next, tx))
         };
         out = out.child(
-            under(l).child(l.small(went(m, o, &since)).child_quiet(l, &o.name)).child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(8.0)
-                    .child(button("another", "Try another copy", true))
-                    .child(choose(l, &o.title, o.unit, &what))
-                    .child(button("stop", "Stop", false))
-                    .child(page_of(l, &o.title)),
-            ),
+            under(l)
+                .child(facts(l, [("Downloader", grabber(m, o)), ("Started", words::capital(&since)), ("Upload", o.name.clone())]))
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(8.0)
+                        .child(button("another", "Try another copy", true))
+                        .child(choose(l, &o.title, o.unit, &what))
+                        .child(button("stop", "Stop", false))
+                        .child(page_of(l, &o.title)),
+                ),
         );
     }
     out
 }
 
-/// Who fetches it, and since when.
-fn went(m: &Model, o: &Order, since: &str) -> String {
+/// Who fetches it.
+fn grabber(m: &Model, o: &Order) -> String {
     let own = m.health.value.iter().flat_map(|h| &h.connections).any(|c| c.name == o.grabber && c.part == super::connecting::OWN);
-    if own { format!("arrtery began with it {since}.") } else { format!("It went to {} {since}.", o.grabber) }
-}
-
-trait Quiet {
-    fn child_quiet(self, l: &Look, name: &str) -> El;
-}
-impl Quiet for El {
-    /// The same line, and under it the name something was posted under, for those who read such names.
-    fn child_quiet(self, l: &Look, name: &str) -> El {
-        col().w_full().gap(2.0).child(self).child(l.small(name.to_owned()))
-    }
+    if own { "arrtery".into() } else { o.grabber.clone() }
 }
 
 fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
     let key = n.key();
     let what = words::in_full(&n.title, n.label.as_deref());
     let mut said = vec![n.said.clone()];
-    said.extend(n.next_try.map(|at| format!("Next look {}", words::until(at, m.clock, now))));
-    let said = words::sentences(&said);
+    said.extend(n.next_try.map(|at| format!("Next search {}", words::until(at, m.clock, now))));
+    let said = words::side_by_side(&said);
     let mut words = col().grow(1.0).shrink().gap(3.0).child(text(n.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate());
     if let Some(label) = &n.label {
         words = words.child(l.small(words::label(label)));
@@ -324,9 +316,9 @@ fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
         if n.title.kind == Kind::Film {
             let unit = n.unit;
             ways = ways.child(
-                Button::new("stop", "Stop looking", Loud::Soft)
+                Button::new("stop", "Stop", Loud::Soft)
                     .small()
-                    .label(format!("Stop looking: {what}"))
+                    .label(format!("Stop: {what}"))
                     .go(l, move |m: &mut Model, tx: &mut Tx| m.stop_looking(unit, tx)),
             );
         }
@@ -340,17 +332,14 @@ fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
 impl Model {
     fn settle_suggestion(&mut self, id: u64, yes: bool, tx: &mut Tx) {
         let Some(it) = self.suggestions.value.iter().flat_map(|s| &s.suggestions).find(|s| s.id == id) else { return };
-        let said = if yes { "Getting it. The one you have stays until it is here." } else { "Good. It stays as it is." };
+        let said = if yes { "Replacing" } else { "Kept" };
         self.settle::<Suggestions>(it.key(), said.into(), asks::settle_suggestion(id, yes), |_| {}, tx);
     }
 }
 
-/// How sharp and how large a copy is.
+/// "720p · 2.1 GB".
 fn copied(c: &Copied) -> String {
-    match c.look {
-        crate::api::types::Look::Other => words::space(c.bytes),
-        look => format!("{}, {}", words::look(look), words::space(c.bytes)),
-    }
+    format!("{} · {}", words::look(c.look), words::space(c.bytes))
 }
 
 /// Copies that would be better than what is here. Nothing waits for these, so they are no question on the front page.
@@ -361,7 +350,7 @@ fn better(m: &Model, l: &Look) -> Option<El> {
     }
     let open = m.hand.is_open("better");
     let shown = if open { all.len() } else { FEW };
-    let mut list = col().role("list").label("Could be better").w_full();
+    let mut list = col().role("list").label("Better copies").w_full();
     for s in all.iter().take(shown) {
         let (id, key, what) = (s.id, s.key(), words::in_full(&s.title, s.label.as_deref()));
         let button = |key: &'static str, words: &'static str, loud: Loud, yes: bool| {
@@ -374,13 +363,14 @@ fn better(m: &Model, l: &Look) -> Option<El> {
         if let Some(label) = &s.label {
             about = about.child(l.small(words::label(label)));
         }
-        about = about.child(l.body(s.said.clone())).child(l.small(format!("{} now. {} instead.", copied(&s.now), copied(&s.then))));
+        let mut lines = vec![("Now", copied(&s.now)), ("Instead", copied(&s.then))];
         // What is deleted is said before anybody presses.
-        about = about.child_if(match s.goes.as_slice() {
-            [] => None,
-            [one] => Some(l.small(format!("Then “{one}” is deleted.")).wrap_anywhere()),
-            all => Some(l.small(format!("Then the {} files you have now are deleted.", all.len()))),
-        });
+        match s.goes.as_slice() {
+            [] => {}
+            [one] => lines.push(("Deletes", one.clone())),
+            all => lines.push(("Deletes", words::count(all.len() as i64, "file"))),
+        }
+        about = about.child_if((!s.said.is_empty()).then(|| l.body(s.said.clone()))).child(facts(l, lines));
         list = list.child(hair(l)).child(
             col()
                 .key(key.clone())
@@ -398,12 +388,12 @@ fn better(m: &Model, l: &Look) -> Option<El> {
                         .pl(if l.wide { 68.0 } else { 0.0 })
                         .flex_wrap()
                         .gap(8.0)
-                        .child(button("yes", "Replace it", Loud::Main, true))
-                        .child(button("no", "Keep what I have", Loud::Soft, false)),
+                        .child(button("yes", "Replace", Loud::Main, true))
+                        .child(button("no", "Keep", Loud::Soft, false)),
                 ),
         );
     }
-    let mut out = col().key("better").w_full().gap(18.0).child(l.heading("Could be better")).child(list.child(hair(l)));
+    let mut out = col().key("better").w_full().gap(18.0).child(l.heading("Better copies")).child(list.child(hair(l)));
     if all.len() > shown {
         let more = Button::new("more", format!("All {}", all.len()), Loud::Soft).small();
         out = out.child(row().child(more.go(l, |m: &mut Model| m.hand.turn("better"))));
@@ -418,12 +408,10 @@ fn strays(m: &Model, l: &Look) -> Option<El> {
     let all: Vec<&Stray> = m.strays.value.iter().flat_map(|s| &s.strays).filter(|s| !m.gone.contains(&s.key())).collect();
     let first = all.first()?;
     let one = all.iter().all(|s| s.grabber == first.grabber);
-    let head = if one { format!("Found in {}", first.grabber) } else { "Found in your downloaders".into() };
+    let head = if one { format!("Found in {}", first.grabber) } else { "Found in downloaders".into() };
     let open = m.hand.is_open("strays");
     let shown = if open { all.len() } else { FEW };
-    let words = "They are finished, and arrtery did not ask for them.";
-    let mut out =
-        col().key("strays").w_full().gap(18.0).child(col().w_full().gap(4.0).child(l.heading(head.clone())).child(l.small(words)));
+    let mut out = col().key("strays").w_full().gap(18.0).child(l.heading(head.clone()));
     let mut list = col().role("list").label(head).w_full();
     for it in all.iter().take(shown) {
         list = list.child(hair(l)).child(stray(m, l, it));
@@ -481,15 +469,15 @@ fn stray(m: &Model, l: &Look, s: &Stray) -> El {
                 .pl(if l.wide { 68.0 } else { 0.0 })
                 .flex_wrap()
                 .gap(8.0)
-                .child_if(s.can_file.then(|| button("file", "Put it in the library", true)))
+                .child_if(s.can_file.then(|| button("file", "Add to library", true)))
                 .child_if(s.title.is_none().then(|| {
                     let id = s.id.clone();
-                    Button::new("open", "Say what it is", Loud::Main)
+                    Button::new("open", "Identify", Loud::Main)
                         .small()
-                        .label(format!("Say what it is: {what}"))
+                        .label(format!("Identify: {what}"))
                         .go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Stray(id.clone()), tx))
                 }))
-                .child(button("forget", "Forget it", false)),
+                .child(button("forget", "Ignore", false)),
         )
 }
 
@@ -498,8 +486,9 @@ fn stray(m: &Model, l: &Look, s: &Stray) -> El {
 fn news(m: &Model, l: &Look, now: i64) -> Option<El> {
     let all = match (&m.news.value, &m.news.failed) {
         (Some(all), _) => all,
-        (None, Some(why)) if !why.unbuilt() => {
-            return Some(col().key("news").w_full().gap(16.0).child(l.heading("What happened")).child(missing(l, Some(why))));
+        // When nothing here could be read, the other column says so.
+        (None, Some(why)) if !why.unbuilt() && m.orders.value.is_some() => {
+            return Some(col().key("news").w_full().gap(16.0).child(l.heading("Recent")).child(missing(l, Some(why))));
         }
         _ => return None,
     };
@@ -508,7 +497,7 @@ fn news(m: &Model, l: &Look, now: i64) -> Option<El> {
     }
     let open = m.hand.is_open("news");
     let shown = if open { all.news.len() } else { NEWS };
-    let mut out = col().key("news").w_full().gap(20.0).child(l.heading("What happened"));
+    let mut out = col().key("news").w_full().gap(20.0).child(l.heading("Recent"));
     let mut under = String::new();
     let mut list = col();
     for item in all.news.iter().take(shown) {
@@ -524,7 +513,7 @@ fn news(m: &Model, l: &Look, now: i64) -> Option<El> {
     }
     out = out.child(list);
     if all.news.len() > shown || all.next.is_some() {
-        let more = Button::new("more", "Further back", Loud::Soft).small().busy(m.news.asking && open);
+        let more = Button::new("more", "Older", Loud::Soft).small().busy(m.news.asking && open);
         out = out.child(row().child(more.go(l, |m: &mut Model| {
             if m.hand.is_open("news") || m.news.value.as_ref().is_some_and(|n| n.news.len() <= NEWS) {
                 m.more_news();

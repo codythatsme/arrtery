@@ -59,19 +59,19 @@ fn pick(all: Vec<arrtery.Earned>, given: Map<str, std.json.Value>) -> Option<arr
     all.get_cloned(0)
 }
 
-fn door_gone() -> No { No { status: 404, code: "door_gone", said: "arrtery does not remember that sign-in any more. Begin again." } }
+fn door_gone() -> No { No { status: 404, code: "door_gone", said: "Sign-in expired. Start again." } }
 
-pub fn open_door(req: http.Request, home: str, world: str) -> http.Response needs { native.Db, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+pub fn open_door(req: http.Request, home: str, mock: str) -> http.Response needs { native.Db, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
     let id = body_of<WhichPart>(req)?.part
     let part = part_of(id) ?? { fail bad("part", "arrtery knows nothing called \"$id\".") }
-    if !part.sign_in { fail bad("part", "${part.name} has no sign-in of its own. Fill in its settings instead.") }
+    if !part.sign_in { fail bad("part", "${part.name} has no sign-in. Enter its settings.") }
     let kit = kit_for(part.id, Map.new(), home)?
     let word = knock_within(TRY_S, part.id, kit, .Open) catch { s => fail in_trouble(s) }
     let .Opened { door } = word else { fail in_trouble(unknown(part.name)) }
     // Theirs may be a number anybody could guess.
     let ticket = random_text(18)?
     Doors.begin(ticket, part.id, door.ticket, Now.running())
-    answer(DoorSaid { url: in_world(world, door.url), ticket })
+    answer(DoorSaid { url: in_mock(mock, door.url), ticket })
 }
 
 /// The app asks this every other second while the other page is open.

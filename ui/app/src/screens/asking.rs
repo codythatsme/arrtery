@@ -50,13 +50,13 @@ impl Model {
         self.asking.busy = true;
         let (what, how_much) = (whole.found.clone(), self.asking.how_much.unwrap_or(HowMuch::All));
         let quality = self.asking.quality.filter(|q| Some(*q) != self.usual(what.kind));
-        let (title, from) = (what.title.clone(), self.route.clone());
+        let from = self.route.clone();
         self.tell(
             asks::ask_for(&what, how_much, quality),
             move |m, asked, tx| {
                 m.asking.busy = false;
                 m.finds.forget();
-                m.say(format!("{title} is on the list."), tx);
+                m.say("Added", tx);
                 m.go_from(&from, Route::Title(asked.id), tx);
             },
             |m| m.asking.busy = false,
@@ -79,9 +79,7 @@ pub fn also(m: &Model, l: &Look) -> Option<El> {
     if others.len() > names.len() {
         names.push(format!("{} more", words::thousands((others.len() - names.len()) as i64)));
     }
-    let (are, show, words) = if others.len() == 1 { ("is", "it", "Hide it") } else { ("are", "them", "Hide them") };
-    let first = m.hand.is_open(FIRST);
-    let words = if first { words.to_owned() } else { format!("Show {show}") };
+    let words = if m.hand.is_open(FIRST) { "Hide" } else { "Show" };
     Some(
         row()
             .key("also")
@@ -89,12 +87,18 @@ pub fn also(m: &Model, l: &Look) -> Option<El> {
             .max_w(720.0)
             .gap(16.0)
             .items_center()
-            .child(l.soft(format!("{} {are} not in your library.", words::listed(&names))).grow(1.0).shrink())
-            .child(Button::new("show", words, Loud::Soft).small().go(l, |m: &mut Model| m.hand.turn(FIRST))),
+            .child(l.soft(format!("Not in your library: {}", words::listed(&names))).grow(1.0).shrink())
+            .child(
+                Button::new("show", words, Loud::Soft)
+                    .small()
+                    .label(format!("{words} other titles"))
+                    .go(l, |m: &mut Model| m.hand.turn(FIRST)),
+            ),
     )
 }
 /// Those stand before the library, because somebody wants to see them.
 pub const FIRST: &str = "beyond-first";
+const OTHERS: &str = "Other titles";
 
 /// Below the library: everything else there is by those words.
 pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<El> {
@@ -106,11 +110,11 @@ pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<E
     let head = |words: &str| l.heading(words.to_owned());
     let Some(finds) = &m.finds.value else {
         return Some(match &m.finds.failed {
-            Some(why) => out.child(head("Everything there is")).child(notice(l, "find-failed", None, &why.said())),
-            None => out.child(head("Everything there is")).child(looking(l)),
+            Some(why) => out.child(head(OTHERS)).child(notice(l, "find-failed", None, &why.said())),
+            None => out.child(head(OTHERS)).child(looking(l)),
         });
     };
-    out = out.child(head("Everything there is"));
+    out = out.child(head(OTHERS));
     if let Some(snag) = &finds.snag {
         // Where it can be mended, when it is something of the owner's.
         out = out.child(match super::settings::whose_snag(m, snag) {
@@ -123,13 +127,16 @@ pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<E
         finds.found.iter().filter(|f| !m.titles.value.iter().flat_map(|t| &t.titles).any(|t| Some(t.title.id) == f.id)).collect();
     if shown.is_empty() && !finds.looking {
         if finds.snag.is_none() {
-            let more = if finds.found.is_empty() { "Check the spelling, or try fewer words." } else { "You have it already." };
-            let nothing = if m.titles.value.as_ref().is_some_and(|t| t.total > 0) { "Nothing else" } else { "Nothing" };
-            out = out.child(empty(l, &format!("{nothing} is called \u{201c}{words}\u{201d}"), more));
+            let message = if m.titles.value.as_ref().is_some_and(|titles| titles.total > 0) {
+                "No other matches"
+            } else {
+                "No matches. Check the spelling or try fewer words."
+            };
+            out = out.child(empty(l, message));
         }
         return Some(out);
     }
-    let mut grid = col().key("found").role("list").label("Everything there is").w_full().gap(gap);
+    let mut grid = col().key("found").role("list").label(OTHERS).w_full().gap(gap);
     for line in shown.chunks(columns.max(1)) {
         grid = grid.child(row().w_full().gap(gap).items_start().children(line.iter().map(|f| tile(m, l, f, w)).collect::<Vec<_>>()));
     }
@@ -138,14 +145,7 @@ pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<E
 }
 
 fn looking(l: &Look) -> El {
-    row()
-        .key("looking")
-        .role("status")
-        .h(40.0)
-        .gap(12.0)
-        .items_center()
-        .child(dots(l.c.soft))
-        .child(l.soft("Looking through everything there is").shrink())
+    row().key("looking").role("status").h(40.0).gap(12.0).items_center().child(dots(l.c.soft)).child(l.soft("Searching").shrink())
 }
 
 /// Where a found one leads: to its page when we have it, else to what it is and how to ask.
@@ -230,8 +230,8 @@ pub fn found(m: &Model, l: &Look, now: i64) -> El {
     // Somebody else may have asked for it meanwhile.
     let (ask, main) = match f.id {
         Some(id) => {
-            let open = Button::new("main", "Open it", Loud::Main).full(!l.wide);
-            (l.soft("This is on the list already."), open.go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx)))
+            let open = Button::new("main", "Open", Loud::Main).full(!l.wide);
+            (l.soft(state_of(f)), open.go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx)))
         }
         None => {
             let button = ask_button(m, l, whole);
@@ -288,18 +288,18 @@ fn how_large(m: &Model, whole: &FoundWhole) -> Option<u64> {
 /// It does not fit. That is said right above the button that asks for it.
 fn no_room(m: &Model, l: &Look, whole: &FoundWhole) -> Option<El> {
     let free = m.folder(whole.found.kind)?.free_bytes?;
-    let said = format!("Its disk has {} free. Make room there, ask for less of it, or choose a smaller size.", words::space(free));
-    how_large(m, whole).filter(|bytes| *bytes > free).map(|_| notice(l, "full", Some("That does not fit"), &said))
+    let said = format!("{} free", words::space(free));
+    how_large(m, whole).filter(|bytes| *bytes > free).map(|_| notice(l, "full", Some("Does not fit"), &said))
 }
 
 fn ask_button(m: &Model, l: &Look, whole: &FoundWhole) -> El {
-    let words = match (whole.found.kind, m.asking.how_much.unwrap_or(HowMuch::All)) {
-        (Kind::Show, HowMuch::New) => "Get new episodes".to_owned(),
-        (Kind::Show, HowMuch::Season(n)) => format!("Get season {n}"),
-        (Kind::Show, _) => "Get all of it".into(),
-        _ => "Get this film".into(),
-    };
-    Button::new("main", words, Loud::Main).full(!l.wide).busy(m.asking.busy).go(l, |m: &mut Model| m.ask_for()).default_button()
+    let label = format!("Get {}", whole.found.title);
+    Button::new("main", "Get", Loud::Main)
+        .label(label)
+        .full(!l.wide)
+        .busy(m.asking.busy)
+        .go(l, |m: &mut Model| m.ask_for())
+        .default_button()
 }
 
 fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
@@ -311,45 +311,38 @@ fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
         let answer = |key: String, words: String, is: HowMuch| {
             chip(l, key, words, how_much == is, move |m: &mut Model| m.asking.how_much = Some(is))
         };
-        let mut answers = vec![answer("all".into(), "Everything".into(), HowMuch::All)];
+        let mut answers = vec![answer("all".into(), "All".into(), HowMuch::All)];
         if !whole.ended {
-            answers.push(answer("new".into(), "Only new episodes".into(), HowMuch::New));
+            answers.push(answer("new".into(), "New only".into(), HowMuch::New));
         }
         if seasons.len() > 1 {
             answers.extend(
                 seasons.iter().map(|s| answer(format!("season-{}", s.number), format!("Season {}", s.number), HowMuch::Season(s.number))),
             );
         }
-        out = out.child(col().w_full().gap(12.0).child(l.heading("How much of it?")).child(chips("How much of it", answers)));
+        out = out.child(col().w_full().gap(12.0).child(l.heading("Episodes")).child(chips("Episodes", answers)));
     }
     if let (Some(q), Some(usual)) = (&m.quality.value, m.usual(f.kind)) {
         let choice = m.asking.quality.unwrap_or(usual);
-        let mut said = format!("In {}.", look_and_size(choice));
+        let mut said = look_and_size(choice);
         if let Some(bytes) = how_large(m, whole) {
             let each = if f.kind == Kind::Show && how_much == HowMuch::New { " an episode" } else { "" };
-            said = format!("In {}, about {}{each}.", look_and_size(choice), words::space(bytes));
+            said = format!("{said} · about {}{each}", words::space(bytes));
         }
         let mut line = row().w_full().gap(12.0).items_center().child(l.body(said).grow(1.0).shrink());
         if !m.asking.open {
             line = line.child(
-                Button::new("change", "Change", Loud::Soft)
-                    .small()
-                    .label("Change how good it should look")
-                    .go(l, |m: &mut Model| m.asking.open = true),
+                Button::new("change", "Change", Loud::Soft).small().label("Change quality").go(l, |m: &mut Model| m.asking.open = true),
             );
         }
         out = out.child(line);
         if m.asking.open {
-            out = out.child(weigh(l, q, "Just for this one", choice, None, |m: &mut Model, now| m.asking.quality = Some(now)));
+            out = out.child(weigh(l, q, "Quality", choice, None, |m: &mut Model, now| m.asking.quality = Some(now)));
         }
     }
     let today = m.clock.local(now);
     let today = format!("{:04}-{:02}-{:02}", today.year, today.month, today.day);
     // Its year alone would not say that there is nothing to fetch yet.
-    let later = f
-        .out
-        .as_ref()
-        .filter(|out| **out > today)
-        .map(|day| l.soft(format!("It comes out {}. arrtery gets it as soon as it is there.", words::on(day, m.clock, now))));
+    let later = f.out.as_ref().filter(|out| **out > today).map(|day| l.soft(format!("Out {}", words::on(day, m.clock, now))));
     out.child_if(later)
 }

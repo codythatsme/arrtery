@@ -16,17 +16,17 @@ impl Model {
         let Some(t) = self.title.get_mut(&id).and_then(|t| t.value.as_mut()) else { return };
         let was = t.want.clone();
         let (word, said) = match how_much {
-            HowMuch::All => ("all", "On the list.".to_owned()),
-            HowMuch::New => ("new", "Only what comes out from now on.".into()),
-            HowMuch::None => ("none", "arrtery stops looking. What is here stays.".into()),
-            HowMuch::Season(n) => (was.as_str(), format!("Season {n} is on the list.")),
-            HowMuch::Unit(_) => (was.as_str(), "On the list.".into()),
-            HowMuch::Without(_) => (was.as_str(), "arrtery stops looking for this one.".into()),
+            HowMuch::All => ("all", "Added"),
+            HowMuch::New => ("new", "Saved"),
+            HowMuch::None => ("none", "Stopped"),
+            HowMuch::Season(_) => (was.as_str(), "Added"),
+            HowMuch::Unit(_) => (was.as_str(), "Added"),
+            HowMuch::Without(_) => (was.as_str(), "Stopped"),
         };
         t.want = word.to_owned();
         self.say(said, tx);
         let before = match how_much {
-            HowMuch::Without(unit) => self.unit_says(id, unit, Status::Unwanted, "You let it go").map(|u| (unit, u)),
+            HowMuch::Without(unit) => self.unit_says(id, unit, Status::Unwanted, "Stopped").map(|u| (unit, u)),
             _ => None,
         };
         self.tell(
@@ -44,7 +44,7 @@ impl Model {
     }
 
     fn want_early(&mut self, id: u64, tx: &mut Tx) {
-        self.say("arrtery looks for it from now on.", tx);
+        self.say("Searching", tx);
         self.tell(asks::want_early(id), move |m, _, _| m.fetch_title(id), |_| {});
     }
 
@@ -83,7 +83,7 @@ impl Model {
             self.fetch_title(id);
             return;
         };
-        self.say("Stopped. Nothing you have is touched.", tx);
+        self.say("Stopped", tx);
         let was = self.unit_says(id, unit, Status::Unwanted, "Stopped");
         let key = format!("order-{order}");
         self.gone.insert(key.clone());
@@ -103,10 +103,10 @@ impl Model {
     }
 
     fn another(&mut self, id: u64, unit: u64, here: bool, tx: &mut Tx) {
-        let words = if here { "Looking for another. The one you have stays until it is here." } else { "Trying another one." };
+        let words = if here { "Searching" } else { "Trying another" };
         self.say(words, tx);
         // One that is here stays as it is until the other one has come.
-        let was = if here { None } else { self.unit_says(id, unit, Status::Wanted, "Looking for another copy") };
+        let was = if here { None } else { self.unit_says(id, unit, Status::Wanted, "Searching for another copy") };
         self.tell(asks::another(unit), move |m, _, _| m.fetch_title(id), move |m| m.unit_was(id, unit, was));
     }
 }
@@ -123,7 +123,8 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
 
     let mut facts: Vec<String> = t.title.year.iter().map(u32::to_string).collect();
     facts.push(match t.title.kind {
-        Kind::Show => format!("Show, {} episodes", if t.minutes > 0 { words::length(t.minutes) } else { "short".into() }),
+        Kind::Show if t.minutes > 0 => format!("Show · {}", words::length(t.minutes)),
+        Kind::Show => "Show".into(),
         _ => {
             if t.minutes > 0 {
                 words::length(t.minutes)
@@ -133,7 +134,7 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
         }
     });
     if !t.asked_by.is_empty() {
-        facts.push(format!("asked for by {}", words::listed(&t.asked_by)));
+        facts.push(format!("requested by {}", words::listed(&t.asked_by)));
     }
     let lead = col().w_full().gap(10.0).child(l.voice(t.title.title.clone())).child(l.soft(facts.join(" · ")));
     let about = l.body(t.about.clone()).max_w(TEXT);
@@ -198,18 +199,17 @@ pub fn art(m: &Model, l: &Look, title: &TitleRef, w: f32) -> El {
 /// What concerns all of it, and is not needed every day.
 fn more(l: &Look, t: &TitleDetail) -> El {
     let id = t.title.id;
-    let all = if t.title.kind == Kind::Film { "films" } else { "shows" };
     let choice = look_and_size(Choice { look: t.quality.look, size: t.quality.size });
-    let quality = if t.quality.own { format!("{choice}, only for this one") } else { format!("{choice}, like all {all}") };
-    let files =
-        if t.bytes > 0 { format!("With or without its files, {}", words::space(t.bytes)) } else { "It has no files yet".to_owned() };
+    let quality = if t.quality.own { format!("{choice} · custom") } else { choice };
+    let files = (t.bytes > 0).then(|| words::space(t.bytes));
     let seen = t.here > 0 || t.unit.iter().chain(t.seasons.iter().flat_map(|s| &s.units)).any(|u| !u.watched_by.is_empty());
-    let line = |key: &'static str, name: &str, second: String, to: Route| {
+    let line = |key: &'static str, name: &str, second: Option<String>, to: Route| {
+        let label = second.as_ref().map_or_else(|| name.to_owned(), |second| format!("{name}. {second}"));
         col().key(key).w_full().child(hair(l)).child(
             row()
                 .key("open")
                 .role("link")
-                .label(format!("{name}. {second}"))
+                .label(label)
                 .w_full()
                 .gap(12.0)
                 .py(13.0)
@@ -220,7 +220,7 @@ fn more(l: &Look, t: &TitleDetail) -> El {
                 .press_scale(0.99)
                 .motion(motion::TOUCH)
                 .on_press(move |m: &mut Model, tx: &mut Tx| m.go(to.clone(), tx))
-                .child(col().grow(1.0).shrink().gap(1.0).child(l.body(name)).child(l.small(second)))
+                .child(col().grow(1.0).shrink().gap(1.0).child(l.body(name)).child_if(second.map(|second| l.small(second))))
                 .child(sign(&icons::ONWARD, 18.0, l.c.soft)),
         )
     };
@@ -228,20 +228,14 @@ fn more(l: &Look, t: &TitleDetail) -> El {
         .key("more")
         .w_full()
         .max_w(TEXT)
-        .child(line("quality", "How good it should look", quality, Route::TitleQuality(id)))
-        .child(line("languages", "Which subtitles it should have", super::subtitles::in_short(t), Route::TitleLanguages(id)))
-        .child_if(
-            seen.then(|| line("watched", "Who watched it", "And when, and how far they got".into(), Route::Watching(Whose::Title(id)))),
-        )
+        .child(line("quality", "Quality", Some(quality), Route::TitleQuality(id)))
+        .child(line("languages", "Subtitles", Some(super::subtitles::in_short(t)), Route::TitleLanguages(id)))
+        .child_if(seen.then(|| line("watched", "History", None, Route::Watching(Whose::Title(id)))))
         .child_if((!t.folders.is_empty()).then(|| {
-            let second = if t.title.kind == Kind::Film {
-                "When arrtery took another film for this one"
-            } else {
-                "When arrtery took another show for this one"
-            };
-            line("not-it", "It is something else", second.into(), Route::TitleNotIt(id))
+            let words = if t.title.kind == Kind::Film { "Wrong film" } else { "Wrong show" };
+            line("not-it", words, None, Route::TitleNotIt(id))
         }))
-        .child(line("remove", "Remove it from the library", files, Route::TitleRemove(id)))
+        .child(line("remove", "Remove", files, Route::TitleRemove(id)))
         .child(hair(l))
 }
 
@@ -258,22 +252,22 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
     let film = t.title.kind == Kind::Film;
     let get: fn(&mut Model, u64, u64, &mut Tx) =
         if film { |m, id, _, tx| m.want(id, HowMuch::All, tx) } else { |m, id, unit, tx| m.want(id, HowMuch::Unit(unit), tx) };
-    let choose = button("choose", "Choose a copy myself", Loud::Soft, |m, id, unit, tx| m.go(Route::Copies(id, unit), tx));
+    let choose = button("choose", "Choose copy", Loud::Soft, |m, id, unit, tx| m.go(Route::Copies(id, unit), tx));
     let mut out = row().key("ways").w_full().flex_wrap().gap(8.0);
     match u.status {
         Status::Unwanted => {
-            out = out.child(button("get", if film { "Get this film" } else { "Get this one" }, Loud::Main, get)).child(choose);
+            out = out.child(button("get", "Get", Loud::Main, get)).child(choose);
         }
         // Some things can be had before the day they come out.
         Status::NotOut if film => {
-            out = out.child(button("early", "Look for it already", Loud::Soft, |m, id, _, tx| m.want_early(id, tx))).child(choose);
+            out = out.child(button("early", "Search now", Loud::Soft, |m, id, _, tx| m.want_early(id, tx))).child(choose);
         }
         Status::NotOut => {}
         Status::Wanted => {
             out = out.child(choose);
             out = out.child(button(
                 "stop",
-                "Stop looking",
+                "Stop",
                 Loud::Soft,
                 if film { |m, id, _, tx| m.want(id, HowMuch::None, tx) } else { |m, id, unit, tx| m.want(id, HowMuch::Without(unit), tx) },
             ));
@@ -295,7 +289,7 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
                     .child(choose);
             }
             if !film {
-                out = out.child(button("other", "It is another episode", Loud::Soft, |m, _, unit, _| {
+                out = out.child(button("other", "Wrong episode", Loud::Soft, |m, _, unit, _| {
                     m.naming = Default::default();
                     m.hand.turn_only(&["other-"], &format!("other-{unit}"));
                 }));
@@ -303,7 +297,7 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
         }
         // The file is out of sight because its folder is, so that is where to look.
         Status::Suspect => {
-            out = out.child(button("folders", "Look at the folders", Loud::Soft, |m, _, _, tx| m.go(Route::Setting(Corner::Folders), tx)));
+            out = out.child(button("folders", "Check folders", Loud::Soft, |m, _, _, tx| m.go(Route::Setting(Corner::Folders), tx)));
         }
         Status::Other => {}
     }
@@ -319,16 +313,10 @@ fn unsure(m: &Model, l: &Look, t: &TitleDetail) -> Option<El> {
     let d = t.unsure.first()?;
     let many: usize = t.unsure.iter().map(|d| d.videos.len()).sum();
     let key = super::videos::key(t.title.id, d.season);
-    let title = if many == 1 {
-        "One video needs a word from you".to_owned()
-    } else {
-        format!("{} videos need a word from you", words::capital(&words::number(many)))
-    };
-    let said = "They may be other episodes than their names say. The files stay where they are and keep their names.";
-    let said =
-        if many == 1 { "It may be another episode than its name says. The file stays where it is and keeps its name." } else { said };
+    let title = super::videos::unclear(many as u64);
+    let said = words::count(many as i64, "video");
     Some(
-        notice(l, "which", Some(&title), said)
+        notice(l, "which", Some(title), &said)
             .max_w(TEXT)
             .role("link")
             .label(format!("{title}. {said}"))
@@ -357,12 +345,7 @@ fn which(m: &Model, l: &Look, title: u64, u: &Unsure) -> El {
         .w_full()
         .max_w(TEXT)
         .gap(12.0)
-        .child(notice(
-            l,
-            "which",
-            Some("Which episode is this?"),
-            &format!("{}\n{}\nThe file stays where it is and keeps its name.", u.said, u.name),
-        ))
+        .child(notice(l, "which", Some(super::videos::unclear(1)), &format!("{}\n{}", u.said, u.name)))
         .child(answers)
 }
 
@@ -382,17 +365,18 @@ pub fn which_episode(
     let mut all = Vec::new();
     for c in could_be {
         let label = words::label(&c.label);
-        let here = if c.here { "You have this one already, and keep both" } else { "Not here yet" };
-        let (first, second) = match &c.title {
-            Some(name) => (name.clone(), format!("{label}. {here}")),
-            None => (label, here.to_owned()),
+        let here = c.here.then(|| "In library, keeps both".to_owned());
+        let (first, second) = match (&c.title, here) {
+            (Some(name), Some(here)) => (name.clone(), Some(words::side_by_side(&[label, here]))),
+            (Some(name), None) => (name.clone(), Some(label)),
+            (None, here) => (label, here),
         };
-        all.push(parts::answer(l, format!("is-{}", c.unit), &first, Some(&second), press(vec![c.unit])));
+        all.push(parts::answer(l, format!("is-{}", c.unit), &first, second.as_deref(), press(vec![c.unit])));
     }
     all.extend(others);
     let none = if could_be.len() > 1 { "None of these" } else { "Something else" };
-    all.push(parts::answer(l, "is-none", none, Some("arrtery leaves it alone"), press(vec![])));
-    parts::answers(l, "Which episode is this?", all)
+    all.push(parts::answer(l, "is-none", none, None, press(vec![])));
+    parts::answers(l, "Episodes", all)
 }
 
 pub fn back(l: &Look) -> El {
@@ -405,14 +389,9 @@ fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
     let out = t.unit.iter().filter(|_| t.status == Status::NotOut).find_map(|u| u.airs.as_deref());
     let said = t.said.clone().unwrap_or_else(|| match (t.status, t.title.kind) {
         (Status::NotOut, _) if out.is_some() => {
-            format!("Comes out {}. arrtery gets it as soon as it is there", words::on(out.unwrap_or_default(), m.clock, now))
+            format!("Out {}", words::on(out.unwrap_or_default(), m.clock, now))
         }
-        (Status::Here, Kind::Show) if !t.unsure.is_empty() => {
-            let one = t.unsure.iter().map(|d| d.videos.len()).sum::<usize>() == 1;
-            format!("Every episode so far is here, and {} nobody can place", if one { "one video" } else { "some videos" })
-        }
-        (Status::Here, Kind::Show) => "Every episode so far is here".into(),
-        (Status::Here, _) => "Ready to watch".into(),
+        (Status::Here, Kind::Show) => "Up to date".into(),
         (other, _) => words::status(other).into(),
     });
     let lead = match t.status {
@@ -423,13 +402,13 @@ fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
     };
     let line = row().key("standing").role("status").w_full().gap(10.0).items_center().child(lead).child(l.strong(said).grow(1.0).shrink());
     let answer = if let Some(key) = m.question_about_folder(t).map(Question::key) {
-        let words = "Say whether to fetch it";
+        let words = "Answer";
         Button::new("answer", words, Loud::Main)
             .small()
             .label(format!("{words}: {}", t.title.title))
             .go(l, move |m: &mut Model, tx: &mut Tx| m.go_ask(key.clone(), tx))
     } else if m.waits_for_folder(t) {
-        let to_folders = Button::new("to-folders", "Look at the folders", Loud::Soft).small();
+        let to_folders = Button::new("to-folders", "Check folders", Loud::Soft).small();
         to_folders.go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Folders), tx))
     } else {
         return line;
@@ -451,7 +430,7 @@ fn another_episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> Option<El>
             .w_full()
             .max_w(TEXT)
             .gap(10.0)
-            .child(l.strong("Which episode is it?"))
+            .child(l.strong("Choose episode"))
             .child(super::naming::all_of(m, l, id, tell, &file.path)),
     )
 }
@@ -460,7 +439,7 @@ fn another_episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> Option<El>
 fn copy(file: &VideoFile) -> String {
     match file.look {
         crate::api::types::Look::Other => words::space(file.bytes),
-        look => format!("{}, {}", words::look(look), words::space(file.bytes)),
+        look => format!("{} · {}", words::look(look), words::space(file.bytes)),
     }
 }
 
@@ -479,14 +458,14 @@ fn spoken(file: &VideoFile) -> Vec<String> {
 fn facts(m: &Model, l: &Look, unit: &Unit, now: i64) -> Option<El> {
     let mut lines: Vec<(&str, String)> = Vec::new();
     if let Some(file) = &unit.file {
-        lines.push(("Copy", copy(file)));
+        lines.push(("File", copy(file)));
         let sound = spoken(file);
         if !sound.is_empty() {
             lines.push(("Sound", words::listed(&sound)));
         }
-        lines.push(("Where", file.path.clone()));
+        lines.push(("Path", file.path.clone()));
     } else if let Some(at) = unit.next_try {
-        lines.push(("Next look", words::until(at, m.clock, now)));
+        lines.push(("Next search", words::until(at, m.clock, now)));
     }
     if !unit.watched_by.is_empty() {
         lines.push(("Watched by", words::listed(&unit.watched_by)));
@@ -525,7 +504,7 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
     let begun = |s: &&Season| s.number > 0 && s.units.iter().any(|u| u.status != Status::NotOut);
     let newest = t.seasons.iter().filter(begun).max_by_key(|s| s.number).or_else(|| t.seasons.iter().max_by_key(|s| s.number));
     let Some(season) = m.season.and_then(|n| t.seasons.iter().find(|s| s.number == n)).or(busy).or(newest) else {
-        return l.soft("No episodes are known yet.");
+        return l.soft("No episodes yet");
     };
     let mut seasons: Vec<&Season> = t.seasons.iter().collect();
     seasons.sort_by_key(|s| s.number);
@@ -547,10 +526,10 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
     let (id, number) = (t.title.id, season.number);
     let rest = (rest > 0).then(|| {
         let words = match (rest == season.units.len(), number) {
-            (true, 0) => "Get the specials".to_owned(),
+            (true, 0) => "Get specials".to_owned(),
             (true, n) if by_days(n) => format!("Get {n}"),
             (true, n) => format!("Get season {n}"),
-            (false, _) => format!("Get the other {rest}"),
+            (false, _) => format!("Get other {rest}"),
         };
         row().child(
             Button::new("get-season", words, Loud::Soft)
@@ -558,11 +537,7 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
                 .go(l, move |m: &mut Model, tx: &mut Tx| m.want(id, HowMuch::Season(number), tx)),
         )
     });
-    let tally = if season.here == season.of {
-        format!("All {} episodes are here", season.of)
-    } else {
-        format!("{} of {} episodes are here", season.here, season.of)
-    };
+    let tally = format!("{} of {} here", season.here, season.of);
     col()
         .w_full()
         .gap(16.0)
@@ -578,27 +553,20 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
 /// Asking for a show and stopping are one question: how much of it.
 fn how_much(l: &Look, t: &TitleDetail) -> El {
     let id = t.title.id;
-    let said = match t.want.as_str() {
-        "all" => "arrtery gets every episode, old and new.",
-        "new" => "arrtery gets what comes out from now on, and leaves the rest.",
-        "none" => "arrtery gets nothing by itself. What is here stays.",
-        _ => "arrtery gets the parts that were asked for.",
-    };
-    let answers =
-        [("all", "Everything", HowMuch::All), ("new", "Only new episodes", HowMuch::New), ("none", "Nothing more", HowMuch::None)]
-            .into_iter()
-            .filter(|(word, ..)| *word != "new" || !t.ended || t.want == "new")
-            .map(|(word, words, how_much)| {
-                chip(l, word, words, t.want == word, move |m: &mut Model, tx: &mut Tx| m.want(id, how_much, tx))
-            });
+    // Then none of the answers is chosen.
+    let parts = !matches!(t.want.as_str(), "all" | "new" | "none");
+    let answers = [("all", "All", HowMuch::All), ("new", "New only", HowMuch::New), ("none", "None", HowMuch::None)]
+        .into_iter()
+        .filter(|(word, ..)| *word != "new" || !t.ended || t.want == "new")
+        .map(|(word, words, how_much)| chip(l, word, words, t.want == word, move |m: &mut Model, tx: &mut Tx| m.want(id, how_much, tx)));
     col()
         .key("how-much")
         .w_full()
         .max_w(TEXT)
         .gap(10.0)
-        .child(l.heading("What arrtery gets"))
-        .child(chips("How much of it", answers.collect::<Vec<_>>()))
-        .child(l.small(said))
+        .child(l.heading("Episodes to get"))
+        .child(chips("Episodes to get", answers.collect::<Vec<_>>()))
+        .child_if(parts.then(|| l.small("Requested parts only")))
 }
 
 /// A show that is on every day is counted by the year, and its episodes go by their day.
@@ -635,10 +603,10 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64, daily: bool
         second.push(format!("Watched by {}", words::listed(&u.watched_by)));
     }
     if let Some(at) = u.next_try {
-        second.push(format!("Next look {}", words::until(at, m.clock, now)));
+        second.push(format!("Next search {}", words::until(at, m.clock, now)));
     }
     if !second.is_empty() {
-        words_of = words_of.child(l.small(words::sentences(&second)));
+        words_of = words_of.child(l.small(words::side_by_side(&second)));
     }
     if let (Status::Fetching, Some(got), Some(of)) = (u.status, u.got, u.bytes.filter(|b| *b > 0)) {
         words_of = words_of.child(el().h(5.0)).child(progress(l, "progress", got as f32 / of as f32, &format!("{} downloaded", u.title)));
@@ -648,7 +616,7 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64, daily: bool
     let label = format!(
         "{}{called}. {}{}",
         if number.is_empty() { String::new() } else { format!("Episode {number}, ") },
-        if second.is_empty() { String::new() } else { format!("{}. ", words::sentences(&second).trim_end_matches('.')) },
+        if second.is_empty() { String::new() } else { format!("{}. ", second.join(". ")) },
         day.filter(|_| u.status == Status::NotOut).unwrap_or_else(|| words::status(u.status).into())
     );
     // Everything about one episode is behind a press on it.

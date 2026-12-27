@@ -84,13 +84,13 @@ fn read_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Slips, Errand
                 // and again waits by itself.
                 let snag = arrtery.Snag { cause, said: said.clone(), until }
                 if is_left_alone(snag) {
-                    store.set_aside(n.id, "$said You can also say yourself what it is.", until, now, n.heard())?
+                    store.set_aside(n.id, "$said", until, now, n.heard())?
                     r.tell(["recognition", "overview"])
                     return true
                 }
                 let ours = cause is .Setup | .Login
                 if !ours && n.tries >= PATIENT_WITH_ONE && answers_others(kind)? {
-                    store.set_aside(n.id, "Looking this one up fails each time, and others are found. $said arrtery tries again every day. You can also say yourself what it is.", now + 86_400, now, n.heard())?
+                    store.set_aside(n.id, "Lookup keeps failing: $said", now + 86_400, now, n.heard())?
                     heard_from(mut r, kind)
                     r.tell(["recognition", "overview"])
                 } else {
@@ -147,9 +147,9 @@ fn finish_first(mut r: Reading) needs { native.Db, Now } fails { native.DbTroubl
     if known + asked + blind == 0 { return }
     // As many as the front page says: titles, however many videos of each are in question.
     let titles = store.asked_titles()?
-    let rest = if titles == 0 { "" } else if titles == 1 { " One title needs a word from you." } else { " $titles titles need a word from you." }
-    let dark = if blind == 0 { "" } else { " $blind ${if blind == 1 { "folder or video" } else { "folders or videos" }} could not be read: Settings says which." }
-    store.tell([core.News { at: now, what: .Here, said: "arrtery went through your folders and knows $known ${if known == 1 { "video" } else { "videos" }}.$rest$dark" }])?
+    let rest = if titles == 0 { "" } else { " · $titles unclear" }
+    let dark = if blind == 0 { "" } else { " · $blind unreadable" }
+    store.tell([core.News { at: now, what: .Here, said: "Library read: $known ${if known == 1 { "video" } else { "videos" }}$rest$dark" }])?
     r.tell(["recognition", "news", "overview"])
 }
 
@@ -183,7 +183,7 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
         let _ = lay_videos(title)?
         return .Some(title)
     }
-    let .Some(f) = store.folio(title)? else { fail arrtery.Snag { cause: .Unclear, said: "A title was taken out while its videos were being looked at." } }
+    let .Some(f) = store.folio(title)? else { fail arrtery.Snag { cause: .Unclear, said: "Title was removed" } }
     // Whatever they call it here, it is this one.
     for name in core.names_here(kind, n.videos) { f.title.aliases.push(arrtery.Alias { title: name.clone() }) }
     let v = core.Volume { title: f.title.clone(), units: f.units.clone() }
@@ -204,7 +204,7 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
         match m.sure {
             .Certain | .Settled if !m.units.is_empty() => placed.push(store.Placed { path: e.path.clone(), units: m.units.clone() })
             .Unsure { said: why } | .No { said: why } => unsure.push(store.Unsure { name: e.path.clone(), said: why.clone(), could_be: v.units.map({ u => u.id }) })
-            _ => unsure.push(store.Unsure { name: e.path.clone(), said: "Nobody can say whether it is this film.", could_be: v.units.map({ u => u.id }) })
+            _ => unsure.push(store.Unsure { name: e.path.clone(), said: "Film unclear", could_be: v.units.map({ u => u.id }) })
         }
     }
     let now = Now.seconds()
@@ -213,7 +213,7 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
         return .None
     }
     if unsure.len() > 0 && n.asked is .None && n.tries == 0 {
-        store.tell([core.News { at: now, what: .Question, said: ended("${videos_named(unsure.map({ u => u.name.clone() }))} may be something else than ${f.title.name.title}, though it lies in its folder. You can say so on its page"), title: .Some(title) }])?
+        store.tell([core.News { at: now, what: .Question, said: "${f.title.name.title}: unclear, ${videos_named(unsure.map({ u => u.name.clone() }))}", title: .Some(title) }])?
     }
     .Some(title)
 }
@@ -324,7 +324,7 @@ fn ask_whose_season(n: store.Newcomer, season: u32, these: Vec<core.Entry>, t: c
     // Or it belongs to that one all the same, and the list does not know it yet.
     likely.push(store.guess_doc(if own is .Some(f) { arrtery.Found { name: f.name.clone(), about: f.about.clone(), poster: f.poster.clone() } } else { arrtery.Found { name: t.name.clone() } }))
     let .Some(part) = store.part_newcomer(n.id, core.part_name(season), these.map({ e => e.path.clone() }), n.heard())? else { return false }
-    let said = "The list has no season $season of “${core.with_year(t.name)}”. It may be a show of its own there.${said_there(takes)}"
+    let said = "No season $season in the episode list${said_there(takes)}"
     store.ask_newcomer(part.id, said, likely, Now.seconds(), part.heard())?
     // Lists are late now and then.
     store.set_aside(part.id, said, Now.seconds() + A_WEEK, Now.seconds(), part.heard())?
@@ -345,7 +345,7 @@ fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { 
             store.owner_says(n.root, n.folder, n.name, id, Now.seconds())?
             return .Some(id)
         }
-        store.ask_newcomer(n.id, "The list does not know that one any more.", [], Now.seconds(), n.heard())?
+        store.ask_newcomer(n.id, "No longer listed", [], Now.seconds(), n.heard())?
         return .None
     }
     // What the owner said of one season says more about more of it than what they said of the folder.
@@ -380,7 +380,7 @@ fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { 
                 if by_odds { store.note_odds(id)? }
                 return .Some(id)
             }
-            store.ask_newcomer(n.id, "The list does not know that one any more.", found.map({ f => store.guess_doc(f) }), Now.seconds(), n.heard())?
+            store.ask_newcomer(n.id, "No longer listed", found.map({ f => store.guess_doc(f) }), Now.seconds(), n.heard())?
         }
         .Open { said, likely } => store.ask_newcomer(n.id, said, likely.map({ f => store.guess_doc(f) }), Now.seconds(), n.heard())?
     }
@@ -521,15 +521,15 @@ fn settle_doubt(d: store.Doubt, kind: arrtery.Kind) -> bool needs { native.Db, C
     if d.videos.is_empty() { return false }
     let loose = d.videos.len() == 1 && d.videos[0].path == d.folder
     let now_it_is = find_out(Wonder { kind, root: d.root.clone(), folder: if loose { core.folder_of(d.folder) } else { d.folder.clone() }, own: !loose, videos: d.videos.clone(), guesses: guesses_of(kind, d.videos) })?
-    let was = "arrtery had taken “${core.name_of(d.folder)}” for ${core.with_year(f.title.name)}, because that was the likeliest, and ${d.server} says that it is something else."
+    let was = "“${core.name_of(d.folder)}” is not ${core.with_year(f.title.name)}, says ${d.server}"
     match now_it_is {
         .Is { of, facts, guess, found, by_odds, .. } => {
             if of.ids.any({ p => f.title.name.ids.contains(p) }) { return false }
             let .Some(id) = bring_in(of, guess, .None, found, Catalogues.lead(kind), facts)? else { return false }
             if by_odds { store.note_odds(id)? }
-            for n in store.put_back(d.title, d.root, d.videos, "$was arrtery takes it for ${core.with_year(of)} now.", Now.seconds())? { let _ = store.give_title(n, id)? }
+            for n in store.put_back(d.title, d.root, d.videos, "$was, now ${core.with_year(of)}", Now.seconds())? { let _ = store.give_title(n, id)? }
         }
-        .Open { said, likely } => for n in store.put_back(d.title, d.root, d.videos, "$was Only you can say what it is.", Now.seconds())? { store.ask_newcomer(n, said, likely.map({ x => store.guess_doc(x) }), Now.seconds())? }
+        .Open { said, likely } => for n in store.put_back(d.title, d.root, d.videos, "$was, needs your answer", Now.seconds())? { store.ask_newcomer(n, said, likely.map({ x => store.guess_doc(x) }), Now.seconds())? }
     }
     true
 }
@@ -581,7 +581,7 @@ fn refresh_one(mut r: Reading, all: Vec<store.Due>) -> bool needs { native.Db, C
                 .None => {
                     // Dropped from the list, or a number that never was one. What we have of it stays.
                     store.ask_later(d.title, now + 7 * 86_400)?
-                    if d.fetched == 0 { store.tell([core.News { at: now, what: .Trouble, said: "Nobody knows ${d.name.title}. Look for it again and choose it from what is found.", title: .Some(d.title) }])? }
+                    if d.fetched == 0 { store.tell([core.News { at: now, what: .Trouble, said: "${d.name.title} not found. Search for it again.", title: .Some(d.title) }])? }
                 }
             }
             heard_from(mut r, kind)

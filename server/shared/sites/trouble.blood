@@ -28,13 +28,13 @@ pub fn Site.check(s: Site, a: arrtery.Answer, now: u64) -> () fails { arrtery.Sn
     }
     fail match a.status {
         401 => s.no_entry()
-        403 => if is_page(a.body) { arrtery.Snag { cause: .Offline, said: "${s.host} turned arrtery away at the door (403). Sites do that when they are under attack, or when an account has ended." } } else { s.no_entry() }
-        404 | 405 | 410 => arrtery.Snag { cause: .Setup, said: "There is no API at this address of ${s.host}. The right one is on the site's own page about its API." }
-        429 => arrtery.Snag { cause: .Offline, said: "${s.host} wants to be asked less often. arrtery waits as long as it says.", until: now + wait_in(a, 600) }
-        _ => arrtery.Snag { cause: .Offline, said: "${s.host} has trouble of its own just now (error ${a.status}).", until: if a.header("Retry-After") is .Some(_) { now + wait_in(a, HOUR) } else { 0 } }
+        403 => if is_page(a.body) { arrtery.Snag { cause: .Offline, said: "${s.host} refuses arrtery (403). Check that your account is active." } } else { s.no_entry() }
+        404 | 405 | 410 => arrtery.Snag { cause: .Setup, said: "No API at ${s.host}. Check the site's API page." }
+        429 => arrtery.Snag { cause: .Offline, said: "${s.host} is limiting requests, waiting", until: now + wait_in(a, 600) }
+        _ => arrtery.Snag { cause: .Offline, said: "${s.host} has a problem (error ${a.status}), retrying", until: if a.header("Retry-After") is .Some(_) { now + wait_in(a, HOUR) } else { 0 } }
     }
 }
-fn Site.no_entry(s: Site) -> arrtery.Snag { arrtery.Snag { cause: .Login, said: "${s.host} does not accept the key." } }
+fn Site.no_entry(s: Site) -> arrtery.Snag { arrtery.Snag { cause: .Login, said: "${s.host} rejects this API key" } }
 
 /// How long it wants to be left alone. It may name a moment instead, and then an hour has to do.
 fn wait_in(a: arrtery.Answer, otherwise: u64) -> u64 {
@@ -47,14 +47,13 @@ fn wait_in(a: arrtery.Answer, otherwise: u64) -> u64 {
 pub fn Site.snag_for(s: Site, no: Refusal, now: u64) -> arrtery.Snag {
     let said = s.quote(no.said)
     let small = std.text.lower(no.said)
-    if no.code == 101 || small.contains("suspended") || small.contains("banned") { return arrtery.Snag { cause: .Login, said: "${s.host} says that your account is suspended.$said" } }
+    if no.code == 101 || small.contains("suspended") || small.contains("banned") { return arrtery.Snag { cause: .Login, said: "${s.host}: account suspended.$said" } }
     if small.contains("limit") || no.code == 500 || no.code == 501 || no.code == 429 {
         // Few say when a day ends, and for some it is always the last 24 hours. Asking once an hour hurts nobody.
-        let what = if small.contains("download") || small.contains("grab") || no.code == 501 { "handed out" } else { "answered" }
-        return arrtery.Snag { cause: .Offline, said: "${s.host} has $what all that your account may have in a day. arrtery tries again in an hour.$said", until: now + HOUR }
+        return arrtery.Snag { cause: .Offline, said: "${s.host}: daily limit reached, retrying in an hour.$said", until: now + HOUR }
     }
-    if no.code / 100 == 1 { return arrtery.Snag { cause: .Login, said: if no.code == 100 { "${s.host} does not accept the key.$said" } else { "${s.host} says that your account may not do this.$said" } } }
-    if no.code == 910 || small.contains("maintenance") || small.contains("disabled") { return arrtery.Snag { cause: .Offline, said: "${s.host} has switched its API off for now.$said" } }
+    if no.code / 100 == 1 { return arrtery.Snag { cause: .Login, said: if no.code == 100 { "${s.host} rejects this API key.$said" } else { "${s.host}: not allowed for your account.$said" } } }
+    if no.code == 910 || small.contains("maintenance") || small.contains("disabled") { return arrtery.Snag { cause: .Offline, said: "${s.host} has turned its API off.$said" } }
     arrtery.Snag { cause: .Unclear, said: "${s.host} answers with an error.$said" }
 }
 /// Its own words behind ours, without the key, should it repeat it.
@@ -63,5 +62,5 @@ pub fn Site.quote(s: Site, said: str) -> str {
     if words.is_empty() { return "" }
     words = arrtery.without(words, s.key)
     if words.len() > 200 { words = "${words[0..words.floor_char_boundary(200)]}…" }
-    " It says: “$words”."
+    " “$words”"
 }

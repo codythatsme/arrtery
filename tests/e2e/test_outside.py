@@ -26,11 +26,11 @@ class Outside(E2E):
         self.assertEqual(heard, [("changed", {"what": ["dev"]})])
         a = self.api("GET", "/dev/asked")
         self.assertEqual((a["status"], a["said"]), (200, ""))
-        self.assertTrue(self.world.asked("tvmaze"))
+        self.assertTrue(self.mock.asked("tvmaze"))
         self.no_strangers()
 
     def test_somebody_who_does_not_answer_is_a_snag_in_words(self):
-        self.world("trouble", service="tvmaze", how="away")
+        self.mock("trouble", service="tvmaze", how="away")
         a = self.ask(SHOW)
         self.assertEqual(a["status"], 0)
         self.assertTrue(a["said"])
@@ -45,9 +45,9 @@ class Outside(E2E):
         self.server.restart()
         self.assertEqual(self.api("GET", "/dev/asked"), before)
 
-    def test_the_world_decides_what_time_it_is(self):
-        self.world("clock", set="2027-03-01T12:00:00Z")
-        self.world("clock", stop=1)
+    def test_the_mock_server_decides_what_time_it_is(self):
+        self.mock("clock", set="2027-03-01T12:00:00Z")
+        self.mock("clock", stop=1)
         at = self.ask(SHOW)["at"]
         self.assertLess(abs(at - 1803902400), 60)
 
@@ -59,9 +59,9 @@ class Outside(E2E):
         self.assertTrue(self.server.alive())
 
     def test_it_stops_while_somebody_keeps_it_waiting(self):
-        self.world("trouble", service="tvmaze", how="slow", seconds=60)
+        self.mock("trouble", service="tvmaze", how="slow", seconds=60)
         self.api("POST", "/dev/ask", {"url": SHOW})
-        self.eventually(lambda: self.world.asked("tvmaze"), what="the question to be on its way")
+        self.eventually(lambda: self.mock.asked("tvmaze"), what="the question to be on its way")
         began = time.monotonic()
         self.server.stop()
         self.assertLess(time.monotonic() - began, 8)
@@ -89,7 +89,7 @@ class NamesTakeForEver(E2E):
         self.api("POST", "/dev/ask", {"url": "http://slow-name.example/", "wait_ms": 1000})
         a = self.eventually(lambda: self.api("GET", "/dev/asked"), wait=30)
         self.assertLess(time.monotonic() - began, 6)
-        self.assertEqual((a["status"], a["said"]), (0, "slow-name.example took longer than a second."))
+        self.assertEqual((a["status"], a["said"]), (0, "slow-name.example took longer than a second"))
 
 
 class BehindAProxy(E2E):

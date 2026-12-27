@@ -33,7 +33,7 @@ README = """arrtery {version}
 
 Start it        ./arrtery
 Open it         http://localhost:4747, within the first hour, and make it yours
-For good        ./arrtery service install
+As a service    ./arrtery service install
 Everything else ./arrtery --help
 
 https://github.com/{repo}

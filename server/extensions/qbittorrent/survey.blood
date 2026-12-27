@@ -54,7 +54,7 @@ fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sy
     let rid = memory.with { mut m => m.rid }
     let body = get(c, memory, "sync/maindata?rid=$rid")?
     let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }
-    if doc.root().get("rid") is .None { fail arrtery.Snag { cause: .Unclear, said: "qBittorrent did not say what it has." } }
+    if doc.root().get("rid") is .None { fail arrtery.Snag { cause: .Unclear, said: "qBittorrent returned no list" } }
     let now = std.sys.Clock.now()
     memory.with { mut m =>
         m.hear(doc.root())
@@ -96,7 +96,7 @@ fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause,
 fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: snag(cause, said) } }
 fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
 fn full() -> arrtery.Snag { snag(.Storage, "qBittorrent's disk is full.") }
-fn cut_off() -> arrtery.Snag { snag(.Offline, "qBittorrent is connected to nobody. If it goes through a VPN, look whether that is up.") }
+fn cut_off() -> arrtery.Snag { snag(.Offline, "qBittorrent has no connections. Check its VPN.") }
 
 /// Why nothing at all moves there.
 fn Memory.stands_still(m: Memory, s: Setup) -> Option<arrtery.Snag> {
@@ -108,21 +108,21 @@ fn Memory.stands_still(m: Memory, s: Setup) -> Option<arrtery.Snag> {
 fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Snag>) -> arrtery.State {
     match t.word {
         "uploading" | "stalledUP" | "forcedUP" | "queuedUP" | "pausedUP" | "stoppedUP" => .Done
-        "pausedDL" | "stoppedDL" => waits(.Paused, "Somebody stopped this one in qBittorrent.")
-        "missingFiles" => waits(.Storage, "qBittorrent does not find the files it had of this. If their disk is back, choose “Force recheck” for it there.")
+        "pausedDL" | "stoppedDL" => waits(.Paused, "Stopped in qBittorrent")
+        "missingFiles" => waits(.Storage, "Files missing in qBittorrent. Reconnect their disk and use “Force recheck” there.")
         "error" => {
             if stands is .Some(s) && s.cause == .Storage { return .Waiting { on: s.clone() } }
-            waits(.Storage, if t.said.trim() == "" { "qBittorrent stopped this one because it could not read or write its files. Its own log says why." } else { "qBittorrent stopped this one. It says: “${t.said.trim()}”" })
+            waits(.Storage, if t.said.trim() == "" { "qBittorrent could not read or write its files. See its log." } else { "Stopped by qBittorrent: “${t.said.trim()}”" })
         }
-        "queuedDL" => waits(.Turn, "Others go first in qBittorrent.")
-        "checkingUP" | "checkingDL" | "checkingResumeData" | "queuedForChecking" => works("Checking what is there")
-        "allocating" => works("Making room for it")
-        "moving" => works("Putting it in its folder")
+        "queuedDL" => waits(.Turn, "Queued in qBittorrent")
+        "checkingUP" | "checkingDL" | "checkingResumeData" | "queuedForChecking" => works("Checking files")
+        "allocating" => works("Allocating space")
+        "moving" => works("Moving files")
         "metaDL" | "forcedMetaDL" | "downloading" | "forcedDL" | "stalledDL" => {
             if stands is .Some(s) { return .Waiting { on: s.clone() } }
-            if t.word is "metaDL" | "forcedMetaDL" { waits(.Supply, "It came as a magnet link, and nobody has said yet what is in it.") } else if nowhere { waits(.Supply, "Nobody who has it is there right now.") } else { works("Downloading") }
+            if t.word is "metaDL" | "forcedMetaDL" { waits(.Supply, "Reading magnet link") } else if nowhere { waits(.Supply, "No sources online") } else { works("Downloading") }
         }
-        _ => waits(.Unclear, "qBittorrent says “${t.word}” of it, and arrtery does not know that word.")
+        _ => waits(.Unclear, "Unknown qBittorrent state “${t.word}”")
     }
 }
 fn Torrent.is_resting(t: Torrent) -> bool { t.word is "pausedUP" | "stoppedUP" | "error" | "missingFiles" }

@@ -66,6 +66,12 @@ class Install(unittest.TestCase):
     def install(self, **more):
         return self.run_it("--from", str(self.out), **more)
 
+    def test_help_only_says_something(self):
+        self.fake("arrtery", "touch '{}/was-run'\n".format(self.top))
+        self.assertIn("`arrtery service remove`", self.run_it("--help"))
+        self.assertFalse((self.top / "was-run").exists())
+        self.assertFalse(self.base.exists())
+
     def versions(self):
         return sorted(p.name for p in self.base.iterdir()) if self.base.exists() else []
 
@@ -184,7 +190,7 @@ class Install(unittest.TestCase):
         self.assertIn("\nrepo={}\n".format(pack.repo()), text)
         # Wherever people are sent, it is there.
         for name in subprocess.run(["git", "grep", "-lE", r"(github(usercontent)?\.com|ghcr\.io)/[a-z]+/arrtery\b"], cwd=ROOT, capture_output=True, text=True).stdout.split():
-            if not name.startswith(("tests/", "tools/world/")):
+            if not name.startswith(("tests/", "tools/mock/")):
                 self.assertEqual(set(re.findall(r"(?:github(?:usercontent)?\.com|ghcr\.io)/([\w-]+/arrtery)\b", (ROOT / name).read_text())), {pack.repo()}, name)
         for kind in pack.PROCESSORS:
             self.assertIn("echo " + kind, text)

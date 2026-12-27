@@ -3,7 +3,7 @@
 
     ./dev week [--days 7] [--pace 330] [--seed 7] [--own]
 
-The pretend world's clock hurries. They have torrents and Usenet (through SABnzbd, or with `--own` by arrtery itself), and want
+The mock server's clock hurries. They have torrents and Usenet (through SABnzbd, or with `--own` by arrtery itself), and want
 subtitles in two languages. People watch, wish for things and are told yes or no, uploads turn out dead, services go away for
 some hours, somebody pauses the client, and arrtery is killed once a day. Every six hours of that time there is a line about
 how large it has become: its memory, its threads and files, its database, its log. It fails when something grew that should
@@ -48,7 +48,7 @@ class Week(Sofa):
     def connect(self, part, service, **more):
         if part == "sabnzbd":
             return self.api("POST", "/api/connections", {"part": self.usenet.part, "settings": self.usenet.settings()})["id"]
-        s = self.world.key(service)
+        s = self.mock.key(service)
         wants = {"qbittorrent": ("address", "name", "password"), "opensubtitles": ("name", "password")}.get(part, ("address", "key", "token"))
         given = {k: s[k] for k in wants if k in s}
         return self.api("POST", "/api/connections", {"part": part, "settings": dict(given, **more)})["id"]
@@ -90,44 +90,44 @@ class Week(Sofa):
     def health(self):
         h = self.api("GET", "/api/health")
         # A library of years wants more subtitles than a week allows. That goes on by itself every day.
-        return [(c["name"], c["snag"]["said"]) for c in h["connections"] + h["roots"] if c.get("snag") and "no more today" not in c["snag"]["said"]]
+        return [(c["name"], c["snag"]["said"]) for c in h["connections"] + h["roots"] if c.get("snag") and "aily limit reached" not in c["snag"]["said"]]
 
     def test_a_week(self):
         harness.MOST_CALLS = 60_000
         luck = random.Random(ARGS.seed)
-        titles = self.world("titles")
+        titles = self.mock("titles")
         films = [t for t in titles if t["kind"] == "film"]
         luck.shuffle(films)
         # Half of what there is they have, and some of it nobody can name.
-        self.world("shelve", folder=self.films, titles=[films.pop()["key"] for _ in range(24)], kind="film")
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction", "quillfeather", "casa-del-reloj", "orbital-janitors"], kind="show")
+        self.mock("shelve", folder=self.films, titles=[films.pop()["key"] for _ in range(24)], kind="film")
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction", "quillfeather", "casa-del-reloj", "orbital-janitors"], kind="show")
         for f in ("final_v3_really.mp4", "Harbour Nine/Harbour Nine.mkv", "holiday/beach.avi"):
             self.put(self.films, f)
-        self.world("library", films=self.films, tv=self.tv)
+        self.mock("library", films=self.films, tv=self.tv)
         for who in ("imke", "teodor"):
-            self.world("watched", who=who, unit="all", at="2026-10-01T20:00:00Z", every="3h")
+            self.mock("watched", who=who, unit="all", at="2026-10-01T20:00:00Z", every="3h")
         self.choose()
         self.api("PUT", "/api/languages", {"subtitles": ["en", "nl"], "sound": None})
         for part, service in (("newznab", "newznab"), ("newznab", "newznab2"), ("sabnzbd", "sabnzbd"), ("plex", "plex"), ("jellyfin", "jellyfin"), ("torznab", "torznab"), ("qbittorrent", "qbittorrent"), ("opensubtitles", "opensubtitles")):
             self.connect(part, service)
-        self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": {"token": self.world.key("plex")["token"]}})
+        self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": {"token": self.mock.key("plex")["token"]}})
         self.settled(240)
         say("the library is known: {} titles".format(len(self.titles())))
         self.usenet.set(seconds=900)
-        self.world("qbittorrent", seconds=3600, days=1)
+        self.mock("qbittorrent", seconds=3600, days=1)
         # What has only torrents, so that there are always some.
         for t in films[::3]:
-            self.world("posts", title=t["key"], sites=["tide"])
+            self.mock("posts", title=t["key"], sites=["tide"])
         for key in ("tidewater-office", "late-with-odalys", "moth-department", "nowhere-street"):
             t = next(t for t in titles if t["key"] == key)
             self.api("POST", "/api/titles", {"kind": "show", "ids": [{"key": "tvmaze", "value": str(t["tvmaze"])}], "want": "all" if key == "moth-department" else "new"})
-        began = self.world("clock")["now"]
-        self.world("clock", pace=ARGS.pace)
+        began = self.mock("clock")["now"]
+        self.mock("clock", pace=ARGS.pace)
         trouble, hour, rows, killed, slowest = {}, 0, [], 0, 0.0
         most = {self.notes: 0, self.usenet.folder: 0}       # how much ever lay there: that is seldom seen every six hours
         say("{:>5} {:>7} {:>7} {:>5} {:>7} {:>6} {:>7} {:>9} {:>8}  {}".format("day", "MB", "threads", "files", "db MB", "log", "cpu s", "notes KB", "work MB", "on its way, still looking, here"))
         while True:
-            now = self.world("clock")["now"]
+            now = self.mock("clock")["now"]
             if now >= began + ARGS.days * 86_400:
                 break
             if now < began + hour * HOUR:
@@ -140,29 +140,29 @@ class Week(Sofa):
             for service, until in list(trouble.items()):
                 if hour >= until:
                     del trouble[service]
-                    self.world("trouble", service=service, how="fine")
+                    self.mock("trouble", service=service, how="fine")
             if hour % 24 in (19, 20, 21):
                 who, server = luck.choice(["imke", "teodor", "sunniva"]), luck.choice(["plex", "jellyfin"])
-                there = [f["unit"] for f in self.world("library")[server]["files"] if f["unit"]]
-                self.world("watching", who=who, server=server, unit=luck.choice(there), at=0, player="Room {}".format(luck.randrange(3)))
+                there = [f["unit"] for f in self.mock("library")[server]["files"] if f["unit"]]
+                self.mock("watching", who=who, server=server, unit=luck.choice(there), at=0, player="Room {}".format(luck.randrange(3)))
             if hour % 24 == 23:
-                self.world("watching", method="DELETE")
+                self.mock("watching", method="DELETE")
             if luck.random() < 0.25 and films:
-                self.world("watchlist", who=luck.choice(["imke", "teodor", "rowan"]), title=films.pop()["key"])
+                self.mock("watchlist", who=luck.choice(["imke", "teodor", "rowan"]), title=films.pop()["key"])
             if luck.random() < 0.15:
                 for w in self.api("GET", "/api/wants?state=asked")["wants"]:
                     self.api("POST", "/api/wants/{}".format(w["id"]), {"do": "approve" if luck.random() < 0.8 else "decline"})
             if luck.random() < 0.05:
-                self.world("posts", title=luck.choice(titles)["key"], group=luck.choice(["HARBR", "MOSSY", "KITE"]), trouble=luck.choice(["dead", "damaged", "fake"]))
+                self.mock("posts", title=luck.choice(titles)["key"], group=luck.choice(["HARBR", "MOSSY", "KITE"]), trouble=luck.choice(["dead", "damaged", "fake"]))
             if luck.random() < 0.05:
                 s = luck.choice(["newznab", "newznab2", self.usenet.service, "plex", "jellyfin", "tmdb", "tvmaze", "plextv", "torznab", "qbittorrent", "opensubtitles"])
                 trouble[s] = hour + luck.randrange(1, 8)
-                self.world("trouble", service=s, how=luck.choice(["away", "error", "busy"]))
+                self.mock("trouble", service=s, how=luck.choice(["away", "error", "busy"]))
             # Nobody can pause arrtery's own engine, so its lines break instead.
             if luck.random() < 0.04:
-                self.world("news", hang_up=1) if ARGS.own else self.world("sab", paused=True)
+                self.mock("news", hang_up=1) if ARGS.own else self.mock("sab", paused=True)
             elif luck.random() < 0.5 and not ARGS.own:
-                self.world("sab", paused=False)
+                self.mock("sab", paused=False)
             if luck.random() < 0.1:
                 for q in self.api("GET", "/api/questions")["questions"]:
                     if q["could_be"]:
@@ -183,14 +183,14 @@ class Week(Sofa):
                 rows.append(s)
                 say("{:>5.2f} {mb:>7.1f} {threads:>7} {files:>5} {db_mb:>7.1f} {log_lines:>6} {cpu_s:>7.1f} {notes_kb:>9.0f} {work_mb:>8.1f}  {}, {}, {}".format(hour / 24, len(o["now"]), len(o["next"]), len(self.titles("?status=here")), **s))
         # All is well again, and a day later nothing is left that should not be.
-        self.world("trouble", method="DELETE")
-        self.world("watching", method="DELETE")
-        self.world("sab", paused=False)
+        self.mock("trouble", method="DELETE")
+        self.mock("watching", method="DELETE")
+        self.mock("sab", paused=False)
         self.usenet.set(seconds=60)
-        self.world("qbittorrent", seconds=60)
-        ended = self.world("clock")["now"]
-        self.eventually(lambda: self.world("clock")["now"] > ended + 86_400, wait=86_400 / ARGS.pace + 60)
-        self.world("clock", pace=1)
+        self.mock("qbittorrent", seconds=60)
+        ended = self.mock("clock")["now"]
+        self.eventually(lambda: self.mock("clock")["now"] > ended + 86_400, wait=86_400 / ARGS.pace + 60)
+        self.mock("clock", pace=1)
         time.sleep(5)
         say("a day of peace later:")
         s = self.size()
@@ -199,7 +199,7 @@ class Week(Sofa):
         self.assertEqual(stuck, [], "orders that go nowhere")
         self.assertEqual(self.health(), [], "nobody is in trouble any more")
         self.assertEqual(self.now(), [])
-        shared = self.world("qbittorrent")
+        shared = self.mock("qbittorrent")
         say("{} torrents came, {} are still shared, and there are {} files of subtitles".format(len(shared["given"]), len(shared["torrents"]), sum(f.endswith(".srt") for _, _, fs in list(os.walk(self.films)) + list(os.walk(self.tv)) for f in fs)))
         self.assertTrue(shared["given"], "no torrent ever came")
         self.assertEqual({k: n for k, n in shared["given"].items() if n > 1}, {}, "torrents that were asked for twice")
@@ -218,7 +218,7 @@ class Week(Sofa):
         self.assertLessEqual(s["files"], first["files"] + 20)
         self.assertLess(len(log), 400 * ARGS.days, "the log is chatty")
         if ARGS.own:
-            given = self.world("news")["given"]
+            given = self.mock("news")["given"]
             say("the engine fetched {} uploads, {} articles, and {} of them twice".format(len(given), sum(g["articles"] for g in given.values()), sum(g["again"] for g in given.values())))
             say("its notes never took more than {:.0f} KB, and where it works never lay more than {:.1f} MB".format(most[self.notes] / 1000, most[self.usenet.folder] / 1e6))
             self.assertEqual({n: g for n, g in given.items() if g["anew"]}, {}, "uploads that were fetched twice")

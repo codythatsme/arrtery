@@ -13,7 +13,7 @@ pub struct Flags {
     web: Option<str>
     @cli.Command(env: "ARRTERY_MEDIA", help: "Where choosing the folders for films and shows begins. / if you say nothing")
     media: Option<str>
-    @cli.Command(env: "ARRTERY_ONLY_LOOK", help: "Change nothing: no file, no order, no message. arrtery says what it would do. Without it there is a switch for that in Settings")
+    @cli.Command(env: "ARRTERY_ONLY_LOOK", help: "Change nothing, and show what would be done. Also a switch in Settings")
     only_look: bool
 }
 
@@ -25,14 +25,14 @@ pub struct Settings {
     web: str
     media: str
     development: bool
-    world: str              // the pretend world's address, or empty
-    clock_file: str         // the pretend world's clock, or empty
-    keyless: bool           // in the pretend world too, arrtery has no keys of its own: see brought.blood
-    room: u64               // GB that every disk has free, as the pretend world has it. 0: what it really has
+    mock: str              // the mock server's address, or empty
+    clock_file: str         // the mock server's clock, or empty
+    keyless: bool           // in the mock server too, arrtery has no keys of its own: see brought.blood
+    room: u64               // GB that every disk has free, as the mock server has it. 0: what it really has
     strings: str            // what a test may do to it, or empty: strings.blood
-    paper: str              // the certificate of the pretend world's news servers, or empty
+    paper: str              // the certificate of the mock server's news servers, or empty
     reach: native.Reach
-    only_look: bool         // for as long as it runs, whatever anybody says on a page: looking.blood
+    dry_run: bool         // for as long as it runs, whatever anybody says on a page: looking.blood
 }
 
 /// Something that keeps arrtery from running, in words for whoever starts it.
@@ -59,13 +59,13 @@ pub fn settle(flags: Flags, development: bool, program: str, env: std.sys.EnvMap
     Settings {
         home, port: flags.port, address, web, development
         media: match flags.media { .Some(m) if !m.is_empty() => m.clone(), _ => "/" }
-        world: if development { env.get("ARRTERY_WORLD") ?? "" } else { "" }
+        mock: if development { env.get("ARRTERY_MOCK") ?? "" } else { "" }
         clock_file: if development { env.get("ARRTERY_CLOCK_FILE") ?? "" } else { "" }
         keyless: development && (env.get("ARRTERY_KEYLESS") ?? "") == "1"
-        room: if development && (env.get("ARRTERY_WORLD") ?? "") != "" { std.num.min(std.num.parse_u64(env.get("ARRTERY_ROOM") ?? "") ?? 2_000, 1_000_000) } else { 0 }
+        room: if development && (env.get("ARRTERY_MOCK") ?? "") != "" { std.num.min(std.num.parse_u64(env.get("ARRTERY_ROOM") ?? "") ?? 2_000, 1_000_000) } else { 0 }
         strings: if development { env.get("ARRTERY_STRINGS") ?? "" } else { "" }
         paper: if development { env.get("ARRTERY_PAPER") ?? "" } else { "" }
-        reach: native.Reach.of(development, env.get("ARRTERY_ALLOW_REAL") ?? ""), only_look: flags.only_look
+        reach: native.Reach.of(development, env.get("ARRTERY_ALLOW_REAL") ?? ""), dry_run: flags.only_look
     }
 }
 

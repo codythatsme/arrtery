@@ -278,7 +278,7 @@ impl<'a> Field<'a> {
                     row()
                         .key("eye")
                         .role("button")
-                        .label(format!("{words} {}", self.label.to_lowercase()))
+                        .label(format!("{words} {}", crate::words::lower(&self.label)))
                         .h(36.0)
                         .px(10.0)
                         .radius(18.0)
@@ -313,13 +313,16 @@ impl<'a> Field<'a> {
     }
 }
 
-/// Something needs the owner: what, in the server's words, and what to do about it.
+/// Something needs the owner: what, in the server's words, and what to do about it. Nothing more is said when the title says it.
 pub fn notice(l: &Look, key: &str, title: Option<&str>, said: &str) -> El {
     let mut words = col().grow(1.0).shrink().gap(2.0);
     if let Some(title) = title {
         words = words.child(text(title.to_owned()).font(type_::STRONG).color(l.c.ink).wrap_anywhere());
     }
-    words = words.child(text(said.to_owned()).font(type_::BODY).color(if title.is_some() { l.c.soft } else { l.c.ink }).wrap_anywhere());
+    if !said.is_empty() {
+        let colour = if title.is_some() { l.c.soft } else { l.c.ink };
+        words = words.child(text(said.to_owned()).font(type_::BODY).color(colour).wrap_anywhere());
+    }
     row()
         .key(key)
         .role("status")
@@ -333,17 +336,12 @@ pub fn notice(l: &Look, key: &str, title: Option<&str>, said: &str) -> El {
         .child(words)
 }
 
-/// Something that is as it should be and can be worth knowing. Amber is for what needs somebody.
-pub fn calm(l: &Look, key: &str, words: &str, more: &str) -> El {
-    col().key(key.to_owned()).w_full().max_w(560.0).gap(6.0).child(l.strong(words.to_owned())).child(l.soft(more.to_owned()))
-}
-
 /// The same, and pressing it leads to the thing it is about.
 pub fn leads(l: &Look, key: &str, title: &str, said: &str, to: Route) -> El {
-    let stop = if title.ends_with('?') { "" } else { "." };
+    let stop = if title.ends_with('?') || said.is_empty() { "" } else { "." };
     notice(l, key, Some(title), said)
         .role("link")
-        .label(format!("{title}{stop} {said}"))
+        .label(format!("{title}{stop} {said}").trim_end().to_owned())
         .focusable(true)
         .press_scale(0.99)
         .motion(motion::TOUCH)
@@ -497,7 +495,16 @@ pub fn answers(l: &Look, label: &str, all: impl IntoIterator<Item = El>) -> El {
     col().key("answers").role("list").label(label).w_full().children(all).child(hair(l))
 }
 
-/// A place where a list would be.
-pub fn empty(l: &Look, words: &str, more: &str) -> El {
-    col().w_full().max_w(460.0).gap(6.0).py(24.0).child(l.strong(words)).child(l.soft(more))
+/// Where a list would be: what it has none of.
+pub fn empty(l: &Look, words: &str) -> El {
+    col().w_full().max_w(460.0).py(24.0).child(l.soft(words))
+}
+
+/// What there is to know about one thing: the name of each fact, and what it is.
+pub fn facts(l: &Look, all: impl IntoIterator<Item = (&'static str, String)>) -> El {
+    let line = |(name, value): (&'static str, String)| {
+        let value = text(value).font(type_::SMALL).color(l.c.ink).wrap_anywhere().grow(1.0).shrink();
+        row().key(name).w_full().gap(12.0).items_start().child(l.small(name).w(92.0).nowrap()).child(value)
+    };
+    col().key("facts").w_full().gap(3.0).children(all.into_iter().map(line).collect::<Vec<_>>())
 }

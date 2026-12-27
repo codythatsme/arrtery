@@ -238,12 +238,12 @@ pub fn take_subtitles(unit: u64, id: &str, language: &str) -> Ask<Done> {
 pub fn wrong_subtitles(track: u64) -> Ask<Done> {
     post(format!("/api/tracks/{track}"), json!({"do": "wrong"}))
 }
-pub fn looking() -> Ask<OnlyLook> {
-    get("/api/looking")
+pub fn looking() -> Ask<DryRun> {
+    get("/api/dry-run")
 }
 /// `only_new`: from then on subtitles only for what is new.
-pub fn only_look(only: bool, only_new: bool) -> Ask<OnlyLook> {
-    put("/api/looking", if only_new { json!({"only": only, "only_new": true}) } else { json!({"only": only}) })
+pub fn dry_run(only: bool, only_new: bool) -> Ask<DryRun> {
+    put("/api/dry-run", if only_new { json!({"only": only, "only_new": true}) } else { json!({"only": only}) })
 }
 pub fn advanced() -> Ask<Advanced> {
     get("/api/advanced")

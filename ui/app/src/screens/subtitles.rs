@@ -21,11 +21,11 @@ impl Model {
 
     /// All that it lacks, now. The page says at once that somebody is asking.
     fn look_for_subtitles(&mut self, title: u64, unit: u64, tx: &mut Tx) {
-        self.say("Good. arrtery asks for them now.", tx);
+        self.say("Searching", tx);
         let was = self.unit_mut(title, unit).and_then(|u| u.file.clone());
         if let Some(file) = self.unit_mut(title, unit).and_then(|u| u.file.as_mut()) {
             for lack in &mut file.lacks {
-                (lack.said, lack.next_try) = ("arrtery is asking for them now.".into(), None);
+                (lack.said, lack.next_try) = ("Searching".into(), None);
             }
         }
         self.tell(
@@ -46,7 +46,7 @@ impl Model {
         let Some(file) = self.unit_mut(title, unit).and_then(|u| u.file.as_mut()) else { return };
         let was = file.clone();
         file.tracks.retain(|t| t.id != track);
-        self.say("They are gone, and the next ones are tried.", tx);
+        self.say("Replacing", tx);
         self.api.send(asks::wrong_subtitles(track), move |m, reply, tx| {
             m.look_out(&reply);
             match reply {
@@ -71,7 +71,7 @@ impl Model {
         self.asking.taking = Some(id.to_owned());
         let key = format!("subtitle-{id}");
         self.refused.remove(&key);
-        self.say("Good. Those it is.", tx);
+        self.say("Chosen", tx);
         let from = self.route.clone();
         self.api.send(asks::take_subtitles(unit, id, &language), move |m, reply, tx| {
             m.look_out(&reply);
@@ -89,26 +89,26 @@ impl Model {
 
 // ---- on the page of a title
 
-/// "In the file. Drawn as pictures, so some players have to convert the video to show them."
+/// "In the video · pictures".
 fn where_from(t: &Track) -> String {
     let mut out = vec![match (t.inside, t.ours) {
-        (true, _) => "In the file".to_owned(),
-        (false, true) => "Beside it, from arrtery".into(),
-        (false, false) => "Beside it".into(),
+        (true, _) => "In the video".to_owned(),
+        (false, true) => "From arrtery".into(),
+        (false, false) => "Separate file".into(),
     }];
     if t.for_deaf {
-        out.push("They also say what can be heard".into());
+        out.push("with sound descriptions".into());
     }
     if t.foreign_only {
-        out.push("Only for what is said in another language".into());
+        out.push("foreign parts only".into());
     }
     if t.pictures {
-        out.push("They are pictures, and some players have to convert the video to show them".into());
+        out.push("pictures".into());
     }
-    if out.len() == 1 { out.remove(0) } else { words::sentences(&out) }
+    words::side_by_side(&out)
 }
 fn named(language: &str) -> String {
-    if language.is_empty() { "Nobody knows which language".into() } else { words::language(language) }
+    if language.is_empty() { "Unknown language".into() } else { words::language(language) }
 }
 
 /// What there is to read for one unit, what is missing and why, and what can be done about it.
@@ -127,9 +127,9 @@ pub fn block(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> Option
     for track in &own {
         let id = track.id;
         let wrong = track.ours.then(|| {
-            Button::new("wrong", "These are wrong", Loud::Soft)
+            Button::new("wrong", "Replace", Loud::Soft)
                 .small()
-                .label(format!("These are wrong: {}", named(&track.language)))
+                .label(format!("Replace {}", named(&track.language)))
                 .go(l, move |m: &mut Model, tx: &mut Tx| m.wrong_subtitles(title, unit, id, tx))
         });
         let words = col()
@@ -161,27 +161,28 @@ pub fn block(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> Option
                 names.push(name);
             }
         }
-        let words = col().w_full().gap(1.0).child(l.body("And in the file")).child(l.small(words::listed(&names)));
+        let words = col().w_full().gap(1.0).child(l.body("Also in the video")).child(l.small(words::listed(&names)));
         list = list.child(hair(l)).child(row().key("rest").role("listitem").w_full().py(11.0).child(words));
     }
     for lack in &file.lacks {
-        let mut said = vec![lack.said.clone()];
+        let mut said = vec!["Missing".to_owned(), lack.said.clone()];
+        said.retain(|s| !s.is_empty());
         if let Some(at) = lack.next_try {
-            said.push(format!("Next look {}", words::until(at, m.clock, now)));
+            said.push(format!("next search {}", words::until(at, m.clock, now)));
         }
-        let part = if lack.foreign_only { ", for what is said in another language" } else { "" };
+        let part = if lack.foreign_only { ", foreign parts" } else { "" };
         let words = col()
             .grow(1.0)
             .shrink()
             .gap(1.0)
-            .child(l.body(format!("No {} ones{part}", named(&lack.language))).color(l.c.soft))
-            .child(l.small(words::sentences(&said)));
+            .child(l.body(format!("{}{part}", named(&lack.language))).color(l.c.soft))
+            .child(l.small(words::side_by_side(&said)));
         list = list
             .child(hair(l))
             .child(row().key(format!("lack-{}-{}", lack.language, lack.foreign_only)).role("listitem").w_full().py(11.0).child(words));
     }
     if all.is_empty() && file.lacks.is_empty() {
-        let none = if t.languages.subtitles.is_empty() { "None, and none are wanted" } else { "Nobody has looked into this file yet" };
+        let none = if t.languages.subtitles.is_empty() { "None" } else { "Not checked yet" };
         list = list.child(hair(l)).child(row().key("none").role("listitem").w_full().py(11.0).child(l.soft(none)));
     }
 
@@ -189,21 +190,21 @@ pub fn block(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> Option
     if m.has_subtitles() {
         if !file.lacks.is_empty() {
             ways = ways.child(
-                Button::new("look", "Look now", Loud::Soft)
+                Button::new("look", "Search now", Loud::Soft)
                     .small()
-                    .label(format!("Look for subtitles now: {what}"))
+                    .label(format!("Search now for subtitles: {what}"))
                     .go(l, move |m: &mut Model, tx: &mut Tx| m.look_for_subtitles(title, unit, tx)),
             );
         }
         ways = ways.child(
-            Button::new("choose-subtitles", "Choose subtitles myself", Loud::Soft)
+            Button::new("choose-subtitles", "Choose subtitles", Loud::Soft)
                 .small()
-                .label(format!("Choose subtitles myself: {what}"))
+                .label(format!("Choose subtitles: {what}"))
                 .go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Subtitles(title, unit), tx)),
         );
     } else {
         ways = ways.child(
-            Button::new("connect-subtitles", "Add something that has subtitles", Loud::Soft)
+            Button::new("connect-subtitles", "Connect subtitles", Loud::Soft)
                 .small()
                 .go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Connect(Role::Subtitles)), tx)),
         );
@@ -211,11 +212,11 @@ pub fn block(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> Option
     Some(col().key("subtitles").w_full().max_w(TEXT).gap(8.0).child(l.heading("Subtitles")).child(list.child(hair(l))).child(ways))
 }
 
-/// "English and Dutch, like everything else".
+/// "English and Dutch".
 pub fn in_short(t: &TitleDetail) -> String {
     let names: Vec<String> = t.languages.subtitles.iter().map(|c| words::language(c)).collect();
     let what = if names.is_empty() { "None".to_owned() } else { words::listed(&names) };
-    if t.languages.own { format!("{what}, only for this one") } else { format!("{what}, like everything else") }
+    if t.languages.own { format!("{what} · custom") } else { what }
 }
 
 // ---- pages behind it
@@ -241,15 +242,15 @@ fn languages(m: &Model, l: &Look, t: &TitleDetail) -> Page {
     let own = m.asking.own.unwrap_or(t.languages.own);
     let chosen = m.asking.languages.clone().unwrap_or_else(|| t.languages.subtitles.clone());
     let new = own.then(|| chosen.clone());
-    let answers = [("usual", "Like everything else", false), ("own", "Only for this one", true)]
+    let answers = [("usual", "Default", false), ("own", "Custom", true)]
         .map(|(key, words, is)| chip(l, key, words, own == is, move |m: &mut Model| m.asking.own = Some(is)));
-    let body = col().w_full().gap(24.0).child(chips("Which choice", answers));
+    let body = col().w_full().gap(24.0).child(chips("Subtitles", answers));
     let body = if own {
         body.child(any_languages(l, &chosen, |m, now| m.asking.languages = Some(now)))
     } else {
         let usual: Vec<String> = m.languages.value.iter().flat_map(|v| &v.subtitles).map(|c| words::language(c)).collect();
-        let usual = if usual.is_empty() { "No subtitles".to_owned() } else { words::listed(&usual) };
-        body.child(l.soft(format!("{usual}. You change that for everything in Settings.")))
+        let usual = if usual.is_empty() { "None".to_owned() } else { words::listed(&usual) };
+        body.child(l.soft(usual))
     };
     let send = new.clone();
     let keep = move |m: &mut Model| {
@@ -260,15 +261,15 @@ fn languages(m: &Model, l: &Look, t: &TitleDetail) -> Page {
         let from = m.route.clone();
         let done = move |m: &mut Model, _, tx: &mut Tx| {
             m.asking.busy = false;
-            m.say("Saved.", tx);
+            m.say("Saved", tx);
             m.go_from(&from, Route::Title(id), tx);
         };
         m.tell(asks::set_own_languages(id, send.as_deref()), done, |m| m.asking.busy = false);
     };
     Page {
         key: "languages".into(),
-        ask: format!("Which subtitles should {} have?", t.title.title),
-        why: "What is there already stays. What is missing is looked for from now on.".into(),
+        ask: "Subtitles".into(),
+        why: t.title.title.clone(),
         body,
         main: Some(Button::new("main", "Save", Loud::Main).full(true).busy(m.asking.busy).off(new == was).go(l, keep).default_button()),
         skip: None,
@@ -282,13 +283,9 @@ const MOST: usize = 6;
 fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
     let season = t.seasons.iter().find(|s| s.units.iter().any(|u| u.id == unit));
     let it = t.unit.iter().chain(season.iter().flat_map(|s| &s.units)).find(|u| u.id == unit);
-    let what = match (season, it.and_then(|u| u.episode)) {
-        (Some(s), Some(n)) if s.number > 0 => format!("season {}, episode {n}", s.number),
-        (Some(_), Some(n)) => format!("special {n}"),
-        _ => t.title.title.clone(),
-    };
+    let mut why = vec![t.title.title.clone()];
+    why.extend(season.zip(it.and_then(|u| u.episode)).map(|(s, n)| words::numbered(s.number, n)));
     let mut body = col().w_full().gap(28.0);
-    let mut why = "arrtery takes the best ones by itself. Here you see what it sees, and can take others.".to_owned();
     let on = m.asking.language.clone().or_else(|| m.subtitles.value.as_ref().map(|s| s.language.clone()));
     if let Some(on) = &on {
         body = body.child(which(m, l, t, on, unit));
@@ -305,24 +302,18 @@ fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
                 body = body.child(notice(l, "snag", None, &snag.said));
             }
             if s.looking {
-                let words = l.soft("Asking for them").shrink();
+                let words = l.soft("Searching").shrink();
                 body = body.child(row().key("looking").role("status").w_full().gap(12.0).items_center().child(dots(l.c.soft)).child(words));
             } else if let Some(at) = s.at {
-                why = format!("{why} Looked {}.", words::ago(at, m.clock, now));
+                why.push(format!("searched {}", words::ago(at, m.clock, now)));
             }
             if s.found.is_empty() && !s.looking && s.snag.is_none() {
-                body = body.child(empty(
-                    l,
-                    &format!("Nobody has {} ones yet", words::language(&s.language)),
-                    "arrtery keeps looking for those you want.",
-                ));
+                let language = words::language(&s.language);
+                body = body.child(empty(l, &format!("No {language} subtitles found. Try another language.")));
             }
-            for (title, is) in [
-                ("What you have", Verdict::Here),
-                ("The best ones", Verdict::Best),
-                ("These would do", Verdict::Fine),
-                ("Not these, and why", Verdict::No),
-            ] {
+            for (title, is) in
+                [("In library", Verdict::Here), ("Best", Verdict::Best), ("Acceptable", Verdict::Fine), ("Rejected", Verdict::No)]
+            {
                 let some: Vec<&Subtitle> = s.found.iter().filter(|x| x.verdict == is).collect();
                 if some.is_empty() {
                     continue;
@@ -352,7 +343,7 @@ fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
     for c in credits.filter_map(|p| p.credit.as_ref()) {
         body = body.child(credit(l, c));
     }
-    Page { key: format!("subtitles-{unit}"), ask: format!("Subtitles for {what}."), why, body, main: None, skip: None }
+    Page { key: format!("subtitles-{unit}"), ask: "Subtitles".into(), why: words::side_by_side(&why), body, main: None, skip: None }
 }
 
 /// The languages that are wanted, and a way to all others.
@@ -375,7 +366,7 @@ fn which(m: &Model, l: &Look, t: &TitleDetail, on: &str, unit: u64) -> El {
     }
     let mut answers: Vec<El> = codes.iter().map(|c| chip(l, format!("in-{c}"), words::language(c), c == on, turn(c.clone()))).collect();
     if !open {
-        answers.push(Button::new("others", "Another language", Loud::Plain).small().go(l, |m: &mut Model| {
+        answers.push(Button::new("others", "Other languages", Loud::Plain).small().go(l, |m: &mut Model| {
             m.hand.turn("languages");
         }));
     }
@@ -385,9 +376,9 @@ fn which(m: &Model, l: &Look, t: &TitleDetail, on: &str, unit: u64) -> El {
 fn one(m: &Model, l: &Look, title: u64, unit: u64, x: &Subtitle) -> El {
     let best = x.verdict == Verdict::Best;
     let (words, loud) = match x.verdict {
-        Verdict::Best => ("Take these", Loud::Main),
-        Verdict::No => ("Take them anyway", Loud::Soft),
-        _ => ("Take these", Loud::Soft),
+        Verdict::Best => ("Take", Loud::Main),
+        Verdict::No => ("Take anyway", Loud::Soft),
+        _ => ("Take", Loud::Soft),
     };
     let id = x.id.clone();
     let take = (x.verdict != Verdict::Here).then(|| {
@@ -399,7 +390,7 @@ fn one(m: &Model, l: &Look, title: u64, unit: u64, x: &Subtitle) -> El {
     });
     let mark = matches!(x.verdict, Verdict::Best | Verdict::Here).then(|| sign(&icons::CHECK, 22.0, l.c.ink));
     let said = if best { l.strong(x.said.clone()) } else { l.body(x.said.clone()) };
-    let from = if x.for_deaf { format!("{}. They also say what can be heard", x.source) } else { x.source.clone() };
+    let from = if x.for_deaf { format!("{} · with sound descriptions", x.source) } else { x.source.clone() };
     let text = col()
         .grow(1.0)
         .shrink()

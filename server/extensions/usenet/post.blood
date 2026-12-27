@@ -435,18 +435,18 @@ enum Room { Goes { name: str, size: u64, sheet: Option<arrtery.Sheet>, id: str }
 
 /// An article has begun, and says what it is a piece of. Nothing is written before this says so.
 fn Post.begin(mut p: Post, a: u64, piece: yenc.Piece) -> Room {
-    if a >= p.state.len() || p.state[a] != OUT { return .Refused { why: "Nobody waits for it." } }
+    if a >= p.state.len() || p.state[a] != OUT { return .Refused { why: "No longer needed" } }
     let f = p.file_of(a)
-    if std.u64.saturating_add(piece.at, piece.bytes) > piece.size { return .Refused { why: "It says it belongs behind the end of its file." } }
+    if std.u64.saturating_add(piece.at, piece.bytes) > piece.size { return .Refused { why: "Article lies beyond the end of its file" } }
     if p.files[f].name == "" {
         // The list may say nothing about sizes, but nobody posts articles of sixteen megabytes.
-        if piece.size > (p.files[f].count + p.files[f].lost) * 16_777_216 { return .Refused { why: "It says its file is larger than it can be." } }
+        if piece.size > (p.files[f].count + p.files[f].lost) * 16_777_216 { return .Refused { why: "Article names an impossible file size" } }
         p.files[f].size = piece.size
         p.files[f].name = p.name_for(p.files[f].said, piece.name)
         p.lines.push("f $f ${piece.size} ${p.files[f].name}\n")
     }
-    if piece.size != p.files[f].size { return .Refused { why: "It says its file has another size than the others say." } }
-    if p.is_taken(f, a, piece.at, piece.at + piece.bytes) { return .Refused { why: "Another piece is where it says it belongs." } }
+    if piece.size != p.files[f].size { return .Refused { why: "Articles disagree about the file size" } }
+    if p.is_taken(f, a, piece.at, piece.at + piece.bytes) { return .Refused { why: "Articles overlap" } }
     // From now on this place is its own, also while it is on its way.
     p.got[a] = Got { at: piece.at, bytes: piece.bytes.to_u32() }
     .Goes { name: p.files[f].name.clone(), size: p.files[f].size, sheet: p.files[f].sheet, id: "" }

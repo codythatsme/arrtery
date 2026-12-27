@@ -66,15 +66,15 @@ pub fn match_of(k: parse.Known, title: TitleId, r: parse.Read) -> Match {
     }
     match k.fit(r) {
         .Sure { title: t, units, told, .. } => {
-            if t != title.n { return Match { sure: .No { said: "It is something else." }, ..m } }
+            if t != title.n { return Match { sure: .No { said: "Something else" }, ..m } }
             // A title with a namesake is only ever sure when more than its name fits. See `parse.Known.fit`.
             Match { sure: .Certain, units: units.map({ n => UnitId { n } }), proven: true, told, ..m }
         }
         .Unsure { maybe, why } => {
             let likely = maybe.find({ g => g.title == title.n && !g.units.is_empty() })
-            Match { sure: .Unsure { said: sentence(why) }, two_ways: why == parse.TWO_WAYS, odd_name: parse.is_about_name(why), units: if likely is .Some(g) { g.units.map({ n => UnitId { n } }) } else { [] }, ..m }
+            Match { sure: .Unsure { said: why.clone() }, two_ways: why == parse.TWO_WAYS, odd_name: parse.is_about_name(why), units: if likely is .Some(g) { g.units.map({ n => UnitId { n } }) } else { [] }, ..m }
         }
-        .No { why } => Match { sure: .No { said: sentence(why) }, ..m }
+        .No { why } => Match { sure: .No { said: why.clone() }, ..m }
     }
 }
 /// Everything a name could mean for one title, the likeliest first.
@@ -96,14 +96,7 @@ pub fn look_said(r: parse.Read) -> Option<Look> {
     })
 }
 /// What is said of a name when all that is unclear is how its people count.
-pub fn two_ways_said() -> str { sentence(parse.TWO_WAYS) }
-/// "the name gives no year" as people read it.
-fn sentence(why: str) -> str {
-    if why == "" { return "" }
-    let first = std.text.next_grapheme(why, 0)
-    let dot = if why.ends_with(".") { "" } else { "." }
-    "${std.text.upper(why[..first])}${why[first..]}$dot"
-}
+pub fn two_ways_said() -> str { parse.TWO_WAYS.clone() }
 
 /// A name as people look for it: small letters and digits, without accents, a space between words.
 pub fn plain_words(name: str) -> str { std.text.join(parse.words(nfc(name)).map({ w => w.text.clone() }), " ") }

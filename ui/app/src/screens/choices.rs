@@ -5,9 +5,9 @@ use crate::api::Failure;
 use crate::api::asks::{self, Answer, Word};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Field, Loud, chip, chips, hair, notice, sign};
+use crate::look::parts::{Button, Field, Loud, chip, chips, hair, leads, notice, sign};
 use crate::look::{Look, icons, type_};
-use crate::model::{Model, Slot, to_field};
+use crate::model::{Corner, Model, Route, Slot, to_field};
 use crate::words;
 use rune::{El, Icon, TextEdit, Tx, col, row, text};
 
@@ -26,8 +26,6 @@ pub struct Draft {
     pub deaf: Option<Deaf>,
     pub foreign: Option<bool>,
     pub only_new: Option<bool>,
-    /// They chose the folder that the other kind has already.
-    pub taken: bool,
     pub busy: bool,
     pub wrong: Option<Failure>,
 }
@@ -49,36 +47,27 @@ fn root(kind: Kind) -> &'static str {
     if kind == Kind::Show { "tv" } else { "films" }
 }
 
-/// Somebody chose the two folders the wrong way round, as far as anybody can tell from what is in them. It is asked in
-/// place of what each of the things in them is.
+/// The scan pauses for a suspected mismatch. Only the owner can confirm what belongs in a folder.
+fn mismatch(m: &Model, kind: Kind) -> bool {
+    m.recognition.value.as_ref().is_some_and(|r| r.odd.iter().any(|id| id == root(kind)))
+}
+
 pub fn odd(m: &Model, l: &Look) -> Option<El> {
-    let odd = &m.recognition.value.as_ref()?.odd;
-    let kind = if odd.iter().any(|o| o == "films") { Kind::Film } else { Kind::Show };
-    if odd.is_empty() {
-        return None;
-    }
-    let (what, looks) = if kind == Kind::Film { ("films", "shows") } else { ("shows", "films") };
-    let name = m.folder(kind).and_then(|f| f.path.rsplit('/').next().filter(|n| !n.is_empty()).map(|n| format!("“{n}”")));
-    let both = m.folder(Kind::Show).is_some() && m.folder(Kind::Film).is_some();
-    let said = format!(
-        "{} is the one for your {what}, and what is in it looks like {looks}. arrtery leaves it alone until you say which it is.",
-        name.unwrap_or_else(|| "This folder".into())
-    );
-    let swap = if both { "Swap the two folders".to_owned() } else { format!("They are {looks}") };
-    Some(
-        col().key("odd").w_full().max_w(720.0).gap(12.0).child(notice(l, "said", Some("Did you swap the folders?"), &said)).child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .child(Button::new("swap", swap, Loud::Main).small().busy(m.draft.busy).go(l, |m: &mut Model| m.swap_folders()))
-                .child(
-                    Button::new("right", format!("No, they are {what}"), Loud::Soft)
-                        .small()
-                        .go(l, move |m: &mut Model| m.folder_is_right(kind)),
-                ),
-        ),
-    )
+    let films = mismatch(m, Kind::Film);
+    let shows = mismatch(m, Kind::Show);
+    let why = match (films, shows) {
+        (true, true) => "The films and shows folders appear to be reversed.",
+        (true, false) => "The films folder appears to contain shows.",
+        (false, true) => "The shows folder appears to contain films.",
+        (false, false) => return None,
+    };
+    let said = format!("{why} Check your folders in Settings to resume scanning.");
+    let warning = if m.setup.at == Some(Step::Done) {
+        notice(l, "odd", Some("Scan paused"), &said)
+    } else {
+        leads(l, "odd", "Scan paused", &said, Route::Setting(Corner::Folders))
+    };
+    Some(warning.max_w(720.0))
 }
 
 impl Model {
@@ -184,7 +173,6 @@ impl Model {
     }
     fn tell_folders(&mut self, kind: Kind, path: Option<String>, word: Word) {
         let other = self.folder(if kind == Kind::Show { Kind::Film } else { Kind::Show }).map(|f| f.path.clone());
-        self.draft.taken = path.is_some() && path == other;
         let (tv, films) = if kind == Kind::Show { (path, other) } else { (other, path) };
         self.send_folders(tv, films, word);
     }
@@ -196,18 +184,11 @@ impl Model {
             m.look_out(&reply);
             m.draft.busy = false;
             match reply {
-                Ok(_) => m.say(if on { "Good. arrtery goes on." } else { "Then arrtery waits until it can look." }, tx),
+                Ok(_) => m.say(if on { "Resumed" } else { "Waiting" }, tx),
                 Err(why) => m.say(why.said(), tx),
             }
             m.load(asks::folders(), |m| &mut m.folders);
         });
-    }
-    /// Shows where the films were, and the other way round.
-    pub fn swap_folders(&mut self) {
-        let of = |kind| self.folder(kind).map(|f| f.path.clone());
-        let (tv, films) = (of(Kind::Film), of(Kind::Show));
-        self.draft.taken = false;
-        self.send_folders(tv, films, Word::Nothing);
     }
     fn send_folders(&mut self, tv: Option<String>, films: Option<String>, word: Word) {
         self.draft.busy = true;
@@ -302,16 +283,16 @@ pub fn folders(m: &Model, l: &Look) -> El {
         let folder = m.folder(kind);
         let mut about = col().grow(1.0).shrink().gap(2.0).child(l.strong(words));
         about = match folder {
-            None => about.child(l.soft("Not chosen yet")),
+            None => about,
             Some(f) => {
                 let found = words::count(f.videos as i64, "video");
                 let mut facts = vec![match (f.counting, f.videos) {
                     (true, _) => format!("{found} so far"),
-                    (false, 0) => "empty so far".to_owned(),
+                    (false, 0) => "empty".to_owned(),
                     (false, _) => found,
                 }];
                 facts.extend(f.free_bytes.map(|b| format!("{} free", words::space(b))));
-                about.child(text(f.path.clone()).font(type_::BODY).color(l.c.ink).wrap_anywhere()).child(l.small(facts.join(", ")))
+                about.child(text(f.path.clone()).font(type_::BODY).color(l.c.ink).wrap_anywhere()).child(l.small(facts.join(" · ")))
             }
         };
         let action = if folder.is_some() { "Change" } else { "Choose" };
@@ -331,47 +312,33 @@ pub fn folders(m: &Model, l: &Look) -> El {
         let field = if kind == Kind::Show { "tv" } else { "films" };
         if let Some(why) = m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)) {
             whole = whole.child(notice(l, "said", None, &why.said()));
-            if m.draft.taken && folder.is_some() {
-                whole = whole
-                    .child(row().child(Button::new("swap", "Swap the two", Loud::Soft).small().go(l, |m: &mut Model| m.swap_folders())));
-            }
         } else if let Some(said) = folder.and_then(|f| f.said.as_deref()) {
             whole = whole.child(notice(l, "said", None, said));
         } else if folder.is_some_and(|f| !f.there) {
-            whole = whole.child(notice(
-                l,
-                "said",
-                None,
-                "This folder is not there right now. Nothing is deleted. arrtery waits for it to come back.",
-            ));
-        } else if folder.is_some_and(|f| !f.writable) && !m.only_looks() {
-            whole = whole.child(notice(
-                l,
-                "said",
-                None,
-                "arrtery may look in this folder but not put anything there. Give it permission to write.",
-            ));
+            whole = whole.child(notice(l, "said", None, "Folder missing. Reconnect the disk or choose another folder."));
+        } else if folder.is_some_and(|f| !f.writable) && !m.dry_run_on() {
+            whole = whole.child(notice(l, "said", None, "No permission to write here. Grant write access to the account running arrtery."));
+        }
+        if folder.is_some_and(|f| f.there) && mismatch(m, kind) {
+            let (expected, other) = if kind == Kind::Film { ("films", "shows") } else { ("shows", "films") };
+            let why = format!("This folder appears to contain {other}. Choose another folder or confirm it’s for {expected}.");
+            let confirm = Button::new("confirm", format!("Keep for {expected}"), Loud::Soft).small().busy(m.draft.busy);
+            whole = whole
+                .child(notice(l, "mismatch", Some("Scan paused"), &why))
+                .child(row().key("keep-folder").child(confirm.go(l, move |m: &mut Model| m.folder_is_right(kind))));
         }
         if let Some(u) = folder.filter(|f| f.there).and_then(|f| f.unread.as_ref()) {
             whole = whole.child(notice(l, "unread", None, &u.said));
             if let Some(on) = u.go_on {
-                let other = if on { "Wait until it can be read" } else { "Fetch it all the same" };
+                let other = if on { "Wait until readable" } else { "Get anyway" };
                 let other = Button::new("go-on", other, Loud::Soft).small().busy(m.draft.busy).label(format!("{other}: {words}"));
-                whole = whole.child(row().w_full().child(other.go(l, move |m: &mut Model| m.go_on_without(kind, !on))));
+                whole =
+                    whole.child(row().key("unread-choice").w_full().child(other.go(l, move |m: &mut Model| m.go_on_without(kind, !on))));
             }
         }
         whole
     };
-    let disks =
-        "One folder for each. If it has links to folders on other disks, arrtery follows them. What is new goes into the folder itself.";
-    col()
-        .w_full()
-        .child(hair(l))
-        .child(line(Kind::Show, "Shows"))
-        .child(hair(l))
-        .child(line(Kind::Film, "Films"))
-        .child(hair(l))
-        .child(l.small(disks).pt(14.0))
+    col().w_full().child(hair(l)).child(line(Kind::Show, "Shows")).child(hair(l)).child(line(Kind::Film, "Films")).child(hair(l))
 }
 
 /// Looking through the server's folders for one of the two.
@@ -402,9 +369,7 @@ pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
     if let Some(browse) = &slot.value {
         here.clone_from(&browse.path);
         if let Some(up) = &browse.up {
-            list = list
-                .child(row_of("up".into(), &icons::UP, "Up one level".into(), format!("Up one level, to {up}"), up.clone()))
-                .child(hair(l));
+            list = list.child(row_of("up".into(), &icons::UP, "Up".into(), format!("Up, to {up}"), up.clone())).child(hair(l));
         }
         for folder in &browse.folders {
             list = list.child(row_of(
@@ -415,9 +380,6 @@ pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
                 folder.path.clone(),
             ));
         }
-        if browse.folders.is_empty() {
-            list = list.child(l.soft("No folders in here yet.").py(16.0));
-        }
     }
     // Nobody makes a folder beside those of the system, and whoever has neither begins with nothing.
     let may_make = !here.is_empty() && here != "/";
@@ -427,14 +389,14 @@ pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
     if let Some(name) = m.draft.new_folder.as_ref().filter(|_| may_make) {
         make = make
             .child(
-                Field::new("new-folder", "What to call the new folder", name)
+                Field::new("new-folder", "Folder name", name)
                     .address()
                     .wrong(m.draft.wrong.as_ref().filter(|w| w.field().is_some()).map(Failure::said))
                     .build(l, |m| m.draft.new_folder.as_mut(), |m, tx| m.make_folder(tx), None),
             )
             .child(
                 row().child(
-                    Button::new("make-it", "Make it", Loud::Soft)
+                    Button::new("make-it", "Create", Loud::Soft)
                         .small()
                         .busy(m.draft.busy)
                         .go(l, |m: &mut Model, tx: &mut Tx| m.make_folder(tx)),
@@ -442,33 +404,27 @@ pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
             );
     } else if may_make {
         let both = empty && nothing;
-        if both {
-            make = make.child(l.body("Starting with nothing? arrtery can make a folder for films and one for shows, side by side."));
-        }
         let mut ways = row().w_full().flex_wrap().gap(8.0);
         if both {
             ways = ways.child(
-                Button::new("make-both", "Make \u{201c}films\u{201d} and \u{201c}tv\u{201d} here", Loud::Soft)
+                Button::new("make-both", "Create \u{201c}films\u{201d} and \u{201c}tv\u{201d}", Loud::Soft)
                     .small()
                     .busy(m.draft.busy)
                     .go(l, |m: &mut Model| m.make_both()),
             );
         }
-        make = make.child(ways.child(Button::new("make-one", "Make a folder here", Loud::Soft).small().go(
-            l,
-            |m: &mut Model, tx: &mut Tx| {
-                m.draft.new_folder = Some(TextEdit::default());
-                to_field("new-folder", tx);
-            },
-        )));
+        make = make.child(ways.child(Button::new("make-one", "New folder", Loud::Soft).small().go(l, |m: &mut Model, tx: &mut Tx| {
+            m.draft.new_folder = Some(TextEdit::default());
+            to_field("new-folder", tx);
+        })));
     }
     if let Some(failed) = &slot.failed {
         list = list.child(notice(l, "failed", None, &failed.said()));
     }
     Page {
         key: format!("pick-{what}-{here}"),
-        ask: format!("Which folder holds your {what}?"),
-        why: if here.is_empty() { "These are folders on the computer arrtery runs on.".into() } else { format!("You are in {here}") },
+        ask: if kind == Kind::Show { "Shows folder" } else { "Films folder" }.into(),
+        why: if here.is_empty() { "On the server".into() } else { String::new() },
         body: col().w_full().gap(12.0).child(list).child_if(may_make.then_some(make)),
         main: Some(
             Button::new("main", if here.is_empty() { "Use this folder".into() } else { format!("Use {here}") }, Loud::Main)
@@ -512,9 +468,7 @@ pub fn quality(m: &Model, l: &Look) -> El {
             }
         }
     };
-    let room = |free: Option<u64>, c: Choice| {
-        free.zip(gb_of(q, c)).map(|(free, gb)| format!("Its disk has room for about {}.", hours_in(free, gb)))
-    };
+    let room = |free: Option<u64>, c: Choice| free.zip(gb_of(q, c)).map(|(free, gb)| format!("Room for about {}", hours_in(free, gb)));
     body = body.child(weigh(l, q, "Shows", tv, room(own(for_tv), tv), set(Kind::Show))).child(hair(l)).child(weigh(
         l,
         q,
@@ -524,11 +478,8 @@ pub fn quality(m: &Model, l: &Look) -> El {
         set(Kind::Film),
     ));
     if let (Some(free), Some(a), Some(b)) = (shared, gb_of(q, tv), gb_of(q, films)) {
-        body = body.child(hair(l)).child(l.soft(format!(
-            "Your disk has room for about {} of shows, or {} of films.",
-            hours_in(free, a),
-            hours_in(free, b)
-        )));
+        body =
+            body.child(hair(l)).child(l.soft(format!("Room for about {} of shows or {} of films", hours_in(free, a), hours_in(free, b))));
     }
     body
 }
@@ -561,9 +512,9 @@ pub fn weigh(
         .w_full()
         .gap(14.0)
         .child(head)
-        .child(l.small_strong("How sharp").a11y_hidden())
+        .child(l.small_strong("Resolution").a11y_hidden())
         .child(chips(
-            &format!("How sharp, {}", for_what(words)),
+            &format!("Resolution, {}", words.to_lowercase()),
             looks
                 .into_iter()
                 .map(|look| {
@@ -571,9 +522,9 @@ pub fn weigh(
                 })
                 .collect::<Vec<_>>(),
         ))
-        .child(l.small_strong("How big").a11y_hidden())
+        .child(l.small_strong("File size").a11y_hidden())
         .child(chips(
-            &format!("How big, {}", for_what(words)),
+            &format!("File size, {}", words.to_lowercase()),
             sizes
                 .into_iter()
                 .map(|size| {
@@ -587,12 +538,6 @@ pub fn weigh(
     }
 }
 type LookOf = crate::api::types::Look;
-/// "for shows", and "just for this one" as it is.
-fn for_what(words: &str) -> String {
-    let small = words.to_lowercase();
-    if small.contains("for ") { small } else { format!("for {small}") }
-}
-
 /// The languages to have subtitles in, any number of them.
 pub fn languages(m: &Model, l: &Look) -> El {
     if m.languages.value.is_none() && m.languages.failed.is_some() {
@@ -615,13 +560,4 @@ pub fn any_languages(l: &Look, chosen: &[String], set: impl Fn(&mut Model, Vec<S
         chip(l, *code, *name, on, move |m: &mut Model| set(m, next.clone())).role("checkbox")
     });
     row().role("group").label("Subtitle languages").w_full().flex_wrap().gap(8.0).children(answers.collect::<Vec<_>>())
-}
-/// "Continue with English and Dutch", or whatever `verb` it is.
-pub fn with_languages(m: &Model, verb: &str) -> String {
-    let names: Vec<String> = m.chosen_languages().iter().map(|c| words::language(c)).collect();
-    match names.len() {
-        0 => format!("{verb} without subtitles"),
-        1..=3 => format!("{verb} with {}", words::listed(&names)),
-        n => format!("{verb} with {n} languages"),
-    }
 }

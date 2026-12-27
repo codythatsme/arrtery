@@ -1,4 +1,4 @@
-"""Jellyfin, OpenSubtitles, messages and watchlists, connected through the real server and the pretend world."""
+"""Jellyfin, OpenSubtitles, messages and watchlists, connected through the real server and the mock server."""
 import json
 import unittest
 
@@ -11,7 +11,7 @@ class Services(E2E):
         self.owner()
 
     def key(self, service):
-        return self.world.key(service)
+        return self.mock.key(service)
 
     def tried(self, part, **settings):
         return self.api("POST", "/api/connections/try", {"part": part, "settings": settings})
@@ -25,7 +25,7 @@ class Services(E2E):
         self.assertTrue(t["ok"], t)
         t = self.tried("jellyfin", address=s["address"], key="wrong")
         self.assertEqual((t["ok"], t["field"]), (False, "key"))
-        self.assertIn("Make a new one", t["said"])
+        self.assertIn("Create one", t["said"])
         c = self.connect("jellyfin", address=s["address"], key=s["key"])
         self.assertEqual((c["role"], c["settings"]["key"]), ("media_server", {"set": True}))
         self.no_strangers()
@@ -38,41 +38,41 @@ class Services(E2E):
         for _ in range(3):
             t = self.tried("opensubtitles", name=s["name"], password="wrong")
             self.assertEqual((t["ok"], t["field"]), (False, "password"), t)
-        logins = lambda: [q["status"] for q in self.world.asked("opensubtitles", path="/login")]
+        logins = lambda: [q["status"] for q in self.mock.asked("opensubtitles", path="/login")]
         self.assertEqual(logins(), [401])               # they ask not to be asked twice
         t = self.tried("opensubtitles", name=s["name"], password=s["password"])
         self.assertTrue(t["ok"], t)
         self.connect("opensubtitles", name=s["name"], password=s["password"])
-        self.eventually(lambda: self.world.asked("opensubtitles", path="/infos/user"), what="the connection to be looked after")
+        self.eventually(lambda: self.mock.asked("opensubtitles", path="/infos/user"), what="the connection to be looked after")
         self.assertEqual(logins(), [401, 200])          # and one pass serves everybody here
-        self.assertEqual([q for q in self.world.asked("opensubtitles") if q["status"] == 301], [])
+        self.assertEqual([q for q in self.mock.asked("opensubtitles") if q["status"] == 301], [])
         self.assertNotIn(s["password"], self.server.tail(1000) + json.dumps(self.api("GET", "/api/connections")))
         self.no_strangers()
 
     def test_a_message_arrives_when_it_is_tried_and_not_by_itself(self):
-        hook = self.world.address + "/hook/discord/1/s3cret-address"
+        hook = self.mock.address + "/hook/discord/1/s3cret-address"
         t = self.tried("webhook", address=hook, kind="Discord")
         self.assertTrue(t["ok"], t)
-        came = self.world.asked("hook")
+        came = self.mock.asked("hook")
         self.assertEqual([(q["status"], json.loads(q["body"])["embeds"][0]["title"]) for q in came], [(200, "arrtery can reach you")])
         c = self.connect("webhook", address=hook, kind="Discord")
         self.assertEqual((c["role"], c["settings"]["address"]), ("notifier", {"set": True}))
-        self.world("trouble", service="hook", how="refuse")
+        self.mock("trouble", service="hook", how="refuse")
         t = self.tried("webhook", address=hook, kind="Discord")
         self.assertFalse(t["ok"])
-        self.assertIn("Make a new one", t["said"])
-        self.never(lambda: len(self.world.asked("hook")) > 2, wait=3)
+        self.assertIn("Create a new one", t["said"])
+        self.never(lambda: len(self.mock.asked("hook")) > 2, wait=3)
         self.assertNotIn("s3cret-address", self.server.tail(1000) + json.dumps([t, c]))
 
     def test_watchlists_with_friends_and_without(self):
-        self.world("watchlist", who="rowan", title="copperwing")
-        self.world("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="rowan", title="copperwing")
+        self.mock("watchlist", who="imke", title="moth-department")
         token = self.key("plex")["token"]
         self.assertTrue(self.tried("plex.watchlist", token=token)["ok"])
-        self.assertTrue(self.world.asked("plextv", path="/api"))
-        before = len(self.world.asked("plextv"))
+        self.assertTrue(self.mock.asked("plextv", path="/api"))
+        before = len(self.mock.asked("plextv"))
         self.assertTrue(self.tried("plex.watchlist", token=token, alone=True)["ok"])
-        self.assertFalse([q for q in self.world.asked("plextv")[before:] if q["host"] == "community.plex.tv"])
+        self.assertFalse([q for q in self.mock.asked("plextv")[before:] if q["host"] == "community.plex.tv"])
         t = self.tried("plex.watchlist", token="old")
         self.assertEqual((t["ok"], t["field"]), (False, "token"))
         self.no_strangers()

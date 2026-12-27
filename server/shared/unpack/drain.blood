@@ -63,14 +63,14 @@ fn Drain.begin(mut d: Drain, mut w: Work, half: Option<Half>) -> () needs { Fold
     }
     d.blake = if t.sum is .Blake { .. } | .HiddenBlake { .. } { .Some(Blake.new()) } else { .None }
     if !t.wanted { return }
-    if w.made.len() >= d.files { fail too_much("There are more than ${d.files} files in it.") }
+    if w.made.len() >= d.files { fail too_much("More than ${d.files} files") }
     if plus(w.bytes, t.size ?? 0) > d.most { fail d.beyond() }
     w.open = t.name.clone()
     w.at = d.at
     w.size = t.size ?? 0
     Folder.make(t.name, t.size ?? 0, half is .Some(_))?
 }
-fn Drain.beyond(d: Drain) -> Trouble { too_much("More would come out of it than the ${(d.most + 999_999) / 1_000_000} MB that were agreed on.") }
+fn Drain.beyond(d: Drain) -> Trouble { too_much("Larger than the announced ${(d.most + 999_999) / 1_000_000} MB") }
 
 fn Drain.take(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails { Trouble } {
     let Some(x) = std.mem.take(mut d.branch) else { return d.keep(mut w, b)? }
@@ -84,14 +84,14 @@ fn Drain.take(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails {
 fn Drain.keep(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails { Trouble } {
     if std.mem.take(mut d.held) is .Some(h) {
         let on = h
-        if on.len() + b.len > MOST_SAID { fail unsafely("It says far too much of itself.") }
+        if on.len() + b.len > MOST_SAID { fail unsafely("Oversized header") }
         on.push_bytes(b)
         d.held = .Some(on)
         return
     }
     let at: u64 = 0
     while at < b.len {
-        if d.full() { fail damaged("There is more in it than it says.", "") }
+        if d.full() { fail damaged("More data than announced", "") }
         if !d.open { d.begin(mut w, .None)? }
         let size = d.to[d.now].size ?? std.u64.MAX
         let some = b[at..at + least(b.len - at, size - least(size, d.at))]
@@ -110,7 +110,7 @@ fn Drain.keep(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails {
             at += some.len
         }
         if d.at == size && !d.waits { d.end(mut w)? }
-        if d.at == size && d.waits && at < b.len { fail damaged("There is more in it than it says.", "") }
+        if d.at == size && d.waits && at < b.len { fail damaged("More data than announced", "") }
     }
     if d.open && d.to[d.now].wanted { w.at = d.at }
     if d.plain && d.open && d.blake is .None { w.jobs[d.job].half = .Some(Half { at: d.at, sum: d.sum }) }
@@ -119,7 +119,7 @@ fn Drain.keep(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails {
 /// Nothing more comes for this one.
 fn Drain.end(mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
     let t = d.to[d.now].clone()
-    if t.size is .Some(n) && n != d.at { fail damaged("Some of ${t.name} is not there.", "") }
+    if t.size is .Some(n) && n != d.at { fail damaged("${t.name} is incomplete", "") }
     let right = match t.sum {
         .Nothing => true
         .Crc { want } => {
@@ -130,7 +130,7 @@ fn Drain.end(mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble }
         .Blake { want } => want == d.hashed()
         .HiddenBlake { want, tag } => want == std.crypto.hmac_sha256(tag, d.hashed())[0..32].to_vec()
     }
-    if !right { fail damaged("The checksum of ${t.name} is wrong.", "") }
+    if !right { fail damaged("Wrong checksum for ${t.name}", "") }
     d.open = false
     d.now += 1
     if !t.wanted { return }
@@ -167,7 +167,7 @@ fn Drain.finish(mut d: Drain, mut w: Work) -> () needs { Folder } fails { Troubl
         if !d.open { d.begin(mut w, .None)? }
         d.end(mut w)?
     }
-    if !d.full() { fail damaged("Some of ${d.to[d.now].name} is not there.", "") }
+    if !d.full() { fail damaged("${d.to[d.now].name} is incomplete", "") }
 }
 
 // ---- what was unpacked last, because what comes may be a copy of it
@@ -187,7 +187,7 @@ const FLUSH: u64 = 1_048_576
 /// `size` as the archive says, but never more than could be used.
 fn Window.new(size: u64, uses: u64, memory: u64) -> Window fails { Trouble } {
     let n = std.num.max(least(size, uses), 65_536)
-    if n > memory { fail too_much("It wants ${n / 1_048_576} MB of memory.") }
+    if n > memory { fail too_much("Needs ${n / 1_048_576} MB of memory") }
     Window { buf: Vec.filled(n + SLACK, 0), size: n }
 }
 /// How far to go before `send`.

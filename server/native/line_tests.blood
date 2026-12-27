@@ -34,7 +34,7 @@ test "a line carries bytes in both directions and stays open, protected or not" 
             let all = 0u64
             let end = ""
             loop { all += arrtery.Line.receive(w, mut some, 5_000) catch { s => { end = s.said; break } } }
-            assert all > 9 * 1_048_576 && all < 9 * 1_048_576 + 1_000 && end == "localhost:$port hung up."
+            assert all > 9 * 1_048_576 && all < 9 * 1_048_576 + 1_000 && end == "localhost:$port closed the connection"
             // It is over, and says so for ever after.
             assert (try arrtery.Line.receive(w, mut some, 10)) is .Err(_)
             arrtery.Line.close(w)
@@ -68,20 +68,20 @@ test "what goes wrong with a line has the words that a website has for it" {
                 let web = snag_of(arrtery.Ask { url: "https://localhost:$port/" })
                 assert no_line(dial(port, true)) == web
             }
-            assert no_line(dial(at.shut, false)).said == "localhost:${at.shut} does not answer."
-            assert no_line(dial(at.gibberish, true)) == arrtery.Snag { cause: .Setup, said: "localhost:${at.gibberish} does not protect its connections, or not in a way that arrtery knows. Is the port right?" }
-            assert no_line(arrtery.Dial { host: "nobody.invalid", port: 563 }).said == "There is no nobody.invalid:563, or this machine cannot look up names right now."
-            assert no_line(arrtery.Dial { host: "192.0.2.1", port: 563 }).said.contains("development build")
+            assert no_line(dial(at.shut, false)).said == "localhost:${at.shut} is not responding"
+            assert no_line(dial(at.gibberish, true)) == arrtery.Snag { cause: .Setup, said: "No secure connection to localhost:${at.gibberish}. Check the port." }
+            assert no_line(arrtery.Dial { host: "nobody.invalid", port: 563 }).said == "Cannot find nobody.invalid:563. Check the address and your DNS."
+            assert no_line(arrtery.Dial { host: "192.0.2.1", port: 563 }).said.contains("Development build")
             for host in ["", "a b", "x/y", "me@there", "a?b", "a#b"] { assert no_line(arrtery.Dial { host: host.clone(), port: 563 }).cause == .Setup }
             assert no_line(arrtery.Dial { host: "localhost", port: 0 }).cause == .Setup
             // A server of one's own is known by its key.
             let own = arrtery.Dial { trust: .Own, ..dial(at.stranger, true) }
-            assert no_line(own).said.ends_with(" Its fingerprint is ${at.print}")
+            assert no_line(own).said.ends_with(" · Fingerprint ${at.print}")
             let w = arrtery.Line.open(arrtery.Dial { trust: .Key { print: at.print.clone() }, ..own.clone() })?
             assert told(w, "hops?left=0", "arrived")?.contains("arrived")
             arrtery.Line.close(w)
             let another = "sha256//${"A".repeat(43)}="
-            assert no_line(arrtery.Dial { trust: .Key { print: another }, ..own }).said.contains("does not have the key you trusted")
+            assert no_line(arrtery.Dial { trust: .Key { print: another }, ..own }).said.contains("changed. Trust the new one only if")
         }
     }
 }

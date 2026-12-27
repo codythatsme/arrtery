@@ -8,19 +8,19 @@ use crate::look::{Look, icons};
 use crate::model::Model;
 use rune::{El, Tx, col, icon, row};
 
-/// Who, what for, on which terms, and where to read more. What a service wants said comes with its part, and goes first.
+/// Who, on which terms, and where to read more. What a service wants said comes with its part, and goes first.
 const THANKS: [(&str, &str, &str); 6] = [
-    ("Bricolage Grotesque", "The letters, by Mathieu Triay. SIL Open Font License.", "https://github.com/ateliertriay/bricolage"),
-    ("Rune", "Draws everything you see here. MIT.", "https://github.com/anomalyco/rune"),
-    ("Blood", "The language the server is written in. MIT.", "https://github.com/anomalyco/blood"),
-    ("SQLite", "Remembers everything. In the public domain.", "https://www.sqlite.org/"),
-    ("curl", "Talks to the outside world. The curl licence.", "https://curl.se/"),
-    ("Serde and wasm-bindgen", "Hold the app together. MIT and Apache 2.0.", "https://serde.rs/"),
+    ("Bricolage Grotesque", "Mathieu Triay · SIL Open Font License", "https://github.com/ateliertriay/bricolage"),
+    ("Rune", "MIT", "https://github.com/anomalyco/rune"),
+    ("Blood", "MIT", "https://github.com/anomalyco/blood"),
+    ("SQLite", "Public domain", "https://www.sqlite.org/"),
+    ("curl", "curl licence", "https://curl.se/"),
+    ("Serde and wasm-bindgen", "MIT and Apache 2.0", "https://serde.rs/"),
 ];
 
 pub fn view(m: &Model, l: &Look) -> Page {
     let version = m.server.value.as_ref().map_or_else(String::new, |s| s.version.clone());
-    let mut list = col().w_full().role("list").label("With thanks to");
+    let mut list = col().w_full().role("list").label("Built with");
     let services = m
         .parts
         .value
@@ -54,10 +54,10 @@ pub fn view(m: &Model, l: &Look) -> Page {
     Page {
         key: "about".into(),
         ask: format!("arrtery {version}"),
-        why: "It keeps a household’s films and shows present, playable and subtitled. It is free, and so is its source: MIT.".into(),
+        why: "Open source, MIT".into(),
         body: col().w_full().gap(44.0).child(upkeep::updates(m, l)).child_if(upkeep::build(m, l)).child(
-            col().w_full().gap(16.0).child(l.heading("With thanks to")).child(list.child(hair(l))).child(row().w_full().child(
-                Button::new("licences", "Every licence, word for word", Loud::Soft).small().go(l, |m: &mut Model, tx: &mut Tx| {
+            col().w_full().gap(16.0).child(l.heading("Built with")).child(list.child(hair(l))).child(row().w_full().child(
+                Button::new("licences", "All licences", Loud::Soft).small().go(l, |m: &mut Model, tx: &mut Tx| {
                     let _ = tx.open_url(&m.api.address_of("licences.txt"));
                 }),
             )),

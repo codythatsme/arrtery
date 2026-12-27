@@ -30,7 +30,7 @@ class Archives(Ours):
             p = self.show(FILMS[n], "MOSSY" if n % 2 else "HARBR", box=kind, password=password)
             # Nobody posts anything to repair a video with that lies there as it is.
             if kind != "plain":
-                self.world("articles/" + p["id"], lacks=1, spoil=1, crc="right")
+                self.mock("articles/" + p["id"], lacks=1, spoil=1, crc="right")
             asked.append((kind, password, self.ask_for(FILMS[n]), p["id"]))
         for kind, password, id, post in asked:
             with self.subTest(kind=kind, password=password):
@@ -57,24 +57,24 @@ class TheDisk(Ours):
         """The disk goes away when `when()` is so, and arrtery is ended as well when it `ends`. Some hours later it is back."""
         self.server.pull(*([drag] if drag else []))
         p = self.show(title)
-        self.world("articles/" + p["id"], lacks=1)
+        self.mock("articles/" + p["id"], lacks=1)
         id = self.ask_for(title)
         self.eventually(when(id), wait=40, every=0.05)
         self.pull_out(leaves)
         if ends:
             self.server.restart()
         self.assertEqual(self.eventually(lambda: self.snag(), wait=20)["cause"], "storage")
-        self.assertIn("disk", self.eventually(lambda: "disk" in self.said(id) and self.said(id)))
+        self.assertIn("disk", self.eventually(lambda: "disk" in self.said(id).lower() and self.said(id).lower()))
         self.server.pull()
         for _ in range(3):
-            self.world("clock", advance="2h")
+            self.mock("clock", advance="2h")
             time.sleep(0.7)
         self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
         self.put_back(leaves)
         self.usenet.set(seconds=1)
         self.is_what_was_posted(self.ready(id)["file"]["path"], p["id"])
         self.eventually(lambda: self.snag() is None)
-        g = self.world("news")["given"][p["name"]]
+        g = self.mock("news")["given"][p["name"]]
         self.assertEqual(g["anew"], 0, g)
         self.assertLess(g["again"], g["of"] * 2 / 3, "only what had not got there yet")
         self.assertEqual(self.blamed(), [])
@@ -90,7 +90,7 @@ class TheDisk(Ours):
                 self.pulled(FILMS[n], leaves, ends, self.halfway)
 
     def test_while_it_is_repaired_and_unpacked(self):
-        for n, (words, leaves, ends) in enumerate([("Repairing it", True, False), ("Unpacking it", True, False), ("Unpacking it", False, True)]):
+        for n, (words, leaves, ends) in enumerate([("Repairing", True, False), ("Unpacking", True, False), ("Unpacking", False, True)]):
             with self.subTest(words, leaves=leaves, ends=ends):
                 self.pulled(FILMS[n], leaves, ends, lambda id: lambda: words in str(self.orders()["now"]), drag="drag 100")
 
@@ -104,19 +104,19 @@ class TheDisk(Ours):
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
         os.rename(self.films, self.films + ".away")
         os.makedirs(self.films)
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="2m")
         self.eventually(lambda: self.units(id)[""]["status"] == "filing", wait=40)
         self.pull_out(True)
         self.server.restart()
         for _ in range(3):
-            self.world("clock", advance="2h")
+            self.mock("clock", advance="2h")
             time.sleep(1)
         self.assertIn(self.units(id)[""]["status"], ("filing", "fetching"))
         self.assertEqual((self.blamed(), self.on_disk(self.films)), ([], []))
         self.put_back(True)
         os.rmdir(self.films)
         os.rename(self.films + ".away", self.films)
-        self.world("clock", advance="2m")
+        self.mock("clock", advance="2m")
         self.is_what_was_posted(self.ready(id)["file"]["path"], p["id"])
         self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1]))
         self.eventually(lambda: self.on_disk(self.usenet.folder) == [], what="nothing to be left behind")
@@ -124,7 +124,7 @@ class TheDisk(Ours):
 
 class Ending(Ours):
     """Somebody stops arrtery, or it is killed, whatever it is just at."""
-    MOMENTS = ["Downloading", "Checking what came", "Repairing it", "Unpacking it"]
+    MOMENTS = ["Downloading", "Checking files", "Repairing", "Unpacking"]
 
     def stop(self):
         began = time.monotonic()
@@ -139,7 +139,7 @@ class Ending(Ours):
             with self.subTest(words):
                 self.server.pull("drag 100")
                 p = self.show(FILMS[n])
-                self.world("articles/" + p["id"], lacks=1)
+                self.mock("articles/" + p["id"], lacks=1)
                 asked.append((self.ask_for(FILMS[n]), p["id"]))
                 self.eventually(lambda: words in str(self.orders()["now"]), wait=40, every=0.05)
                 self.stop()
@@ -151,11 +151,11 @@ class Ending(Ours):
 
     def test_it_stops_while_it_looks_whether_all_of_it_is_there(self):
         p = self.show("copperwing")
-        self.world("trouble", service="news", how="hang", only="STAT")
+        self.mock("trouble", service="news", how="hang", only="STAT")
         id = self.ask_for("copperwing")
-        self.eventually(lambda: "Looking whether" in str(self.orders()["now"]), wait=40, every=0.05)
+        self.eventually(lambda: "Checking availability" in str(self.orders()["now"]), wait=40, every=0.05)
         self.stop()
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         self.server.start()
         self.is_what_was_posted(self.ready(id)["file"]["path"], p["id"])
 
@@ -165,14 +165,14 @@ class Ending(Ours):
         self.only()
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.news_of()["articles"] > 3)
-        self.world("trouble", service="news", how="hang")
+        self.mock("trouble", service="news", how="hang")
         time.sleep(1.5)
         self.stop()
         self.server.start()
         self.eventually(lambda: self.units(id)[""]["status"] in ("ordered", "fetching"))
         time.sleep(2)
         self.stop()
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         self.usenet.set(seconds=1)
         self.server.start()
         self.ready(id)
@@ -191,9 +191,9 @@ class Large(Ours):
         seed = int(os.environ.get("ARRTERY_SEED") or random.randrange(1_000_000))
         print("\nARRTERY_SEED={}".format(seed), file=sys.__stdout__, flush=True)
         luck = random.Random(seed)
-        p = self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-LARGE", group="LARGE", bytes=60_000_000, posted="2026-06-01", sites=[], whole=1, box="rar")
-        self.world("articles/" + p["id"], lacks=1, spoil=1, crc="right")
-        (post,) = self.world("posts/{}?nzb=1".format(p["id"]))
+        p = self.mock("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-LARGE", group="LARGE", bytes=60_000_000, posted="2026-06-01", sites=[], whole=1, box="rar")
+        self.mock("articles/" + p["id"], lacks=1, spoil=1, crc="right")
+        (post,) = self.mock("posts/{}?nzb=1".format(p["id"]))
         self.usenet.set(seconds=2)
         # Repairing and unpacking take a second or two each then, and are met as well.
         self.server.pull("drag 5")
@@ -224,7 +224,7 @@ class Large(Ours):
             with open(os.path.join(self.usenet.folder, film), "rb") as f:
                 self.assertEqual(hashlib.md5(f.read()).hexdigest(), post["inside"][os.path.basename(film)])
             self.eventually(lambda: self.on_disk(self.usenet.folder) == [film], what="nothing else to be left there")
-            given = self.world("news")["given"][p["name"]]
+            given = self.mock("news")["given"][p["name"]]
             self.assertLess(given["again"], 10 * ends + 10)
 
 

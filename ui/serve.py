@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the browser app with a pretend server behind it that answers from contract/.
+"""Serve the browser app with a mock server behind it that answers from contract/.
 
     ui/serve.py [--port N] [--web DIR] [--fresh] [--cut]        ./dev look builds the app and runs this
 
@@ -49,8 +49,8 @@ def example(name):
     return moved(json.loads((CONTRACT / name).read_text()))
 
 
-class World:
-    """What the pretend server knows."""
+class MockServer:
+    """What the mock server knows."""
 
     def __init__(self, fresh):
         self.setup = "owner" if fresh else "done"
@@ -133,7 +133,7 @@ class World:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    world = None
+    mock = None
     web = None
     scripts = []
     cut = False
@@ -166,17 +166,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         bits = url.path.strip("/").split("/")
         if bits[0] == "dev":
             if bits[1] == "changed":
-                self.world.tell(*ask)
+                self.mock.tell(*ask)
             elif bits[1] == "drop":
-                for ear in list(self.world.ears):
+                for ear in list(self.mock.ears):
                     ear.put(None)
-            return self.json(self.world.asked)
+            return self.json(self.mock.asked)
         if bits[1] == "events":
             return self.events()
         if self.command != "GET" and self.headers.get("X-Arrtery") != "1":
-            return self.refuse(403, "no_header", "This request did not come from the app.")
+            return self.refuse(403, "no_header", "Not from the app")
         with LOCK:
-            self.world.asked.append(f"{self.command} {self.path}")
+            self.mock.asked.append(f"{self.command} {self.path}")
             self.api(bits[1:], dict(urllib.parse.parse_qsl(url.query)), ask)
 
     do_GET = do_POST = do_PUT = do_DELETE = any
@@ -216,7 +216,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def events(self):
         ear = queue.Queue()
-        self.world.ears.append(ear)
+        self.mock.ears.append(ear)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -240,15 +240,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass
         finally:
-            self.world.ears.remove(ear)
+            self.mock.ears.remove(ear)
 
     def api(self, bits, query, ask):
-        w, way = self.world, self.command
+        w, way = self.mock, self.command
         if bits == ["state"]:
             return self.json(dict(example("state.json" if w.signed_in else "state.signed_out.json"), setup=w.setup))
         if bits == ["setup", "owner"]:
             if w.setup != "owner":
-                return self.refuse(409, "owned", "Somebody has set this up already.")
+                return self.refuse(409, "owned", "Already set up")
             w.setup, w.signed_in = "folders", True
             return self.json({"name": ask["name"]})
         if bits == ["session"]:
@@ -260,7 +260,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             w.signed_in = True
             return self.json({"name": ask["name"]})
         if not w.signed_in:
-            return self.refuse(401, "signed_out", "Sign in first.")
+            return self.refuse(401, "signed_out", "Not signed in")
         if bits == ["setup", "step"]:
             w.setup = ask["at"]
             if w.setup == "done":
@@ -268,7 +268,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({})
         if bits == ["owner"]:
             if way == "PUT" and "wrong" in ask["password"]:
-                return self.refuse(422, "wrong_password", "That is not the password you have now.", "password")
+                return self.refuse(422, "wrong_password", "Wrong current password", "password")
             if way == "PUT":
                 w.keys = [] if ask.get("end_keys") else w.keys
                 return self.json({"name": "Robin", "keys": len(w.keys)})
@@ -315,7 +315,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if way == "POST" and bits[0] == "titles" and bits[2:] == ["not-it"]:
             page = example("title.film.json" if bits[1] == "14" else "title.json")
             w.unclear = [{"id": 90, "kind": page["kind"], "name": ask["path"].rsplit("/", 1)[-1], "path": ask["path"], "videos": next(f["videos"] for f in page["folders"] if f["path"] == ask["path"]), "files": [], "folder": None,
-                          "said": "You said that “{}” is not {} ({}).".format(ask["path"].rsplit("/", 1)[-1], page["title"], page["year"]), "guesses": w.find("moth", page["kind"])}]
+                          "said": "Marked as not {} ({})".format(page["title"], page["year"]), "guesses": w.find("moth", page["kind"])}]
             return self.json({"id": 90})
         if bits == ["find"]:
             return self.json({"looking": False, "found": w.find(query.get("words", ""), query.get("kind")), "snag": None})
@@ -333,7 +333,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits == ["browse"] and way == "POST":
             made = [n.strip() for n in ask["names"]]
             if any("/" in n or n.startswith(".") for n in made):
-                return self.refuse(422, "bad_name", f"A folder cannot be called “{made[0]}”. Take letters and numbers.", "names")
+                return self.refuse(422, "bad_name", f"“{made[0]}” is not a valid folder name", "names")
             w.made.setdefault(ask["path"], []).extend(n for n in made if n not in w.made.get(ask["path"], []))
             query = {"path": ask["path"]}
         if bits == ["browse"]:
@@ -357,7 +357,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(w.languages)
         if bits == ["titles"] and way == "POST":
             new = next(f for f in w.find("", None) if f["ids"] == ask["ids"])
-            card = dict(w.cards["titles"][0], id=900 + len(w.cards["titles"]), status="wanted", said="Looking for it", here=0, **{k: new[k] for k in ("kind", "title", "year", "poster")})
+            card = dict(w.cards["titles"][0], id=900 + len(w.cards["titles"]), status="wanted", said="Searching", here=0, **{k: new[k] for k in ("kind", "title", "year", "poster")})
             w.cards["titles"].insert(0, card)
             w.cards["total"] += 1
             return self.json({"id": card["id"]})
@@ -416,7 +416,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits[0] == "posters":
             picture = CONTRACT / "posters" / f"{int(bits[1])}.webp"
             if not picture.exists():
-                return self.refuse(404, "no_poster", "There is no poster.")
+                return self.refuse(404, "no_poster", "No poster")
             return self.send(200, picture.read_bytes(), "image/webp", Cache_Control="private, max-age=86400")
         if bits == ["wants"]:
             return self.json({"wants": w.wants})
@@ -456,10 +456,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for row in example("index.json"):
             if "when" not in row and row["ask"].split("?")[0] == f"{way} /api/{'/'.join(bits)}":
                 return self.json(example(row["answer"]))
-        self.refuse(404, "nothing", "There is nothing here.")
+        self.refuse(404, "nothing", "Not found")
 
     def connections(self, bits, ask):
-        w = self.world
+        w = self.mock
         if not bits and self.command == "GET":
             return self.json({"connections": w.connected})
         if bits == ["try"]:
@@ -467,7 +467,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if any("wrong" in str(v) for v in given.values()):
                 return self.json(example("try.failed.json"))
             part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
-            return self.json({"ok": True, "said": f"arrtery can talk to {part['name']}.", "hints": [], "field": None, "list": None, "waits": None, "name": "Example Index" if part["role"] == "source" else None})
+            return self.json({"ok": True, "said": "Connected", "hints": [], "field": None, "list": None, "waits": None, "name": "Example Index" if part["role"] == "source" else None})
         if bits == ["door"]:
             w.knocks = 0
             return self.json(example("door.json"))
@@ -516,7 +516,7 @@ def main():
     Handler.web = want.web.resolve()
     made = Handler.web / "files.json"  # without it only the API answers, which is all the Mac app needs
     Handler.scripts = json.loads(made.read_text())["scripts"] if made.exists() else []
-    Handler.world = World(want.fresh)
+    Handler.mock = MockServer(want.fresh)
     Handler.cut = want.cut
     server = Server(("127.0.0.1", want.port), Handler)
     print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)

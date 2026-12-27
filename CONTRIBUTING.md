@@ -10,9 +10,9 @@ Something that lets somebody in who should not be is not for an issue: see [SECU
 
 ## Something is missing
 
-Look at the [plan](docs/plan.md) first, and at its known gaps. Then open an issue and say what you would like to *do*, before how it should look. Two things decide most of it:
+Open an issue and say what you would like to *do*, before how it should look. Two things decide most of it:
 
-- **Simple first.** Somebody who has never run a server has to get along. What only some people need goes behind *More choices*, and nothing is asked that a good default could answer.
+- **Simple first.** Somebody who has never run a server has to get along. What only some people need goes behind *More*, and nothing is asked that a good default could answer.
 - **At the edges, extensions.** A new site, client or service is an [extension](docs/extensions.md) and changes nothing else.
 
 ## One command
@@ -21,18 +21,16 @@ You need macOS 15 or newer on Apple silicon, or Linux, with Python 3.11 or newer
 
 ```sh
 ./dev setup      # fetches the compilers, by version and checksum, and says what else is missing
-./dev run        # everything on http://localhost:4747, with a pretend world around it. Nothing real is ever contacted
+./dev run        # everything on http://localhost:4747, with a mock server around it. Nothing real is ever contacted
 ./dev verify     # all tests. CI runs exactly this
 ./dev build      # what people download, in out/
 ```
 
 `./dev help` has the rest. [AGENTS.md](AGENTS.md) has the rules we work by, for people and for programs that write code. The ones that surprise most:
 
-- **Never against real services.** The [pretend world](docs/world.md) plays every indexer, client, media server and site, and can be made to fail in every way they do.
+- **Never against real services.** The [mock server](docs/mock-server.md) plays every indexer, client, media server and site, and can be made to fail in every way they do.
 - **Nobody's real names, addresses or keys**, also not in a test. Invent them. `./dev check` looks for some.
-- **Do not read the source of Sonarr, Radarr, Prowlarr, Bazarr, Scryer, Unarr or guessit** for this, and say so if you know it well: [why](docs/adr/0002-mit-and-a-parser-of-our-own.md).
-
-Where to read first: the [glossary](GLOSSARY.md), because the code uses its words exactly, then the [architecture](docs/architecture.md).
+- **Do not read the source of Sonarr, Radarr, Prowlarr, Bazarr, Scryer, Unarr or guessit** for this, and say so if you know it well. Most of them are GPL, and arrtery is MIT.
 
 ## Sending it
 

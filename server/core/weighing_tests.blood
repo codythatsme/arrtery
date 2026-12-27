@@ -6,7 +6,7 @@ fn sure_of(p: Pick) -> Option<u64> { if p is .Sure { at } { .Some(at) } else { .
 test "sure, or ask" {
     let both: Vec<Hopeful> = [a_hopeful("Harbour Nine", 2017, "1"), a_hopeful("Harbour Nine", 2025, "2"), a_hopeful("Harbour Nineteen", 2017, "3")]
     assert sure_of(pick(.Film, Guess { title: "Harbour Nine", year: .Some(2025) }, both)) == .Some(1)
-    assert pick(.Film, Guess { title: "Harbour Nine" }, both) == .Ask { said: "There are 2 films called “Harbour Nine”.", likely: [0, 1, 2] }
+    assert pick(.Film, Guess { title: "Harbour Nine" }, both) == .Ask { said: "2 films have this name", likely: [0, 1, 2] }
     // The year may be off by one when only one of the name is near, and not by more. Whoever has the list asked it for that very year.
     assert sure_of(pick(.Film, Guess { title: "Harbour Nine", year: .Some(2018) }, both)) == .Some(0) && sure_of(pick(.Film, Guess { title: "Harbour Nine", year: .Some(2020) }, both)) is .None
     let one: Vec<Hopeful> = [a_hopeful("Ember", 2017, "4")]
@@ -15,7 +15,7 @@ test "sure, or ask" {
     assert sure_of(pick(.Film, Guess { title: "Ember" }, one)) is .None && sure_of(pick(.Show, Guess { title: "Ember" }, one)) == .Some(0)
     // A number in the folder's name settles it, whatever else it says.
     assert sure_of(pick(.Film, Guess { title: "Whatever", ids: [arrtery.Pair { key: "tmdb", value: "2" }] }, both)) == .Some(1)
-    assert pick(.Show, Guess { title: "Nothing Like It" }, []) == .Ask { said: "No show called “Nothing Like It” is known.", likely: [] }
+    assert pick(.Show, Guess { title: "Nothing Like It" }, []) == .Ask { said: "No show “Nothing Like It” found", likely: [] }
     assert sure_of(pick(.Show, Guess { title: "Embers" }, one)) is .None
     let known_as: Vec<Hopeful> = [Hopeful { name: one[0].name.clone(), aliases: ["Die Glut"] }]
     assert sure_of(pick(.Show, Guess { title: "Die Glut" }, known_as)) == .Some(0)
@@ -151,7 +151,7 @@ test "of shows with one name it is the one whose episodes are called like that" 
     assert taken(pick(.Show, g, [a_show_like("The Glass Parish", 2008, "GB", UNLIKE), a_show_like("The Glass Parish", 2021, "US", PROVEN)])) == "1"
     // And when the only one of that name is another one, the one whose name begins alike.
     let only = [a_show_like("The Glass Parish", 2023, "CN", UNLIKE)].to_vec()
-    assert taken(pick(.Show, g, only)) == "The show called “The Glass Parish” has episodes with other names than the ones here. [0]"
+    assert taken(pick(.Show, g, only)) == "Episode names do not match [0]"
     only.push(a_show_like("The Glass Parish of Fernside", 2018, "US", PROVEN))
     only.push(a_show_like("The Glass Parish Bake Sale", 2011, "US", UNLIKE))
     assert taken(pick(.Show, g, only)) == "1"
@@ -160,35 +160,35 @@ test "of shows with one name it is the one whose episodes are called like that" 
     assert taken(pick(.Show, Guess { title: "The Glass Parish", year: .Some(2008) }, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish", 2021, "US", one)])) == "0"
     assert taken(pick(.Show, Guess { title: "The Glass Parish", year: .Some(2008) }, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish", 2021, "US", PROVEN)])) == "1"
     // It may have another name altogether, and then it takes more than one episode.
-    assert taken(pick(.Show, g, [a_show_like("Laternengasse", 2018, "DE", PROVEN)])) == "0" && taken(pick(.Show, g, [a_show_like("Laternengasse", 2018, "DE", one)])).starts_with("No show is called exactly")
+    assert taken(pick(.Show, g, [a_show_like("Laternengasse", 2018, "DE", PROVEN)])) == "0" && taken(pick(.Show, g, [a_show_like("Laternengasse", 2018, "DE", one)])).starts_with("No exact match")
     // Without anything to compare its name has to do, as long as there is one.
     assert taken(pick(.Show, g, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish of Fernside", 2018, "US", MUTE)])) == "0"
-    assert taken(pick(.Show, g, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish", 2021, "US", MUTE)])) == "There are 2 shows called “The Glass Parish”. [0, 1]"
+    assert taken(pick(.Show, g, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish", 2021, "US", MUTE)])) == "2 shows have this name [0, 1]"
     // The article counts when there is one of each.
     assert taken(pick(.Show, Guess { title: "Glass Parish" }, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("Glass Parish", 2021, "US", MUTE)])) == "1"
 }
 test "a country, a year of any season, and how many there are" {
     let two: Vec<Hopeful> = [a_show_like("Lamp Street", 2012, "IL", MUTE), a_show_like("Lamp Street", 2019, "US", MUTE)]
     assert taken(pick(.Show, Guess { title: "Lamp Street", country: "US" }, two)) == "1"
-    assert taken(pick(.Show, Guess { title: "Lamp Street", country: "GB" }, two)).starts_with("No show called “Lamp Street” is from there (GB).")
+    assert taken(pick(.Show, Guess { title: "Lamp Street", country: "GB" }, two)).starts_with("None from GB")
     // 2015 is when the third season of the first began.
     assert taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(2015) }, two)) == "0" && taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(2018) }, two)) == "1"
-    assert taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(2001) }, two)) == "There are 2 shows called “Lamp Street”, and none is from 2001. [0, 1]"
+    assert taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(2001) }, two)) == "2 shows have this name, none from 2001 [0, 1]"
     // Ten seasons are here, and only one of them has as many.
     let long: Vec<Hopeful> = [a_show_like("Isle of Hearts", 2005, "GB", Likeness { there: 12, missing: 80 }), a_show_like("Isle of Hearts", 2015, "GB", Likeness { there: 90, missing: 2 }), a_show_like("Isle of Hearts", 2019, "US", Likeness { there: 60, missing: 32 })]
     assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, long)) == "1"
     // Specials that one list counts and the other does not leave a few without a number.
     assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone(), a_show_like("Isle of Hearts", 2015, "GB", Likeness { there: 76, missing: 16 }), long[2].clone()])) != "1"
     assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone(), a_show_like("Isle of Hearts", 2015, "GB", Likeness { there: 76, missing: 16 }), a_show_like("Isle of Hearts", 2019, "US", Likeness { there: 48, missing: 44 })])) == "1"
-    assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone()])).contains("does not have most of the episodes")
+    assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone()])).contains("Most episodes here are not in its list")
     // 26 in one season are twice 13 elsewhere, and nobody can tell which of the two it is. Until somebody says so who knows the files.
     let cut = [a_show_like("Captain Gull", 1998, "JP", Likeness { there: 13, missing: 13, wide: true }), a_show_like("Captain Gull", 2019, "JP", Likeness { there: 26, wide: true })].to_vec()
     let gull = Guess { title: "Captain Gull" }
-    assert taken(pick(.Show, gull, cut)) == "There are 2 shows called “Captain Gull”. [0, 1]" && taken(pick(.Show, gull, [said_so(cut[0]), cut[1].clone()])) == "0"
+    assert taken(pick(.Show, gull, cut)) == "2 shows have this name [0, 1]" && taken(pick(.Show, gull, [said_so(cut[0]), cut[1].clone()])) == "0"
     // With fewer episodes than are here it is hardly the one, and a media server that says so all the same is a question.
     cut[0].like = .Some(Likeness { there: 13, missing: 13 })
     assert taken(pick(.Show, gull, cut)) == "1" && is_by_odds(.Show, gull, cut, 1) && !is_by_odds(.Show, Guess { year: .Some(2019), ..gull.clone() }, cut, 1)
-    assert taken(pick(.Show, gull, [said_so(cut[0]), cut[1].clone()])).contains("says that it is another. [0, 1]")
+    assert taken(pick(.Show, gull, [said_so(cut[0]), cut[1].clone()])).contains("media server means another show [0, 1]")
     // What looks like a year may be part of the name.
     assert taken(pick(.Show, guess_of(.Show, "Slow Thunder 2099", true), [a_show_like("Slow Thunder", 2013, "US", MUTE), a_show_like("Slow Thunder 2099", 2026, "US", MUTE)])) == "1"
 }
@@ -196,31 +196,31 @@ test "a name that is alike takes more than one that is just so" {
     let g = Guess { title: "Harrow Lane" }
     let (new, old) = (a_show_like("Harrow Lane", 2025, "GB", Likeness { silent: 2, there: 2 }), a_show_like("Harrow Lane Lights", 2011, "GB", Likeness { same: 1, other: 1, there: 2 }))
     // The list does not know yet what the new one's are called, and some other show has a "Storm" as well.
-    assert taken(pick(.Show, g, [new.clone(), old.clone()])) == "0" && taken(pick(.Show, g, [old.clone()])).starts_with("No show is called exactly")
-    assert taken(pick(.Show, g, [a_show_like("Harrow Lane", 2025, "GB", Likeness { other: 2, there: 2 }), old.clone()])).contains("episodes with other names")
+    assert taken(pick(.Show, g, [new.clone(), old.clone()])) == "0" && taken(pick(.Show, g, [old.clone()])).starts_with("No exact match")
+    assert taken(pick(.Show, g, [a_show_like("Harrow Lane", 2025, "GB", Likeness { other: 2, there: 2 }), old.clone()])).contains("Episode names do not match")
     // With three it is worth a question, and with a whole season it is none.
     let three = Hopeful { like: .Some(Likeness { same: 3, step: 3, there: 3 }), ..old.clone() }
-    assert taken(pick(.Show, g, [a_show_like("Harrow Lane", 2025, "GB", Likeness { silent: 3, there: 3 }), three.clone()])) == "The episodes here are called as those of another show than “Harrow Lane”. [1, 0]"
+    assert taken(pick(.Show, g, [a_show_like("Harrow Lane", 2025, "GB", Likeness { silent: 3, there: 3 }), three.clone()])) == "Episode names fit another show [1, 0]"
     assert taken(pick(.Show, g, [a_show_like("Harrow Lane", 2025, "GB", SILENT), a_show_like("Harrow Lane Lights", 2011, "GB", PROVEN)])) == "1" && taken(pick(.Show, g, [a_show_like("Harrow Lane", 2025, "GB", Likeness { other: 3, there: 3 }), three])) == "1"
     // A show that is over gets no names any more, so whoever has some goes by another list.
     let over = Hopeful { over: true, ..a_show_like("Harrow Lane", 2005, "CN", SILENT) }
-    assert taken(pick(.Show, g, [over.clone()])).contains("The list has no names for the episodes") && taken(pick(.Show, g, [Hopeful { over: false, ..over }])) == "0"
+    assert taken(pick(.Show, g, [over.clone()])).contains("Episode names cannot be checked") && taken(pick(.Show, g, [Hopeful { over: false, ..over }])) == "0"
     // One evening that one of two has too: nobody knows.
     let pier = Guess { title: "Love Pier" }
-    assert taken(pick(.Show, pier, [a_show_like("Love Pier", 2015, "GB", Likeness { same: 1, step: 1, bare: 30, there: 31 }), a_show_like("Love Pier", 2019, "US", Likeness { other: 1, bare: 30, there: 31 })])) == "There are 2 shows called “Love Pier”. [0, 1]"
+    assert taken(pick(.Show, pier, [a_show_like("Love Pier", 2015, "GB", Likeness { same: 1, step: 1, bare: 30, there: 31 }), a_show_like("Love Pier", 2019, "US", Likeness { other: 1, bare: 30, there: 31 })])) == "2 shows have this name [0, 1]"
 }
 test "a foreign edition is not the show itself" {
     let (own, abroad) = (a_show_like("Larder", 2024, "US", MUTE), a_show_like("Larder: USA", 2025, "", MUTE))
     for name in ["Larder USA", "Larder - USA", "Larder US", "Larder (US)", "Larder.USA.S01.1080p-GRP"] { assert taken(pick(.Show, guess_of(.Show, name, true), [own.clone(), abroad.clone()])) == "1" }
     assert taken(pick(.Show, guess_of(.Show, "Larder USA - S01E02", false), [own.clone(), abroad.clone()])) == "1" && taken(pick(.Show, guess_of(.Show, "Larder", true), [abroad.clone(), own.clone()])) == "1"
     // The year goes with it.
-    assert taken(pick(.Show, guess_of(.Show, "Larder USA (2025)", true), [own.clone(), abroad.clone()])) == "1" && taken(pick(.Show, guess_of(.Show, "Larder USA (1999)", true), [own.clone(), abroad.clone()])).contains("is from 2025")
+    assert taken(pick(.Show, guess_of(.Show, "Larder USA (2025)", true), [own.clone(), abroad.clone()])) == "1" && taken(pick(.Show, guess_of(.Show, "Larder USA (1999)", true), [own.clone(), abroad.clone()])).contains("Known from 2025")
     // Whose episodes are called so is no question.
     assert taken(pick(.Show, guess_of(.Show, "Larder USA", true), [Hopeful { like: .Some(PROVEN), ..own.clone() }, Hopeful { like: .Some(UNLIKE), ..abroad.clone() }])) == "0"
     // The only one there is, and nobody says where it is from. Of two of which one is from elsewhere it is the other.
     let (cellar, theirs) = (a_show_like("Cellar", 2024, "", MUTE), a_show_like("Cellar", 1998, "GB", MUTE))
     let g = guess_of(.Show, "Cellar USA", true)
-    assert taken(pick(.Show, g, [cellar.clone()])) == "The list has a show called “Cellar”, and does not say whether it is the one from there (US). [0]" && taken(pick(.Show, g, [theirs, cellar.clone()])) == "1"
+    assert taken(pick(.Show, g, [cellar.clone()])) == "Country unclear, yours says US [0]" && taken(pick(.Show, g, [theirs, cellar.clone()])) == "1"
     // Of our own alone nothing is said, not even when it is from there.
     assert !is_the_one_from_there(own, guess_of(.Show, "Larder USA", true)) && is_the_one_from_there(abroad, guess_of(.Show, "Larder USA", true)) && is_the_one_from_there(own, guess_of(.Show, "Larder", true))
     assert is_the_one_from_there(Hopeful { like: .Some(PROVEN), ..own }, guess_of(.Show, "Larder USA", true))
@@ -234,55 +234,55 @@ test "a media server settles what is open, and nothing that is plain" {
     assert taken(pick(.Show, g, [a_show_like("Lamp Street", 2012, "IL", MUTE), said_so(a_show_like("Lamp Street", 2019, "US", MUTE))])) == "1"
     // A name that nobody finds: that it has a first and a second episode too is true of any show. It is the first guess, and no more.
     let lane = a_show_like("Laternengasse", 2019, "DE", MUTE)
-    assert taken(pick(.Show, g, [a_show_like("Lamp Street of Fernside", 2018, "US", MUTE), said_so(lane)])) == "No show is called exactly “Lamp Street”. [1, 0]"
+    assert taken(pick(.Show, g, [a_show_like("Lamp Street of Fernside", 2018, "US", MUTE), said_so(lane)])) == "No exact match [1, 0]"
     // Its episodes, its year, a name that the list knows it by, or a file that somebody put beside the videos say more.
     assert taken(pick(.Show, g, [said_so(Hopeful { like: .Some(Likeness { same: 2, step: 2, there: 6 }), ..lane.clone() })])) == "0" && taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(2019) }, [said_so(lane)])) == "0"
     assert taken(pick(.Show, g, [said_so(Hopeful { aliases: ["Lamp Street"], ..lane.clone() })])) == "0" && taken(pick(.Show, g, [Hopeful { noted: true, ..said_so(lane) }])) == "0"
     // Its episodes are called otherwise, or the year is another one: then it is no better than a guess.
-    assert taken(pick(.Show, g, [said_so(a_show_like("Laternengasse", 2019, "DE", UNLIKE))])).starts_with("No show is called exactly")
-    assert taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(1999) }, [said_so(a_show_like("Laternengasse", 2019, "DE", MUTE))])).starts_with("No show is called exactly")
+    assert taken(pick(.Show, g, [said_so(a_show_like("Laternengasse", 2019, "DE", UNLIKE))])).starts_with("No exact match")
+    assert taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(1999) }, [said_so(a_show_like("Laternengasse", 2019, "DE", MUTE))])).starts_with("No exact match")
     // The names of the episodes know better, and where only a name stands against it, somebody has to say.
     assert taken(pick(.Show, g, [a_show_like("Lamp Street", 2012, "IL", PROVEN), said_so(a_show_like("Lamp Street", 2019, "US", MUTE))])) == "0"
-    assert taken(pick(.Show, g, [a_show_like("Lamp Street", 2012, "IL", MUTE), said_so(a_show_like("Laternengasse", 2019, "DE", MUTE))])).contains("says that it is another")
+    assert taken(pick(.Show, g, [a_show_like("Lamp Street", 2012, "IL", MUTE), said_so(a_show_like("Laternengasse", 2019, "DE", MUTE))])).contains("media server means another show")
     // Two that say two things say nothing.
-    assert taken(pick(.Show, g, [said_so(a_show_like("Lamp Street", 2012, "IL", MUTE)), said_so(a_show_like("Lamp Street", 2019, "US", MUTE))])).starts_with("There are 2 shows")
+    assert taken(pick(.Show, g, [said_so(a_show_like("Lamp Street", 2012, "IL", MUTE)), said_so(a_show_like("Lamp Street", 2019, "US", MUTE))])).starts_with("2 shows have this name")
     let film = a_hopeful("Ember", 2017, "4")
     assert taken(pick(.Film, Guess { title: "Ember" }, [film.clone(), said_so(a_hopeful("Ember", 1981, "5"))])) == "1"
     // Part of the name is enough for a file beside the video. A media server goes by names itself, and has to have most of it.
     let quill = Guess { title: "Quill Marsh presents Ember", year: .Some(2018) }
-    assert taken(pick(.Film, quill, [said_so(film)])) == "No film is called exactly “Quill Marsh presents Ember”. [0]" && taken(pick(.Film, quill, [Hopeful { noted: true, ..said_so(film) }])) == "0"
+    assert taken(pick(.Film, quill, [said_so(film)])) == "No exact match [0]" && taken(pick(.Film, quill, [Hopeful { noted: true, ..said_so(film) }])) == "0"
     assert taken(pick(.Film, Guess { title: "Quill Marsh - Ember and Salt in Fernside", year: .Some(2017) }, [said_so(a_hopeful("Ember and Salt in Fernside", 2017, "6"))])) == "0"
     // The second one is not the first one, whoever says so.
     for h in [said_so(a_hopeful("Slate Runner by Night at Sea", 2014, "7")), Hopeful { noted: true, ..said_so(a_hopeful("Slate Runner by Night at Sea", 2014, "7")) }] { assert taken(pick(.Film, Guess { title: "Slate Runner by Night at Sea 2", year: .Some(2015) }, [h.clone()])).ends_with("[0]") }
     // A holiday is no film, whatever somebody else takes it for.
-    assert taken(pick(.Film, Guess { title: "Beach" }, [said_so(film)])).starts_with("No film is called exactly")
+    assert taken(pick(.Film, Guess { title: "Beach" }, [said_so(film)])).starts_with("No exact match")
 }
 test "what a media server calls just as the folder is called goes by that name too" {
     let g = Guess { title: "Harbour" }
     let long = said_so(a_show_like("Harbour: What Quill Marsh Saw at Night", 2012, "US", MUTE))
     let called = Hopeful { called_there: "Harbour", ..long.clone() }
     // Its number leads to this one alone. Without that it is one of many whose name begins alike.
-    assert taken(pick(.Show, g, [long.clone()])).starts_with("No show is called exactly") && taken(pick(.Show, g, [called.clone()])) == "0"
+    assert taken(pick(.Show, g, [long.clone()])).starts_with("No exact match") && taken(pick(.Show, g, [called.clone()])) == "0"
     assert taken(pick(.Show, g, [a_show_like("Harbour Lights", 2018, "US", MUTE), called.clone()])) == "1"
     // Where the list has another one that is called just that, one of the two has guessed, and nobody can say which.
-    assert taken(pick(.Show, g, [a_show_like("Harbour", 2023, "CN", MUTE), called.clone()])) == "There is a show called “Harbour” in the list, and your media server calls another one so. [1, 0]"
+    assert taken(pick(.Show, g, [a_show_like("Harbour", 2023, "CN", MUTE), called.clone()])) == "Your media server means another show [1, 0]"
     assert taken(pick(.Show, Guess { title: "Harbour", year: .Some(2012) }, [a_show_like("Harbour", 2023, "CN", MUTE), called.clone()])) == "1"
     // What the episodes are called, and the year that stands there, still say more.
     let unlike = Hopeful { like: .Some(UNLIKE), ..called.clone() }
-    assert taken(pick(.Show, g, [unlike])) == "The show called “Harbour” has episodes with other names than the ones here. [0]" && taken(pick(.Show, g, [a_show_like("Harbour", 2023, "CN", PROVEN), called.clone()])) == "0"
-    assert taken(pick(.Show, Guess { title: "Harbour", year: .Some(1999) }, [called.clone()])) == "The show called “Harbour” is from 2012, and the name here says 1999. [0]" && taken(pick(.Show, Guess { title: "Harbour", year: .Some(2012) }, [called])) == "0"
+    assert taken(pick(.Show, g, [unlike])) == "Episode names do not match [0]" && taken(pick(.Show, g, [a_show_like("Harbour", 2023, "CN", PROVEN), called.clone()])) == "0"
+    assert taken(pick(.Show, Guess { title: "Harbour", year: .Some(1999) }, [called.clone()])) == "Known from 2012, yours says 1999 [0]" && taken(pick(.Show, Guess { title: "Harbour", year: .Some(2012) }, [called])) == "0"
     // A film that has another name on the list than where its owner lives.
     let film = Hopeful { called_there: "Die Glut", ..said_so(a_hopeful("Ember", 2017, "4")) }
     let glut = Guess { title: "Die Glut", year: .Some(2017) }
-    assert taken(pick(.Film, glut, [film.clone()])) == "0" && taken(pick(.Film, glut, [Hopeful { called_there: "", ..film.clone() }])).starts_with("No film is called exactly")
-    for year in [Option.Some(2017u32), .None] { assert taken(pick(.Film, Guess { title: "Die Glut", year }, [a_hopeful("Die Glut", 2017, "9"), film.clone()])) == "There is a film called “Die Glut” in the list, and your media server calls another one so. [1, 0]" }
-    assert taken(pick(.Film, Guess { title: "Die Glut", year: .Some(1981) }, [film.clone()])).contains("is from 2017, and the name here says 1981") && taken(pick(.Film, glut, [Hopeful { lasts: .Short, ..film }])).contains("far too short")
+    assert taken(pick(.Film, glut, [film.clone()])) == "0" && taken(pick(.Film, glut, [Hopeful { called_there: "", ..film.clone() }])).starts_with("No exact match")
+    for year in [Option.Some(2017u32), .None] { assert taken(pick(.Film, Guess { title: "Die Glut", year }, [a_hopeful("Die Glut", 2017, "9"), film.clone()])) == "Your media server means another film [1, 0]" }
+    assert taken(pick(.Film, Guess { title: "Die Glut", year: .Some(1981) }, [film.clone()])).contains("Known from 2017, yours says 1981") && taken(pick(.Film, glut, [Hopeful { lasts: .Short, ..film }])).contains("Too short for a video this large")
 }
 test "of two films with one name and one year it is the one that everybody knows" {
     let g = Guess { title: "Ember", year: .Some(2017) }
     assert taken(pick(.Film, g, [known(1, 3), known(2, 8_000), known(3, 0)])) == "1"
     // Both are known to some, or neither to anybody.
-    for (a, b) in [(900u64, 40u64), (12, 0), (0, 0)] { assert taken(pick(.Film, g, [known(1, a), known(2, b)])) == "There are 2 films called “Ember” from 2017. [0, 1]" }
+    for (a, b) in [(900u64, 40u64), (12, 0), (0, 0)] { assert taken(pick(.Film, g, [known(1, a), known(2, b)])) == "2 films have this name and year [0, 1]" }
     // Unless somebody knows this very file.
     assert taken(pick(.Film, g, [said_so(known(1, 3)), known(2, 8_000)])) == "0" && has_double(g, [known(1, 3), known(2, 8_000)]) && !has_double(g, [known(1, 3), a_hopeful("Ember", 1981, "9")])
     // A film that is known by its article, and one of three minutes that is called just so.
@@ -292,14 +292,14 @@ test "of two films with one name and one year it is the one that everybody knows
     let short = Hopeful { lasts: .Short, looked: true, ..known(1, 5) }
     assert taken(pick(.Film, g, [short.clone(), Hopeful { lasts: .Fits, looked: true, ..known(2, 9) }])) == "1"
     // However many people know it, and when it is the only one.
-    assert taken(pick(.Film, g, [Hopeful { votes: .Some(9_000), ..short.clone() }, known(2, 9)])) == "1" && taken(pick(.Film, g, [short.clone()])) == "The film called “Ember” is far too short for so large a video. [0]"
+    assert taken(pick(.Film, g, [Hopeful { votes: .Some(9_000), ..short.clone() }, known(2, 9)])) == "1" && taken(pick(.Film, g, [short.clone()])) == "Too short for a video this large [0]"
     // A small copy may be one of either.
     assert taken(pick(.Film, g, [Hopeful { lasts: .Long, looked: true, ..known(1, 9_000) }, Hopeful { lasts: .Long, looked: true, ..known(2, 9) }])) == "0" && taken(pick(.Film, g, [Hopeful { lasts: .Long, looked: true, ..known(1, 9_000) }, Hopeful { lasts: .Fits, looked: true, ..known(2, 9) }])) == "1"
     assert lasts(8_000_000_000, 10, .None) == .Short && lasts(76_000_000_000, 100, .Some(.K4)) == .Fits && lasts(8_000_000_000, 11, .Some(.P1080)) == .Short && lasts(8_000_000_000, 104, .Some(.P1080)) == .Fits && lasts(20_000_000, 104, .None) == .Long && lasts(700_000_000, 95, .None) == .Fits && lasts(700_000_000, 0, .None) == .Unknown
     // One year off is nothing when no other of the name is near, and nobody says that it is something else.
     let after = Guess { title: "Ember", year: .Some(2018) }
     assert taken(pick(.Film, after, [known(1, 5), a_hopeful("Ember", 1981, "9")])) == "0" && taken(pick(.Film, after, [said_so(known(1, 5))])) == "0"
-    assert taken(pick(.Film, after, [known(1, 5), said_so(a_hopeful("The Long Winter", 2018, "10"))])) == "The film called “Ember” is from 2017, and your media server, or a file beside the video, says that it is another. [1, 0]"
+    assert taken(pick(.Film, after, [known(1, 5), said_so(a_hopeful("The Long Winter", 2018, "10"))])) == "Your media server means another film [1, 0]"
     // What is only likely is known to be no more than that.
     assert is_by_odds(.Film, g, [known(1, 3), known(2, 8_000)], 1) && is_by_odds(.Film, after, [known(1, 5)], 0) && !is_by_odds(.Film, g, [known(1, 5)], 0) && !is_by_odds(.Film, g, [short, known(2, 9)], 1)
 }

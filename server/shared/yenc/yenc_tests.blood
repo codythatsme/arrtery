@@ -65,20 +65,20 @@ test "an old file in one piece, and one with nothing in it" {
     assert e.trouble() == .None && none == []
 }
 test "what is wrong is said, and never believed" {
-    assert wrong(".\n") == "It is empty."
-    assert wrong("Sorry, no.\n.\n") == "There is no piece of a file in it."
-    assert wrong("=ybegin line=128 size=1 name=a\n+\n") == "It stops in the middle."
-    assert wrong("=ybegin line=128 size=1 name=a\n+\n.\n") == "Its end is missing."
-    assert wrong("=ybegin line=128 size=2 name=a\n+\n=yend size=2\n.\n") == "2 bytes should be in it, and 1 are."
-    assert wrong("=ybegin line=128 size=1 name=a\n+\n=yend size=1 crc32=00000000\n.\n") == "Its sum is not right."
-    assert wrong("=ybegin line=128 size=1 name=a\n+\n=yend size=7\n.\n") == "Its beginning and its end disagree about how large it is."
-    assert wrong("=ybegin line=128 name=a size=1\n+\n=yend size=1\n.\n") == "It does not say how large its file is."
-    assert wrong("=ybegin part=2 line=128 size=9 name=a\n+\n=yend size=1\n.\n") == "The line that says where it belongs is missing."
+    assert wrong(".\n") == "Empty"
+    assert wrong("Sorry, no.\n.\n") == "No file data"
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n") == "Truncated"
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n.\n") == "End missing"
+    assert wrong("=ybegin line=128 size=2 name=a\n+\n=yend size=2\n.\n") == "1 of 2 bytes"
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n=yend size=1 crc32=00000000\n.\n") == "Wrong checksum"
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n=yend size=7\n.\n") == "Conflicting sizes"
+    assert wrong("=ybegin line=128 name=a size=1\n+\n=yend size=1\n.\n") == "File size missing"
+    assert wrong("=ybegin part=2 line=128 size=9 name=a\n+\n=yend size=1\n.\n") == "Position missing"
     for place in ["begin=0 end=1", "begin=9 end=10", "begin=5 end=3", "end=1", "begin=99999999999999999999 end=1", "begin=2 end=999999999999999999"] {
-        assert wrong("=ybegin part=2 line=128 size=9 name=a\n=ypart $place\n+\n=yend size=1\n.\n") == "The place it says it belongs is not in its file."
+        assert wrong("=ybegin part=2 line=128 size=9 name=a\n=ypart $place\n+\n=yend size=1\n.\n") == "Invalid position"
     }
-    assert wrong("=ybegin line=128 size=99999999999999999 name=a\n+\n=yend size=1\n.\n") == "It does not say how large its file is."
-    assert wrong("=ybegin line=128 size=1 name=a\n+\n=ybegin line=128 size=1 name=b\n.\n") == "There is something else in the middle of it."
+    assert wrong("=ybegin line=128 size=99999999999999999 name=a\n+\n=yend size=1\n.\n") == "File size missing"
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n=ybegin line=128 size=1 name=b\n.\n") == "Damaged data"
     let (r, _) = whole(b"begin 644 old.avi\r\nM1234\r\n.\r\n")
     assert r.trouble() is .Some(t) && t.old
 }

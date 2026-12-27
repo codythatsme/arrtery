@@ -108,7 +108,7 @@ fn get_order(id: core.OrderId) -> Option<core.Order> needs { native.Db } fails {
 @derive(sql.Row) struct ParcelRow { body: Vec<u8>, rest: str }
 fn get_parcel(id: core.OrderId) -> arrtery.Parcel needs { native.Db } fails { native.DbTrouble } {
     let .Some(r) = native.first<ParcelRow>(sql"SELECT body, rest FROM parcel WHERE orders = ${id.n}")? else {
-        fail native.DbTrouble { why: .Absent, said: "What the source handed over for order ${id.n} is not kept any more." }
+        fail native.DbTrouble { why: .Absent, said: "Download data of order ${id.n} is gone" }
     }
     let d = doc_of<ParcelDoc>(r.rest, "the parcel of order ${id.n}")?
     arrtery.Parcel { kind: d.kind.clone(), body: r.body.clone(), prints: d.prints.clone(), bytes: d.bytes, passwords: d.passwords.clone(), extras: pairs_of(d.extras) }
@@ -143,7 +143,7 @@ fn folded(mut tx: native.Tx, n: core.News) -> core.News needs { native.Db } fail
     if had == 0 || units.len() == had { return n.clone() }
     let .Some(c) = card_in(mut tx, t.n)? else { return n.clone() }
     tx.run(sql"DELETE FROM news WHERE id = ${last.id}")?
-    core.News { said: "${units.len()} episodes of ${c.name} ${if n.what == .Here { "are ready to watch." } else { "were found and are on their way." }}", units, ..n.clone() }
+    core.News { said: "${c.name}: ${units.len()} episodes ${if n.what == .Here { "ready to watch" } else { "found" }}", units, ..n.clone() }
 }
 @derive(sql.Row) struct FoldRow { id: u64, said: str, units: str }
 
