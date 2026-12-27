@@ -21,14 +21,14 @@ pub layer DryRun.Said(fixed: bool): DryRun {
     fn set(only: bool) { on.store(only, .SeqCst) }
 }
 /// Where the owner's word is kept.
-const DRY_RUN: str = "dry run"
+const DRY_RUN: str = "only look"
 const DRY_RUN_TEXT: str = "Dry run"
 fn read_looking() needs { native.Db, DryRun } fails { native.DbError } {
     DryRun.set(store.setting(DRY_RUN)? is .Some(_))
     looked_before()?
 }
 /// Whatever arrtery said it would do is to be looked for at once when it may do more, also when it was started another way.
-const DRY_RUN_SEEN: str = "dry run seen"
+const DRY_RUN_SEEN: str = "only looked"
 fn looked_before() needs { native.Db, DryRun } fails { native.DbError } {
     if DryRun.only() { return store.set(DRY_RUN_SEEN, "yes")? }
     if store.setting(DRY_RUN_SEEN)? is .None { return }
@@ -39,7 +39,7 @@ fn looked_before() needs { native.Db, DryRun } fails { native.DbError } {
 /// For requests that ask for something to be done which arrtery does not do while it only looks.
 fn may_act() needs { DryRun } fails { ApiError } {
     if !DryRun.only() { return }
-    fail ApiError { status: 409, code: "dry_run", said: if DryRun.fixed() { "Dry run, started with --dry-run" } else { "Dry run. Turn it off in Settings." } }
+    fail ApiError { status: 409, code: "dry_run", said: if DryRun.fixed() { "Dry run, started with --only-look" } else { "Dry run. Turn it off in Settings." } }
 }
 
 // ---- in Settings
@@ -94,7 +94,7 @@ fn what_begins() -> FirstActions needs { native.Db, Roots, Now } fails { native.
 fn set_looking(req: http.Request) -> http.Response needs { native.Db, DryRun, TaskSignals, Roots, LibrarySignals, SubtitleOffers, ChangeFeed, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbError, ApiError } {
     let typed = body_of<DryRunInput>(req)?
     let only = typed.only
-    if DryRun.fixed() && !only { fail ApiError { status: 409, code: "fixed", said: "Set by --dry-run" } }
+    if DryRun.fixed() && !only { fail ApiError { status: 409, code: "fixed", said: "Set by --only-look" } }
     if only == DryRun.only() { return looking()? }
     if !only && typed.only_new == .Some(true) {
         let r = store.reading()?

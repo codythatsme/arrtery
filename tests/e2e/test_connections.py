@@ -217,7 +217,7 @@ class Keeping(Connecting):
 
     def test_it_is_kept_and_says_no_secret(self):
         c = self.connect(self.site())
-        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.mock.port), "role": "source", "settings": {"address": self.mock.key("newznab")["address"], "key": {"set": True}}, "found": {}, "problem": None, "list": None})
+        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.mock.port), "role": "source", "settings": {"address": self.mock.key("newznab")["address"], "key": {"set": True}}, "found": {}, "problem": None, "hints": [], "list": None})
         self.assertEqual(self.mine(), [c])
         self.server.restart()
         self.assertEqual(self.mine(), [c])

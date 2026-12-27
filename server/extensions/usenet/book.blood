@@ -71,7 +71,7 @@ fn read_whole(at: arrtery.WorkPath) -> Option<Vec<u8>> needs { arrtery.Workspace
 const MOST_LIST: u64 = 536_870_912
 
 fn write_kept(own: str, k: Kept, by: str = "new") needs { arrtery.Workspace } fails { arrtery.Problem } { write_small(drawer(own, k.id).below(DOWNLOAD), std.json.encode(k), by)? }
-/// Every download there is, the oldest first. What cannot be read is thrown away: the core will download it again.
+/// Every download there is, the oldest first. What cannot be read counts as over: the core will order it again.
 fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let all: Vec<Kept> = []
     let top = arrtery.WorkPath { shelf: .Home, path: own.clone() }
@@ -81,11 +81,18 @@ fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Workspace } fails { arrtery.
         let k: Option<Kept> = match raw { .Some(b) => (try std.json.decode_bytes<Kept>(b)).ok(), .None => .None }
         match k {
             .Some(k) if key_for(k.id) == t.name => all.push(k.clone())
-            _ => arrtery.Workspace.remove(top.below(t.name))?
+            _ => arrtery.Workspace.remove(top.below(t.name).below(DOWNLOAD))?
         }
     }
     all.sort_by({ (a: Kept, b: Kept) -> std.Ordering => a.seq.cmp(b.seq) })
     all
+}
+/// Drawers with no order in them any more. What is left of those on the disk is still to go, and then they do: sweeping.blood.
+fn read_over(own: str) -> Vec<str> needs { arrtery.Workspace } fails { arrtery.Problem } {
+    let out: Vec<str> = []
+    let top = arrtery.WorkPath { shelf: .Home, path: own.clone() }
+    for t in arrtery.Workspace.list(top)? { if t.folder && !arrtery.Workspace.list(top.below(t.name))?.any({ x => x.name == DOWNLOAD }) { out.push(t.name.clone()) } }
+    out
 }
 
 // ---- the log
@@ -178,6 +185,15 @@ fn Post.lose(mut p: Post, a: u64) {
     p.lines.push("l $a\n")
 }
 
+/// What is in a file is on the disk for good, whoever wrote it. Nothing, when there is none.
+fn settle_there(at: arrtery.WorkPath) needs { arrtery.Workspace } fails { arrtery.Problem } {
+    let there = arrtery.Workspace.find(at)? ?? return
+    arrtery.Workspace.close(there)
+    let s = arrtery.Workspace.open(at, 0)?
+    defer arrtery.Workspace.close(s)
+    arrtery.Workspace.settle(s)?
+}
+
 /// Everything of a download as it was, looked at again where that is needed. `.None`: it has no list any more.
 fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let at = drawer(own, k.id)
@@ -222,9 +238,7 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Work
     // written in another life, so it is done now, and the log says so.
     if !unsure.is_empty() {
         for f in shaky {
-            let s = arrtery.Workspace.find(coming(own, k.id).below(IN).below(p.files[f].name))? ?? continue
-            defer arrtery.Workspace.close(s)
-            arrtery.Workspace.settle(s)?
+            settle_there(coming(own, k.id).below(IN).below(p.files[f].name))?
         }
         let s = arrtery.Workspace.open(at.below(LOG), 0)?
         defer arrtery.Workspace.close(s)

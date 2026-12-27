@@ -296,6 +296,33 @@ fn a_question_about_an_episode_leads_to_all_of_them() {
     assert_eq!(body(&stage, Method::Post).1, json!({"units": [1213]}));
 }
 
+/// A video that no list has is an answer too, for one of them and for all.
+#[test]
+fn a_video_may_be_in_no_list() {
+    let known = with("recognition.first.json", |r| (r["unclear"], r["more"], r["first"]) = (json!([]), 0.into(), false.into()));
+    let stage = Stage::new(&[
+        ("GET /api/titles/24", Says::File("title.unsure.json")),
+        ("GET /api/recognition", known),
+        ("POST /api/titles/24/match", Says::File("done.json")),
+    ]);
+    let mut rt = open(&stage, Route::Questions);
+    press_starting(&mut rt, "button", "S02E01 - A Word Before Dinner: Unknown");
+    press_starting(&mut rt, "button", "Not in the list");
+    see(&rt, "It stays with the show under its own name");
+    rt.click("main");
+    settle(&mut rt);
+    let (_, one) = body(&stage, Method::Post);
+    let said =
+        one["all"].as_array().unwrap().iter().find(|x| x["name"].as_str().unwrap().contains("A Word Before Dinner")).unwrap().clone();
+    assert_eq!(said["unlisted"], json!(true));
+
+    let mut rt = open(&stage, Route::Questions);
+    rt.click("unlisted");
+    settle(&mut rt);
+    let all = sent(&stage, Method::Post).last().unwrap().body.clone().unwrap();
+    assert!(all["all"].as_array().unwrap().iter().all(|x| x["unlisted"] == json!(true)));
+}
+
 #[test]
 fn years_of_other_downloads_are_no_wall() {
     let many = with("untracked-downloads.json", |s| {

@@ -132,6 +132,11 @@ pub fn change(m: &Model, l: &Theme, now: i64, id: u64) -> Page {
                 .child(l.body(said).grow(1.0).shrink())
         });
     }
+    if form.is_none_or(|f| f.done.is_none()) {
+        for (i, hint) in it.hints.iter().enumerate() {
+            body = body.child(l.soft(hint.clone()).key(format!("hint-{i}")));
+        }
+    }
     if it.role == Role::Other {
         body = body.child(l.soft("Reload the page"));
     }

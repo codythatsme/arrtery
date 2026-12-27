@@ -69,9 +69,20 @@ class Dying(Fetching):
     def with_subtitles(self):
         """Every video has the subtitles that are wanted, once, and none lie where there is no video."""
         self.let_an_hour_pass()
+        there, wanted = self.texts_beside()
+        return there == wanted
+
+    def texts_beside(self):
+        """What lies there, and what should."""
         there = sorted(os.path.join(d, f) for d in (self.films, self.tv) for f in self.ours(d, texts=True))
-        wanted = [os.path.splitext(os.path.join(d, f))[0] + ".{}.srt".format(l) for d in (self.films, self.tv) for f in self.ours(d) for l in self.texts]
-        return there == sorted(wanted)
+        videos = [os.path.join(d, f) for d in (self.films, self.tv) for f in self.ours(d)]
+        return there, sorted(os.path.splitext(v)[0] + ".{}.srt".format(l) for v in videos for l in self.texts if not (l == "en" and self.has_them_inside(v)))
+
+    @staticmethod
+    def has_them_inside(path):
+        """These people put English ones into every video of theirs, and then nobody looks for others."""
+        with open(path, "rb") as f:
+            return b"-LANTRN" in f.read(4096)
 
     def all_units(self):
         return [(id, k, u) for id, _ in self.asked for k, u in self.units(id).items()]
@@ -162,7 +173,11 @@ class Dying(Fetching):
         # A torrent goes on being shared, once, and arrtery is done with it.
         self.eventually(lambda: not any(t["tags"] for t in self.torrents()), what="the torrents to be let go")
         if self.texts:
-            self.eventually(self.with_subtitles, wait=wait, every=0.5, what="subtitles beside every video, after dying at {}".format(self.deaths))
+            try:
+                self.eventually(self.with_subtitles, wait=wait, every=0.5)
+            except AssertionError:
+                there, wanted = map(set, self.texts_beside())
+                self.fail("no subtitles beside every video, after dying at {}. Missing: {}. Too many: {}".format(self.deaths, sorted(wanted - there), sorted(there - wanted)))
         # One file for each unit, and no half ones, once the folders were gone through again.
         self.api("POST", "/api/recognition", {"do": "go"})
         self.settled()
