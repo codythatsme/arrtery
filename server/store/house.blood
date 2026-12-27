@@ -72,7 +72,7 @@ fn follow_list(mut tx: native.Tx, title: u64, list: str) needs { native.Db } fai
     tx.run(sql"UPDATE title SET goes_by = $list, laid = 0 WHERE id = $title")?
     // How people were heard to count was put in words that mean something else now.
     tx.run(sql"DELETE FROM season_numbering WHERE title = $title")?
-    for r in tx.rows<OnlyThere>(sql"SELECT season, episode, name, airs, minutes, unit FROM second_number WHERE title = $title AND catalogue = $list AND by = 'aired' AND (apart = 1 OR EXISTS (SELECT 1 FROM unit_facts f WHERE f.unit = counted.unit AND f.catalogue = $list))")? {
+    for r in tx.rows<OnlyThere>(sql"SELECT season, episode, name, airs, minutes, unit FROM second_number WHERE title = $title AND catalogue = $list AND by = 'aired' AND (apart = 1 OR EXISTS (SELECT 1 FROM unit_facts f WHERE f.unit = second_number.unit AND f.catalogue = $list))")? {
         let unit = if r.unit is .Some(u) { u } else { tx.value<u64>(sql"INSERT INTO unit(title) VALUES ($title) RETURNING id")? }
         tx.run(sql"INSERT INTO unit_facts(unit, catalogue, name, airs, minutes) VALUES ($unit, $list, ${r.name}, ${r.airs}, ${r.minutes}) ON CONFLICT(unit, catalogue) DO UPDATE SET name = excluded.name, airs = excluded.airs, minutes = excluded.minutes")?
         if r.unit is .None { tx.run(sql"UPDATE second_number SET unit = $unit, apart = 0 WHERE title = $title AND catalogue = $list AND by = 'aired' AND season = ${r.season} AND episode = ${r.episode}")? }
