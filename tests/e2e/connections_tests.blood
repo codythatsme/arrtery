@@ -632,6 +632,10 @@ test "every answer about settings fits its example" { provide { TestEnv.Set } {
         let body = if row.has("body") { json(with_real(row.at("body").encode(), real)) } else { Json.Null }
         if body.has("id") { body = body.with("{id: $id}") }
         if question == "POST /api/connections/order" { body = json("{ids: [$site]}") }
+        if question == "POST /api/setup/import" {
+            let preview = read_setup_preview("sonarr")
+            body = body.with("{ticket: '${preview.text("ticket")}'}")
+        }
         let a = ask(method, path, if body is .Null { "" } else { body.encode() })
         let status = if row.has("status") { row.num("status").to_u64() } else { 200 }
         if a.status != status { wrong("$question ($when) answered ${a.shortly()}, not $status") }

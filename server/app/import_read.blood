@@ -1,0 +1,338 @@
+/// Read only the settings and library facts used in setup. Nothing from a source response is relayed as JSON.
+namespace app
+
+@derive(std.Json) struct ImportPreview {
+    ticket: str = ""
+    state: str = "ready"
+    message: str = ""
+    addresses: Vec<str> = []
+    roots: Vec<str> = []
+    titles: Vec<ImportSummary> = []
+    links: Vec<ImportLink> = []
+    skipped: u64 = 0
+}
+@derive(std.Json) struct ImportSummary {
+    id: u64
+    name: str
+    root: str
+    monitored: bool
+    future: bool
+    seasons: Vec<ImportSeason> = []
+    present: u64 = 0
+    missing: u64 = 0
+    upcoming: u64 = 0
+    unknown: u64 = 0
+    bytes: u64 = 0
+    profile: str = ""
+    resolution: str = ""
+    allowed: Vec<str> = []
+    warning: str = ""
+}
+@derive(std.Json) struct ImportSeason { number: u32, monitored: bool, episodes: u64 = 0, exceptions: u64 = 0 }
+@derive(std.Json) struct ImportLink { part: str, address: str, name: str, user: str = "", needs_key: bool = false, category: str = "" }
+
+struct Imported {
+    preview: ImportPreview = ImportPreview {}
+    shows: Vec<store.ImportTitle> = []
+    links: Vec<store.ImportConnection> = []
+}
+
+struct SourceApp { app: str, address: str, key: str }
+fn source_address(input: str) -> Option<str> {
+    let a = arrtery.address(input, "")
+    if input.contains("?") || input.contains("#") || a.contains("@") || a.contains("\\") || a.contains(" ") || !one_line(a) || a.len() > 500 { return .None }
+    if !a.starts_with("http://") && !a.starts_with("https://") { return .None }
+    let host = arrtery.cut(a, ((a.find("://") ?? 0) + 3), a.len()).split("/").get_cloned(0)?
+    if host.is_empty() || host.starts_with(":") { .None } else { .Some(a) }
+}
+fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
+    let version = if s.app == "prowlarr" { "v1" } else { "v3" }
+    let r = arrtery.Web.send(arrtery.WebRequest {
+        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: 67_108_864
+        headers: [arrtery.Pair { key: "X-Api-Key", value: s.key.clone() }]
+    }) catch { _ => fail bad("address", "Could not reach the app. Check its address and port.") }
+    if r.status == 401 || r.status == 403 { fail bad("key", "Access denied. Check the API key under Settings, General.") }
+    if r.status >= 300 && r.status < 400 { fail bad("address", "The app redirected the request. Enter its final address.") }
+    if r.status != 200 { fail bad("address", "Could not read $path (HTTP ${r.status}). Check the app address.") }
+    std.json.decode_bytes<Vec<std.json.Value>>(r.body) catch { _ => fail bad("address", "Unexpected answer. Check the app and its base path.") }
+}
+
+fn field_text(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    if x.is_number() { return x.encode() }
+    x.as_str() ?? ""
+}
+fn field_n(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
+fn field_on(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(n) && n.as_bool() == .Some(true) }
+fn field_list(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let .Some(a) = v.get_view(key) else { return [] }
+    let out: Vec<std.json.Value> = []
+    if a.is_array() { for i in 0..a.len() { if a.at_view(i) is .Some(x) { out.push(x.to_owned()) } } }
+    out
+}
+
+fn import_resolution(n: u64) -> Option<core.Resolution> {
+    match n {
+        480 | 576 => .Some(.Sd)
+        720 => .Some(.P720)
+        1080 => .Some(.P1080)
+        2160 => .Some(.K4)
+        _ => .None
+    }
+}
+/// Items are ordered from least to most preferred. A disabled group rules out all its children.
+fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
+    row.profile = field_text(p, "name")
+    let web = true
+    let sources: Vec<str> = []
+    let groups = field_list(p, "items")
+    for group in groups {
+        if !field_on(group, "allowed") { continue }
+        let items = field_list(group, "items")
+        if items.is_empty() { items.push(group.clone()) }
+        for item in items {
+            let .Some(q) = item.get_view("quality") else {
+                row.warning = "Unknown quality"
+                continue
+            }
+            let .Some(resolution) = import_resolution(field_n(q, "resolution")) else {
+                row.warning = "Unknown resolution"
+                continue
+            }
+            let source = std.text.lower(field_text(q, "source"))
+            if !source.starts_with("web") { web = false }
+            if !sources.contains(source) { sources.push(source) }
+            row.resolution = resolution.text()
+            if !row.allowed.contains(resolution.text()) { row.allowed.push(resolution.text()) }
+        }
+    }
+    if field_on(p, "upgradeAllowed") && field_n(p, "cutoff") != 0 { row.warning = "Upgrade cutoff" }
+    if row.allowed.is_empty() { row.warning = "No matching quality" }
+    else if web { row.warning = "WEB releases only" }
+    else if sources.len() == 1 && !sources.contains("") { row.warning = "Restricted release source" }
+    if field_n(p, "minFormatScore") > 0 || field_list(p, "formatItems").any({ i => !((field_text(i, "score")) is "" | "0") }) {
+        row.warning = if web && !row.allowed.is_empty() { "WEB only and custom format rules" } else { "Custom format rules" }
+    }
+    if p.get_view("language") is .Some(l) && !(field_text(l, "name") is "" | "Original" | "Any") { row.warning = "Language requirement" }
+}
+
+fn past(day: str, now: u64) -> bool {
+    if day.is_empty() { return false }
+    let .Day { day: n } = core.Out.from_text(day) else { return false }
+    n < (now / 86_400).to_i64()
+}
+
+fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std.json.Value>, profiles: Vec<std.json.Value>, kind: arrtery.Kind, now: u64) -> () fails { ApiError } {
+    let id = field_n(v, "id")
+    let name = field_text(v, "title")
+    let path = field_text(v, "path")
+    let root = field_text(v, "rootFolderPath")
+    if root.is_empty() { root = result.preview.roots.find({ r => path.starts_with("$r/") }) ?? "" }
+    let ids: Vec<arrtery.Pair> = []
+    let (which, key) = if kind == .Film { ("tmdb", "tmdbId") } else { ("tvdb", "tvdbId") }
+    let foreign = field_n(v, key)
+    if foreign > 0 { ids.push(arrtery.Pair { key: which, value: "$foreign" }) }
+    let imdb = field_text(v, "imdbId")
+    if imdb.starts_with("tt") && imdb.len() < 24 && imdb.len() > 2 && std.text.skip_bytes(imdb, 2, { c => std.text.is_ascii_digit(c) }) == imdb.len() { ids.push(arrtery.Pair { key: "imdb", value: imdb }) }
+    if id == 0 || ids.is_empty() || name.trim().is_empty() || !one_line(name) || name.len() > 500 || root.is_empty() || !result.preview.roots.contains(root) {
+        result.preview.skipped += 1
+        return
+    }
+    let monitored = field_on(v, "monitored")
+    let future = kind == .Show && monitored && field_text(v, "monitorNewItems") == "all"
+    let row = ImportSummary { id, name: name.clone(), root, monitored, future }
+    let profile = field_n(v, "qualityProfileId")
+    if profiles.find({ p => field_n(p, "id") == profile }) is .Some(p) { import_profile(p, mut row) }
+    else { row.warning = "Profile not found" }
+    let s = store.Selection { since: now, follow: monitored, future, missing: false, known: [], seasons: [], episodes: [] }
+    if kind == .Film {
+        let present = field_on(v, "hasFile") || field_n(v, "movieFileId") > 0
+        let day = arrtery.day_of(field_text(v, "digitalRelease"))
+        let disc = arrtery.day_of(field_text(v, "physicalRelease"))
+        if !disc.is_empty() && (day.is_empty() || disc < day) { day = disc.clone() }
+        if present { row.present = 1 }
+        else if monitored {
+            if day.is_empty() { row.unknown = 1 }
+            else if past(day, now) { row.missing = 1 }
+            else { row.upcoming = 1 }
+        }
+        s.follow = row.upcoming == 1 && v.get_view("hasFile") is .Some(_)
+        if monitored && !present && field_text(v, "minimumAvailability") != "released" { row.warning = "Different release date rule" }
+    } else {
+        for season in field_list(v, "seasons") {
+            let n = field_n(season, "seasonNumber")
+            if n > 100_000 || season.get_view("seasonNumber") is .None { fail bad("address", "Invalid season number.") }
+            let on = field_on(season, "monitored")
+            s.known.push(n.to_u32())
+            if on { s.seasons.push(n.to_u32()) }
+            row.seasons.push(ImportSeason { number: n.to_u32(), monitored: on })
+        }
+        for ep in episodes {
+            let n = field_n(ep, "seasonNumber")
+            let e = field_n(ep, "episodeNumber")
+            if field_n(ep, "seriesId") != id || n > 100_000 || e == 0 || e > 1_000_000 || ep.get_view("seasonNumber") is .None { fail bad("address", "The episode list changed. Try the import again.") }
+            let day = arrtery.day_of(field_text(ep, "airDate"))
+            let on = field_on(ep, "monitored") && ep.get_view("hasFile") is .Some(_)
+            let present = field_on(ep, "hasFile") || field_n(ep, "episodeFileId") > 0
+            if present { row.present += 1 }
+            else if monitored && on {
+                if day.is_empty() { row.unknown += 1 }
+                else if past(day, now) { row.missing += 1 }
+                else { row.upcoming += 1 }
+            }
+            for group in mut row.seasons {
+                if group.number == n.to_u32() {
+                    group.episodes += 1
+                    if group.monitored != on { group.exceptions += 1 }
+                }
+            }
+            s.episodes.push(store.ImportedEpisode { season: n.to_u32(), episode: e.to_u32(), day, monitored: on, present })
+        }
+        if v.get_view("statistics") is .Some(stats) && row.present > 0 {
+            row.bytes = std.u64.saturating_mul(field_n(stats, "sizeOnDisk") / row.present, row.missing)
+        }
+    }
+    let year = field_n(v, "year")
+    let title = store.NewTitle { kind, lead: catalogue_of(kind), name, ids, year: if year >= 1800 && year < 10000 { .Some(year.to_u32()) } else { .None } }
+    let choice: Option<core.Choice> = if core.Resolution.from_text(row.resolution) is .Some(resolution) { .Some(core.Choice { resolution, size: .Standard }) } else { .None }
+    result.shows.push(store.ImportTitle { name: title, selection: .Some(s), choice, allowed: row.allowed.clone(), hold: row.warning.clone() })
+    result.preview.titles.push(row)
+}
+
+fn import_field(v: std.json.Value, name: str) -> str {
+    for f in field_list(v, "fields") {
+        if field_text(f, "name") == name {
+            if field_on(f, "value") { return "true" }
+            return field_text(f, "value")
+        }
+    }
+    ""
+}
+fn Imported.link(mut a: Imported, l: ImportLink, secret: str) -> () {
+    if !one_line(l.name) || l.name.len() > 160 || !one_line(l.user) || l.user.len() > 128 {
+        a.preview.skipped += 1
+        return
+    }
+    let settings: Map<str, str> = Map.new()
+    settings.insert("address", l.address.clone())
+    if !l.category.is_empty() { settings.insert("category", l.category.clone()) }
+    if !l.user.is_empty() { settings.insert("name", l.user.clone()) }
+    let missing = (secret.is_empty() && (l.part != "transmission" || !l.user.is_empty())) || secret.contains("****") || secret.contains("••••")
+    if !missing && !secret.is_empty() { settings.insert(if l.part is "qbittorrent" | "transmission" { "password" } else { "key" }, secret.clone()) }
+    a.links.push(store.ImportConnection { part: l.part.clone(), name: l.name.clone(), settings })
+    a.preview.links.push(ImportLink { needs_key: missing, ..l.clone() })
+}
+fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, profiles: Vec<std.json.Value>) -> () {
+    for v in sites {
+        if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
+            a.preview.skipped += 1
+            continue
+        }
+        let id = field_n(v, "id")
+        let profile = field_n(v, "appProfileId")
+        if id == 0 || !profiles.any({ p => field_n(p, "id") == profile && field_on(p, "enableRss") && field_on(p, "enableAutomaticSearch") && field_on(p, "enableInteractiveSearch") }) {
+            a.preview.skipped += 1
+            continue
+        }
+        let part = match field_text(v, "protocol") {
+            "usenet" => "newznab"
+            "torrent" => "torznab"
+            _ => {
+                a.preview.skipped += 1
+                continue
+            }
+        }
+        a.link(ImportLink { name: field_text(v, "name"), part, address: "${s.address}/$id" }, s.key)
+    }
+}
+fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>) -> () {
+    for v in clients {
+        if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
+            a.preview.skipped += 1
+            continue
+        }
+        let part = match std.text.lower(field_text(v, "implementation")) {
+            "sabnzbd" => "sabnzbd"
+            "qbittorrent" => "qbittorrent"
+            "transmission" => "transmission"
+            _ => {
+                a.preview.skipped += 1
+                continue
+            }
+        }
+        let host = import_field(v, "host")
+        let port = std.num.parse_u64(import_field(v, "port")) ?? 0
+        let base = import_field(v, "urlBase")
+        let scheme = if import_field(v, "useSsl") is "true" | "1" { "https" } else { "http" }
+        if host.is_empty() || host.contains("/") || port < 1 || port > 65535 || (!base.is_empty() && !base.starts_with("/")) {
+            a.preview.skipped += 1
+            continue
+        }
+        let .Some(address) = source_address("$scheme://$host:$port$base") else {
+            a.preview.skipped += 1
+            continue
+        }
+        let user = if part == "sabnzbd" { "" } else { import_field(v, "username") }
+        if part == "qbittorrent" && user.is_empty() {
+            a.preview.skipped += 1
+            continue
+        }
+        let secret = import_field(v, if part == "sabnzbd" { "apiKey" } else { "password" })
+        let category = if part == "transmission" { "" } else { "arrtery" }
+        if import_field(v, "tvCategory") == "arrtery" || import_field(v, "movieCategory") == "arrtery" {
+            a.preview.skipped += 1
+            continue
+        }
+        a.link(ImportLink { part, name: field_text(v, "name"), address, user, category }, secret)
+    }
+}
+
+fn discover(app: str, host: str, mock: str) -> Imported needs { arrtery.Web } {
+    let port = match app { "sonarr" => "8989", "radarr" => "7878", _ => "9696" }
+    let out = Imported {}
+    if !mock.is_empty() {
+        out.preview.addresses.push("$mock/setup-source")
+        return out
+    }
+    let hosts: Vec<str> = ["127.0.0.1"]
+    if !host.is_empty() && !host.contains("/") && !host.contains(":") && host != "127.0.0.1" { hosts.push(host.clone()) }
+    for h in hosts {
+        let address = source_address("http://$h:$port") ?? continue
+        let a = arrtery.Web.send(arrtery.WebRequest { url: "$address/ping", changes: false, redirects: false, wait_ms: 1500, most: 8192 }) ?? continue
+        let v = std.json.decode_bytes<std.json.Value>(a.body) ?? continue
+        if a.status == 200 && std.text.lower(field_text(v, "status")) == "ok" { out.preview.addresses.push(address) }
+    }
+    out
+}
+fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, Imports } fails { ApiError } {
+    let out = Imported {}
+    if s.app == "prowlarr" {
+        out.sites(s, s.read("indexer")?, s.read("appprofile")?)
+        return out
+    }
+    let kind = if s.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
+    for root in s.read("rootfolder")? {
+        let path = field_text(root, "path")
+        if !path.is_empty() && one_line(path) && path.len() <= 4096 { out.preview.roots.push(path) }
+    }
+    let profiles = s.read("qualityprofile")?
+    let titles = s.read(if kind == .Show { "series" } else { "movie" })?
+    if titles.len() > 20_000 { fail bad("address", "This library is too large to import in one pass.") }
+    let now = Now.seconds()
+    let count = 0u64
+    let total = 0u64
+    let seen: Map<u64, bool> = Map.new()
+    for v in titles {
+        let id = field_n(v, "id")
+        if id == 0 || seen.contains(id) { fail bad("address", "Incomplete library. Try connecting again.") }
+        seen.insert(id, true)
+        if !Imports.progress(ticket, count, titles.len(), Now.running()) { fail bad("ticket", "Import cancelled.") }
+        let episodes = if kind == .Show { s.read("episode?seriesId=$id")? } else { [] }
+        total += episodes.len()
+        if total > 250_000 { fail bad("address", "Too many episodes to import in one pass.") }
+        out.add_title(v, episodes, profiles, kind, now)?
+        count += 1
+    }
+    out.clients(s.read("downloadclient")?)
+    out
+}

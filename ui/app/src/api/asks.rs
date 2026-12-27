@@ -542,3 +542,7 @@ pub fn people() -> Ask<People> {
 pub fn play_totals(days: u32, who: Option<u64>) -> Ask<PlayTotals> {
     get(format!("/api/plays/totals?days={days}{}", who.map_or_else(String::new, |id| format!("&who={id}"))))
 }
+
+pub fn setup_import(input: Value) -> Ask<ImportPreview> {
+    post("/api/setup/import", input)
+}
