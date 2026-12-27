@@ -18,7 +18,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 THERE, PROGRAM = ROOT / "out" / "next", ROOT / "out" / "arrtery-next"
-WHAT = ("server", "tools", "workspace.blood", "package.lock")
+WHAT = ("server", "tools", "tests", "workspace.blood", "package.lock")
 
 TABLE = "CREATE TABLE next_release(id INTEGER PRIMARY KEY, said TEXT NOT NULL) STRICT;"
 STEP = TABLE + """
