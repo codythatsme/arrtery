@@ -37,6 +37,13 @@ fn item_of(r: sites.Raw) -> Option<sites.Item> {
     if r.grabbed() is .Some(n) { notes.push(n.clone()) }
     let password = sites.attr(r.attrs, "password").trim()
     let keep: Vec<arrtery.Pair> = []
+    // A proxy can issue a signed download URL instead of supporting t=get. Its query stays in memory.
+    for url in [r.link.clone(), r.page.clone()] {
+        if url.contains("/download?") && !sites.asked_in(url, "link").is_empty() {
+            keep.push(arrtery.Pair { key: "download", value: url.clone() })
+            break
+        }
+    }
     match std.text.ascii_lower_str(password) {
         "" | "0" | "no" | "false" | "none" => {}
         "1" | "yes" | "true" => notes.push(arrtery.Pair { key: "Password", value: "Required to unpack this download. The site did not provide it." })
@@ -72,7 +79,14 @@ fn key_of(r: sites.Raw) -> str {
 fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrtery.Payload needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let id = ""
     std.enc.push_percent(mut id, key, .Component)
-    let a = s.send("t=get&id=$id", 268_435_456)?
+    let kept = sites.recall(memory, key) ?? []
+    let url = sites.attr(kept, "download")
+    let a = if url.is_empty() { s.send("t=get&id=$id", 268_435_456)? } else {
+        if !s.api.ends_with("/api") || !url.starts_with("${arrtery.cut(s.api, 0, s.api.len() - 4)}/download?") {
+            fail arrtery.Problem { cause: .Setup, said: "The download address does not match ${s.host}. Check the site address." }
+        }
+        arrtery.Web.send(arrtery.WebRequest { url, most: 268_435_456 })?
+    }
     if a.status == 404 || a.status == 410 { fail arrtery.Fault { fault_kind: .Missing, said: "${s.host} no longer has it" } }
     s.check(a, sites.now_seconds())?
     // Down for repairs is not the post's doing.
@@ -87,7 +101,7 @@ fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrte
     if o.articles.is_empty() { fail arrtery.Fault { fault_kind: .Damaged, said: "${s.host} sent an NZB without articles" } }
     if !o.whole { fail arrtery.Fault { fault_kind: .Damaged, said: "${s.host} sent an incomplete NZB" } }
     let passwords = o.passwords.clone()
-    let told = (sites.recall(memory, key) ?? []).filter({ p => p.key == PASSWORD }).map({ p => p.value.clone() })
+    let told = kept.filter({ p => p.key == PASSWORD }).map({ p => p.value.clone() })
     if a.header("X-DNZB-Password") is .Some(p) { told.push(p.trim()) }
     for p in told { if !p.is_empty() && !passwords.contains(p) { passwords.push(p.clone()) } }
     let marks = o.prints()
