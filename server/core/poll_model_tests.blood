@@ -349,6 +349,11 @@ fn State.run(mut w: State, m: Small, e: Errand) -> () {
 
 fn Small.go(m: Small, from: State, a: Act) -> State {
     let w = from.clone()
+    m.advance(mut w, a)
+    w.record_key()
+    w
+}
+fn Small.advance(m: Small, mut w: State, a: Act) -> () {
     w.fuse = .None
     w.stop_at = .None
     match a {
@@ -432,7 +437,6 @@ fn Small.go(m: Small, from: State, a: Act) -> State {
     }
     if w.slip == .ForgetsWipes { for o in mut w.pages.downloads { o.together = false } }
     w.tidy()
-    w
 }
 /// Forgets what nobody looks at, so that two states that will behave the same are the same.
 fn State.tidy(mut w: State) -> () {
@@ -440,11 +444,14 @@ fn State.tidy(mut w: State) -> () {
     w.stop_at = .None
     w.rival = false
     w.pages.news.clear()
-    let k = "${w.away} ${w.hidden} ${w.apart} ${w.kills} ${w.wipes} ${w.removals} ${w.stops} ${w.naps} ${w.rivals} ${w.lost_work} ${w.torn} ${w.judged} ${w.retried} ${w.load} ${w.brought}|"
     for o in mut w.pages.downloads {
         o.rev = 1
         if o.looked > JAN - MINUTE { o.looked = JAN }
     }
+}
+/// Only the explorer compares states. Recovery follows a single path.
+fn State.record_key(mut w: State) -> () {
+    let k = "${w.away} ${w.hidden} ${w.apart} ${w.kills} ${w.wipes} ${w.removals} ${w.stops} ${w.naps} ${w.rivals} ${w.lost_work} ${w.torn} ${w.judged} ${w.retried} ${w.load} ${w.brought}|"
     if w.plan is .Some(p) { k.push("${p.needed} ${p.tried}|") }
     for o in w.pages.downloads {
         k.push("${o.id.n} ${o.downloader.n} ${o.post} ${o.stage} ${o.untold} ${o.absent} ${o.together} ${o.looked} ${o.moved} ${o.still} ${o.taken} ${o.filled} ${o.skip} ${o.last_problem} ")
@@ -469,6 +476,7 @@ impl verify.Model<State, Act> for Small {
     fn init(m: Self, mut out: Vec<State>) {
         let w = State { kills: m.kills, wipes: m.wipes, removals: m.removals, stops: m.stops, naps: m.naps, rivals: m.rivals, slip: m.slip, far: m.far }
         w.tidy()
+        w.record_key()
         out.push(move w)
     }
     fn actions(m: Self, s: State, mut out: Vec<Act>) {
@@ -546,12 +554,12 @@ fn Small.ends_from(m: Small, from: State) -> Option<str> {
     w.plan = .None
     let kind = Small { posts: m.posts.clone(), slip: m.slip, both: m.both }
     for _ in 0..14 {
-        if w.pages.downloads.any({ o => o.is_lost() }) { w = kind.go(w, .Answer { removed: false }) }
-        w = kind.go(w, .Chase { kill: .None })
-        w = kind.go(w, .Look { kill: .None })
-        if m.both { w = kind.go(w, .LookThere) }
-        if w.load is .Some(_) { w = kind.go(w, .Arrive) }
-        for i in 0..w.items.len() { if w.items[i].dead is .None && w.items[i].got < 2 { w = kind.go(w, .Work { at: i }) } }
+        if w.pages.downloads.any({ o => o.is_lost() }) { kind.advance(mut w, .Answer { removed: false }) }
+        kind.advance(mut w, .Chase { kill: .None })
+        kind.advance(mut w, .Look { kill: .None })
+        if m.both { kind.advance(mut w, .LookThere) }
+        if w.load is .Some(_) { kind.advance(mut w, .Arrive) }
+        for i in 0..w.items.len() { if w.items[i].dead is .None && w.items[i].got < 2 { kind.advance(mut w, .Work { at: i }) } }
     }
     if w.pages.downloads.any({ o => o.is_open() }) { return .Some("a download never ends") }
     if w.items.len() > 0 { return .Some("a job is left behind") }
