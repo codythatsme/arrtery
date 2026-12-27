@@ -1,5 +1,6 @@
-/* One HTTP request over libcurl, start to end, on the calling thread. What went wrong is a number from the list in web.h,
-   which web.blood turns into words. No word of an address beyond its host and port ever leaves this file. */
+/* One HTTP request over libcurl, in steps that do not wait: web.blood does, in a way that lets others work meanwhile. What
+   went wrong is a number from the list in web.h, which web.blood turns into words. No word of an address beyond its host
+   and port ever leaves this file. */
 #include "web.h"
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -14,11 +15,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
-enum { HOPS = 5, HEAD_MOST = 262144, SPARE = 8 };
+enum { HOPS = 5, HEAD_MOST = 262144, SPARE = 8, NOT_YET = -1000 };
 
 static call *A(uint64_t h) { return (call *)(uintptr_t)h; }
 
@@ -170,7 +172,8 @@ int nwb_is_stopping(void) { return atomic_load(&stopping); }
 /* ---- handles that keep their connections for next time. Only ever in one call at once. A connection was checked when
    it was opened, so one opened without the check must not come back to a call that wants it. */
 
-typedef struct spare { CURL *curl; char where[400]; int here_only; struct spare *next; } spare;
+typedef struct { CURL *easy; CURLM *multi; } handles; /* the second keeps the connections */
+typedef struct spare { handles of; char where[400]; int here_only; struct spare *next; } spare;
 static spare *spares;
 static int spare_count;
 static pthread_mutex_t spare_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -184,28 +187,41 @@ static void start(void) {
 }
 void nwb_start_once(void) { pthread_once(&once, start); }
 
-static CURL *take(const char *where, int here_only) {
-    pthread_mutex_lock(&spare_lock);
-    spare **found = 0;
-    for (spare **at = &spares; *at; at = &(*at)->next)
-        if ((*at)->here_only == here_only && !strcmp((*at)->where, where)) { found = at; break; }
-    CURL *curl = 0;
-    if (found) {
-        spare *s = *found;
-        *found = s->next;
-        spare_count--;
-        curl = s->curl;
-        free(s);
-    }
-    pthread_mutex_unlock(&spare_lock);
-    return curl ? curl : curl_easy_init();
+static void throw_away(handles h) {
+    if (h.easy) curl_easy_cleanup(h.easy);
+    if (h.multi) curl_multi_cleanup(h.multi);
 }
 
-static void put_back(CURL *curl, const char *where, int here_only) {
-    curl_easy_reset(curl); /* forgets everything but its connections */
+/* Both are 0 when memory ran out. */
+static handles take(const char *where, int here_only) {
+    pthread_mutex_lock(&spare_lock);
+    spare *s = 0;
+    for (spare **at = &spares; *at; at = &(*at)->next)
+        if ((*at)->here_only == here_only && !strcmp((*at)->where, where)) {
+            s = *at;
+            *at = s->next;
+            spare_count--;
+            break;
+        }
+    pthread_mutex_unlock(&spare_lock);
+    handles h = { 0 };
+    if (s) {
+        h = s->of;
+        free(s);
+        return h;
+    }
+    h.easy = curl_easy_init();
+    h.multi = curl_multi_init();
+    if (h.easy && h.multi) return h;
+    throw_away(h);
+    return (handles){ 0 };
+}
+
+static void put_back(handles h, const char *where, int here_only) {
+    curl_easy_reset(h.easy);
     spare *s = malloc(sizeof *s), *old = 0;
-    if (!s) { curl_easy_cleanup(curl); return; }
-    s->curl = curl;
+    if (!s) { throw_away(h); return; }
+    s->of = h;
     s->here_only = here_only;
     strcpy(s->where, where);
     pthread_mutex_lock(&spare_lock);
@@ -219,7 +235,7 @@ static void put_back(CURL *curl, const char *where, int here_only) {
         spare_count--;
     }
     pthread_mutex_unlock(&spare_lock);
-    if (old) { curl_easy_cleanup(old->curl); free(old); }
+    if (old) { throw_away(old->of); free(old); }
 }
 
 /* ---- one request */
@@ -311,11 +327,10 @@ int nwb_why_not(CURL *curl, CURLcode rc, call *c) {
     }
 }
 
-/* Shakes hands with a server that was not believed, says nothing to it, and keeps the certificate it shows. */
-void nwb_who_is_it(call *c, const char *url, int64_t left_ms) {
+/* For shaking hands with a server that was not believed, saying nothing to it. */
+static CURL *asks_who(call *c, const char *url, int64_t left_ms) {
     CURL *curl = curl_easy_init();
-    struct curl_certinfo *all = 0;
-    if (!curl) return;
+    if (!curl) return 0;
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_PROXY, "");
@@ -328,85 +343,19 @@ void nwb_who_is_it(call *c, const char *url, int64_t left_ms) {
     curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, c);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, nwb_on_progress);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-    if (!curl_easy_perform(curl) && !curl_easy_getinfo(curl, CURLINFO_CERTINFO, &all) && all && all->num_of_certs > 0)
+    return curl;
+}
+static void keep_certificate(call *c, CURL *curl) {
+    struct curl_certinfo *all = 0;
+    if (!curl_easy_getinfo(curl, CURLINFO_CERTINFO, &all) && all && all->num_of_certs > 0)
         for (struct curl_slist *s = all->certinfo[0]; s; s = s->next)
             if (!strncmp(s->data, "Cert:", 5)) add(&c->cert, s->data + 5, strlen(s->data + 5));
-    curl_easy_cleanup(curl);
 }
-
-/* Sends to `url` and leaves the answer in `c`. Answers where it wants to send us on, for the caller to free. */
-static char *one_hop(call *c, const char *method, const char *url, struct curl_slist *headers, const uint8_t *body,
-                     size_t size, int with_body, int64_t left_ms, const char *trust, const char *pin) {
-    char *next = 0, *to = 0;
-    /* A connection to somebody who was believed for his key is nobody else's. */
-    char spot[400];
-    snprintf(spot, sizeof spot, "%s %s", c->where, pin);
-    CURL *curl = take(spot, c->here_only);
-    if (!curl) { c->why = OTHER; c->code = CURLE_OUT_OF_MEMORY; return 0; }
-    c->head.len = c->body.len = 0;
-    c->refused = 0;
-    CURLcode rc = CURLE_OK;
-#define SET(what, to_what) curl_easy_setopt(curl, what, to_what)
-    SET(CURLOPT_URL, url);
-    SET(CURLOPT_NOSIGNAL, 1L);
-#if LIBCURL_VERSION_NUM >= 0x075500
-    SET(CURLOPT_PROTOCOLS_STR, "https,http");
-#else
-    SET(CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTPS | CURLPROTO_HTTP));
-#endif
-    SET(CURLOPT_FOLLOWLOCATION, 0L);
-#if LIBCURL_VERSION_NUM >= 0x075700
-    /* A name that is still being looked up is left behind when time is up, or when arrtery stops. Without this libcurl
-       waits for the lookup, which may be a minute, whatever the limits below say. */
-    SET(CURLOPT_QUICK_EXIT, 1L);
-#endif
-    SET(CURLOPT_PROXY, ""); /* whatever the environment says: a proxy would hide who is really connected to */
-    /* With a key to know it by, who vouches for the certificate and what name is in it do not matter: the key is
-       compared before a byte is said, and whoever does not hold it is hung up on. */
-    SET(CURLOPT_SSL_VERIFYPEER, *pin ? 0L : 1L);
-    SET(CURLOPT_SSL_VERIFYHOST, *pin ? 0L : 2L);
-    if (*pin) rc = curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, pin);
-    SET(CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
-    if (*trust) SET(CURLOPT_CAINFO, trust);
-    SET(CURLOPT_CONNECTTIMEOUT_MS, (long)(left_ms < CONNECT_MS ? left_ms : CONNECT_MS));
-    SET(CURLOPT_TIMEOUT_MS, (long)left_ms);
-    SET(CURLOPT_ACCEPT_ENCODING, "");
-    SET(CURLOPT_USERAGENT, "arrtery");
-    SET(CURLOPT_HTTPHEADER, headers);
-    /* One that is open already was opened for somebody else, who may have been allowed to. */
-    if (c->outsider) SET(CURLOPT_FRESH_CONNECT, 1L);
-    SET(CURLOPT_OPENSOCKETFUNCTION, nwb_on_socket);
-    SET(CURLOPT_OPENSOCKETDATA, c);
-    SET(CURLOPT_HEADERFUNCTION, on_head);
-    SET(CURLOPT_HEADERDATA, c);
-    SET(CURLOPT_WRITEFUNCTION, on_body);
-    SET(CURLOPT_WRITEDATA, c);
-    SET(CURLOPT_XFERINFOFUNCTION, nwb_on_progress);
-    SET(CURLOPT_NOPROGRESS, 0L);
-    if (with_body) {
-        SET(CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)size);
-        SET(CURLOPT_POSTFIELDS, size ? (const char *)body : "");
-    }
-    if (!strcmp(method, "HEAD")) SET(CURLOPT_NOBODY, 1L);
-    else SET(CURLOPT_CUSTOMREQUEST, method);
-#undef SET
-    if (!rc) rc = curl_easy_perform(curl); /* a libcurl that cannot compare keys must not go on without */
-    c->code = rc;
-    c->why = nwb_why_not(curl, rc, c);
-    c->status = 0;
-    if (!c->why) {
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &c->status);
-        long s = c->status;
-        if (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &next);
-        if (next) to = strdup(next);
-        const char *ip = 0;
-        long port = 0;
-        curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ip);
-        curl_easy_getinfo(curl, CURLINFO_PRIMARY_PORT, &port);
-        c->near = !ip || (near_text(ip) && port != atomic_load(&far_port));
-    }
-    put_back(curl, spot, c->here_only);
-    return to;
+void nwb_who_is_it(call *c, const char *url, int64_t left_ms) {
+    CURL *curl = asks_who(c, url, left_ms);
+    if (!curl) return;
+    if (!curl_easy_perform(curl)) keep_certificate(c, curl);
+    curl_easy_cleanup(curl);
 }
 
 /* Whether the last answer leads to something that is no web page, as "magnet:" does. It says so in its own words, because
@@ -427,55 +376,248 @@ static int leads_off_the_web(const call *c) {
     return 0;
 }
 
-/* Always answers a call to ask about and then to free, or 0 when memory ran out. */
-uint64_t nwb_send(const char *method, const char *url, const uint8_t *lines, size_t lines_len, const uint8_t *body,
-                  size_t size, int64_t wait_ms, uint64_t most, int32_t here_only, const char *trust, const char *pin,
-                  int32_t ask_who) {
+/* A request on its way, with its own copy of what it was asked to send. */
+typedef struct {
+    call of; /* first, so that whoever asks how it went needs no more than that */
+    char method[17], *going, *lines, *trust, *pin;
+    uint8_t *body;
+    size_t lines_len, size;
+    int64_t until;
+    int with_body, stranger, ask_who, hop;
+    origin at;
+    /* What runs now, or 0. */
+    handles on;
+    char spot[400];
+    struct curl_slist *headers;
+    int asking; /* it is all over but for the certificate of a server that was not believed */
+} request;
+
+static request *R(uint64_t h) { return (request *)(uintptr_t)h; }
+
+static void run(request *r) {
+    if (!curl_multi_add_handle(r->on.multi, r->on.easy)) return;
+    r->of.why = OTHER;
+    r->of.code = CURLE_OUT_OF_MEMORY;
+    throw_away(r->on);
+    r->on = (handles){ 0 };
+}
+
+/* There is no further hop. */
+static void finish(request *r) {
+    call *c = &r->of;
+    if (c->why) c->status = 0;
+    if (!r->ask_who || r->stranger || !(c->why == CERT_OLD || c->why == CERT_UNKNOWN || c->why == CERT_OTHER_NAME || c->why == CERT_CHANGED)) return;
+    r->on = (handles){ asks_who(c, r->going, r->until - nwb_now_ms()), curl_multi_init() };
+    r->asking = 1;
+    if (r->on.easy && r->on.multi && !curl_multi_add_handle(r->on.multi, r->on.easy)) return;
+    throw_away(r->on);
+    r->on = (handles){ 0 };
+}
+
+/* Begins to send to `going`. */
+static void begin_hop(request *r) {
+    call *c = &r->of;
+    const char *pin = r->stranger ? "" : r->pin;
+    int64_t left_ms = r->until - nwb_now_ms();
+    strcpy(c->where, r->at.where);
+    if (left_ms < 1) { c->why = SLOW; finish(r); return; }
+    /* A connection to somebody who was believed for his key is nobody else's. */
+    snprintf(r->spot, sizeof r->spot, "%s %s", c->where, pin);
+    r->on = take(r->spot, c->here_only);
+    CURL *curl = r->on.easy;
+    if (!curl) { c->why = OTHER; c->code = CURLE_OUT_OF_MEMORY; finish(r); return; }
+    curl_slist_free_all(r->headers);
+    r->headers = headers_for(r->lines, r->lines_len, r->stranger, r->with_body);
+    c->head.len = c->body.len = 0;
+    c->refused = 0;
+    CURLcode rc = CURLE_OK;
+#define SET(what, to_what) curl_easy_setopt(curl, what, to_what)
+    SET(CURLOPT_URL, r->going);
+    SET(CURLOPT_NOSIGNAL, 1L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+    SET(CURLOPT_PROTOCOLS_STR, "https,http");
+#else
+    SET(CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTPS | CURLPROTO_HTTP));
+#endif
+    SET(CURLOPT_FOLLOWLOCATION, 0L);
+#if LIBCURL_VERSION_NUM >= 0x075700
+    /* A name that is still being looked up is left behind when time is up, or when arrtery stops. Without this libcurl
+       waits for the lookup, which may be a minute, whatever the limits below say. */
+    SET(CURLOPT_QUICK_EXIT, 1L);
+#endif
+    SET(CURLOPT_PROXY, ""); /* whatever the environment says: a proxy would hide who is really connected to */
+    /* With a key to know it by, who vouches for the certificate and what name is in it do not matter: the key is
+       compared before a byte is said, and whoever does not hold it is hung up on. */
+    SET(CURLOPT_SSL_VERIFYPEER, *pin ? 0L : 1L);
+    SET(CURLOPT_SSL_VERIFYHOST, *pin ? 0L : 2L);
+    if (*pin) rc = curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, pin);
+    SET(CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
+    if (*r->trust) SET(CURLOPT_CAINFO, r->trust);
+    SET(CURLOPT_CONNECTTIMEOUT_MS, (long)(left_ms < CONNECT_MS ? left_ms : CONNECT_MS));
+    SET(CURLOPT_TIMEOUT_MS, (long)left_ms);
+    SET(CURLOPT_ACCEPT_ENCODING, "");
+    SET(CURLOPT_USERAGENT, "arrtery");
+    SET(CURLOPT_HTTPHEADER, r->headers);
+    /* One that is open already was opened for somebody else, who may have been allowed to. */
+    if (c->outsider) SET(CURLOPT_FRESH_CONNECT, 1L);
+    SET(CURLOPT_OPENSOCKETFUNCTION, nwb_on_socket);
+    SET(CURLOPT_OPENSOCKETDATA, c);
+    SET(CURLOPT_HEADERFUNCTION, on_head);
+    SET(CURLOPT_HEADERDATA, c);
+    SET(CURLOPT_WRITEFUNCTION, on_body);
+    SET(CURLOPT_WRITEDATA, c);
+    SET(CURLOPT_XFERINFOFUNCTION, nwb_on_progress);
+    SET(CURLOPT_NOPROGRESS, 0L);
+    if (r->with_body) {
+        SET(CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)r->size);
+        SET(CURLOPT_POSTFIELDS, r->size ? (const char *)r->body : "");
+    }
+    if (!strcmp(r->method, "HEAD")) SET(CURLOPT_NOBODY, 1L);
+    else SET(CURLOPT_CUSTOMREQUEST, r->method);
+#undef SET
+    if (!rc) { run(r); return; }
+    /* A libcurl that cannot compare keys must not go on without. */
+    c->why = nwb_why_not(curl, rc, c);
+    c->code = rc;
+    put_back(r->on, r->spot, c->here_only);
+    r->on = (handles){ 0 };
+    finish(r);
+}
+
+/* The hop has come to its end. Begins the next one when it leads on. */
+static void end_hop(request *r, CURLcode rc) {
+    call *c = &r->of;
+    CURL *curl = r->on.easy;
+    char *to = 0;
+    c->code = rc;
+    c->why = nwb_why_not(curl, rc, c);
+    c->status = 0;
+    if (!c->why) {
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &c->status);
+        long s = c->status;
+        if (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &to);
+        if (to) to = strdup(to);
+        const char *ip = 0;
+        long port = 0;
+        curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ip);
+        curl_easy_getinfo(curl, CURLINFO_PRIMARY_PORT, &port);
+        c->near = !ip || (near_text(ip) && port != atomic_load(&far_port));
+    }
+    curl_multi_remove_handle(r->on.multi, curl);
+    put_back(r->on, r->spot, c->here_only);
+    r->on = (handles){ 0 };
+    if (!to) { finish(r); return; }
+    if (leads_off_the_web(c)) { free(to); finish(r); return; } /* whoever asked may know what to do with it */
+    /* An address that the owner typed may be at home, and may send us on to another there. Nobody outside may: a GET is
+       enough to restart many a router. */
+    if (!r->hop && !c->near) c->outsider = 1;
+    free(r->going);
+    r->going = to;
+    origin next;
+    if (r->hop++ == HOPS) c->why = IN_CIRCLES;
+    else if (!nwb_read_origin(to, &next)) c->why = BAD_ADDRESS;
+    else if (r->at.https && !next.https) c->why = UNPROTECTED;
+    if (c->why) { finish(r); return; }
+    /* The same name moving up to https is still who we came to see. */
+    if (strcmp(r->at.where, next.where)) r->stranger = 1;
+    if (c->status == 303 || (c->status < 303 && !strcmp(r->method, "POST"))) {
+        if (strcmp(r->method, "HEAD")) strcpy(r->method, "GET");
+        r->with_body = 0;
+        r->size = 0;
+    }
+    if (r->stranger && (r->with_body || (strcmp(r->method, "GET") && strcmp(r->method, "HEAD")))) { finish(r); return; } /* never handed on */
+    r->at = next;
+    begin_hop(r);
+}
+
+void nwb_free(uint64_t h) {
+    request *r = R(h);
+    if (r->on.easy) { /* nobody wants to know any more */
+        curl_multi_remove_handle(r->on.multi, r->on.easy);
+        throw_away(r->on);
+    }
+    curl_slist_free_all(r->headers);
+    free(r->of.head.p), free(r->of.body.p), free(r->of.cert.p);
+    free(r->going), free(r->lines), free(r->trust), free(r->pin), free(r->body);
+    free(r);
+}
+
+/* Begins a request, to go on with until it is over, then to ask about and to free. 0 when memory ran out. */
+uint64_t nwb_begin(const char *method, const char *url, const uint8_t *lines, size_t lines_len, const uint8_t *body,
+                   size_t size, int64_t wait_ms, uint64_t most, int32_t here_only, const char *trust, const char *pin,
+                   int32_t ask_who) {
     nwb_start_once();
-    call *c = calloc(1, sizeof *c);
-    if (!c) return 0;
+    request *r = calloc(1, sizeof *r);
+    if (!r) return 0;
+    call *c = &r->of;
     c->here_only = here_only;
     c->head.most = HEAD_MOST;
     c->body.most = most;
     c->cert.most = 65536;
-    int64_t until = nwb_now_ms() + wait_ms;
-    int with_body = size || !strcmp(method, "POST") || !strcmp(method, "PUT") || !strcmp(method, "PATCH");
-    int stranger = 0;
-    origin at, to;
-    char *going = strdup(url);
-    if (!going || !nwb_read_origin(going, &at)) { c->why = BAD_ADDRESS; free(going); return (uint64_t)(uintptr_t)c; }
-    for (int hop = 0;; hop++) {
-        strcpy(c->where, at.where);
-        int64_t left = until - nwb_now_ms();
-        if (left < 1) { c->why = SLOW; break; }
-        struct curl_slist *headers = headers_for((const char *)lines, lines_len, stranger, with_body);
-        char *next = one_hop(c, method, going, headers, body, size, with_body, left, trust, stranger ? "" : pin);
-        curl_slist_free_all(headers);
-        if (!next) break;
-        if (leads_off_the_web(c)) { free(next); break; } /* whoever asked may know what to do with it */
-        /* An address that the owner typed may be at home, and may send us on to another there. Nobody outside may: a GET
-           is enough to restart many a router. */
-        if (!hop && !c->near) c->outsider = 1;
-        free(going);
-        going = next;
-        if (hop == HOPS) { c->why = IN_CIRCLES; break; }
-        if (!nwb_read_origin(going, &to)) { c->why = BAD_ADDRESS; break; }
-        if (at.https && !to.https) { c->why = UNPROTECTED; break; }
-        /* The same name moving up to https is still who we came to see. */
-        if (strcmp(at.where, to.where)) stranger = 1;
-        if (c->status == 303 || (c->status < 303 && !strcmp(method, "POST"))) {
-            if (strcmp(method, "HEAD")) method = "GET";
-            with_body = 0;
-            size = 0;
+    r->until = nwb_now_ms() + wait_ms;
+    r->ask_who = ask_who;
+    r->with_body = size || !strcmp(method, "POST") || !strcmp(method, "PUT") || !strcmp(method, "PATCH");
+    snprintf(r->method, sizeof r->method, "%s", method); /* no longer than 16: web.blood sees to that */
+    r->lines_len = lines_len;
+    r->size = size;
+    r->going = strdup(url);
+    r->trust = strdup(trust);
+    r->pin = strdup(pin);
+    r->lines = malloc(lines_len + 1);
+    r->body = malloc(size + 1);
+    if (!r->going || !r->trust || !r->pin || !r->lines || !r->body) { nwb_free((uint64_t)(uintptr_t)r); return 0; }
+    if (lines_len) memcpy(r->lines, lines, lines_len);
+    if (size) memcpy(r->body, body, size);
+    if (nwb_read_origin(url, &r->at)) begin_hop(r);
+    else c->why = BAD_ADDRESS;
+    return (uint64_t)(uintptr_t)r;
+}
+
+/* Goes on as far as it goes without waiting. 0: it is over. Or NOT_YET. */
+int32_t nwb_step(uint64_t h) {
+    request *r = R(h);
+    while (r->on.easy) {
+        int running = 0, left = 0;
+        CURLcode rc = CURLE_ABORTED_BY_CALLBACK;
+        if (!nwb_is_stopping()) {
+            rc = CURLE_OUT_OF_MEMORY;
+            if (!curl_multi_perform(r->on.multi, &running)) {
+                if (running) return NOT_YET;
+                CURLMsg *msg = curl_multi_info_read(r->on.multi, &left);
+                if (msg && msg->msg == CURLMSG_DONE) rc = msg->data.result;
+            }
         }
-        if (stranger && (with_body || (strcmp(method, "GET") && strcmp(method, "HEAD")))) break; /* never handed on */
-        at = to;
+        if (!r->asking) { end_hop(r, rc); continue; }
+        if (!rc) keep_certificate(&r->of, r->on.easy);
+        curl_multi_remove_handle(r->on.multi, r->on.easy);
+        throw_away(r->on);
+        r->on = (handles){ 0 };
     }
-    if (c->why) c->status = 0;
-    if (ask_who && !stranger && (c->why == CERT_OLD || c->why == CERT_UNKNOWN || c->why == CERT_OTHER_NAME || c->why == CERT_CHANGED))
-        nwb_who_is_it(c, going, until - nwb_now_ms());
-    free(going);
-    return (uint64_t)(uintptr_t)c;
+    return 0;
+}
+
+/* What it waits for: the number of its socket times four, and 1 to read, 2 to write or 3 for either. -1 when that is not
+   one socket, as while a name is looked up or two addresses are tried at once. */
+int64_t nwb_waits_for(uint64_t h) {
+    fd_set in, out, odd;
+    int top = -1, found = -1;
+    FD_ZERO(&in);
+    FD_ZERO(&out);
+    FD_ZERO(&odd);
+    if (!R(h)->on.multi || curl_multi_fdset(R(h)->on.multi, &in, &out, &odd, &top)) return -1;
+    for (int fd = 0; fd <= top; fd++) {
+        int want = (FD_ISSET(fd, &in) ? 1 : 0) | (FD_ISSET(fd, &out) ? 2 : 0);
+        if (!want) continue;
+        if (found >= 0) return -1;
+        found = fd * 4 + want;
+    }
+    return found;
+}
+/* After how many milliseconds it wants to go on whatever happens. -1 when it does not. */
+int64_t nwb_rest_ms(uint64_t h) {
+    long ms = -1;
+    if (R(h)->on.multi) curl_multi_timeout(R(h)->on.multi, &ms);
+    return ms;
 }
 
 int32_t nwb_why(uint64_t h) { return A(h)->why; }
@@ -488,13 +630,6 @@ int64_t nwb_part(uint64_t h, int32_t part, uint8_t *out, size_t cap) {
     size_t n = part == 0 ? c->head.len : part == 1 ? c->body.len : part == 3 ? c->cert.len : strlen(c->where);
     if (n && cap) memcpy(out, p, n < cap ? n : cap);
     return (int64_t)n;
-}
-void nwb_free(uint64_t h) {
-    call *c = A(h);
-    free(c->head.p);
-    free(c->body.p);
-    free(c->cert.p);
-    free(c);
 }
 /* libcurl's own words for a number: fixed text, with nothing of the request in it. */
 int64_t nwb_words(int32_t code, uint8_t *out, size_t cap) {

@@ -56,6 +56,7 @@ struct Job {
     short: Option<arrtery.Problem> = .None   // it alone cannot go on, and why
     short_until: u64 = 0                  // when to try again
     busy: bool = false                    // it is being mended
+    saving: bool = false                  // whoever writes down what came of it has files of it open
     stumbles: u64 = 0                     // so often in a row that came to nothing, and the disk was well
     unwritten: bool = false               // `kept` is not on the disk as it is
     doubt: bool = false                   // the disk was in trouble, so nobody knows what of it got there
@@ -129,6 +130,9 @@ struct Board {
     loaded: bool = false
     working: bool = false                 // `work` runs
     closing: bool = false                 // everybody goes home
+    leftovers: Vec<Leftover> = []         // what orders that are over have left on the disk: sweeping.blood
+    arriving: Vec<str> = []               // orders that are being written down for the first time, by their folders
+    taken_in: Vec<(str, str)> = []        // lists put there by hand that are jobs by now and cannot be deleted yet: name and job
 }
 
 /// What somebody is sent for. `shuts`: how often the server had turned us away by then. `sour`: it has refused others of the
@@ -519,8 +523,17 @@ fn Board.shaken(mut b: Board) -> Vec<Shaken> {
     for i in 0..b.jobs.len() {
         if !b.jobs[i].doubt || b.jobs[i].busy { continue }
         b.jobs[i].doubt = false
-        // Once it was touched all of it had been settled, and nobody goes by the log any more.
-        if b.jobs[i].stage.is_over() || b.jobs[i].kept.touched { continue }
+        if b.jobs[i].stage.is_over() { continue }
+        if b.jobs[i].kept.touched {
+            // All that it had then was settled, and nobody goes by the log any more. What came since is looked at again.
+            let x = Shaken { id: b.jobs[i].kept.id.clone(), lines: "", at: 0, close: [] }
+            let p = std.mem.take(mut b.jobs[i].post) ?? continue
+            for f in 0..p.files.len() { if p.files[f].sheet is .Some(s) { x.close.push(s); p.files[f].sheet = .None } }
+            b.jobs[i].post = .Some(p)
+            b.jobs[i].anew = true
+            if !x.close.is_empty() { out.push(x) }
+            continue
+        }
         let p = std.mem.take(mut b.jobs[i].post) ?? continue
         b.last += 1
         b.jobs[i].key = b.last
@@ -901,12 +914,22 @@ fn Board.to_learn(mut b: Board) -> Vec<(u64, str, par2.There)> {
 fn Board.to_mend(mut b: Board) -> Option<Kept> {
     if b.storage is .Some(_) { return .None }
     for i in b.line() {
-        if b.jobs[i].stage is .Mending { .. } && !b.jobs[i].busy && !b.jobs[i].doubt && !b.jobs[i].unwritten && b.jobs[i].short is .None {
+        // Files that somebody still has open can be neither deleted nor given another name on a network share.
+        if b.jobs[i].stage is .Mending { .. } && !b.jobs[i].busy && !b.jobs[i].doubt && !b.jobs[i].unwritten && b.jobs[i].short is .None && !b.jobs[i].is_open() {
             b.jobs[i].busy = true
             return .Some(b.jobs[i].kept.clone())
         }
     }
     .None
+}
+/// Whether whoever fetched it or wrote it down has any file of it open.
+fn Job.is_open(j: Job) -> bool { j.saving || (if j.post is .Some(p) { p.files.any({ g => g.sheet is .Some(_) }) } else { false }) }
+/// Nobody needs its files and its list any more, or it begins anew. Answers what is to be closed.
+fn Job.put_down(mut j: Job) -> Vec<arrtery.OpenFile> {
+    let p = std.mem.take(mut j.post) ?? return []
+    let open: Vec<arrtery.OpenFile> = []
+    for g in p.files { if g.sheet is .Some(s) { open.push(s) } }
+    open
 }
 /// After half a minute, one, two and four.
 const MOST_STUMBLES: u64 = 5
@@ -919,7 +942,6 @@ fn Board.mended(mut b: Board, key: u64, end: End, now: u64) {
     match end {
         .Whole { folder, size } => {
             b.jobs[i].stage = .Done
-            b.jobs[i].post = .None
             b.jobs[i].kept.stage = "done"
             b.jobs[i].kept.folder = folder.clone()
             b.jobs[i].kept.size = size

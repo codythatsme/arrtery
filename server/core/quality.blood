@@ -108,41 +108,58 @@ pub fn Minutes.usual(kind: arrtery.Kind) -> Minutes {
 }
 pub fn Minutes.plus(a: Minutes, b: Minutes) -> Minutes { Minutes { least: a.least + b.least, most: a.most + b.most } }
 
-/// The sizes worth having, in bytes. `most` is `.None` for Best, which has no upper limit.
-@derive(Copy, Eq, Show) pub struct SizeRange { least: u64, aim: u64, most: Option<u64> }
+/// The sizes worth having, in bytes. From `least` to `most` is what was asked for. Down to `floor` and up to `top` a copy will
+/// do when there is nothing nearer. Beyond that it is something else: a clip under the name of a film, or a disc as it is.
+/// `most` and `top` are `.None` for Best, which has no upper end.
+@derive(Copy, Eq, Show) pub struct SizeRange { floor: u64, least: u64, aim: u64, most: Option<u64>, top: Option<u64> }
 
-/// A third under to a half over what the table says, and never more than the owner's own limit.
-pub fn window(resolution: Resolution, size: Size, long: Minutes, most_mb_per_hour: Option<u64>) -> SizeRange {
+/// A third under to a half over what the table says is what was asked for, and half and twice as much as that will do. Twice is
+/// also what the double episode comes to that a list now and then has for a single one. The owner's own limit is the end.
+/// `thrifty`: it says x265 or AV1, which need about half the room for the same picture. So less of it is enough, but whatever
+/// it is made with, nothing is under half of the least that Small asks for.
+pub fn window(resolution: Resolution, size: Size, long: Minutes, most_mb_per_hour: Option<u64>, thrifty: bool = false) -> SizeRange {
     let rate = mb_per_hour(resolution, size)
     let limit = most_mb_per_hour
     if limit is .Some(l) && l < rate { rate = l }
-    let least = bytes_at(rate, long.least) * 2 / 3
+    let least = bytes_at(rate, long.least) * 2 / 3 / (if thrifty { 2 } else { 1 })
+    let floor = std.num.min(least, std.num.max(least / 2, bytes_at(mb_per_hour(resolution, .Small), long.least) / 3))
     let aim = (bytes_at(rate, long.least) + bytes_at(rate, long.most)) / 2
-    let most: Option<u64> = .None
-    if size != .Best { most = .Some(bytes_at(rate, long.most) * 3 / 2) }
-    if limit is .Some(l) {
-        let top = bytes_at(l, long.most)
-        most = .Some(if most is .Some(m) && m < top { m } else { top })
+    let (most, top): (Option<u64>, Option<u64>) = (.None, .None)
+    if size != .Best {
+        let end = bytes_at(rate, long.most) * 3 / 2
+        most = .Some(end)
+        top = .Some(end * 2)
     }
-    SizeRange { least, aim, most }
+    if limit is .Some(l) {
+        let hard = bytes_at(l, long.most)
+        most = .Some(std.num.min(most ?? hard, hard))
+        top = .Some(std.num.min(top ?? hard, hard))
+    }
+    SizeRange { floor, least, aim, most, top }
 }
+/// The same without what is only near it.
+pub fn SizeRange.strictly(w: SizeRange) -> SizeRange { SizeRange { floor: w.least, top: w.most, ..w } }
 fn bytes_at(mb_per_hour: u64, minutes: u64) -> u64 {
     // An hour is 60 minutes and a megabyte a million bytes. Both limits keep the product far from the end of a u64.
     std.num.min(mb_per_hour, 1_000_000) * std.num.min(minutes, 1_000_000) * 1_000_000 / 60
 }
 
-@derive(Copy, Eq, Show) pub enum Weighed { Right, Small, Big, Unknown }
+/// `Small` and `Big` will do when there is nothing nearer. What is `TooSmall` or `TooBig` will not.
+@derive(Copy, Eq, Show) pub enum Weighed { Right, Small, Big, TooSmall, TooBig, Unknown }
 pub fn SizeRange.weigh(w: SizeRange, bytes: u64) -> Weighed {
     if bytes == 0 { return .Unknown }
+    if bytes < w.floor { return .TooSmall }
+    if w.top is .Some(m) && bytes > m { return .TooBig }
     if bytes < w.least { return .Small }
     if w.most is .Some(m) && bytes > m { return .Big }
     .Right
 }
-/// How far from the aim, in tenths of it. Best is never too big, so only being smaller counts against it.
+/// How far from the aim, in tenths: 10 is twice as much, or half. Best is never too big, so only being smaller counts against it.
 pub fn SizeRange.off_by(w: SizeRange, bytes: u64) -> u64 {
     if bytes == 0 || w.aim == 0 { return 100 }
-    let gap = if bytes > w.aim { bytes - w.aim } else { w.aim - bytes }
-    let tenths = gap / std.num.max(w.aim / 10, 1)
+    let (large, small) = if bytes > w.aim { (bytes, w.aim) } else { (w.aim, bytes) }
+    let times = large / std.num.max(small / 10, 1)
+    let tenths = times - std.num.min(times, 10)
     if w.most is .None && bytes > w.aim { return tenths / 10 }
     std.num.min(tenths, 100)
 }

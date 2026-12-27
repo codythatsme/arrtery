@@ -45,7 +45,7 @@ pub fn settle_name(title: core.TitleId, name: str, units: Vec<core.UnitId>, now:
                     leave_file(mut tx, f, now)?
                 } else if !same_units(f.units, units) { set_units(mut tx, title.n, f, units)? }
             }
-            drop_unlisted(mut tx, title.n)?
+            let _ = drop_unlisted(mut tx, title.n)?
         }
         for v in tx.rows<VideoRow>(sql"SELECT f.unmatched_folder, f.root, f.path, f.bytes FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE f.path = $name AND n.title = ${title.n}")? {
             if units.is_empty() {
@@ -57,6 +57,10 @@ pub fn settle_name(title: core.TitleId, name: str, units: Vec<core.UnitId>, now:
             follow_homes(mut tx, [title.n])?
         }
         tidy_unmatched_folders(mut tx)?
+        if name.contains("/") {
+            number_units(mut tx, title.n)?
+            follow_in_plays(mut tx, title.n)?
+        }
         true
     }?
 }

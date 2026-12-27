@@ -7,7 +7,6 @@ fn asked_for(x: Option<(u64, ToSource)>) -> str {
 }
 test "what is asked for tonight goes first, then who came first, and each is taken once" {
     let q = QueryQueue {}
-    assert stand(mut q, 1, find_it("too early"), 0) == 0
     let _ = open_line(mut q, 1, true)
     let _ = open_line(mut q, 2, true)
     for (source, name, rank) in [(1u64, "old", 2u64), (1, "older", 2), (2, "elsewhere", 0), (1, "tonight", 0)] { let _ = stand(mut q, source, find_it(name), rank) }
@@ -15,14 +14,16 @@ test "what is asked for tonight goes first, then who came first, and each is tak
     for _ in 0..4 { taken.push(asked_for(take_next(mut q, 1))) }
     assert taken == ["tonight", "old", "older", "nobody"] && asked_for(take_next(mut q, 2)) == "elsewhere"
 }
-test "whoever stands in a line that closes is told, and whoever comes later too" {
+test "whoever stands in a line that closes is told" {
     let q = QueryQueue {}
     let _ = open_line(mut q, 1, true)
     let _ = open_line(mut q, 2, true)
     let (a, b) = (stand(mut q, 1, find_it("a"), 0), stand(mut q, 2, find_it("b"), 0))
     assert open_line(mut q, 1, false) == [a] && collect(mut q, b) is .None
     assert collect(mut q, a) is .Some(x) && x is .Problem { problem } && problem.cause == .Offline
-    assert stand(mut q, 1, find_it("c"), 0) == 0
+    // Whoever comes later stands there for whoever opens it again.
+    let c = stand(mut q, 1, find_it("c"), 0)
+    assert collect(mut q, c) is .None && open_line(mut q, 1, true).is_empty() && asked_for(take_next(mut q, 1)) == "c"
 }
 /// Answers everything with what was asked.
 fn echo(source: u64) needs { SourceQueues, TaskSignals } {
@@ -49,5 +50,18 @@ test "many ask at once, and each gets its own answer" {
             serving.join_ok()
         }
         assert total == 75
+    } }
+}
+test "who asks before a line opens waits for that, and not for ever" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { TaskSignals.Kept, SourceQueues.Kept, Sources.Lined(1) } {
+        scope {
+            let early = fork { ask_many(0) }
+            // Long after it began to ask.
+            std.sys.Clock.sleep(std.time.millis(300))
+            let serving = fork { echo(1) }
+            assert early.join_ok() == 25
+            TaskSignals.close()
+            serving.join_ok()
+        }
     } }
 }

@@ -408,3 +408,33 @@ test "a video is opened where it lies, and what is wrong with it is its own faul
         }
     }
 }
+/// A share on which somebody has files open that have this in their path.
+layer Clinging(what: std.sync.Shared<std.sync.Mutex<str>>): native.Disk needs { native.Disk } {
+    fn remove(path: str) -> bool fails { native.DiskError } {
+        let held = std.sync.Shared.with_mutex(what) { mut w => w.clone() }
+        if held != "" && path.ends_with(held) { fail native.DiskError { why: .Busy, said: "Somebody is using $path just now." } }
+        native.Disk.remove(path)?
+    }
+    ..
+}
+test "a film is here as soon as it was copied, and what it came from goes when the share lets go of it" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
+        defer t.close()?
+        let top = t.path().clone()
+        let what = std.sync.Shared.new_mutex("a.mkv")
+        defer std.sync.Shared.release_mutex(move what)
+        provide { native.Disk.Mock(top), native.Db.Memory, ChangeFeed.Silent, Roots.Watched, DownloadFolders.At(on_machine("$top/down")) } { provide { Clinging(what) } { provide { Disk.Rooted(true) } {
+            lay_out(top)?
+            for name in ["a.mkv", "a.nfo", "b/c.txt", "z.txt"] { lay("$top/down/job/$name", [1, 2, 3])? }
+            assert core.Disk.relocate(on_machine("$top/down/job/a.mkv"), at("films", "A/a.mkv"), false)?
+            assert below("$top/films") == ["A/a.mkv"]
+            // Its folder is cleared then, and again at every look until it is gone.
+            assert why(try core.Disk.remove(on_machine("$top/down/job"))) == "Cause.Storage: A file in the downloads folder is in use, retrying"
+            assert below("$top/down") == ["job/a.mkv"]
+            std.sync.Shared.with_mutex(what) { mut w => { w = "" } }
+            core.Disk.remove(on_machine("$top/down/job"))?
+            assert below("$top/down").is_empty()
+        } } }
+    }
+}

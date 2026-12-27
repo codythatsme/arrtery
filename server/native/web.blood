@@ -1,5 +1,6 @@
-/// `arrtery.Web` over libcurl. A call holds its thread until it ends, so it belongs in a task and never in an HTTP
-/// handler; `wait_ms` is the longest it can take, redirects included.
+/// `arrtery.Web` over libcurl. While it waits, others work: only what cannot wait is asked of C, and the waiting is Blood's,
+/// which ends at once when the task is cancelled. `wait_ms` is the longest a call can take, redirects included. That may be
+/// long, so it belongs in a task and never in an HTTP handler.
 ///
 /// Certificates are always checked, or the key of the one server that its owner named (`arrtery.Trust`). At most five
 /// redirects are followed, never from https to http, and never from outside into a network of our own; one that leads
@@ -14,7 +15,7 @@ namespace native
 pub fn Reach.of(development: bool, allowed: str) -> Reach { if development && allowed != "1" { .OnlyThisMachine } else { .Anywhere } }
 
 /// `trust` is a file of certificates to believe instead of the system's; empty means the system's.
-pub layer Curl(reach: Reach, trust: str): arrtery.Web needs { C } {
+pub layer Curl(reach: Reach, trust: str): arrtery.Web needs { C, std.sys.Poll, std.sys.Clock } {
     fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } { send_one(reach, trust, ask)? }
 }
 
@@ -46,7 +47,7 @@ pub fn send_some(fd: i32, bytes: [u8]) -> u64 needs { C, std.sys.Clock } fails {
     fail std.sys.io_of((-n).to_i32(), "")
 }
 
-priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { C } fails { arrtery.Problem } {
+priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     if !plain_method(ask.method) { fail unusable("Invalid request method") }
     let lines = ""
     for h in ask.headers {
@@ -66,10 +67,15 @@ priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.W
         let file = std.ffi.CStr.from_str(trust) catch { _ => fail unusable("Not a certificate file") }
         let key = std.ffi.CStr.from_str(pin) catch { _ => fail unusable("Not a fingerprint") }
         let wait = std.num.clamp(ask.wait_ms, 1, 3_600_000).to_i64()
-        C.web_send(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, ask_who)
+        C.web_begin(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, ask_who)
     }
     if call == 0 { fail arrtery.Problem { cause: .Unclear, said: "Out of memory" } }
     defer C.web_free(call)
+    let pause: u64 = 1
+    while C.web_step(call).to_i64() == NOT_YET {
+        if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
+        wait_for_web(call, mut pause)?
+    }
     let why = C.web_why(call)
     if why != 0 {
         let s = web_problem(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask)
@@ -78,6 +84,32 @@ priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.W
     }
     let headers = read_headers(std.text.from_utf8_lossy(part(call, 0)))
     arrtery.WebResponse { status: C.web_status(call).to_u32(), headers, body: part(call, 1) }
+}
+
+/// Waits until the request may go on. Without one socket to wait for, it looks again after a pause that grows.
+priv fn wait_for_web(call: u64, mut pause: u64) needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+    let rest = C.web_rest_ms(call)
+    let most = if rest < 0 { LONGEST_WAIT } else { std.num.min(rest.to_u64(), LONGEST_WAIT / 1_000_000) * 1_000_000 }
+    if most == 0 { return }
+    let on = C.web_waits_for(call)
+    if on < 0 {
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(most, pause * 1_000_000)))
+        pause = std.num.min(pause * 2, 10)
+        return
+    }
+    let want = match on % 4 {
+        1 => std.sys.Interest.of(.Readable)
+        2 => std.sys.Interest.of(.Writable)
+        _ => std.sys.Interest.of(.Readable).with(.Writable)
+    }
+    let poll = std.sys.Poll.open() catch { e => fail no_poll(e) }
+    let events: Vec<std.sys.PollEvent> = []
+    let done = try {
+        std.sys.Poll.register(mut poll, (on / 4).to_i32(), std.sys.Token { raw: call }, want)?
+        std.sys.Poll.wait(mut poll, mut events, .Some(most))?
+    }
+    close_ear(move poll)
+    if done is .Err(e) { fail no_poll(e) }
 }
 
 priv const NO_ADDRESS: str = "Enter an address starting with http:// or https://"

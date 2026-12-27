@@ -111,6 +111,22 @@ fn would_now(id: i64, which: str) -> str needs { Effects } {
 
 fn times_in_the_news(said: str) -> u64 needs { Effects } { news().filter({ n => n == said }).len() }
 
+test "the saved switch protects the library from startup" { provide { TestEnv.Set } {
+    watched_household("sabnzbd")
+    let _ = Server.stop()
+    // Write it independently of the API so a change to both reader and writer cannot pass.
+    db_run(sql"INSERT INTO setting(name, value) VALUES ('only look', 'yes')")
+    Server.start()
+    assert get("/api/state").is("dry_run")
+    connect_everything()
+    let _ = settled()
+    assert Server.changed().is_empty() && acted(0).is_empty()
+    let _ = only_looks(false)
+    Server.restart_gently()
+    assert !get("/api/state").is("dry_run")
+    let _ = eventually("writes to resume", 30) { => exists("${films()}/.arrtery-folder") }
+} }
+
 test "a dry run changes nothing anywhere and says what it would do" { provide { TestEnv.Set } {
     watched_household("sabnzbd")
     assert get("/api/dry-run").whole() == json(NOTHING_BEGINS).whole()
@@ -317,10 +333,10 @@ test "a dry run stops it in the middle of everything" { provide { TestEnv.Set } 
     let _ = ready(other, "1x01")
 } }
 
-/// With --dry-run, and with arrtery's own way to Usenet.
-test "started with --dry-run no page can change it" { provide { TestEnv.Set } {
+/// With --only-look, and with arrtery's own way to Usenet.
+test "started with --only-look no page can change it" { provide { TestEnv.Set } {
     Usenet.is("own")
-    Server.env("ARRTERY_DRY_RUN", "true")
+    Server.env("ARRTERY_ONLY_LOOK", "true")
     watched_household("own")
     assert get("/api/dry-run").whole() == json("{only: true, fixed: true, begins: null, subtitles: false, shut: null}").whole()
     // The owner has made a folder for what comes.
@@ -332,10 +348,10 @@ test "started with --dry-run no page can change it" { provide { TestEnv.Set } {
     assert would(ask_for("copperwing"), "").contains("Would download with Usenet")
     does_nothing(3, 0, 0)
     nothing_differs(before, picture())
-    assert Server.tail(400).contains("Dry run, set by --dry-run")
+    assert Server.tail(400).contains("Dry run, set by --only-look")
     // Started without it, it does what it was made for.
     let _ = Server.stop()
-    Server.no_env("ARRTERY_DRY_RUN")
+    Server.no_env("ARRTERY_ONLY_LOOK")
     Server.start()
     assert get("/api/dry-run").whole() == json(NOTHING_BEGINS).whole()
     let _ = ready(title("Copperwing").num("id"), "")

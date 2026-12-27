@@ -29,7 +29,9 @@ pub enum Failure {
 impl Failure {
     pub fn said(&self) -> String {
         match self {
-            Failure::Away => "arrtery is not responding".into(),
+            Failure::Away => {
+                "arrtery is not responding. Check that the server is running and that you can reach it from this network.".into()
+            }
             Failure::SignedOut => "Signed out. Sign in again.".into(),
             Failure::No { said, .. } => said.clone(),
             Failure::Garbled(_) => "Unreadable answer. Reload the page, or update arrtery.".into(),
