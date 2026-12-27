@@ -175,7 +175,11 @@ pub fn CrashRun.is_truthful(mut l: CrashRun, everything: bool) needs { Effects }
 fn CrashRun.has_subtitles(l: CrashRun) -> bool needs { Effects } {
     let_an_hour_pass()
     let want: Vec<str> = []
-    for v in l.videos() { for t in l.texts { want.push("${v[0..v.len() - 4]}.$t.srt") } }
+    for v in l.videos() {
+        // These mock videos already contain English subtitles.
+        let inside = std.text.from_utf8_lossy(piece_of(v, 0, std.num.min(about_file(v).len, 4096)).view_of()).contains("-LANTRN")
+        for t in l.texts { if t != "en" || !inside { want.push("${v[0..v.len() - 4]}.$t.srt") } }
+    }
     want.sort()
     l.ours(true) == want
 }

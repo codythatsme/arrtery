@@ -58,6 +58,16 @@ pub fn assign(known: Vec<Counted>, episodes: Vec<arrtery.Episode>) -> Vec<Option
         let _ = taken.insert(fits[0])
         out[e] = .Some(known[fits[0]].unit)
     }
+    // Whatever the two call it, when nothing else was shown on that day on either side.
+    let free = strangers.filter({ i => !taken.contains(i) && known[i].day != "" })
+    for e in 0..episodes.len() {
+        let day = arrtery.day_of(episodes[e].airs)
+        if out[e].is_some() || day == "" || episodes.count({ y => arrtery.day_of(y.airs) == day }) != 1 { continue }
+        let then = free.filter({ i => known[i].day == day })
+        if then.len() != 1 || known.count({ k => k.day == day }) != 1 { continue }
+        let _ = taken.insert(then[0])
+        out[e] = .Some(known[then[0]].unit)
+    }
     for e in 0..episodes.len() {
         if out[e].is_some() { continue }
         let x = episodes[e]
@@ -82,6 +92,7 @@ fn contradicts(k: Counted, e: arrtery.Episode) -> bool {
     let days = k.day != "" && day != "" && days_apart(k.day, day) > 3
     names || days
 }
+pub fn is_counted_only(name: str) -> bool { is_placeholder(plain_words(name)) }
 /// "TBA" and "Episode 5" are what lists say when they do not know.
 fn is_placeholder(name: str) -> bool {
     if name is "tba" | "tbd" { return true }
@@ -89,6 +100,13 @@ fn is_placeholder(name: str) -> bool {
     false
 }
 
+/// What an episode is called where its show goes by another list than the one that names it, or by other numbers than any list. "Episode 6"
+/// is a number and no name, and has to be the one it goes by here. `there`: what the list that the show goes by calls it.
+pub fn name_here(name: str, there: str, listed: Option<Number>, here: Option<Number>) -> str {
+    let own = if (name == "" || is_placeholder(plain_words(name))) && there != "" { there.clone() } else { name.clone() }
+    if listed is .Some(a) && here is .Some(b) && a.episode != b.episode && plain_words(own) == "episode ${a.episode}" { return "Episode ${b.episode}" }
+    own
+}
 fn days_apart(a: str, b: str) -> u64 {
     let (x, y) = (Out.from_text(a), Out.from_text(b))
     if x is .Day { day: m } && y is .Day { day: n } { (std.num.max(m, n) - std.num.min(m, n)).to_u64() } else { std.u64.MAX }

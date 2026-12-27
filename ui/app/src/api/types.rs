@@ -109,9 +109,10 @@ answers! {
 
     Connections { connections: Vec<Connection> }
     /// `found`: what arrtery found out by itself about settings that were left empty. It is shown, and never sent back.
+    /// `hints`: what stops nothing and is worth knowing.
     Connection {
         id: u64, part: String, name: String, role: Role, settings: Settings, #[serde(default)] found: BTreeMap<String, String>, problem: Option<Problem>,
-        list: Option<ListOf>,
+        #[serde(default)] hints: Vec<String>, list: Option<ListOf>,
     }
     /// Of a watchlist: what counts of it (`all`, `new`, `none`, or `usual` when nobody said), and how many titles on it
     /// are left alone because they were there before.

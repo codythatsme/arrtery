@@ -268,3 +268,103 @@ test "unless the owner said that it may" { provide { TestEnv.Set } {
         never("it to be fetched once more", 3) { => times_found("Slow Thunder") > 3 }
     }
 } }
+
+fn size_choices() needs { Effects } {
+    fetching()
+    posts_of("kettle-and-co", "{sites: []}")
+}
+fn episode_copy(ending: str, mb: i64, resolution: i64, posted: str) needs { Effects } {
+    let _ = new_post("kettle-and-co", "Kettle.and.Co.S01E08.$ending", "{group: REEDS, units: ['kettle-and-co/s01e08'], bytes: ${mb * 1000000}, resolution: $resolution$posted}")
+}
+fn season_here(first: i64, last: i64, minutes: i64, resolution: i64) -> i64 needs { Effects } {
+    for e in first..=last {
+        let path = put_file(tv(), "Kettle & Co/Season 1/Kettle & Co - S01E${two(e)}.mkv", 1)
+        let _ = mock_inside("from mock import video\nwith open(${quoted(path)}, 'wb') as f:\n    f.write(video.matroska('ours $e', $minutes, $resolution))")
+    }
+    look_now()
+    // No resolution in the names. We must wait for the videos to be opened.
+    let t = eventually("every video to be measured", 60) { =>
+        let show = title("Kettle & Co.")
+        if show == .Null { .Null } else {
+            let got = units_in(show).filter({ x => x.1.has("file/resolution") && x.1.text("file/resolution") == "${resolution}p" })
+            if got.len().to_i64() == last - first + 1 { show } else { .Null }
+        }
+    }
+    t.num("id")
+}
+fn size_verdicts(id: str) -> Vec<str> needs { Effects } {
+    all_offers_of(id).map({ o => "${o.text("name").split("S01E08.")[1]} | ${o.show("verdict | said")}" })
+}
+test "resolution comes before size and existing videos say how long an episode is" { provide { TestEnv.Set } {
+    size_choices()
+    for (ending, mb, resolution) in [
+        ("480p.WEB.h264-REEDS", 450i64, 480i64), ("1080p.WEB.x265-REEDS", 853, 1080), ("720p.WEB.h264-REEDS", 1135, 720),
+        ("1080p.WEB.h264-REEDS", 2944, 1080), ("1080p.WEB.x265-CLIP", 90, 1080), ("1080p.BluRay.x264-DISC", 40000, 1080),
+    ] { episode_copy(ending, mb, resolution, ", posted: '2026-06-01'") }
+    let id = ask_for_with("kettle-and-co", "{monitor: none}")
+    let key = eventually("the episode to be listed", 30) { => units(id).find({ x => x.0 == "1x08" }).map({ x => x.1.text("id") }) ?? "" }
+    let now = size_verdicts(key)
+    assert now.slice(0, 4) == ["1080p.WEB.x265-REEDS | best | ", "1080p.WEB.h264-REEDS | fine | Slightly larger", "720p.WEB.h264-REEDS | fine | Only 720p · Slightly larger", "480p.WEB.h264-REEDS | fine | Only SD"]
+    assert same(now.slice(4, now.len()), ["1080p.WEB.x265-CLIP | no | Too small", "1080p.BluRay.x264-DISC | no | Too large"])
+    assert season_here(1, 4, 41, 1080) == id
+    let later = eventually("the best copy for 41 minutes", 60) { =>
+        let v = size_verdicts(key)
+        if v[0].starts_with("1080p.WEB.h264-REEDS") { v } else { [] }
+    }
+    assert later.slice(0, 2) == ["1080p.WEB.h264-REEDS | best | ", "1080p.WEB.x265-REEDS | fine | "]
+    assert later[2].starts_with("720p.WEB.h264-REEDS") && later[3].starts_with("480p.WEB.h264-REEDS")
+    monitor(id, "{monitor: unit, unit: $key}")
+    assert ready(id, "1x08").text("file/resolution") == "1080p"
+    assert Usenet.given().len() == 1 && Usenet.given()[0].contains("1080p.WEB.h264-REEDS")
+} }
+
+test "a slightly large season is taken when there is nothing nearer" { provide { TestEnv.Set } {
+    size_choices()
+    for p in mock("posts?title=kettle-and-co").all("") {
+        let name = p.text("name")
+        if name.contains(".S01.1080p.WEB") || name.contains(".S01.720p") {
+            let mb = if name.contains("1080p") { 2500i64 } else { 600 }
+            let _ = mock_set("posts/${p.text("id")}", "{sites: [newznab], bytes: ${8 * mb * 1000000}}")
+        }
+    }
+    let id = ask_for_with("kettle-and-co", "{monitor: season, season: 1}")
+    let _ = eventually("the season from one 1080p upload", 60) { =>
+        units(id).filter({ x => x.0.starts_with("1x") && x.1.text("status") == "here" && x.1.text("file/resolution") == "1080p" }).len() == 8
+    }
+    assert Usenet.given().len() == 1
+} }
+
+test "an automatic replacement has to be the requested size" { provide { TestEnv.Set } {
+    size_choices()
+    let _ = put("/api/advanced", "{avoid: [], prefer: [], most_gb_per_hour: null, replace_by_itself: true}")
+    let id = season_here(7, 8, 28, 720)
+    episode_copy("1080p.WEB.x265-REEDS", 600, 1080, "")
+    episode_copy("1080p.WEB.h264-REEDS", 2500, 1080, "")
+    advance_clock("4h")
+    let key = unit(id, "1x08").text("id")
+    assert same(all_offers_of(key).map({ x => x.text("verdict") }), ["best", "fine"])
+    never("a replacement or suggestion", 3) { => downloads().is("now") || get("/api/suggestions").is("suggestions") }
+    assert Usenet.given().is_empty()
+    episode_copy("1080p.WEB.h264-RIGHT", 1400, 1080, "")
+    advance_clock("4h")
+    let _ = eventually("the right size to replace it", 60) { => unit(id, "1x08").text("file/resolution") == "1080p" }
+    assert Usenet.given().all({ n => n.contains("RIGHT") })
+    advance_clock("4h")
+    never("another replacement", 3) { => downloads().is("now") }
+} }
+
+test "on the evening it airs a better size has a few hours to come" { provide { TestEnv.Set } {
+    size_choices()
+    posts_of("tidewater-office", "{sites: []}")
+    let id = ask_for_with("tidewater-office", "{monitor: new}")
+    let coming = eventually("an upcoming episode", 30) { => units_like(id, "not_out") }[0]
+    let parts = coming.split("x")
+    let number = "0${parts[0]}E${parts[1]}"
+    advance_clock("75m")
+    let _ = new_post("tidewater-office", "The.Tidewater.Office.S$number.1080p.WEB.H264-REEDS", "{group: REEDS, units: ['tidewater-office/s${std.text.lower(number)}'], bytes: 4000000000}")
+    advance_clock("15m")
+    let _ = eventually("the wait for a better size", 40) { => unit(id, coming).said("said").contains("Slightly larger, waiting for better") }
+    never("an early download", 2) { => downloads().is("now") }
+    advance_clock("110m")
+    assert ready(id, coming).text("file/resolution") == "1080p"
+} }

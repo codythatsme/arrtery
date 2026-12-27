@@ -53,8 +53,8 @@ fn ready_folder(home: str, named: str) -> str needs { std.sys.Fs, native.Disk } 
     let folder = if named == "" { own_backups(home) } else { named.clone() }
     if named == "" && !(std.sys.Fs.exists(folder) ?? false) { std.sys.Fs.create_dir_mode(folder, 0o700) catch { std.sys.IoError { kind, .. } => fail StartupError { said: "Cannot create $folder: $kind" } } }
     let g = look_at(folder, "backups")
-    if !g.there { fail StartupError { said: "Folder $folder not found." } }
-    if !g.writable { fail StartupError { said: "No permission to write in $folder" } }
+    if !g.there { fail StartupError { said: "Folder $folder not found. Check the path and make sure the backup disk is connected." } }
+    if !g.writable { fail StartupError { said: "No permission to write in $folder. Choose a writable backup folder." } }
     if g.doubt != "" && named != "" { fail StartupError { said: g.doubt } }
     folder
 }
@@ -230,7 +230,7 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
             match looked {
                 .Some(true) => if !looked_then { say("Dry run stays on. It was off in the backup.") }
                 .Some(false) => if looked_then { say("Dry run is on, as in the backup.") }
-                .None => if !looked_then { say("Could not read whether dry run was on. If it was, start arrtery with --dry-run: otherwise it changes files again.") }
+                .None => if !looked_then { say("Could not read whether dry run was on. If it was, start arrtery with --only-look: otherwise it changes files again.") }
             }
             h
         }

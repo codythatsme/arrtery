@@ -1,0 +1,110 @@
+/// The number that each episode goes by here, and the list of episodes that a show goes by.
+namespace store
+
+@derive(sql.Row) struct TagRow { id: u64, season: Option<u32>, episode: Option<u32>, day: str }
+@derive(Copy, sql.Row) struct PlaceOf { unit: u64, season: u32, episode: u32 }
+
+/// Whoever changes what is known of the episodes of a show, or of its videos, ends with this.
+fn number_units(mut tx: native.Tx, title: u64) needs { native.Db } fails { native.DbError } {
+    let some = tx.rows<ListRow>(sql"SELECT kind, lead, goes_by FROM title WHERE id = $title")?
+    let .Some(t) = some.get_view(0) else { return }
+    if t.kind != "show" { return }
+    let units = tx.rows<TagRow>(sql"SELECT u.id, u.season, u.episode, coalesce((SELECT substr(f.airs, 1, 10) FROM unit_facts f WHERE f.unit = u.id AND f.airs <> '' ORDER BY f.catalogue <> ${t.lead} LIMIT 1), '') AS day FROM unit u WHERE u.title = $title ORDER BY u.id")?
+    let at: Map<u64, u64> = Map.new()
+    let tags: Vec<core.Tagged> = []
+    for u in units { at.insert(u.id, tags.len()); tags.push(core.Tagged { day: u.day.clone() }) }
+    let own = t.goes_by == ""
+    for r in tx.rows<PlaceOf>(sql"SELECT unit, season, episode FROM number WHERE title = $title AND catalogue = ${t.lead} AND by = 'aired' ORDER BY season DESC, episode DESC")? {
+        let i = at.get_cloned(r.unit) ?? continue
+        if own { tags[i].list = .Some((r.season, r.episode)) } else { tags[i].other = .Some((r.season, r.episode)) }
+    }
+    for r in tx.rows<PlaceOf>(sql"SELECT unit, season, episode FROM second_number WHERE title = $title AND unit IS NOT NULL AND by = 'aired' ORDER BY season DESC, episode DESC")? {
+        let i = at.get_cloned(r.unit) ?? continue
+        if own { tags[i].other = .Some((r.season, r.episode)) } else { tags[i].list = .Some((r.season, r.episode)) }
+    }
+    // And whoever else has a number for one that neither of them has.
+    for r in tx.rows<PlaceOf>(sql"SELECT unit, season, episode FROM number WHERE title = $title AND catalogue NOT IN ('', ${t.lead}) AND by = 'aired' ORDER BY catalogue DESC, season DESC, episode DESC")? { if at.get_cloned(r.unit) is .Some(i) && tags[i].list is .None && tags[i].other is .None { tags[i].other = .Some((r.season, r.episode)) } }
+    // What its files are called now, and for what is not here any more what they were called.
+    let files = tx.rows<NamedFile>(sql"SELECT f.path, group_concat(x.unit, ' ' ORDER BY x.at) AS units FROM file f JOIN file_unit x ON x.file = f.id WHERE f.title = $title GROUP BY f.id")?
+    let labels = files.map({ r => core.label_of(r.path) })
+    for f in 0..files.len() {
+        let of = files[f].units.split(" ").map({ n => at.get_cloned(std.num.parse_u64(n) ?? 0) })
+        let says = labels[f].counted
+        // "cut 7 final" is no seventh episode, unless the others there are called by such numbers too.
+        if labels[f].loosely && labels.count({ l => l.loosely && l.counted[0].0 == says[0].0 }) < 3 { continue }
+        for k in 0..says.len() { if of.get_cloned(if of.len() == 1 { 0 } else { k }) is .Some(.Some(i)) && !tags[i].disk.contains(says[k]) { tags[i].disk.push(says[k]) } }
+    }
+    let here = tags.map({ x => !x.disk.is_empty() })
+    for r in tx.rows<PlaceOf>(sql"SELECT unit, season, episode FROM number WHERE title = $title AND catalogue = '' AND by = 'aired'")? { if at.get_cloned(r.unit) is .Some(i) && !here[i] { tags[i].disk.push((r.season, r.episode)) } }
+    let new = core.numbers_here(tags)
+    let telling: u64 = 0
+    for i in 0..tags.len() { if here[i] && new[i] is .Some(n) && tags[i].disk.contains(n) && ((tags[i].list ?? n) != n || (tags[i].other ?? n) != n) { telling += 1 } }
+    tx.run(sql"UPDATE title SET telling = $telling WHERE id = $title AND telling <> $telling")?
+    let changed = false
+    for i in 0..units.len() {
+        let (season, episode): (Option<u32>, Option<u32>) = if new[i] is .Some(n) { (.Some(n.0), .Some(n.1)) } else { (.None, .None) }
+        if units[i].season == season && units[i].episode == episode { continue }
+        tx.run(sql"UPDATE unit SET season = $season, episode = $episode WHERE id = ${units[i].id}")?
+        changed = changed || units[i].season is .Some(_)
+    }
+    if !changed { return }
+    follow_in_plays(mut tx, title)?
+    // Whoever wants a season wants what they saw under that number then.
+    for w in tx.rows<SeasonWant>(sql"SELECT id, season FROM request WHERE title = $title AND part = 'season' ORDER BY id")? {
+        let votes: Map<u32, u64> = Map.new()
+        let best = w.season
+        for i in 0..units.len() {
+            if units[i].season != .Some(w.season) { continue }
+            let .Some(n) = new[i] else { continue }
+            votes.insert(n.0, (votes.get_cloned(n.0) ?? 0) + 1)
+            if (votes.get_cloned(n.0) ?? 0) > (votes.get_cloned(best) ?? 0) { best = n.0 }
+        }
+        if best != w.season { tx.run(sql"UPDATE request SET season = $best WHERE id = ${w.id}")? }
+    }
+}
+@derive(Copy, sql.Row) struct SeasonWant { id: u64, season: u32 }
+@derive(sql.Row) struct NamedFile { path: str, units: str }
+@derive(sql.Row) struct ListRow { kind: str, lead: str, goes_by: str }
+
+/// From now on a show goes by this list. "": by the one in charge. What only this one has are episodes like all others then, and when it
+/// is not gone by any more they go, unless somebody has something of them.
+fn follow_list(mut tx: native.Tx, title: u64, list: str) needs { native.Db } fails { native.DbError } {
+    tx.run(sql"UPDATE title SET goes_by = $list, laid = 0 WHERE id = $title")?
+    // How people were heard to count was put in words that mean something else now.
+    tx.run(sql"DELETE FROM season_numbering WHERE title = $title")?
+    for r in tx.rows<OnlyThere>(sql"SELECT season, episode, name, airs, minutes, unit FROM second_number WHERE title = $title AND catalogue = $list AND by = 'aired' AND (apart = 1 OR EXISTS (SELECT 1 FROM unit_facts f WHERE f.unit = counted.unit AND f.catalogue = $list))")? {
+        let unit = if r.unit is .Some(u) { u } else { tx.value<u64>(sql"INSERT INTO unit(title) VALUES ($title) RETURNING id")? }
+        tx.run(sql"INSERT INTO unit_facts(unit, catalogue, name, airs, minutes) VALUES ($unit, $list, ${r.name}, ${r.airs}, ${r.minutes}) ON CONFLICT(unit, catalogue) DO UPDATE SET name = excluded.name, airs = excluded.airs, minutes = excluded.minutes")?
+        if r.unit is .None { tx.run(sql"UPDATE second_number SET unit = $unit, apart = 0 WHERE title = $title AND catalogue = $list AND by = 'aired' AND season = ${r.season} AND episode = ${r.episode}")? }
+    }
+    // Those that no list has any more.
+    for unit in tx.column<u64>(sql"SELECT u.id FROM unit u WHERE u.title = $title AND u.unlisted = 0 AND NOT EXISTS (SELECT 1 FROM number n JOIN title t ON t.id = n.title AND t.lead = n.catalogue WHERE n.unit = u.id) AND NOT EXISTS (SELECT 1 FROM second_number c WHERE c.unit = u.id AND $list <> '')")? {
+        tx.run(sql"UPDATE second_number SET unit = NULL, apart = 1 WHERE unit = $unit")?
+        if !in_use(mut tx, title, unit)? {
+            tx.run(sql"DELETE FROM unit WHERE id = $unit")?
+            continue
+        }
+        // Its video says what it is, as for any other that no list has.
+        tx.run(sql"DELETE FROM unit_facts WHERE unit = $unit AND catalogue <> ''")?
+        tx.run(sql"UPDATE unit SET unlisted = 1 WHERE id = $unit")?
+    }
+    number_units(mut tx, title)?
+}
+@derive(sql.Row) struct OnlyThere { season: u32, episode: u32, name: str, airs: str, minutes: u32, unit: Option<u64> }
+pub fn go_by(title: core.TitleId, list: str) needs { native.Db } fails { native.DbError } { native.write { mut tx => follow_list(mut tx, title.n, list)? }? }
+
+/// Both lists of a show, the one in charge first. `second`: empty when there is none, or when it says the same. `goes_by`: the one that its
+/// videos go by now, "" for the first.
+pub struct Lists { goes_by: str, first: Vec<core.Listed>, second: Vec<core.Listed>, name: str }
+@derive(sql.Row) struct ListedRow { season: u32, episode: u32, name: str, airs: str }
+@derive(sql.Row) struct NameRow { catalogue: str }
+pub fn lists_of(title: core.TitleId) -> Lists needs { native.Db } fails { native.DbError } {
+    native.read { mut tx =>
+        let id = title.n
+        let first = tx.rows<ListedRow>(sql"SELECT n.season, n.episode, f.name, f.airs FROM number n JOIN title t ON t.id = n.title AND t.lead = n.catalogue JOIN unit_facts f ON f.unit = n.unit AND f.catalogue = n.catalogue WHERE n.title = $id AND n.by = 'aired' ORDER BY n.season, n.episode")?
+        let second = tx.rows<ListedRow>(sql"SELECT season, episode, name, airs FROM second_number WHERE title = $id AND by = 'aired' ORDER BY season, episode")?
+        let name = tx.rows<NameRow>(sql"SELECT catalogue FROM second_listing WHERE title = $id AND believed = 1")?
+        Lists { goes_by: tx.value<str>(sql"SELECT coalesce((SELECT goes_by FROM title WHERE id = $id), '')")?, first: first.map({ r => r.listed() }), second: second.map({ r => r.listed() }), name: if name.get_view(0) is .Some(n) { n.catalogue.clone() } else { "" } }
+    }?
+}
+fn ListedRow.listed(r: ListedRow) -> core.Listed { core.Listed { season: r.season, episode: r.episode, name: r.name.clone(), day: arrtery.day_of(r.airs) } }
