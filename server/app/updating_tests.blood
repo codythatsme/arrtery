@@ -116,10 +116,12 @@ test "while an update waits no file begins to move, and one that is under way is
 test "one update at a time" {
     provide { UpdateJob.Kept } {
         assert UpdateJob.asked() is .None && UpdateJob.progress() is .None && UpdateJob.next_program() is .None
-        UpdateJob.ask("0.2.0")
-        UpdateJob.ask("0.3.0")
+        let accepted = UpdateJob.ask("0.2.0")
+        assert UpdateJob.ask("0.3.0") == accepted
         assert UpdateJob.asked() == .Some("0.2.0") && UpdateJob.progress() == .Some(UpdateProgress { step: .Downloading })
         assert UpdateJob.at(UpdateProgress { step: .Waiting, files: 2 }) && !UpdateJob.at(UpdateProgress { step: .Waiting, files: 2 })
+        assert accepted == .Some(UpdateProgress { step: .Downloading })
+        assert UpdateJob.ask("0.3.0") == .Some(UpdateProgress { step: .Waiting, files: 2 }) && UpdateJob.asked() == .Some("0.2.0")
         UpdateJob.over()
         assert UpdateJob.asked() is .None && UpdateJob.progress() is .None
     }
