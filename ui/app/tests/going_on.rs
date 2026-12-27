@@ -303,7 +303,7 @@ fn a_video_may_be_in_no_list() {
         ("POST /api/titles/24/match", Says::File("done.json")),
     ]);
     let mut rt = open(&stage, Route::Questions);
-    press_starting(&mut rt, "button", "S02E01 - A Word Before Dinner: Nobody can tell");
+    press_starting(&mut rt, "button", "S02E01 - A Word Before Dinner: Unknown");
     press_starting(&mut rt, "button", "Not in the list");
     see(&rt, "It stays with the show under its own name");
     rt.click("main");
