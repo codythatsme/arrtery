@@ -59,10 +59,12 @@ fn begin_update(req: http.Request, caller: Option<Caller>, here: ServerContext) 
     let u = store.updates()?
     if !u.tell || u.newest != version || !is_newer(version, VERSION) { fail ApiError { status: 409, code: "not_the_newest", said: "Version $version is not available" } }
     store.forget_failed_update()?
-    UpdateJob.ask(version)
+    u.failed = ""
+    // The worker may already be checking the archive by the time the reply is sent.
+    let progress = UpdateJob.ask(version)
     TaskSignals.wake(UPDATER)
     ChangeFeed.changed(["updates"])
-    updates(here)?
+    answer(updates_said(u, true, here.how_to_update, progress))
 }
 
 /// For where arrtery cannot update itself.
