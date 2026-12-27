@@ -200,7 +200,15 @@ pub fn art(m: &Model, l: &Theme, title: &TitleRef, w: f32) -> El {
 fn more(l: &Theme, t: &TitleDetail) -> El {
     let id = t.title.id;
     let choice = look_and_size(Choice { resolution: t.quality.resolution, size: t.quality.size });
-    let quality = if t.quality.own { format!("{choice} · custom") } else { choice };
+    let quality = if !t.quality.hold.is_empty() {
+        "Downloads paused · review quality".to_owned()
+    } else if !t.quality.allowed.is_empty() {
+        format!("{choice} · allowed {}", t.quality.allowed.join(", "))
+    } else if t.quality.own {
+        format!("{choice} · custom")
+    } else {
+        choice
+    };
     let files = (t.bytes > 0).then(|| words::space(t.bytes));
     let seen = t.here > 0 || t.unit.iter().chain(t.seasons.iter().flat_map(|s| &s.units)).any(|u| !u.watched_by.is_empty());
     let line = |key: &'static str, name: &str, second: Option<String>, to: Route| {
@@ -570,7 +578,7 @@ fn what(l: &Theme, t: &TitleDetail) -> El {
         .gap(10.0)
         .child(l.heading("Episodes to get"))
         .child(chips("Episodes to get", answers.collect::<Vec<_>>()))
-        .child_if(parts.then(|| l.small("Requested parts only")))
+        .child_if(parts.then(|| l.small(if t.monitor == "selected" { "Following imported selections" } else { "Requested parts only" })))
 }
 
 /// A show that is on every day is counted by the year, and its episodes go by their day.

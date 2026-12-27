@@ -47,6 +47,7 @@ fn every_example_is_read_whole() {
         let path = path.split('?').next().unwrap();
         let bits: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
         match (method, bits.as_slice()) {
+            ("POST", ["setup", "import"]) => round::<ImportPreview>(file),
             ("GET", ["state"]) => round::<ServerState>(file),
             ("POST", ["setup", "owner"] | ["session"]) => round::<Session>(file),
             (
@@ -164,6 +165,7 @@ fn every_question_is_asked_as_agreed() {
         asks::state().raw,
         asks::make_owner("Robin", "correct horse").raw,
         asks::at_step(Step::Downloader).raw,
+        asks::setup_import(serde_json::json!({"action":"poll","ticket":"example"})).raw,
         asks::sign_in("Robin", "correct horse").raw,
         asks::sign_in("Robin", "wrong").raw,
         asks::sign_out().raw,

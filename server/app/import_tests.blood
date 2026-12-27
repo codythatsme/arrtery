@@ -1,0 +1,25 @@
+namespace app
+
+test "import keeps individual film resolutions including SD and pauses unmatched rules" {
+    let p = std.json.decode<std.json.Value>(r#"{"name":"Compact","items":[{"allowed":false,"quality":{"resolution":2160}},{"allowed":true,"items":[{"quality":{"resolution":480,"source":"webdl"}},{"quality":{"resolution":720,"source":"webrip"}}]}]}"#)?
+    let row = ImportSummary { id: 1, name: "Tide", root: "/films", monitored: true, future: false }
+    import_profile(p, mut row)
+    assert row.allowed == ["SD", "720p"] && row.resolution == "720p" && row.warning == "WEB releases only"
+    for (n, r) in [(576u64, "SD"), (720, "720p"), (1080, "1080p"), (2160, "4K")] {
+        let q = std.json.decode<std.json.Value>("{\"items\":[{\"allowed\":true,\"quality\":{\"resolution\":$n}}]}")?
+        let fresh = ImportSummary { id: 2, name: "Dusk", root: "/films", monitored: true, future: false }
+        import_profile(q, mut fresh)
+        assert fresh.allowed == [r.clone()] && fresh.resolution == r
+    }
+}
+
+test "import preview tickets belong to the signed in session and expire" {
+    provide { Imports.Kept } {
+        Imports.begin("example", 1, "radarr", 100)
+        assert Imports.read("example", 1, 101).is_some()
+        assert Imports.read("example", 2, 101).is_none()
+        assert Imports.read("example", 1, 3700).is_none()
+        Imports.discard("", 1)
+        assert Imports.read("example", 1, 102).is_none()
+    }
+}
