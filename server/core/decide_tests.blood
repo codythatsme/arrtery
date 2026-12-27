@@ -81,7 +81,7 @@ test "of two kinds the one goes first whose grabber does, and not when that cann
 test "each thing that is wrong with a post is said" {
     let b = a_board(2)
     let good = a_post("one", [u(101)])
-    assert only_no(b, with_bytes(good, 800_000_000)) is .TooSmall { .. }
+    assert only_no(b, with_bytes(good, 400_000_000)) is .TooSmall { .. }
     assert only_no(b, with_bytes(good, 9 * GIG)) is .TooBig { .. }
     assert only_no(b, with_look(good, .Some(.K4))) is .WrongLook { .. } | .TooSmall { .. } | .TooBig { .. }
     assert only_no(b, a_post("two", [])) is .Other { .. }
@@ -132,7 +132,7 @@ test "the look that was chosen comes first; a softer one will do only when there
     b.units[0].out = .At { secs: JAN - HOUR }
     assert names(fresh, decide(b, fresh.map({ c => with_posted(c, JAN - 30 * MINUTE) }))) == ["right"]
     let v = decide(b, [with_posted(soft, JAN - 30 * MINUTE)])
-    assert v[0].no == [No.Waiting { look: .Some(.P720), until: JAN - HOUR + 2 * DAY }]
+    assert v[0].no == [No.Waiting { with: .StandIn { look: .Some(.P720) }, until: JAN - HOUR + 2 * DAY }]
 }
 test "1080p may stand in for 720p within its room; 4K never stands in" {
     let b = a_board(1)
@@ -142,6 +142,9 @@ test "1080p may stand in for 720p within its room; 4K never stands in" {
     let all: Vec<Candidate> = [small.clone(), sharp.clone(), with_look(sharp, .Some(.K4))]
     assert names(all, decide(b, all)) == ["sharp", "sd"]
     assert only_no(b, with_bytes(sharp, 3 * GIG)) is .TooBig { .. }
+    // What is a bit bigger than 720p should be has to be that at least.
+    let near = with_bytes(sharp, 2 * GIG)
+    assert only_no(b, near) is .TooBig { .. } && decide(b, [with_look(near, .Some(.P720))])[0].good()
 }
 
 // ---- names that are not certain ------------------------------------------------------------------
@@ -344,7 +347,7 @@ fn any_candidate(mut t: std.Tape, i: u64) -> Candidate {
             bytes, posted: if t.pick(20) == 0 { std.u64.MAX } else { JAN - t.uint_span(0, 2_400) * DAY },
             copies: match t.pick(6) { 0 => .Some(t.pick(4)), _ => .None },
         },
-        read: Match { sure, units, look, repack: t.pick(2).to_u32(), group: "g${t.pick(2)}", rough: t.pick(10) == 0, proven: t.bool() },
+        read: Match { sure, units, look, repack: t.pick(2).to_u32(), group: "g${t.pick(2)}", rough: t.pick(10) == 0, proven: t.bool(), thrifty: t.bool() },
     }
 }
 fn any_board(mut t: std.Tape) -> Board {
@@ -355,16 +358,24 @@ fn any_board(mut t: std.Tape) -> Board {
     b.choice.look = match t.pick(3) { 0 => .P720, 1 => .P1080, _ => .K4 }
     b.choice.size = match t.pick(3) { 0 => .Small, 1 => .Standard, _ => .Best }
     for n in 101..=106 {
-        if !b.needed.contains(u(n)) && t.bool() { b.have.push(a_file(n, [u(n)], match t.pick(3) { 0 => .Sd, 1 => .P720, _ => .P1080 })) }
+        if !b.needed.contains(u(n)) && t.bool() { b.have.push(File { length_ms: t.pick(90) * 60_000, ..a_file(n, [u(n)], match t.pick(3) { 0 => .Sd, 1 => .P720, _ => .P1080 }) }) }
     }
+    if t.pick(4) == 0 { b.advanced.most_mb_per_hour = .Some(t.uint_span(500, 6_000)) }
     for i in 0..t.pick(5) {
         let end: End = match t.pick(4) { 0 => .Bad { flaw: .Missing }, 1 => .Stalled, 2 => .Filed, _ => .Bad { flaw: .Damaged } }
         b.tried.push(Tried { group: "g${t.pick(2)}", ..a_try(end, "k${t.pick(6)}", 1, i) })
     }
     b
 }
+/// Whether it is just the size that was asked for, going by the list and nothing else.
+fn is_as_asked(b: Board, c: Candidate) -> bool {
+    let look = c.read.look ?? Look.Sd
+    let least = std.num.min(mb_per_hour(if look > b.choice.look { b.choice.look } else { look }, b.choice.size), b.advanced.most_mb_per_hour ?? 1_000_000)
+    let (hour, of) = (std.u64.saturating_mul(c.offer.bytes / 1_000_000, 60) / 45, c.read.units.len())
+    hour + of * 2 >= least * of * 2 / 3 && (b.choice.size == .Best || hour <= least * of * 3 / 2 + of * 2)
+}
 test "whatever is on offer: one verdict each, always with a reason, and nothing is ordered twice or without need" {
-    let (good, bad, replaced, several): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let (good, bad, replaced, several, near): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
     verify.property(seed: 77, trials: 5000) { mut t =>
         let b = any_board(mut t)
         let all: Vec<Candidate> = []
@@ -385,6 +396,12 @@ test "whatever is on offer: one verdict each, always with a reason, and nothing 
             for w in v.why { if w.said() == "" { ok = false } }
             // Never a post that failed here before, however it is offered.
             if v.good() && b.tried.any({ x => x.rules_out([offer_print(all[v.at].source, all[v.at].offer.key)], ConnectionId { n: 1 }, v.units, b.now) }) { ok = false }
+            // Nothing is traded that is only near the size, and nothing is over the owner's limit: 45 minutes, or as long as those
+            // that are here, which is 90 at most, when there are three of them.
+            let c = all[v.at]
+            if v.good() && v.is_off() { near += 1 }
+            if v.good() && v.replaces && c.read.repack == 0 && c.offer.bytes > 0 && (v.is_off() || !is_as_asked(b, c)) { ok = false }
+            if v.good() && b.advanced.most_mb_per_hour is .Some(most) && c.offer.bytes > c.read.units.len() * most * (if b.have.len() < 3 { 750_000 } else { 1_500_000 }) { ok = false }
             if v.good() && !v.replaces && v.units.any({ x => b.have.any({ f => f.units.contains(x) }) }) { ok = false }
         }
         let covered: Vec<UnitId> = []
@@ -401,7 +418,7 @@ test "whatever is on offer: one verdict each, always with a reason, and nothing 
     }
     // The laws above mean little unless all of this really happened.
     assert good > 1000 && bad > 1000
-    assert replaced > 25
+    assert replaced > 25 && near > 100
     assert several > 100
 }
 test "the order in which offers arrive does not change what is chosen" {
@@ -489,7 +506,7 @@ test "what will not do is told by the nearest one, with what was wanted, and one
     let b = a_board(8)
     b.choice = Choice { look: .P720, size: .Small }
     let pack = with_bytes(with_look(a_post("pack", b.needed), .Some(.P720)), 148 * GIG)
-    let near = with_bytes(with_look(a_post("near", [u(101)]), .Some(.P720)), 800_000_000)
+    let near = with_bytes(with_look(a_post("near", [u(101)]), .Some(.P720)), 1_700_000_000)
     let twin = Candidate { source: ConnectionId { n: 8 }, ..near.clone() }
     let rough = with_look(a_post("rough", [u(101)]), .Some(.P720))
     rough.read.rough = true
@@ -497,14 +514,14 @@ test "what will not do is told by the nearest one, with what was wanted, and one
     let v = decide(b, all)
     assert v.map({ x => all[x.at].offer.title.clone() }) == ["near", "near", "pack", "rough"]
     let f = finding(b, all, v, u(101))
-    assert (f.found, f.said.clone()) == (3, "smallest 800 MB, maximum 787 MB · fits size “Standard”")
+    assert (f.found, f.said.clone()) == (3, "smallest 1.7 GB, maximum 1.5 GB · fits size “Standard”")
     let one: Vec<Candidate> = [near.clone(), twin]
-    assert finding(b, one, decide(b, one), u(101)).said == "800 MB, maximum 787 MB · fits size “Standard”"
+    assert finding(b, one, decide(b, one), u(101)).said == "1.7 GB, maximum 1.5 GB · fits size “Standard”"
     // Of a pack each episode counts, and no size there is would do.
     let only: Vec<Candidate> = [pack.clone()]
-    assert finding(b, only, decide(b, only), u(101)).said == "18.5 GB an episode, maximum 787 MB"
-    let small: Vec<Candidate> = [with_bytes(near, 200_000_000), with_bytes(rough, 100_000_000)]
-    assert finding(b, small, decide(b, small), u(101)).said == "largest 200 MB, minimum 350 MB"
+    assert finding(b, only, decide(b, only), u(101)).said == "18.5 GB an episode, maximum 1.5 GB"
+    let small: Vec<Candidate> = [with_bytes(near, 120_000_000), with_bytes(rough, 100_000_000)]
+    assert finding(b, small, decide(b, small), u(101)).said == "largest 120 MB, minimum 128 MB"
 }
 test "what was tried before is said first, and then how near the others are" {
     let b = a_board(1)
@@ -513,9 +530,156 @@ test "what was tried before is said first, and then how near the others are" {
     b.tried = [a_try(.Bad { flaw: .Missing }, "dead", 1, JAN - DAY)]
     let all: Vec<Candidate> = [big.clone(), dead.clone()]
     let v = decide(b, all)
-    assert v[0].at == 1 && finding(b, all, v, u(101)).said == "1 tried, failed · Others: smallest 15 GB, maximum 3.3 GB · fits size “Best”"
+    assert v[0].at == 1 && finding(b, all, v, u(101)).said == "1 tried, failed · Others: smallest 15 GB, maximum 6.7 GB · fits size “Best”"
     let one: Vec<Candidate> = [dead]
     assert finding(b, one, decide(b, one), u(101)).said == "Tried, failed"
+}
+
+// ---- how large it may be --------------------------------------------------------------------------
+
+/// A show that the list has with 15 minutes and that runs for 22, one episode of it to be found, and what was posted of that.
+fn a_short_show() -> (Board, Vec<Candidate>) {
+    let b = a_board(5)
+    b.title.minutes = 15
+    b.needed = [u(105)]
+    let l = a_lexicon(Volume { title: b.title.clone(), units: b.units.clone() }, [], [])
+    let all: Vec<Candidate> = []
+    for (name, mb) in [("480p.WEB.h264-REEDS", 243u64), ("1080p.WEB.x265-REEDS", 457), ("720p.WEB.h264-REEDS", 608), ("1080p.WEB.h264-REEDS", 1_577)] {
+        let title = "Harbour.Lights.S01E05.$name"
+        all.push(Candidate { source: ConnectionId { n: 9 }, offer: arrtery.Offer { key: name.clone(), title: title.clone(), kind: HERE_KIND, bytes: mb * 1_000_000, posted: JAN - 90 * DAY }, read: l.read(title, 0) })
+    }
+    (b, all)
+}
+/// The end of each name, in the order they are taken in.
+fn ends(all: Vec<Candidate>, v: Vec<Verdict>) -> Vec<str> { names(all, v).map({ n => n[22..].clone() }) }
+fn said_beside(b: Board, c: Candidate) -> str {
+    let v = decide(b, [c.clone()])[0]
+    std.text.join(if v.good() { v.why.map({ w => w.said() }) } else { v.no.map({ n => n.said() }) }, " ")
+}
+
+test "sharpness goes before size: when a list has too few minutes, SD that happens to fit is the last to be taken" {
+    let (b, all) = a_short_show()
+    assert ends(all, decide(b, all)) == ["1080p.WEB.x265-REEDS", "1080p.WEB.h264-REEDS", "720p.WEB.h264-REEDS", "480p.WEB.h264-REEDS"]
+    assert said_beside(b, all[3]) == "1080p Slightly larger" && said_beside(b, all[1]) == "1080p"
+    assert said_beside(b, all[2]) == "Only 720p Slightly larger"
+    // The others of its season are here and run for 22 minutes. Now the one is exactly what was asked for, and nearest to it.
+    b.have = videos([(101, 22), (102, 22), (103, 23), (104, 22)])
+    assert ends(all, decide(b, all)) == ["1080p.WEB.h264-REEDS", "1080p.WEB.x265-REEDS", "720p.WEB.h264-REEDS", "480p.WEB.h264-REEDS"]
+    assert said_beside(b, all[3]) == "1080p" && said_beside(b, all[1]) == "1080p"
+}
+test "far outside is refused, and why is said in one sentence" {
+    let (b, all) = a_short_show()
+    b.have = videos([(101, 22), (102, 22), (103, 22)])
+    assert said_beside(b, with_bytes(all[3], 40 * GIG)) == "Too large, 40 GB" && said_beside(b, with_bytes(all[1], 100_000_000)) == "Too small, 100 MB"
+    // 22 minutes in 1080p: from 366 MB to 3.3 GB, and with x265 from 183.
+    for (i, mb, good) in [(3u64, 365u64, false), (3, 367, true), (3, 3_300, true), (3, 3_301, false), (1, 182, false), (1, 184, true), (1, 3_301, false)] {
+        assert "$i $mb ${decide(b, [with_bytes(all[i], mb * 1_000_000)])[0].good()}" == "$i $mb $good"
+    }
+}
+fn sized(name: str, mb: u64, look: Look) -> Candidate { with_look(with_bytes(a_post(name, [u(101)]), mb * 1_000_000), .Some(look)) }
+test "in the same look what was asked for goes first, then the nearest to it, and then the next look" {
+    let b = a_board(1)
+    // What is right is old, and what is near is not.
+    let right = with_posted(sized("right", 3_300, .P1080), JAN - 4_000 * DAY)
+    let all: Vec<Candidate> = [sized("sd", 550, .Sd), sized("soft and big", 1_900, .P720), sized("soft", 900, .P720), sized("bigger", 6_000, .P1080), sized("smaller", 900, .P1080), sized("big", 3_600, .P1080), right]
+    assert names(all, decide(long_ago(b), all)) == ["right", "big", "smaller", "bigger", "soft", "soft and big", "sd"]
+    assert said_beside(b, all[3]).ends_with("Larger than requested") && said_beside(b, all[5]).ends_with("Slightly larger")
+    assert said_beside(b, all[4]).ends_with("Slightly smaller") && said_beside(b, sized("tiny", 600, .P1080)).ends_with("Smaller than requested")
+    // Whoever is still looking does not stop at one that is only near.
+    let near: Vec<Candidate> = [all[5].clone()]
+    assert !is_enough(near, decide(b, near), u(101)) && is_enough(all, decide(b, all), u(101)) && finding(b, near, decide(b, near), u(101)).good
+}
+test "what says x265 or AV1 may be smaller, and what says nothing may not" {
+    let b = a_board(1)
+    let l = a_lexicon(Volume { title: b.title.clone(), units: b.units.clone() }, [], [])
+    for (codec, right) in [("x265", true), ("H.265", true), ("HEVC", true), ("AV1", true), ("x264", false), ("H.264", false), ("AAC2.0", false)] {
+        let name = "Harbour.Lights.S01E01.1080p.WEB.$codec-REEDS"
+        let v = decide(b, [Candidate { read: l.read(name, 0), ..with_bytes(a_post(name, [u(101)]), 800_000_000) }])[0]
+        assert "$codec ${v.good()} ${!v.is_off()}" == "$codec true $right"
+    }
+}
+test "the owner's own limit is the end, however near something is" {
+    let b = a_board(1)
+    b.advanced.most_mb_per_hour = .Some(3_000)
+    let one = a_post("one", [u(101)])
+    assert decide(b, [with_bytes(one, 2_250_000_000)])[0].good()
+    let v = decide(b, [with_bytes(one, 2_260_000_000)])
+    assert v[0].no == [No.TooBig { bytes: 2_260_000_000, most: 2_250_000_000 }] && said_beside(b, with_bytes(one, 2_260_000_000)) == "Too large, 2.2 GB"
+}
+test "a long first episode gives no other one more room, and never lifts the owner's own limit" {
+    // The list says 45 minutes, and all the others run for 43.
+    for here in 1u64..=4 {
+        let b = a_board(8)
+        b.needed = b.units.map({ x => x.id }).slice(4, 8)
+        b.have = videos([(101, 88), (102, 43), (103, 43), (104, 43)]).slice(0, here)
+        let (one, four) = (a_post("one", [u(105)]), a_post("four", b.needed))
+        for (limit, mb, good) in [(0u64, 6_400u64, true), (0, 6_800, false), (3_000, 2_100, true), (3_000, 2_300, false)] {
+            b.advanced.most_mb_per_hour = if limit > 0 { .Some(limit) } else { .None }
+            for c in [with_bytes(one, mb * 1_000_000), with_bytes(four, 4 * mb * 1_000_000)] {
+                assert "$here here, ${c.offer.title}, $mb MB: ${decide(b, [c.clone()])[0].good()}" == "$here here, ${c.offer.title}, $mb MB: $good"
+            }
+        }
+    }
+}
+test "a season goes by the same rules, and one that is only near is not fetched for a few of its episodes" {
+    let b = a_board(8)
+    let pack = a_post("pack", b.needed)
+    let big = with_bytes(pack, 8 * 4_000_000_000)
+    assert decide(b, [pack.clone()])[0].good() && !decide(b, [pack.clone()])[0].is_off()
+    assert said_beside(b, big) == "1080p All 8 episodes Slightly larger"
+    assert said_beside(b, with_bytes(pack, 8 * 9_000_000_000)) == "Too large, 72 GB"
+    // Three are missing. The one that is what was asked for is the last resort, and the other is none.
+    b.needed = [u(101), u(102), u(103)]
+    assert decide(b, [pack.clone()])[0].good() && only_no(b, big) is .TooBig { .. }
+    // Nor is it when single ones have left it three to bring.
+    b.needed = b.units.map({ x => x.id })
+    let all: Vec<Candidate> = [big]
+    for i in 101u64..=105 { all.push(a_post("$i", [u(i)])) }
+    assert names(all, choose(decide(b, all), b.needed)) == ["101", "102", "103", "104", "105"]
+    // Hardly anybody has it, so the single ones go before this one too.
+    all[0] = pack
+    all[0].offer.copies = .Some(1)
+    assert names(all, choose(decide(b, all), b.needed)) == ["101", "102", "103", "104", "105", "pack"]
+}
+test "what is here is traded only for exactly the size that was asked for, and mended by one like it" {
+    let b = a_board(5)
+    b.needed = []
+    b.advanced.replace_by_itself = true
+    b.have = videos([(101, 33), (102, 33), (103, 33), (104, 33), (105, 33)]).map({ f => File { look: .Some(.P720), post: "old", ..f.clone() } })
+    let new = a_post("new", [u(101)])
+    assert decide(b, [with_bytes(new, 1_500_000_000)])[0].replaces && decide(b, [with_bytes(new, 1_500_000_000)])[0].good()
+    // Near, right for 33 minutes, or right for x265: each of them would be fetched if nothing were here.
+    let small = with_bytes(new, 1_400_000_000)
+    let thrifty = Candidate { read: Match { thrifty: true, ..new.read.clone() }, ..small.clone() }
+    for c in [small, thrifty, with_bytes(new, 3_500_000_000)] {
+        assert only_no(b, c) is .TooSmall { .. } | .TooBig { .. }
+        let missing = Board { have: b.have.slice(1, 5), needed: [u(101)], ..b.clone() }
+        assert decide(missing, [c.clone()])[0].good()
+        // So they are when the owner has asked for another copy.
+        assert decide(Board { again: [u(101)], ..b.clone() }, [c.clone()])[0].good()
+    }
+    // Two copies of the same sharpness, and a repair of one that is a bit small.
+    b.have[0].look = .Some(.P1080)
+    let repair = with_bytes(new, 900_000_000)
+    assert only_no(b, repair) == .NotBetter
+    repair.read.repack = 1
+    let v = decide(b, [repair])
+    assert v[0].replaces && v[0].good()
+}
+test "in the hours after it came out only what was asked for is taken at once" {
+    let b = a_board(1)
+    b.units[0].out = .At { secs: JAN - HOUR }
+    let fresh = with_posted(a_post("one", [u(101)]), JAN - 20 * MINUTE)
+    let big = with_bytes(fresh, 4_000_000_000)
+    assert decide(b, [fresh])[0].good()
+    let v = decide(b, [big.clone()])
+    assert v[0].no == [No.Waiting { with: .Bigger { bytes: 4_000_000_000, most: 3_375_000_000 }, until: JAN + 2 * HOUR }]
+    assert finding(b, [big.clone()], v, u(101)) == Finding { found: 1, said: "Slightly larger, waiting for better", until: JAN + 2 * HOUR }
+    b.now = JAN + 2 * HOUR
+    assert decide(b, [big.clone()])[0].good()
+    // One that is less sharp as well has another day to wait, and says so once.
+    let soft = with_bytes(with_look(big, .Some(.P720)), 2_000_000_000)
+    assert only_no(b, soft) == .Waiting { with: .StandIn { look: .Some(.P720) }, until: JAN - HOUR + 2 * DAY }
 }
 
 // ---- how large it really is ------------------------------------------------------------------------
@@ -551,4 +715,17 @@ test "nor does it go to a disk that has no room for what it comes to, and nobody
     let p = Pages {}
     let done = order_real(mut b, [with_bytes(a_post("one", [u(101)]), 9 * GIG)], [70 * GIG], mut p)
     assert done.orders.is_empty() && p.notes.is_empty() && done.snags[0].cause == .Storage && done.snags[0].said.contains("70 GB needed")
+}
+test "one that is only near and has no room on the disk gives way to one that has" {
+    // The larger one is nearer to what was asked for. The second time only the opened list says that it does not fit.
+    for (free, offered) in [(34 * GIG, 16 * GIG), (35_200_000_000u64, 15_100_000_000)] {
+        let b = a_board(1)
+        b.units[0].minutes = 200
+        b.space = .Some(Space { free, total: 1_000 * GIG })
+        let all: Vec<Candidate> = [with_bytes(a_post("large", [u(101)]), offered), with_bytes(a_post("small", [u(101)]), 4 * GIG)]
+        assert names(all, decide(b, all)) == ["large", "small"]
+        let p = Pages {}
+        let done = order_real(mut b, all, [16 * GIG, 4 * GIG], mut p)
+        assert done.orders.len() == 1 && p.orders[0].post == "small" && p.notes.is_empty()
+    }
 }

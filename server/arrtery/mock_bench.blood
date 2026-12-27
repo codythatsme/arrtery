@@ -9,8 +9,10 @@ pub struct MockDisk {
     quota: Option<u64> = .None                    // no more than that is taken, whatever is said to be free
     changes: Option<u64> = .None                  // after so many more nothing changes any more, as when somebody is killed right then
     refuses: Vec<(str, u64)> = []                 // so many more writes to files with this in their name are refused, and the disk is well
+    keeps: Vec<(str, u64)> = []                   // so many more times a file with this in its name cannot be deleted: somebody else has it open
     fills: Vec<(str, u64)> = []                   // the same, and from then on it is full, until somebody makes room
     priv open: Vec<(u64, str)> = []
+    priv only_read: Vec<u64> = []                 // those of them that were found, and nobody may change or settle
     priv last: u64 = 0
     written: u64 = 0                              // how much ever was
 }
@@ -107,15 +109,24 @@ priv fn MockDisk.start(mut d: MockDisk, at: Spot, bytes: u64) -> Sheet fails { S
 }
 priv fn MockDisk.look_up(mut d: MockDisk, at: Spot) -> Option<Sheet> fails { Snag } {
     let k = d.there(at)?
-    if d.files.contains(k) { .Some(d.hold(k)) } else { .None }
+    if !d.files.contains(k) { return .None }
+    let s = d.hold(k)
+    d.only_read.push(s.n)
+    .Some(s)
 }
 priv fn one_less(mut all: Vec<(str, u64)>, key: str) -> bool {
     let i = all.find_index({ x => x.1 > 0 && key.contains(x.0) }) ?? return false
     all[i].1 -= 1
     true
 }
-priv fn MockDisk.put(mut d: MockDisk, s: Sheet, at: u64, bytes: [u8]) fails { Snag } {
+/// The same as `key`, for whoever changes it or settles it. As strict as a share.
+priv fn MockDisk.key_to_write(d: MockDisk, s: Sheet) -> str fails { Snag } {
     let k = d.key(s)?
+    if d.only_read.contains(s.n) { fail Snag { cause: .Setup, said: "It was only opened to be read." } }
+    k
+}
+priv fn MockDisk.put(mut d: MockDisk, s: Sheet, at: u64, bytes: [u8]) fails { Snag } {
+    let k = d.key_to_write(s)?
     d.change()?
     if one_less(mut d.fills, k) { d.free = 0 }
     if one_less(mut d.refuses, k) { fail Snag { cause: .Storage, said: "The disk refused it." } }
@@ -137,7 +148,7 @@ priv fn MockDisk.some(d: MockDisk, s: Sheet, at: u64, n: u64) -> Vec<u8> fails {
     f.bytes.slice(at, at + std.num.min(n, f.bytes.len() - at))
 }
 priv fn MockDisk.cut(mut d: MockDisk, s: Sheet, bytes: u64) fails { Snag } {
-    let k = d.key(s)?
+    let k = d.key_to_write(s)?
     d.change()?
     let f = d.files.get_cloned(k) ?? MockFile {}
     f.bytes.truncate(bytes)
@@ -145,7 +156,7 @@ priv fn MockDisk.cut(mut d: MockDisk, s: Sheet, bytes: u64) fails { Snag } {
     d.files.insert(k, f)
 }
 priv fn MockDisk.settle(mut d: MockDisk, s: Sheet) fails { Snag } {
-    let k = d.key(s)?
+    let k = d.key_to_write(s)?
     d.change()?
     let f = d.files.get_cloned(k) ?? MockFile {}
     f.settled = f.bytes.clone()
@@ -175,10 +186,16 @@ priv fn MockDisk.rename(mut d: MockDisk, from: Spot, to: Spot) fails { Snag } {
         for o in mut d.open { if o.1 == n { o.1 = name.clone() } }
     }
 }
+/// As strict as a share: what is open stays, whoever has it open.
 priv fn MockDisk.remove(mut d: MockDisk, at: Spot) fails { Snag } {
     let k = d.there(at)?
     d.change()?
-    for n in d.names() { if n == k || n.starts_with("$k/") { let _ = d.files.remove(n) } }
+    let first = ""
+    for n in d.names() {
+        if n != k && !n.starts_with("$k/") { continue }
+        if d.open.any({ o => o.1 == n }) || one_less(mut d.keeps, n) { if first == "" { first = n.clone() } } else { let _ = d.files.remove(n) }
+    }
+    if first != "" { fail Snag { cause: .Storage, said: "Somebody is using $first just now." } }
 }
 priv fn MockDisk.room(d: MockDisk, shelf: Shelf) -> Room fails { Snag } {
     let _ = d.there(Spot { shelf, path: "" })?

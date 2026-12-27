@@ -63,13 +63,28 @@ fn lay_in(mut tx: native.Tx, title: core.TitleId, l: Laying, now: u64) -> Relaid
     let still = l.unsure.map({ u => u.name.clone() })
     for name in asked { if name.contains("/") && !still.contains(name) { tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = $name")? } }
     if !folders.is_empty() || !out.moved.is_empty() { follow_homes(mut tx, [title.n])? }
-    drop_unlisted(mut tx, title.n)?
+    number_units(mut tx, title.n)?
+    if out.placed > 0 || !out.moved.is_empty() || !out.unlisted.is_empty() {
+        // How people were heard to count was put in numbers that may be others now.
+        tx.run(sql"DELETE FROM heard WHERE title = ${title.n}")?
+        follow_in_plays(mut tx, title.n)?
+    }
+    if drop_unlisted(mut tx, title.n)? { number_units(mut tx, title.n)? }
     tx.run(sql"UPDATE newcomer SET asked = coalesce(asked, $now), guesses = '[]', said = ${unsure_said(l.unsure)}, tries = 0 WHERE title = ${title.n} AND left IS NULL")?
     tidy_newcomers(mut tx)?
     // Whoever has the title on screen sees it anew only when something did change.
     let news: u64 = if out == (Relaid {}) { 0 } else { 1 }
     tx.run(sql"UPDATE title SET laid = 1, changed = changed + $news WHERE id = ${title.n}")?
     out
+}
+/// The owner says that no list has this video: an episode of its own, that is shown and never looked for. False: nobody asks about it.
+pub fn settle_unlisted(title: core.TitleId, path: str, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let of = native.write { mut tx =>
+        if tx.value<u64>(sql"SELECT count(*) FROM unsure WHERE title = ${title.n} AND name = $path")? == 0 { return Option<u64>.None }
+        let c = core.disk_name_of(path)
+        Option.Some(unlisted_unit(mut tx, title.n, Unlisted { path: path.clone(), season: c.season, episode: c.episode, name: c.name })?)
+    }?
+    if of is .Some(unit) { settle_name(title, path, [core.UnitId { n: unit }], now)? } else { false }
 }
 fn same_units(a: Vec<core.UnitId>, b: Vec<core.UnitId>) -> bool { a.len() == b.len() && a.all({ u => b.contains(u) }) }
 
@@ -88,8 +103,8 @@ fn unlisted_unit(mut tx: native.Tx, title: u64, x: Unlisted) -> u64 needs { nati
 }
 @derive(sql.Row) struct UnlistedRow { id: u64, name: str, season: u32, episode: u32 }
 /// Those whose video is gone. What somebody has watched stays, so that it still says what it was.
-fn drop_unlisted(mut tx: native.Tx, title: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = tx.run(sql"DELETE FROM unit WHERE title = $title AND unlisted = 1 AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM play p WHERE p.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM settled s, json_each(s.units) e WHERE s.title = $title AND e.value = unit.id)")?
+fn drop_unlisted(mut tx: native.Tx, title: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    tx.run(sql"DELETE FROM unit WHERE title = $title AND unlisted = 1 AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM play p WHERE p.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM settled s, json_each(s.units) e WHERE s.title = $title AND e.value = unit.id)")?.changed > 0
 }
 
 /// A file is another episode than it was taken for. It stays the same file, with all that is known of it.
@@ -104,8 +119,9 @@ fn set_units(mut tx: native.Tx, title: u64, f: core.File, units: Vec<core.UnitId
 /// What the name on disk says is ours to keep, whichever catalogue comes and goes.
 fn keep_numbers(mut tx: native.Tx, title: u64, path: str, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
     let l = core.label_of(path)
-    if l.counted.len() != units.len() { return }
-    for i in 0..units.len() { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES ($title, '', 'aired', ${l.counted[i].0}, ${l.counted[i].1}, ${units[i].n})")? }
+    // One that is counted as two there has both numbers.
+    if units.is_empty() || l.counted.len() != units.len() && units.len() > 1 { return }
+    for i in 0..l.counted.len() { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES ($title, '', 'aired', ${l.counted[i].0}, ${l.counted[i].1}, ${units[if units.len() == 1 { 0 } else { i }].n})")? }
 }
 /// And what it seemed to say, while it was taken for something else.
 fn forget_numbers(mut tx: native.Tx, title: u64, f: core.File) needs { native.Db } fails { native.DbTrouble } {

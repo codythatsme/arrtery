@@ -66,6 +66,12 @@ class Install(unittest.TestCase):
     def install(self, **more):
         return self.run_it("--from", str(self.out), **more)
 
+    def test_help_only_says_something(self):
+        self.fake("arrtery", "touch '{}/was-run'\n".format(self.top))
+        self.assertIn("`arrtery service remove`", self.run_it("--help"))
+        self.assertFalse((self.top / "was-run").exists())
+        self.assertFalse(self.base.exists())
+
     def versions(self):
         return sorted(p.name for p in self.base.iterdir()) if self.base.exists() else []
 

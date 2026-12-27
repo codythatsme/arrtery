@@ -18,18 +18,19 @@ fn keep_second_in(mut tx: native.Tx, title: core.TitleId, s: Second, now: u64) n
     let rows: Vec<CountedSpot> = []
     for x in counting.spots {
         let by = if x.number.by is .Running { .. } { "absolute" } else { "aired" }
-        rows.push(CountedSpot { by, season: x.number.season, episode: x.number.episode, unit: if x.unit is .Some(u) { .Some(u.n) } else { .None } })
+        rows.push(CountedSpot { by, season: x.number.season, episode: x.number.episode, unit: if x.unit is .Some(u) { .Some(u.n) } else { .None }, name: x.name.clone(), airs: x.airs.clone(), minutes: x.minutes, apart: x.apart })
     }
-    // A list that says the same is worth knowing, and not worth twenty thousand rows.
-    let ours = tx.rows<CountedSpot>(sql"SELECT n.by, n.season, n.episode, n.unit FROM number n JOIN title t ON t.id = n.title AND t.lead = n.catalogue WHERE n.title = $id")?
-    if rows.all({ r => ours.contains(r) }) { rows.clear() }
-    let had = tx.rows<CountedSpot>(sql"SELECT by, season, episode, unit FROM counted WHERE title = $id AND catalogue = ${s.catalogue} ORDER BY by, season, episode")?
+    // A list that says the same is worth knowing, and not worth twenty thousand rows. Specials that ours does not have are no other count.
+    let ours: Map<str, u64> = Map.new()
+    for r in tx.rows<OwnSpot>(sql"SELECT n.by, n.season, n.episode, n.unit FROM number n JOIN title t ON t.id = n.title AND t.lead = n.catalogue WHERE n.title = $id")? { ours.insert("${r.by} ${r.season}x${r.episode}", r.unit) }
+    if rows.all({ r => if r.unit is .Some(u) { ours.get_cloned("${r.by} ${r.season}x${r.episode}") == .Some(u) } else { r.season == 0 && !ours.contains("${r.by} ${r.season}x${r.episode}") } }) { rows.clear() }
+    let had = tx.rows<CountedSpot>(sql"SELECT by, season, episode, unit, name, airs, minutes, apart FROM counted WHERE title = $id AND catalogue = ${s.catalogue} ORDER BY by, season, episode")?
     rows.sort_by({ (a: CountedSpot, b: CountedSpot) -> Ordering => a.place().cmp(b.place()) })
     had.sort_by({ (a: CountedSpot, b: CountedSpot) -> Ordering => a.place().cmp(b.place()) })
     let was = tx.column<bool>(sql"SELECT believed FROM second WHERE title = $id")?.contains(true)
     if rows != had || was != counting.believed {
         tx.run(sql"DELETE FROM counted WHERE title = $id AND catalogue = ${s.catalogue}")?
-        for r in rows { tx.run(sql"INSERT OR IGNORE INTO counted(title, catalogue, by, season, episode, unit) VALUES ($id, ${s.catalogue}, ${r.by}, ${r.season}, ${r.episode}, ${r.unit})")? }
+        for r in rows { tx.run(sql"INSERT OR IGNORE INTO counted(title, catalogue, by, season, episode, unit, name, airs, minutes, apart) VALUES ($id, ${s.catalogue}, ${r.by}, ${r.season}, ${r.episode}, ${r.unit}, ${r.name}, ${r.airs}, ${r.minutes}, ${r.apart})")? }
         // What was heard so far was heard by ways of counting that are not all there are any more.
         tx.run(sql"DELETE FROM heard WHERE title = $id")?
         // And the videos were put to their episodes by what was known then.
@@ -37,16 +38,22 @@ fn keep_second_in(mut tx: native.Tx, title: core.TitleId, s: Second, now: u64) n
         tx.run(sql"DELETE FROM ident WHERE title = $id AND catalogue = ${s.catalogue}")?
         // Others go by its number: somebody's list of wishes, for one.
         if counting.believed && s.facts is .Some(f) { for p in f.name.ids { tx.run(sql"INSERT OR IGNORE INTO ident(title, catalogue, key, value) VALUES ($id, ${s.catalogue}, ${p.key}, ${p.value})")? } }
+        // The show goes by it, and it may have more now, or less. When there is nothing left of it, the one in charge has the word.
+        if tx.value<str>(sql"SELECT goes_by FROM title WHERE id = $id")? == s.catalogue { follow_list(mut tx, id, if rows.is_empty() { "" } else { s.catalogue })? }
     }
+    number_units(mut tx, id)?
     let due = now + if counting.believed { KNOWN_FOR } else { UNKNOWN_FOR }
     let _ = tx.run(sql"INSERT INTO second(title, catalogue, asked, due, believed) VALUES ($id, ${s.catalogue}, $now, $due, ${counting.believed}) ON CONFLICT(title) DO UPDATE SET catalogue = excluded.catalogue, asked = excluded.asked, due = excluded.due, believed = excluded.believed")?
 }
-@derive(Eq, Show, sql.Row) struct CountedSpot { by: str, season: u32, episode: u32, unit: Option<u64> }
+@derive(sql.Row) struct OwnSpot { by: str, season: u32, episode: u32, unit: u64 }
+@derive(Eq, Show, sql.Row) struct CountedSpot { by: str, season: u32, episode: u32, unit: Option<u64>, name: str, airs: str, minutes: u32, apart: bool }
 fn CountedSpot.place(c: CountedSpot) -> u64 { (if c.by == "aired" { 0u64 } else { 1 << 62 }) + (c.season.to_u64() << 28) + std.num.min(c.episode.to_u64(), (1 << 28) - 1) }
 
 /// The units with the numbers people see, and with every number that anybody outside has for them.
 fn units_to_join(mut tx: native.Tx, id: u64) -> Vec<core.Counted> needs { native.Db } fails { native.DbTrouble } {
-    let out = counted_units(mut tx, id, "\u{1}")?
+    // One that no list has is no episode of ours that the other could have as well. Its video is looked at again once a list has it.
+    let alone = tx.column<u64>(sql"SELECT id FROM unit WHERE title = $id AND unlisted = 1")?
+    let out = counted_units(mut tx, id, "\u{1}")?.filter({ k => !alone.contains(k.unit.n) })
     let at: Map<u64, u64> = Map.new()
     for i in 0..out.len() { at.insert(out[i].unit.n, i) }
     for r in tx.rows<UnitIdentRow>(sql"SELECT unit, key, value FROM unit_ident WHERE title = $id")? {
@@ -76,18 +83,29 @@ pub fn due_seconds(now: u64, most: u64) -> Vec<Due> needs { native.Db } fails { 
 }
 
 @derive(sql.Row) struct SecondRow { title: u64 }
-@derive(sql.Row) struct CountedRowOf { title: u64, catalogue: str, by: str, season: u32, episode: u32, unit: Option<u64> }
+@derive(sql.Row) struct CountedRowOf { title: u64, catalogue: str, by: str, season: u32, episode: u32, unit: Option<u64>, name: str }
 /// `place`: where each unit is in `out`.
 fn read_counts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, place: Map<u64, (u64, u64)>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
     for r in tx.rows<SecondRow>(sql"SELECT title FROM second WHERE believed = 1 AND ${among(sql"title", which)}")? { if at.get_cloned(r.title) is .Some(i) { out[i].title.lists = 2 } }
-    for r in tx.rows<CountedRowOf>(sql"SELECT title, catalogue, by, season, episode, unit FROM counted WHERE ${among(sql"title", which)}")? {
+    for r in tx.rows<CountedRowOf>(sql"SELECT title, catalogue, by, season, episode, unit, name FROM counted WHERE ${among(sql"title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
         let by: core.Numbering = if r.by == "absolute" { .Running { name: r.catalogue.clone() } } else { .Other { name: r.catalogue.clone() } }
         let n = core.Number { by, season: r.season, episode: r.episode }
         match r.unit {
-            .Some(u) => { if place.get_cloned(u) is .Some(p) { out[p.0].units[p.1].numbers.push(n) } }
+            .Some(u) => { if place.get_cloned(u) is .Some(p) {
+                if r.by == "aired" && r.catalogue == out[p.0].title.goes_by { out[p.0].units[p.1].listed_name = r.name.clone() }
+                out[p.0].units[p.1].numbers.push(n)
+            } }
             .None => out[i].title.strange.push(n)
         }
+    }
+    // A number that nothing of ours has cannot be taken for something of ours.
+    for i in 0..out.len() {
+        if out[i].title.strange.is_empty() { continue }
+        let ours: Set<str> = Set.new()
+        for u in out[i].units { for n in u.numbers { let _ = ours.insert("${n.season}x${n.episode}") } }
+        let known = out[i].title.strange.filter({ n => ours.contains("${n.season}x${n.episode}") })
+        out[i].title.strange = known
     }
 }
 

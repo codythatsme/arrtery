@@ -96,7 +96,9 @@ test "what a disconnected downloader leaves on a disk that is away goes when the
         let id = store.connect("usenet", "Usenet", settings, 1)?
         let .Some(c) = store.connection(id)? else { fail std.NotFound {} }
         assert ready_workplace(place, dir)? == place && store.left_behind()?.is_empty()
-        std.sys.Fs.make_dir_all("$place/coming/c$id/half")?
+        // Another arrtery may work in the same folder.
+        store.set("me", "k1")?
+        for name in ["k1-1", "k2-1"] { std.sys.Fs.make_dir_all("$place/coming/c$id/$name")? }
         store.disconnect(id, left_by(c, dir)?)?
         let .Some(l) = store.left_behind()?.get_cloned(0) else { fail std.NotFound {} }
         // An empty folder is what a disk leaves behind.
@@ -107,7 +109,7 @@ test "what a disconnected downloader leaves on a disk that is away goes when the
         std.sys.Fs.remove_tree(place)?
         std.sys.Fs.rename("$dir/away", place)?
         clear_once(l.0, l.1, dir)?
-        assert store.left_behind()?.is_empty() && std.sys.Fs.list(place)?.is_empty()
+        assert store.left_behind()?.is_empty() && !std.sys.Fs.exists("$place/coming/c$id/k1-1")? && std.sys.Fs.exists("$place/coming/c$id/k2-1")?
     } }
 }
 test "a disk with little room is said, and one that holds a lot is not" {

@@ -479,7 +479,8 @@ fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails
     } else if there is .Some(e) && !(f.over && own.any({ r => is_that(r, f.to, e) })) {
         // Either we were stopped after moving it, or somebody else was here first.
         if !fits || !Disk.same(f.from, f.to)? { return .Taken }
-        if f.may_move { Disk.remove(f.from)? }
+        // When somebody has it open it goes with the folder it came in, which is cleared again and again until it is gone.
+        if f.may_move { Disk.remove(f.from) catch { s => if s.cause != .Storage { fail s.clone() } } }
     } else {
         over = there.is_some()
         let moved = if f.may_move { Disk.relocate(f.from, f.to, over)? } else { Disk.duplicate(f.from, f.to, over)? }

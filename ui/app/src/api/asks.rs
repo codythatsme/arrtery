@@ -350,10 +350,14 @@ pub fn titles(shelf: &Shelf) -> Ask<Titles> {
 pub fn title(id: u64) -> Ask<TitleDetail> {
     get(format!("/api/titles/{id}"))
 }
-/// What uncertain names mean: each of them these units, or, when there are none, nothing of this title.
+/// In place of the units of a video that is of this title and that no list of its episodes has. No unit has this number.
+pub const UNLISTED: u64 = 0;
+/// What uncertain names mean: each of them these units, or `UNLISTED`, or, when there are none, nothing of this title.
 pub fn settle_matches(id: u64, all: &[(String, Vec<u64>)]) -> Ask<Done> {
-    let one = |(name, units): &(String, Vec<u64>)| {
-        if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) }
+    let one = |(name, units): &(String, Vec<u64>)| match units.as_slice() {
+        [] => json!({"name": name, "never": true}),
+        [UNLISTED] => json!({"name": name, "unlisted": true}),
+        _ => json!({"name": name, "units": units}),
     };
     let body = if let [only] = all { one(only) } else { json!({"all": all.iter().map(one).collect::<Vec<_>>()}) };
     post(format!("/api/titles/{id}/match"), body)
