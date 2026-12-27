@@ -97,9 +97,20 @@ fn check_database(s: Settings, mut wrong: u64) needs { std.sys.Host, std.tasks.T
             finding(.Wrong, "Database damaged: $bad. ${way_back(s.home)}", mut wrong)
             return
         }
-        if !store.is_laid_out()? {
-            finding(.Wrong, "Database not compatible with this version", mut wrong)
-            return
+        match store.state(store.schema())? {
+            .Current => {}
+            .Older { .. } => {
+                finding(.Note, "Database from version ${store.used_by()}. It is upgraded when arrtery starts.", mut wrong)
+                return
+            }
+            .Newer { by } => {
+                finding(.Wrong, is_newer_said(file, by), mut wrong)
+                return
+            }
+            .Empty | .Foreign => {
+                finding(.Wrong, "$file is not a database arrtery can use", mut wrong)
+                return
+            }
         }
         let h = store.holds()?
         finding(.Fine, "Database: ${h.titles} titles, ${h.files} videos, ${size_said(file)}", mut wrong)

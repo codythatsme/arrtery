@@ -1,0 +1,400 @@
+/// Updating an installed copy against mock downloads.
+namespace tests
+
+fn installed_copy(page: str = "page") needs { Effects } {
+    start_mock([])
+    prepare_install(page)
+    Server.start()
+    owner()
+    if page == "app" { let _ = post("/api/setup/step", "{at: done}"); return }
+    knows_films()
+    Usenet.takes(1)
+    let _ = choose_folders()
+    for part in ["newznab", "sabnzbd"] { TestEnv.note("id $part", "${connect(part, "{}")}") }
+}
+fn check_link(v: str) needs { Effects } {
+    assert (std.sys.Fs.resolve(install_link()) ?? "") == "${release_dir(v)}/arrtery"
+}
+fn only_release(v: str) needs { Effects } {
+    check_link(v)
+    assert names_in(install_base()) == [name_of(release_dir(v))]
+    assert !exists(update_record())
+}
+fn unchanged_install() needs { Effects } {
+    assert running_version() == our_version()
+    assert update_status().is_null("progress")
+    only_release(our_version())
+    assert db_number(sql"PRAGMA user_version") == 1
+}
+fn update_failure() -> Json needs { Effects } { patiently { => update_status().at("failed") } }
+fn failed_update(words: [str]) needs { Effects } {
+    let failure = eventually("an update failure", 60) { => update_failure() }
+    for word in words { it_says(failure.text("said"), word) }
+    unchanged_install()
+}
+fn before_update() -> Vec<str> needs { Effects } {
+    names_in("${home()}/backups").filter({ n => n.contains("before-${next_version()}") }).map({ n => "${home()}/backups/$n" })
+}
+
+test "an update replaces the program in place and keeps the household" { provide { TestEnv.Set } {
+    installed_copy()
+    let _ = put("/api/languages", "{subtitles: [nl], sound: null}")
+    offer_release()
+    let pid = Server.pid()
+    let fds = "/proc/$pid/fd"
+    let before = if exists(fds) { names_in(fds).len() } else { 0 }
+    start_update()
+    let _ = patiently { => ask("POST", "/api/updates", update_body()) }
+    upgraded()
+    assert Server.pid() == pid && Server.alive()
+    assert get("/api/languages").rows("subtitles", "") == ["nl"]
+    assert db_texts(sql"SELECT said FROM next_release ORDER BY id") == ["counted to 1500000", "the owner is rowan"]
+    assert db_number(sql"PRAGMA user_version") == 2
+    proven()
+    only_release(next_version())
+    assert call(Server.port(), Ask { path: "/" }).text().contains("arrtery ${next_version()}")
+    let _ = eventually("the news of the update", 20) { => news().contains("arrtery updated to ${next_version()}") }
+    assert update_status().show("version | newest | failed | progress") == "${next_version()} | null | null | null"
+    if before != 0 {
+        let _ = eventually("the open files to close", 20) { => names_in(fds).len() <= before + 4 }
+        let _ = run_well(program(["python3", "-c", "import signal; masks = dict(l.split()[:2] for l in open('/proc/$pid/status') if l.startswith('Sig')); assert not int(masks['SigIgn:'], 16) & 1 << (signal.SIGTERM - 1)"], []))
+    }
+    let kept = before_update()
+    assert kept.len() == 1 && db_number_in(kept[0], sql"PRAGMA user_version") == 1
+    Server.restart_gently()
+    assert running_version() == next_version()
+    no_strangers()
+} }
+
+test "only the signed in owner may install the newest release" { provide { TestEnv.Set } {
+    installed_copy()
+    publish_update()
+    assert refused(409, "POST", "/api/updates", update_body()).text("code") == "not_the_newest"
+    assert asked("github", "").is_empty()
+    offered_update()
+    for v in ["99.0.0", our_version(), "../../x", ""] {
+        assert refused(409, "POST", "/api/updates", "{version: '$v'}").text("code") == "not_the_newest"
+    }
+    let script = with_key(post("/api/keys", "{name: Script}").text("key"))
+    let denied = script.ask("POST", "/api/updates", update_body())
+    assert denied.status == 403 && denied.json().text("error/code") == "not_with_a_key"
+    let absent = another_browser("signed out").ask("POST", "/api/updates", update_body())
+    assert absent.status == 401 && absent.json().text("error/code") == "signed_out"
+    assert asked("github", "").all({ a => a.text("path") == "/repos/codythatsme/arrtery/releases/latest" })
+    unchanged_install()
+} }
+
+test "an archive that cannot be checked is not installed" { provide { TestEnv.Set } {
+    installed_copy()
+    offer_release()
+    for (how, why) in [
+        ("checksum", "wrong checksum"), ("missing", "has no ${TestEnv.noted("archive")}"), ("truncated", "Cannot unpack"),
+        ("folder", "is not arrtery ${next_version()}"), ("library", "does not run on this system"), ("version", "does not run on this system"),
+        ("database", "cannot use this database: the disk of my dreams"),
+    ] {
+        publish_update(how)
+        start_update()
+        failed_update([why.clone()])
+    }
+    publish_update()
+    start_update()
+    upgraded()
+} }
+
+test "a signed release is required when a public key is configured" { provide { TestEnv.Set } {
+    installed_copy()
+    let _ = Server.stop()
+    Server.env("ARRTERY_RELEASE_KEY", TestEnv.noted("release public"))
+    Server.start()
+    offer_release()
+    start_update()
+    failed_update(["404"])
+    for how in ["bad", "changed"] { publish_update(how); start_update(); failed_update(["valid signature"]) }
+    publish_update("signed")
+    start_update()
+    upgraded()
+} }
+
+test "a release download survives two short interruptions" { provide { TestEnv.Set } {
+    installed_copy()
+    offer_release()
+    let _ = mock_set("trouble", "{service: github, how: error, times: 2, after: 3}")
+    start_update()
+    upgraded()
+} }
+test "a release download can be retried after losing the connection" { provide { TestEnv.Set } {
+    installed_copy()
+    offer_release()
+    let _ = mock_set("trouble", "{service: github, how: error, after: 2}")
+    start_update()
+    failed_update([])
+    let _ = mock_set("trouble", "{service: github, how: fine}")
+    start_update()
+    upgraded()
+} }
+test "a database that cannot be upgraded is detected before replacing any files" { provide { TestEnv.Set } {
+    installed_copy()
+    let _ = Server.stop()
+    db_run(sql"INSERT INTO setting(name, value) VALUES ('no upgrade', 'x')")
+    Server.start()
+    offer_release()
+    start_update()
+    failed_update(["cannot use this database", "cannot be upgraded"])
+} }
+test "an update that cannot make its backup leaves the program running" { provide { TestEnv.Set } {
+    installed_copy()
+    offer_release()
+    let backups = "${home()}/backups"
+    if exists(backups) { remove(backups) }
+    write_text(backups, "")
+    let pid = Server.pid()
+    start_update()
+    let trouble = eventually("the backup failure", 60) { => update_failure() }
+    assert trouble.text("said").contains("backups")
+    assert Server.pid() == pid && running_version() == our_version()
+    assert db_number(sql"PRAGMA user_version") == 1
+    check_link(our_version())
+    assert !news_with("Update to ${next_version()} failed").is_empty()
+    remove(backups)
+    start_update()
+    upgraded()
+    proven()
+} }
+test "a failed update recovers when the new program keeps stopping unexpectedly" { provide { TestEnv.Set } {
+    installed_copy()
+    offer_release()
+    start_update()
+    upgraded()
+    for _ in 0..3 { Server.restart() }
+    assert running_version() == our_version()
+    assert update_status().text("failed/said").contains("stopped unexpectedly")
+    assert db_number(sql"PRAGMA user_version") == 1
+    check_link(our_version())
+    assert get("/api/owner").text("name") == "rowan"
+} }
+test "an orderly stop is no fault of the new version" { provide { TestEnv.Set } {
+    installed_copy()
+    offer_release()
+    start_update()
+    upgraded()
+    for _ in 0..4 { Server.restart_gently() }
+    assert running_version() == next_version()
+    proven()
+} }
+test "an update waits for a file being moved between disks" { provide { TestEnv.Set } {
+    installed_copy()
+    let _ = put("/api/quality", "{tv: {resolution: '720p', size: small}, films: {resolution: '1080p', size: standard}}")
+    posts_of("kettle-and-co", "{sites: []}")
+    let _ = new_post("kettle-and-co", "Kettle.and.Co.S01E01.720p.WEB-DL.H.264-SMALL", "{group: SMALL, units: ['kettle-and-co/s01e01'], resolution: 720, bytes: 230000000}")
+    offer_release()
+    let id = ask_for_with("kettle-and-co", "{monitor: none}")
+    let _ = eventually("the episodes", 30) { => !units(id).is_empty() }
+    Server.inject(["apart", "slow 6000"])
+    monitor(id, "{monitor: unit, unit: ${unit(id, "1x01").text("id")}}")
+    let _ = eventually("the copy to begin", 60) { => Server.passed().contains("before disk.copy") }
+    start_update()
+    let _ = eventually_every(50, "the update to wait for the copy", 30) { => update_status().at("progress").whole() == json("{step: waiting, percent: null, files: 1}").whole() }
+    Server.inject(["apart"])
+    upgraded()
+    let _ = ready(id, "1x01")
+    assert Server.passed().filter({ x => x == "before disk.copy" }).len() == 1
+    assert Usenet.given().len() == 1
+} }
+test "a download continues after an update" { provide { TestEnv.Set } {
+    installed_copy()
+    Usenet.takes(600)
+    let id = ask_for("copperwing")
+    let _ = eventually("the download to start", 60) { => status_of_film(id) == "fetching" }
+    offer_release()
+    start_update()
+    upgraded()
+    Usenet.takes(1)
+    let _ = ready(id, "")
+    assert Usenet.given().len() == 1
+} }
+test "an update keeps Dry run on" { provide { TestEnv.Set } {
+    installed_copy()
+    let _ = put("/api/dry-run", "{only: true}")
+    offer_release()
+    start_update()
+    upgraded()
+    proven()
+    assert get("/api/dry-run").is("only")
+} }
+fn consistent_version() -> str needs { Effects } {
+    let v = running_version()
+    assert v == our_version() || v == next_version()
+    assert db_number(sql"PRAGMA user_version") == (if v == our_version() { 1 } else { 2 })
+    assert db_texts(sql"PRAGMA quick_check") == ["ok"]
+    assert get("/api/owner").text("name") == "rowan"
+    check_link(v)
+    let _ = eventually("the staging folder to go", 30) { => !exists("${install_base()}/.update") }
+    v
+}
+test "power is lost at each step of the update" { provide { TestEnv.Set } {
+    installed_copy()
+    offer_release()
+    for (place, version) in [("before update.record", our_version()), ("before update.link", our_version()), ("after update.link", next_version())] {
+        Server.inject(["die $place"])
+        start_update()
+        let _ = Server.wait_dead()
+        mkdir("${install_base()}/.update/try")
+        Server.start()
+        assert consistent_version() == version
+    }
+    proven()
+} }
+fn clear_test_db() needs { Effects } {
+    for f in names_in(home()) { if f.starts_with("arrtery.db") { remove("${home()}/$f") } }
+}
+fn reset_install_fixture(program: str) needs { Effects } {
+    Server.kill()
+    if exists(update_record()) { remove(update_record()) }
+    if !exists(release_dir(our_version())) {
+        let _ = release_tool(["install", folder(), program.clone(), "page"])
+    } else {
+        remove(install_link())
+        link_to("${release_dir(our_version())}/arrtery", install_link())
+    }
+    if exists(release_dir(next_version())) { remove(release_dir(next_version())) }
+    if db_number(sql"PRAGMA user_version") == 2 {
+        let backups = before_update()
+        clear_test_db()
+        copy(last_of(backups), database())
+    }
+    Server.start()
+    assert running_version() == our_version()
+}
+test "a power cut at an arbitrary moment of updating leaves a whole installation" { provide { TestEnv.Set } {
+    let program = binary()
+    installed_copy()
+    let rng = std.rand.seeded(seed_of_the_day())
+    offer_release()
+    let began = tick()
+    start_update()
+    upgraded()
+    let elapsed = tick() - began
+    let seen = false
+    for _ in 0..12 {
+        reset_install_fixture(program)
+        offered_update()
+        start_update()
+        rest(rng.below(elapsed * 11 / 10 + 1).to_i64())
+        Server.restart()
+        if consistent_version() == next_version() { seen = true }
+        Server.kill()
+        Server.begin()
+        rest(rng.below(1000).to_i64())
+        Server.restart()
+        if consistent_version() == next_version() { seen = true }
+    }
+    assert seen
+} }
+
+@tag("app") test "the page of the new version appears after updating" { provide { TestEnv.Set } {
+    installed_copy("app")
+    publish_update("app")
+    play(["updating"])
+    assert running_version() == next_version()
+    no_strangers()
+} }
+
+// Starting the next release by hand on the same data, as a container or installer does.
+fn manual_update() needs { Effects } {
+    start_mock([])
+    let info = json(release_tool(["install", folder(), binary(), "page"]))
+    TestEnv.note("current program", binary())
+    TestEnv.note("next version", info.text("version"))
+    TestEnv.note("platform", info.text("kind"))
+    Server.env("ARRTERY_WEB", "${release_dir(our_version())}/web")
+    Server.start()
+    owner()
+}
+fn use_next() needs { Effects } { Server.is("${root()}/out/arrtery-next") }
+fn use_current() needs { Effects } { Server.is(TestEnv.noted("current program")) }
+/// SQL content rather than file bytes. SQLite updates its own statistics on startup.
+fn db_content(path: str) -> str needs { Effects } {
+    let script = "import hashlib, sqlite3, sys\nc = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)\nprint(c.execute('PRAGMA user_version').fetchone()[0], hashlib.sha256('\\n'.join(s for s in c.iterdump() if 'sqlite_stat1' not in s and 'sqlite_schema' not in s).encode()).hexdigest())"
+    run_well(program(["python3", "-c", script, path.clone()], [])).trim()
+}
+
+test "a new release upgrades the database and an older program leaves it alone" { provide { TestEnv.Set } {
+    manual_update()
+    assert running_version() == our_version()
+    let _ = post("/api/keys", "{name: Script}")
+    let _ = Server.stop()
+    let original = db_content(database())
+    assert db_number(sql"PRAGMA user_version") == 1
+    use_next()
+    assert cli(["check"], 0).contains("Database from version ${our_version()}. It is upgraded when arrtery starts.")
+    assert cli(["owner", "reset"], 1).contains("Start arrtery once to upgrade it.")
+    assert db_content(database()) == original
+    Server.start()
+    assert running_version() == next_version()
+    assert get("/api/keys").rows("keys", "name") == ["Script"]
+    assert Server.tail(40).contains("Database upgraded from version ${our_version()}")
+    let _ = Server.stop()
+    let kept = before_update()
+    assert kept.len() == 1 && db_content(kept[0]) == original
+    let changed = db_content(database())
+    assert db_number(sql"PRAGMA user_version") == 2
+    use_current()
+    let no = why_it_does_not_start([])
+    for said in [no.clone(), cli(["check"], 1), cli(["owner", "reset"], 1)] {
+        assert said.contains("arrtery.db was used by arrtery ${next_version()}, and this is ${our_version()}.")
+    }
+    assert no.contains("Nothing was changed.")
+    assert db_content(database()) == changed
+    let _ = cli(["restore", kept[0].clone()], 0)
+    Server.start()
+    assert running_version() == our_version()
+} }
+
+test "a restore upgrades a release backup without changing the backup" { provide { TestEnv.Set } {
+    manual_update()
+    let _ = Server.stop()
+    let first = "${folder()}/first.db"
+    let next = "${folder()}/next.db"
+    let _ = cli(["backup", first.clone()], 0)
+    clear_test_db()
+    use_next()
+    let _ = cli(["restore", first.clone()], 0)
+    assert db_number_in(first, sql"PRAGMA user_version") == 1
+    assert db_number(sql"PRAGMA user_version") == 2
+    Server.start()
+    assert running_version() == next_version()
+    let _ = post("/api/session", OWNER)
+    let _ = Server.stop()
+    let _ = cli(["backup", next.clone()], 0)
+    let changed = db_content(database())
+    use_current()
+    assert cli(["restore", next], 1).contains("Install the newer version first.")
+    assert db_content(database()) == changed
+} }
+
+test "power loss during a database upgrade leaves a whole database" { provide { TestEnv.Set } {
+    manual_update()
+    let _ = Server.stop()
+    let first = "${folder()}/first.db"
+    let _ = cli(["backup", first.clone()], 0)
+    let whole = db_content(first)
+    use_next()
+    let began = tick()
+    Server.start()
+    let elapsed = tick() - began
+    let _ = Server.stop()
+    let seen: Vec<i64> = []
+    for i in 0u64..24 {
+        clear_test_db()
+        copy(first, database())
+        Server.begin()
+        rest((elapsed * (2 * i + 1) / 32).to_i64())
+        Server.kill()
+        assert db_texts(sql"PRAGMA quick_check") == ["ok"]
+        let n = db_number(sql"PRAGMA user_version")
+        if !seen.contains(n) { seen.push(n) }
+        if n == 1 { assert db_content(database()) == whole } else { assert !cli(["check"], 0).contains("ERROR") }
+    }
+    seen.sort()
+    assert seen == [1, 2]
+} }

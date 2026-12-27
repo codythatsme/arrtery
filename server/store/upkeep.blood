@@ -1,13 +1,9 @@
-/// What keeps arrtery itself in good order: whether a database is whole and one of ours, the copies that are made of it,
+/// What keeps arrtery itself in good order: whether a database is whole, the copies that are made of it,
 /// and whether there is a newer arrtery.
 namespace store
 
-// ---- is it one of ours, and whole
+// ---- is it whole
 
-/// Whether an arrtery made this database, and somebody has begun to use it.
-pub fn is_arrterys() -> bool needs { native.Db } fails { native.DbError } {
-    native.value<u64>(sql"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('setting', 'owner', 'connection')")? == 3
-}
 /// Reads all of it. Empty: there is nothing wrong with it.
 pub fn wrong_with_it() -> str needs { native.Db } fails { native.DbError } {
     let said = native.column<str>(sql"PRAGMA quick_check(3)")?
@@ -70,13 +66,15 @@ pub fn backed_up(now: u64, problem: str) needs { native.Db } fails { native.DbEr
 
 // ---- newer versions
 
-/// `tell`: the owner wants to hear of them. `newest` and `link`: what the last answer said.
-@derive(Eq, Show) pub struct Updates { tell: bool, newest: str, link: str, out: u64, looked: u64, problem: str }
+/// `tell`: the owner wants to hear of them. `newest` and `link`: what the last answer said. `failed`: the version of the last
+/// update that did not work out, and why and when.
+@derive(Eq, Show) pub struct Updates { tell: bool, newest: str = "", link: str = "", out: u64 = 0, looked: u64 = 0, problem: str = "", failed: str = "", failed_said: str = "", failed_at: u64 = 0 }
 
 pub fn updates() -> Updates needs { native.Db } fails { native.DbError } {
     Updates {
         tell: setting("updates.tell")? == .Some("yes"), newest: setting("updates.newest")? ?? "", link: setting("updates.link")? ?? "", out: number("updates.out", 0)?
         looked: number("updates.looked", 0)?, problem: setting("updates.problem")? ?? ""
+        failed: setting("updates.failed")? ?? "", failed_said: setting("updates.failed.said")? ?? "", failed_at: number("updates.failed.at", 0)?
     }
 }
 /// When nobody wants to hear of them any more, what was heard is forgotten.
@@ -96,3 +94,12 @@ pub fn heard_nothing(problem: str, now: u64) needs { native.Db } fails { native.
         set_within(mut tx, "updates.problem", problem)?
     }?
 }
+pub fn update_failed(version: str, said: str, now: u64) needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        set_within(mut tx, "updates.failed", version)?
+        set_within(mut tx, "updates.failed.said", said)?
+        set_within(mut tx, "updates.failed.at", "$now")?
+    }?
+}
+/// Before the next attempt.
+pub fn forget_failed_update() needs { native.Db } fails { native.DbError } { let _ = native.run(sql"DELETE FROM setting WHERE name LIKE 'updates.failed%'")? }

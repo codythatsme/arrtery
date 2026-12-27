@@ -296,6 +296,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits == ["updates"]:
             if way == "PUT":
                 w.updates = example("updates.newer.json") if ask["tell"] else example("updates.json")
+            if way == "POST":
+                w.updates = example("updates.downloading.json")
             return self.json(w.updates)
         if bits[0] == "requesters":
             if way == "PUT":

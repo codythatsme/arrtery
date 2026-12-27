@@ -1,4 +1,4 @@
-/// What this machine is, who is asking, and which libraries are at work.
+/// What this machine is, who is asking, and which libraries are at work. And becoming another program, for an update.
 namespace native
 
 /// `system` is "Darwin" or "Linux", as the kernel calls itself. `curl` has everything it is made of, itself first.
@@ -26,4 +26,16 @@ pub fn person(name: str) -> Option<Person> needs { C } {
 pub fn owner_of(path: str) -> Option<u64> needs { C } {
     let n = provide { std.mem.Arena } { C.owner(std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }) }
     if n < 0 { .None } else { .Some(n.to_u64()) }
+}
+
+/// This process goes on as the program at `path`, started with `args`. Whoever started this one, such as systemd or somebody at
+/// a terminal, notices nothing. It only answers when that failed, with the reason.
+pub fn become(path: str, args: [str]) -> str needs { C } {
+    let words: Vec<u8> = []
+    for a in args {
+        words.append_copy(std.bytes.of_str(a))
+        words.push(0)
+    }
+    let why = provide { std.mem.Arena } { C.become(std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return "the path holds a zero byte" }, words) }
+    "${std.sys.io_of(why, path).kind}"
 }

@@ -30,7 +30,7 @@ HOSTS = {
     "api.tvmaze.com": "tvmaze", "static.tvmaze.com": "tvmaze",
     "plex.tv": "plextv", "clients.plex.tv": "plextv", "app.plex.tv": "plextv", "discover.provider.plex.tv": "plextv", "metadata.provider.plex.tv": "plextv",
     "community.plex.tv": "plextv", "rss.plex.tv": "plextv",
-    "api.github.com": "github",
+    "api.github.com": "github", "github.com": "github", "release-assets.githubusercontent.com": "github",
     "api.opensubtitles.com": "opensubtitles", "vip-api.opensubtitles.com": "opensubtitles", "www.opensubtitles.com": "opensubtitles",
 }
 PICTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posters")
