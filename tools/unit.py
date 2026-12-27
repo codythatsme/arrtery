@@ -7,6 +7,7 @@
 What a failing test of tests/ left in out/e2e/<number>/ gets its name, and the last that its server said is shown.
 """
 import argparse
+import math
 import os
 import pathlib
 import re
@@ -21,7 +22,15 @@ STRICT = os.environ.get("ARRTERY_STRICT") == "1"
 
 
 def blood(a):
-    argv = ["blood"] + (["--db", a.db] if a.db else []) + ["test", *a.targets, "--timeout=1800", "--slowest", "3"]
+    timeout = 1800
+    if "week" in a.tag:
+        # The mock clock also runs for a day after the household settles down.
+        days = float(os.environ.get("ARRTERY_DAYS", "7"))
+        pace = float(os.environ.get("ARRTERY_PACE", "330"))
+        if not math.isfinite(days) or not math.isfinite(pace) or days < 0.25 or pace < 1:
+            sys.exit("Use at least a quarter of a day and a pace of at least 1.")
+        timeout += math.ceil((days + 1) * 86400 / pace)
+    argv = ["blood"] + (["--db", a.db] if a.db else []) + ["test", *a.targets, f"--timeout={timeout}", "--slowest", "3"]
     argv += [w for t in a.tag for w in ("--tag", t)] + [w for t in a.skip_tag for w in ("--skip-tag", t)] + (["-k", a.k] if a.k else [])
     p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     if p.returncode and "no matching tests" in p.stdout:
