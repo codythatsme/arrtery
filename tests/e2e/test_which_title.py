@@ -238,6 +238,7 @@ class SomethingElse(Names):
         self.never(lambda: self.title("The Lodge Keeper"), wait=2)
         self.api("POST", "/api/recognition/{}".format(q), {"kind": "film", "ids": lesser})
         self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the film to be what they said")
+        self.eventually(lambda: sum(sum(v.values()) for v in self.known().values()) == 2, what="both copies to be counted")
         self.assertEqual((self.asked(), self.known()), ({}, {"The Lodge Keeper (2014)": {("The Lodge Keeper", 2014): 2}}))
         # And the one that everybody knows can be asked for.
         self.api("POST", "/api/titles", {"kind": "film", "ids": self.ids("lodge-keeper", "tmdb"), "monitor": "none"})

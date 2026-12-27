@@ -165,6 +165,7 @@ class Choosing(Copies):
             had = os.stat(path).st_ino
             self.api("POST", "/api/recognition", {"do": "go"})
             t = self.eventually(lambda: self.title(old.split(" (")[0]), what="the old one to be known")
+            self.ready(t["id"])
             self.server.inject("apart", "slow 4000")
             self.api("POST", "/api/units/{}/another".format(t["unit"]["id"]))
             self.eventually(lambda: [f for _, _, files in os.walk(self.films) for f in files if f.endswith(".part")], wait=60, every=0.05, what="the copy to be on its way")
@@ -264,6 +265,7 @@ class Sizes(Copies):
         self.post("1080p.WEB.h264-RIGHT", 1400)
         self.mock("clock", advance="4h")
         self.eventually(lambda: self.known("1x08")["file"]["resolution"] == "1080p", wait=60)
+        self.eventually(lambda: not self.downloads()["now"], what="the right copy to finish filing")
         self.assertEqual([n for n in self.usenet.given() if "RIGHT" not in n], [])
         self.mock("clock", advance="4h")
         self.never(lambda: self.downloads()["now"], wait=3)
