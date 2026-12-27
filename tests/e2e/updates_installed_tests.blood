@@ -384,11 +384,20 @@ test "power loss during a database upgrade leaves a whole database" { provide { 
     let elapsed = tick() - began
     let _ = Server.stop()
     let seen: Vec<i64> = []
-    for i in 0u64..24 {
+    // Under load all 24 timed cuts can land before the commit. Also cut as soon as the backup
+    // is in place and as soon as another reader sees the new schema.
+    for previous in before_update() { remove(previous) }
+    for i in 0u64..26 {
         clear_test_db()
         copy(first, database())
         Server.begin()
-        rest((elapsed * (2 * i + 1) / 32).to_i64())
+        if i == 0 {
+            let _ = eventually_every(10, "the backup before the upgrade", 20) { => before_update().any({ path => path.ends_with(".db") }) }
+        } else if i == 25 {
+            let _ = eventually_every(10, "the upgrade to commit", 20) { => db_number(sql"PRAGMA user_version") == 2 }
+        } else {
+            rest((elapsed * (2 * i - 1) / 32).to_i64())
+        }
         Server.kill()
         assert db_texts(sql"PRAGMA quick_check") == ["ok"]
         let n = db_number(sql"PRAGMA user_version")
