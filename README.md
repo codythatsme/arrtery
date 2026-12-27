@@ -8,7 +8,7 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 ![The front page: a new film is ready, two friends would like something, and somebody is watching in the living room](assets/screens/home.webp)
 
-> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a pretend world with everything that can go wrong in it. No real news server, SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. The real OpenSubtitles accepts arrtery's key, but no subtitles were fetched from it yet. Do not let it look after the only copy of anything yet.
+> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a mock server with everything that can go wrong in it. No real news server, SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. The real OpenSubtitles accepts arrtery's key, but no subtitles were fetched from it yet. Do not let it look after the only copy of anything yet.
 
 ## What it is good at
 
@@ -18,13 +18,11 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 **One program for all of it.** People often run five or six that each know a part and disagree about the rest. arrtery even does the downloading from Usenet, and keeps one account of what was asked for, what is on its way, what is on the disk and what was watched.
 
-**It can only look, for a start.** Other programs look after your library already? One switch, and arrtery changes nothing, orders nothing, and says what it would have done.
+**Dry run.** One switch, and arrtery changes nothing, downloads nothing, and shows what it would have done. For trying it beside the programs you already use.
 
 **Two questions about quality.** How sharp, and how big. It says what each costs in gigabytes an hour.
 
 **It does not panic.** A disk that is unplugged is not a deleted library. A film that turns out to be fake is thrown out, and the next one is tried. A power cut in the middle of anything loses nothing.
-
-**It talks like a person.** *The disk with your films is not there. Nothing is deleted. arrtery waits for it to come back.*
 
 **It keeps to itself.** No account, no statistics. It speaks to what you connect, and to the two sites that know names and posters.
 
@@ -59,17 +57,16 @@ You need Python 3.11 or newer, [rustup](https://rustup.rs) and Node 22 or newer.
 ```sh
 ./dev setup     # fetches the compilers
 ./dev look      # the app with example data, on http://localhost:4749
-./dev run       # the real thing on http://localhost:4747, in a pretend world
+./dev run       # the real thing on http://localhost:4747, in a mock server
 ```
 
-`./dev run` has an old and untidy collection of films that do not exist, and a pretend site, downloader and media server around it. Set it up as you would at home; it says what to type. Ask for something, and it comes. Nothing real is ever contacted.
+`./dev run` has an old and untidy collection of films that do not exist, and a mock site, downloader and media server around it. Set it up as you would at home; it says what to type. Ask for something, and it comes. Nothing real is ever contacted.
 
 ## More
 
 | For everybody | For whoever builds things |
 |---|---|
 | [What is new](CHANGELOG.md) | Build from source with `./dev setup` and `./dev build` |
-| [What is planned](docs/plan.md) | [Architecture](docs/architecture.md), [the words we use](GLOSSARY.md), [decisions](docs/adr/) |
 | [Security](SECURITY.md) | [HTTP API](docs/api.md), for a screen on the wall or a home that dims the lights |
 | | [Writing an extension](docs/extensions.md) |
 

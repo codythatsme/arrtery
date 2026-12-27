@@ -92,25 +92,24 @@ pub fn mind(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
             native.DbTrouble { said, .. } => problem("Asking how the connections are: $said")
             No { said, .. } => problem(said)
         }
-        // Short steps, because the pretend world moves the clock.
+        // Short steps, because the mock server moves the clock.
         if !Minding.next(2) { return }
     }
 }
 
-/// Something this one says may be more than arrtery can read, and it would end again at every start. docs/architecture.md,
-/// "Processes, tasks and failure". `.None`: it may be asked.
-fn too_dangerous(id: u64, name: str) -> Option<arrtery.Snag> needs { native.Db, Now } fails { native.DbTrouble } {
+/// Something this one says may be more than arrtery can read, and it would end again at every start. `.None`: it may be asked.
+fn too_dangerous(id: u64) -> Option<arrtery.Snag> needs { native.Db, Now } fails { native.DbTrouble } {
     let until = store.alone_until(id, VERSION, Now.seconds())?
     if until == 0 { return .None }
-    .Some(arrtery.Snag { cause: .Setup, until, said: "arrtery ended several times in a row while it was asking $name, so it leaves $name alone for a while. Everything else goes on. It tries again by itself, or when you open $name in Settings and save it again." })
+    .Some(arrtery.Snag { cause: .Setup, until, said: "Crashed arrtery repeatedly, paused" })
 }
 /// One line when something goes wrong, and one when it is over. A site that says "later" twenty times in an afternoon, and
 /// each time another hour, is one line all the same.
 fn log_how(name: str, snag: Option<arrtery.Snag>, before: str) needs { std.sys.Stdio, std.sys.Clock } {
-    if snag is .Some(s) { if s.said != before { problem("$name: ${s.said}") } } else if before != "" { note("$name is well again.") }
+    if snag is .Some(s) { if s.said != before { problem("$name: ${s.said}") } } else if before != "" { note("$name: fixed") }
 }
 /// An extension may have put words of its own around it.
-fn is_stopping(said: str) -> bool { said.contains("arrtery is stopping.") }
+fn is_stopping(said: str) -> bool { said.contains(native.STOPPING) }
 
 fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No } {
     // Nobody is asked anything before somebody lives here.
@@ -122,7 +121,7 @@ fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
         let .Some(part) = part_of(c.connection.part) else { continue }
         // Those have a loop that knows better. And to try a messenger is to send a message.
         if has_a_loop(part.role) || !Minding.due(id, part.role, c.connection.snag, Now.running(), Now.seconds()) { continue }
-        if too_dangerous(id, c.connection.name)? is .Some(s) {
+        if too_dangerous(id)? is .Some(s) {
             Minding.asked(id, false, Now.running())
             if store.heard(id, c.settings, .Some(s.clone()), [], Now.seconds())? is .Some(_) {
                 problem(s.said)

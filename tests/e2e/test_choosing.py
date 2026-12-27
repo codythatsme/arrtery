@@ -6,16 +6,16 @@ import unittest
 from harness import ROOT
 from test_fetching import Fetching
 
-sys.path.insert(0, str(ROOT / "tools" / "world"))
+sys.path.insert(0, str(ROOT / "tools" / "mock"))
 import video  # noqa: E402  the world's own way of making one
 
 
 class Unsure(Fetching):
     def only(self, title, *posts):
         """Nothing else was ever posted of this title."""
-        for p in self.world("posts?title=" + title):
-            self.world("posts/" + p["id"], trouble="dead")
-        return [self.world("posts/new", title=title, **p) for p in posts]
+        for p in self.mock("posts?title=" + title):
+            self.mock("posts/" + p["id"], trouble="dead")
+        return [self.mock("posts/new", title=title, **p) for p in posts]
 
     def questions(self, kind="name"):
         return [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == kind]
@@ -43,7 +43,7 @@ class Unsure(Fetching):
         q = self.eventually(self.questions, wait=40)
         self.assertEqual(len(q), 1, q)
         self.assertEqual(self.units(id)[""]["status"], "wanted")
-        self.assertIn("only you can say", self.units(id)[""]["said"])
+        self.assertIn("needs your answer", self.units(id)[""]["said"])
         # It is the other one. Then nothing is fetched, and nobody is asked again.
         self.api("POST", "/api/titles/{}/match".format(id), {"name": q[0]["name"], "never": True})
         self.never(lambda: self.questions() or self.orders()["now"], wait=4)
@@ -69,17 +69,17 @@ class Unsure(Fetching):
 class There(Fetching):
     """What somebody asks for may be in the folders already, and nobody knows yet."""
     def test_nothing_is_fetched_that_is_there(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "gravelmouth"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "gravelmouth"], kind="film")
         self.put(self.films, "Harbour Nine/Harbour Nine.mkv", 100000)
-        self.world("trouble", service="tmdb", how="slow", seconds=2)
+        self.mock("trouble", service="tmdb", how="slow", seconds=2)
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: self.recognition()["of"] >= 4)
         id = self.ask_for("gravelmouth")
         other = self.ask_for("harbour-nine-2025")
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         self.ready(id)
         self.eventually(lambda: self.recognition()["unclear"])
-        self.eventually(lambda: "Only you can say so" in (self.units(other)[""]["said"] or ""))
+        self.eventually(lambda: "needs your answer" in (self.units(other)[""]["said"] or ""))
         self.never(lambda: self.orders()["now"], wait=3)
         self.assertEqual(self.usenet.given(), {})
         # It is the older one of that name. So this one is not here.
@@ -94,21 +94,21 @@ class Two(Fetching):
     sites = ("newznab", "newznab2")
 
     def test_the_same_upload_at_two_sites_is_fetched_once(self):
-        for p in self.world("posts?title=slow-thunder"):
-            self.world("posts/" + p["id"], trouble="dead")
-        self.world("posts/new", name="Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-TWICE", title="slow-thunder", group="TWICE", bytes=6400000000, posted="2026-06-01", trouble="dead")
+        for p in self.mock("posts?title=slow-thunder"):
+            self.mock("posts/" + p["id"], trouble="dead")
+        self.mock("posts/new", name="Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-TWICE", title="slow-thunder", group="TWICE", bytes=6400000000, posted="2026-06-01", trouble="dead")
         id = self.ask_for("slow-thunder")
-        self.eventually(lambda: "none of them will do" in (self.units(id)[""]["said"] or ""), wait=60)
+        self.eventually(lambda: "all rejected" in (self.units(id)[""]["said"] or ""), wait=60)
         added = self.usenet.given()
         self.assertEqual([times for post, times in added.items() if "TWICE" in post], [1], added)
         # Both had it, and both were asked for it: only opened does it show that they are the same.
-        self.assertEqual(len([o for o in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if "TWICE" in o["name"] and "tried before" in o["said"]]), 2)
+        self.assertEqual(len([o for o in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if "TWICE" in o["name"] and "Tried before" in o["said"]]), 2)
 
     def test_one_site_that_is_down_keeps_nobody_waiting(self):
-        self.world("trouble", service="newznab", how="slow", seconds=25)
+        self.mock("trouble", service="newznab", how="slow", seconds=25)
         id = self.ask_for("copperwing")
-        self.eventually(lambda: self.world.asked("newznab2", "") and self.api("GET", "/api/titles/{}".format(id))["about"])
-        self.world("trouble", service="newznab", how="away")
+        self.eventually(lambda: self.mock.asked("newznab2", "") and self.api("GET", "/api/titles/{}".format(id))["about"])
+        self.mock("trouble", service="newznab", how="away")
         self.ready(id)
 
 
@@ -128,7 +128,7 @@ class Choosing(Copies):
         o = self.offers(unit)
         self.assertEqual([x["verdict"] for x in o["offers"]].count("best"), 1)
         self.assertEqual(o["offers"][0]["verdict"], "best")
-        self.assertTrue(all(x["said"] and x["source"] == "newznab" or x["said"] for x in o["offers"]))
+        self.assertTrue(all(x["said"] for x in o["offers"] if x["verdict"] == "no"))
         sharp = next(x for x in o["offers"] if x["look"] == "4k")
         self.assertEqual(sharp["verdict"], "no")
         self.assertIn("4K", sharp["said"])
@@ -161,7 +161,7 @@ class Choosing(Copies):
     def test_what_the_owner_says_is_something_else_is_not_deleted_by_a_copy_on_its_way(self):
         """The library is on another disk, so a copy takes a while, and in the middle of it they say what the old one is not."""
         for key, old in (("copperwing", "Copperwing (2025)/Copperwing (2025) - 1080p.mkv"), ("slow-thunder", "Slow Thunder (2013)/what we had.mkv")):
-            path = self.world("files", folder=self.films, title=key, **{"as": old})["made"][0]
+            path = self.mock("files", folder=self.films, title=key, **{"as": old})["made"][0]
             had = os.stat(path).st_ino
             self.api("POST", "/api/recognition", {"do": "go"})
             t = self.eventually(lambda: self.title(old.split(" (")[0]), what="the old one to be known")
@@ -173,7 +173,7 @@ class Choosing(Copies):
             self.eventually(lambda: len(self.on_disk(self.films)) == 2 and self.orders()["now"] == [], wait=60, what="the new one to be there as well")
             self.assertEqual(os.stat(path).st_ino, had)
             self.assertEqual([u["path"] for u in self.recognition()["unclear"]], [os.path.dirname(path)])
-            self.assertEqual([n for n in self.news() if "took the place of" in n], [])
+            self.assertEqual([n for n in self.news() if "replaced and deleted" in n], [])
             self.api("DELETE", "/api/titles/{}?files=delete".format(t["id"]))
             os.remove(path)
             self.api("POST", "/api/recognition", {"do": "go"})
@@ -190,7 +190,7 @@ class Choosing(Copies):
         # And now nothing any more.
         self.api("DELETE", "/api/orders/{}?then=stop".format(two["id"]))
         self.never(lambda: self.orders()["now"], wait=3)
-        self.assertEqual((self.units(id)[""]["status"], self.units(id)[""]["said"]), ("unwanted", "You let it go."))
+        self.assertEqual((self.units(id)[""]["status"], self.units(id)[""]["said"]), ("unwanted", "Removed"))
         self.eventually(lambda: not self.usenet.queue())
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "all"})
         self.assertEqual(self.eventually(lambda: self.orders()["now"])[0]["title"]["id"], id)
@@ -200,11 +200,11 @@ class Sizes(Copies):
     """How large a copy may be. The show is listed with 28 minutes an episode, so about 3 GB an hour is 1.4 GB."""
     def setUp(self):
         super().setUp()
-        self.world("posts", title="kettle-and-co", sites=[])
+        self.mock("posts", title="kettle-and-co", sites=[])
 
     def post(self, ending, mb, look=1080, **more):
         """Another upload of the last episode of the first season."""
-        return self.world("posts/new", name="Kettle.and.Co.S01E08." + ending, title="kettle-and-co", group="REEDS", units=["kettle-and-co/s01e08"], bytes=mb * 1000000, look=look, **more)
+        return self.mock("posts/new", name="Kettle.and.Co.S01E08." + ending, title="kettle-and-co", group="REEDS", units=["kettle-and-co/s01e08"], bytes=mb * 1000000, look=look, **more)
 
     def have(self, episodes, minutes, look):
         """Videos of the first season that were there before."""
@@ -228,14 +228,14 @@ class Sizes(Copies):
         id = self.ask_for("kettle-and-co", want="none")
         unit = self.eventually(lambda: self.units(id).get("1x08"))["id"]
         said = lambda: [(x["name"].split("S01E08.")[1], x["verdict"], x["said"]) for x in self.offers(unit)["offers"]]
-        far = [("1080p.WEB.x265-CLIP", "no", "At 90 MB it is too small to look good."), ("1080p.BluRay.x264-DISC", "no", "At 40 GB it is bigger than you want.")]
-        soft = [("720p.WEB.h264-REEDS", "fine", "Only 720p, which will do. It is a bit bigger than you like."), ("480p.WEB.h264-REEDS", "fine", "Only SD, which will do.")]
+        far = [("1080p.WEB.x265-CLIP", "no", "Too small"), ("1080p.BluRay.x264-DISC", "no", "Too large")]
+        soft = [("720p.WEB.h264-REEDS", "fine", "Only 720p · Slightly larger"), ("480p.WEB.h264-REEDS", "fine", "Only SD")]
         now = said()
-        self.assertEqual((now[:4], sorted(now[4:])), ([("1080p.WEB.x265-REEDS", "best", "1080p, as you chose."), ("1080p.WEB.h264-REEDS", "fine", "1080p, as you chose. It is a bit bigger than you like.")] + soft, sorted(far)))
+        self.assertEqual((now[:4], sorted(now[4:])), ([("1080p.WEB.x265-REEDS", "best", ""), ("1080p.WEB.h264-REEDS", "fine", "Slightly larger")] + soft, sorted(far)))
         # Four others of the season are here and run for 41 minutes.
         self.have(range(1, 5), 41, 1080)
         now = self.eventually(lambda: said()[0][0] == "1080p.WEB.h264-REEDS" and said(), wait=60, what="the one that is right for 41 minutes to be the best")
-        self.assertEqual(now[:2], [("1080p.WEB.h264-REEDS", "best", "1080p, as you chose."), ("1080p.WEB.x265-REEDS", "fine", "1080p, as you chose.")])
+        self.assertEqual(now[:2], [("1080p.WEB.h264-REEDS", "best", ""), ("1080p.WEB.x265-REEDS", "fine", "")])
         self.assertEqual([n[0] for n in now[2:4]], ["720p.WEB.h264-REEDS", "480p.WEB.h264-REEDS"])
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": unit})
         self.assertEqual(self.ready(id, "1x08")["file"]["look"], "1080p")
@@ -243,9 +243,9 @@ class Sizes(Copies):
         self.assertEqual(len(self.usenet.given()), 1)
 
     def test_a_season_that_is_a_bit_too_large_is_taken_when_there_is_nothing_nearer(self):
-        for p in self.world("posts?title=kettle-and-co"):
+        for p in self.mock("posts?title=kettle-and-co"):
             if ".S01.1080p.WEB" in p["name"] or ".S01.720p" in p["name"]:
-                self.world("posts/" + p["id"], sites=["newznab"], bytes=8 * (2500 if "1080p" in p["name"] else 600) * 1000000)
+                self.mock("posts/" + p["id"], sites=["newznab"], bytes=8 * (2500 if "1080p" in p["name"] else 600) * 1000000)
         id = self.ask_for("kettle-and-co", want="season", season=1)
         self.eventually(lambda: [u["file"]["look"] for k, u in self.units(id).items() if k.startswith("1x") and u["status"] == "here"] == ["1080p"] * 8, wait=60)
         self.assertEqual(len(self.usenet.given()), 1, self.usenet.given())
@@ -255,48 +255,48 @@ class Sizes(Copies):
         self.have([7, 8], 28, 720)
         self.post("1080p.WEB.x265-REEDS", 600)
         self.post("1080p.WEB.h264-REEDS", 2500)
-        self.world("clock", advance="4h")
+        self.mock("clock", advance="4h")
         unit = self.known("1x08")["id"]
         # Whoever asks for another copy may have either.
         self.assertEqual({x["verdict"] for x in self.offers(unit)["offers"]}, {"best", "fine"})
         self.never(lambda: self.orders()["now"] or self.api("GET", "/api/suggestions")["suggestions"], wait=3)
         self.assertEqual(self.usenet.given(), {})
         self.post("1080p.WEB.h264-RIGHT", 1400)
-        self.world("clock", advance="4h")
+        self.mock("clock", advance="4h")
         self.eventually(lambda: self.known("1x08")["file"]["look"] == "1080p", wait=60)
         self.assertEqual([n for n in self.usenet.given() if "RIGHT" not in n], [])
-        self.world("clock", advance="4h")
+        self.mock("clock", advance="4h")
         self.never(lambda: self.orders()["now"], wait=3)
 
     def test_on_the_evening_it_airs_the_right_one_has_a_few_hours_to_come(self):
-        self.world("posts", title="tidewater-office", sites=[])
+        self.mock("posts", title="tidewater-office", sites=[])
         id = self.ask_for("tidewater-office", want="new")
         coming = self.eventually(lambda: [k for k, u in self.units(id).items() if u["status"] == "not_out"])[0]
         episode = "tidewater-office/s{:02d}e{}".format(int(coming.split("x")[0]), coming.split("x")[1])
         # It airs in a quarter of an hour. An hour later there is one, and it is a bit larger than they like.
-        self.world("clock", advance="75m")
-        self.world("posts/new", name="The.Tidewater.Office.S{:02d}E{}.1080p.WEB.H264-REEDS".format(int(coming.split("x")[0]), coming.split("x")[1]), title="tidewater-office", group="REEDS", units=[episode], bytes=4000000000)
-        self.world("clock", advance="15m")
-        u = self.eventually(lambda: "bigger" in (self.units(id)[coming]["said"] or "") and self.units(id)[coming], wait=40)
-        self.assertIn("will do if nothing better comes. It is a bit bigger than you like.", u["said"])
+        self.mock("clock", advance="75m")
+        self.mock("posts/new", name="The.Tidewater.Office.S{:02d}E{}.1080p.WEB.H264-REEDS".format(int(coming.split("x")[0]), coming.split("x")[1]), title="tidewater-office", group="REEDS", units=[episode], bytes=4000000000)
+        self.mock("clock", advance="15m")
+        u = self.eventually(lambda: "Slightly larger" in (self.units(id)[coming]["said"] or "") and self.units(id)[coming], wait=40)
+        self.assertIn("Slightly larger, waiting for better", u["said"])
         self.never(lambda: self.orders()["now"], wait=2)
-        self.world("clock", advance="110m")
+        self.mock("clock", advance="110m")
         self.assertEqual(self.ready(id, coming)["file"]["look"], "1080p")
 
 
 class Better(Fetching):
     def test_a_repair_is_suggested_and_replaces_nothing_unasked(self):
-        self.world("posts", title="copperwing", words="repack", trouble="dead")
+        self.mock("posts", title="copperwing", words="repack", trouble="dead")
         id = self.ask_for("copperwing")
         self.ready(id)
         had = self.on_disk(self.films)
         old = os.stat(os.path.join(self.films, had[0])).st_ino
         name = self.eventually(lambda: [x["name"] for x in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if x["verdict"] == "here"])[0]
-        self.world("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
-        self.world("clock", advance="4h")
+        self.mock("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
+        self.mock("clock", advance="4h")
         s = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"], wait=30)
         self.assertEqual((len(s), s[0]["title"]["id"], s[0]["now"]["look"], s[0]["then"]["look"]), (1, id, "1080p", "1080p"))
-        self.assertIn("repaired", s[0]["said"])
+        self.assertEqual(s[0]["said"], "Repaired version")
         self.never(lambda: self.orders()["now"], wait=2)
         self.api("POST", "/api/suggestions/{}".format(s[0]["id"]), {"do": "yes"})
         self.eventually(lambda: self.on_disk(self.films) == had and os.stat(os.path.join(self.films, had[0])).st_ino != old, wait=40)
@@ -307,23 +307,23 @@ class Better(Fetching):
         self.api("PUT", "/api/advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": None, "replace_by_itself": True})
         self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "720p", "size": "standard"}})
         for g in ("HARBR", "CRUMB", "LANTRN", "MOSSY"):
-            self.world("posts", title="slow-thunder", group=g, trouble="dead")
+            self.mock("posts", title="slow-thunder", group=g, trouble="dead")
         id = self.ask_for("slow-thunder")
         self.assertEqual(self.ready(id, wait=90)["file"]["look"], "720p")
         self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
-        self.world("posts/new", name="Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
-        self.world("clock", advance="4h")
+        self.mock("posts/new", name="Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
+        self.mock("clock", advance="4h")
         self.eventually(lambda: self.units(id)[""]["file"]["look"] == "1080p", wait=60)
         self.eventually(lambda: len(self.on_disk(self.films)) == 1)
         self.assertEqual(self.api("GET", "/api/suggestions")["suggestions"], [])
         # A repair of the very same thing is one as well, and once it is here it is no better than itself.
-        self.world("posts/new", name="Slow.Thunder.2013.REPACK.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
-        self.world("clock", advance="4h")
-        found = lambda: len([n for n in self.news() if "Slow Thunder was found" in n])
+        self.mock("posts/new", name="Slow.Thunder.2013.REPACK.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
+        self.mock("clock", advance="4h")
+        found = lambda: len([n for n in self.news() if "Slow Thunder: found" in n])
         self.eventually(lambda: found() == 3, wait=60)
         self.eventually(lambda: self.orders()["now"] == [], wait=30)
         for _ in range(2):
-            self.world("clock", advance="4h")
+            self.mock("clock", advance="4h")
             self.never(lambda: found() > 3, wait=3)
 
 

@@ -1,4 +1,4 @@
-/// Deciding which title and which units a name means. Sure, or ask: see "Numbering" in docs/architecture.md.
+/// Deciding which title and which units a name means.
 namespace parse
 
 /// Every answer says why, in words for a person. `told`: the episode's name, its day or the day it was posted says the
@@ -11,12 +11,13 @@ namespace parse
 /// `says` is what the name says in its own numbers. `units` is empty when we do not know which it means.
 @derive(Eq, Show) pub struct Guess { title: u64, units: Vec<u64>, says: Says }
 
-pub const NO_EPISODES: str = "the title fits, but its episodes are not known yet"
+pub const NO_EPISODES: str = "Episode list not loaded yet"
 /// Nothing else is unclear about it: whoever knows how its people count knows which episode it is.
-pub const TWO_WAYS: str = "the ways this show is counted disagree about which episode it is"
-priv const NAME_APART: str = "number and episode name do not belong together"
-/// Whether all that is unclear are the words behind the number. Whoever knows how the others of a season are named knows better.
-pub fn is_about_name(why: str) -> bool { why == NAME_APART || why.contains(" behind the number ") }
+pub const TWO_WAYS: str = "Episode number is ambiguous"
+priv const NAME_APART: str = "Name and number are different episodes"
+priv const AFTER_NUMBER: str = " after the episode number"
+/// Whether all that is unclear are the words after the number. Whoever knows how the others of a season are named knows better.
+pub fn is_about_name(why: str) -> bool { why == NAME_APART || why.ends_with(AFTER_NUMBER) }
 
 /// What one title could make of a name.
 @derive(Eq, Show) priv enum Ruling { Out { why: str }, In { case: Case } }
@@ -41,7 +42,7 @@ pub fn Known.fit(k: Known, name: Read) -> Fit {
         hits_at(k, words, start, mut hits)
     }
     if hits.is_empty() {
-        return .No { why: "no title we know starts like this" }
+        return .No { why: "Title not recognised" }
     }
     let cases: Vec<Case> = []
     let nearest = ""
@@ -56,7 +57,7 @@ pub fn Known.fit(k: Known, name: Read) -> Fit {
                 let c = case.clone()
                 let odd = before_title(k, words, hit, c.backed)
                 if !odd.is_empty() {
-                    say(mut c, "“$odd” stands before the title")
+                    say(mut c, "Unexpected “$odd” before the title")
                 }
                 cases.push(move c)
             }
@@ -94,7 +95,7 @@ pub fn Known.fit(k: Known, name: Read) -> Fit {
     maybe.truncate(MOST_GUESSES)
     let rival = cases.find_index { c => c.title != best.title && rivals(c, best) }
     if rival is .Some(r) {
-        return .Unsure { maybe, why: "it could be ${full_name(k.titles[best.title])} or ${full_name(k.titles[cases[r].title])}" }
+        return .Unsure { maybe, why: "${full_name(k.titles[best.title])} or ${full_name(k.titles[cases[r].title])}" }
     }
     if !best.doubt.is_empty() {
         return .Unsure { maybe, why: best.doubt }
@@ -254,7 +255,7 @@ priv fn film(k: Known, name: Read, hit: Hit) -> Ruling {
     let stop = first_technical(words, hit.to)
     for i in hit.to..stop {
         if stated(word(words, i)) is .Some(_) {
-            return .Out { why: "it is an episode, and ${t.name} is a film" }
+            return .Out { why: "Episode, not a film" }
         }
     }
     let case = Case { title: hit.key.title, readings: [Reading { units: t.units.map { u => u.id }, missing: [] }], words: hit.to - hit.from, main: hit.key.main && !hit.key.loose }
@@ -262,45 +263,45 @@ priv fn film(k: Known, name: Read, hit: Hit) -> Ruling {
     let extra = before_year(words, hit.to, at)
     if at == stop {
         if !extra.is_empty() || hit.key.words < 2 && stop > hit.to {
-            return .Out { why: "“$extra” stands behind the title, and there is no year" }
+            return .Out { why: if extra.is_empty() { "No year in the name" } else { "No year, unexpected “$extra” after the title" } }
         }
-        case.doubt = "the name gives no year"
+        case.doubt = "No year in the name"
         return .In(case)
     }
     if t.units.is_empty() {
-        case.doubt = "we know nothing about this film yet"
+        case.doubt = "Film details not loaded yet"
         return .In(case)
     }
     let said = year_at(words, at) ?? 0
     let .Some(own) = t.year else {
-        case.doubt = "we do not know which year this film is from"
+        case.doubt = "Release year unknown"
         return .In(case)
     }
     let apart = if said > own { said - own } else { own - said }
     let twin = t.has_namesake || hit.key.shared
     if apart > 1 {
-        return .Out { why: "it is from $said, and ${t.name} is from $own" }
+        return .Out { why: "From $said, ${t.name} is from $own" }
     }
     if name.extras || name.sample {
-        return .Out { why: "it is something that goes with the film, not the film" }
+        return .Out { why: "Extra, not the film" }
     }
     if !extra.is_empty() {
         if apart > 0 || hit.key.words < 2 {
-            return .Out { why: "“$extra” stands between the title and the year, so it is probably another film" }
+            return .Out { why: "Probably another film, “$extra” is in the title" }
         }
-        case.doubt = "title and year fit, but “$extra” stands between them"
+        case.doubt = "Unexpected “$extra” before the year"
         return .In(case)
     }
     let behind = behind_year(words, at + 1, stop)
     if !behind.is_empty() {
-        case.doubt = "title and year fit, but “$behind” stands behind them"
+        case.doubt = "Unexpected “$behind” after the year"
         return .In(case)
     }
     case.backed = apart == 0
     if apart > 0 && twin {
-        case.doubt = "the year is off by one, and another film has the same name"
+        case.doubt = "Year off by one, and another film has this name"
     }
-    case.why = if apart == 0 { "title and year fit" } else { "the title fits, and the year is off by one" }
+    case.why = if apart == 0 { "Title and year match" } else { "Title matches, year off by one" }
     .In(case)
 }
 
@@ -348,14 +349,14 @@ priv fn show(k: Known, name: Read, hit: Hit) -> Ruling {
     let t = k.titles[hit.key.title]
     let m = marker(words, hit.to)
     if m.says is .Nothing {
-        return .Out { why: "it names ${t.name}, but no episode, season or day" }
+        return .Out { why: "No episode, season or day in the name" }
     }
     let b = between(k, words, hit.to, m.at, hit.key.title)
     if !b.other.is_empty() {
-        return .Out { why: "“${b.other}” stands between the title and the episode, so it is probably another show" }
+        return .Out { why: "Probably another show, “${b.other}” is in the title" }
     }
     if m.says is .Numbers { season: .None, marked: false, .. } && b.season is .None && !t.numberings.any({ n => !n.seasons }) {
-        return .Out { why: "it has only a bare number, and ${t.name} is not counted that way" }
+        return .Out { why: "No season in the name" }
     }
     let season = match m.says {
         .Episodes { season, .. } => Option.Some(season),
@@ -366,40 +367,40 @@ priv fn show(k: Known, name: Read, hit: Hit) -> Ruling {
     let case = Case { title: hit.key.title, says: m.says.clone(), words: hit.to - hit.from, main: hit.key.main && !hit.key.loose }
 
     if name.sample {
-        return .Out { why: "it is a sample, not the episode" }
+        return .Out { why: "Sample" }
     }
     // Year and country: a wrong one means another show, and a right one tells it from its namesakes.
     if hit.key.said {
         case.backed = true
     } else if hit.key.must && (hit.key.year is .Some(_) && b.year != hit.key.year || !hit.key.country.is_empty() && b.country != hit.key.country && !(b.country.is_empty() && b.year is .Some(_) && b.year == t.year)) {
-        return .Out { why: "that name only means ${full_name(t)} with its year or country" }
+        return .Out { why: "No year or country in the name" }
     }
     if b.year is .Some(y) {
         match year_fits(t, hit.key, y, season) {
             .Exact => case.backed = true,
-            .Close if hit.key.shared || t.has_namesake => case.doubt = "the year is close, but another show has the same name",
+            .Close if hit.key.shared || t.has_namesake => case.doubt = "Year off by one, and another show has this name",
             .Close => {}
-            .No => return .Out { why: "the year $y does not fit ${full_name(t)}" },
+            .No => return .Out { why: "Year $y does not match ${full_name(t)}" },
         }
     }
     if !b.country.is_empty() {
         if b.country == t.country || b.country == hit.key.country || t.aliases.any({ a => a.country == b.country }) {
             case.backed = true
         } else if t.country.is_empty() && hit.key.country.is_empty() {
-            case.doubt = "it says ${b.country}, and we do not know where ${t.name} is from"
+            case.doubt = "From ${b.country}, country of ${t.name} unknown"
         } else {
-            return .Out { why: "it is the one from ${b.country}, and ${t.name} is not" }
+            return .Out { why: "Version from ${b.country}" }
         }
     } else if !hit.key.country.is_empty() && !hit.key.must && !case.backed {
-        case.doubt = "it does not say which country's ${t.name} it is"
+        case.doubt = "No country in the name"
     }
 
     if m.says is .Episodes { .. } | .Seasons { .. } && b.season is .Some(_) && b.season != season {
-        say(mut case, "it names two different seasons")
+        say(mut case, "Two different seasons in the name")
     }
     settle(k, name, hit.key, m, b, season, mut case)
     if (hit.key.shared || t.has_namesake) && !case.backed && (case.doubt.is_empty() || case.doubt == NO_EPISODES) {
-        case.doubt = "another show is called ${t.name} too, and the name has no year or country"
+        case.doubt = "Another show has this name, and no year or country is given"
     }
     .In(case)
 }
@@ -462,19 +463,19 @@ priv fn airs(t: Title, unit: u64) -> Option<Day> {
 /// Tries every way the show is counted, and lets days and names decide between them.
 priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Option<u32>, mut case: Case) {
     let t = k.titles[key.title]
-    let doubt = if !m.unclear.is_empty() { m.unclear.clone() } else if !b.number.is_empty() { "the ${b.number} behind the title could be a season or another show" } else if !b.part.is_empty() { "it counts from ${b.part}" } else { "" }
+    let doubt = if !m.unclear.is_empty() { m.unclear.clone() } else if !b.number.is_empty() { "“${b.number}” may be a season or another show" } else if !b.part.is_empty() { "Counted from ${b.part}" } else { "" }
     if case.says is .Numbers { season: .None, numbers, marked } && season is .Some(_) {
         case.says = .Numbers { season, numbers: numbers.clone(), marked }      // the title or the words behind it said so
     }
     if t.units.is_empty() || t.numberings.all({ n => n.spots.is_empty() }) {
         let special = match m.says {
-            .Odd { what } => "$what is not one of the numbered episodes",
-            .Episodes { episodes, .. } if episodes.contains(0) => "episode 0 is a special",
-            .Numbers { numbers, .. } if numbers.contains(0) => "number 0 is a special",
+            .Odd { what } => "$what is not a numbered episode",
+            .Episodes { episodes, .. } if episodes.contains(0) => "Episode 0 is a special",
+            .Numbers { numbers, .. } if numbers.contains(0) => "Number 0 is a special",
             _ => "",
         }
         let two_ways = m.says is .Numbers { marked: false, .. } && (season ?? 1) > 1
-        for why in [special, doubt, if two_ways { "its number could count from the season or from the first episode" } else { "" }, if key.season is .Some(_) && key.season != season { conflict(key.season, season) } else { "" }, NO_EPISODES] {
+        for why in [special, doubt, if two_ways { "Number may count from the season or the first episode" } else { "" }, if key.season is .Some(_) && key.season != season { conflict(key.season, season) } else { "" }, NO_EPISODES] {
             if !why.is_empty() {
                 say(mut case, why)
             }
@@ -501,7 +502,7 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
                 if only_season(t) is .Some(s) {
                     by_season(t, s, numbers, mut readings)
                 } else if readings.is_empty() {
-                    say(mut case, "it gives no season")
+                    say(mut case, "No season in the name")
                 }
             }
         }
@@ -521,17 +522,17 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
                 }
             }
             if readings.is_empty() {
-                say(mut case, "no episode was shown that day")
+                say(mut case, "No episode aired that day")
             }
             case.backed = case.backed || readings.len() == 1
             case.told = readings.len() == 1
         }
         .Everything => {
             readings.push(Reading { units: t.units.map { u => u.id }, missing: [] })
-            say(mut case, "it holds everything up to some point, and does not say which")
+            say(mut case, "Unknown number of episodes")
             case.pack = true
         }
-        .Odd { what } => say(mut case, "$what is not one of the numbered episodes"),
+        .Odd { what } => say(mut case, "$what is not a numbered episode"),
         .Nothing => {}
     }
     drop_poorer(mut readings)
@@ -540,7 +541,7 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
     let ways = readings.len()
     readings.retain { r => !r.units.is_empty() }
     if readings.is_empty() {
-        say(mut case, "that is not in the list of episodes")
+        say(mut case, "Not in the episode list")
         return
     }
     case.readings = readings.clone()
@@ -552,12 +553,12 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
         say(mut case, doubt)
     }
     if ways > 1 {
-        say(mut case, if m.says is .Days(_) { "more than one episode fits that day" } else { TWO_WAYS })
+        say(mut case, if m.says is .Days(_) { "Several episodes aired that day" } else { TWO_WAYS })
     }
     if !readings[0].missing.is_empty() {
-        say(mut case, "${numbers_text(readings[0].missing)} is not in the list of episodes")
+        say(mut case, "Not in the episode list: ${numbers_text(readings[0].missing)}")
     }
-    case.why = if settled.is_empty() { "title and ${if case.pack { "season" } else { "episode" }} fit" } else { settled }
+    case.why = if settled.is_empty() { "Title and ${if case.pack { "season" } else { "episode" }} match" } else { settled }
 }
 
 /// What is wrong with the words between a season and the technical part. A season comes in halves, discs and
@@ -573,7 +574,7 @@ priv fn behind_season(words: [Word], from: u64) -> str {
             // "S02-GRP", with nothing technical in between
             || to == file.to && i + 1 == to && gap(words, i) == "-"
     }
-    if odd.is_empty() { "" } else { "“$odd” stands behind the season, so it may not be the whole of it" }
+    if odd.is_empty() { "" } else { "May be incomplete, unexpected “$odd” after the season" }
 }
 
 /// What is wrong with the words right behind the number: they are about the episode, or they are the year or the
@@ -585,7 +586,7 @@ priv fn behind_episode(k: Known, name: Read, key: Key, from: u64, season: Option
         return ""
     }
     if name.extras {
-        return "it is about the episode, not the episode"
+        return "Extra, not the episode"
     }
     if to > from + 1 {
         return ""
@@ -593,15 +594,15 @@ priv fn behind_episode(k: Known, name: Read, key: Key, from: u64, season: Option
     let t = k.titles[key.title]
     let text = word(words, from)
     if year(text) is .Some(y) && year_fits(t, key, y, season) == .No {
-        return "the year $y behind the number does not fit ${full_name(t)}"
+        return "Unexpected year $y$AFTER_NUMBER"
     }
     if country_at(words, from) is .Some(c) && !t.country.is_empty() && c.code != t.country && c.code != key.country {
-        return "“$text” behind the number is not where ${t.name} is from"
+        return "Unexpected “$text”$AFTER_NUMBER"
     }
     ""
 }
 
-priv fn conflict(own: Option<u32>, said: Option<u32>) -> str { "the name means season ${own ?? 0}, and it says season ${said ?? 0}" }
+priv fn conflict(own: Option<u32>, said: Option<u32>) -> str { "Season ${own ?? 0} by name, ${said ?? 0} by number" }
 
 /// The first doubt is the one worth telling.
 priv fn say(mut case: Case, doubt: str) {
@@ -743,14 +744,14 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
         let fits: Vec<Reading> = [r.clone() for r in readings if r.units.any { u => called.contains(u) }]
         if fits.len() == 1 {
             if readings.len() > 1 {
-                settled = "the episode's name settles which one it is"
+                settled = "Matched by episode name"
             }
             case.backed = true
             case.told = true
             readings = fits
         } else if fits.is_empty() && called.len() == 1 && case.doubt.is_empty() && unlike(k, title, called[0], readings) {
             // Shows get renumbered, and then the number is from before or after. Names stay.
-            settled = "the number belongs to another episode in our list, but the episode's name is this one's"
+            settled = "Matched by episode name, number differs"
             case.backed = true
             case.told = true
             readings = [Reading { units: called.clone(), missing: [] }]
@@ -763,26 +764,26 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
         let fits: Vec<Reading> = [r.clone() for r in readings if r.units.any { u => airs(t, u) == .Some(day) }]
         if !fits.is_empty() {
             if readings.len() > fits.len() {
-                settled = "the day it was shown settles which one it is"
+                settled = "Matched by air date"
             }
             case.backed = true
             case.told = case.told || fits.len() == 1
             readings = fits
         } else if t.units.any({ u => u.airs == .Some(day) }) {
-            say(mut case, "number and day belong to different episodes")
+            say(mut case, "Number and air date are different episodes")
         }
     }
     if name.posted is .Some(posted) {
         let possible: Vec<Reading> = [r.clone() for r in readings if !r.units.any { u => days_after(airs(t, u), posted) < -2 }]
         if possible.is_empty() {
-            say(mut case, "it was posted before that episode was shown")
+            say(mut case, "Posted before the episode aired")
         } else {
             if possible.len() < readings.len() {
-                settled = "only one of the possible episodes had been shown when it was posted"
+                settled = "Matched by posting date"
             }
             readings = possible
             if m.says is .Numbers { season: .None, numbers, .. } && newer(t, numbers, posted) is .Some(u) && !readings[0].units.contains(u) {
-                say(mut case, "a newer episode with that number was shown just then")
+                say(mut case, "A newer episode has this number")
             }
             // A new episode is posted within days. That is as good as a year.
             let new = readings.len() == 1 && !readings[0].units.is_empty() && readings[0].units.all { u => days_after(airs(t, u), posted) <= 3 }

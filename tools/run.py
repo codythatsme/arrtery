@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The world and the server, side by side, until Ctrl-C. `./dev run` builds the server first and then comes here.
+"""The mock server and the server, side by side, until Ctrl-C. `./dev run` builds the server first and then comes here.
 
     --fresh   forget everything from last time (.dev/)
 
-ARRTERY_PORT and ARRTERY_WORLD_PORT choose other ports, ARRTERY_DEV another folder than .dev/. What the server prints is shown, and kept in
+ARRTERY_PORT and ARRTERY_MOCK_PORT choose other ports, ARRTERY_DEV another folder than .dev/. What the server prints is shown, and kept in
 out/logs/run-server.log. When it ends by itself it is started again, as launchd or systemd would.
 """
 import json
@@ -21,7 +21,7 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEV, LOGS = pathlib.Path(os.environ.get("ARRTERY_DEV", ROOT / ".dev")), ROOT / "out" / "logs"
 BIN = pathlib.Path(os.environ.get("ARRTERY_BIN", ROOT / "out" / "arrtery"))
-PORT, WORLD_PORT = int(os.environ.get("ARRTERY_PORT", 4747)), int(os.environ.get("ARRTERY_WORLD_PORT", 4748))
+PORT, MOCK_PORT = int(os.environ.get("ARRTERY_PORT", 4747)), int(os.environ.get("ARRTERY_MOCK_PORT", 4748))
 stopping = threading.Event()
 
 
@@ -65,7 +65,7 @@ def end(p):
 
 def what_setup_asks(base):
     """For somebody who opens it for the first time: what to type, and that none of it is real."""
-    with urllib.request.urlopen(base + "/world/", timeout=10) as r:
+    with urllib.request.urlopen(base + "/mock/", timeout=10) as r:
         s = json.load(r)["services"]
     say("""
 Open that and set it up, as you would at home. Nothing in it is real. When it asks for
@@ -78,12 +78,12 @@ Open that and set it up, as you would at home. Nothing in it is real. When it as
   or torrents    a Torznab site {torznab[address]}   key {torznab[key]}
                  qBittorrent {qbittorrent[address]}   name {qbittorrent[name]}   password {qbittorrent[password]}
   OpenSubtitles  {opensubtitles[name]}   password {opensubtitles[password]}
-More of this world: ./dev world, and docs/world.md. ./dev run --fresh begins again.
-""".format(media=DEV / "world" / "media", **s))
+More of this mock server: ./dev mock, and docs/mock-server.md. ./dev run --fresh begins again.
+""".format(media=DEV / "mock" / "media", **s))
 
 
 def main():
-    for port, name in ((PORT, "ARRTERY_PORT"), (WORLD_PORT, "ARRTERY_WORLD_PORT")):
+    for port, name in ((PORT, "ARRTERY_PORT"), (MOCK_PORT, "ARRTERY_MOCK_PORT")):
         if taken(port):
             sys.exit("port {} is taken, perhaps by another ./dev run. Stop that, or set {}.".format(port, name))
     if "--fresh" in sys.argv:
@@ -92,28 +92,28 @@ def main():
     (DEV / "home").mkdir(parents=True, exist_ok=True)
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: stopping.set())
-    world = start("world", [sys.executable, str(ROOT / "tools" / "world"), "--port", str(WORLD_PORT), "--home", str(DEV / "world"), "--lively", "--with", str(os.getpid())], os.environ, False)
+    mock = start("mock", [sys.executable, str(ROOT / "tools" / "mock"), "--port", str(MOCK_PORT), "--home", str(DEV / "mock"), "--lively", "--with", str(os.getpid())], os.environ, False)
     server = None
     try:
-        while not taken(WORLD_PORT):
-            if world.poll() is not None:
-                return "the world did not start. See out/logs/run-world.log"
+        while not taken(MOCK_PORT):
+            if mock.poll() is not None:
+                return "the mock server did not start. See out/logs/run-mock.log"
             if stopping.wait(0.05):
                 return 0
-        base = "http://127.0.0.1:{}".format(WORLD_PORT)
-        env = dict(os.environ, ARRTERY_HOME=str(DEV / "home"), ARRTERY_PORT=str(PORT), ARRTERY_WORLD=base, ARRTERY_CLOCK_FILE=str(DEV / "world" / "clock"), ARRTERY_MEDIA=str(DEV / "world" / "media"))
+        base = "http://127.0.0.1:{}".format(MOCK_PORT)
+        env = dict(os.environ, ARRTERY_HOME=str(DEV / "home"), ARRTERY_PORT=str(PORT), ARRTERY_MOCK=base, ARRTERY_CLOCK_FILE=str(DEV / "mock" / "clock"), ARRTERY_MEDIA=str(DEV / "mock" / "media"))
         env.pop("ARRTERY_ALLOW_REAL", None)
-        say("the world   {}/world".format(base))
+        say("the mock server   {}/mock".format(base))
         if not BIN.exists():
-            say("arrtery     is not built. Only the world is running.")
+            say("arrtery     is not built. Only the mock server is running.")
         else:
             say("arrtery     http://localhost:{}".format(PORT))
             what_setup_asks(base)
         say("Ctrl-C stops everything.")
         wait, began = 1, 0.0
         while not stopping.is_set():
-            if world.poll() is not None:
-                return "the world ended by itself. See out/logs/run-world.log"
+            if mock.poll() is not None:
+                return "the mock server ended by itself. See out/logs/run-mock.log"
             if BIN.exists() and (server is None or server.poll() is not None):
                 if server is not None:
                     server.copying.join(2)
@@ -124,7 +124,7 @@ def main():
                 began, server = time.monotonic(), start("server", [str(BIN)], env, True)
             stopping.wait(0.2)
     finally:
-        for p in (server, world):
+        for p in (server, mock):
             end(p)
             if p:
                 p.copying.join(5)   # Python aborts when it ends while a thread is still writing to the screen

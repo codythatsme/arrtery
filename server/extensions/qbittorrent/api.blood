@@ -31,10 +31,10 @@ fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, path: str, kind: 
         if c.has_key() { headers.push(say("Authorization", "Bearer ${c.secret}")) } else if cookie != "" { headers.push(say("Cookie", cookie)) }
         let a = c.send(arrtery.Ask { method: method.clone(), url: "${c.base}/api/v2/$path", headers, body: body.clone(), most: 134_217_728, trust: c.trust.clone(), changes: method != "GET" })?
         if a.status == 401 || a.status == 403 {
-            if c.has_key() { fail arrtery.Snag { cause: .Login, said: "qBittorrent does not accept this API key. There is only one at a time: it is under Options, Web UI, and a new one ends the old one." } }
-            if a.status == 401 { fail arrtery.Snag { cause: .Setup, said: "qBittorrent turns arrtery away because of the name in the address, “${c.host}”. Add that name under Options, Web UI, “Server domains”, or use its number." } }
+            if c.has_key() { fail arrtery.Snag { cause: .Login, said: "qBittorrent rejects this API key. Copy it from Options, Web UI." } }
+            if a.status == 401 { fail arrtery.Snag { cause: .Setup, said: "qBittorrent rejects the host name “${c.host}”. Add it under Options, Web UI, “Server domains”, or use the IP address." } }
             if turn == 1 { sign_in(c, memory)?; continue }
-            fail arrtery.Snag { cause: .Setup, said: "qBittorrent lets arrtery sign in and has forgotten it at the next question. Something between the two may be taking the cookies out." }
+            fail arrtery.Snag { cause: .Setup, said: "qBittorrent sign-in does not last. A proxy may be removing cookies." }
         }
         return a
     }
@@ -42,7 +42,7 @@ fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, path: str, kind: 
 }
 fn Client.send(c: Client, ask: arrtery.Ask) -> arrtery.Answer needs { arrtery.Web } fails { arrtery.Snag } {
     try { arrtery.Web.send(ask)? } catch { arrtery.Snag { cause, said, until } => {
-        if said.contains("sha256//") { fail arrtery.Snag { cause, said: "$said. If this is your own qBittorrent, copy that into “Trust this certificate” here, all of it from sha256 to =", until } }
+        if said.contains("sha256//") { fail arrtery.Snag { cause, said: "$said. If it is yours, copy sha256… into “Trust this certificate”.", until } }
         fail arrtery.Snag { cause, said, until }
     } }
 }
@@ -55,14 +55,14 @@ fn sign_in(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.s
     let now = std.sys.Clock.now()
     let before = memory.with { mut m => m.still_refused(now) }
     if before is .Some(s) { fail s.clone() }
-    if c.secret == "" { fail arrtery.Snag { cause: .Login, said: "qBittorrent wants a name and a password." } }
+    if c.secret == "" { fail arrtery.Snag { cause: .Login, said: "qBittorrent needs a name and password." } }
     let a = c.send(arrtery.Ask { method: "POST", url: "${c.base}/api/v2/auth/login", headers: [say("Referer", c.base), say("Content-Type", AS_FORM)], body: form([say("username", c.name), say("password", c.secret)]), trust: c.trust.clone(), changes: false })?
     let words = std.text.from_utf8_lossy(a.body.view_of()[0..std.num.min(a.body.len(), 200)]).trim()
     let no: Option<arrtery.Snag> = match a.status {
         204 => .None
         200 => if words.starts_with("Ok") { .None } else if words.starts_with("Fail") { .Some(wrong_word()) } else { .Some(c.stranger()) }
         401 => .Some(wrong_word())
-        403 => .Some(arrtery.Snag { cause: .Login, said: "qBittorrent has shut out everybody at this address for a while, after too many wrong tries to sign in. It listens again in an hour, or when it is started anew." })
+        403 => .Some(arrtery.Snag { cause: .Login, said: "qBittorrent blocks this address after wrong sign-ins. Wait an hour, or restart it." })
         404 | 405 => .Some(c.stranger())
         _ => fail c.trouble(a.status)
     }
@@ -74,9 +74,9 @@ fn sign_in(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.s
     let cookies = a.headers.filter({ h => std.text.eq_ignore_ascii_case(h.key, "set-cookie") }).map({ h => h.value.split(";")[0].trim() })
     memory.with { mut m => m.signed_in(std.text.join(cookies, "; ")) }
 }
-fn wrong_word() -> arrtery.Snag { arrtery.Snag { cause: .Login, said: "qBittorrent does not accept this name with this password." } }
-fn Client.stranger(c: Client) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "What answers at ${c.host} is not qBittorrent, or one that is older than 4.2. The address is that of its own web page, such as http://192.0.2.10:8080." } }
-fn Client.trouble(c: Client, status: u32) -> arrtery.Snag { arrtery.Snag { cause: .Offline, said: "qBittorrent has trouble of its own just now (error $status). It may be starting." } }
+fn wrong_word() -> arrtery.Snag { arrtery.Snag { cause: .Login, said: "qBittorrent: wrong name or password." } }
+fn Client.stranger(c: Client) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "That is not qBittorrent 4.2 or newer. Its address looks like http://192.0.2.10:8080." } }
+fn Client.trouble(c: Client, status: u32) -> arrtery.Snag { arrtery.Snag { cause: .Offline, said: "qBittorrent has a problem (error $status). It may be starting." } }
 
 fn get(c: Client, memory: std.sync.Mutex<Memory>, path: str) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
     let a = ask(c, memory, "GET", path, "", [])?

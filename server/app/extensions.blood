@@ -120,7 +120,7 @@ fn knock(part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside 
     }
 }
 
-fn unknown(part: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "This version of arrtery does not know $part." } }
+fn unknown(part: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "$part is not supported by this version" } }
 pub fn part_of(id: str) -> Option<arrtery.Part> { every_part().find({ p => p.id == id }) }
 
 /// Keeps a source for as long as its settings stay as they are: a layer remembers things between two questions, such as
@@ -141,7 +141,7 @@ fn hold_grabber(c: store.Linked, kit: arrtery.Kit, home: str, development: bool)
             // There is nothing to look at, and to be ready it would have to make its folder.
             if Looking.only() { provide { usenet.AtRest } { provide { NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }; return }
             let work = kit.setting(WORKPLACE)
-            provide { native.Benches(kit.home, work) } { provide { WithItsDisk(c.settings.lookup(WORKPLACE) ?? "", home), BenchOfTheWorld(work) } {
+            provide { native.Benches(kit.home, work) } { provide { WithItsDisk(c.settings.lookup(WORKPLACE) ?? "", home), MockServerBench(work) } {
                 provide { usenet.Usenet(kit, work) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
             } }
         }
@@ -173,7 +173,7 @@ pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts
 fn as_source(job: Job) -> Word needs { arrtery.Source } fails { arrtery.Snag } {
     match job { .Try => {
         let page = arrtery.Source.find(arrtery.Query { want: .Newest }, "")?
-        Word { title: arrtery.Source.title(), hints: if page.offers.is_empty() { ["It answers, and shows nothing at all. Check at the site that your account may use its API."] } else { [] } }
+        Word { title: arrtery.Source.title(), hints: if page.offers.is_empty() { ["The site returned nothing. Check that your account may use its API."] } else { [] } }
     } }
 }
 fn as_grabber(job: Job) -> Word needs { arrtery.Grabber } fails { arrtery.Snag } {
@@ -204,8 +204,8 @@ fn as_subtitles(job: Job) -> Word needs { arrtery.Subtitles } fails { arrtery.Sn
 fn as_notifier(job: Job) -> Word needs { arrtery.Notifier, Looking } fails { arrtery.Snag } {
     match job { .Try => {
         // The only way to see whether a message arrives is to send one.
-        if Looking.only() { return Word { hints: ["arrtery only looks for now, so it sent no message to try this out. It sends some as soon as it may do more."] } }
-        arrtery.Notifier.tell(arrtery.Note { subject: "arrtery can reach you", words: "This is how it will tell you things. You need not do anything.", weight: .Quiet })?
+        if Looking.only() { return Word { hints: ["Dry run: no test message sent"] } }
+        arrtery.Notifier.tell(arrtery.Note { subject: "arrtery can reach you", words: "Test message", weight: .Quiet })?
         Word {}
     } }
 }
@@ -255,7 +255,7 @@ fn reply_to(q: Question) -> Reply needs { arrtery.Catalogue } fails { arrtery.Sn
 pub layer Hurried(until: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock } {
     fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
         let now = std.sys.Clock.now()
-        if now + 50_000_000 > until { fail arrtery.Snag { cause: .Offline, said: "That took too long, so arrtery gave up." } }
+        if now + 50_000_000 > until { fail arrtery.Snag { cause: .Offline, said: "Timed out" } }
         arrtery.Web.send(arrtery.Ask { wait_ms: std.num.min(ask.wait_ms, (until - now) / 1_000_000), ..ask.clone() })?
     }
 }
@@ -269,7 +269,7 @@ pub layer HurriedLine(until: u64): arrtery.Line needs { arrtery.Line, std.sys.Cl
 }
 fn left_until(until: u64, wait_ms: u64) -> u64 needs { std.sys.Clock } fails { arrtery.Snag } {
     let now = std.sys.Clock.now()
-    if now + 50_000_000 > until { fail arrtery.Snag { cause: .Offline, said: "That took too long, so arrtery gave up." } }
+    if now + 50_000_000 > until { fail arrtery.Snag { cause: .Offline, said: "Timed out" } }
     std.num.min(wait_ms, (until - now) / 1_000_000)
 }
 
@@ -356,8 +356,8 @@ pub fn knock_within(seconds: u64, part: str, kit: arrtery.Kit, job: DoorJob) -> 
 /// In a container, or on another machine, the same folder has another name. arrtery finds out which by itself in most cases.
 fn folders_there(name: str) -> Vec<arrtery.Setting> {
     [
-        arrtery.Setting { key: "films$THERE", label: "What $name calls the folder with your films", help: "arrtery finds this out by itself, by the files that $name has. Fill it in only when it could not, or has it wrong. It may be /data/films." }
-        arrtery.Setting { key: "tv$THERE", label: "What $name calls the folder with your shows", help: "The same for your shows, such as /data/tv." }
+        arrtery.Setting { key: "films$THERE", label: "Films folder in $name", help: "Example: /data/films" }
+        arrtery.Setting { key: "tv$THERE", label: "Shows folder in $name", help: "Example: /data/tv" }
     ]
 }
 const THERE: str = "_there"

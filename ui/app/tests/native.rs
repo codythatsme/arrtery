@@ -20,7 +20,7 @@ impl Server {
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
         Server(child, line.trim().trim_end_matches('/').to_owned())
     }
-    /// Asks something of the pretend server itself, past the app.
+    /// Asks something of the mock server itself, past the app.
     fn dev(&self, what: &str, body: &str) -> String {
         let request = rune_http::Request::post(format!("{}/dev/{what}", self.1)).body(body.as_bytes().to_vec());
         String::from_utf8(rune_http::Client::new().send(&request).unwrap().read_to_end_limited(1 << 20).unwrap()).unwrap()

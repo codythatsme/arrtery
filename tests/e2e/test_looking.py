@@ -7,8 +7,8 @@ import unittest
 
 from harness import E2E, ROOT
 
-sys.path.insert(0, str(ROOT / "tools" / "world"))
-import video  # noqa: E402  the world's own way of making one
+sys.path.insert(0, str(ROOT / "tools" / "mock"))
+import video  # noqa: E402  the mock server's own way of making one
 
 
 class Looking(E2E):
@@ -17,8 +17,8 @@ class Looking(E2E):
             return db.execute(sql, values).fetchall()
 
     def move_in(self):
-        self.world("shelve", folder=self.films, titles=["slow-thunder", "copperwing", "two-moons", "harbour-nine-2025"])
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"])
+        self.mock("shelve", folder=self.films, titles=["slow-thunder", "copperwing", "two-moons", "harbour-nine-2025"])
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"])
         # Its name says 1080p, as whoever made it hoped. It is 720p inside, with subtitles in two languages.
         folder = os.path.join(self.films, "Marrow & Tin (2023)")
         os.makedirs(folder)
@@ -79,7 +79,7 @@ class Looking(E2E):
         self.move_in()
         films = self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films" and r["snag"]), what="the notice")
         self.assertEqual((films["there"], films["free_bytes"], films["snag"]["cause"]), (True, 42_000_000_000, "storage"))
-        self.assertEqual(films["snag"]["said"], "The disk with your films has 42 GB free. arrtery leaves 50 GB of it alone. Make some room, and it goes on by itself.")
+        self.assertEqual(films["snag"]["said"], "Disk for films is full: 42 GB free, 50 GB kept free")
         self.assertEqual(self.api("GET", "/api/folders")["films"]["said"], films["snag"]["said"])
         # Somebody makes room.
         self.server.env["ARRTERY_ROOM"] = "300"

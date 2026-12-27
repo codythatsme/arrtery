@@ -2,12 +2,12 @@
 namespace usenet
 
 /// What is there of downloads that are not finished, and the engine's own notes on orders.
-fn left_on_disk(disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>) -> str {
+fn left_on_disk(disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>) -> str {
     let all = std.sync.Shared.with_mutex(disk) { mut d => d.names().filter({ n => n.starts_with("Work/coming/") || (n.starts_with("Home/c1/") && !n.contains("k1-2")) }) }
     std.text.join(all.filter({ n => !n.contains("k1-2/") }), ", ")
 }
 /// Waits until it is that, and answers what it is then.
-fn until_left(disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, want: str) -> str needs { std.sys.Clock } {
+fn until_left(disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, want: str) -> str needs { std.sys.Clock } {
     for _ in 0..2_000 {
         if left_on_disk(disk) == want { break }
         std.sys.Clock.sleep(std.time.millis(100))
@@ -15,15 +15,15 @@ fn until_left(disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, want: 
     left_on_disk(disk)
 }
 /// Somebody else has these open, or lets go of all.
-fn has_open(disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, names: Vec<str>) { std.sync.Shared.with_mutex(disk) { mut d => { d.keeps = names.map({ n => (n.clone(), 1_000_000u64) }) } } }
+fn has_open(disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, names: Vec<str>) { std.sync.Shared.with_mutex(disk) { mut d => { d.keeps = names.map({ n => (n.clone(), 1_000_000u64) }) } } }
 
 /// One order comes in archives and is let go, while another that takes long keeps everybody at work. `open`: what somebody else has open
 /// all that time. Answers what is left when the first is done with, when they let go, and whether the other was still on its way.
 fn beside_another(files: Vec<(str, Vec<u8>)>, open: Vec<str>) -> (str, str, str, u64) needs { std.sys.Clock, std.tasks.Tasks } {
-    let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 50 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+    let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 50 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
     let (one, two) = std.sync.Shared.with_mutex(room) { mut r => (r.upload("p", files, 3_000, OLD), r.upload("q", [("slow.thunder.mkv", film(3_000_000, 2))], 1_000, OLD)) }
     has_open(disk, open)
-    let r: (str, str, str, u64) = provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { scope {
+    let r: (str, str, str, u64) = provide { News(room), arrtery.Bench.Mock(disk) } { provide { Usenet(servers([]), "/work") } { scope {
         let work = fork { arrtery.Grabber.work() }
         let r: (str, str, str, u64) = try {
             arrtery.Grabber.put(order_for("k1-1", one))?
@@ -75,7 +75,7 @@ test "files of which nobody needs more than the first piece are not kept open, s
 }
 
 /// Where a disk was taken away there is an empty folder. Whoever deletes something in it hears that it is not there, and that is fine.
-layer Emptied(disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>): arrtery.Bench needs { arrtery.Bench } {
+layer Emptied(disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>): arrtery.Bench needs { arrtery.Bench } {
     fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { if !(std.sync.Shared.with_mutex(disk) { mut d => d.away == .Some(at.shelf) }) { arrtery.Bench.remove(at)? } }
     ..
 }
@@ -83,11 +83,11 @@ layer Emptied(disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>): arrte
 fn of_k1() -> arrtery.Kit { arrtery.Kit { me: "k1", ..servers([]) } }
 test "what could not go goes in the next life, not before the disk is there, and what is not ours stays" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
-        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", cut_up(), 3_000, OLD) }
         has_open(disk, ["in/paper.lanterns.mkv.002"])
         let (theirs, seen): (str, Vec<str>) = ("Work/coming/c1/k2-1/in/slow.thunder.rar, Work/coming/c1/notes.txt", [])
-        let r = try { provide { News(room), arrtery.Bench.Pretend(disk) } {
+        let r = try { provide { News(room), arrtery.Bench.Mock(disk) } {
             for path in ["$COMING/c1/k2-1/in/slow.thunder.rar", "$COMING/c1/notes.txt"] { arrtery.Bench.close(arrtery.Bench.open(arrtery.Spot { shelf: .Work, path: path.clone() }, 500)?) }
             provide { Usenet(of_k1(), "/work") } { scope {
                 let work = fork { arrtery.Grabber.work() }
@@ -131,10 +131,10 @@ fn said_after(board: std.sync.Mutex<Board>, waits: Vec<i64>) -> Vec<bool> needs 
 }
 test "what cannot go for an hour is said once to whoever looks, and not any more when it is gone" {
     provide { std.sys.Clock.Test } {
-        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         has_open(disk, ["film.part"])
         let (said, words): (Vec<bool>, str) = ([], "")
-        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+        let r = try { provide { arrtery.Bench.Mock(disk) } {
             for i in 1..4u64 { arrtery.Bench.close(arrtery.Bench.open(coming("c1", "k1-1").below(IN).below("film.part$i.rar"), 160_000_000 / 1_000)?) }
             board.with { mut b => b.leaves("k1-1") }
             // A machine that slept for a day has not tried for a day.
@@ -195,9 +195,9 @@ test "nothing is taken from an order that needs it" {
 }
 test "when the disk refuses one log, no other order loses what is to be written, and nothing stays open" {
     provide { std.sys.Clock.Live } {
-        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let (first, held, logs) = (true, 9u64, Vec.new<bool>())
-        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+        let r = try { provide { arrtery.Bench.Mock(disk) } {
             for (n, id) in [(1u64, "a"), (2, "b")] {
                 let sheet = arrtery.Bench.open(coming("c1", id).below(IN).below("x.rar"), 900)?
                 board.with { mut b => {
@@ -235,16 +235,16 @@ fn lay_list(body: Vec<u8>) needs { arrtery.Bench } fails { arrtery.Snag } {
     arrtery.Bench.close(s)
 }
 /// What there is of it after one look.
-fn seen_of_lists(disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>) -> str needs { arrtery.Grabber } fails { arrtery.Snag } {
+fn seen_of_lists(disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>) -> str needs { arrtery.Grabber } fails { arrtery.Snag } {
     let jobs = arrtery.Grabber.look()?.jobs.len()
     "$jobs jobs, ${std.sync.Shared.with_mutex(disk) { mut d => d.names().count({ n => n.starts_with("Work/add/") }) }} lists"
 }
 test "a list that somebody put there by hand goes, also when the disk does not let go of it at once" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
-        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
         std.sync.Shared.with_mutex(disk) { mut d => { d.keeps = [("add/", 2)] } }
-        let said: str = provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { try { lay_list(body)?; seen_of_lists(disk)? } catch { arrtery.Snag { said, .. } => said.clone() } } }
+        let said: str = provide { News(room), arrtery.Bench.Mock(disk) } { provide { Usenet(servers([]), "/work") } { try { lay_list(body)?; seen_of_lists(disk)? } catch { arrtery.Snag { said, .. } => said.clone() } } }
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
         assert said == "1 jobs, 0 lists"
@@ -252,12 +252,12 @@ test "a list that somebody put there by hand goes, also when the disk does not l
 }
 test "a list that somebody put there by hand and still has open is fetched once, and holds nothing up" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
-        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
         let id = "hand-${std.hash.crc32(body)}"
         has_open(disk, ["add/"])
         let seen: Vec<str> = []
-        provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { scope {
+        provide { News(room), arrtery.Bench.Mock(disk) } { provide { Usenet(servers([]), "/work") } { scope {
             let work = fork { arrtery.Grabber.work() }
             try {
                 lay_list(body)?
@@ -281,7 +281,7 @@ test "a list that somebody put there by hand and still has open is fetched once,
 }
 test "one that failed is fetched again, though what there was of it cannot be deleted" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
-        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let bytes = film(60_000, 1)
         let body = std.sync.Shared.with_mutex(room) { mut r => {
             r.lacks.push(("", "p.0.7@news.example"))
@@ -313,10 +313,10 @@ test "what was open when the disk was in trouble is closed, also of an order tha
 }
 test "when its connection is taken away, one that cannot go keeps no others, and what is known of it stays until it is gone" {
     provide { std.sys.Clock.Live } {
-        let disk = std.sync.Shared.new_mutex(arrtery.PretendDisk.new())
+        let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
         has_open(disk, ["x.[a]/film.mkv"])
         let seen: Vec<str> = []
-        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+        let r = try { provide { arrtery.Bench.Mock(disk) } {
             for (n, id) in [(1u64, "a"), (2, "b")] {
                 write_kept("c1", Kept { id: id.clone(), title: "x", seq: n, stage: "done", folder: "x.[$id]" })?
                 for name in ["film.mkv", "film.srt"] { arrtery.Bench.close(arrtery.Bench.open(arrtery.Spot { shelf: .Work, path: "x.[$id]/$name" }, 5)?) }
@@ -335,9 +335,9 @@ test "when its connection is taken away, one that cannot go keeps no others, and
 }
 test "when its connection is taken away, what another arrtery fetches in the same folder stays" {
     provide { std.sys.Clock.Live } {
-        let disk = std.sync.Shared.new_mutex(arrtery.PretendDisk.new())
+        let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
         let seen: Vec<str> = []
-        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+        let r = try { provide { arrtery.Bench.Mock(disk) } {
             for (n, id) in [(1u64, "k1-1"), (2, "hand-5")] { write_kept("c1", Kept { id: id.clone(), title: "x", seq: n })? }
             // Of the second one nothing is written down any more, and it has our name. What was put there by hand has nobody's.
             for id in ["k1-1", "k1-7", "hand-5", "hand-6", "k2-1", "k11-1"] { arrtery.Bench.close(arrtery.Bench.open(coming("c1", id).below(IN).below("half.rar"), 5)?) }
@@ -364,10 +364,10 @@ fn about_to_be_placed(body: Vec<u8>, tries: u64) -> Kept needs { arrtery.Bench }
 }
 test "a finished folder that nobody was told of goes with its order" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
-        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
         let seen: Vec<str> = []
-        try { provide { News(room), arrtery.Bench.Pretend(disk) } {
+        try { provide { News(room), arrtery.Bench.Mock(disk) } {
             // It has its place, and arrtery ended so often that nobody looks at the order again.
             let k = about_to_be_placed(body, MOST_TRIES)?
             arrtery.Bench.close(arrtery.Bench.open(arrtery.Spot { shelf: .Work, path: "${k.folder}/film.mkv" }, 5)?)
@@ -388,14 +388,14 @@ test "a finished folder that nobody was told of goes with its order" {
         seen.push(std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") })
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
-        assert std.text.join(seen, "; ") == "failed Flaw.Unfit: arrtery ended several times while it was at it, so it leaves it alone.; false, 1 jobs; 0 jobs; "
+        assert std.text.join(seen, "; ") == "failed Flaw.Unfit: Skipped, caused crashes; false, 1 jobs; 0 jobs; "
     } }
 }
 fn place_while_let_go(board: std.sync.Mutex<Board>, k: Kept) needs { arrtery.Bench, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Snag } { provide { Impatient(board, k.id) } { provide { Patience.Endless, Written("c1", board, 1) } { let _ = mend_one("c1", k, board, 1)? } } }
 test "so it does when the order is let go in the moment in which the folder gets its place" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
-        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
-        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
+        let r = try { provide { arrtery.Bench.Mock(disk) } {
             let k = about_to_be_placed([], 1)?
             arrtery.Bench.remove(drawer("c1", k.id))?
             arrtery.Bench.close(arrtery.Bench.open(coming("c1", k.id).below(UNPACKED).below("film.mkv"), 5)?)

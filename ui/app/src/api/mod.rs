@@ -29,12 +29,12 @@ pub enum Failure {
 impl Failure {
     pub fn said(&self) -> String {
         match self {
-            Failure::Away => "arrtery is not answering. Check that it is running and that you are on the same network.".into(),
-            Failure::SignedOut => "You have been signed out. Sign in again to carry on.".into(),
-            Failure::No { said, .. } => said.clone(),
-            Failure::Garbled(_) => {
-                "arrtery sent something this page does not understand. Reload the page. If that does not help, update arrtery.".into()
+            Failure::Away => {
+                "arrtery is not responding. Check that the server is running and that you can reach it from this network.".into()
             }
+            Failure::SignedOut => "Signed out. Sign in again.".into(),
+            Failure::No { said, .. } => said.clone(),
+            Failure::Garbled(_) => "Unreadable answer. Reload the page, or update arrtery.".into(),
         }
     }
     /// The server knows of it and does not have it yet. That is nobody's trouble.
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(read::<Done>(None), Err(Failure::Away));
         assert_eq!(read::<Done>(reply(502, "<html>Bad gateway</html>")), Err(Failure::Away));
         assert_eq!(
-            read::<Done>(reply(401, r#"{"error":{"code":"signed_out","said":"Sign in first.","field":null}}"#)),
+            read::<Done>(reply(401, r#"{"error":{"code":"signed_out","said":"Not signed in","field":null}}"#)),
             Err(Failure::SignedOut)
         );
         assert_eq!(read::<Done>(reply(401, "")), Err(Failure::SignedOut));
@@ -203,6 +203,6 @@ mod tests {
         assert!(matches!(read::<Session>(reply(500, "oh no")), Err(Failure::Garbled(_))));
         let wrong = read::<Session>(reply(401, include_str!("../../../../contract/error.json"))).unwrap_err();
         assert_eq!(wrong.field(), Some("password"));
-        assert_eq!(wrong.said(), "That name and password do not go together.");
+        assert_eq!(wrong.said(), "Wrong name or password");
     }
 }

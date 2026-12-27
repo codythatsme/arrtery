@@ -26,8 +26,8 @@ const NOTHING: &str = r#"{"titles":[],"total":0,"here":0,"next":null,"unknown":0
 fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
     let stage = Stage::new(&[("GET /api/recognition", Says::File("recognition.first.json"))]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "412 of 1,596 recognised.");
-    see(&rt, "14 minutes left. You can close this page.");
+    see(&rt, "412 of 1,596 videos recognised");
+    see(&rt, "14 minutes left");
     press(&mut rt, "button", "Pause");
     assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap(), &json!({"do": "stop"}));
     let posters = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.path.contains("/wall/") && e.role == "listitem").count();
@@ -43,13 +43,14 @@ fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
     stage.say("GET /api/recognition", Says::Body(200, more.to_string()));
     rt.update(|m, _| m.heard(changed(r#""recognition""#)));
     settle(&mut rt);
-    see(&rt, "640 of 1,596 recognised.");
+    see(&rt, "640 of 1,596 videos recognised");
     assert_eq!(posters(&rt), before + 1);
 
     stage.say("GET /api/recognition", Says::File("recognition.json"));
     rt.update(|m, _| m.heard(changed(r#""recognition""#)));
     settle(&mut rt);
-    see(&rt, "Salt and Satellites is ready to watch.");
+    see(&rt, "Salt and Satellites");
+    assert!(!sees(&rt, "Ready to watch"));
 }
 
 #[test]
@@ -67,15 +68,10 @@ fn what_was_there_before_arrtery_came_is_not_called_new() {
         ("GET /api/recognition", Says::Body(200, known.to_string())),
     ]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "Your library is here.");
-    see(&rt, "From your library");
-    assert!(!sees(&rt, "ready to watch") && !sees(&rt, "New here"));
+    assert!(rt.elements().iter().any(|e| e.role == "list" && e.accessible_name.as_deref() == Some("From your library")));
+    assert!(!sees(&rt, "Ready to watch") && !rt.elements().iter().any(|e| e.text.as_deref() == Some("New")));
     // A video that does not say which episode it is would otherwise never be heard of.
-    press(
-        &mut rt,
-        "link",
-        "Kitchen for Strangers needs a word from you. One video in season 2 may be other episodes than their names say.",
-    );
+    press(&mut rt, "link", "Episode unclear. Season 2 of Kitchen for Strangers · 1 video");
     assert_eq!(rt.state.route, Route::Questions);
 }
 
@@ -100,7 +96,7 @@ fn a_whole_folder_is_left_alone_with_one_word() {
     see(&rt, "clip 0.mp4");
     known["unclear"] = json!([]);
     stage.say("GET /api/recognition", Says::Body(200, known.to_string()));
-    press(&mut rt, "button", "Leave the whole folder alone: Home videos");
+    press(&mut rt, "button", "Ignore all in \u{201c}Home videos\u{201d}");
     assert_eq!(sent(&stage, Method::Post).last().unwrap().body.as_ref().unwrap(), &json!({"never": true, "folder": true}));
     for i in 0..3 {
         assert!(!sees(&rt, &format!("clip {i}.mp4")));
@@ -111,9 +107,9 @@ fn a_whole_folder_is_left_alone_with_one_word() {
 fn unclear_folders_are_asked_about_one_at_a_time() {
     let stage = Stage::new(&[("GET /api/recognition", Says::File("recognition.first.json"))]);
     let mut rt = open(&stage, Route::Home);
-    press_starting(&mut rt, "link", "Nine titles need a word from you");
-    see(&rt, "Which film is this?");
-    see(&rt, "/media/films/Harbour Nine, 1 video");
+    press_starting(&mut rt, "link", "9 unidentified titles");
+    see(&rt, "Harbour Nine");
+    see(&rt, "/media/films/Harbour Nine · 1 video");
     // What the server says next has one question fewer.
     let mut rest = example("recognition.first.json");
     rest["unclear"].as_array_mut().unwrap().remove(0);
@@ -124,16 +120,16 @@ fn unclear_folders_are_asked_about_one_at_a_time() {
         (post.path.as_str(), post.body.unwrap()),
         ("/api/recognition/3", json!({"kind": "film", "ids": [{"key": "tmdb", "value": "9000050"}]}))
     );
-    see(&rt, "Harbour Nine it is.");
-    see(&rt, "Which show is this?");
-    assert_eq!(focus(&rt), "Which show is this?", "the next question has the keyboard");
+    see(&rt, "Saved");
+    see(&rt, "The Glass Parish");
+    assert_eq!(focus(&rt), "Unidentified title", "the next question has the keyboard");
 
-    press(&mut rt, "button", "Ask me later");
+    press(&mut rt, "button", "Later");
     see(&rt, "slow thndr");
     assert_eq!(sent(&stage, Method::Post).len(), 1, "putting it off is nobody's business but ours");
 
     stage.say("POST /api/recognition/9", no(503, "busy", "Not right now."));
-    press_starting(&mut rt, "button", "Leave slow thndr alone");
+    press_starting(&mut rt, "button", "Ignore slow thndr");
     see(&rt, "Not right now.");
     see(&rt, "slow thndr");
     assert_eq!(sent(&stage, Method::Post)[1].body.as_ref().unwrap(), &json!({"never": true}));
@@ -165,8 +161,8 @@ fn a_search_leads_on_to_everything_there_is_and_to_asking_for_it() {
     ]);
     let mut rt = open(&stage, Route::Library);
     search(&mut rt, "moth");
-    see(&rt, "“moth” is not in your library.");
-    see(&rt, "Everything there is");
+    see(&rt, "Not in your library");
+    see(&rt, "Other titles");
     // One we have says so, and leads to its own page.
     assert!(rt.elements().iter().any(|e| e.accessible_name.as_deref() == Some("The Lantern Keepers, 2024, Show. On its way")));
     press_starting(&mut rt, "link", "The Moth Department, 2025, Show. Not in your library");
@@ -177,22 +173,22 @@ fn a_search_leads_on_to_everything_there_is_and_to_asking_for_it() {
         1,
         "no poster is drawn from its name"
     );
-    see(&rt, "In 1080p, standard, about 39 GB.");
+    see(&rt, "1080p, standard · about 39 GB");
     press(&mut rt, "radio", "Season 2");
-    see(&rt, "In 1080p, standard, about 20 GB.");
-    press(&mut rt, "button", "Change how good it should look");
+    see(&rt, "1080p, standard · about 20 GB");
+    press(&mut rt, "button", "Change quality");
     press(&mut rt, "radio", "4K");
     press(&mut rt, "radio", "Small");
     stage.say("POST /api/titles", no(503, "busy", "Not right now."));
-    press(&mut rt, "button", "Get season 2");
+    press(&mut rt, "button", "Get The Moth Department");
     see(&rt, "Not right now.");
     stage.say("POST /api/titles", Says::File("asked.json"));
-    press(&mut rt, "button", "Get season 2");
+    press(&mut rt, "button", "Get The Moth Department");
     assert_eq!(
         sent(&stage, Method::Post).pop().unwrap().body.unwrap(),
         json!({"kind": "show", "ids": [{"key": "tvmaze", "value": "900044"}], "want": "season", "season": 2, "quality": {"look": "4k", "size": "small"}})
     );
-    see(&rt, "The Moth Department is on the list.");
+    see(&rt, "Added");
     assert_eq!(rt.state.route, Route::Title(31));
 }
 
@@ -200,8 +196,8 @@ fn a_search_leads_on_to_everything_there_is_and_to_asking_for_it() {
 fn a_film_is_asked_for_with_one_press_and_the_usual_look() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Found(Kind::Film, "tmdb:9000041".into()));
-    see(&rt, "In 1080p, best, about 21 GB.");
-    press(&mut rt, "button", "Get this film");
+    see(&rt, "1080p, best · about 21 GB");
+    press(&mut rt, "button", "Get Grandmother Versus the Moon");
     let body = sent(&stage, Method::Post).remove(0).body.unwrap();
     assert_eq!(body, json!({"kind": "film", "ids": [{"key": "tmdb", "value": "9000041"}], "want": "all"}), "what is as usual is not said");
 }
@@ -215,28 +211,35 @@ fn what_was_found_for_other_words_is_never_shown() {
     stage.say("GET /api/find", Says::Body(200, r#"{"looking":true,"found":[],"snag":null}"#.into()));
     search(&mut rt, "moths");
     assert!(!sees(&rt, "The Moth Department"));
-    see(&rt, "Looking through everything there is");
+    see(&rt, "Searching");
     stage.say("GET /api/find", Says::Nothing);
     search(&mut rt, "mothss");
-    see(&rt, "arrtery is not answering.");
+    see(&rt, "arrtery is not responding");
     // One letter is no question, and nobody outside is asked about it.
     let before = stage.asked.lock().unwrap().iter().filter(|a| a.path.starts_with("/api/find")).count();
     search(&mut rt, "m");
     assert_eq!(stage.asked.lock().unwrap().iter().filter(|a| a.path.starts_with("/api/find")).count(), before);
-    assert!(!sees(&rt, "Everything there is"));
+    assert!(!sees(&rt, "Other titles"));
+}
+
+/// Whether the radio button with this name is the chosen one.
+fn chosen(rt: &Runtime<Model>, name: &str) -> bool {
+    let tree = rt.accessibility_tree();
+    let (_, it) = tree.nodes.iter().find(|(_, n)| n.label() == Some(name)).unwrap_or_else(|| panic!("nothing is called {name:?}"));
+    format!("{:?}", it.toggled()) == "Some(True)"
 }
 
 #[test]
 fn how_much_of_a_show_is_one_choice_and_goes_back_when_refused() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Title(12));
-    see(&rt, "arrtery gets every episode, old and new.");
+    assert!(chosen(&rt, "All"));
     stage.say("POST /api/titles/12/want", no(503, "busy", "Not right now."));
-    press(&mut rt, "radio", "Nothing more");
+    press(&mut rt, "radio", "None");
     see(&rt, "Not right now.");
-    see(&rt, "arrtery gets every episode, old and new.");
+    assert!(chosen(&rt, "All"));
     stage.say("POST /api/titles/12/want", Says::File("done.json"));
-    press(&mut rt, "radio", "Only new episodes");
+    press(&mut rt, "radio", "New only");
     assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap(), json!({"want": "new"}));
 }
 
@@ -260,10 +263,10 @@ fn an_episode_unfolds_to_what_can_be_done_with_it() {
     let mut rt = open(&stage, Route::Title(12));
     assert!(!sees(&rt, "Try another copy"));
     press_starting(&mut rt, "button", "Episode 4, Undertow");
-    see(&rt, "1080p, 2.5 GB");
+    see(&rt, "1080p · 2.5 GB");
     see(&rt, "S02E04 - Undertow.mkv");
     press(&mut rt, "button", "Try another copy: episode 4");
-    see(&rt, "The one you have stays until it is here.");
+    see(&rt, "Searching");
     assert_eq!(sent(&stage, Method::Post)[0].path, "/api/units/1213/another");
     // The one that is being fetched can be stopped as well.
     press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
@@ -293,12 +296,11 @@ fn what_else_there_is_is_named_before_the_library_ends() {
         m.find();
     });
     settle(&mut rt);
-    see(&rt, "300 titles match");
-    see(&rt, "The Moth Department, Grandmother Versus the Moon,");
-    see(&rt, "are not in your library.");
-    assert!(!sees(&rt, "Everything there is"));
-    press(&mut rt, "button", "Show them");
-    see(&rt, "Everything there is");
+    see(&rt, "300 in your library");
+    see(&rt, "Not in your library: The Moth Department, Grandmother Versus the Moon");
+    assert!(!sees(&rt, "Other titles"));
+    press(&mut rt, "button", "Show other titles");
+    see(&rt, "Other titles");
     press_starting(&mut rt, "link", "The Moth Department, 2025");
     assert_eq!(rt.state.route, Route::Found(Kind::Show, "tvmaze:900044".into()));
 }
@@ -312,27 +314,27 @@ fn looking_for_one_episode_can_be_stopped() {
     let stage = Stage::new(&[("GET /api/titles/12", Says::Body(200, show.to_string()))]);
     let mut rt = open(&stage, Route::Title(12));
     press_starting(&mut rt, "button", "Episode 4, Undertow");
-    press(&mut rt, "button", "Stop looking: episode 4");
+    press(&mut rt, "button", "Stop: episode 4");
     let put = sent(&stage, Method::Post).remove(0);
     assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/titles/12/want", json!({"want": "none", "unit": 1213})));
-    see(&rt, "arrtery stops looking for this one.");
+    see(&rt, "Stopped");
 }
 
 #[test]
 fn a_copy_can_be_chosen_by_hand_and_each_says_why() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Title(31));
-    press(&mut rt, "button", "Choose a copy myself: Moth Season");
-    see(&rt, "Copies of Moth Season.");
-    see(&rt, "It was filmed off a screen.");
-    see(&rt, "1080p, as you chose. It is a bit smaller than you like.");
+    press(&mut rt, "button", "Choose copy: Moth Season");
+    see(&rt, "Moth Season · searched just now");
+    see(&rt, "Cam recording");
+    see(&rt, "Slightly smaller");
     let at = |words: &str| rt.elements().iter().find(|e| e.text.as_deref() == Some(words)).unwrap().rect[1];
-    assert!(at("The best one") < at("These would do") && at("These would do") < at("Not these, and why"));
+    assert!(at("Best") < at("Acceptable") && at("Acceptable") < at("Rejected"));
     stage.say("POST /api/orders", no(409, "taken", "That upload is gone."));
-    press(&mut rt, "button", "Take this one: 1080p, 2.9 GB from Lantern Index");
+    press(&mut rt, "button", "Take: 1080p · 2.9 GB from Lantern Index");
     see(&rt, "That upload is gone.");
     stage.say("POST /api/orders", Says::File("done.json"));
-    press(&mut rt, "button", "Take this one: 1080p, 2.9 GB from Lantern Index");
+    press(&mut rt, "button", "Take: 1080p · 2.9 GB from Lantern Index");
     assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap(), json!({"unit": 3100, "offer": "f1b"}));
     assert_eq!(rt.state.route, Route::Title(31));
 }
@@ -344,26 +346,26 @@ fn copies_come_in_as_they_are_found() {
         Says::Body(200, r#"{"unit":3100,"looking":true,"at":null,"offers":[],"snag":null}"#.into()),
     )]);
     let mut rt = open(&stage, Route::Copies(31, 3100));
-    see(&rt, "Still looking");
+    see(&rt, "Searching");
     stage.say("GET /api/units/3100/offers", Says::File("offers.json"));
     rt.update(|m, _| m.heard(changed(r#""offers:3100""#)));
     settle(&mut rt);
-    see(&rt, "The best one");
-    assert!(!sees(&rt, "Still looking"));
+    see(&rt, "Best");
+    assert!(!sees(&rt, "Searching"));
 }
 
 #[test]
 fn one_title_can_have_a_look_of_its_own_and_the_usual_again() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Title(31));
-    press_starting(&mut rt, "link", "How good it should look. 1080p, standard, only for this one");
+    press_starting(&mut rt, "link", "Quality. 1080p, standard · custom");
     assert!(disabled(&rt, "Save"));
     press(&mut rt, "radio", "720p");
     press(&mut rt, "button", "Save");
     let put = sent(&stage, Method::Put).remove(0);
     assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/titles/31/quality", json!({"own": {"look": "720p", "size": "standard"}})));
-    press_starting(&mut rt, "link", "How good it should look");
-    press(&mut rt, "radio", "Like all films");
+    press_starting(&mut rt, "link", "Quality");
+    press(&mut rt, "radio", "Default");
     press(&mut rt, "button", "Save");
     assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"own": null}));
 }
@@ -372,21 +374,21 @@ fn one_title_can_have_a_look_of_its_own_and_the_usual_again() {
 fn removing_keeps_the_files_unless_they_say_twice_that_they_should_go() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Title(12));
-    press_starting(&mut rt, "link", "Remove it from the library");
-    see(&rt, "13 episodes, 30 GB, stay where they are.");
-    press(&mut rt, "button", "Delete the files too");
-    see(&rt, "There is no way back.");
-    assert_eq!(focus(&rt), "Keep them", "the harmless answer has the keyboard");
+    press_starting(&mut rt, "link", "Remove. 30 GB");
+    see(&rt, "13 episodes · 30 GB");
+    press(&mut rt, "button", "Remove and delete files");
+    see(&rt, "Delete files?");
+    assert_eq!(focus(&rt), "Cancel", "the harmless answer has the keyboard");
     assert!(sent(&stage, Method::Delete).is_empty());
-    press(&mut rt, "button", "Keep them");
-    press(&mut rt, "button", "Remove it, keep the files");
+    press(&mut rt, "button", "Cancel");
+    press(&mut rt, "button", "Remove, keep files");
     assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/titles/12?files=keep");
-    see(&rt, "The Lantern Keepers is removed. Its files stay where they are.");
+    see(&rt, "Removed");
     assert_eq!(rt.state.route, Route::Library);
 
     let mut rt = open(&stage, Route::TitleRemove(12));
-    press(&mut rt, "button", "Delete the files too");
-    press(&mut rt, "button", "Delete 30 GB");
+    press(&mut rt, "button", "Remove and delete files");
+    press(&mut rt, "button", "Delete");
     assert_eq!(sent(&stage, Method::Delete)[1].path, "/api/titles/12?files=delete");
 }
 
@@ -414,10 +416,10 @@ fn an_answer_that_comes_late_pulls_nobody_back() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::TitleRemove(12));
     // Pressed, and gone before the answer is here.
-    rt.click_by_role("button", "Remove it, keep the files");
+    rt.click_by_role("button", "Remove, keep files");
     rt.update(|m, _| m.turn_to(Route::Requests));
     settle(&mut rt);
-    see(&rt, "The Lantern Keepers is removed.");
+    see(&rt, "Removed");
     assert_eq!(rt.state.route, Route::Requests);
 }
 
@@ -426,8 +428,8 @@ fn an_answer_that_comes_late_pulls_nobody_back() {
 fn a_choice_begun_on_one_title_is_not_made_for_another() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::TitleRemove(12));
-    press(&mut rt, "button", "Delete the files too");
+    press(&mut rt, "button", "Remove and delete files");
     rt.update(|m, _| m.turn_to(Route::TitleRemove(14)));
     settle(&mut rt);
-    assert!(!sees(&rt, "Delete the files?"));
+    assert!(!sees(&rt, "Delete files?"));
 }

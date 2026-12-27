@@ -50,7 +50,7 @@ pub layer Front(site: Site, development: bool): http.Exchange needs { Pages } {
     /// Only what no route fits comes here.
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if forged(req) is .Some(r) { return .Reply(move r) }
-        .Reply(if meta.match_status == 405 { refuse(405, "wrong_method", "That address does something else.") } else { refuse(404, "nothing", "There is nothing here.") })
+        .Reply(if meta.match_status == 405 { refuse(405, "wrong_method", "Method not allowed") } else { refuse(404, "nothing", "Not found") })
     }
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
         if meta.route_id == EVENTS && head.status == 200 { Pages.open(meta.conn_id) }
@@ -77,16 +77,16 @@ fn forged(req: http.Request) -> Option<http.Response> {
         // owner's name either, and a browser sends the cookie along to it: for a cookie another port is the same site.
         let site = req.header("Sec-Fetch-Site") ?? ""
         if (site == "same-site" || site == "cross-site") && req.header("Cookie") is .Some(_) && std.text.from_utf8_lossy(req.path()).starts_with("/api/") {
-            return .Some(refuse(403, "from_elsewhere", "This request came from a page that is not arrtery's."))
+            return .Some(refuse(403, "from_elsewhere", "Request from another site"))
         }
         return .None
     }
-    if req.path() == std.bytes.of_str(PLAIN_AT) { return if is_from_our_page(req) { .None } else { .Some(refuse(403, "from_elsewhere", "This did not come from arrtery's own page, or from a browser that does not say so.")) } }
+    if req.path() == std.bytes.of_str(PLAIN_AT) { return if is_from_our_page(req) { .None } else { .Some(refuse(403, "from_elsewhere", "Request from another site")) } }
     if req.header("X-Arrtery") != Option.Some("1") {
-        return .Some(refuse(403, "no_header", "This request did not come from the app. A script should send the header X-Arrtery: 1."))
+        return .Some(refuse(403, "no_header", "Missing header X-Arrtery: 1"))
     }
     if from_elsewhere(req.header("Sec-Fetch-Site"), req.header("Origin"), req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "") {
-        return .Some(refuse(403, "from_elsewhere", "This request came from another site. If it did not, the proxy in front of arrtery has to pass on the Host it was asked for."))
+        return .Some(refuse(403, "from_elsewhere", "Request from another site. Behind a proxy? It must pass on the Host header."))
     }
     .None
 }
@@ -101,8 +101,8 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
             let route = meta.route_id
             // Whoever comes to sign in is not helped by an old cookie, and a file is the same for everybody.
             let caller: Option<Caller> = if route == STATE || route == PLAIN || route == PLAIN_IN || !is_open(route) { let_in(req)? } else { .None }
-            if caller is .None && !is_open(route) { return .Reply(refuse(401, "signed_out", "Sign in first.")) }
-            if caller is .Some(c) && c.read_only && !only_looks(req) { return .Reply(refuse(403, "read_only", "This key may only look, and not everywhere. The other kind of key can do that.")) }
+            if caller is .None && !is_open(route) { return .Reply(refuse(401, "signed_out", "Not signed in")) }
+            if caller is .Some(c) && c.read_only && !only_looks(req) { return .Reply(refuse(403, "read_only", "This key is read-only")) }
             let cookie = if caller is .Some(c) { c.cookie.clone() } else { "" }
             let outside = caller is .Some(c) && c.read_only
             if route == EVENTS && caller is .Some(c) { return listen(meta.conn_id, c, req)? }
@@ -125,8 +125,7 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
                         ?? address_answers(route, req)?
                         ?? subtitle_answers(route, req)?
                         ?? upkeep_answers(route, req, here)?
-                        // The app asks for all of docs/api.md, and most of it comes with the milestones of docs/plan.md.
-                        ?? refuse(404, "not_built", "This part of arrtery is not built yet.")
+                        ?? refuse(404, "not_built", "Not available")
                 }
             }
             // Whatever is in it: no part of arrtery has to think of this key.
@@ -160,7 +159,7 @@ fn listen(conn: http.ConnId, caller: Caller, req: http.Request) -> http.Outcome 
     Pages.expect(conn, caller.who)
     if let_in(req)? is .None {
         Pages.gone(conn)
-        return .Reply(refuse(401, "signed_out", "Sign in first."))
+        return .Reply(refuse(401, "signed_out", "Not signed in"))
     }
     // A proxy or a phone drops a line that is silent for long.
     .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 20_000, write_timeout_ms: 30_000 } }

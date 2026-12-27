@@ -76,11 +76,11 @@ pub enum Given {
 pub type Settings = BTreeMap<String, Given>;
 
 answers! {
-    /// `only_look` is said to whoever is signed in. `build` is there for the owner: which arrtery exactly, and on what.
-    ServerState { version: String, setup: Step, signed_in: bool, only_look: Option<bool>, build: Option<Build> }
+    /// `dry_run` is said to whoever is signed in. `build` is there for the owner: which arrtery exactly, and on what.
+    ServerState { version: String, setup: Step, signed_in: bool, dry_run: Option<bool>, build: Option<Build> }
     /// `fixed`: it was started that way. `begins`: what it begins to do as soon as it may. `subtitles`: some of that is for
     /// videos that are here already. `shut`: which folders it may not put anything in, which matters from then on.
-    OnlyLook { only: bool, fixed: bool, begins: Option<String>, subtitles: bool, shut: Option<String> }
+    DryRun { only: bool, fixed: bool, begins: Option<String>, subtitles: bool, shut: Option<String> }
     Build { commit: Option<String>, made: Option<i64>, system: String, parts: String }
     Session { name: String }
     /// `keys`: how many keys for scripts there still are. They outlive a password.

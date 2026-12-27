@@ -11,7 +11,7 @@ class Episodes(Library):
 
     def setUp(self):
         super().setUp()
-        self.names = {tuple(int(n) for n in u["key"].rsplit("/s", 1)[1].split("e")): u["name"] for u in self.world("titles/tidewater-office")["units"]}
+        self.names = {tuple(int(n) for n in u["key"].rsplit("/s", 1)[1].split("e")): u["name"] for u in self.mock("titles/tidewater-office")["units"]}
 
     def video(self, season, episode, name="", show=None):
         """One named as the well-known tools do it. "S02E04-E05" when it holds two."""
@@ -66,18 +66,18 @@ class Episodes(Library):
         self.assertEqual((odd["title"], odd["episode"], odd["status"], odd["file"]["lacks"]), ("The Reunion", top + 1, "here", []))
         said = [n["said"] for n in self.api("GET", "/api/news")["news"] if "The Reunion" in n["said"]]
         self.assertEqual(len(said), 1, said)
-        self.assertIn("No list of the episodes of The Tidewater Office has", said[0])
+        self.assertRegex(said[0], r"^The Tidewater Office: .* not in the episode list$")
         # Said once, whatever is looked at again.
         self.server.restart(gently=True)
         self.look()
-        self.world("clock", advance="7h")
+        self.mock("clock", advance="7h")
         self.settled()
         self.assertEqual(len([n for n in self.api("GET", "/api/news")["news"] if "The Reunion" in n["said"]]), 1)
         # All of the show is asked for, and the video goes. Then it is gone, and nobody looks for it.
         self.api("POST", "/api/titles/{}/want".format(t["id"]), {"want": "all"})
         os.remove(reunion)
         for _ in range(4):
-            self.world("clock", advance="1d")
+            self.mock("clock", advance="1d")
             self.look()
         self.eventually(lambda: all(u["listed"] for s in self.title(self.SHOW)["seasons"] for u in s["units"]), wait=60, what="the reunion to be forgotten")
 
@@ -92,7 +92,7 @@ class Episodes(Library):
         r = self.settled()
         self.assertEqual([(e["title"]["title"], e["season"], e["videos"]) for e in r["episodes"]], [(self.SHOW, 2, 2), (self.SHOW, 3, 1)])
         self.assertEqual(r["titles"], 1, "one title, however many videos")
-        self.eventually(lambda: any("One title needs a word from you." in x["said"] for x in self.api("GET", "/api/news")["news"]), what="the news of the first day")
+        self.eventually(lambda: any(" · 1 unclear" in x["said"] for x in self.api("GET", "/api/news")["news"]), what="the news of the first day")
         t = self.title(self.SHOW)
         self.assertEqual([(d["season"], len(d["videos"]), d["alike"]) for d in t["unsure"]], [(2, 2, False), (3, 1, False)])
         units = {(s["number"], u["episode"]): u["id"] for s in t["seasons"] for u in s["units"]}

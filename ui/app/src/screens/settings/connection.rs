@@ -12,53 +12,24 @@ use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row, text};
 
-/// What it does, as the end of a sentence that begins with its name.
-fn job(role: Role) -> &'static str {
-    match role {
-        Role::MediaServer => "plays your library.",
-        Role::Source => "is where arrtery looks.",
-        Role::Grabber => "does the downloading.",
-        Role::Requests => "says what people would like.",
-        Role::Subtitles => "has the subtitles.",
-        Role::Notifier => "tells you things.",
-        Role::Catalogue => "knows names, dates and posters.",
-        Role::Other => "is newer than this app. Reload the page.",
-    }
-}
-
-/// What is lost with it, and what is not. `own`: it is arrtery itself that fetches.
+/// What somebody should know before they take it away. `last`: there is no other for the same. `own`: it is arrtery itself that
+/// fetches.
 fn without(role: Role, last: bool, own: bool) -> &'static str {
     match (role, last) {
-        (Role::Grabber, true) if own => {
-            "arrtery forgets your news servers and their passwords, and stops what it is fetching from them. Nothing new is fetched until you add another way. What you have stays."
-        }
-        (Role::Grabber, false) if own => {
-            "arrtery forgets your news servers and their passwords, and stops what it is fetching from them. Your other downloader gets it instead. What you have stays."
-        }
-        (Role::Source, true) => {
-            "arrtery forgets it and its key. It is the only place arrtery looks, so nothing new turns up until you add another. What you have stays."
-        }
-        (Role::Source, false) => "arrtery forgets it and its key, and looks in the other places. What you have stays.",
-        (Role::Grabber, true) => {
-            "arrtery forgets it and its key. What it is fetching right now carries on there, but arrtery does not pick it up. Nothing new is fetched until you add another. What you have stays."
-        }
-        (Role::Grabber, false) => {
-            "arrtery forgets it and its key. What it is fetching right now carries on there, but arrtery does not pick it up. What you have stays."
-        }
-        (Role::MediaServer, _) => {
-            "arrtery forgets it, and no longer sees what is watched there. What was watched so far is kept, and the media server itself is not changed."
-        }
-        (Role::Requests, _) => "arrtery forgets it, and nobody can ask through it any more. What was asked already stays.",
-        (Role::Catalogue, _) => "arrtery uses its own way in again. Nothing you have changes.",
-        (Role::Subtitles, _) => "arrtery forgets it and its password. Subtitles you have stay.",
-        _ => "arrtery forgets it and what you filled in. Your films and shows stay.",
+        (Role::Grabber, true) if own => "Stops all downloads",
+        (Role::Grabber, false) if own => "Its downloads move to your other downloader",
+        (Role::Grabber, true) => "Your only downloader",
+        (Role::Source, true) => "Your only search site",
+        (Role::MediaServer, _) => "Stops watch history from there",
+        (Role::Requests, _) => "Stops requests from there",
+        _ => "",
     }
 }
 
 impl Model {
     fn disconnect(&mut self, id: u64) {
         let Some(it) = self.connections.value.as_ref().and_then(|c| c.connections.iter().find(|c| c.id == id)) else { return };
-        let (name, stays) = (it.name.clone(), it.role == Role::Catalogue);
+        let stays = it.role == Role::Catalogue;
         if self.draft.busy {
             return;
         }
@@ -69,7 +40,7 @@ impl Model {
             if let Some(all) = m.connections.value.as_mut().filter(|_| !stays) {
                 all.connections.retain(|c| c.id != id);
             }
-            m.say(if stays { format!("{name} forgets it.") } else { format!("{name} is removed.") }, tx);
+            m.say("Removed", tx);
             m.go_from(&from, Route::Settings, tx);
         };
         self.tell(asks::disconnect(id), done, |m| m.draft.busy = false);
@@ -88,31 +59,30 @@ impl Model {
         let ids: Vec<u64> = all.connections.iter().filter(|c| c.role == role).map(|c| c.id).collect();
         let place = ids.iter().position(|i| *i == id).unwrap_or(0) + 1;
         let moved = &all.connections[other];
-        tx.announce(format!("{} is number {place} now.", connecting::called(&moved.part, &moved.name)), rune::LiveRegion::Polite);
+        tx.announce(format!("{}: number {place}", connecting::called(&moved.part, &moved.name)), rune::LiveRegion::Polite);
         self.tell(asks::order_connections(&ids), |_, _, _| {}, |m| m.load(asks::connections(), |m| &mut m.connections));
     }
 }
 
 /// A new one for `role`.
 pub fn add(m: &Model, l: &Look, role: Role) -> Page {
-    let (ask, why) = match role {
-        Role::Source => ("Where should arrtery look?", "It searches a site you have an account with. More than one finds more."),
-        Role::Grabber => ("What does the downloading?", connecting::who_fetches(m)),
-        Role::MediaServer => ("What do you watch with?", "arrtery tells it about new files, and learns what has been watched."),
-        Role::Subtitles => ("Where do subtitles come from?", "Only for what has none inside already."),
-        Role::Requests => (
-            "How do people ask?",
-            "With a watchlist, in the app they watch with. What they would like shows up under Requests, and waits for your yes.",
-        ),
-        Role::Catalogue => ("Who knows the names and dates?", ""),
-        Role::Notifier | Role::Other => {
-            ("Where should messages go?", "arrtery writes to you when something needs you, and when something new is there.")
-        }
+    let ask = match role {
+        Role::Source => "Search sites",
+        Role::Grabber => "Downloaders",
+        Role::MediaServer => "Media servers",
+        Role::Subtitles => "Subtitle sources",
+        Role::Requests => "Requests",
+        Role::Catalogue => "Names and posters",
+        Role::Notifier | Role::Other => "Messages",
     };
     match &m.form {
         Some(form) => {
             let done = Button::new("main", "Done", Loud::Main).full(true).go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Settings, tx));
-            let page = connecting::page(l, form, done.default_button(), None);
+            let mut page = connecting::page(l, form, done.default_button(), None);
+            // With one way to do it there was no list that says what it is.
+            if m.parts_for(role).len() == 1 && page.why.is_empty() && form.done.is_none() && form.asks.is_none() {
+                page.why.clone_from(&form.part.about);
+            }
             // Whoever adds a second downloader mostly means it to go first, and would not know that it goes last.
             let all: Vec<&Connection> =
                 m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == Role::Grabber).collect();
@@ -121,9 +91,14 @@ pub fn add(m: &Model, l: &Look, role: Role) -> Page {
                 _ => page,
             }
         }
-        None => {
-            Page { key: format!("{role:?}"), ask: ask.into(), why: why.into(), body: connecting::list(m, l, role), main: None, skip: None }
-        }
+        None => Page {
+            key: format!("{role:?}"),
+            ask: ask.into(),
+            why: String::new(),
+            body: connecting::list(m, l, role),
+            main: None,
+            skip: None,
+        },
     }
 }
 
@@ -133,7 +108,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
     let gone = |body: El, ask: &str| Page { key: key.clone(), ask: ask.into(), why: String::new(), body, main: None, skip: None };
     let Some(all) = &m.connections.value else { return gone(missing(l, m.connections.failed.as_ref()), "Settings") };
     let Some(it) = all.connections.iter().find(|c| c.id == id) else {
-        return gone(l.soft("It may have been removed on another screen."), "This is not connected any more.");
+        return gone(col().child(l.soft("This connection has been removed. You can add it again in Settings.")), "Connection removed");
     };
     let health = m.health.value.as_ref().and_then(|h| h.connections.iter().find(|c| c.id == id));
     let snag = health.map_or(it.snag.as_ref(), |h| h.snag.as_ref());
@@ -146,16 +121,15 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
         body = body.child(if words::needs_you(s.cause) {
             notice(l, "snag", None, &s.said)
         } else {
-            let until = s
-                .until
-                .map_or_else(|| "It goes on by itself.".into(), |at| format!("It goes on by itself {}.", words::until(at, m.clock, now)));
+            let until = s.until.map(|at| format!("resumes {}", words::until(at, m.clock, now)));
+            let said = words::side_by_side(&std::iter::once(s.said.clone()).chain(until).collect::<Vec<_>>());
             row()
                 .key("snag")
                 .role("status")
                 .w_full()
                 .gap(12.0)
                 .child(sign(&icons::CLOCK, 24.0, l.c.soft))
-                .child(l.body(format!("{} {until}", s.said)).grow(1.0).shrink())
+                .child(l.body(said).grow(1.0).shrink())
         });
     }
     if form.is_none_or(|f| f.done.is_none()) {
@@ -163,11 +137,14 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
             body = body.child(l.soft(hint.clone()).key(format!("hint-{i}")));
         }
     }
+    if it.role == Role::Other {
+        body = body.child(l.soft("Reload the page"));
+    }
     let (mut main, mut skip) = (None, None);
     match form {
         Some(form) => {
             let fields = form::fields(l, form);
-            // Without a button at the foot there was only "Try it now", and what came of that is said beside it.
+            // Without a button at the foot there was only "Test", and what came of that is said beside it.
             let tried = if form.changed() { None } else { form::trouble(l, form) };
             body = body.child(if form.asks_door() {
                 fields
@@ -176,7 +153,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
             });
             if form.asks_door() {
                 main = connecting::door(l, form, &format!("Sign in with {}", form::house(&form.part)));
-                skip = Some(Button::new("by-hand", "Never mind", Loud::Plain).full(true).go(l, |m: &mut Model| {
+                skip = Some(Button::new("by-hand", "Cancel", Loud::Plain).full(true).go(l, |m: &mut Model| {
                     if let Some(form) = &mut m.form {
                         form.by_hand = true;
                         form.door = form::Doorway::Shut;
@@ -184,7 +161,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
                 }));
             } else {
                 main = (form.changed() && form.picks.is_empty()).then(|| {
-                    let words = if form.busy { format!("Asking {}", it.name) } else { "Save".into() };
+                    let words = if form.busy { "Connecting" } else { "Save" };
                     let main = Button::new("main", words, Loud::Main).full(true).busy(form.busy).go(l, form::connect).default_button();
                     connecting::with_trouble(l, form, main)
                 });
@@ -198,35 +175,23 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
     let key_of = format!("connection-{id}");
     // Without a catalogue nothing would have a name, so those stay. What was filled in can be forgotten.
     let stays = it.role == Role::Catalogue;
+    let ask = connecting::called(&it.part, &it.name);
     if stays && it.settings.is_empty() {
-        return Page { key, ask: format!("{} {}", it.name, job(it.role)), why: String::new(), body, main, skip };
+        return Page { key, ask, why: String::new(), body, main, skip };
     }
-    let ask =
-        if it.part == connecting::OWN { "arrtery fetches from Usenet by itself.".into() } else { format!("{} {}", it.name, job(it.role)) };
     let own = it.part == connecting::OWN;
     let mut lost = without(it.role, same.len() == 1, own).to_owned();
     // Whoever moves to another downloader need not lose what this one is half through with.
     let there = m.moving().filter(|o| it.role == Role::Grabber && o.grabber == it.name).count();
     if there > 0 && !own {
-        let still = match there {
-            1 => "One thing is still on its way there. Wait until it is here, and nothing has to be fetched twice.".to_owned(),
-            n => format!(
-                "{} things are still on their way there. Wait until they are here, and nothing has to be fetched twice.",
-                words::number(n)
-            ),
-        };
-        lost = format!("{still} {lost}");
+        let still = format!("Abandons {}", words::count(there as i64, "download"));
+        lost = words::side_by_side(&std::iter::once(still).chain(Some(lost).filter(|l| !l.is_empty())).collect::<Vec<_>>());
     }
-    let remove = if stays { "Forget what I filled in".to_owned() } else { format!("Remove {}", it.name) };
+    let remove = if stays { "Clear settings" } else { "Remove" };
     body = body.child(hair(l)).child(if m.desk.sure.as_ref() == Some(&key_of) {
-        sure(
-            l,
-            &if stays { "Forget what you filled in?".to_owned() } else { format!("Remove {}?", it.name) },
-            &lost,
-            &remove,
-            "Keep it",
-            move |m, _| m.disconnect(id),
-        )
+        sure(l, &if stays { "Clear settings?".to_owned() } else { format!("Remove {}?", it.name) }, &lost, remove, "Cancel", move |m, _| {
+            m.disconnect(id)
+        })
     } else {
         row().w_full().child(Button::new("remove", remove, Loud::Soft).small().go(l, move |m: &mut Model, tx: &mut Tx| {
             ask_first(m, &key_of, tx);
@@ -242,9 +207,9 @@ fn ways(l: &Look, form: &Form) -> El {
         return ways;
     }
     if !form.busy && !form.changed() {
-        ways = ways.child(Button::new("try", "Try it now", Loud::Soft).small().go(l, form::only_try));
+        ways = ways.child(Button::new("try", "Test", Loud::Soft).small().go(l, form::only_try));
     } else if form.busy && !form.changed() {
-        ways = ways.child(Button::new("try", format!("Asking {}", form.part.name), Loud::Soft).small().busy(true).go(l, form::only_try));
+        ways = ways.child(Button::new("try", "Testing", Loud::Soft).small().busy(true).go(l, form::only_try));
     }
     if form.part.sign_in {
         ways = ways.child(Button::new("again", "Sign in again", Loud::Soft).small().go(l, |m: &mut Model| {
@@ -259,14 +224,7 @@ fn ways(l: &Look, form: &Form) -> El {
 
 /// Which of several goes first.
 fn order(l: &Look, it: &Connection, same: &[&Connection]) -> El {
-    let (title, why) = match it.role {
-        Role::Source => ("Which one goes first", "When two have an equally good copy, the first one gets it."),
-        Role::Grabber => (
-            "Which one goes first",
-            "What the first one can get is fetched there. The next takes over when that comes to nothing, or when the first cannot work just now.",
-        ),
-        _ => ("Which one goes first", "The first one is asked first, and the next only when it has nothing."),
-    };
+    let title = "Priority";
     let mut list = col().role("list").label(title).w_full();
     for (i, c) in same.iter().enumerate() {
         let id = c.id;
@@ -305,5 +263,5 @@ fn order(l: &Look, it: &Connection, same: &[&Connection]) -> El {
                 .child(step(false, i + 1 == same.len())),
         );
     }
-    col().key("order").w_full().gap(10.0).child(l.heading(title)).child(l.soft(why)).child(list.child(hair(l)))
+    col().key("order").w_full().gap(10.0).child(l.heading(title)).child(list.child(hair(l)))
 }

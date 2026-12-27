@@ -1,5 +1,5 @@
 """docs/extensions.md, followed to the letter in a copy of arrtery: its files, its lines, its test, and then a doorbell that
-is connected and rings in the pretend world."""
+is connected and rings in the mock server."""
 import os
 import pathlib
 import re
@@ -56,10 +56,10 @@ class ExtensionPage(E2E):
         form = {p["name"]: p["settings"] for p in self.api("GET", "/api/parts")["parts"]}["Doorbell"]
         # What is not needed is folded away, and arrtery puts something of its own there.
         self.assertEqual([s["key"] for s in form if s["needed"]], ["address", "key"])
-        bell = {"part": "doorbell", "settings": {"address": self.world.address + "/hook/doorbell", "key": "x"}}
+        bell = {"part": "doorbell", "settings": {"address": self.mock.address + "/hook/doorbell", "key": "x"}}
         tried = self.api("POST", "/api/connections/try", bell)
         self.assertTrue(tried["ok"], tried)
-        self.assertEqual([(r["path"], r["body"]) for r in self.world.asked("hook")], [("/doorbell/say", "arrtery can reach you")])
+        self.assertEqual([(r["path"], r["body"]) for r in self.mock.asked("hook")], [("/doorbell/say", "arrtery can reach you")])
 
 
 if __name__ == "__main__":

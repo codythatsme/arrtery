@@ -60,8 +60,8 @@ test "a Matroska file whose parts stand elsewhere is asked for them where it say
     let v = read(segment(cat([seek_to(TRACKS, at), front.clone(), film.clone(), tracks.clone()])))?
     assert v.width == 1_280 && v.length_ms == 60_000 && v.asked == 2
     // It says so and is wrong.
-    assert no(segment(cat([seek_to(TRACKS, at - 9), front.clone(), film.clone(), tracks]))).contains("does not say what is in it")
-    assert no(segment(cat([front.clone(), film]))).contains("does not say what is in it")
+    assert no(segment(cat([seek_to(TRACKS, at - 9), front.clone(), film.clone(), tracks]))).contains("Incomplete, no index")
+    assert no(segment(cat([front.clone(), film]))).contains("Incomplete, no index")
 }
 test "a Matroska file that does not say how long it is, is looked at from its end" {
     let tracks = el(TRACKS, film_track(1_280, 720, []))
@@ -207,8 +207,8 @@ test "a film from a DVD tells its size and its length, and in no language" {
     assert v.sounds == [Sound { codec: "ac3" }, Sound { codec: "dts" }] && v.captions == [Captions { codec: "vobsub" }]
 }
 test "what is no video says what it is" {
-    assert no([]) == "It is empty."
-    assert no(nothing(5_000)).contains("did not arrive whole") && no(txt("Rar!....")).contains("packed") && no(txt("MZ......")).contains("program") && no(txt("hello there")).contains("does not begin")
+    assert no([]) == "Empty"
+    assert no(nothing(5_000)).contains("Incomplete, start missing") && no(txt("Rar!....")).contains("Archive") && no(txt("MZ......")).contains("Program") && no(txt("hello there")).contains("Not a video")
     assert (try read(cat([big(0x3026B275, 4), nothing(50)]))) is .Err(x) && x.strange
     let fronts: Vec<Vec<u8>> = [ebml(), cat([ebml(), idb(SEGMENT)]), [0x1A, 0x45, 0xDF, 0xA3], part("ftyp", txt("isom")), txt("RIFF....AVI "), big(0x1BA, 4)]
     for front in fronts { assert !no(front).starts_with("a video") }

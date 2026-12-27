@@ -46,7 +46,7 @@ test "a wish waits for a yes, once, and the owner's own does not" {
         let all: Vec<arrtery.Wish> = [a_film_wish("1", me, "Moth Season", "31"), a_film_wish("2", somebody("n", "Noor"), "Salt Water", "32")]
         let h = heed(list, "plex.watchlist", all, TV, NOW)?
         assert h.asked == 1 && h.granted == 1 && h.titles.len() == 2
-        assert answers()? == ["Moth Season approved", "Salt Water asked"] && said()? == ["You asked for Moth Season.", "Noor asked for Salt Water."]
+        assert answers()? == ["Moth Season approved", "Salt Water asked"] && said()? == ["You requested Moth Season", "Noor requested Salt Water"]
         // Looked at again it says nothing, and nothing is written.
         assert heed(list, "plex.watchlist", all, TV, NOW + 60)? == Heeded {}
         assert said()?.len() == 2
@@ -76,7 +76,7 @@ test "no is no for as long as it is the same wish, even after a change of mind" 
         assert h.asked == 0 && answers()? == ["Moth Season declined"]
         // The owner may think better of it. Then it is a yes like any other.
         assert approve(asked_for("declined")?[0].id, .None, .None, NOW + 40_100)? is .Some(_)
-        assert answers()? == ["Moth Season approved"] && said()? == ["Noor asked for Moth Season.", "You said no to Moth Season.", "You said yes to Moth Season."]
+        assert answers()? == ["Moth Season approved"] && said()? == ["Noor requested Moth Season", "You declined Moth Season", "You approved Moth Season"]
     } }
 }
 test "what the owner took out does not come back by itself, and it is said once how it can" {
@@ -95,7 +95,7 @@ test "what the owner took out does not come back by itself, and it is said once 
         let _ = purge_removed()?
         for i in 4u64..8 { let _ = heed(list, "plex.watchlist", all, TV, NOW + i * 1_800)? }
         assert answers()?.is_empty() && cards(.None, "", .Name)?.is_empty()
-        assert said()?.len() == 2 && said()?[1] == "Moth Season is still on the list of Noor. You took it out, so it does not come back by itself. To have it again, ask for it in arrtery, or wait until they put it on the list anew."
+        assert said()?.len() == 2 && said()?[1] == "Moth Season: not downloaded, still on the watchlist of Noor"
         // They put it there anew. Even somebody who may have anything does not undo what the owner did by hand.
         for i in 8u64..14 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
         assert heed(list, "plex.watchlist", all, TV, NOW + 40_000)?.asked == 1 && answers()? == ["Moth Season asked"]
@@ -117,7 +117,7 @@ test "a wish taken back is not looked for any more, unless somebody else waits o
         for i in 1u64..8 { let _ = heed(list, "plex.watchlist", [both[1].clone()], TV, NOW + i * 1_800)? }
         assert answers()? == ["Moth Season approved", "Salt Water approved"]
         // Nobody asked for Tin Orchard but Sam, so it is gone with the wish. The film that is here stays wanted.
-        assert title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "33" }])? is .None && said()?.any({ s => s == "Sam took Tin Orchard off the list, so arrtery does not look for it any more." })
+        assert title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "33" }])? is .None && said()?.any({ s => s == "Sam withdrew Tin Orchard" })
         // And when Sam does not want the last one either, nobody has asked for it any more, whoever was first.
         let moth = title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "31" }])? ?? return
         for i in 8u64..15 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
@@ -209,7 +209,7 @@ test "whoever says in arrtery how much of a show they want has not taken it out"
             let before = said()?.len()
             let _ = heed(list, "plex.watchlist", mine, TV, NOW + 200)?
             let new = said()?.slice(before, said()?.len())
-            if ask == .New { assert new.is_empty() } else { assert new == ["Harbour Lights is still on your own list. You want nothing more of it, so nothing is fetched because of that. To have more of it, ask for it in arrtery, or take it off the list and put it on again some hours later."] }
+            if ask == .New { assert new.is_empty() } else { assert new == ["Harbour Lights: not downloaded, still on your watchlist"] }
         } }
     }
 }
@@ -227,7 +227,7 @@ test "the owner's own list brings back a film that is gone, but not because the 
             let _ = heed(list, "plex.watchlist", mine, TV, NOW + (if slip { 20_000 } else { 400_000 }))?
             assert wanted_now(film)? == if slip { "0" } else { "1" }
             let last = said()?
-            assert last[last.len() - 1] == if slip { "You asked for Moth Season. What you let go of it stays away, unless you ask for it in arrtery." } else { "You asked for Moth Season." }
+            assert last[last.len() - 1] == if slip { "You requested Moth Season · without what you removed" } else { "You requested Moth Season" }
         } }
     }
 }
@@ -251,7 +251,7 @@ test "what is here already needs no yes, and a show that goes on gets no new epi
         let h = heed(list, "plex.watchlist", all, TV, NOW)?
         assert h.asked == 0 && h.granted == 1 && answers()? == ["Moth Season approved"]
         assert native.column<str>(sql"SELECT standing FROM wish ORDER BY key")? == ["taken", "at_hand"]
-        assert said()?.len() == 2 && said()?[1].ends_with("It is here already.")
+        assert said()?.len() == 2 && said()?[1].ends_with("already in library")
     } }
 }
 test "a number that comes later, a number nobody has, and a list that was connected anew" {
@@ -268,7 +268,7 @@ test "a number that comes later, a number nobody has, and a list that was connec
         let left = unnamed_wishes(list, NOW + 700, 9)?
         assert left.len() == 1 && left[0].name.title == "Salt Water"
         for i in 0u64..2 { let _ = name_wish(left[0].key, .None, NOW + 90_000, TV, NOW + 700 + i)? }
-        assert said()?.len() == 2 && said()?[1].contains("nobody can say for sure") && unnamed_wishes(list, NOW + 800, 9)?.is_empty()
+        assert said()?.len() == 2 && said()?[1].contains("title unclear") && unnamed_wishes(list, NOW + 800, 9)?.is_empty()
         let found = arrtery.Name { ids: [arrtery.Pair { key: "tmdb", value: "32" }], ..left[0].name.clone() }
         assert name_wish(left[0].key, .Some(found), 0, TV, NOW + 90_000)?.asked == 1
         // Disconnected and connected again: the same wishes, and what was said to them.
@@ -288,7 +288,7 @@ test "a long list is one line of news, and its people are told apart" {
         let all: Vec<arrtery.Wish> = []
         for i in 0u64..40 { all.push(a_film_wish("$i", if i < 38 { somebody("n", "Noor") } else { somebody("s", "Sam") }, "Film $i", "${100 + i}")) }
         let _ = heed(list, "plex.watchlist", all, TV, NOW)?
-        assert said()? == ["Noor asked for 38 films and shows. They wait for your yes.", "Sam asked for Film 38.", "Sam asked for Film 39."]
+        assert said()? == ["Noor requested 38 titles · 38 to approve", "Sam requested Film 38", "Sam requested Film 39"]
     } }
 }
 
@@ -418,7 +418,7 @@ test "what is found and what is ready of one show is one line a day, but a line 
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         for u in 1u64..=4 { tell([core.News { at: NOW + u * 60, what: .Here, said: "It is ready.", title: .Some(t), units: [core.UnitId { n: u }] }])? }
-        assert said()? == ["4 episodes of Harbour Lights are ready to watch."]
+        assert said()? == ["Harbour Lights: 4 episodes ready to watch"]
         // Of the next day, or of another copy of the same, it is a line of its own.
         tell([core.News { at: NOW + 86_400, what: .Here, said: "Ready.", title: .Some(t), units: [core.UnitId { n: 5 }] }])?
         tell([core.News { at: NOW + 86_460, what: .Here, said: "Ready again.", title: .Some(t), units: [core.UnitId { n: 5 }] }])?
@@ -449,7 +449,7 @@ test "a no, and a wish that is taken back before anybody answered it, are in the
         let _ = heed(list, "plex.watchlist", all, TV, NOW)?
         for w in asked_for("asked")? { if w.title == 1 { let _ = decline(w.id, NOW + 5)? } }
         for i in 1u64..8 { let _ = heed(list, "plex.watchlist", [all[0].clone()], TV, NOW + i * 1_800)? }
-        assert said()?.slice(2, 4) == ["You said no to Moth Season.", "Noor took Salt Water off the list again, so there is nothing left to say yes or no to."]
+        assert said()?.slice(2, 4) == ["You declined Moth Season", "Noor withdrew Salt Water"]
     } }
 }
 test "what comes out soon has its moment, and yesterday's evening elsewhere may be tonight here" {
@@ -485,7 +485,7 @@ test "a long list begins with what is added to it, and the owner may have the re
         all.append_cloned(many(noor, 0, 34))
         let h = heed(list, "plex.watchlist", all, TV, NOW)?
         assert h.passed == 214 && h.titles.is_empty() && answers()?.is_empty() && left_alone(list)? == 214
-        assert said()?.len() == 1 && said()?[0].starts_with("214 titles were on the list already")
+        assert said()?.len() == 1 && said()?[0].starts_with("Watchlist: 214 older titles skipped")
         assert heed(list, "plex.watchlist", all, TV, NOW + 60)? == Heeded {}
         // What is added counts, whoever adds it. Noor's list is known by now.
         all.push(a_film_wish("new", me, "Moth Season", "31"))
@@ -551,7 +551,7 @@ test "a show of which some is here is wished for from now on, unless its owner w
             let me = arrtery.Person { own: true, ..somebody("o", "robin_h") }
             assert heed(list, "plex.watchlist", [a_show_wish(me)], TV, NOW)?.granted == 1
             assert native.column<str>(sql"SELECT part FROM want WHERE title = ${show.n}")? == [wants.clone()]
-            assert "$wants ${wanted_now(show)?}" == "$wants $units" && said()?.any({ s => s.contains("Some of it is here, so arrtery fetches what comes out from now on.") }) == (wants == "new")
+            assert "$wants ${wanted_now(show)?}" == "$wants $units" && said()?.any({ s => s.contains("new episodes only") }) == (wants == "new")
         } }
     }
 }

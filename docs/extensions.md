@@ -1,6 +1,6 @@
 # Writing an extension
 
-Everything arrtery knows about the outside is an extension: where to search, what downloads, what plays, who asks, where subtitles and messages come from. The ones that come with it have no access that yours would not have ([ADR 1](adr/0001-everything-at-the-edges-is-an-extension.md)).
+Everything arrtery knows about the outside is an extension: where to search, what downloads, what plays, who asks, where subtitles and messages come from. The ones that come with it have no access that yours would not have.
 
 An extension is a package in [Blood](https://github.com/anomalyco/blood), in a folder of its own under [`server/extensions/`](../server/extensions/). It is compiled into arrtery, so adding one means building arrtery again: there is no way yet to drop one into a running arrtery. Run `./dev setup` once before you build.
 
@@ -31,10 +31,10 @@ namespace doorbell
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "doorbell", name: "Doorbell", role: .Notifier
-        about: "Says it out loud at your front door."
+        about: "Speaks at your front door"
         settings: [
-            arrtery.Setting { key: "address", label: "Address", needed: true, leads: true, help: "Such as http://192.0.2.44. It is on the back of the doorbell." }
-            arrtery.Setting { key: "key", label: "Key", input: .Secret, needed: true, help: "In the doorbell's own app, under Other programs." }
+            arrtery.Setting { key: "address", label: "Address", needed: true, leads: true, help: "Such as http://192.0.2.44. On the back of the doorbell." }
+            arrtery.Setting { key: "key", label: "Key", input: .Secret, needed: true, help: "Doorbell app: Other programs" }
         ]
     }]
 }
@@ -49,21 +49,21 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
         })?
         match a.status {
             200 | 204 => {}
-            401 | 403 => fail arrtery.Snag { cause: .Login, said: "The doorbell does not take this key." }
-            404 => fail arrtery.Snag { cause: .Setup, said: "Something answers there, but it is no doorbell. Is the address right?" }
-            _ => fail arrtery.Snag { cause: .Offline, said: "The doorbell had trouble of its own (error ${a.status})." }
+            401 | 403 => fail arrtery.Snag { cause: .Login, said: "Doorbell rejects this key" }
+            404 => fail arrtery.Snag { cause: .Setup, said: "Not a doorbell. Check the address." }
+            _ => fail arrtery.Snag { cause: .Offline, said: "Doorbell error ${a.status}" }
         }
     }
 }
 ```
 
 - **A `Part`** is what people see: arrtery draws the form in setup and Settings from it, checks it, stores it, and tries it before it is kept. You write no screen.
-- **A setting that is `needed`** stands in the form at once. All others are folded away behind *More choices*, so whatever it does not work without has to be marked, a key above all.
+- **A setting that is `needed`** stands in the form at once. All others are folded away behind *More*, so whatever it does not work without has to be marked, a key above all.
 - **A setting that `leads`** decides where secrets are sent. When it changes, arrtery wants the secrets typed again, so that nobody can have them sent elsewhere.
 - **Several of one thing**, such as two doorbells that ring together: name it in the part, `several: "Doorbell"`, and mark the settings that are asked of `each`. `kit.how_many("address")` says how many there are, and `kit.setting_of("address", 2)` is the second one's.
 - **`Kit`** has what was typed, and a folder of your own (`kit.home`) for what may get lost.
 - **`arrtery.Web`** is the only way out. It checks certificates, ends in time, and never puts a secret into what it reports.
-- **A request that only asks says `changes: false`.** Somebody may have told arrtery to [only look](architecture.md#only-looking), and then no other request is sent: it fails with the cause `Paused`. That is nobody's trouble. A look that would only have tidied up something goes on without it, or whoever is asked counts as broken for as long as arrtery only looks. Whatever leaves everything over there as it was is one that asks, signing in included.
+- **A request that only asks says `changes: false`.** In a dry run (**Settings, Dry run**) no other request is sent: it fails with the cause `Paused`. That is not an error. A look that would only have tidied up something goes on without it, or whoever is asked counts as broken for as long as the dry run lasts. Whatever leaves everything over there as it was is one that asks, signing in included.
 - **When something goes wrong** there are two things to say. A `Snag` is trouble on our side: `cause` decides whether arrtery waits, asks the owner or tries again later, and `said` is shown as it is, so write it for somebody who has never run a server. A `Fault` is about one upload that is no good. Only what fetches or hands over uploads has that one. When parts did not come because somebody who may have them could not be asked, that is the flaw `Unasked`: the upload may be fine tomorrow.
 
 | Role | The service you fill in | Look at |
@@ -76,9 +76,9 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 | `Notifier` | tells people things | [`webhook`](../server/extensions/webhook/) |
 | `Catalogue` | knows names, episodes, dates and posters | [`tvmaze`](../server/extensions/tvmaze/) |
 
-What each function has to do is written beside it, in [`server/arrtery/`](../server/arrtery/). Some have a default for those that cannot do it. `MediaServer.held` is one: a media server mostly knows what every file is, and says so a portion at a time, as a place of ours with the numbers that others know the film or the show by. It also says where each file lies in its own writing (`there`), whether or not that is a place of ours: from that arrtery finds out [what it calls our folders](architecture.md#media-servers-wishes-subtitles-and-messages), and nobody has to type it in. arrtery asks when it cannot tell itself, and takes it for [evidence, and no more](architecture.md#which-title-it-is). One that leaves it out knows nothing, and nothing else changes.
+What each function has to do is written beside it, in [`server/arrtery/`](../server/arrtery/). Some have a default for those that cannot do it. `MediaServer.held` is one: a media server mostly knows what every file is, and says so a portion at a time, as a place of ours with the numbers that others know the film or the show by. It also says where each file lies in its own writing (`there`), whether or not that is a place of ours: from that arrtery finds out what it calls our folders, and nobody has to type it in. arrtery asks when it cannot tell itself, and takes it for evidence, and no more. One that leaves it out knows nothing, and nothing else changes.
 
-A Grabber that fetches by itself, without another program, is an engine, such as [`usenet`](../server/extensions/usenet/). It gets `arrtery.Line`, a connection that speaks whatever the engine does, and `arrtery.Bench`, two folders to work in, and does its work in `Grabber.work`: [architecture.md](architecture.md#usenet-without-another-program).
+A Grabber that fetches by itself, without another program, is an engine, such as [`usenet`](../server/extensions/usenet/). It gets `arrtery.Line`, a connection that speaks whatever the engine does, and `arrtery.Bench`, two folders to work in, and does its work in `Grabber.work`.
 
 ## 3. Tests, without the real thing
 
@@ -117,7 +117,7 @@ test "what goes wrong is said in words, and never with the key" {
 ./dev slot blood test doorbell
 ```
 
-Every role also has laws that all extensions of its kind keep: a message arrives once, a job is found under its order's number, a site that is down blames no upload. They are in [`server/trial/`](../server/trial/), and `world_tests.blood` in the bundled extensions shows how to run yours through them, against the [pretend world](world.md). If you want yours to come with arrtery, it has to keep them.
+Every role also has laws that all extensions of its kind keep: a message arrives once, a job is found under its order's number, a site that is down blames no upload. They are in [`server/trial/`](../server/trial/), and `mock_tests.blood` in the bundled extensions shows how to run yours through them, against the [mock server](mock-server.md). If you want yours to come with arrtery, it has to keep them.
 
 ## 4. Tell arrtery that it is there
 
@@ -153,12 +153,12 @@ That is all of it. The top of the file says which roles want a line where. One m
 ./dev run
 ```
 
-In Settings, under *Messages to you*, there is a Doorbell now, with your form. Whatever you type as its address can be the pretend world's letter box, `http://localhost:4748/hook/doorbell`: it takes anything, and `./dev world requests -X GET service=hook` says what came.
+In Settings, under *Messages*, there is a Doorbell now, with your form. Whatever you type as its address can be the mock server's letter box, `http://localhost:4748/hook/doorbell`: it takes anything, and `./dev mock requests -X GET service=hook` says what came.
 
 ## Before you send it
 
 - `./dev verify` is green.
-- The words a person reads are plain. [How arrtery speaks](../ui/DESIGN.md#words).
+- The words a person reads are few: a label, a short error, no explanations. [AGENTS.md](../AGENTS.md#words-on-screen) has the rules.
 - Check the extension against the service's documentation.
 - Nothing real is in it: no address, key, or name of anything somebody has.
 

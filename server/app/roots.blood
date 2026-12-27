@@ -1,5 +1,5 @@
 /// Looks at each folder arrtery looks after, again and again, and remembers what was there. Whoever asks gets what was
-/// seen last, so a disk that hangs keeps nobody waiting. docs/architecture.md, "Folders that come and go".
+/// seen last, so a disk that hangs keeps nobody waiting.
 namespace app
 
 @derive(Eq, Show) pub struct Seen {
@@ -195,11 +195,11 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, Looking, Bell, Now, native.
     }
     // One that arrtery may not write to has no file of ours. If it is empty and was not, a disk is gone all the same.
     if verdict == .Unmarked && g.empty && r.videos > 0 {
-        g = Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said: "The folder with your $what is empty, and it was not before. $WAITS" }) }
+        g = Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said: "Folder for $what is unexpectedly empty." }) }
     }
     if verdict == .Unmarked && g.there { settle_mark(id, r.path, g)? }
     if verdict == .Other {
-        let said = "The folder is there, but it is not the disk with your $what. Nothing is deleted. arrtery waits for the right one."
+        let said = "A different disk is mounted here. Reconnect the one with your $what."
         g = Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said }) }
     }
     if verdict == .Ours && g.there { m.judged = .None }
@@ -208,7 +208,7 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, Looking, Bell, Now, native.
     let s = Seen {
         path: r.path.clone(), there: g.there, writable: g.writable, free: g.free, total: g.total, disk: g.disk, videos: r.videos, counting: due, snag: g.snag.clone()
         // While it only looks it puts nothing there, and nobody needs to allow it. It is said before that ends: see `shut_folders`.
-        said: if g.snag is .Some(x) { x.said.clone() } else if !g.doubt.is_empty() { g.doubt.clone() } else if !g.writable && !Looking.only() { "arrtery may look in this folder but not put anything there. Give the user it runs as permission to write." } else { "" }
+        said: if g.snag is .Some(x) { x.said.clone() } else if !g.doubt.is_empty() { g.doubt.clone() } else if !g.writable && !Looking.only() { "No permission to write here" } else { "" }
     }
     if s.there && s.said.is_empty() {
         s.said = space_on(s, kind_in(id))?.warning(what)
@@ -220,7 +220,7 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, Looking, Bell, Now, native.
         if store.note_away(id, "", Now.seconds())? && was is .Some(l) { tell_back(l.away, l.since)? }
     }
     if Roots.put(id, .Some(s.clone())) { Bell.changed(["folders", "health"]) }
-    if g.snag is .Some(x) { if !m.away { problem(x.said) } } else if m.away { note("The disk with your $what is back.") }
+    if g.snag is .Some(x) { if !m.away { problem(x.said) } } else if m.away { note("Disk for $what is back") }
     m.away = !g.there
     if !due { return }
     let n = count_videos(r.path, id) ?? { return }

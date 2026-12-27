@@ -248,14 +248,14 @@ test "a post that failed is set aside; missing at one grabber, it may still be t
     let b = a_board(1)
     let c = a_post("one", [u(101)])
     b.tried = [a_try(.Bad { flaw: .Missing }, "one", 1, JAN - 27 * DAY)]
-    assert only_no(b, c) == .SetAside { said: "Parts of it are gone for good." }
+    assert only_no(b, c) == .SetAside { said: "Incomplete" }
     // Four weeks later they may be there after all.
     b.now += DAY
     assert decide(b, [c.clone()])[0].good()
     b.now -= DAY
     // When not everybody could be asked for them, nobody knows, and the next day is soon enough.
     b.tried = [a_try(.Bad { flaw: .Unasked }, "one", 1, JAN - DAY + 60)]
-    assert only_no(b, c) == .SetAside { said: "Parts of it did not come, and not everybody who may have them could be asked." }
+    assert only_no(b, c) == .SetAside { said: "Incomplete, some servers were unreachable" }
     b.now += 60
     assert decide(b, [c.clone()])[0].good()
     b.now -= 60
@@ -494,9 +494,9 @@ test "another copy is never a lesser one, and that is said" {
     b.advanced.replace_by_itself = false
     b.again = [u(1)]
     let small = with_bytes(a_film_post("small", .Sd), 1_600_000_000)
-    assert only_no(b, small) == .Softer { look: .Some(.Sd), than: .P1080 } && No.Softer { look: .Some(.Sd), than: .P1080 }.said() == "It is only SD, and yours is 1080p."
+    assert only_no(b, small) == .Softer { look: .Some(.Sd), than: .P1080 } && No.Softer { look: .Some(.Sd), than: .P1080 }.said() == "SD, yours is 1080p"
     let f = finding(b, [small.clone()], decide(b, [small]), u(1))
-    assert f.said == "It is only SD, and yours is 1080p." && !f.good
+    assert f.said == "SD, yours is 1080p" && !f.good
     assert decide(b, [a_film_post("as sharp", .P1080)])[0].good()
 }
 
@@ -514,14 +514,14 @@ test "what will not do is told by the nearest one, with what was wanted, and one
     let v = decide(b, all)
     assert v.map({ x => all[x.at].offer.title.clone() }) == ["near", "near", "pack", "rough"]
     let f = finding(b, all, v, u(101))
-    assert (f.found, f.said.clone()) == (3, "The smallest is 1.7 GB, and arrtery takes at most 1.5 GB. With the size “Standard” it would do.")
+    assert (f.found, f.said.clone()) == (3, "smallest 1.7 GB, maximum 1.5 GB · fits size “Standard”")
     let one: Vec<Candidate> = [near.clone(), twin]
-    assert finding(b, one, decide(b, one), u(101)).said == "It is 1.7 GB, and arrtery takes at most 1.5 GB. With the size “Standard” it would do."
+    assert finding(b, one, decide(b, one), u(101)).said == "1.7 GB, maximum 1.5 GB · fits size “Standard”"
     // Of a pack each episode counts, and no size there is would do.
     let only: Vec<Candidate> = [pack.clone()]
-    assert finding(b, only, decide(b, only), u(101)).said == "It is 18.5 GB an episode, and arrtery takes at most 1.5 GB."
+    assert finding(b, only, decide(b, only), u(101)).said == "18.5 GB an episode, maximum 1.5 GB"
     let small: Vec<Candidate> = [with_bytes(near, 120_000_000), with_bytes(rough, 100_000_000)]
-    assert finding(b, small, decide(b, small), u(101)).said == "The largest is 120 MB, and arrtery takes at least 128 MB."
+    assert finding(b, small, decide(b, small), u(101)).said == "largest 120 MB, minimum 128 MB"
 }
 test "what was tried before is said first, and then how near the others are" {
     let b = a_board(1)
@@ -530,9 +530,9 @@ test "what was tried before is said first, and then how near the others are" {
     b.tried = [a_try(.Bad { flaw: .Missing }, "dead", 1, JAN - DAY)]
     let all: Vec<Candidate> = [big.clone(), dead.clone()]
     let v = decide(b, all)
-    assert v[0].at == 1 && finding(b, all, v, u(101)).said == "One of them was tried and came to nothing. Of the others the smallest is 15 GB, and arrtery takes at most 6.7 GB. With the size “Best” it would do."
+    assert v[0].at == 1 && finding(b, all, v, u(101)).said == "1 tried, failed · Others: smallest 15 GB, maximum 6.7 GB · fits size “Best”"
     let one: Vec<Candidate> = [dead]
-    assert finding(b, one, decide(b, one), u(101)).said == "It was tried, and came to nothing."
+    assert finding(b, one, decide(b, one), u(101)).said == "Tried, failed"
 }
 
 // ---- how large it may be --------------------------------------------------------------------------
@@ -560,17 +560,17 @@ fn said_beside(b: Board, c: Candidate) -> str {
 test "sharpness goes before size: when a list has too few minutes, SD that happens to fit is the last to be taken" {
     let (b, all) = a_short_show()
     assert ends(all, decide(b, all)) == ["1080p.WEB.x265-REEDS", "1080p.WEB.h264-REEDS", "720p.WEB.h264-REEDS", "480p.WEB.h264-REEDS"]
-    assert said_beside(b, all[3]) == "1080p, as you chose. It is a bit bigger than you like." && said_beside(b, all[1]) == "1080p, as you chose."
-    assert said_beside(b, all[2]) == "Only 720p, which will do. It is a bit bigger than you like."
+    assert said_beside(b, all[3]) == "1080p Slightly larger" && said_beside(b, all[1]) == "1080p"
+    assert said_beside(b, all[2]) == "Only 720p Slightly larger"
     // The others of its season are here and run for 22 minutes. Now the one is exactly what was asked for, and nearest to it.
     b.have = videos([(101, 22), (102, 22), (103, 23), (104, 22)])
     assert ends(all, decide(b, all)) == ["1080p.WEB.h264-REEDS", "1080p.WEB.x265-REEDS", "720p.WEB.h264-REEDS", "480p.WEB.h264-REEDS"]
-    assert said_beside(b, all[3]) == "1080p, as you chose." && said_beside(b, all[1]) == "1080p, as you chose."
+    assert said_beside(b, all[3]) == "1080p" && said_beside(b, all[1]) == "1080p"
 }
 test "far outside is refused, and why is said in one sentence" {
     let (b, all) = a_short_show()
     b.have = videos([(101, 22), (102, 22), (103, 22)])
-    assert said_beside(b, with_bytes(all[3], 40 * GIG)) == "At 40 GB it is bigger than you want." && said_beside(b, with_bytes(all[1], 100_000_000)) == "At 100 MB it is too small to look good."
+    assert said_beside(b, with_bytes(all[3], 40 * GIG)) == "Too large, 40 GB" && said_beside(b, with_bytes(all[1], 100_000_000)) == "Too small, 100 MB"
     // 22 minutes in 1080p: from 366 MB to 3.3 GB, and with x265 from 183.
     for (i, mb, good) in [(3u64, 365u64, false), (3, 367, true), (3, 3_300, true), (3, 3_301, false), (1, 182, false), (1, 184, true), (1, 3_301, false)] {
         assert "$i $mb ${decide(b, [with_bytes(all[i], mb * 1_000_000)])[0].good()}" == "$i $mb $good"
@@ -583,8 +583,8 @@ test "in the same look what was asked for goes first, then the nearest to it, an
     let right = with_posted(sized("right", 3_300, .P1080), JAN - 4_000 * DAY)
     let all: Vec<Candidate> = [sized("sd", 550, .Sd), sized("soft and big", 1_900, .P720), sized("soft", 900, .P720), sized("bigger", 6_000, .P1080), sized("smaller", 900, .P1080), sized("big", 3_600, .P1080), right]
     assert names(all, decide(long_ago(b), all)) == ["right", "big", "smaller", "bigger", "soft", "soft and big", "sd"]
-    assert said_beside(b, all[3]).ends_with("It is bigger than you like.") && said_beside(b, all[5]).ends_with("It is a bit bigger than you like.")
-    assert said_beside(b, all[4]).ends_with("It is a bit smaller than you like.") && said_beside(b, sized("tiny", 600, .P1080)).ends_with("It is smaller than you like.")
+    assert said_beside(b, all[3]).ends_with("Larger than requested") && said_beside(b, all[5]).ends_with("Slightly larger")
+    assert said_beside(b, all[4]).ends_with("Slightly smaller") && said_beside(b, sized("tiny", 600, .P1080)).ends_with("Smaller than requested")
     // Whoever is still looking does not stop at one that is only near.
     let near: Vec<Candidate> = [all[5].clone()]
     assert !is_enough(near, decide(b, near), u(101)) && is_enough(all, decide(b, all), u(101)) && finding(b, near, decide(b, near), u(101)).good
@@ -604,7 +604,7 @@ test "the owner's own limit is the end, however near something is" {
     let one = a_post("one", [u(101)])
     assert decide(b, [with_bytes(one, 2_250_000_000)])[0].good()
     let v = decide(b, [with_bytes(one, 2_260_000_000)])
-    assert v[0].no == [No.TooBig { bytes: 2_260_000_000, most: 2_250_000_000 }] && said_beside(b, with_bytes(one, 2_260_000_000)) == "At 2.2 GB it is bigger than you want."
+    assert v[0].no == [No.TooBig { bytes: 2_260_000_000, most: 2_250_000_000 }] && said_beside(b, with_bytes(one, 2_260_000_000)) == "Too large, 2.2 GB"
 }
 test "a long first episode gives no other one more room, and never lifts the owner's own limit" {
     // The list says 45 minutes, and all the others run for 43.
@@ -626,8 +626,8 @@ test "a season goes by the same rules, and one that is only near is not fetched 
     let pack = a_post("pack", b.needed)
     let big = with_bytes(pack, 8 * 4_000_000_000)
     assert decide(b, [pack.clone()])[0].good() && !decide(b, [pack.clone()])[0].is_off()
-    assert said_beside(b, big) == "1080p, as you chose. Has all 8 episodes. It is a bit bigger than you like."
-    assert said_beside(b, with_bytes(pack, 8 * 9_000_000_000)) == "At 72 GB it is bigger than you want."
+    assert said_beside(b, big) == "1080p All 8 episodes Slightly larger"
+    assert said_beside(b, with_bytes(pack, 8 * 9_000_000_000)) == "Too large, 72 GB"
     // Three are missing. The one that is what was asked for is the last resort, and the other is none.
     b.needed = [u(101), u(102), u(103)]
     assert decide(b, [pack.clone()])[0].good() && only_no(b, big) is .TooBig { .. }
@@ -674,7 +674,7 @@ test "in the hours after it came out only what was asked for is taken at once" {
     assert decide(b, [fresh])[0].good()
     let v = decide(b, [big.clone()])
     assert v[0].no == [No.Waiting { with: .Bigger { bytes: 4_000_000_000, most: 3_375_000_000 }, until: JAN + 2 * HOUR }]
-    assert finding(b, [big.clone()], v, u(101)) == Finding { found: 1, said: "It is a bit bigger than you like. Something better may still come.", until: JAN + 2 * HOUR }
+    assert finding(b, [big.clone()], v, u(101)) == Finding { found: 1, said: "Slightly larger, waiting for better", until: JAN + 2 * HOUR }
     b.now = JAN + 2 * HOUR
     assert decide(b, [big.clone()])[0].good()
     // One that is less sharp as well has another day to wait, and says so once.
@@ -714,7 +714,7 @@ test "nor does it go to a disk that has no room for what it comes to, and nobody
     b.space = .Some(Space { free: 60 * GIG, total: 1_000 * GIG })
     let p = Pages {}
     let done = order_real(mut b, [with_bytes(a_post("one", [u(101)]), 9 * GIG)], [70 * GIG], mut p)
-    assert done.orders.is_empty() && p.notes.is_empty() && done.snags[0].cause == .Storage && done.snags[0].said.contains("This one takes 70 GB.")
+    assert done.orders.is_empty() && p.notes.is_empty() && done.snags[0].cause == .Storage && done.snags[0].said.contains("70 GB needed")
 }
 test "one that is only near and has no room on the disk gives way to one that has" {
     // The larger one is nearer to what was asked for. The second time only the opened list says that it does not fit.

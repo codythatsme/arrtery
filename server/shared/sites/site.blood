@@ -45,7 +45,7 @@ fn caps_of(s: Site, memory: std.sync.Mutex<Memory>) -> Caps needs { arrtery.Web,
     let known = memory.with { mut m => if now - std.num.min(now, m.asked) < DAY_NS { m.caps.clone() } else { Option<Caps>.None } }
     if known is .Some(c) { return c.clone() }
     let body = s.ask("t=caps", 1_048_576)?
-    if is_page(body) { fail arrtery.Snag { cause: .Setup, said: "${s.host} answers with a web page and not with its API. The address for programs is on the site's own page about its API, often beside your key." } }
+    if is_page(body) { fail arrtery.Snag { cause: .Setup, said: "That is the website of ${s.host}, not its API. Use the address on its API page." } }
     let c = match read_caps(body) {
         .Some(c) => c.clone()
         .None => {
@@ -109,10 +109,10 @@ fn page(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, params: str, offset: u
     let body = s.ask("$params&extended=1&limit=${c.most}${if offset > 0 { "&offset=$offset" } else { "" }}", 33_554_432)?
     let f = read_feed(body)
     if !f.known {
-        fail arrtery.Snag { cause: .Offline, said: if is_page(body) { "${s.host} answers with a web page instead of what was asked. It may be down for a while." } else { "${s.host} answered something that cannot be read." } }
+        fail arrtery.Snag { cause: .Offline, said: if is_page(body) { "${s.host} sent a web page. It may be down." } else { "${s.host} sent an unreadable answer" } }
     }
     for r in f.things { if read(r) is .Some(i) { f.items.push(i.clone()) } }
-    if !f.whole && f.items.is_empty() && f.refused is .None { fail arrtery.Snag { cause: .Offline, said: "${s.host} stopped in the middle of its answer." } }
+    if !f.whole && f.items.is_empty() && f.refused is .None { fail arrtery.Snag { cause: .Offline, said: "${s.host} broke off its answer" } }
     memory.with { mut m => m.keep(f.items) }
     f
 }

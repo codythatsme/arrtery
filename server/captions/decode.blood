@@ -6,7 +6,7 @@ namespace captions
 
 /// `language` is the one it should be in: an old page of 256 letters can only be told by that.
 pub fn decode(bytes: [u8], language: str) -> str fails { Unreadable } {
-    if bytes.len == 0 { fail Unreadable { said: "It is empty." } }
+    if bytes.len == 0 { fail Unreadable { said: "Empty" } }
     if begins(bytes, [0xEF, 0xBB, 0xBF]) { return unmangled(std.text.from_utf8_lossy(bytes[3..])) }
     if begins(bytes, [0xFF, 0xFE]) { return wide(bytes, 2, true) }
     if begins(bytes, [0xFE, 0xFF]) { return wide(bytes, 2, false) }
@@ -14,13 +14,13 @@ pub fn decode(bytes: [u8], language: str) -> str fails { Unreadable } {
     let half = std.num.min(bytes.len, LOOKED_AT) / 2
     if odd * 3 > half && even * 10 < half { return wide(bytes, 0, true) }
     if even * 3 > half && odd * 10 < half { return wide(bytes, 0, false) }
-    if even + odd > 0 { fail Unreadable { said: "It is not text." } }
+    if even + odd > 0 { fail Unreadable { said: "Not text" } }
     let (good, bad) = sequences(bytes)
     // One that was cut in the middle of a letter is still what it is.
     if bad == 0 || good > bad * 20 { return unmangled(std.text.from_utf8_lossy(bytes)) }
     let low = std.text.ascii_lower_str(language)
     let base = front_of(low)
-    if base is "ja" | "ko" | "zh" { fail Unreadable { said: "It was saved in an old way of writing that arrtery cannot read." } }
+    if base is "ja" | "ko" | "zh" { fail Unreadable { said: "Unsupported text encoding" } }
     from_page(bytes, page_for(base, bytes))
 }
 const LOOKED_AT: u64 = 4_096

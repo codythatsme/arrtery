@@ -102,9 +102,9 @@ test "SABnzbd stays paused when there is room again, and that is said" {
     web.append_cloned([told(asks("queue", QUEUE), queue(true, [])), again.clone(), told(asks("queue", QUEUE), queue(false, [])), again.clone(), told(asks("queue", QUEUE), queue(true, [])), again].to_vec())
     provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
         assert arrtery.Grabber.look()?.snag is .Some(s) && s.cause == .Storage
-        assert arrtery.Grabber.look()?.snag is .Some(t) && t.cause == .Paused && t.said.contains("Auto resume")
+        assert arrtery.Grabber.look()?.snag is .Some(t) && t.cause == .Paused && t.said.contains("disk was full")
         assert arrtery.Grabber.look()?.snag is .None
-        assert arrtery.Grabber.look()?.snag is .Some(u) && u.said == "SABnzbd is paused. Somebody has to tell it to go on."
+        assert arrtery.Grabber.look()?.snag is .Some(u) && u.said == "SABnzbd is paused. Resume it there."
     } }
 }
 
@@ -149,16 +149,16 @@ test "every way of turning us away is told apart" {
     let login = told(probe, "API Key Incorrect")
     login.status = 403
     for (status, body, more, cause, words) in [
-        (403u32, "API Key Incorrect", [login].to_vec(), arrtery.Cause.Login, "does not accept this API key")
+        (403u32, "API Key Incorrect", [login].to_vec(), arrtery.Cause.Login, "rejects this API key")
         (403, "API Key Incorrect", [told(probe, "{\"status\": false, \"error\": \"expects one parameter\"}")].to_vec(), .Login, "NZB key")
-        (200, "{\"status\": false, \"error\": \"API Key Incorrect\"}", [told(probe, "{\"status\": false, \"error\": \"API Key Incorrect\"}")].to_vec(), .Login, "does not accept this API key")
+        (200, "{\"status\": false, \"error\": \"API Key Incorrect\"}", [told(probe, "{\"status\": false, \"error\": \"API Key Incorrect\"}")].to_vec(), .Login, "rejects this API key")
         (403, "Access denied - Hostname verification failed: https://sabnzbd.org/hostname-check", [], .Setup, "host_whitelist")
         (403, "Access denied", [], .Setup, "External internet access")
-        (403, "", [], .Setup, "does not say why")
-        (404, "<html>", [], .Setup, "is not SABnzbd")
-        (200, "<html>Welcome to nginx</html>", [], .Setup, "is not SABnzbd")
-        (401, "", [], .Setup, "in front of SABnzbd")
-        (500, "", [], .Offline, "trouble of its own")
+        (403, "", [], .Setup, "refuses access")
+        (404, "<html>", [], .Setup, "not SABnzbd")
+        (200, "<html>Welcome to nginx</html>", [], .Setup, "not SABnzbd")
+        (401, "", [], .Setup, "not a proxy")
+        (500, "", [], .Offline, "has a problem")
     ] {
         let x = told(bare, body)
         x.status = status
@@ -177,7 +177,7 @@ test "an address is taken as a person gives it" {
     }
 }
 test "a certificate nobody vouches for can be trusted by its fingerprint" {
-    let said = "The certificate of nas.example is not from anyone this machine trusts. Its fingerprint is sha256//AAAA="
+    let said = "Certificate of nas.example is not trusted · Fingerprint sha256//AAAA="
     let k = kit()
     provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { snag: .Some(snag(.Setup, said)), ..told(asks("queue", QUEUE), "") }]) } { provide { Sabnzbd(k) } {
         assert (try arrtery.Grabber.look()) is .Err(s) && s.said.starts_with(said) && s.said.contains("Trust this certificate")

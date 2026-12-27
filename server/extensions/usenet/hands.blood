@@ -124,7 +124,7 @@ fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: st
     // say goodbye, or that an account is used up, and an hour later that is old news. Another connection hears what is true.
     if (h.good > 0 || h.no is .Some(_)) && (c.hangs_up(1) || c.has_more()) {
         h.no = .None
-        fail Barrier { why: .Lost, said: "${h.server.address} hung up." }
+        fail Barrier { why: .Lost, said: "${h.server.address} ended the connection" }
     }
     loop {
         let most = if h.lone { 1 } else { how_far_ahead(h.way_ns, h.each_ns) }
@@ -223,11 +223,11 @@ fn Hand.hear_answers(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
 fn barrier_in(r: Reply, s: Server) -> Barrier {
     let small = std.text.lower(r.said)
     // "400 idle timeout" is what some say before they hang up on somebody who was slow.
-    if r.code == 400 && (small.contains("idle") || small.contains("timeout") || small.contains("timed out")) { return Barrier { why: .Lost, said: "${s.address} hung up." } }
-    if heard(r.code) == .Nonsense { return Barrier { why: .Lost, said: "${s.address} gave an answer that belongs to no question." } }
+    if r.code == 400 && (small.contains("idle") || small.contains("timeout") || small.contains("timed out")) { return Barrier { why: .Lost, said: "${s.address} ended the connection" } }
+    if heard(r.code) == .Nonsense { return Barrier { why: .Lost, said: "Unexpected answer from ${s.address}" } }
     let b = barrier_for(r, s)
     // It let us in with this name and this password, so neither is wrong.
-    if b.why == .Refused && s.name != "" { return Barrier { why: .Away, said: "${s.address} lets arrtery in and then hands out nothing.${its_words(r.said, s)}", inside: true } }
+    if b.why == .Refused && s.name != "" { return Barrier { why: .Away, said: "${s.address} accepts the sign-in but refuses downloads.${its_words(r.said, s)}", inside: true } }
     Barrier { inside: true, ..b }
 }
 
@@ -260,7 +260,7 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
         if h.took > ENDLESS {
             // It did hand it out, and what it hands out is none.
             board.with { mut b => b.spoiled(key, a, s, now) }
-            fail Barrier { why: .Lost, said: "${h.server.address} sent more for one article than any has." }
+            fail Barrier { why: .Lost, said: "Oversized article from ${h.server.address}" }
         }
         if to is .None && !refused && r.piece() is .Some(p) {
             match (try place_for(h.own, board, key, a, p)) {

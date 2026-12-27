@@ -49,7 +49,7 @@ pub struct Around {
 /// A copy that the owner chose, until there is an order for it. `said`: why not yet, when it could not be had.
 @derive(Eq, Show) pub struct Picked { units: Vec<UnitId>, said: str, next: u64 }
 fn Around.picked(a: Around, u: UnitId) -> Option<Picked> { a.picks.find({ p => p.units.contains(u) }) }
-fn Picked.in_words(p: Picked) -> str { if p.said == "" { "The copy you chose is asked for now." } else { "The copy you chose cannot be had just now: ${p.said}" } }
+fn Picked.in_words(p: Picked) -> str { if p.said == "" { "Requesting your copy" } else { "Your copy is unavailable: ${p.said}" } }
 /// Until when nothing is fetched for a unit, because the last copies of it were no good. `.None`: it is not so.
 pub fn resting(t: Title, u: Unit, a: Around, now: u64) -> Option<Rest> {
     if a.tried.is_empty() { return .None }
@@ -64,16 +64,16 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     let in_sight = copies.filter({ f => !f.suspect() && !a.away.contains(f.place.root) })
     if in_sight.len() > 0 {
         let better = a.orders.any({ o => o.replaces && o.is_live() && o.units.contains(u.id) })
-        let said = if better { "Here. Another copy is on its way." } else if a.picked(u.id) is .Some(p) { "Here. ${p.in_words()}" } else if a.again.contains(u.id) { said_again(t, u, a, now) } else { said_copy(in_sight) }
+        let said = if better { "In library · another copy on its way" } else if a.picked(u.id) is .Some(p) { "In library · ${p.in_words()}" } else if a.again.contains(u.id) { said_again(t, u, a, now) } else { said_copy(in_sight) }
         return Status { is: .Here, said }
     }
     if copies.len() > 0 {
         let away = copies.any({ f => a.away.contains(f.place.root) })
-        return Status { is: .Suspect, said: if away { "The folder it is in is away. Nothing is lost." } else { "It could not be seen last time. It is not treated as deleted." } }
+        return Status { is: .Suspect, said: if away { "Folder missing" } else { "File not seen last time" } }
     }
     if a.filing.contains(u.id) {
-        for o in a.orders { if o.units.contains(u.id) && !o.filled.contains(u.id) && o.hitch is .Some(h) { return Status { is: .Filing, said: "It is finished, and waits: ${h.said}" } } }
-        return Status { is: .Filing, said: "Being put in its place." }
+        for o in a.orders { if o.units.contains(u.id) && !o.filled.contains(u.id) && o.hitch is .Some(h) { return Status { is: .Filing, said: "Downloaded, waiting: ${h.said}" } } }
+        return Status { is: .Filing, said: "Filing" }
     }
 
     let best: Option<Status> = .None
@@ -86,12 +86,12 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     if best is .Some(b) { return b.clone() }
 
     if wanted_since(t, u, a.wants) is .None {
-        if is_asked(t, u, a.wants) { return Status { is: .Unwanted, said: "Waiting for a yes." } }
-        if u.unlisted { return Status { is: .Unwanted, said: "No list of episodes has it, so it is not looked for." } }
-        if u.let_go.is_some() { return Status { is: .Unwanted, said: "You let it go." } }
+        if is_asked(t, u, a.wants) { return Status { is: .Unwanted, said: "Needs approval" } }
+        if u.unlisted { return Status { is: .Unwanted, said: "Unlisted episode, not searched" } }
+        if u.let_go.is_some() { return Status { is: .Unwanted, said: "Removed" } }
         // Nobody can have it yet, so it is no gap that nobody asked for it.
         if t.name.kind == .Show && !is_out(t, u, now) { return Status { is: .NotOut, said: u.out.when() } }
-        return Status { is: .Unwanted, said: "Nobody asked for it." }
+        return Status { is: .Unwanted, said: "Not requested" }
     }
     if !(sought_from(t, u, a.wants) is .Some(at) && at <= now) {
         return Status { is: .NotOut, said: u.out.when(), next_try: out_at(t, u) }
@@ -103,26 +103,26 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     if a.nowhere != "" { return Status { is: .Wanted, said: a.nowhere.clone() } }
     if a.picked(u.id) is .Some(p) { return Status { is: .Wanted, said: p.in_words(), next_try: if p.next > now { .Some(p.next) } else { .None } } }
     if resting(t, u, a, now) is .Some(r) { return Status { is: .Wanted, said: r.said(), next_try: .Some(r.until) } }
-    if h.turn { return Status { is: .Wanted, said: if h.said == "" { "Found. It is fetched when what is ahead of it is done." } else { h.said.clone() } } }
+    if h.turn { return Status { is: .Wanted, said: if h.said == "" { "Found, queued" } else { h.said.clone() } } }
     if h.looked == 0 || h.looked < since || due <= now {
-        if a.busy && urgency(t, u, a.wants, false, now) != .Now { return Status { is: .Wanted, said: "Others go first. It is looked for when they are done." } }
-        return Status { is: .Wanted, said: "Looking for it now.", next_try: .Some(now) }
+        if a.busy && urgency(t, u, a.wants, false, now) != .Now { return Status { is: .Wanted, said: "Queued" } }
+        return Status { is: .Wanted, said: "Searching", next_try: .Some(now) }
     }
     Status { is: .Wanted, said: h.in_words(), next_try: if due == NEVER { .None } else { .Some(due) } }
 }
 /// What becomes of looking for another copy of something that is here.
 fn said_again(t: Title, u: Unit, a: Around, now: u64) -> str {
-    if resting(t, u, a, now) is .Some(r) { return "Here. ${r.said()}" }
-    let .Some(h) = a.hunts.find({ h => h.unit == u.id }) else { return "Here. Another copy is being looked for." }
-    if h.looked == 0 || h.said == "" { "Here. Another copy is being looked for." } else { "Here. No other copy will do so far. ${h.said} You can choose one yourself." }
+    if resting(t, u, a, now) is .Some(r) { return "In library · ${r.said()}" }
+    let .Some(h) = a.hunts.find({ h => h.unit == u.id }) else { return "In library · searching for another copy" }
+    if h.looked == 0 || h.said == "" { "In library · searching for another copy" } else { "In library · no other copy fits · ${h.said}" }
 }
 /// What came of the last look.
 fn Hunt.in_words(h: Hunt) -> str {
-    if h.found == 0 { return if h.said == "" { "Nobody has it right now." } else { h.said.clone() } }
-    if h.asks > 0 { return "Something was found, and only you can say whether it is this." }
+    if h.found == 0 { return if h.said == "" { "None available" } else { h.said.clone() } }
+    if h.asks > 0 { return "Found, needs your answer" }
     let will_do = h.until > h.looked
-    let said = if will_do { "Something was found that will do if nothing better comes." } else if h.found == 1 { "One upload was found, and it will not do." } else { "${h.found} uploads were found, and none of them will do." }
-    if h.said == "" { said } else { "$said ${h.said}" }
+    let said = if will_do { "Lower quality found, waiting for better" } else if h.found == 1 { "1 copy found, rejected" } else { "${h.found} copies found, all rejected" }
+    if h.said == "" { said } else { "$said · ${h.said}" }
 }
 fn step_in(i: Is) -> u64 {
     match i {
@@ -139,7 +139,7 @@ fn said_copy(copies: Vec<File>) -> str {
         if best is .Some(b) && step_of(b) >= step_of(l) { continue }
         best = .Some(l)
     }
-    if best is .Some(l) { "Here in ${l.text()}." } else { "Here." }
+    if best is .Some(l) { "In library, ${l.text()}" } else { "In library" }
 }
 
 fn Around.name_of(a: Around, c: ConnectionId) -> str {
@@ -154,23 +154,23 @@ pub fn status_of(o: Order, a: Around) -> Option<Status> {
     let who = a.name_of(o.grabber)
     let snag = snag_at(o.grabber, a.desks)
     if o.stage == .Asked {
-        let said = if snag is .Some(s) { told_by(who, s.said) } else if o.hitch is .Some(h) { told_by(who, h.said) } else { "Next in line." }
+        let said = if snag is .Some(s) { told_by(who, s.said) } else if o.hitch is .Some(h) { told_by(who, h.said) } else { "Next" }
         return .Some(Status { is: .Ordered, said })
     }
-    if o.is_lost() { return .Some(Status { is: .Ordered, said: "Everything in $who vanished at once. Did you remove it?" }) }
-    if o.absent > 0 { return .Some(Status { is: .Ordered, said: "$who does not show it any more. Looking again." }) }
-    let .Some(job) = o.job else { return .Some(Status { is: .Ordered, said: "$who has it." }) }
+    if o.is_lost() { return .Some(Status { is: .Ordered, said: "Vanished from $who" }) }
+    if o.absent > 0 { return .Some(Status { is: .Ordered, said: "Gone from $who, checking again" }) }
+    let .Some(job) = o.job else { return .Some(Status { is: .Ordered, said: "Sent to $who" }) }
     .Some(match job.state {
         .Waiting { on } => Status { is: .Ordered, said: told_by(who, on.said) }
         .Working { doing } => {
             let far = if job.bytes > 0 { ", ${percent(job.got, job.bytes)}%" } else { "" }
             Status { is: .Fetching, said: "$doing$far" }
         }
-        .Done => if o.unsure.len() > 0 { Status { is: .Ordered, said: "It is finished. Only you can say which episode “${name_of(o.unsure[0])}” is." } } else { Status { is: .Filing, said: if o.hitch is .Some(h) { "It is finished, and waits: ${h.said}" } else { "It is finished and being checked." } } }
+        .Done => if o.unsure.len() > 0 { Status { is: .Ordered, said: "Episode unclear: “${name_of(o.unsure[0])}”" } } else { Status { is: .Filing, said: if o.hitch is .Some(h) { "Downloaded, waiting: ${h.said}" } else { "Checking" } } }
         .Failed { fault } => if fault.flaw == .Locked {
-            Status { is: .Ordered, said: if o.untold { "Trying your password." } else { "It needs a password." } }
+            Status { is: .Ordered, said: if o.untold { "Trying your password" } else { "A password is required to unpack this download." } }
         } else {
-            Status { is: .Ordered, said: "This upload failed. Trying another." }
+            Status { is: .Ordered, said: "Failed, trying another copy" }
         }
     })
 }
@@ -250,22 +250,22 @@ pub fn summary(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Summary {
     }
     // What needs attention or is moving comes before what is merely so.
     s.is = if s.suspect > 0 { .Suspect } else if filing { .Filing } else if fetching { .Fetching } else if s.coming > 0 { .Ordered } else if s.wanted > 0 { .Wanted } else if s.here > 0 { .Here } else if s.not_out > 0 { .NotOut } else { .Unwanted }
-    if soonest is .Some(n) && n.number(.Aired) is .Some(k) { s.coming_up = if k.episode == 1 && k.season < BY_THE_YEAR { "Season ${k.season} begins on ${n.out.said()}." } else { "The next episode comes out on ${n.out.said()}." } }
+    if soonest is .Some(n) && n.number(.Aired) is .Some(k) { s.coming_up = if k.episode == 1 && k.season < BY_THE_YEAR { "season ${k.season} from ${n.out.said()}" } else { "next episode ${n.out.said()}" } }
     s.said = s.in_words()
     // Counting what is missing says nothing about why it stays so.
-    if s.wanted > 0 && a.nowhere != "" { s.said = "${s.said} ${a.nowhere}" }
+    if s.wanted > 0 && a.nowhere != "" { s.said = "${s.said} · ${a.nowhere}" }
     s
 }
 fn Summary.in_words(s: Summary) -> str {
-    if s.units == 0 { return "No episodes are known yet." }
+    if s.units == 0 { return "No episodes yet" }
     let parts: Vec<str> = []
-    if s.here == s.units { return if s.units == 1 { "The only episode is here." } else { "All ${s.units} episodes are here." } }
-    if s.here > 0 && s.here + s.not_out == s.units { return if s.coming_up == "" { "Everything that is out is here." } else { "Everything that is out is here. ${s.coming_up}" } }
+    if s.here == s.units { return if s.units == 1 { "1 of 1 here" } else { "${s.units} of ${s.units} here" } }
+    if s.here > 0 && s.here + s.not_out == s.units { return if s.coming_up == "" { "Up to date" } else { "Up to date · ${s.coming_up}" } }
     if s.here > 0 { parts.push("${s.here} of ${s.units} here") }
     if s.coming > 0 { parts.push("${s.coming} on the way") }
-    if s.wanted > 0 { parts.push("${s.wanted} still to be found") }
+    if s.wanted > 0 { parts.push("${s.wanted} missing") }
     if s.suspect > 0 { parts.push("${s.suspect} out of sight") }
     if s.not_out > 0 { parts.push("${s.not_out} not out yet") }
-    if parts.is_empty() { return "Nobody asked for it." }
-    "${std.text.join(parts, ", ")}."
+    if parts.is_empty() { return "Not requested" }
+    std.text.join(parts, ", ")
 }

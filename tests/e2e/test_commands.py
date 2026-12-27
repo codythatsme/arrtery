@@ -43,7 +43,7 @@ class Commands(E2E):
         self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
 
     def downloader(self):
-        k = self.world.key("sabnzbd")
+        k = self.mock.key("sabnzbd")
         return self.connect("sabnzbd", address=k["address"], key=k["key"])
 
 
@@ -92,14 +92,14 @@ class Checking(Commands):
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         self.downloader()
         shutil.rmtree(self.films)
-        self.world("trouble", service="sabnzbd", how="refuse")
+        self.mock("trouble", service="sabnzbd", how="refuse")
         os.chmod(self.server.home, 0o755)
         said = self.told("check", ends=1)
-        self.assertRegex(said, r"WRONG  .*films is not there")
+        self.assertRegex(said, r"WRONG  .*films: Disk for films not found")
         self.assertRegex(said, r"WRONG  SABnzbd: ")
         self.assertRegex(said, r"WRONG  Others on this machine can look")
         self.assertRegex(said, r"(?m)^\w+ things are wrong\.$")
-        self.assertNotIn(self.world.key("sabnzbd")["key"], said)
+        self.assertNotIn(self.mock.key("sabnzbd")["key"], said)
 
     def test_it_works_while_arrtery_does_not_run_and_changes_nothing(self):
         self.owner()
@@ -198,7 +198,7 @@ class Reset(Commands):
         script.key = key
         self.assertEqual(script("GET", "/api/owner"), {"name": "rowan"})
         self.assertNotIn(password, self.server.tail(500))
-        self.assertIn("Somebody made a new password", self.api("GET", "/api/news")["news"][0]["said"])
+        self.assertIn("Your password was reset on the server", self.api("GET", "/api/news")["news"][0]["said"])
 
     def test_a_page_that_was_open_hears_nothing_more(self):
         self.owner()
@@ -227,7 +227,7 @@ class Reset(Commands):
     def test_what_will_not_do(self):
         self.assertIn("no owner yet", self.told("owner", "reset", ends=1))
         self.owner()
-        self.assertIn("at least 8", self.told("owner", "reset", "--stdin", typed="short\n", ends=1))
+        self.assertIn("At least 8", self.told("owner", "reset", "--stdin", typed="short\n", ends=1))
         self.assertTrue(self.api("GET", "/api/state")["signed_in"])
         self.assertIn("There is no arrtery in", self.told("owner", "reset", "--home", self.folder, ends=1))
 
@@ -238,7 +238,7 @@ class Backups(Commands):
 
     def fill(self):
         """Something of everything, so that a comparison is worth it."""
-        self.world("shelve", folder=self.films, titles=["copperwing"])
+        self.mock("shelve", folder=self.films, titles=["copperwing"])
         self.owner()
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         self.downloader()
@@ -247,6 +247,7 @@ class Backups(Commands):
         self.api("POST", "/api/keys", {"name": "Doorbell"})
         self.api("POST", "/api/setup/step", {"at": "done"})
         self.eventually(lambda: [t for t in self.api("GET", "/api/titles")["titles"] if t["poster"]], what="a film with its poster")
+        self.eventually(lambda: self.api("GET", "/api/news")["news"], what="the news that the library was read")
 
     def known(self):
         """All that arrtery says of itself, but for what moves on by itself."""
@@ -306,24 +307,24 @@ class Backups(Commands):
         self.owner()
         early, late = os.path.join(self.folder, "early.db"), os.path.join(self.folder, "late.db")
         self.told("backup", early)
-        only = lambda: (self.sign_in(), self.api("GET", "/api/looking")["only"])[1]
+        only = lambda: (self.sign_in(), self.api("GET", "/api/dry-run")["only"])[1]
         for end in (self.server.stop, self.server.kill):        # all of it in one file, and some of it still in the log beside it
-            self.api("PUT", "/api/looking", {"only": True})
+            self.api("PUT", "/api/dry-run", {"only": True})
             self.told("backup", late) if not os.path.exists(late) else None
             end()
-            self.assertIn("arrtery goes on to only look", self.told("restore", early))
+            self.assertIn("Dry run stays on.", self.told("restore", early))
             self.assertEqual([f for f in os.listdir(self.server.home) if f.endswith(("-wal", "-shm")) and "replaced" not in f], [])
             self.server.start()
             self.assertIs(only(), True)
             # Turned off again it stays off, and a restore says nothing of it.
-            self.api("PUT", "/api/looking", {"only": False})
+            self.api("PUT", "/api/dry-run", {"only": False})
             self.server.stop()
-            self.assertNotIn("only look", self.told("restore", early))
+            self.assertNotIn("ry run", self.told("restore", early))
             self.server.start()
             self.assertIs(only(), False)
         # The other way round it only looks again, and that is said as well.
         self.server.stop()
-        self.assertIn("arrtery only looked when this was made", self.told("restore", late))
+        self.assertIn("Dry run is on, as in the backup.", self.told("restore", late))
         self.server.start()
         self.assertIs(only(), True)
 
@@ -336,7 +337,7 @@ class Backups(Commands):
         for f in (db, db + "-wal"):
             with open(f, "wb") as d:
                 d.write(b"nothing of this makes any sense" * 400)
-        self.assertIn("start it with --only-look first", self.told("restore", good))
+        self.assertIn("start arrtery with --only-look", self.told("restore", good))
         self.server.start()
         self.sign_in()
         aside = next(f for f in os.listdir(self.server.home) if f.startswith("arrtery-replaced-") and f.endswith(".db"))
@@ -413,7 +414,7 @@ class Backups(Commands):
         self.assertEqual(len(by_hand), 2)
         for _ in range(3):
             last = self.backups()["last"]
-            self.world("clock", advance="25h")
+            self.mock("clock", advance="25h")
             self.eventually(lambda: self.backups()["last"] > last, what="the backup of the next day")
         names = [b["name"] for b in self.backups()["backups"]]
         self.assertEqual(len([n for n in names if len(n) == len("arrtery-2026-12-25.db")]), 2, names)
@@ -438,12 +439,12 @@ class Backups(Commands):
         self.assertEqual(len(os.listdir(nas)), 1)
         # It goes away, and everybody who looks after things hears of it.
         shutil.rmtree(nas)
-        self.world("clock", advance="25h")
+        self.mock("clock", advance="25h")
         snag = self.eventually(lambda: self.api("GET", "/api/health")["backups"]["snag"])
         self.assertIn(nas, snag["said"])
         self.assertIn("problem: Making a backup", self.server.tail())
         os.makedirs(nas)
-        self.world("clock", advance="2h")
+        self.mock("clock", advance="2h")
         self.eventually(lambda: self.api("GET", "/api/health")["backups"]["snag"] is None)
         self.assertEqual(len(os.listdir(nas)), 1)
 
@@ -455,6 +456,18 @@ class Service(Commands):
     def setUp(self):
         super().setUp()
         self.root = os.path.join(self.folder, "root")
+
+    def test_service_keeps_dry_run_on_every_start(self):
+        for flags, env in ((["--only-look"], {}), ([], {"ARRTERY_ONLY_LOOK": "true"})):
+            with self.subTest(flags=flags):
+                self.told("service", "install", "--root", self.root, "--yes", *flags, **env)
+                with open(self.written(), "rb") as f:
+                    unit = f.read()
+                if sys.platform == "darwin":
+                    self.assertIn("--only-look", plistlib.loads(unit)["ProgramArguments"])
+                else:
+                    self.assertRegex(unit.decode(), r"(?m)^ExecStart=.* --only-look$")
+                self.told("service", "remove", "--root", self.root, "--yes")
 
     def test_it_shows_first_and_then_writes(self):
         said = self.told("service", "install", "--show", "--root", self.root)

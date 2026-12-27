@@ -54,16 +54,8 @@ fn waiting(m: &Model, l: &Look) -> El {
                 .w_full()
                 .max_w(460.0)
                 .gap(16.0)
-                .child(notice(l, "said", Some("Nothing there yet"), &why.said()))
-                .child(
-                    row()
-                        .w_full()
-                        .justify_center()
-                        .gap(10.0)
-                        .items_center()
-                        .child(beat(l))
-                        .child(l.small("Trying again by itself").nowrap()),
-                )
+                .child(notice(l, "said", None, &why.said()))
+                .child(row().w_full().justify_center().gap(10.0).items_center().child(beat(l)).child(l.small("Retrying…").nowrap()))
                 .transition(Transition::opacity()),
         ),
     }

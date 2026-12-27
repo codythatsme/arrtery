@@ -193,6 +193,11 @@ pub fn label(label: &str) -> String {
     if label.len() == 10 && date(label).is_some() { dated(label) } else { label.to_owned() }
 }
 
+/// "Season 2, episode 5", and "Special 3".
+pub fn numbered(season: u32, episode: u32) -> String {
+    if season > 0 { format!("Season {season}, episode {episode}") } else { format!("Special {episode}") }
+}
+
 /// How long ago: "just now", "3 hours ago", "yesterday", "on Monday", "12 December".
 pub fn ago(at: i64, clock: Clock, now: i64) -> String {
     let past = (now - at).max(0);
@@ -247,21 +252,6 @@ pub fn until(at: i64, clock: Clock, now: i64) -> String {
     }
 }
 
-/// "Thursday evening". Before five it is still the day before for whoever is up.
-pub fn part_of_day(clock: Clock, now: i64) -> String {
-    let t = clock.local(now);
-    if t.hour < 5 {
-        return format!("Late on {}", weekday(days_of(t) - 1));
-    }
-    let part = match t.hour {
-        5..=11 => "morning",
-        12..=17 => "afternoon",
-        18..=22 => "evening",
-        _ => "night",
-    };
-    format!("{} {part}", weekday(days_of(t)))
-}
-
 /// The first letter large, for words that stand alone.
 pub fn capital(words: &str) -> String {
     let mut all = words.chars();
@@ -272,6 +262,14 @@ pub fn count(n: i64, thing: &str) -> String {
     if n == 1 { format!("1 {thing}") } else { format!("{} {thing}s", thousands(n)) }
 }
 
+/// "News server" as "news server", and "API key" as it is.
+pub fn lower(name: &str) -> String {
+    let mut letters = name.chars();
+    match (letters.next(), letters.clone().next()) {
+        (Some(first), second) if !second.is_some_and(char::is_uppercase) => first.to_lowercase().chain(letters).collect(),
+        _ => name.to_owned(),
+    }
+}
 /// A small number that begins a sentence: "Three".
 pub fn number(n: usize) -> String {
     let small = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
@@ -318,15 +316,15 @@ pub fn space(bytes: u64) -> String {
     }
 }
 
-/// "12 MB a second".
+/// "12 MB/s".
 pub fn speed(rate: u64) -> String {
     let r = rate as f64;
     if r >= 9.95e6 {
-        format!("{:.0} MB a second", r / 1e6)
+        format!("{:.0} MB/s", r / 1e6)
     } else if r >= 1e6 {
-        format!("{} MB a second", short(r / 1e6))
+        format!("{} MB/s", short(r / 1e6))
     } else {
-        format!("{:.0} KB a second", (r / 1e3).max(1.0))
+        format!("{:.0} KB/s", (r / 1e3).max(1.0))
     }
 }
 
@@ -337,7 +335,7 @@ pub fn an_hour(gb: f64) -> String {
 
 pub fn left(seconds: u64) -> String {
     match seconds {
-        0..=59 => "less than a minute left".into(),
+        0..=59 => "1 minute left".into(),
         60..=3569 => count(((seconds + 30) / 60) as i64, "minute") + " left",
         _ => format!("{} left", length(((seconds + 30) / 60) as u32)),
     }
@@ -376,15 +374,15 @@ pub fn needs_you(cause: Cause) -> bool {
 /// A status in a word or two, for when the server says nothing more.
 pub fn status(status: Status) -> &'static str {
     match status {
-        Status::Unwanted => "Not asked for",
+        Status::Unwanted => "Not requested",
         Status::NotOut => "Not out yet",
-        Status::Wanted => "Looking for it",
-        Status::Ordered => "Waiting its turn",
+        Status::Wanted => "Searching",
+        Status::Ordered => "Queued",
         Status::Fetching => "On its way",
-        Status::Filing => "Being filed",
+        Status::Filing => "Filing",
         Status::Here => "Ready",
-        Status::Suspect => "Could not be seen",
-        Status::Other => "Update this app to see",
+        Status::Suspect => "Unavailable",
+        Status::Other => "Unknown",
     }
 }
 
@@ -417,12 +415,9 @@ pub fn in_full(title: &TitleRef, label: Option<&str>) -> String {
     }
 }
 
-/// What the server says and what the app adds, one after the other. One alone stays as it is.
-pub fn sentences(all: &[String]) -> String {
-    match all {
-        [one] => one.clone(),
-        _ => all.iter().map(|s| format!("{}.", s.trim_end_matches('.'))).collect::<Vec<_>>().join(" "),
-    }
+/// What the server says and what the app adds, side by side on one line.
+pub fn side_by_side(all: &[String]) -> String {
+    all.join(" \u{b7} ")
 }
 
 /// The languages the app offers by name. Another one shows as its code.
@@ -558,11 +553,6 @@ mod tests {
 
     #[test]
     fn the_clock_is_where_the_person_is() {
-        assert_eq!(part_of_day(UTC, NOW), "Thursday evening");
-        assert_eq!(part_of_day(Clock::Held(NOW, 11 * 3600), NOW), "Friday morning");
-        assert_eq!(part_of_day(Clock::Held(NOW, 4 * 3600), NOW), "Thursday night");
-        // 03:47 on Friday is no evening to come.
-        assert_eq!(part_of_day(UTC, NOW + 8 * 3600 + 420), "Late on Thursday");
         assert_eq!(day("2026-12-25", Clock::Held(NOW, 11 * 3600), NOW), "today");
     }
 
@@ -583,7 +573,7 @@ mod tests {
             ["3.1 GB", "2.1 TB", "640 MB", "25 GB", "1 TB"]
         );
         assert_eq!([an_hour(0.7), an_hour(3.0), an_hour(28.0)], ["about 0.7 GB an hour", "about 3 GB an hour", "about 28 GB an hour"]);
-        assert_eq!([left(20), left(240), left(5400)], ["less than a minute left", "4 minutes left", "1 h 30 min left"]);
+        assert_eq!([left(20), left(240), left(5400)], ["1 minute left", "4 minutes left", "1 h 30 min left"]);
         assert_eq!([length(48), length(112), length(120)], ["48 min", "1 h 52 min", "2 h"]);
         assert_eq!([thousands(7), thousands(1284), thousands(1_000_000)], ["7", "1,284", "1,000,000"]);
     }
@@ -614,9 +604,9 @@ mod tests {
     }
 
     #[test]
-    fn sentences_end_once() {
-        let s = |s: &[&str]| sentences(&s.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
-        assert_eq!(s(&["Looking for it now.", "Next look at 23:40"]), "Looking for it now. Next look at 23:40.");
+    fn facts_stand_side_by_side() {
+        let s = |s: &[&str]| side_by_side(&s.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        assert_eq!(s(&["None available", "Next search at 23:40"]), "None available \u{b7} Next search at 23:40");
         assert_eq!([s(&[]), s(&["Watched by Sam"])], ["", "Watched by Sam"]);
     }
 

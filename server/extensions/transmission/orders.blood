@@ -2,18 +2,18 @@
 namespace transmission
 
 fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.Order) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
-    let .Some(t) = torrents.in_parcel(o.parcel) else { fail arrtery.Fault { flaw: .Damaged, said: "This is no torrent, so Transmission can make nothing of it." } }
+    let .Some(t) = torrents.in_parcel(o.parcel) else { fail arrtery.Fault { flaw: .Damaged, said: "Not a torrent" } }
     // It knows torrents by the older of the two hashes, and nothing about those that have only the newer.
-    if t.v1 == "" { fail arrtery.Fault { flaw: .Unclear, said: "This is a torrent of the newer kind only, and Transmission does not know those." } }
+    if t.v1 == "" { fail arrtery.Fault { flaw: .Unclear, said: "BitTorrent v2 only, not supported by Transmission" } }
     let (all, s) = survey(c, kit, memory)?
-    if memory.with({ mut m => m.notes.misses(o.id) }) { fail snag(.Turn, "Transmission does not list this one just now. It may still be starting.") }
+    if memory.with({ mut m => m.notes.misses(o.id) }) { fail snag(.Turn, "Not listed in Transmission, which may be starting") }
     let there = all.find({ h => h.hash == t.v1 })
     for x in torrents.to_put(there, o.id, kit.me) {
         match x {
             .Add => add(c, kit, memory, s, o, t)?
             .Tag { hash } => {
                 if there is .Some(h) && h.rights(o.id, kit.me) == .Nothing && torrents.is_cut_down(parts_of(c, memory, hash)?, o.skip) {
-                    fail arrtery.Fault { flaw: .Unclear, said: "Somebody added this to Transmission and switched some of its files off. arrtery leaves that as it is." }
+                    fail arrtery.Fault { flaw: .Unclear, said: "Added by someone else with files switched off" }
                 }
                 label(c, memory, hash, o.id, true)?
             }
@@ -59,11 +59,11 @@ fn add(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, s: Setup, o:
     all.push(if link { text("filename", std.text.from_utf8_lossy(o.parcel.body).trim()) } else { text("metainfo", std.enc.base64_str(o.parcel.body, .Standard)) })
     if s.labels_with_it { all.push(texts("labels", labels)) }
     let r = ask(c, memory, "torrent_add", all)?
-    if r.no != "" { fail arrtery.Fault { flaw: .Damaged, said: "Transmission does not take this torrent. It says: “${r.no}”" } }
+    if r.no != "" { fail arrtery.Fault { flaw: .Damaged, said: "Transmission rejected this torrent: “${r.no}”" } }
     let doc = std.json.Doc.parse_bytes(r.body) catch { std.json.Bad { .. } => fail c.stranger() }
     let n = facts_in(doc.root())
     // Somebody added the very same in this moment. The next look finds it, and the order is made true there.
-    if n.get(way(n, "torrent_duplicate")) is .Some(_) { fail snag(.Turn, "Somebody added the same torrent to Transmission just now.") }
+    if n.get(way(n, "torrent_duplicate")) is .Some(_) { fail snag(.Turn, "Already in Transmission") }
     // Its own limits are for others. This one goes by what its label says, and at a ratio it stops by itself as well.
     let limits = [texts("ids", [t.v1.clone()])].to_vec()
     if !s.labels_with_it { limits.push(texts("labels", labels)) }

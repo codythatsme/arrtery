@@ -1,7 +1,7 @@
 /// The owner, the browsers they are signed in with, and the keys they made for scripts.
 ///
 /// Signing in gives a browser a cookie with a session's number and 32 random bytes. The database has only a
-/// fingerprint of those, so reading it opens no door. docs/architecture.md, "Security", says what each part is for.
+/// fingerprint of those, so reading it opens no door.
 namespace app
 
 const STEP: u32 = 50
@@ -61,7 +61,7 @@ const FIRST_HOUR: u64 = 3_600
 @derive(std.Json, Eq, Show) struct SignedIn { name: str }
 @derive(std.Json, Copy, Eq, Show) struct Nothing {}
 /// `build` is for the owner alone: which arrtery exactly, and on what.
-@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool, only_look: Option<bool>, build: Option<BuildSaid> }
+@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool, dry_run: Option<bool>, build: Option<BuildSaid> }
 
 /// Whoever sent a request, once they showed who they are.
 @derive(Eq, Show) pub struct Caller {
@@ -179,18 +179,18 @@ pub fn from_elsewhere(site: Option<str>, origin: Option<str>, host: str, proxied
 
 pub fn state(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, Looking } fails { native.DbTrouble } {
     let owner = caller is .Some(c) && !c.read_only
-    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_), only_look: if caller is .Some(_) { .Some(Looking.only()) } else { .None }, build: if owner { .Some(build.clone()) } else { .None } })
+    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_), dry_run: if caller is .Some(_) { .Some(Looking.only()) } else { .None }, build: if owner { .Some(build.clone()) } else { .None } })
 }
 
 pub fn make_owner(req: http.Request, cost: Cost) -> http.Response needs { native.Db, Now, std.sys.Random } fails { native.DbTrouble, No } {
     let b = body_of<NameAndPassword>(req)?
-    let taken = No { status: 409, code: "taken", said: "This arrtery has an owner already. Sign in instead." }
+    let taken = No { status: 409, code: "taken", said: "Already set up. Sign in instead." }
     if store.owner()? is .Some(_) { fail taken }
     if Now.running() >= FIRST_HOUR {
-        fail No { status: 403, code: "too_late", said: "For safety this is only possible during the first hour after arrtery starts. Restart arrtery, and come back here." }
+        fail No { status: 403, code: "too_late", said: "Setup is open for an hour after arrtery starts. Restart it to continue." }
     }
     let name = b.name.trim()
-    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "What should arrtery call you? A first name is fine.") }
+    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Enter a name") }
     let why = weak(b.password, name)
     if !why.is_empty() { fail No { status: 422, code: "weak_password", said: why, field: "password" } }
     store.make_owner(name, hash_password(b.password, random_bytes(16)?, cost), Now.seconds()) catch {
@@ -214,9 +214,9 @@ pub fn setup_step(req: http.Request) -> http.Response needs { native.Db } fails 
     let at = body_of<AtStep>(req)?.at
     let known = false
     for s in STEPS { if s == at { known = true } }
-    if !known { fail bad("at", "Setup has no such step.") }
+    if !known { fail bad("at", "No such setup step") }
     // A page that was left open in the middle of setup must not begin it again for everybody.
-    if at != "done" && store.setup()? == "done" { fail No { status: 409, code: "done", said: "Setup is finished. Everything can be changed in Settings." } }
+    if at != "done" && store.setup()? == "done" { fail No { status: 409, code: "done", said: "Setup is finished" } }
     store.set("setup", at)?
     answer(Nothing {})
 }
@@ -225,15 +225,15 @@ pub fn setup_step(req: http.Request) -> http.Response needs { native.Db } fails 
 
 pub fn sign_in(req: http.Request, cost: Cost) -> http.Response needs { native.Db, Now, Tries, std.sys.Random } fails { native.DbTrouble, No } { sign_in_with(req, body_of<NameAndPassword>(req)?, cost)? }
 fn sign_in_with(req: http.Request, b: NameAndPassword, cost: Cost) -> http.Response needs { native.Db, Now, Tries, std.sys.Random } fails { native.DbTrouble, No } {
-    if b.name.len() > 400 || b.password.len() > 4_000 { fail bad("name", "That is too long.") }
-    let .Some(owner) = store.owner()? else { fail No { status: 409, code: "no_owner", said: "This arrtery has no owner yet. Reload the page to set it up." } }
+    if b.name.len() > 400 || b.password.len() > 4_000 { fail bad("name", "Too long") }
+    let .Some(owner) = store.owner()? else { fail No { status: 409, code: "no_owner", said: "Not set up yet. Reload the page." } }
     let who = Trier { name: b.name.trim(), browser: known_browser(req)? }
     if slow_down(who) is .Some(r) { return move r }
     // The password is looked at whatever the name is, so that how long it takes says nothing about either.
     let right = fits(b.password, owner.password)
     if !right || std.text.lower(core.nfc(who.name)) != std.text.lower(core.nfc(owner.name)) {
         Tries.wrong(who, Now.running())
-        fail No { status: 401, code: "wrong_password", said: "That name and password do not go together.", field: "password" }
+        fail No { status: 401, code: "wrong_password", said: "Wrong name or password", field: "password" }
     }
     Tries.right(who)
     if is_dated(owner.password, cost) { store.set_password(hash_password(b.password, random_bytes(16)?, cost))? }
@@ -276,14 +276,14 @@ pub fn owner() -> http.Response needs { native.Db } fails { native.DbTrouble } {
 /// not made with a password, so it stays unless they say otherwise, and they are told how many there are.
 pub fn change_password(req: http.Request, caller: Caller, cost: Cost) -> http.Response needs { native.Db, Now, Tries, Pages, Bell, std.sys.Random } fails { native.DbTrouble, No } {
     let b = body_of<OtherPassword>(req)?
-    let .Some(session) = caller.session else { fail No { status: 403, code: "not_with_a_key", said: "A key cannot change the password. Sign in with the old one to do that." } }
-    let .Some(owner) = store.owner()? else { fail bad("", "There is no owner.") }
+    let .Some(session) = caller.session else { fail No { status: 403, code: "not_with_a_key", said: "API keys cannot change the password" } }
+    let .Some(owner) = store.owner()? else { fail bad("", "Not set up yet") }
     // Somebody at an open laptop could try as many as they like otherwise.
     let who = Trier { name: owner.name.clone(), browser: caller.who.clone() }
     if slow_down(who) is .Some(r) { return move r }
     if b.password.len() > 4_000 || !fits(b.password, owner.password) {
         Tries.wrong(who, Now.running())
-        fail No { status: 422, code: "wrong_password", said: "That is not the password you have now.", field: "password" }
+        fail No { status: 422, code: "wrong_password", said: "Wrong current password", field: "password" }
     }
     Tries.right(who)
     let why = weak(b.new, owner.name)
@@ -302,7 +302,7 @@ pub fn change_password(req: http.Request, caller: Caller, cost: Cost) -> http.Re
 fn slow_down(who: Trier) -> Option<http.Response> needs { Tries, Now } {
     let wait = Tries.wait(who, Now.running())
     if wait == 0 { return .None }
-    let said = "That was wrong too often. Try again in ${if wait == 1 { "a second" } else { "$wait seconds" }}."
+    let said = "Too many attempts. Try again in ${if wait == 1 { "a second" } else { "$wait seconds" }}."
     .Some(No { status: 429, code: "slow_down", said }.answer().with_header("Retry-After", "$wait"))
 }
 
@@ -340,7 +340,7 @@ pub fn keys() -> http.Response needs { native.Db } fails { native.DbTrouble } {
 pub fn make_key(req: http.Request) -> http.Response needs { native.Db, Now, Bell, std.sys.Random } fails { native.DbTrouble, No } {
     let asked = body_of<KeyName>(req)?
     let name = asked.name.trim()
-    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Give it a name, so that you know later what it was for.") }
+    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Enter a name") }
     let secret = random_text(32)?
     let id = store.make_key(name, mark_of(secret), asked.read_only == .Some(true), Now.seconds())?
     Bell.changed(["keys"])
@@ -348,7 +348,7 @@ pub fn make_key(req: http.Request) -> http.Response needs { native.Db, Now, Bell
 }
 pub fn drop_key(req: http.Request) -> http.Response needs { native.Db, Pages, Bell } fails { native.DbTrouble, No } {
     let id = number_in(req)?.to_i64()
-    if !store.drop_key(id)? { fail No { status: 404, code: "nothing", said: "There is no such key." } }
+    if !store.drop_key(id)? { fail No { status: 404, code: "nothing", said: "No such key" } }
     Pages.leave("key $id")
     Bell.changed(["keys"])
     answer(Nothing {})
@@ -356,6 +356,6 @@ pub fn drop_key(req: http.Request) -> http.Response needs { native.Db, Pages, Be
 /// The number in an address such as /api/keys/7.
 pub fn number_in(req: http.Request) -> u64 fails { No } {
     let n = number_from(req.param(0) ?? "") ?? 0
-    if n == 0 { fail No { status: 404, code: "nothing", said: "There is nothing with that number." } }
+    if n == 0 { fail No { status: 404, code: "nothing", said: "Not found" } }
     n
 }

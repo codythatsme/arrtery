@@ -21,8 +21,8 @@ class Starting(E2E):
 
     def test_an_address_that_is_not_there(self):
         self.owner()
-        self.assertEqual(self.api("GET", "/api/nowhere", status=404)["error"], {"code": "not_built", "said": "This part of arrtery is not built yet.", "field": None})
-        self.assertEqual(self.api("GET", "/nowhere", status=404)["error"]["said"], "There is nothing here.")
+        self.assertEqual(self.api("GET", "/api/nowhere", status=404)["error"], {"code": "not_built", "said": "Not available", "field": None})
+        self.assertEqual(self.api("GET", "/nowhere", status=404)["error"]["said"], "Not found")
         self.assertEqual(self.api("DELETE", "/api/state", status=405)["error"]["code"], "wrong_method")
 
     def test_it_stops_when_asked(self):
@@ -38,7 +38,7 @@ class Starting(E2E):
         self.assertEqual([f for f in found if os.stat(f).st_mode & 0o077], [])
 
     def test_it_asks_nobody_by_itself(self):
-        self.never(lambda: self.world("requests"), wait=1)
+        self.never(lambda: self.mock("requests"), wait=1)
 
 
 class Refusing(E2E):

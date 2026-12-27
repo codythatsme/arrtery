@@ -100,7 +100,7 @@ test "a root that is away changes nothing but that it is away" {
         let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/odd.mkv"]))?
         recognise_all(t, 20)?
         let before = native.value<str>(sql"SELECT group_concat(path || coalesce(absent_since, '-')) FROM file")?
-        let off = arrtery.Snag { cause: .Storage, said: "The disk is not there." }
+        let off = arrtery.Snag { cause: .Storage, said: "The disk does not exist" }
         for s in [core.Sweep { root: "tv", at: 30, snag: .Some(off) }, core.Sweep { root: "tv", at: 40, mark: .Gone }, core.Sweep { root: "tv", at: 50, blind: [""] }, core.Sweep { root: "tv", at: 60 }] {
             let r = take_stock(s, [], files_in_root("tv")?)?
             assert r.away != "" && looks()?[1].away == r.away && looks()?[1].swept == 10
@@ -122,7 +122,7 @@ test "one that is gone for days is gone, and is not wanted back" {
         assert f.around.files[0].absent == .Some(core.Absence { since: D, looks: 2 }) && core.status(f.title, f.units[0], f.around, 2 * D).is == .Suspect
         assert look_at("tv", 3 * D, rest)?.gone == 1
         let .Some(f) = folio(t)? else { return }
-        assert f.around.files.len() == 1 && core.status(f.title, f.units[0], f.around, 3 * D).said == "You let it go."
+        assert f.around.files.len() == 1 && core.status(f.title, f.units[0], f.around, 3 * D).said == "Removed"
         assert native.value<str>(sql"SELECT said FROM news WHERE what = 'lost'")?.contains("S01E01.mkv")
         // Asking again brings it back.
         native.run(sql"INSERT INTO want(title, who, part, unit, answer, at) VALUES (${t.n}, 1, 'one', 1, 'approved', ${4 * D})")?
@@ -494,7 +494,7 @@ test "a season that another program traded for sharper copies ends quietly, and 
         recognise_all(t, 11 + 18 * H)?
         let third = look_at("tv", 10 + 24 * H, new)?
         assert third.traded == 1 && !third.asked && vanished("tv")?.is_empty()
-        assert native.column<str>(sql"SELECT said FROM news WHERE said LIKE '%gave way%'")? == ["5 videos in the folder with shows gave way to other copies of the same."]
+        assert native.column<str>(sql"SELECT said FROM news WHERE said LIKE '%replaced%'")? == ["5 videos replaced in the folder with shows"]
         // The fifth was deleted by somebody, and nobody has to say so.
         let fourth = look_at("tv", 10 + 3 * D + 12 * H, new)?
         assert fourth.gone == 1 && !fourth.asked && files_in_root("tv")?.len() == 4

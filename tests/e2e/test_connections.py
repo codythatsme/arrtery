@@ -1,4 +1,4 @@
-"""Connecting things: trying them, keeping them, and never giving a secret away. Against the pretend world."""
+"""Connecting things: trying them, keeping them, and never giving a secret away. Against the mock server."""
 import http.server
 import json
 import os
@@ -17,15 +17,15 @@ class Connecting(E2E):
         self.owner()
 
     def site(self, **more):
-        s = self.world.key("newznab")
+        s = self.mock.key("newznab")
         return {"part": "newznab", "settings": dict({"address": s["address"], "key": s["key"]}, **more)}
 
     def client(self, **more):
-        s = self.world.key("sabnzbd")
+        s = self.mock.key("sabnzbd")
         return {"part": "sabnzbd", "settings": dict({"address": s["address"], "key": s["key"]}, **more)}
 
     def plex(self, **more):
-        s = self.world.key("plex")
+        s = self.mock.key("plex")
         return {"part": "plex", "settings": dict({"address": s["address"], "token": s["token"]}, **more)}
 
     def tried(self, body, **more):
@@ -65,32 +65,32 @@ class Trying(Connecting):
 
     def test_torrents_are_connected_like_everything_else_and_say_what_is_wrong(self):
         def body(part, *keys, **more):
-            k = self.world.key(part)
+            k = self.mock.key(part)
             return {"part": part, "settings": dict({x: k[x] for x in keys}, **more)}
-        base = self.world.key("sabnzbd")["address"][:-len("/sabnzbd")]
+        base = self.mock.key("sabnzbd")["address"][:-len("/sabnzbd")]
         site, qbit, other = body("torznab", "address", "key"), body("qbittorrent", "address", "name", "password"), body("transmission", "address", "name", "password")
-        for b in (site, qbit, other, body("qbittorrent", "address", password=self.world.key("qbittorrent")["key"], name="-")):
+        for b in (site, qbit, other, body("qbittorrent", "address", password=self.mock.key("qbittorrent")["key"], name="-")):
             t = self.tried(b)
             self.assertEqual((t["ok"], t["field"], t["hints"]), (True, None, []), t)
         for b, field, words in (
-                (dict(site, settings=dict(site["settings"], key="wrong")), "key", "does not accept the key"),
-                (body("torznab", "key", address=base + "/torznab"), "address", "ends with the number of an indexer"),
-                (dict(qbit, settings=dict(qbit["settings"], password="wrong")), "password", "does not accept this name with this password"),
+                (dict(site, settings=dict(site["settings"], key="wrong")), "key", "rejects this API key"),
+                (body("torznab", "key", address=base + "/torznab"), "address", "end the address with an indexer's number"),
+                (dict(qbit, settings=dict(qbit["settings"], password="nope")), "password", "wrong name or password"),
                 (dict(qbit, settings=dict(qbit["settings"], address=base + "/sabnzbd")), "address", "is not qBittorrent"),
                 # Most need neither name nor password, so nobody was asked for one. Now that is the thing to fill in.
-                (body("transmission", "address"), "password", "wants a name and a password")):
+                (body("transmission", "address"), "password", "needs a name and password")):
             t = self.tried(b)
             self.assertEqual((t["ok"], t["field"]), (False, field), t)
             self.assertIn(words, t["said"])
-        self.world("qbittorrent", folder_as="/downloads")
-        self.assertIn("“Where arrtery finds what is finished”", self.tried(qbit)["hints"][0])
-        self.assertEqual(self.tried(dict(qbit, settings=dict(qbit["settings"], folder=self.world.home + "/torrents/qbittorrent")))["hints"], [])
+        self.mock("qbittorrent", folder_as="/downloads")
+        self.assertIn("“Finished downloads folder”", self.tried(qbit)["hints"][0])
+        self.assertEqual(self.tried(dict(qbit, settings=dict(qbit["settings"], folder=self.mock.home + "/torrents/qbittorrent")))["hints"], [])
 
     def test_a_grabber_with_other_names_for_folders(self):
         # On the same machine there is nothing to say.
         self.assertEqual(self.tried(self.client())["hints"], [])
         # In a container its folder is called something that is not here, and there is a place to say what it is here.
-        self.world("sab", downloads_as="/downloads")
+        self.mock("sab", downloads_as="/downloads")
         t = self.tried(self.client())
         self.assertTrue(t["ok"])
         self.assertEqual(len(t["hints"]), 1, t)
@@ -98,42 +98,42 @@ class Trying(Connecting):
         folder = next(s for p in self.api("GET", "/api/parts")["parts"] if p["id"] == "sabnzbd" for s in p["settings"] if s["key"] == "folder")
         self.assertIn("“{}”".format(folder["label"]), t["hints"][0])
         here = self.client()
-        here["settings"]["folder"] = os.path.join(self.world.home, "downloads", "complete")
+        here["settings"]["folder"] = os.path.join(self.mock.home, "downloads", "complete")
         self.assertEqual(self.tried(here)["hints"], [])
         here["settings"]["folder"] = "/nowhere/at/all"
         self.assertIn("/nowhere/at/all", self.tried(here)["hints"][0])
 
     def test_a_grabber_whose_folder_arrtery_may_not_touch(self):
-        done = os.path.join(self.world.home, "downloads", "complete")
+        done = os.path.join(self.mock.home, "downloads", "complete")
         os.chmod(done, 0o555)
         self.addCleanup(os.chmod, done, 0o755)
         t = self.tried(self.client())
         self.assertEqual((t["ok"], len(t["hints"])), (True, 1), t)
-        self.assertIn("may not move anything out of there", t["hints"][0])
+        self.assertIn("No permission to move files out of", t["hints"][0])
 
     def test_what_is_wrong_is_said_under_its_field(self):
         t = self.tried(self.site(key="wrong"))
         self.assertEqual((t["ok"], t["field"]), (False, "key"))
-        self.assertIn("You find the key on your profile page at the site.", t["hints"])
+        self.assertIn("On your profile page at the site", t["hints"])
         t = self.tried(self.site(address="http://127.0.0.1:9"))
         self.assertEqual((t["ok"], t["field"]), (False, "address"))
         self.assertTrue(any("running" in h for h in t["hints"]))
         t = self.tried(self.site(address="not an address"))
         self.assertEqual((t["ok"], t["field"]), (False, "address"))
         # Something else lives there.
-        self.assertFalse(self.tried(self.plex(address=self.world.key("newznab")["address"]))["ok"])
-        for t in (self.tried(self.site(key="wrong")), self.tried(self.site(address="http://127.0.0.1:9/?apikey=" + self.world.key("newznab")["key"]))):
-            self.assertNotIn(self.world.key("newznab")["key"], json.dumps(t))
+        self.assertFalse(self.tried(self.plex(address=self.mock.key("newznab")["address"]))["ok"])
+        for t in (self.tried(self.site(key="wrong")), self.tried(self.site(address="http://127.0.0.1:9/?apikey=" + self.mock.key("newznab")["key"]))):
+            self.assertNotIn(self.mock.key("newznab")["key"], json.dumps(t))
 
     def test_another_program_at_the_address_is_not_the_keys_fault(self):
         """Whoever mixes up two addresses should not be sent to make a new key."""
-        sab, plex = self.world.key("sabnzbd")["address"], self.world.key("plex")["address"]
+        sab, plex = self.mock.key("sabnzbd")["address"], self.mock.key("plex")["address"]
         for body in (self.plex(address=sab), self.client(address=plex), {"part": "jellyfin", "settings": {"address": plex, "key": "k"}}, {"part": "jellyfin", "settings": {"address": sab, "key": "k"}}):
             with self.subTest(body["part"], address=body["settings"]["address"]):
                 t = self.tried(body)
                 self.assertEqual((t["ok"], t["field"]), (False, "address"), t)
         # A wrong key at the right door is still said to be one, and what to do is said once.
-        t = self.tried({"part": "jellyfin", "settings": {"address": self.world.key("jellyfin")["address"], "key": "wrong"}})
+        t = self.tried({"part": "jellyfin", "settings": {"address": self.mock.key("jellyfin")["address"], "key": "wrong"}})
         self.assertEqual((t["field"], t["hints"]), ("key", []), t)
         self.assertEqual(self.tried(self.plex(token="wrong"))["field"], "token")
 
@@ -157,18 +157,18 @@ class Trying(Connecting):
         self.assertEqual(self.mine(), [])
 
     def test_a_paused_queue_is_connected_and_worth_knowing(self):
-        self.world("sab", paused=1)
+        self.mock("sab", paused=1)
         t = self.tried(self.client())
         self.assertTrue(t["ok"])
         self.assertTrue(any("paused" in h.lower() for h in t["hints"]), t)
         id = self.connect(self.client())["id"]
         self.assertEqual(self.eventually(lambda: self.snag(id))["cause"], "paused")
-        self.world("sab", paused=0)
-        self.world("clock", advance=61)
+        self.mock("sab", paused=0)
+        self.mock("clock", advance=61)
         self.eventually(lambda: self.snag(id) is None)
 
     def test_somebody_slow_is_given_up_on_and_holds_nobody_up(self):
-        self.world("trouble", service="newznab", how="slow", seconds=60)
+        self.mock("trouble", service="newznab", how="slow", seconds=60)
         began, said = time.monotonic(), []
         t = threading.Thread(target=lambda: said.append(self.tried(self.site())))
         t.start()
@@ -182,7 +182,7 @@ class Trying(Connecting):
         self.assertEqual((said[0]["ok"], said[0]["field"]), (False, "address"))
 
     def test_it_stops_while_something_is_being_tried(self):
-        self.world("trouble", service="newznab", how="slow", seconds=60)
+        self.mock("trouble", service="newznab", how="slow", seconds=60)
 
         def ask():
             try:
@@ -191,7 +191,7 @@ class Trying(Connecting):
                 pass
         t = threading.Thread(target=ask)
         t.start()
-        self.eventually(lambda: self.world.asked("newznab"), what="the question to be on its way")
+        self.eventually(lambda: self.mock.asked("newznab"), what="the question to be on its way")
         began = time.monotonic()
         self.server.stop()
         self.assertLess(time.monotonic() - began, 9)
@@ -203,7 +203,7 @@ class Keeping(Connecting):
         """Two behind one address, as a Prowlarr has them, are not told apart by a number at the end of it."""
         names = []
         for service, part in (("newznab", "newznab"), ("torznab", "torznab")):
-            k = self.world.key(service)
+            k = self.mock.key(service)
             body = {"part": part, "settings": {"address": k["address"], "key": k["key"]}}
             t = self.tried(body)
             self.assertTrue(t["ok"], t)
@@ -212,12 +212,12 @@ class Keeping(Connecting):
         # What the owner calls it stays when its settings change, and what is not a site has a name already.
         self.assertIsNone(self.tried(self.client())["name"])
         c = self.mine()[0]
-        site = self.world.key("newznab")
+        site = self.mock.key("newznab")
         self.assertEqual(self.api("PUT", "/api/connections/{}".format(c["id"]), {"part": "newznab", "settings": {"address": site["address"] + "/"}})["name"], "Harbour Index")
 
     def test_it_is_kept_and_says_no_secret(self):
         c = self.connect(self.site())
-        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.world.port), "role": "source", "settings": {"address": self.world.key("newznab")["address"], "key": {"set": True}}, "found": {}, "snag": None, "hints": [], "list": None})
+        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.mock.port), "role": "source", "settings": {"address": self.mock.key("newznab")["address"], "key": {"set": True}}, "found": {}, "snag": None, "hints": [], "list": None})
         self.assertEqual(self.mine(), [c])
         self.server.restart()
         self.assertEqual(self.mine(), [c])
@@ -225,14 +225,14 @@ class Keeping(Connecting):
     def test_the_same_one_again_is_the_same_one(self):
         """The answer got lost on the way, and the app asks again."""
         self.assertEqual(self.connect(self.site()), self.connect(self.site()))
-        other = self.connect({"part": "newznab", "settings": {"address": self.world.key("newznab2")["address"], "key": self.world.key("newznab2")["key"]}, "name": "Lantern"})
+        other = self.connect({"part": "newznab", "settings": {"address": self.mock.key("newznab2")["address"], "key": self.mock.key("newznab2")["key"]}, "name": "Lantern"})
         self.assertEqual(other["name"], "Lantern")
         self.assertEqual(len(self.mine()), 2)
 
     def test_changing_one(self):
         c = self.connect(self.site())
         there = "/api/connections/{}".format(c["id"])
-        site = self.world.key("newznab")
+        site = self.mock.key("newznab")
         # The secret left out, or said the way we say it ourselves, stays as it was.
         for settings in ({"address": site["address"]}, {"address": site["address"] + "/", "key": {"set": True}}):
             self.assertTrue(self.tried({"part": "newznab", "settings": settings}, id=c["id"])["ok"])
@@ -267,9 +267,9 @@ class Keeping(Connecting):
         self.assertEqual({c["role"] for c in there.values()}, {"catalogue"})
         tmdb = there["tmdb"]["id"]
         self.api("POST", "/api/connections", {"part": "tmdb", "settings": {"key": "another"}}, status=409)
-        got = self.api("PUT", "/api/connections/{}".format(tmdb), {"part": "tmdb", "settings": {"key": self.world.key("tmdb")["key"]}})
+        got = self.api("PUT", "/api/connections/{}".format(tmdb), {"part": "tmdb", "settings": {"key": self.mock.key("tmdb")["key"]}})
         self.assertEqual(got["settings"], {"key": {"set": True}})
-        self.eventually(lambda: self.world.asked("tmdb"))
+        self.eventually(lambda: self.mock.asked("tmdb"))
         self.assertIsNone(self.snag(tmdb))
         # Taken away, it only forgets what was filled in.
         self.api("DELETE", "/api/connections/{}".format(tmdb))
@@ -299,7 +299,7 @@ class Secrets(Connecting):
             for body in (self.site(), self.plex()):
                 c = self.connect(body)
                 secret = "key" if body["part"] == "newznab" else "token"
-                for address in (theirs, theirs + "/?x=" + self.world.address, self.world.address + "@" + theirs[7:]):
+                for address in (theirs, theirs + "/?x=" + self.mock.address, self.mock.address + "@" + theirs[7:]):
                     asks = {"part": body["part"], "settings": {"address": address}}
                     for method, path, more in (("POST", "/api/connections/try", {"id": c["id"]}), ("PUT", "/api/connections/{}".format(c["id"]), {})):
                         a = self.api(method, path, dict(asks, **more), status=400)
@@ -308,22 +308,22 @@ class Secrets(Connecting):
                 self.tried({"part": body["part"], "settings": {"address": theirs, secret: "said again"}}, id=c["id"])
             self.assertTrue(heard)
             for h in heard:
-                self.assertNotIn(self.world.key("newznab")["key"], h)
-                self.assertNotIn(self.world.key("plex")["token"], h)
+                self.assertNotIn(self.mock.key("newznab")["key"], h)
+                self.assertNotIn(self.mock.key("plex")["token"], h)
 
     def test_no_answer_and_no_log_has_one(self):
         self.connect(self.site())
         self.connect(self.plex())
-        self.world("trouble", service="newznab", how="refuse")
-        self.world("trouble", service="plex", how="refuse")
-        site = self.world.key("newznab")
+        self.mock("trouble", service="newznab", how="refuse")
+        self.mock("trouble", service="plex", how="refuse")
+        site = self.mock.key("newznab")
         seen = json.dumps([self.tried(self.site()), self.tried(self.site(address=site["address"] + "/api?apikey=" + site["key"]))])
         self.eventually(lambda: "problem:" in self.server.tail(), wait=5)
         for path in ("/api/connections", "/api/health", "/api/parts", "/api/state", "/api/keys"):
             seen += self.api.ask("GET", path).body.decode()
         self.assertIn('"set":true', seen.replace(" ", ""))
         seen = seen.replace("/api?apikey=" + site["key"], "")       # said by whoever asked, in the address
-        for secret in (site["key"], self.world.key("plex")["token"]):
+        for secret in (site["key"], self.mock.key("plex")["token"]):
             self.assertNotIn(secret, seen)
             self.assertNotIn(secret, self.server.tail(1000))
         for d, _, files in os.walk(self.server.home):
@@ -415,9 +415,9 @@ class Hostile(Secrets):
 
     def quiet(self, service):
         """It was asked, and for a second nobody has asked it anything."""
-        asked = len(self.world.asked(service))
+        asked = len(self.mock.asked(service))
         time.sleep(1)
-        return asked and len(self.world.asked(service)) == asked
+        return asked and len(self.mock.asked(service)) == asked
 
     def test_somebody_whose_answers_end_arrtery_is_left_alone(self):
         """Nobody knows of such an answer any more. Should there be one, arrtery must not end at every start for ever."""
@@ -426,20 +426,20 @@ class Hostile(Secrets):
         # Whoever is connected is asked for what is new at once. Killed in the middle of that, arrtery counts one more.
         self.eventually(lambda: self.quiet("newznab"))
         self.server.kill()
-        self.world("trouble", service="newznab", how="slow", seconds=15)
+        self.mock("trouble", service="newznab", how="slow", seconds=15)
         for _ in range(3):
-            asked = len(self.world.asked("newznab"))
+            asked = len(self.mock.asked("newznab"))
             self.server.start()
-            self.eventually(lambda: len(self.world.asked("newznab")) > asked, what="it to be asked")
+            self.eventually(lambda: len(self.mock.asked("newznab")) > asked, what="it to be asked")
             self.server.kill()
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         self.server.start()
         s = self.eventually(lambda: self.snag(bad), what="it to be left alone")
-        self.assertIn("leaves", s["said"])
+        self.assertIn("Crashed arrtery repeatedly", s["said"])
         self.assertIsNone(self.snag(good))
-        asked = len(self.world.asked("newznab"))
-        self.world("clock", advance="40m")
-        self.never(lambda: len(self.world.asked("newznab")) > asked, wait=3)
+        asked = len(self.mock.asked("newznab"))
+        self.mock("clock", advance="40m")
+        self.never(lambda: len(self.mock.asked("newznab")) > asked, wait=3)
         # Saved again it is asked again.
         self.api("PUT", "/api/connections/{}".format(bad), self.site())
         self.eventually(lambda: self.snag(bad) is None, what="it to be well")
@@ -449,26 +449,26 @@ class Hostile(Secrets):
         id = self.connect(self.site())["id"]
         self.eventually(lambda: self.quiet("newznab"))
         self.server.kill()
-        self.world("trouble", service="newznab", how="slow", seconds=15)
+        self.mock("trouble", service="newznab", how="slow", seconds=15)
         for _ in range(3):
-            asked = len(self.world.asked("newznab"))
+            asked = len(self.mock.asked("newznab"))
             self.server.start()
-            self.eventually(lambda: len(self.world.asked("newznab")) > asked, what="it to be asked")
+            self.eventually(lambda: len(self.mock.asked("newznab")) > asked, what="it to be asked")
             self.server.kill()
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         self.server.start()
         s = self.eventually(lambda: self.snag(id), what="it to be left alone")
-        self.assertAlmostEqual(s["until"] - self.world("clock")["now"], 3600, delta=60)
-        self.world("clock", advance="61m")
+        self.assertAlmostEqual(s["until"] - self.mock("clock")["now"], 3600, delta=60)
+        self.mock("clock", advance="61m")
         self.eventually(lambda: self.snag(id) is None, what="it to be well")
 
     def test_somebody_who_wants_quiet_for_days_is_not_waited_for(self):
         for part in ("tvmaze", "tmdb"):
-            self.world("trouble", service=part, how="busy", seconds=999999)
+            self.mock("trouble", service=part, how="busy", seconds=999999)
             began = time.monotonic()
-            t = self.tried({"part": part, "settings": {"key": self.world.key("tmdb")["key"]} if part == "tmdb" else {}})
+            t = self.tried({"part": part, "settings": {"key": self.mock.key("tmdb")["key"]} if part == "tmdb" else {}})
             self.assertFalse(t["ok"])
-            self.assertIn("asks again later", t["said"])
+            self.assertIn("request limit is reached", t["said"])
             self.assertLess(time.monotonic() - began, 22)
         began = time.monotonic()
         self.api("GET", "/api/find/show/tvmaze:1", status=503)
@@ -486,9 +486,9 @@ class SigningInElsewhere(Connecting):
 
     def test_through_the_door_and_connected(self):
         d = self.door()
-        self.assertTrue(d["url"].startswith(self.world.address + "/at/app.plex.tv/"), d["url"])
+        self.assertTrue(d["url"].startswith(self.mock.address + "/at/app.plex.tv/"), d["url"])
         self.assertEqual(self.through(d), {"passed": False, "settings": None, "choices": []})
-        self.world("signin", service="plex", who=self.world("")["people"][0])
+        self.mock("signin", service="plex", who=self.mock("")["people"][0])
         got = self.through(d)
         self.assertTrue(got["passed"])
         self.assertEqual(got["settings"]["token"], {"set": True})
@@ -509,20 +509,20 @@ class SigningInElsewhere(Connecting):
         for part in ("newznab", "nonsense", ""):
             self.assertEqual(self.api("POST", "/api/connections/door", {"part": part}, status=400)["error"]["field"], "part")
         d = self.door()
-        self.world("clock", advance="2h")
+        self.mock("clock", advance="2h")
         self.assertEqual(self.through(d, status=404)["error"]["code"], "door_gone")
-        self.assertFalse(self.world.asked("plextv", path="/pins/1") and self.world.asked("plextv", path="/pins/nonsense"))
+        self.assertFalse(self.mock.asked("plextv", path="/pins/1") and self.mock.asked("plextv", path="/pins/nonsense"))
 
     def test_the_network_blinks_while_somebody_types_their_password(self):
         d = self.door()
-        self.world("trouble", service="plextv", how="away", times=2)
+        self.mock("trouble", service="plextv", how="away", times=2)
         self.assertFalse(self.through(d)["passed"])
         self.assertFalse(self.through(d)["passed"])
-        self.world("signin", service="plex", who=self.world("")["people"][0])
+        self.mock("signin", service="plex", who=self.mock("")["people"][0])
         self.assertTrue(self.through(d)["passed"])
 
     def test_when_the_other_side_is_down(self):
-        self.world("trouble", service="plextv", how="away")
+        self.mock("trouble", service="plextv", how="away")
         a = self.api("POST", "/api/connections/door", {"part": "plex"}, status=503)
         self.assertEqual(a["error"]["code"], "in_trouble")
         self.assertTrue(a["error"]["said"])
@@ -531,39 +531,39 @@ class SigningInElsewhere(Connecting):
 class Health(Connecting):
     def test_a_connection_that_breaks_and_mends(self):
         plex = self.connect(self.plex())["id"]
-        self.eventually(lambda: self.world.asked("plex"))
+        self.eventually(lambda: self.mock.asked("plex"))
         self.assertIsNone(self.snag(plex))
-        self.world("trouble", service="plex", how="away")
-        self.world("clock", advance=61)
+        self.mock("trouble", service="plex", how="away")
+        self.mock("clock", advance=61)
         s = self.eventually(lambda: self.snag(plex), what="Plex to be missed")
         self.assertEqual((s["cause"], s["until"]), ("offline", None))
         self.assertEqual(self.all()[-1]["snag"], s)
-        self.world("trouble", method="DELETE")
-        self.world("clock", advance=61)
+        self.mock("trouble", method="DELETE")
+        self.mock("clock", advance=61)
         self.eventually(lambda: self.snag(plex) is None, what="Plex to be well again")
-        self.assertIn("Plex is well again", self.server.tail())
+        self.assertIn("Plex: fixed", self.server.tail())
 
     def test_a_site_is_not_asked_again_and_again(self):
         """Many allow a hundred questions a day."""
         id = self.connect(self.site())["id"]
-        self.eventually(lambda: self.world.asked("newznab"))
+        self.eventually(lambda: self.mock.asked("newznab"))
         time.sleep(1)
-        before = len(self.world.asked("newznab"))
+        before = len(self.mock.asked("newznab"))
         for _ in range(4):
-            self.world("clock", advance="6h")
+            self.mock("clock", advance="6h")
             time.sleep(2.5)
         # What is new, now and then, and nothing else.
-        self.assertLessEqual(len(self.world.asked("newznab")), before + 4)
+        self.assertLessEqual(len(self.mock.asked("newznab")), before + 4)
         # A key that is no good is noticed, and not tried until the account is locked.
         self.api("PUT", "/api/connections/{}".format(id), self.site(key="wrong"))
         self.assertEqual(self.eventually(lambda: self.snag(id))["cause"], "login")
-        before = len(self.world.asked("newznab"))
+        before = len(self.mock.asked("newznab"))
         for _ in range(3):
-            self.world("clock", advance="1h")
+            self.mock("clock", advance="1h")
             time.sleep(2.5)
-        self.assertEqual(len(self.world.asked("newznab")), before)
+        self.assertEqual(len(self.mock.asked("newznab")), before)
         self.api("PUT", "/api/connections/{}".format(id), self.site())
-        self.eventually(lambda: self.snag(id) is None and len(self.world.asked("newznab")) > before)
+        self.eventually(lambda: self.snag(id) is None and len(self.mock.asked("newznab")) > before)
 
     def test_open_pages_hear_of_it(self):
         heard = []
@@ -658,7 +658,7 @@ class Contract(Connecting):
         door = self.api("POST", "/api/connections/door", {"part": "plex"})
         real = {
             "/media/tv": tv, "/media/films": films, "%2Fmedia": tv, '"/media"': json.dumps(os.path.dirname(tv)),
-            "http://192.0.2.10:8080": self.world.key("sabnzbd")["address"], "example-key": self.world.key("sabnzbd")["key"], "http://192.0.2.10:32400": self.world.key("plex")["address"],
+            "http://192.0.2.10:8080": self.mock.key("sabnzbd")["address"], "example-key": self.mock.key("sabnzbd")["key"], "http://192.0.2.10:32400": self.mock.key("plex")["address"],
             "correct horse": "correct horse battery", "Robin": "rowan", "t-5d0c2f": door["ticket"], "/connections/3": "/connections/{}".format(site["id"]), "/keys/2": "/keys/{}".format(key["id"]),
         }
         mine = ("/api/state", "/api/setup", "/api/session", "/api/owner", "/api/keys", "/api/folders", "/api/browse", "/api/parts", "/api/connections", "/api/quality", "/api/languages", "/api/advanced", "/api/health")

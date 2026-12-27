@@ -173,7 +173,7 @@ fn Desk.may_try(d: Desk, now: u64) -> bool {
     now < d.asked || now >= d.asked + b.pause(d.nth - std.num.min(d.nth, 1))
 }
 fn Desk.trouble(d: Desk) -> Option<Barrier> {
-    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "What you have bought at ${d.server.address} is used up: ${size_said(d.server.allowance ?? 0)}. When you have bought more, add it to that number in Settings." }) }
+    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "${d.server.address}: ${size_said(d.server.allowance ?? 0)} used up. Add new GB in Settings." }) }
     d.barrier.clone()
 }
 fn size_said(bytes: u64) -> str {
@@ -465,8 +465,8 @@ fn Board.has_work(mut b: Board, s: u64, now: u64) -> bool {
     false
 }
 fn Board.begin(mut b: Board, key: u64, a: u64, piece: yenc.Piece) -> Room {
-    let i = b.find(key) ?? return .Refused { why: "Nobody waits for it." }
-    let p = std.mem.take(mut b.jobs[i].post) ?? return .Refused { why: "Nobody waits for it." }
+    let i = b.find(key) ?? return .Refused { why: "No longer needed" }
+    let p = std.mem.take(mut b.jobs[i].post) ?? return .Refused { why: "No longer needed" }
     let r = p.begin(a, piece)
     b.jobs[i].post = .Some(p)
     match r { .Goes { name, size, sheet, .. } => .Goes { name, size, sheet, id: b.jobs[i].kept.id.clone() }, .Refused { why } => .Refused { why } }
@@ -719,14 +719,14 @@ fn Board.is_final(mut b: Board, i: u64, now: u64) -> bool {
             b.jobs[i].kept.said = ""
             return false
         }
-        b.jobs[i].fail_with(.Unasked, "The news server would not hand over $refused of its pieces, however often it was asked for an hour, and did not say that they are gone.")
+        b.jobs[i].fail_with(.Unasked, "News server refused $refused articles for an hour")
         return true
     }
     if fault.flaw != .Missing { return true }
     for s in 0..b.desks.len() {
         let x = b.desks[s].trouble() ?? continue
         if !(if b.jobs[i].post is .Some(p) { p.might_have(s) } else { false }) { continue }
-        b.jobs[i].fail_with(.Unasked, "${fault.said} One news server could not be asked for it. ${x.said}")
+        b.jobs[i].fail_with(.Unasked, "${fault.said} · one news server was unreachable: ${x.said}")
         return true
     }
     true
@@ -749,7 +749,7 @@ fn Job.go_on(mut j: Job, now: u64, deaf: [bool]) -> bool {
             match r {
                 .None => j.look = .Some(l)
                 .Some(.Dead) if is_young(p.list.posted(), j.kept.asked, now) => j.stage = .Young { until: now + AGAIN_S }
-                .Some(.Dead) => j.fail_with(.Missing, "${l.gone.len() * 100 / std.num.max(l.here + l.gone.len(), 1)} in a hundred of its pieces are gone from the news server, and there is not enough to repair it with.")
+                .Some(.Dead) => j.fail_with(.Missing, "${l.gone.len() * 100 / std.num.max(l.here + l.gone.len(), 1)}% missing from the news server, not repairable")
                 .Some(_) => j.stage = .Fetching
             }
             j.post = .Some(p)
@@ -776,12 +776,12 @@ fn Job.go_on(mut j: Job, now: u64, deaf: [bool]) -> bool {
             }
             if beyond {
                 let broken = spoiled > 0 && spoiled * 2 > gone
-                if never > gone { j.fail_with(.Missing, "$never of its $all pieces are not in its list, and there is not enough to repair it with.") }
-                else { j.fail_with(if broken { .Damaged } else { .Missing }, "$gone of its $all pieces are ${if broken { "broken" } else { "gone from the news server" }}, and there is not enough to repair it with.") }
+                if never > gone { j.fail_with(.Missing, "$never of $all articles missing from the NZB, not repairable") }
+                else { j.fail_with(if broken { .Damaged } else { .Missing }, "$gone of $all articles ${if broken { "damaged" } else { "missing from the news server" }}, not repairable") }
                 return true
             }
             if !done { return false }
-            j.stage = .Mending { doing: "Checking what came" }
+            j.stage = .Mending { doing: "Checking files" }
             j.kept.stage = "mending"
             true
         }
@@ -853,7 +853,7 @@ fn Board.view(b: Board, now: u64) -> (Vec<arrtery.Job>, u64, Option<arrtery.Snag
 /// Why nothing at all can move.
 fn Board.stuck(b: Board, now: u64) -> Option<arrtery.Snag> {
     if b.storage is .Some(s) { return .Some(s.clone()) }
-    if b.desks.is_empty() { return .Some(arrtery.Snag { cause: .Setup, said: "There is no news server yet. Add one in Settings." }) }
+    if b.desks.is_empty() { return .Some(arrtery.Snag { cause: .Setup, said: "No news server" }) }
     // One that is held back does not get anything started.
     let first: Option<arrtery.Snag> = .None
     let all_held = b.desks.all({ d => d.server.reserve })
@@ -875,11 +875,11 @@ fn Board.state_of(b: Board, j: Job, stuck: Option<arrtery.Snag>, first: bool) ->
         _ => {
             if stuck is .Some(s) { return .Waiting { on: s.clone() } }
             if j.short is .Some(s) { return .Waiting { on: s.clone() } }
-            if j.stage is .Young { .. } { return .Waiting { on: arrtery.Snag { cause: .Supply, said: "It was posted a short while ago, and not all of it has arrived at the news server. arrtery asks again every few minutes." } } }
-            if j.stage is .Refused { .. } { return .Waiting { on: arrtery.Snag { cause: .Supply, said: "The news server does not hand over what is missing of it, and does not say why. Others go first, and arrtery asks again every few minutes." } } }
+            if j.stage is .Young { .. } { return .Waiting { on: arrtery.Snag { cause: .Supply, said: "Still arriving at the news server, retrying" } } }
+            if j.stage is .Refused { .. } { return .Waiting { on: arrtery.Snag { cause: .Supply, said: "The news server holds parts back, retrying" } } }
             let on_it = (j.post is .Some(p) && p.out > 0) || (j.look is .Some(l) && l.out > 0)
             if !on_it && b.held_up_by(j) is .Some(s) { return .Waiting { on: s } }
-            if first || on_it { .Working { doing: if j.stage is .Fetching { "Downloading" } else { "Looking whether all of it is there" } } } else { .Waiting { on: arrtery.Snag { cause: .Turn, said: "Others go first." } } }
+            if first || on_it { .Working { doing: if j.stage is .Fetching { "Downloading" } else { "Checking availability" } } } else { .Waiting { on: arrtery.Snag { cause: .Turn, said: "Queued" } } }
         }
     }
 }
@@ -892,7 +892,7 @@ fn Board.held_up_by(b: Board, j: Job) -> Option<arrtery.Snag> {
     for s in 0..b.desks.len() {
         if !p.has_line(s) && !(p.has_new() && !b.desks[s].server.reserve) { continue }
         let x = b.desks[s].trouble() ?? return .None
-        if first is .None { first = .Some(arrtery.Snag { said: "Some of it can only come from one news server just now. ${x.said}", ..x.snag(b.desks[s].asked + x.pause(b.desks[s].nth)) }) }
+        if first is .None { first = .Some(arrtery.Snag { said: "Waiting for a news server. ${x.said}", ..x.snag(b.desks[s].asked + x.pause(b.desks[s].nth)) }) }
     }
     first
 }
@@ -962,9 +962,9 @@ fn Board.mended(mut b: Board, key: u64, end: End, now: u64) {
             b.jobs[i].kept.stage = "fetching"
             if more { b.jobs[i].stage = .Fetching } else if is_young(posted, b.jobs[i].kept.asked, now) { b.jobs[i].stage = .Young { until: now + AGAIN_S } } else {
                 // All of it is here, and it was broken before anybody posted it: then it is so for everybody and for good.
-                if !holes { b.jobs[i].fail_with(.Damaged, "It was broken when it was posted, and $blocks more pieces would be needed to repair it than there are.") }
+                if !holes { b.jobs[i].fail_with(.Damaged, "Damaged when posted, $blocks repair blocks short") }
                 else {
-                    b.jobs[i].fail_with(.Missing, if each == 0 { "Some of it is missing, and nothing says how to repair it." } else { "$blocks more pieces would be needed to repair it, and nobody has them." })
+                    b.jobs[i].fail_with(.Missing, if each == 0 { "Incomplete, no repair files" } else { "Incomplete, $blocks repair blocks short" })
                     let _ = b.is_final(i, now)
                 }
             }
@@ -973,7 +973,7 @@ fn Board.mended(mut b: Board, key: u64, end: End, now: u64) {
         .Later { on, ours } => {
             b.jobs[i].stumbles = if ours { 0 } else { b.jobs[i].stumbles + 1 }
             // The disk is well and has room, and this is refused each time. So it is what somebody posted that it cannot take.
-            if b.jobs[i].stumbles >= MOST_STUMBLES { b.jobs[i].fail_with(.Unfit, "It cannot be put together here, however often arrtery tries. ${on.said}"); return }
+            if b.jobs[i].stumbles >= MOST_STUMBLES { b.jobs[i].fail_with(.Unfit, "Cannot be unpacked. ${on.said}"); return }
             b.jobs[i].short = .Some(on.clone())
             b.jobs[i].short_until = now + (30 << std.num.min(std.num.max(b.jobs[i].stumbles, 1) - 1, 5))
         }

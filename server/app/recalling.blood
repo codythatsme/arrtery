@@ -30,7 +30,7 @@ layer Recall.Kept: Recall, arrtery.Web needs { arrtery.Web } {
     fn next() -> Option<u64> { match (try asks.recv()) { .Ok(since) => .Some(since), .Err(_) => .None } }
     fn give(r: Recalled) { got.with { mut g => { g = .Some(r.clone()) } } }
     fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
-        if asks.is_closed() { fail arrtery.Snag { cause: .Offline, said: "Nobody wants to know any more." } }
+        if asks.is_closed() { fail arrtery.Snag { cause: .Offline, said: "No longer needed" } }
         arrtery.Web.send(ask)?
     }
 }
@@ -51,7 +51,7 @@ fn recall(v: Visit) needs { arrtery.MediaServer, Deadline, Recall, Now, native.D
 fn read_back(v: Visit, since: u64) -> Recalled needs { arrtery.MediaServer, Deadline, Now, native.Db } fails { native.DbTrouble } {
     // Something in it may be more than arrtery can read. Then only the past is left alone, and not the server.
     let what = "the history of ${v.id}"
-    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Snag { snag: arrtery.Snag { cause: .Unclear, said: "arrtery ended several times while it read that, so it leaves it alone." } } }
+    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Snag { snag: arrtery.Snag { cause: .Unclear, said: "Skipped, caused crashes" } } }
     Deadline.have(RECALL_S)
     let past = try arrtery.MediaServer.past(since)
     store.asked_about(0, what)?
@@ -105,7 +105,7 @@ fn remember(v: Visit, mut m: Vigil, ms: u64) needs { Recall, Bell, native.Db, No
     if upto < all.len() { return }
     if m.past.new > 0 {
         let _ = store.tie_loose()?
-        note("${v.name} remembers ${m.past.new} plays that arrtery did not see.")
+        note("${m.past.new} plays imported from ${v.name}")
     }
     store.past_read(v.id, m.past.asked)?
     m.past_at = 0

@@ -37,7 +37,7 @@ fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<
             if !dare(own, board, key) { ring(bell, 64); continue }
             let end = try { provide { Watched(board, key, longest_for(k.bytes)), Written(own, board, key) } {
                 let end = mend_one(own, k, board, key)?
-                if end is .Stopped && Patience.lost() { End.Bad { fault: arrtery.Fault { flaw: .Unfit, said: "To put it together takes far longer than it should for anything of its size." } } } else { end }
+                if end is .Stopped && Patience.lost() { End.Bad { fault: arrtery.Fault { flaw: .Unfit, said: "Unpacking takes too long" } } } else { end }
             } } catch { e => .Later { on: e, ours: false } }
             // When the disk is in trouble, that is what it was.
             if end is .Later { ours: false, .. } && disk_trouble() is .Some(t) { end = .Later { on: t, ours: true } }
@@ -86,7 +86,7 @@ fn Board.dared(mut b: Board, key: u64) -> bool {
     b.jobs[i].busy = false
     b.jobs[i].unproven = false
     b.jobs[i].unwritten = true
-    b.jobs[i].fail_with(.Unfit, "arrtery ended several times while it was at it, so it leaves it alone.")
+    b.jobs[i].fail_with(.Unfit, "Skipped, caused crashes")
     false
 }
 /// Nothing came of it, and that was not its fault.
@@ -269,8 +269,8 @@ fn check(at: arrtery.Spot, board: std.sync.Mutex<Board>, key: u64) -> Checked ne
                 Option<Checked>.None
             } catch {
                 par2.Unmendable.Lacking { missing, spare } => .Some(.Ends { end: .More { blocks: missing - std.num.min(missing, spare), each: s.block, of: name_in(s), needed: true, torn: [] } })
-                par2.Unmendable.Unsound => .Some(.Ends { end: .Bad { fault: arrtery.Fault { flaw: .Damaged, said: "What was posted to repair it with contradicts itself." } } })
-                par2.Unmendable.TooMuch { missing } => .Some(.Ends { end: .Bad { fault: arrtery.Fault { flaw: .Damaged, said: "$missing pieces of it are missing, and to work out as many takes more memory than arrtery takes for it." } } })
+                par2.Unmendable.Unsound => .Some(.Ends { end: .Bad { fault: arrtery.Fault { flaw: .Damaged, said: "Repair files contradict each other" } } })
+                par2.Unmendable.TooMuch { missing } => .Some(.Ends { end: .Bad { fault: arrtery.Fault { flaw: .Damaged, said: "$missing blocks missing, too many to repair" } } })
                 par2.Stopped {} => .Some(.Ends { end: .Stopped })
                 arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
             }
@@ -344,7 +344,7 @@ fn is_packed(f: par2.File, look: par2.Look) -> bool needs { par2.Bytes } fails {
 
 /// Takes every archive apart, or goes on where it was. `.None`: all of it is out, or there was none.
 fn take_apart(k: Kept, top: arrtery.Spot) -> Option<End> needs { arrtery.Bench, unpack.Folder, Patience, Notebook } fails { arrtery.Snag } {
-    Patience.doing("Unpacking it")
+    Patience.doing("Unpacking")
     let tight = false
     let came = all_below(top.below(IN), "", 0)?.filter({ o => par2.volume_in(o.path) is .None })
     try {
@@ -376,20 +376,20 @@ fn packed_in(w: unpack.Work) -> std.BTreeMap<str, bool> {
     out
 }
 fn end_of(k: Kept, what: unpack.What, said: str, file: str) -> End {
-    let where_ = if file == "" { said.clone() } else { "$said It is $file." }
+    let where_ = if file == "" { said.clone() } else { "$said ($file)" }
     let (flaw, words): (arrtery.Flaw, str) = match what {
         .Stopped => return .Stopped
         .Disk => return .Later { on: arrtery.Snag { cause: .Storage, said: said.clone() }, ours: false }
-        .Locked => (.Locked, if k.passwords.is_empty() { "It is locked, and nobody said with which password." } else { "It is locked, and none of the passwords that are known opens it." })
-        .Missing => (.Missing, "Not all of it was posted. $where_")
-        .Damaged => (.Damaged, "It came as it was posted, and does not open. $where_")
-        .TooMuch => (.Unfit, "Far more would come out of it than can be right. $where_")
-        .Unsafe => (.Unfit, "It is made to do harm. $where_")
-        .Foreign => (.Unfit, "It is packed in a way that arrtery does not know. $where_")
+        .Locked => (.Locked, if k.passwords.is_empty() { "A password is required to unpack this download." } else { "Wrong password" })
+        .Missing => (.Missing, "Incomplete when posted · $where_")
+        .Damaged => (.Damaged, "Damaged when posted. $where_")
+        .TooMuch => (.Unfit, "Suspiciously large archive. $where_")
+        .Unsafe => (.Unfit, "Unsafe archive. $where_")
+        .Foreign => (.Unfit, "Unsupported archive. $where_")
     }
     .Bad { fault: arrtery.Fault { flaw, said: words } }
 }
-fn no_room(more: u64) -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "There is not enough room to unpack it. ${more / 1_000_000_000 + 1} GB more are needed where downloads are kept." } }
+fn no_room(more: u64) -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "${more / 1_000_000_000 + 1} GB more needed to unpack" } }
 
 /// After this a power cut takes back nothing of what is in there.
 fn settle_all(at: arrtery.Spot) needs { arrtery.Bench } fails { arrtery.Snag } {
@@ -447,7 +447,7 @@ fn keep_what_counts(k: Kept, top: arrtery.Spot) -> End needs { arrtery.Bench, st
         if is_in(STARTS, o.path) { starts = true }
         if sample || is_trifle(o.path) && !is_sample(o.path) || is_in(STARTS, o.path) { remove_closed(to.below(o.path))? } else { rest.push(Out { path: o.path.clone(), bytes: o.bytes }) }
     }
-    if rest.is_empty() || (starts && films.is_empty()) { return .Bad { fault: arrtery.Fault { flaw: .Unfit, said: if starts { "There is a program in it, and no video." } else { "There is nothing in it but words about it." } } } }
+    if rest.is_empty() || (starts && films.is_empty()) { return .Bad { fault: arrtery.Fault { flaw: .Unfit, said: if starts { "Program, no video" } else { "Only text files" } } } }
     // One film with a riddle for a name is what was ordered.
     if films.len() == 1 && is_scrambled(films[0].path) {
         let stem = stem_of(films[0].path)
@@ -523,7 +523,7 @@ fn put_in_place(own: str, k: Kept, top: arrtery.Spot, board: std.sync.Mutex<Boar
     let target = arrtery.Spot { shelf: .Work, path: k.folder.clone() }
     if arrtery.Bench.list(top.below(UNPACKED))?.is_empty() {
         // That was done already, and nobody had time to write it down.
-        if arrtery.Bench.list(target)?.is_empty() { return .Bad { fault: arrtery.Fault { flaw: .Unclear, said: "It was finished, and is gone from the disk." } } }
+        if arrtery.Bench.list(target)?.is_empty() { return .Bad { fault: arrtery.Fault { flaw: .Unclear, said: "Vanished after downloading" } } }
     } else {
         arrtery.Bench.remove(target)?
         arrtery.Bench.rename(top.below(UNPACKED), target)?

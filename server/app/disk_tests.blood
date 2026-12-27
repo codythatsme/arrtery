@@ -48,7 +48,7 @@ test "a file goes from one disk to another whole, with the rights of its new fol
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             let film: Vec<u8> = [(i % 251).to_u8() for i in 0..300_000u64]
             for (keep, name) in [(false, "a.mkv"), (true, "b.mkv")] {
@@ -72,7 +72,7 @@ test "on one disk a file only gets another name, or a second one" {
         defer t.close()?
         let top = t.path().clone()
         // The grabber leaves its things in the folder with shows.
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(at("tv", "down")) } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(at("tv", "down")) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             for over in [false, true] {
                 lay("$top/tv/down/job/a.mkv", [1, 2, 3])?
@@ -80,7 +80,7 @@ test "on one disk a file only gets another name, or a second one" {
                 let own = std.sys.Fs.stat("$top/tv/down/job/a.mkv")?.inode
                 if over { lay("$top/tv/Show/b.mkv", [9])? }
                 std.sys.Fs.symlink("$top/films", "$top/tv/down/job/link.mkv")?
-                for keep in [true, false] { assert why(if keep { try core.Disk.duplicate(at("tv", "down/job/link.mkv"), at("tv", "Show/l.mkv"), false) } else { try core.Disk.relocate(at("tv", "down/job/link.mkv"), at("tv", "Show/l.mkv"), false) }).contains("is not a plain file") }
+                for keep in [true, false] { assert why(if keep { try core.Disk.duplicate(at("tv", "down/job/link.mkv"), at("tv", "Show/l.mkv"), false) } else { try core.Disk.relocate(at("tv", "down/job/link.mkv"), at("tv", "Show/l.mkv"), false) }).contains("is not a regular file") }
                 std.sys.Fs.remove("$top/tv/down/job/link.mkv")?
                 assert core.Disk.duplicate(at("tv", "down/job/a.mkv"), at("tv", "Show/b.mkv"), over)?
                 assert std.sys.Fs.stat("$top/tv/Show/b.mkv")?.inode == own && std.sys.Fs.stat("$top/tv/down/job/a.mkv")?.inode == own
@@ -105,7 +105,7 @@ test "what a grabber says is believed in its own folder and nowhere else, and no
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             lay("$top/secret/key.mkv", [1])?
             lay("$top/down/job/a.mkv", [1, 2, 3])?
@@ -116,12 +116,12 @@ test "what a grabber says is believed in its own folder and nowhere else, and no
             assert core.Disk.list(on_machine("$top/down/job/a.mkv"))? == .Some([core.Entry { path: "", bytes: 3 }])
             assert core.Disk.stat(on_machine("$top/down/job/link.mkv"))? is .None
             for path in ["$top/secret/key.mkv", "$top/down", "$top/downloads/x", "/etc/hosts"] {
-                assert why(try core.Disk.stat(on_machine(path))).contains("is not in the folder where the downloader says")
+                assert why(try core.Disk.stat(on_machine(path))).contains("is outside the downloader's folder")
                 assert why(try core.Disk.remove(on_machine(path))).starts_with("Cause.Setup")
             }
-            assert why(try core.Disk.stat(on_machine("$top/down/../secret/key.mkv"))).contains("is no place for a file")
+            assert why(try core.Disk.stat(on_machine("$top/down/../secret/key.mkv"))).contains("is not a valid path")
             assert core.Disk.list(on_machine("$top/down/way"))? == .Some([])
-            assert why(try core.Disk.relocate(on_machine("$top/down/way/key.mkv"), at("films", "k.mkv"), false)).contains("leads somewhere else")
+            assert why(try core.Disk.relocate(on_machine("$top/down/way/key.mkv"), at("films", "k.mkv"), false)).contains("a link out of the downloads folder")
             for keep in [true, false] { assert why(if keep { try core.Disk.duplicate(on_machine("$top/down/job/link.mkv"), at("films", "k.mkv"), false) } else { try core.Disk.relocate(on_machine("$top/down/job/link.mkv"), at("films", "k.mkv"), false) }) != "it went well" }
             // One that stays in the folder does no harm, and a Mac may spell it in capitals.
             std.sys.Fs.symlink("job", "$top/down/same")?
@@ -137,7 +137,7 @@ test "what a grabber says is believed in its own folder and nowhere else, and no
             core.Disk.remove(on_machine("$top/down/way"))?
             assert below("$top/down").is_empty() && below("$top/secret") == ["key.mkv"] && below("$top/films").is_empty()
             // And nothing is ever put there.
-            assert why(try core.Disk.relocate(at("films", "x"), on_machine("$top/down/x"), false)).contains("puts nothing into a downloader's folder")
+            assert why(try core.Disk.relocate(at("films", "x"), on_machine("$top/down/x"), false)).contains("Cannot write to a downloader's folder")
         } }
     }
 }
@@ -159,7 +159,7 @@ test "a grabber that does not say where it puts things is trusted with folders t
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.Remembered } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.Remembered } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             let id = "${my_name()}-7"
             for f in ["Film.[$id]/a.mkv", "Film.[$id]/._a.mkv", "Film.[$id]/.DS_Store", "Film.[other-7]/a.mkv", "Film.[$id"] { lay("$top/down/$f", [1, 2])? }
@@ -176,18 +176,18 @@ test "a folder that arrtery may not write into, and a file that is in use, are s
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             lay("$top/down/job/a.mkv", [1, 2])?
             std.sys.Fs.create_dir_mode("$top/films/shut", 0o500)?
             // Nothing is shut to root.
             if (try std.sys.Fs.create_dir("$top/films/shut/a")) is .Err(_) {
-                for place in ["shut/a.mkv", "shut/deeper/a.mkv"] { assert why(try core.Disk.relocate(on_machine("$top/down/job/a.mkv"), at("films", place), false)).starts_with("Cause.Setup: arrtery may not write into the folder with your films.") }
+                for place in ["shut/a.mkv", "shut/deeper/a.mkv"] { assert why(try core.Disk.relocate(on_machine("$top/down/job/a.mkv"), at("films", place), false)).starts_with("Cause.Setup: No permission to write in the films folder.") }
             }
             assert std.sys.Fs.read("$top/down/job/a.mkv")? == [1, 2] && below("$top/films").is_empty()
             let refused = native.DiskTrouble { why: .Refused, said: "no" }
             assert busy_or(refused, "$top/films", true).why == .Busy && busy_or(refused, "$top/films", false).why == .Refused
-            assert in_words(busy_or(refused, "$top/films", true), "films").said.contains("arrtery tries again")
+            assert in_words(busy_or(refused, "$top/films", true), "films").said.contains("in use, retrying")
         } }
     }
 }
@@ -196,7 +196,7 @@ test "a disk that is not there is said to be away, and nothing is put where it w
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             lay("$top/down/job/a.mkv", [1, 2, 3])?
             let (from, to) = (on_machine("$top/down/job/a.mkv"), at("films", "A/a.mkv"))
@@ -204,7 +204,7 @@ test "a disk that is not there is said to be away, and nothing is put where it w
             // What a disk leaves behind is the empty folder it was mounted on.
             std.sys.Fs.remove("$top/films/$MARK_FILE")?
             for r in [why(try core.Disk.stat(to)), why(try core.Disk.list(to)), why(try core.Disk.relocate(from, to, false)), why(try core.Disk.duplicate(from, to, true)), why(try core.Disk.remove(to)), opened(to)] {
-                assert r.starts_with("Cause.Storage: The disk with your films is not there")
+                assert r.starts_with("Cause.Storage: Disk for films not found")
             }
             assert std.sys.Fs.list("$top/films")?.is_empty() && std.sys.Fs.exists("$top/down/job/a.mkv")?
             // Another disk in the same place.
@@ -215,7 +215,7 @@ test "a disk that is not there is said to be away, and nothing is put where it w
             // The grabber's disk is away: what it has fetched is not lost.
             std.sys.Fs.rename("$top/down", "$top/elsewhere")?
             assert why(try core.Disk.stat(from)).contains("The folder with finished downloads")
-            assert why(try core.Disk.stat(at("attic", "x"))).contains("There is no folder")
+            assert why(try core.Disk.stat(at("attic", "x"))).contains("No folder for")
         } }
     }
 }
@@ -224,7 +224,7 @@ test "a folder without our file that is empty, and was not, is what a disk leave
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             lay("$top/down/job/a.mkv", [1, 2, 3])?
             // arrtery may only look into this one, so it never left its file there.
@@ -233,7 +233,7 @@ test "a folder without our file that is empty, and was not, is what a disk leave
                 let _ = native.run(sql"UPDATE root SET mark = '' WHERE id = 'films'")?
                 store.root_counted("films", "$top/films", videos, 2)?
                 let r = why(try core.Disk.duplicate(on_machine("$top/down/job/a.mkv"), at("films", "A/a.mkv"), false))
-                assert "$videos $r" == "$videos ${if videos == 0 { "it went well" } else { "Cause.Storage: The folder with your films is empty, and it was not before. $WAITS" }}"
+                assert "$videos $r" == "$videos ${if videos == 0 { "it went well" } else { "Cause.Storage: Folder for films is unexpectedly empty." }}"
                 std.sys.Fs.remove_tree("$top/films")?
                 std.sys.Fs.create_dir_mode("$top/films", 0o755)?
             }
@@ -245,7 +245,7 @@ test "another folder that is chosen in the middle of a copy gets the file, and t
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } {
             lay_out(top)?
             std.sys.Fs.create_dir_mode("$top/more", 0o755)?
             let _ = leave_mark("$top/more", "mark-of-more")
@@ -254,7 +254,7 @@ test "another folder that is chosen in the middle of a copy gets the file, and t
                 let (from, to) = (on_machine("$top/down/job/a.mkv"), at("films", "A/a.mkv"))
                 for keep in [true, false] {
                     let _ = native.run(sql"UPDATE root SET path = ${"$top/films"}, mark = 'mark-of-films' WHERE id = 'films'")?
-                    assert why(if keep { try core.Disk.duplicate(from, to, false) } else { try core.Disk.relocate(from, to, false) }).contains("It goes there instead.")
+                    assert why(if keep { try core.Disk.duplicate(from, to, false) } else { try core.Disk.relocate(from, to, false) }).contains("Going to the new films folder")
                     assert below("$top/films").is_empty() && below("$top/more").is_empty() && std.sys.Fs.read("$top/down/job/a.mkv")? == [1, 2, 3]
                 }
                 assert core.Disk.relocate(from, to, false)? && below("$top/more") == ["A/a.mkv"] && below("$top/down").is_empty()
@@ -288,7 +288,7 @@ test "a disk that is nearly full is left alone, and one that becomes full on the
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } {
             lay_out(top)?
             let film: Vec<u8> = Vec.filled(300_000, 7)
             lay("$top/down/job/a.mkv", film)?
@@ -297,14 +297,14 @@ test "a disk that is nearly full is left alone, and one that becomes full on the
             native.Drives.set_free("films", 20_000_000_000 + 200_000)
             provide { Disk.Rooted(true) } {
                 let said = why(try core.Disk.relocate(from, to, true))
-                assert said.starts_with("Cause.Storage: The disk with your films has 20 GB free. arrtery leaves 20 GB of it alone.")
+                assert said.starts_with("Cause.Storage: Disk for films is full: 20 GB free, 20 GB kept free")
             }
             // Somebody else fills it while arrtery is copying.
             native.Drives.set_free("films", 200_000)
-            provide { Strings.In(""), DiskOfTheWorld(900) } { provide { Disk.Rooted(true) } {
+            provide { Strings.In(""), MockServerDisk(900) } { provide { Disk.Rooted(true) } {
                 for keep in [true, false] {
                     let said = why(if keep { try core.Disk.duplicate(from, to, true) } else { try core.Disk.relocate(from, to, true) })
-                    assert said.contains("became full on the way. Nothing is lost.")
+                    assert said.contains("is full")
                     assert below("$top/films") == ["A/a.mkv"] && std.sys.Fs.read("$top/films/A/a.mkv")? == [1] && std.sys.Fs.read("$top/down/job/a.mkv")? == film
                 }
                 native.Drives.set_free("films", 400_000)
@@ -318,7 +318,7 @@ test "what a crash left half written is no video, and goes when nobody will fini
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.Of(""), Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.Of(""), Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             lay("$top/down/job/a.mkv", [1, 2, 3])?
             let (from, to) = ("$top/down/job/a.mkv", "$top/films/A (2024)/a.mkv")
@@ -356,7 +356,7 @@ test "what is in the way is seen whatever it is, and what is taken away takes it
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.Remembered } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.Remembered } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             lay("$top/attic/far.mkv", [1, 2, 3, 4])?
             std.sys.Fs.make_dir_all("$top/films/A/a.mkv")?
@@ -387,23 +387,23 @@ test "a video is opened where it lies, and what is wrong with it is its own faul
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } {
             lay_out(top)?
             let film = reel.Reel { minutes: 100, captions: ["dut", "und"], sound: ["eng", "jpn", "eng"], credits_at: 95 }.file()
             lay("$top/films/a.mkv", film)?
             lay("$top/films/half.mkv", film.slice(0, film.len() - 9_000))?
             lay("$top/films/no.mkv", [1, 2, 3])?
             lay("$top/films/tv.mkv", reel.Reel { captions: ["ger"], drawn: true, picture_ns: 40_000_000 }.file())?
-            for pretend in [true, false] { provide { Disk.Rooted(pretend) } {
+            for mock in [true, false] { provide { Disk.Rooted(mock) } {
                 let p = core.Disk.probe(at("films", "a.mkv"))?
                 assert p == core.Probe {
-                    length_ms: 6_000_000, width: 1920, height: 1080, credits_ms: 5_700_000, codec: "h264", stands_in: pretend
+                    length_ms: 6_000_000, width: 1920, height: 1080, credits_ms: 5_700_000, codec: "h264", stands_in: mock
                     tracks: [core.Inside { kind: .Sound, language: "en" }, core.Inside { kind: .Sound, language: "ja" }, core.Inside { kind: .Subtitles, language: "nl" }, core.Inside { kind: .Subtitles, language: "" }]
                 }
                 assert core.Disk.probe(at("films", "half.mkv"))?.missing == 9_000
                 let tv = core.Disk.probe(at("films", "tv.mkv"))?
                 assert tv.rate == 25_000 && tv.tracks.any({ t => t.kind == .Subtitles && t.language == "de" && t.pictures })
-                assert opened(at("films", "no.mkv")) == "Flaw.Damaged: It does not begin as a video does."
+                assert opened(at("films", "no.mkv")) == "Flaw.Damaged: Not a video"
             } }
         }
     }
@@ -424,13 +424,13 @@ test "a film is here as soon as it was copied, and what it came from goes when t
         let top = t.path().clone()
         let what = std.sync.Shared.new_mutex("a.mkv")
         defer std.sync.Shared.release_mutex(move what)
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Clinging(what) } { provide { Disk.Rooted(true) } {
+        provide { native.Disk.Mock(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Clinging(what) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
             for name in ["a.mkv", "a.nfo", "b/c.txt", "z.txt"] { lay("$top/down/job/$name", [1, 2, 3])? }
             assert core.Disk.relocate(on_machine("$top/down/job/a.mkv"), at("films", "A/a.mkv"), false)?
             assert below("$top/films") == ["A/a.mkv"]
             // Its folder is cleared then, and again at every look until it is gone.
-            assert why(try core.Disk.remove(on_machine("$top/down/job"))) == "Cause.Storage: Somebody is using a file in the folder with your downloads just now, and the disk does not let go of it. arrtery tries again."
+            assert why(try core.Disk.remove(on_machine("$top/down/job"))) == "Cause.Storage: A file in the downloads folder is in use, retrying"
             assert below("$top/down") == ["job/a.mkv"]
             std.sync.Shared.with_mutex(what) { mut w => { w = "" } }
             core.Disk.remove(on_machine("$top/down/job"))?

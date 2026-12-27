@@ -64,7 +64,7 @@ fn read_at(name: str, posted: u64) -> parse.Read {
     r
 }
 fn answered(m: Match, units: Vec<UnitId>) -> Match {
-    if units.is_empty() { Match { sure: .No { said: "You said that it is something else." }, units: [], ..m.clone() } } else { Match { sure: .Settled, units: units.clone(), ..m.clone() } }
+    if units.is_empty() { Match { sure: .No { said: "Marked as something else" }, units: [], ..m.clone() } } else { Match { sure: .Settled, units: units.clone(), ..m.clone() } }
 }
 /// "2026-12-24", from days since 1970.
 fn day_said(day: i64) -> str {
@@ -99,7 +99,7 @@ fn Lexicon.with_memory(l: Lexicon, r: parse.Read, move m: Match) -> Match {
     l.with_care(r, season, m)
 }
 /// Only one list is known, and nothing but a number says which episode this is. How much that is worth depends on the show
-/// and on what others wrote about the same season: see "Numbering" in docs/architecture.md.
+/// and on what others wrote about the same season.
 fn Lexicon.with_care(l: Lexicon, r: parse.Read, season: u32, m: Match) -> Match {
     let crew = crew_in(r)
     // Counted from the first one ever there is nothing to cut up.
@@ -114,7 +114,7 @@ fn Lexicon.with_care(l: Lexicon, r: parse.Read, season: u32, m: Match) -> Match 
     let odd = l.odd + (if season == 0 { 2 } else { 0 })
     if odd >= 2 { unsure } else if odd == 1 { Match { bare: true, ..m.clone() } } else { m.clone() }
 }
-const COUNTED_OTHERWISE: str = "Shows like this are often counted in more than one way, and nothing here says which one this name goes by."
+const COUNTED_OTHERWISE: str = "Episode number is ambiguous"
 /// The owner said that these people count as our list does.
 fn Lexicon.counts_like_us(l: Lexicon, crew: str) -> bool { l.habits.any({ h => (h.crew == crew || h.crew == everybody(.None)) && h.how.split(",").contains("aired") }) }
 
@@ -184,7 +184,7 @@ fn Lexicon.by_habit(l: Lexicon, r: parse.Read) -> Option<Match> {
     if crew == "" { return .None }
     let .Some(h) = l.habits.find({ h => h.crew == crew }) else { return .None }
     let settled = Match { sure: .Settled, proven: true }
-    if h.how == NO { return .Some(Match { sure: .No { said: "You said that these people mean something else." } }) }
+    if h.how == NO { return .Some(Match { sure: .No { said: "This uploader's copies are marked as something else" } }) }
     if h.how != YES {
         let .Some(units) = l.counted_by(r.says, h.how.split(",")) else { return .None }
         return .Some(Match { units, ..settled })

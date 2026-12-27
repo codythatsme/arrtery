@@ -12,8 +12,8 @@ fn ChoiceOf.of(c: core.Choice) -> ChoiceOf { ChoiceOf { look: std.text.lower(c.l
 fn ChoiceOf.read(c: ChoiceOf, field: str) -> core.Choice fails { No } {
     let look: Option<core.Look> = .None
     for (word, l) in LOOKS { if word == c.look { look = .Some(l) } }
-    let .Some(l) = look else { fail bad(field, "The picture can be 720p, 1080p or 4k.") }
-    let .Some(size) = core.Size.from_text(c.size) else { fail bad(field, "The size can be small, standard or best.") }
+    let .Some(l) = look else { fail bad(field, "Expected \"720p\", \"1080p\" or \"4k\"") }
+    let .Some(size) = core.Size.from_text(c.size) else { fail bad(field, "Expected \"small\", \"standard\" or \"best\"") }
     core.Choice { look: l, size }
 }
 
@@ -51,10 +51,10 @@ pub fn set_languages(req: http.Request) -> http.Response needs { native.Db, Text
     let b = body_of<Languages>(req)?
     let list = languages_in(b.subtitles, "subtitles")?
     let r = store.reading()?
-    if b.deaf is .Some(word) { r.reads.deaf = match word { "either" => .Either, "rather" => .Rather, "never" => .Never, _ => fail bad("deaf", "It is either, rather or never.") } }
+    if b.deaf is .Some(word) { r.reads.deaf = match word { "either" => .Either, "rather" => .Rather, "never" => .Never, _ => fail bad("deaf", "Expected \"either\", \"rather\" or \"never\"") } }
     if b.foreign is .Some(on) { r.reads.foreign = on }
     if b.only_new is .Some(on) { r.only_from = if !on { 0 } else if r.only_from > 0 { r.only_from } else { Now.seconds() } }
-    let sound = match b.sound { .Some(s) => language_code(s) ?? { fail bad("sound", "\"$s\" is no language. They look like en or nl.") }, .None => "" }
+    let sound = match b.sound { .Some(s) => language_code(s) ?? { fail bad("sound", "Unknown language \"$s\". Use codes such as en or nl.") }, .None => "" }
     r.reads.languages = list
     store.set_reading(r, sound)?
     Texts.hurry()
@@ -89,7 +89,7 @@ pub fn set_advanced(req: http.Request) -> http.Response needs { native.Db, Bell 
     if b.most_gb_per_hour is .Some(n) {
         let gb = std.num.parse_f64(n.text) ?? 0.0
         // Below a tenth nothing fits, and nothing anybody posts comes near a thousand.
-        if !(gb >= 0.1 && gb <= 1000.0) { fail bad("most_gb_per_hour", "That should be between 0.1 and 1000 GB an hour, or nothing for no limit.") }
+        if !(gb >= 0.1 && gb <= 1000.0) { fail bad("most_gb_per_hour", "0.1 to 1000 GB an hour, or empty for no limit") }
         most = .Some((gb * 10.0 + 0.5).to_u64() * 100)
     }
     let a = store.advanced()?
@@ -99,12 +99,12 @@ pub fn set_advanced(req: http.Request) -> http.Response needs { native.Db, Bell 
     advanced()?
 }
 fn plain_words(given: Vec<str>, field: str) -> Vec<str> fails { No } {
-    if given.len() > 200 { fail bad(field, "That is more words than anybody can keep apart.") }
+    if given.len() > 200 { fail bad(field, "Too many words") }
     let out: Vec<str> = []
     for g in given {
         let w = std.text.lower(g.trim())
         if w.is_empty() || out.contains(w) { continue }
-        if w.len() > 100 || !one_line(w) { fail bad(field, "One of these is not a word.") }
+        if w.len() > 100 || !one_line(w) { fail bad(field, "Words cannot be empty") }
         out.push(w)
     }
     out

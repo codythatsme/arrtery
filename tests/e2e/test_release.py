@@ -1,6 +1,6 @@
 """The build that people run. `./dev verify` makes it; ARRTERY_RELEASE=<program> tries another one.
 
-It does not know the pretend world, on purpose, and would ask real sites as soon as it has an owner. So nothing here may
+It does not know the mock server, on purpose, and would ask real sites as soon as it has an owner. So nothing here may
 start it before `stays_home`."""
 import os
 import re
@@ -34,7 +34,7 @@ class Release(E2E):
         self.server.stop()
 
     def test_nothing_in_the_environment_makes_it_a_development_build(self):
-        # The harness gave it a pretend world and its clock. It takes no notice.
+        # The harness gave it a mock server and its clock. It takes no notice.
         self.assertNotIn("for development", self.server.tail())
         self.assertEqual(call(self.server.port, "POST", "/dev/ask", {"url": "https://api.tvmaze.com/"}, {"X-Arrtery": "1"}).status, 404)
         self.assertEqual(call(self.server.port, "GET", "/dev/asked").status, 404)
@@ -104,7 +104,7 @@ class Shipped(E2E):
         # Nobody has connected anything, so these two are all it ever wants to talk to by itself.
         said = self.told("check", ends=1)
         self.assertIn("is running, and answers", said)
-        self.assertIn("WRONG  TVmaze: There is no api.tvmaze.com, or this machine cannot look up names", said)
+        self.assertIn("WRONG  TVmaze: Cannot find api.tvmaze.com. Check the address and your DNS.", said)
         # 192.0.2.1 is nobody: it only finds out which way a packet to somewhere would leave, and sends none.
         self.assertEqual(set(self.server.wanted()) - {"api.themoviedb.org", "192.0.2.1"}, {"api.tvmaze.com"})
         self.told("backup")
@@ -125,8 +125,8 @@ class Unpacked(E2E):
     def setUp(self):
         self.addCleanup(setattr, harness, "BIN", harness.BIN)
         super().setUp()
-        self.world("shelve", folder=self.films, titles=["copperwing", "marrow-and-tin"])
-        self.world("shelve", folder=self.tv, titles=["sable-junction"])
+        self.mock("shelve", folder=self.films, titles=["copperwing", "marrow-and-tin"])
+        self.mock("shelve", folder=self.tv, titles=["sable-junction"])
         archive = next(os.path.join(PACKED, f) for f in sorted(os.listdir(PACKED)) if re.fullmatch(r"arrtery-(macos|linux)-\w+\.tar\.gz", f))
         there = os.path.join(self.folder, "unpacked")
         with tarfile.open(archive) as t:
@@ -164,7 +164,7 @@ class Unpacked(E2E):
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         self.api("PUT", "/api/languages", {"subtitles": ["nl"], "sound": None})
         self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "4k", "size": "best"}})
-        c = self.world.key("qbittorrent")
+        c = self.mock.key("qbittorrent")
         self.api("POST", "/api/connections", {"part": "qbittorrent", "settings": {"address": c["address"], "name": c["name"], "password": c["password"]}})
         self.api("POST", "/api/keys", {"name": "Doorbell"})
         self.api("POST", "/api/setup/step", {"at": "done"})

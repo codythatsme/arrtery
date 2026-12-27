@@ -45,7 +45,7 @@ class Choosing(Folders):
     def test_one_that_is_given_up_has_nothing_of_ours_in_it(self):
         self.fill(self.films, 2)
         self.put()
-        other = os.path.join(self.world.home, "media", "other films")
+        other = os.path.join(self.mock.home, "media", "other films")
         self.fill(other, 1)
         self.put(films=other)
         self.assertEqual((os.listdir(self.films), sorted(os.listdir(other))), (["Copperwing (2021)"], [MARK, "Copperwing (2021)"]))
@@ -144,17 +144,16 @@ class Choosing(Folders):
 
 class ComingAndGoing(Folders):
     def test_an_empty_folder_where_the_disk_was_is_not_the_disk(self):
-        """Not seen is not gone, ADR 5."""
+        """A file that cannot be seen is not taken as deleted."""
         self.fill(self.films, 4)
         self.put()
         aside = self.films + "-unplugged"
         os.rename(self.films, aside)
-        self.assertIn("not there", self.seen("films", there=False)["said"])
+        self.assertIn("not found", self.seen("films", there=False)["said"])
         os.mkdir(self.films)                # what a disk leaves behind
-        self.eventually(lambda: "not the disk" in self.api("GET", "/api/folders")["films"]["said"], wait=15, every=0.3, what="the empty folder to be seen through")
+        self.eventually(lambda: "different disk" in self.api("GET", "/api/folders")["films"]["said"], wait=15, every=0.3, what="the empty folder to be seen through")
         h = self.health("films")
         self.assertEqual((h["there"], h["free_bytes"], h["snag"]["cause"]), (False, None, "storage"))
-        self.assertIn("Nothing is deleted", h["snag"]["said"])
         self.assertIsNone(self.health("tv")["snag"], "the other one has nothing to do with it")
         # Choosing something else for the shows does not make the empty folder right.
         other = os.path.join(self.folder, "other shows")

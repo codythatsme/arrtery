@@ -77,7 +77,7 @@ test "nothing leads out of the two folders, and none of them is made where a dis
             assert std.sys.Fs.read_text("$top/other/theirs")? == "theirs"
 
             std.sys.Fs.remove_tree("$top/work")?
-            assert why(try arrtery.Bench.open(at("k/a"), 0)) == "Cause.Storage: $top/work is not there."
+            assert why(try arrtery.Bench.open(at("k/a"), 0)) == "Cause.Storage: $top/work does not exist"
             assert (try arrtery.Bench.list(at("k"))) is .Err(arrtery.Snag { cause: .Storage, .. }) && (try arrtery.Bench.room(.Work)) is .Err(_)
             assert (try arrtery.Bench.find(at("in/file"))) is .Err(arrtery.Snag { cause: .Storage, .. })
             assert !std.sys.Fs.exists("$top/work")?
@@ -106,7 +106,7 @@ test "what cannot be deleted keeps nothing else" {
         }
         for path in shut { chmod(path, 0o755)? }
         // Nothing is shut to root.
-        if r != "it worked" { assert r.starts_with("Cause.Setup: arrtery is not allowed to change $top/work/k/in/shut") && r.ends_with("/film.rar.") && left == 5 }
+        if r != "it worked" { assert r.starts_with("Cause.Setup: No permission to change $top/work/k/in/shut") && r.ends_with("/film.rar") && left == 5 }
         provide { Benches("$top/home", "$top/work") } {
             arrtery.Bench.remove(at("k"))?
             assert arrtery.Bench.list(at(""))?.is_empty()
@@ -114,5 +114,5 @@ test "what cannot be deleted keeps nothing else" {
     }
 }
 test "that somebody has a file open is said in words" {
-    assert io_trouble(std.sys.IoError { kind: .Other { code: std.os.EBUSY }, path: "" }, "/films/a.rar").said == "Somebody is using /films/a.rar just now."
+    assert io_trouble(std.sys.IoError { kind: .Other { code: std.os.EBUSY }, path: "" }, "/films/a.rar").said == "/films/a.rar is in use"
 }

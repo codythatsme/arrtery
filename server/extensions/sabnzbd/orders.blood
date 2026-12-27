@@ -44,14 +44,14 @@ fn again(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, password: str) -> 
     let ask = [say("value", e.nzo)].to_vec()
     if !password.is_empty() { ask.push(say("password", password)) }
     let v = c.ask("retry", ask)?
-    if !is_on(v, "status") { fail snag(.Unclear, "SABnzbd did not try “${e.title}” again. ${in_its_words(v)}") }
+    if !is_on(v, "status") { fail snag(.Unclear, "SABnzbd did not retry “${e.title}”. ${in_its_words(v)}") }
     let nzo = if text(v, "nzo_id").is_empty() { e.nzo.clone() } else { text(v, "nzo_id") }
     memory.with { mut m => m.know(e.order) { mut k => k.nzo = nzo.clone() } }
     nzo
 }
 fn in_its_words(v: std.json.Value) -> str {
     let said = text(v, "error")
-    if said.is_empty() { "It does not say why." } else { "It says: “$said”" }
+    if said.is_empty() { "No reason given." } else { "Reason: “$said”" }
 }
 
 fn priority_for(kit: arrtery.Kit, u: arrtery.Urgency) -> (str, str) {
@@ -63,8 +63,8 @@ fn priority_for(kit: arrtery.Kit, u: arrtery.Urgency) -> (str, str) {
 }
 
 fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.Order) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
-    if o.parcel.kind != KIND { fail arrtery.Fault { flaw: .Unfit, said: "This is not something SABnzbd can fetch." } }
-    if memory.with({ mut m => m.leaving.contains(o.id) }) { fail snag(.Turn, "SABnzbd is still letting go of the last try.") }
+    if o.parcel.kind != KIND { fail arrtery.Fault { flaw: .Unfit, said: "Not an NZB" } }
+    if memory.with({ mut m => m.leaving.contains(o.id) }) { fail snag(.Turn, "SABnzbd is still removing the last try") }
     let (v, s) = all_of(c, kit, memory)?
     let missed = memory.with { mut m => m.missed(v.entries) }
     let (number, name) = priority_for(kit, o.urgency)
@@ -73,7 +73,7 @@ fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.O
         return
     }
     // It is on its way from the queue to the history, or somebody has just taken it out. Soon we know which.
-    if missed.any({ j => j.id == o.id }) { fail snag(.Turn, "SABnzbd is between downloading this and unpacking it.") }
+    if missed.any({ j => j.id == o.id }) { fail snag(.Turn, "About to unpack") }
     add(c, kit, memory, s, o, number)?
 }
 
@@ -104,8 +104,8 @@ fn add(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, s: Setup, o:
     let nzo = words_in(v, "nzo_ids").get_cloned(0) ?? ""
     if nzo.is_empty() {
         // SABnzbd says as little when it throws something away as when it cannot read it.
-        if s.refuses_twice { fail snag(.Setup, "SABnzbd did not take it, probably for looking like something it has had. Switch both duplicate detections off under Config, Switches there.") }
-        fail arrtery.Fault { flaw: .Damaged, said: "SABnzbd cannot make anything of its list of articles. ${in_its_words(v)}" }
+        if s.refuses_twice { fail snag(.Setup, "Rejected by SABnzbd, probably as a duplicate. Turn off both duplicate detections: Config, Switches.") }
+        fail arrtery.Fault { flaw: .Damaged, said: "SABnzbd cannot read the NZB. ${in_its_words(v)}" }
     }
     memory.with { mut m =>
         m.forget(o.id)
@@ -206,10 +206,10 @@ fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -
 fn place(kit: arrtery.Kit, complete: str, e: Entry) -> arrtery.File fails { arrtery.Snag } {
     let own = if e.order.is_empty() { Option<str>.None } else { own_folder(e.at, e.order) }
     let path = match own { .Some(p) => p.clone(), .None => e.at.clone() }
-    let .Some(at) = place_of(kit, complete, path) else { fail snag(.Setup, "SABnzbd put “${e.title}” into $path, and arrtery does not know that folder. $SAY_WHERE") }
+    let .Some(at) = place_of(kit, complete, path) else { fail snag(.Setup, "Cannot find $path, where SABnzbd put “${e.title}”. $SAY_WHERE") }
     let name = last_part(path)
     if own is .Some(_) { return arrtery.File { name, bytes: e.bytes, hold: .Yours { at } } }
     // A person's own download, or one file by itself. Copying it does no harm.
     if e.order.is_empty() || is_video(path) { return arrtery.File { name, bytes: e.bytes, hold: .Lent { at } } }
-    fail snag(.Setup, "SABnzbd put “${e.title}” into $path, which is not its own folder, so nobody can tell which files came with it. Look at Sorting and at the folder of the category under Config there. The files can be filed by hand.")
+    fail snag(.Setup, "SABnzbd put “${e.title}” into the shared folder $path. Check Sorting and the category folder under Config.")
 }

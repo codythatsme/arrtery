@@ -11,7 +11,7 @@ use crate::screens::hand::Hand;
 use crate::screens::naming::Naming;
 use crate::screens::settings::Desk;
 use crate::screens::setup::Setup;
-use crate::words::Clock;
+use crate::words::{self, Clock};
 use rune::{TextEdit, Tx};
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
@@ -321,7 +321,7 @@ pub struct Model {
     pub address: Slot<Address>,
     pub backups: Slot<Backups>,
     pub updates: Slot<Updates>,
-    pub looking: Slot<OnlyLook>,
+    pub looking: Slot<DryRun>,
     pub recognition: Slot<Recognition>,
     /// Everything there is by the words in the search, and one of those.
     pub finds: Slot<Finds>,
@@ -376,6 +376,8 @@ pub struct Model {
     settled: (String, String),
     /// Where somebody opened something, and what, for when they come back.
     opened: Option<(Route, String)>,
+    /// The library is opened to search in it, so the keyboard goes to the search box and not to the heading.
+    to_search: bool,
     /// How many questions deep the browser thinks that they are: see `depth`.
     inside: usize,
     /// Counts what is typed into a search, so that only the last of it is looked for outside.
@@ -451,6 +453,7 @@ impl Model {
             found_for: Default::default(),
             settled: Default::default(),
             opened: None,
+            to_search: false,
             inside: 0,
             typed: 0,
             ticking: false,
@@ -475,7 +478,7 @@ impl Model {
             Route::Questions => {
                 // Another question is another screen.
                 key.push_str(&self.question_now().map_or_else(String::new, |q| q.key()));
-                "Questions".into()
+                "Needs review".into()
             }
             // Another person is another answer on the same screen.
             Route::Watching(_) => {
@@ -519,7 +522,9 @@ impl Model {
             if key.starts_with(SETUP) && self.settled.0.starts_with(SETUP) {
                 self.setup_turned(tx);
             }
+            let to_search = std::mem::take(&mut self.to_search);
             match self.opened.take_if(|(at, _)| *at == self.route) {
+                _ if to_search => tx.focus_when_shown(crate::look::SEARCH, true),
                 // Back to what they opened.
                 Some((_, key)) => tx.focus_when_shown_in(key, "open", tx.by_keys()),
                 // The first screen of all begins where every page does.
@@ -537,11 +542,11 @@ impl Model {
     }
 
     /// Whether what is on screen is older than it should be, and since when.
-    pub fn stale(&self) -> Option<(String, Option<i64>)> {
-        if self.away.is_some() {
-            return Some(("arrtery is not answering.".into(), self.away));
+    pub fn stale(&self) -> Option<String> {
+        if let Some(at) = self.away {
+            return Some(format!("Lost connection to arrtery at {}. Retrying…", words::time(at, self.clock)));
         }
-        self.failing().then(|| ("Not everything here could be fetched just now.".into(), None))
+        self.failing().then(|| "Some information could not be updated. Retrying…".into())
     }
     /// Something on this screen is shown, and the newer answer to it did not come.
     fn failing(&self) -> bool {
@@ -661,7 +666,11 @@ impl Model {
         }
         self.turn_to(route);
     }
-    /// The same, once an answer is here, unless they have gone somewhere else meanwhile: nobody is pulled back.
+    pub fn go_to_search(&mut self, tx: &mut Tx) {
+        self.go(Route::Library, tx);
+        self.to_search = true;
+    }
+    /// The same as `go`, once an answer is here, unless they have gone somewhere else meanwhile: nobody is pulled back.
     pub fn go_from(&mut self, from: &Route, to: Route, tx: &mut Tx) {
         if self.route == *from {
             self.go(to, tx);
@@ -1138,7 +1147,9 @@ impl Model {
         if has("requesters") && on == Route::Requests {
             self.load(asks::requesters(), |m| &mut m.requesters);
         }
-        if has("recognition") && matches!(on, Route::Home | Route::Questions | Route::Activity | Route::Library) {
+        if has("recognition")
+            && matches!(on, Route::Home | Route::Questions | Route::Activity | Route::Library | Route::Setting(Corner::Folders))
+        {
             self.load(asks::recognition(), |m| &mut m.recognition);
         }
         if has("news") && on == Route::Activity {
@@ -1250,10 +1261,7 @@ impl Model {
             r.episodes.retain(|e| e.videos > 0);
         }
         self.naming = Default::default();
-        self.say(
-            if all.iter().all(|(_, units)| units.is_empty()) { "Then arrtery leaves it alone." } else { "Good. arrtery remembers that." },
-            tx,
-        );
+        self.say(if all.iter().all(|(_, units)| units.is_empty()) { "Ignored" } else { "Saved" }, tx);
         let key = season.map(|s| crate::screens::videos::key(id, s));
         if let Some(key) = &key {
             self.refused.remove(key);
@@ -1288,8 +1296,7 @@ impl Model {
         }
         if form.name.text.trim().is_empty() || form.password.text.is_empty() {
             let field = if form.name.text.trim().is_empty() { "name" } else { "password" };
-            form.wrong =
-                Some(Failure::No { code: "empty".into(), said: format!("Fill in your {field} first."), field: Some(field.into()) });
+            form.wrong = Some(Failure::No { code: "empty".into(), said: format!("Enter your {field}."), field: Some(field.into()) });
             to_field(field, tx);
             return;
         }
@@ -1319,7 +1326,7 @@ impl Model {
                 && why != Failure::SignedOut
             {
                 // Somebody at a shared computer must not walk away believing otherwise.
-                m.say(format!("You are still signed in. {}", why.said()), tx);
+                m.say(format!("Still signed in. {}", why.said()), tx);
                 return;
             }
             m.ask_server();

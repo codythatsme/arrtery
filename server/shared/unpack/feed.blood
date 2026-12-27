@@ -56,7 +56,7 @@ fn Feed.name(f: Feed) -> str {
     let p = f.pieces.get_view(least(f.now, if f.pieces.is_empty() { 0 } else { f.pieces.len() - 1 }))
     if p is .Some(x) && f.files.get_view(x.file) is .Some(y) { y.name.clone() } else { "" }
 }
-fn Feed.broken(f: Feed) -> Trouble { damaged("What is packed in it cannot be read.", f.name()) }
+fn Feed.broken(f: Feed) -> Trouble { damaged("Damaged data", f.name()) }
 
 /// Fetches more. What was not used yet stays in front of it.
 fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
@@ -77,14 +77,14 @@ fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
         Folder.piece(f.files[p.file], p.at + f.read, n, mut f.buf)?
         if f.buf.len() != before + n {
             f.certain = true
-            fail damaged("It ends too early.", f.files[p.file].name)
+            fail damaged("Truncated", f.files[p.file].name)
         }
         f.sum = crc(f.sum, f.buf.view_range(before, before + n))
         f.read += n
         if f.read == p.n {
             if f.sums && p.sum is .Some(want) && want != (if !p.hidden { f.sum } else { hidden_crc(f.tag, f.sum) }) {
                 f.certain = true
-                fail damaged("Its checksum is wrong.", f.files[p.file].name)
+                fail damaged("Wrong checksum", f.files[p.file].name)
             }
             f.next()
         }
@@ -192,6 +192,6 @@ fn Joined.pieces(j: Joined, at: u64, n: u64) -> Vec<Piece> {
 fn Joined.read(j: Joined, files: Vec<File>, at: u64, n: u64) -> Vec<u8> needs { Folder } fails { Trouble } {
     let out = std.bytes.Bytes.new()
     for p in j.pieces(at, n) { Folder.piece(files[p.file], p.at, p.n, mut out)? }
-    if out.len() != n { fail damaged("It ends too early.", if files.is_empty() { "" } else { files[files.len() - 1].name }) }
+    if out.len() != n { fail damaged("Truncated", if files.is_empty() { "" } else { files[files.len() - 1].name }) }
     out.into_vec()
 }

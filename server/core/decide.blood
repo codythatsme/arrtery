@@ -199,8 +199,8 @@ pub fn finding(b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdict>, uni
     f.found = kinds_of(mut all).to_u32()
     let failed = kinds_of(mut tried)
     if nearest is .Some(v) && v.no.all({ n => n is .Waiting { .. } }) { f.said = v.no[0].said() } else if failed > 0 {
-        f.said = if failed.to_u32() == f.found && failed == 1 { "It was tried, and came to nothing." } else if failed.to_u32() >= f.found { "Each was tried, and came to nothing." } else { if failed == 1 { "One of them was tried and came to nothing." } else { "$failed of them were tried and came to nothing." } }
-        if nearest is .Some(v) { f.said.push(" ${b.said_of(v, candidates[v.at], "Of the others ")}") }
+        f.said = if failed.to_u32() == f.found && failed == 1 { "Tried, failed" } else if failed.to_u32() >= f.found { "All tried, all failed" } else { if failed == 1 { "1 tried, failed" } else { "$failed tried, all failed" } }
+        if nearest is .Some(v) { f.said.push(" · Others: ${b.said_of(v, candidates[v.at], "")}") }
     } else if nearest is .Some(v) { f.said = b.said_of(v, candidates[v.at], if f.found == 1 { "one" } else { "" }) }
     f
 }
@@ -219,17 +219,17 @@ fn Board.said_of(b: Board, v: Verdict, c: Candidate, of: str) -> str {
     let (big, limit): (bool, u64) = match v.no[0] {
         .TooBig { most, .. } => (true, most)
         .TooSmall { least, .. } => (false, least)
-        _ => { return if of == "one" || of == "" { v.no[0].said() } else { "The nearest of the others: ${v.no[0].said()}" } }
+        _ => { return v.no[0].said() }
     }
     let n = std.num.max(v.of, 1)
     let each = if n > 1 { " an episode" } else { "" }
-    let which = if of == "one" { "It is" } else { "${of}${if of == "" { "The" } else { "the" }} ${if big { "smallest" } else { "largest" }} is" }
-    let out = "$which ${said_bytes(c.offer.bytes / n)}$each, and arrtery takes at ${if big { "most" } else { "least" }} ${said_bytes(limit / n)}."
+    let which = if of == "one" { "" } else if big { "smallest " } else { "largest " }
+    let out = "$which${said_bytes(c.offer.bytes / n)}$each, ${if big { "maximum" } else { "minimum" }} ${said_bytes(limit / n)}"
     if v.no.len() > 1 { return out }
     let next: Option<Size> = match b.choice.size { .Small => if big { .Some(.Standard) } else { .None }, .Standard => .Some(if big { .Best } else { .Small }), .Best => if big { .None } else { .Some(.Standard) } }
     if next is .Some(size) {
         let other = Board { choice: Choice { size, ..b.choice }, ..b.clone() }
-        if other.judge(v.at, c, other.paces()).no.is_empty() { out.push(" With the size “${size.named()}” it would do.") }
+        if other.judge(v.at, c, other.paces()).no.is_empty() { out.push(" · fits size “${size.named()}”") }
     }
     out
 }
@@ -302,7 +302,7 @@ fn Board.judge(b: Board, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict {
     }
     let held = b.really_in(c)
     if held.is_empty() {
-        v.no.push(if r.units.is_empty() { No.Other { said: "It does not say which episodes it has." } } else { No.TooEarly })
+        v.no.push(if r.units.is_empty() { No.Other { said: "Episodes unknown" } } else { No.TooEarly })
         return v
     }
     v.of = held.len()
@@ -590,46 +590,45 @@ pub fn No.said(n: No) -> str {
     match n {
         .Other { said } => said.clone()
         .Unsure { said } => said.clone()
-        .Namesake => "Another title has the same name, and this does not say which one it is."
-        .Here => "You have this already."
-        .MostlyHere { wanted, of } => "Only $wanted of its $of episodes are missing."
-        .NotBetter => "It is no better than what you have."
+        .Namesake => "Several titles have this name"
+        .Here => "Already in library"
+        .MostlyHere { wanted, of } => "Only $wanted of its $of episodes missing"
+        .NotBetter => "No better than yours"
         .Softer { look, than } => match look {
-            .Some(l) => "It is only ${l.text()}, and yours is ${than.text()}."
-            .None => "It does not say how sharp it is, and yours is ${than.text()}."
+            .Some(l) => "${l.text()}, yours is ${than.text()}"
+            .None => "Resolution unknown, yours is ${than.text()}"
         }
-        .TooEarly => "It was posted before this came out, so it is something else."
-        .WrongLook { look } => "It is ${look.text()}, which you did not choose."
-        .Waiting { with, .. } => "${if with is .StandIn { look: .Some(l) } { "It is only ${l.text()}." } else { with.said() }} Something better may still come."
-        .TooSmall { bytes, .. } => "At ${said_bytes(bytes)} it is too small to look good."
-        .TooBig { bytes, .. } => "At ${said_bytes(bytes)} it is bigger than you want."
-        .Rough => "It was filmed off a screen."
-        .Avoided { word } => "It has \"$word\" in its name, which you avoid."
-        .WrongSound { languages } => if languages.is_empty() { "It is not in the language you want to hear." } else { "Its sound is in ${std.text.join(languages, ", ")}." }
-        .NobodyHasIt => "Nobody has it right now."
-        .NoGrabber => "None of your downloaders can fetch this kind."
-        .SetAside { said } => "It was tried before. $said"
+        .TooEarly => "Uploaded before release"
+        .WrongLook { look } => "${look.text()} not selected"
+        .Waiting { with, .. } => "${with.said()}, waiting for better"
+        .TooSmall { bytes, .. } => "Too small, ${said_bytes(bytes)}"
+        .TooBig { bytes, .. } => "Too large, ${said_bytes(bytes)}"
+        .Rough => "Cam recording"
+        .Avoided { word } => "Avoided word: $word"
+        .WrongSound { languages } => if languages.is_empty() { "Other audio language" } else { "Audio: ${std.text.join(languages, ", ")}" }
+        .NobodyHasIt => "None available"
+        .NoGrabber => "No downloader for this kind"
+        .SetAside { said } => "Tried before: $said"
     }
 }
 pub fn Why.said(w: Why) -> str {
     match w {
-        .RightLook { look } => "${look.text()}, as you chose."
+        .RightLook { look } => look.text()
         .StandIn { look } => match look {
-            .Some(l) => "Only ${l.text()}, which will do."
-            .None => "It does not say how sharp it is."
+            .Some(l) => "Only ${l.text()}"
+            .None => "Resolution unknown"
         }
-        .Pack { wanted, of } => if wanted == of { "Has all $of episodes." } else { "Has $wanted of the missing episodes, and ${of - std.num.min(of, wanted)} more." }
-        .BadCompany => "The last ones from the same people did not work."
-        .Old => "It is very old, so parts may be gone."
-        .Fresh => "It was posted minutes ago."
-        .Rare => "Hardly anybody has it."
-        .Repaired => "A repaired version."
-        .Preferred { word } => "It has \"$word\" in its name, which you like."
-        .Settled => "You said what this is."
-        .SizeUnknown => "Nobody says how big it is."
-        // Half as much again, or two thirds, is still "a bit".
-        .Smaller { bytes, least } => if bytes < least / 3 * 2 { "It is smaller than you like." } else { "It is a bit smaller than you like." }
-        .Bigger { bytes, most } => if bytes > most / 2 * 3 { "It is bigger than you like." } else { "It is a bit bigger than you like." }
-        .OnlyNumber => "Only its number says which episode it is, and shows like this are often counted in more than one way."
+        .Pack { wanted, of } => if wanted == of { "All $of episodes" } else { "$wanted missing episodes, ${of - std.num.min(of, wanted)} you have" }
+        .BadCompany => "Same uploader failed before"
+        .Old => "Old, may be incomplete"
+        .Fresh => "Just uploaded"
+        .Rare => "Few sources"
+        .Repaired => "Repaired version"
+        .Preferred { word } => "Preferred word: $word"
+        .Settled => "Identified by you"
+        .SizeUnknown => "Size unknown"
+        .OnlyNumber => "Matched by number only"
+        .Smaller { bytes, least } => if bytes < least / 3 * 2 { "Smaller than requested" } else { "Slightly smaller" }
+        .Bigger { bytes, most } => if bytes > most / 2 * 3 { "Larger than requested" } else { "Slightly larger" }
     }
 }

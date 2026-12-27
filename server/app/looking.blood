@@ -22,7 +22,7 @@ pub layer Looking.Said(fixed: bool): Looking {
 }
 /// Where the owner's word is kept.
 const ONLY_LOOK: str = "only look"
-const ONLY_LOOKS: str = "arrtery only looks for now, and changes nothing."
+const ONLY_LOOKS: str = "Dry run"
 fn read_looking() needs { native.Db, Looking } fails { native.DbTrouble } {
     Looking.set(store.setting(ONLY_LOOK)? is .Some(_))
     looked_before()?
@@ -39,7 +39,7 @@ fn looked_before() needs { native.Db, Looking } fails { native.DbTrouble } {
 /// For requests that ask for something to be done which arrtery does not do while it only looks.
 fn may_act() needs { Looking } fails { No } {
     if !Looking.only() { return }
-    fail No { status: 409, code: "only_look", said: "arrtery only looks for now, so it does not do this. ${if Looking.fixed() { "It was started that way, with --only-look." } else { "You can change that in Settings." }}" }
+    fail No { status: 409, code: "dry_run", said: if Looking.fixed() { "Dry run, started with --only-look" } else { "Dry run. Turn it off in Settings." } }
 }
 
 // ---- in Settings
@@ -53,13 +53,13 @@ fn may_act() needs { Looking } fails { No } {
 
 fn looking() -> http.Response needs { native.Db, Looking, Roots, Now } fails { native.DbTrouble } {
     let b = if Looking.only() { what_begins()? } else { Begins {} }
-    answer(LookingSaid { only: Looking.only(), fixed: Looking.fixed(), begins: some_text(std.text.join(b.said, " ")), subtitles: b.subtitles, shut: if Looking.only() { some_text(shut_folders()?) } else { .None } })
+    answer(LookingSaid { only: Looking.only(), fixed: Looking.fixed(), begins: some_text(std.text.join(b.said, " · ")), subtitles: b.subtitles, shut: if Looking.only() { some_text(shut_folders()?) } else { .None } })
 }
 fn shut_folders() -> str needs { native.Db, Roots } fails { native.DbTrouble } {
     let shut: Vec<str> = []
-    for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there && !s.writable { shut.push("the folder with your ${what_is_in(r.id)} (${r.path})") } }
+    for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there && !s.writable { shut.push(r.path.clone()) } }
     if shut.is_empty() { return "" }
-    "arrtery may look in ${std.text.join(shut, " and in ")}, and not put anything there. Give the user it runs as permission to write first, or nothing that is fetched finds its place."
+    std.text.join(shut, ", ")
 }
 /// All that changes something and that nobody presses a button for: what is wanted is fetched, what is here gets subtitles, and is
 /// traded for sharper copies. It is said before it begins, because a library that was there before is large.
@@ -70,7 +70,7 @@ fn what_begins() -> Begins needs { native.Db, Roots, Now } fails { native.DbTrou
     if grabs {
         let w = all_wanted()?
         let all = how_many(w.films, w.episodes)
-        if all != "" { out.said.push("arrtery begins to fetch $all, about ${core.said_bytes(w.bytes)} in all.") }
+        if all != "" { out.said.push("$all, about ${core.said_bytes(w.bytes)}") }
     }
     let sites = subtitle_sites()?
     let r = store.reading()?
@@ -80,23 +80,21 @@ fn what_begins() -> Begins needs { native.Db, Roots, Now } fails { native.DbTrou
         let o = store.opened_so_far()?
         // Of those nobody can say yet whether they lack any.
         let unseen = if r.reads.languages.is_empty() { 0 } else { o.files - std.num.min(o.files, o.opened) }
-        let and = if out.said.is_empty() { "arrtery begins" } else { "It also begins" }
         if !short.is_empty() {
             let texts = short.fold(0u64, { n, s => n + s.needs.len() })
             let per_day = 0u64
             for c in sites { if store.allowance(c.id.n, now)? is .Some(a) { per_day += a.per_day } }
-            let videos = if short.len() == 1 { "one video that is here already" } else { "${short.len()} videos that are here already, $texts in all" }
-            out.said.push("$and to put subtitles beside $videos. ${core.how_long(texts, per_day)}${if unseen > 0 { " It has not looked into $unseen others yet." } else { "" }}")
-        } else if unseen > 0 { out.said.push("$and to put subtitles beside videos that are here already and have none. It has still to look into $unseen of them.") }
+            out.said.push("$texts ${if texts == 1 { "subtitle file" } else { "subtitle files" }}, ${core.how_long(texts, per_day)}${if unseen > 0 { ", $unseen videos not checked yet" } else { "" }}")
+        } else if unseen > 0 { out.said.push("subtitles, $unseen videos not checked yet") }
         out.subtitles = !short.is_empty() || unseen > 0
     }
-    if grabs && store.advanced()?.replace_by_itself { out.said.push("What is here is traded for sharper copies by itself when some turn up, as you chose in Settings.") }
+    if grabs && store.advanced()?.replace_by_itself { out.said.push("automatic upgrades") }
     out
 }
 fn set_looking(req: http.Request) -> http.Response needs { native.Db, Looking, Calls, Roots, Errands, Texts, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble, No } {
     let typed = body_of<LookingTyped>(req)?
     let only = typed.only
-    if Looking.fixed() && !only { fail No { status: 409, code: "fixed", said: "arrtery was started with --only-look. Start it without that, and it does more." } }
+    if Looking.fixed() && !only { fail No { status: 409, code: "fixed", said: "Set by --only-look" } }
     if only == Looking.only() { return looking()? }
     if !only && typed.only_new == .Some(true) {
         let r = store.reading()?
@@ -107,7 +105,7 @@ fn set_looking(req: http.Request) -> http.Response needs { native.Db, Looking, C
     // First written down: after a power cut it is what the owner said last.
     if only { store.set(ONLY_LOOK, "yes")? } else { store.unset(ONLY_LOOK)? }
     Looking.set(only)
-    note(if only { ONLY_LOOKS } else { "arrtery does its work again, and no longer only looks." })
+    note(if only { "Dry run on" } else { "Dry run off" })
     looked_before()?
     Calls.wake_all()
     // They get the file by which arrtery knows them.
