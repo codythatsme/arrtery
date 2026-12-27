@@ -705,6 +705,7 @@ fn folder_of(path: str) -> str {
     repack: u32 = 0
     post: str = ""                        // the name it was posted under, if it still has that
     counted: Vec<(u32, u32)> = []         // the seasons and episodes that it says itself
+    loosely: bool = false                 // only by a number somewhere in it, in a folder that is a season's
 }
 pub fn label_of(path: str) -> Label {
     let path = nfc(path)
@@ -715,7 +716,10 @@ pub fn label_of(path: str) -> Label {
     let said = look_said(r)
     let l = Label { look: if said.is_some() { said } else { look_above(folders) }, group: r.group.clone(), repack: r.repack, post: if r.group != "" { file.clone() } else { "" } }
     if r.says is .Episodes { season, episodes } { for e in episodes { l.counted.push((season, e)) } }
-    if r.says is .Numbers { season: .None, numbers, .. } && season_above(folders) is .Some(s) { for n in numbers { l.counted.push((s, n)) } }
+    if r.says is .Numbers { season: .None, numbers, .. } && season_above(folders) is .Some(s) {
+        for n in numbers { l.counted.push((s, n)) }
+        l.loosely = !numbers.is_empty()
+    }
     l
 }
 /// Fewer than this say nothing about a whole root.

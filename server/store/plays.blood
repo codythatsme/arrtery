@@ -191,6 +191,18 @@ fn ties(mut tx: native.Tx) -> Vec<(u64, u64)> needs { native.Db } fails { native
     }
     found
 }
+/// The videos of a show were found to be other episodes, or its episodes have other numbers here. Whoever watched one watched that video,
+/// which a media server calls by its number. What it says of one that is not here any more stays where it is.
+fn follow_in_plays(mut tx: native.Tx, title: u64) needs { native.Db } fails { native.DbTrouble } {
+    let plays = tx.rows<TiedRow>(sql"SELECT p.id, p.showing, p.unit FROM play p JOIN unit u ON u.id = p.unit WHERE u.title = $title")?
+    if plays.is_empty() { return }
+    let all = folios_in(mut tx, .These { ids: [title] })?
+    for p in plays {
+        let s = doc_of<ShowingDoc>(p.showing, "what was on in play ${p.id}")?.showing()
+        if recognised(s, all) is .Some(u) && u.n != p.unit { tx.run(sql"UPDATE play SET unit = ${u.n} WHERE id = ${p.id}")? }
+    }
+}
+@derive(sql.Row) struct TiedRow { id: u64, showing: str, unit: u64 }
 /// Whether there is anything loose, and a number that changes whenever the library has something it did not have.
 @derive(Copy, Eq, Show, sql.Row) pub struct Loose { plays: u64, library: u64 }
 pub fn loose() -> Loose needs { native.Db } fails { native.DbTrouble } {
@@ -243,9 +255,9 @@ fn around(mut tx: native.Tx, plays: Vec<core.Play>) -> Vec<Watched> needs { nati
     if plays.is_empty() { return [] }
     let more: Map<u64, AroundRow> = Map.new()
     let ids = plays.map({ p => p.id.n })
-    for r in tx.rows<AroundRow>(sql"SELECT p.id, coalesce(r.id, 0) AS who, coalesce(nullif(${called("r")}, ''), p.person_name) AS who_name, t.id AS title, n.season, n.episode, coalesce(substr(a.airs, 1, 10), '') AS day, coalesce(a.name, '') AS name, ${was_finished()} AS watched, ${watched_for()} AS long_ms
+    for r in tx.rows<AroundRow>(sql"SELECT p.id, coalesce(r.id, 0) AS who, coalesce(nullif(${called("r")}, ''), p.person_name) AS who_name, t.id AS title, u.season, u.episode, coalesce(substr(a.airs, 1, 10), '') AS day, coalesce(a.name, '') AS name, ${was_finished()} AS watched, ${watched_for()} AS long_ms
         FROM play p LEFT JOIN requester_key k ON k.connection = p.server AND k.key = p.person LEFT JOIN requester r ON r.id = k.requester
-        LEFT JOIN unit u ON u.id = p.unit LEFT JOIN title t ON t.id = u.title AND t.removed IS NULL LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.catalogue = t.lead LEFT JOIN unit_facts a ON a.unit = u.id AND a.catalogue = t.lead
+        LEFT JOIN unit u ON u.id = p.unit LEFT JOIN title t ON t.id = u.title AND t.removed IS NULL LEFT JOIN unit_facts a ON a.unit = u.id AND a.catalogue = (SELECT y.catalogue FROM unit_facts y WHERE y.unit = u.id ORDER BY y.catalogue <> t.lead, y.catalogue = '' LIMIT 1)
         WHERE p.id IN ${sql.list(ids)} GROUP BY p.id")? { more.insert(r.id, r.clone()) }
     let out: Vec<Watched> = []
     for p in plays {

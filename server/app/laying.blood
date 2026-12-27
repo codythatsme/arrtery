@@ -13,6 +13,7 @@ fn lay_one(mut r: Reading) -> bool needs { native.Db, Bell, Now, std.sys.Clock }
 
 /// True: something is known otherwise than before.
 fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { native.DbTrouble } {
+    let turned = follow_videos(title)?
     let .Some(f) = store.folio(title)? else { return false }
     let root = store.root_of(.Show)
     let settled = store.settled_names(title)?
@@ -74,7 +75,21 @@ fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { nati
     let now = Now.seconds()
     let done = store.keep_laying(title, out, now)?
     tell_of_laying(f, done, now)?
-    done != (store.Relaid {})
+    turned || done != (store.Relaid {})
+}
+/// Whoever named the videos of a show went by one list of its episodes. Where we have two, and they are not the same, it is found out
+/// which one that was, and the show goes by that from then on. True: by another one than until now.
+fn follow_videos(title: core.TitleId) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let l = store.lists_of(title)?
+    if l.second.is_empty() { return false }
+    let .Some(f) = store.folio(title)? else { return false }
+    let root = store.root_of(.Show)
+    let videos = f.around.files.filter({ x => x.place.root == root }).map({ x => x.place.path.clone() })
+    for e in store.videos_waiting(title)? { videos.push(e.path.clone()) }
+    let list = if core.go_by_second(f.title.name.title, l.first, l.second, videos, l.goes_by != "") { l.name.clone() } else { "" }
+    if list == l.goes_by { return false }
+    store.go_by(title, list)?
+    true
 }
 /// Each of these is said once, for the show and not for each video.
 fn tell_of_laying(f: store.Folio, d: store.Relaid, now: u64) needs { native.Db } fails { native.DbTrouble } {

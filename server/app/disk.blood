@@ -300,10 +300,9 @@ priv fn copy_over(there: str, here: str, folder: str, bytes: u64, to: Spot, over
             }
         }
         native.Disk.settle(folder)?
-        if !keep {
-            let _ = native.Disk.remove(there)?
-            native.Disk.settle(above_of(there))?
-        }
+        // It is in its place, and nobody has to wait until a share lets go of what it was copied from. That lies in a folder of its
+        // order's own, which is cleared again and again until it is gone.
+        if !keep && (native.Disk.remove(there) catch { native.DiskTrouble { why: .Busy, .. } => false, _ => ? }) { native.Disk.settle(above_of(there))? }
         true
     } catch {
         native.DiskTrouble { why, said } => fail in_words(native.DiskTrouble { why, said }, whose)
@@ -367,11 +366,20 @@ fn remove_at(s: Spot) needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.S
     // A folder that only held what was replaced is of no use to anybody.
     if s.root.is_some() { tidy_folders(s.top, core.folder_of(s.below)) }
 }
+/// One that cannot go keeps no other. What was wrong with the first of them is said when all of them were tried.
 fn take_away(path: str, depth: u64) -> bool needs { native.Disk, std.sys.Fs } fails { native.DiskTrouble } {
     let kind = match (try std.sys.Fs.stat(path)) { .Ok(x) => x.kind, .Err(_) => std.sys.FileKind.Other }
+    let first: Option<native.DiskTrouble> = .None
     if kind == .Dir && depth < DEEPEST {
-        for e in std.sys.Fs.list(path) ?? [] { let _ = take_away(joined(path, e.name), depth + 1)? }
+        for e in std.sys.Fs.list(path) ?? [] {
+            if (try take_away(joined(path, e.name), depth + 1)) is .Err(t) {
+                if first is .None { first = .Some(t.clone()) }
+                // A disk that does not answer is not asked about each of them.
+                if t.why == .Away { break }
+            }
+        }
     }
+    if first is .Some(t) { fail t.clone() }
     native.Disk.remove(path)?
 }
 

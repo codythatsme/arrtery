@@ -3,6 +3,7 @@
 
 use super::naming;
 use super::questions::{Sheet, about};
+use crate::api::asks::UNLISTED;
 use crate::api::types::*;
 use crate::look::parts::{Button, Loud, hair, sign};
 use crate::look::{Look, icons, motion};
@@ -104,11 +105,17 @@ pub fn sheet(m: &Model, l: &Look, t: &TitleRef, d: &Doubts) -> Sheet {
             .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, known.clone(), tx));
         body.push(row().w_full().child(go));
     }
-    let names: Vec<(String, Vec<u64>)> = d.videos.iter().map(|v| (v.name.clone(), vec![])).collect();
-    let never = Button::new("never", "Ignore all", Loud::Plain)
+    let all_as = |units: Vec<u64>| -> Vec<(String, Vec<u64>)> { d.videos.iter().map(|v| (v.name.clone(), units.clone())).collect() };
+    let (own, alone) = (all_as(vec![UNLISTED]), all_as(vec![]));
+    let unlisted = Button::new("unlisted", "None are in the list", Loud::Plain)
+        .small()
+        .label(format!("None of the {many} are in the list of episodes. They stay with the show under their own names"))
+        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, own.clone(), tx));
+    let alone = Button::new("never", "Ignore all", Loud::Plain)
         .small()
         .label(format!("Ignore all {many}"))
-        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, names.clone(), tx));
+        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, alone.clone(), tx));
+    let never = row().w_full().flex_wrap().gap(8.0).child(unlisted).child(alone);
     Sheet {
         ask: unclear(many as u64).into(),
         what: about(l, Some((m, t)), &icons::FOLDER, &head, &d.said, &[], 0),
@@ -131,6 +138,7 @@ fn video(m: &Model, l: &Look, t: &TitleRef, v: &Unsure) -> El {
     let all_of_it = m.title.get(&id).and_then(|t| t.value.as_ref());
     let (first, second) = match chosen {
         Some(units) if units.is_empty() => ("Ignored".to_owned(), String::new()),
+        Some(units) if *units == [UNLISTED] => ("Not in the list".to_owned(), "It stays with the show under its own name".to_owned()),
         Some(units) if named.len() < units.len() => {
             let found = all_of_it.into_iter().flat_map(|t| &t.seasons).flat_map(|s| s.units.iter().map(move |u| (s.number, u)));
             let named: Vec<(u32, &Unit)> = found.filter(|(_, u)| units.contains(&u.id)).collect();

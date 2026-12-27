@@ -69,9 +69,10 @@ test "after a power cut what was not settled is held against its sum" {
         std.sync.Shared.with_mutex(disk) { mut d => d.power_cut() }
         let .Some(q) = take_up("c1", k, 1)? else { fail arrtery.Snag { cause: .Unclear, said: "nothing" } }
         assert q.state == [HERE, HERE, FRESH] && q.files[0].here == 2 && q.lines == "" && std.text.from_utf8_lossy(read_whole(at.below(LOG))? ?? []).ends_with("l 2\ns\n")
-        // An order that cannot be read is no order.
+        // An order that cannot be read is no order, and what is left of it is still to go.
+        assert read_over("c1")?.is_empty()
         write_small(at.below(ORDER), "{\"id\": ")?
-        assert read_kept("c1")?.is_empty() && arrtery.Bench.list(at)?.is_empty()
+        assert read_kept("c1")?.is_empty() && read_over("c1")? == ["k1-1"]
     } }
     std.sync.Shared.release_mutex(move disk)
     r?

@@ -180,10 +180,12 @@ class Contract(Theirs):
         example = lambda name: json.loads((ROOT / "contract" / name).read_text())
         # Something to say for every address: a locked upload, one that is on its way, one that nobody has, a season with a
         # riddle, a stray and a better copy.
-        for t in ("slow-thunder", "gravelmouth", "halvorsens-hage"):
+        for t in ("gravelmouth", "halvorsens-hage"):
             self.mock("posts", title=t, trouble="dead")
+        # Were a third one dead as well it would be a bad day, and nobody would try the rest of them for half an hour.
+        self.mock("posts", title="slow-thunder", sites=[])
         for p in self.mock("posts?title=slow-thunder&group=HARBR"):
-            self.mock("posts/" + p["id"], trouble="locked", password="sesame")
+            self.mock("posts/" + p["id"], sites=["newznab"], trouble="locked", password="sesame")
         units = ["halvorsens-hage/s01e{:02d}".format(i) for i in range(1, 7)]
         self.mock("posts/new", title="halvorsens-hage", name="Halvorsens.Hage.S01.NORWEGIAN.1080p.WEB.H264-RIDDLE", group="MOSSY", units=units, bytes=14000000000, posted="2024-01-01")
         self.by_hand("Copperwing.2025.2160p.WEB-DL.H.265-THEIRS")

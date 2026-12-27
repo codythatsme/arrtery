@@ -38,9 +38,9 @@ pub fn lacking(usual: core.Reads, roots: Vec<str>, now: u64) -> Vec<Lacking> nee
     if roots.is_empty() { return [] }
     let since = now - std.num.min(now, GOES_ON_FOR)
     let out: Vec<Lacking> = []
-    for r in native.rows<LackRow>(sql"WITH watched AS (SELECT u.title, n.season * 100000 + n.episode AS upto, max(p.began) FROM play p JOIN unit u ON u.id = p.unit JOIN title t ON t.id = u.title JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.catalogue = t.lead WHERE p.began > $since GROUP BY u.title)
+    for r in native.rows<LackRow>(sql"WITH watched AS (SELECT u.title, u.season * 100000 + u.episode AS upto, max(p.began) FROM play p JOIN unit u ON u.id = p.unit WHERE u.season IS NOT NULL AND p.began > $since GROUP BY u.title)
         SELECT f.id AS file, f.title, coalesce(t.reads, '') AS reads, f.added, (r.known <> r.path OR f.added <= r.came) AS found,
-            coalesce((SELECT min(n.season * 100000 + n.episode) FROM file_unit x JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.catalogue = t.lead WHERE x.file = f.id), 0) AS number,
+            coalesce((SELECT min(u.season * 100000 + u.episode) FROM file_unit x JOIN unit u ON u.id = x.unit WHERE x.file = f.id), 0) AS number,
             coalesce(w.upto, 0) AS upto, coalesce((SELECT group_concat(k.kind || ':' || k.language || ':' || k.foreign_only, ' ') FROM track k WHERE k.file = f.id), '') AS tracks
         FROM file f JOIN title t ON t.id = f.title JOIN root r ON r.id = f.root JOIN inside i ON i.file = f.id AND i.bytes = f.bytes LEFT JOIN watched w ON w.title = f.title
         WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND t.removed IS NULL AND i.at > 0

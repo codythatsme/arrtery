@@ -66,7 +66,7 @@ test "a second list is laid beside ours by what the episodes are, however it cou
         assert c.believed
         for i in 0..list.len() {
             let n = Number { by: .Other { name: "elsewhere" }, season: list[i].season, episode: list[i].episode }
-            assert c.spots.contains(Spotted { number: n, unit: .Some(really(units, list[i])) })
+            assert c.spots.any({ x => x.number == n && x.unit == .Some(really(units, list[i])) && x.name == list[i].title && x.airs == list[i].airs })
         }
         assert c.spots.all({ x => x.unit.is_some() }) && counted_twice(t, units, c).title.lists == 2
     }
@@ -311,4 +311,37 @@ test "the numbers of specials are nobody's but the list's own" {
     units.push(Unit { id: u(3), title: t.id, name: "The Making of It", numbers: [Number { by: .Aired, season: 0, episode: 3 }], day: "2022-05-01" })
     let l = lexicon_for(Volume { title: t, units }, [], [])
     assert l.read(post(0, 3, "", "GRP"), 0).two_ways && l.read(post(0, 3, "The Making of It", "GRP"), 0).units == [u(3)]
+}
+
+test "a special on the evening before is not the first episode, and a name that two have goes by its place" {
+    let ours: Vec<Counted> = [
+        Counted { unit: UnitId { n: 1 }, other: .Some((4, 9)), name: "The Long Way Round", day: "2019-07-01" }
+        Counted { unit: UnitId { n: 2 }, other: .Some((7, 1)), name: "The Long Way round", day: "2022-07-04" }
+        Counted { unit: UnitId { n: 3 }, other: .Some((7, 2)), name: "Low Water", day: "2022-07-11" }
+    ]
+    let theirs: Vec<arrtery.Episode> = [
+        arrtery.Episode { season: 0, episode: 9, title: "A Year in the Galley", airs: "2022-07-03" }
+        arrtery.Episode { season: 4, episode: 9, title: "The Long Way Round", airs: "2019-07-01" }
+        arrtery.Episode { season: 7, episode: 1, title: "The Long Way Round", airs: "2022-07-11" }
+        arrtery.Episode { season: 7, episode: 2, title: "Low Water", airs: "2022-07-18" }
+    ]
+    let c = count_by("theirs", ours, theirs, TODAY)
+    assert c.believed && c.spots.map({ x => if x.unit is .Some(u) { u.n } else { 0 } }) == [0, 1, 2, 3]
+    // Nothing of ours is left over, so that special is one that ours does not have.
+    assert c.spots[0].apart && c.spots.count({ x => x.apart }) == 1
+    // One that is still to come our list may only not know yet.
+    let later = theirs.clone()
+    later.push(arrtery.Episode { season: 7, episode: 3, title: "High Tide", airs: "2022-08-25" })
+    assert count_by("theirs", ours, later, TODAY).spots[4].unit is .None && !count_by("theirs", ours, later, TODAY).spots[4].apart
+}
+test "what the other list has and ours does not is only said to be that when nothing of ours is left over beside it" {
+    let ours: Vec<Counted> = [
+        Counted { unit: UnitId { n: 4 }, other: .Some((20, 48)), name: "Zero", day: "2026-11-30" }
+        Counted { unit: UnitId { n: 1 }, other: .Some((20, 49)), name: "One", day: "2026-12-07" }
+        Counted { unit: UnitId { n: 2 }, other: .Some((20, 50)), name: "Varra", day: "2026-12-14" }
+        Counted { unit: UnitId { n: 3 }, other: .Some((20, 51)), name: "Ilmar", day: "2026-12-14" }
+    ]
+    let theirs: Vec<arrtery.Episode> = [arrtery.Episode { season: 21, episode: 48, title: "Zero", airs: "2026-11-30" }, arrtery.Episode { season: 21, episode: 49, title: "One", airs: "2026-12-07" }, arrtery.Episode { season: 21, episode: 50, title: "Dec 14", airs: "2026-12-14" }, arrtery.Episode { season: 21, episode: 10, title: "Look Back", airs: "2026-06-14" }]
+    let c = count_by("theirs", ours, theirs, TODAY)
+    assert c.believed && c.spots.map({ x => x.apart }) == [false, false, false, true] && c.spots[2].unit is .None
 }
