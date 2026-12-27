@@ -3,6 +3,7 @@
 
 use super::naming;
 use super::questions::{Sheet, about};
+use crate::api::asks::UNLISTED;
 use crate::api::types::*;
 use crate::form::Maybe;
 use crate::look::parts::{Button, Loud, hair, sign};
@@ -112,11 +113,17 @@ pub fn sheet(m: &Model, l: &Look, t: &TitleRef, d: &Doubts) -> Sheet {
         });
         body.push(col().w_full().gap(10.0).child(row().w_full().child(go)).child_if(rest));
     }
-    let names: Vec<(String, Vec<u64>)> = d.videos.iter().map(|v| (v.name.clone(), vec![])).collect();
-    let never = Button::new("never", "Leave them all alone", Loud::Plain)
+    let all_as = |units: Vec<u64>| -> Vec<(String, Vec<u64>)> { d.videos.iter().map(|v| (v.name.clone(), units.clone())).collect() };
+    let (own, alone) = (all_as(vec![UNLISTED]), all_as(vec![]));
+    let unlisted = Button::new("unlisted", "None are in the list", Loud::Plain)
+        .small()
+        .label(format!("None of the {many} are in the list of episodes. They stay with the show under their own names"))
+        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, own.clone(), tx));
+    let alone = Button::new("never", "Leave them all alone", Loud::Plain)
         .small()
         .label(format!("Leave all {many} alone. They stay where they are, and arrtery does not count them"))
-        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, names.clone(), tx));
+        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_matches(id, alone.clone(), tx));
+    let never = row().w_full().flex_wrap().gap(8.0).child(unlisted).child(alone);
     let likely = d.videos.iter().filter(|v| !v.likely.is_empty()).count();
     Sheet {
         ask: if likely * 2 > many { "Is this what they are?" } else { "Which episodes are these?" }.into(),
@@ -148,6 +155,7 @@ fn video(m: &Model, l: &Look, t: &TitleRef, v: &Unsure) -> El {
     let all_of_it = m.title.get(&id).and_then(|t| t.value.as_ref());
     let (first, second) = match chosen {
         Some(units) if units.is_empty() => ("Left alone".to_owned(), "It is none of them".to_owned()),
+        Some(units) if *units == [UNLISTED] => ("Not in the list".to_owned(), "It stays with the show under its own name".to_owned()),
         Some(units) if named.len() < units.len() => {
             let found = all_of_it.into_iter().flat_map(|t| &t.seasons).flat_map(|s| s.units.iter().map(move |u| (s.number, u)));
             let named: Vec<(u32, &Unit)> = found.filter(|(_, u)| units.contains(&u.id)).collect();

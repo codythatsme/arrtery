@@ -1,8 +1,13 @@
 """Which copy it is to be: names that could mean two things, two sites with the same, what the owner picks, and better ones."""
 import os
+import sys
 import unittest
 
+from harness import ROOT
 from test_fetching import Fetching
+
+sys.path.insert(0, str(ROOT / "tools" / "world"))
+import video  # noqa: E402  the world's own way of making one
 
 
 class Unsure(Fetching):
@@ -107,13 +112,15 @@ class Two(Fetching):
         self.ready(id)
 
 
-class Choosing(Fetching):
+class Copies(Fetching):
     def offers(self, unit):
         def look():
             o = self.api("GET", "/api/units/{}/offers".format(unit))
             return o if not o["looking"] and o["at"] else None
         return self.eventually(look, wait=30)
 
+
+class Choosing(Copies):
     def test_the_owner_looks_and_chooses(self):
         id = self.ask_for("copperwing", want="none")
         unit = self.eventually(lambda: self.units(id)[""]["id"])
@@ -187,6 +194,94 @@ class Choosing(Fetching):
         self.eventually(lambda: not self.usenet.queue())
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "all"})
         self.assertEqual(self.eventually(lambda: self.orders()["now"])[0]["title"]["id"], id)
+
+
+class Sizes(Copies):
+    """How large a copy may be. The show is listed with 28 minutes an episode, so about 3 GB an hour is 1.4 GB."""
+    def setUp(self):
+        super().setUp()
+        self.world("posts", title="kettle-and-co", sites=[])
+
+    def post(self, ending, mb, look=1080, **more):
+        """Another upload of the last episode of the first season."""
+        return self.world("posts/new", name="Kettle.and.Co.S01E08." + ending, title="kettle-and-co", group="REEDS", units=["kettle-and-co/s01e08"], bytes=mb * 1000000, look=look, **more)
+
+    def have(self, episodes, minutes, look):
+        """Videos of the first season that were there before."""
+        for e in episodes:
+            path = os.path.join(self.tv, "Kettle & Co", "Season 1", "Kettle & Co - S01E{:02d}.mkv".format(e))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(video.matroska("ours {}".format(e), minutes, look))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        # Nothing is known of how sharp one is before it was opened: its name does not say.
+        self.eventually(lambda: [e for e in episodes if ((self.known("1x{:02d}".format(e)) or {}).get("file") or {}).get("look") != "{}p".format(look)] == [], wait=60, what="all of them to be opened")
+
+    def known(self, which):
+        t = next((t for t in self.titles("?kind=show") if t["title"] == "Kettle & Co."), None)
+        return t and self.units(t["id"]).get(which)
+
+    def test_sharpness_goes_before_size_and_our_own_videos_say_how_long_an_episode_is(self):
+        """What was posted fits an episode of 41 minutes, and the list says 28."""
+        for ending, mb, look in (("480p.WEB.h264-REEDS", 450, 480), ("1080p.WEB.x265-REEDS", 853, 1080), ("720p.WEB.h264-REEDS", 1135, 720), ("1080p.WEB.h264-REEDS", 2944, 1080), ("1080p.WEB.x265-CLIP", 90, 1080), ("1080p.BluRay.x264-DISC", 40000, 1080)):
+            self.post(ending, mb, look, posted="2026-06-01")
+        id = self.ask_for("kettle-and-co", want="none")
+        unit = self.eventually(lambda: self.units(id).get("1x08"))["id"]
+        said = lambda: [(x["name"].split("S01E08.")[1], x["verdict"], x["said"]) for x in self.offers(unit)["offers"]]
+        far = [("1080p.WEB.x265-CLIP", "no", "At 90 MB it is too small to look good."), ("1080p.BluRay.x264-DISC", "no", "At 40 GB it is bigger than you want.")]
+        soft = [("720p.WEB.h264-REEDS", "fine", "Only 720p, which will do. It is a bit bigger than you like."), ("480p.WEB.h264-REEDS", "fine", "Only SD, which will do.")]
+        now = said()
+        self.assertEqual((now[:4], sorted(now[4:])), ([("1080p.WEB.x265-REEDS", "best", "1080p, as you chose."), ("1080p.WEB.h264-REEDS", "fine", "1080p, as you chose. It is a bit bigger than you like.")] + soft, sorted(far)))
+        # Four others of the season are here and run for 41 minutes.
+        self.have(range(1, 5), 41, 1080)
+        now = self.eventually(lambda: said()[0][0] == "1080p.WEB.h264-REEDS" and said(), wait=60, what="the one that is right for 41 minutes to be the best")
+        self.assertEqual(now[:2], [("1080p.WEB.h264-REEDS", "best", "1080p, as you chose."), ("1080p.WEB.x265-REEDS", "fine", "1080p, as you chose.")])
+        self.assertEqual([n[0] for n in now[2:4]], ["720p.WEB.h264-REEDS", "480p.WEB.h264-REEDS"])
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": unit})
+        self.assertEqual(self.ready(id, "1x08")["file"]["look"], "1080p")
+        self.assertTrue([n for n in self.usenet.given() if "h264-REEDS" in n and "1080p" in n], self.usenet.given())
+        self.assertEqual(len(self.usenet.given()), 1)
+
+    def test_a_season_that_is_a_bit_too_large_is_taken_when_there_is_nothing_nearer(self):
+        for p in self.world("posts?title=kettle-and-co"):
+            if ".S01.1080p.WEB" in p["name"] or ".S01.720p" in p["name"]:
+                self.world("posts/" + p["id"], sites=["newznab"], bytes=8 * (2500 if "1080p" in p["name"] else 600) * 1000000)
+        id = self.ask_for("kettle-and-co", want="season", season=1)
+        self.eventually(lambda: [u["file"]["look"] for k, u in self.units(id).items() if k.startswith("1x") and u["status"] == "here"] == ["1080p"] * 8, wait=60)
+        self.assertEqual(len(self.usenet.given()), 1, self.usenet.given())
+
+    def test_what_is_here_is_not_traded_for_one_that_is_only_near_the_size(self):
+        self.api("PUT", "/api/advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": None, "replace_by_itself": True})
+        self.have([7, 8], 28, 720)
+        self.post("1080p.WEB.x265-REEDS", 600)
+        self.post("1080p.WEB.h264-REEDS", 2500)
+        self.world("clock", advance="4h")
+        unit = self.known("1x08")["id"]
+        # Whoever asks for another copy may have either.
+        self.assertEqual({x["verdict"] for x in self.offers(unit)["offers"]}, {"best", "fine"})
+        self.never(lambda: self.orders()["now"] or self.api("GET", "/api/suggestions")["suggestions"], wait=3)
+        self.assertEqual(self.usenet.given(), {})
+        self.post("1080p.WEB.h264-RIGHT", 1400)
+        self.world("clock", advance="4h")
+        self.eventually(lambda: self.known("1x08")["file"]["look"] == "1080p", wait=60)
+        self.assertEqual([n for n in self.usenet.given() if "RIGHT" not in n], [])
+        self.world("clock", advance="4h")
+        self.never(lambda: self.orders()["now"], wait=3)
+
+    def test_on_the_evening_it_airs_the_right_one_has_a_few_hours_to_come(self):
+        self.world("posts", title="tidewater-office", sites=[])
+        id = self.ask_for("tidewater-office", want="new")
+        coming = self.eventually(lambda: [k for k, u in self.units(id).items() if u["status"] == "not_out"])[0]
+        episode = "tidewater-office/s{:02d}e{}".format(int(coming.split("x")[0]), coming.split("x")[1])
+        # It airs in a quarter of an hour. An hour later there is one, and it is a bit larger than they like.
+        self.world("clock", advance="75m")
+        self.world("posts/new", name="The.Tidewater.Office.S{:02d}E{}.1080p.WEB.H264-REEDS".format(int(coming.split("x")[0]), coming.split("x")[1]), title="tidewater-office", group="REEDS", units=[episode], bytes=4000000000)
+        self.world("clock", advance="15m")
+        u = self.eventually(lambda: "bigger" in (self.units(id)[coming]["said"] or "") and self.units(id)[coming], wait=40)
+        self.assertIn("will do if nothing better comes. It is a bit bigger than you like.", u["said"])
+        self.never(lambda: self.orders()["now"], wait=2)
+        self.world("clock", advance="110m")
+        self.assertEqual(self.ready(id, coming)["file"]["look"], "1080p")
 
 
 class Better(Fetching):

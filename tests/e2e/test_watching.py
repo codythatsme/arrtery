@@ -495,7 +495,14 @@ class Telling(Sofa):
         # Who is watching is known all the same, and the trouble does not come and go with every look.
         self.world("watching", who="imke", unit="kettle-and-co/s02e03")
         self.shown(1)
-        self.never(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"] is None, wait=3)
+        well = lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"] is None
+        # Also when there is nothing more to tell it.
+        self.never(well, wait=12)
+        with open(self.server.log) as f:
+            self.assertNotIn("Plex is well again", f.read())
+        # Until its owner adds the folder. Nobody has to tell arrtery that.
+        self.world("library", server="plex", films=self.films)
+        self.eventually(well, wait=30, what="the folder to be looked into")
 
 
 class Keys(Sofa):

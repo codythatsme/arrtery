@@ -18,6 +18,7 @@ namespace core
     two_ways: bool = false                // all that is unclear is how its people count the episodes
     odd_name: bool = false                // all that is unclear is what stands behind its number
     bare: bool = false                    // only its number says which episode it is, of a show that is often counted otherwise
+    thrifty: bool = false                 // it says x265 or AV1, which need about half the room for the same picture
 }
 @derive(Eq, Show) pub enum Sure {
     Certain
@@ -67,8 +68,8 @@ pub struct Board {
     Softer { look: Option<Look>, than: Look }    // another copy is wanted, and not a lesser one
     TooEarly                              // posted before the thing itself was out
     WrongLook { look: Look }
-    Waiting { look: Option<Look>, until: u64 }  // it would do, if nothing better comes first
-    TooSmall { bytes: u64, least: u64 }
+    Waiting { with: Why, until: u64 }     // it would do, if nothing better comes first. `with`: what is not as it was asked for
+    TooSmall { bytes: u64, least: u64 }   // `least` and `most`: what would have done
     TooBig { bytes: u64, most: u64 }
     Rough
     Avoided { word: str }
@@ -90,6 +91,8 @@ pub struct Board {
     Preferred { word: str }
     Settled
     SizeUnknown
+    Smaller { bytes: u64, least: u64 }    // not the size that was chosen, and near enough. `least`: of what was
+    Bigger { bytes: u64, most: u64 }
     OnlyNumber                            // of a show that is often counted otherwise, and nothing but the number to go by
 }
 
@@ -103,6 +106,8 @@ pub struct Verdict {
     rank: Vec<u64> = []                   // smaller is better, first number first
 }
 pub fn Verdict.good(v: Verdict) -> bool { v.no.is_empty() }
+/// Whether its size is not what was asked for, and only near it.
+pub fn Verdict.is_off(v: Verdict) -> bool { v.why.any({ w => w is .Smaller { .. } | .Bigger { .. } }) }
 /// Good in every way except that nobody knows for sure what it is. The owner is asked once.
 pub fn Verdict.ask(v: Verdict) -> bool {
     !v.no.is_empty() && v.no.all({ n => n is .Unsure { .. } | .Namesake })
@@ -111,16 +116,21 @@ pub fn Verdict.ask(v: Verdict) -> bool {
 /// A lesser look is not taken while a better one may still be on its way.
 const WAIT_ONE_STEP: u64 = 2 * DAY
 const WAIT_MORE: u64 = 14 * DAY
+/// Nor is another size than was asked for, in the first hours after something came out. Those who post it are not all equally
+/// fast, and what is here once is never traded for its size. It is still the same evening.
+const WAIT_SIZE: u64 = 3 * HOUR
 const OLD: u64 = 3_000 * DAY
 const FRESH: u64 = 15 * MINUTE
 
 /// Every candidate with its verdict: the good ones best first, then the others, those that come nearest to it first.
 pub fn decide(b: Board, candidates: Vec<Candidate>) -> Vec<Verdict> {
     let all: Vec<Verdict> = []
-    for i in 0..candidates.len() { all.push(b.judge(i, candidates[i])) }
+    let paces = b.paces()
+    for i in 0..candidates.len() { all.push(b.judge(i, candidates[i], paces)) }
     all.sort_by({ (a: Verdict, b: Verdict) -> Ordering => compare(a, b) })
     all
 }
+fn Board.paces(b: Board) -> Vec<Pace> { paces_of(b.title, b.units, b.have) }
 fn compare(a: Verdict, b: Verdict) -> Ordering {
     if a.good() != b.good() { return if a.good() { Ordering.Less } else { Ordering.Greater } }
     if a.good() {
@@ -194,6 +204,8 @@ pub fn finding(b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdict>, uni
     } else if nearest is .Some(v) { f.said = b.said_of(v, candidates[v.at], if f.found == 1 { "one" } else { "" }) }
     f
 }
+/// Whether one for this unit is there that needs no better one, so that nobody has to look further.
+pub fn is_enough(candidates: Vec<Candidate>, verdicts: Vec<Verdict>, unit: UnitId) -> bool { verdicts.any({ v => v.good() && !v.is_off() && candidates[v.at].read.units.contains(unit) }) }
 /// How many different ones there are. They are only sorted for it.
 fn kinds_of(mut names: Vec<str>) -> u64 {
     names.sort()
@@ -212,12 +224,12 @@ fn Board.said_of(b: Board, v: Verdict, c: Candidate, of: str) -> str {
     let n = std.num.max(v.of, 1)
     let each = if n > 1 { " an episode" } else { "" }
     let which = if of == "one" { "It is" } else { "${of}${if of == "" { "The" } else { "the" }} ${if big { "smallest" } else { "largest" }} is" }
-    let out = "$which ${said_bytes(c.offer.bytes / n)}$each, and you want at ${if big { "most" } else { "least" }} ${said_bytes(limit / n)}."
+    let out = "$which ${said_bytes(c.offer.bytes / n)}$each, and arrtery takes at ${if big { "most" } else { "least" }} ${said_bytes(limit / n)}."
     if v.no.len() > 1 { return out }
     let next: Option<Size> = match b.choice.size { .Small => if big { .Some(.Standard) } else { .None }, .Standard => .Some(if big { .Best } else { .Small }), .Best => if big { .None } else { .Some(.Standard) } }
     if next is .Some(size) {
         let other = Board { choice: Choice { size, ..b.choice }, ..b.clone() }
-        if other.judge(v.at, c).no.is_empty() { out.push(" With the size “${size.named()}” it would do.") }
+        if other.judge(v.at, c, other.paces()).no.is_empty() { out.push(" With the size “${size.named()}” it would do.") }
     }
     out
 }
@@ -231,7 +243,8 @@ pub fn choose(verdicts: Vec<Verdict>, needed: Vec<UnitId>) -> Vec<Verdict> {
         let brings = v.units.filter({ u => !done.contains(u) && (v.replaces || needed.contains(u)) })
         if brings.is_empty() { continue }
         // A pack is judged again by what is still missing: the better posts before it may have left it little to do.
-        if v.of > 1 && worth(brings.len(), v.of) == .Not { continue }
+        let left = worth(brings.len(), v.of)
+        if left == .Not || (left == .LastResort && v.is_off()) { continue }
         done.append_cloned(brings)
         picks.push(Verdict { units: move brings, ..v.clone() })
     }
@@ -275,7 +288,7 @@ pub fn Board.instead_of_picked(b: Board, units: Vec<UnitId>, look: Option<Look>)
     lesser.instead_of(units)
 }
 
-fn Board.judge(b: Board, at: u64, c: Candidate) -> Verdict {
+fn Board.judge(b: Board, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict {
     let v = Verdict { at, units: [] }
     let r = c.read
     match r.sure {
@@ -295,7 +308,7 @@ fn Board.judge(b: Board, at: u64, c: Candidate) -> Verdict {
     v.of = held.len()
     let look = b.weigh_look(c, held, mut v)
     b.weigh_units(c, held, look, mut v)
-    let off = b.weigh_size(c, held, look, mut v)
+    let off = b.weigh_size(c, held, paces, mut v)
     b.weigh_words(c, mut v)
     b.weigh_memory(c, mut v)
     let odds = b.odds(c, mut v)
@@ -304,7 +317,9 @@ fn Board.judge(b: Board, at: u64, c: Candidate) -> Verdict {
     let resort = if worth(v.units.len(), v.of) == .LastResort { 1 } else { 0 }
     let liked = v.why.count({ w => w is .Preferred { .. } })
     v.rank = [
-        look, if r.bare { 1 } else { 0 }, resort, odds,
+        look, if r.bare { 1 } else { 0 }, resort,
+        // What is only near the size that was asked for comes after all that has it, and before anything less sharp.
+        if v.is_off() { 1 } else { 0 }, odds,
         b.turn_of(c.offer.kind),
         // One post with six wanted episodes before six posts with one.
         1_000_000 - std.num.min(v.units.len(), 1_000_000),
@@ -377,15 +392,19 @@ fn Board.weigh_look(b: Board, c: Candidate, held: Vec<UnitId>, mut v: Verdict) -
         if l == .P1080 { v.why.push(.StandIn { look: has }) } else { v.no.push(.WrongLook { look: l }) }
         return far
     }
-    // The newest thing in it decides how long there has been.
+    let out = b.came_out(held)
+    let one_step = has is .Some(l) && step_of(l) + 1 == step_of(want)
+    let until = std.u64.saturating_add(out, if one_step { WAIT_ONE_STEP } else { WAIT_MORE })
+    if until > b.now { v.no.push(.Waiting { with: .StandIn { look: has }, until }) } else { v.why.push(.StandIn { look: has }) }
+    far
+}
+/// The newest thing in it decides how long there has been. 0: nobody knows.
+fn Board.came_out(b: Board, held: Vec<UnitId>) -> u64 {
     let out: u64 = 0
     for id in held {
         if b.unit(id) is .Some(x) && out_at(b.title, x) is .Some(at) { out = std.num.max(out, at) }
     }
-    let one_step = has is .Some(l) && step_of(l) + 1 == step_of(want)
-    let until = std.u64.saturating_add(out, if one_step { WAIT_ONE_STEP } else { WAIT_MORE })
-    if until > b.now { v.no.push(.Waiting { look: has, until }) } else { v.why.push(.StandIn { look: has }) }
-    far
+    out
 }
 
 fn Board.weigh_units(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v: Verdict) -> () {
@@ -433,22 +452,40 @@ fn Board.improves(b: Board, c: Candidate, id: UnitId, look: u64) -> bool {
     new > old && look < distance(b.choice.look, f.look)
 }
 
-fn Board.weigh_size(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v: Verdict) -> u64 {
+fn Board.weigh_size(b: Board, c: Candidate, held: Vec<UnitId>, paces: Vec<Pace>, mut v: Verdict) -> u64 {
+    let trade = b.is_trade(c, v)
     let long = Minutes.exactly(0)
     for id in held {
-        if b.unit(id) is .Some(x) { long = long.plus(x.long(b.title)) }
+        if b.unit(id) is .Some(x) { long = long.plus(if trade { x.long(b.title) } else { x.likely(b.title, paces) }) }
     }
     // A sharper stand-in takes the room of what was chosen; a lesser one takes its own.
     let has = c.read.look ?? Look.Sd
-    let by = if step_of(has) > step_of(b.choice.look) { b.choice.look } else { has }
-    let w = window(by, b.choice.size, long, b.advanced.most_mb_per_hour)
-    match w.weigh(c.offer.bytes) {
-        .Small => v.no.push(.TooSmall { bytes: c.offer.bytes, least: w.least })
-        .Big => v.no.push(.TooBig { bytes: c.offer.bytes, most: w.most ?? 0 })
-        .Unknown => v.why.push(.SizeUnknown)
+    let sharper = step_of(has) > step_of(b.choice.look)
+    let w = window(if sharper { b.choice.look } else { has }, b.choice.size, long, b.advanced.most_mb_per_hour, c.read.thrifty && !trade)
+    // Near is good enough for what is missing. It is not for something that nobody asked for, nor for what fetches again more
+    // than it brings.
+    if trade || sharper || worth(v.units.len(), v.of) != .Good { w = w.strictly() }
+    let bytes = c.offer.bytes
+    match w.weigh(bytes) {
         .Right => {}
+        .Unknown => v.why.push(.SizeUnknown)
+        .TooSmall => v.no.push(.TooSmall { bytes, least: w.floor })
+        .TooBig => v.no.push(.TooBig { bytes, most: w.top ?? 0 })
+        .Small => b.weigh_near(.Smaller { bytes, least: w.least }, held, mut v)
+        .Big => b.weigh_near(.Bigger { bytes, most: w.most ?? 0 }, held, mut v)
     }
-    w.off_by(c.offer.bytes)
+    w.off_by(bytes)
+}
+/// Not quite the size. Whoever waits for a better look anyway needs no second reason.
+fn Board.weigh_near(b: Board, how: Why, held: Vec<UnitId>, mut v: Verdict) {
+    let until = std.u64.saturating_add(b.came_out(held), WAIT_SIZE)
+    if until > b.now && !v.no.any({ n => n is .Waiting { .. } }) { v.no.push(.Waiting { with: how.clone(), until }) }
+    v.why.push(how.clone())
+}
+/// Whether it would take the place of a less sharp file without anybody having asked for another copy. Then it has to be the
+/// size that was asked for, going by the list and whatever it is made with, so that nothing is traded on a guess.
+fn Board.is_trade(b: Board, c: Candidate, v: Verdict) -> bool {
+    v.replaces && v.units.any({ u => !b.again.contains(u) && b.copy_of(u) is .Some(f) && step_of(f.look ?? Look.Sd) < step_of(c.read.look ?? Look.Sd) })
 }
 
 fn Board.weigh_words(b: Board, c: Candidate, mut v: Verdict) -> () {
@@ -563,10 +600,7 @@ pub fn No.said(n: No) -> str {
         }
         .TooEarly => "It was posted before this came out, so it is something else."
         .WrongLook { look } => "It is ${look.text()}, which you did not choose."
-        .Waiting { look, .. } => match look {
-            .Some(l) => "It is only ${l.text()}. Something better may still come."
-            .None => "It does not say how sharp it is. Something better may still come."
-        }
+        .Waiting { with, .. } => "${if with is .StandIn { look: .Some(l) } { "It is only ${l.text()}." } else { with.said() }} Something better may still come."
         .TooSmall { bytes, .. } => "At ${said_bytes(bytes)} it is too small to look good."
         .TooBig { bytes, .. } => "At ${said_bytes(bytes)} it is bigger than you want."
         .Rough => "It was filmed off a screen."
@@ -593,6 +627,9 @@ pub fn Why.said(w: Why) -> str {
         .Preferred { word } => "It has \"$word\" in its name, which you like."
         .Settled => "You said what this is."
         .SizeUnknown => "Nobody says how big it is."
+        // Half as much again, or two thirds, is still "a bit".
+        .Smaller { bytes, least } => if bytes < least / 3 * 2 { "It is smaller than you like." } else { "It is a bit smaller than you like." }
+        .Bigger { bytes, most } => if bytes > most / 2 * 3 { "It is bigger than you like." } else { "It is a bit bigger than you like." }
         .OnlyNumber => "Only its number says which episode it is, and shows like this are often counted in more than one way."
     }
 }

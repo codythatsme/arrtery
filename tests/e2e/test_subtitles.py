@@ -376,7 +376,7 @@ class Following(Reading):
         self.eventually(lambda: self.beside(COPPER) == [], what="arrtery's own to go")
         q, = self.recognition()["unclear"]
         self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "film", "ids": [{"key": "tmdb", "value": str(self.world("titles/marrow-and-tin")["tmdb"])}]})
-        self.eventually(lambda: self.title("Marrow & Tin"), what="the film to be what they said")
+        self.eventually(lambda: self.title("Marrow & Tin") and self.file("Marrow & Tin"), what="the film to be what they said")
         self.never(lambda: ("nl", False) in self.subtitles("Marrow & Tin"), wait=2)
 
     def test_a_title_that_is_taken_out(self):

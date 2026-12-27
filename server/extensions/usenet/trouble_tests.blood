@@ -135,14 +135,15 @@ test "a few kilobytes keep nobody busy for days" {
         assert slept == ([true, true, true, true], false) && busy == ([true, true, true, false], true) && gone == ([false, false], false)
     }
 }
-fn begun_and_let_go(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Vec<u8>) -> str needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
-    provide { Usenet(servers([]), "/work") } { scope {
+fn begun_and_let_go(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, body: Vec<u8>) -> str needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+    provide { Usenet(of_k1(), "/work") } { scope {
         let work = fork { arrtery.Grabber.work() }
         let trouble: str = try {
             arrtery.Grabber.put(order_for("k1-1", body))?
             wait_for_served(room, 20)
             arrtery.Grabber.drop("k1-1", .Now)?
-            std.sys.Clock.sleep(std.time.millis(300))
+            // Whoever clears up looks around once in a second.
+            let _ = until_left(disk, "")
             ""
         } catch { arrtery.Snag { said, .. } => said.clone(), arrtery.Fault { said, .. } => said.clone() }
         std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
@@ -156,8 +157,8 @@ test "what somebody lets go of leaves nothing behind, whenever that is" {
         let trouble = ""
         try { provide { News(room), arrtery.Bench.Pretend(disk) } {
             // Something that an order left behind that nobody knows any more, from another life.
-            arrtery.Bench.close(arrtery.Bench.open(coming("c1", "k9-9").below(IN).below("old.rar"), 500)?)
-            trouble = begun_and_let_go(room, body)
+            arrtery.Bench.close(arrtery.Bench.open(coming("c1", "k1-9").below(IN).below("old.rar"), 500)?)
+            trouble = begun_and_let_go(room, disk, body)
             // While it is written down how it stands.
             let board = std.sync.Mutex.new(Board.of([]))
             defer close_board(move board)
@@ -167,7 +168,7 @@ test "what somebody lets go of leaves nothing behind, whenever that is" {
         let left = std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") }
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
-        assert "$trouble$left" == ""
+        assert "[$trouble$left]" == "[]"
     }
 }
 test "a list as large as no post has is not read" {

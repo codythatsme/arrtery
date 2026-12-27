@@ -83,7 +83,7 @@ class ByWhatThereIs(Names):
         self.settled()
         self.assertEqual((self.asked(), self.recognition()["episodes"]), ({}, []))
         self.assertEqual(self.known(), {"The Attic": {("The Attic of Fernside House", 2018): len(first), ("The Attic of Marsh Manor", 2020): len(second)}})
-        self.assertEqual(self.here("The Attic of Marsh Manor"), ["1x{:02d}".format(e) for e in range(1, 10)])
+        self.assertEqual(self.here("The Attic of Marsh Manor"), ["2x{:02d}".format(e) for e in range(1, 10)])
         # One more of the second comes, and nobody wonders whose it is.
         os.remove(second[-1])
         self.world("clock", advance="1m")
@@ -445,7 +445,8 @@ class ByOthers(Names):
         self.assertEqual(by["Quiet Boxer"]["path"], os.path.join(self.tv, "Quiet Boxer"))
         self.api("POST", "/api/recognition/{}".format(by["Quiet Boxer"]["id"]), {"kind": "show", "ids": by["Quiet Boxer"]["guesses"][0]["ids"]})
         self.eventually(lambda: self.known().get("Quiet Boxer") == {("Quiet Boxer: Round 1", 2019): len(first), ("Quiet Boxer: Round 2", 2023): len(second)}, what="the second season to be what they said")
-        self.assertEqual((self.here("Quiet Boxer: Round 2"), self.recognition()["episodes"]), (["1x{:02d}".format(e) for e in range(1, 8)], []))
+        # It is the first season of that one, and goes by the number that its files have.
+        self.assertEqual((self.here("Quiet Boxer: Round 2"), self.recognition()["episodes"]), (["2x{:02d}".format(e) for e in range(1, 8)], []))
         self.no_strangers()
 
     def questions(self):

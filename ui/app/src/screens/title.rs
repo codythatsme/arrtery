@@ -373,7 +373,7 @@ pub fn which_episode(
     could_be: &[UnitName],
     tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static,
     name: &str,
-    others: Option<El>,
+    others: Vec<El>,
 ) -> El {
     let press = |units: Vec<u64>| {
         let (name, tell) = (name.to_owned(), tell.clone());

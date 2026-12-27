@@ -245,9 +245,20 @@ fn doubts(f: store.Folio, around: core.Around) -> Vec<DoubtSaid> needs { native.
         let mixed = out[i].videos.any({ v => v.said != out[i].said })
         out[i].alike = !mixed && out[i].videos.len() > 1 && out[i].said == core.two_ways_said()
         if mixed { out[i].said = "Their names and numbers do not go together with the list of episodes." }
+        if out[i].videos.len() > 1 && out[i].season is .Some(s) && longer_here(f, s, out[i].videos.map({ v => v.name.clone() })) is .Some(said) { out[i].said = said }
     }
     out.sort_by({ (a: DoubtSaid, b: DoubtSaid) -> Ordering => b.videos.len().cmp(a.videos.len()) })
     out
+}
+/// Most often a whole season does not fit because the list leaves something out. Then that says more than what is wrong with each.
+fn longer_here(f: store.Folio, season: u32, asked: Vec<str>) -> Option<str> {
+    let highest: u32 = 0
+    let all = asked.clone()
+    for x in f.around.files { all.push(x.place.path.clone()) }
+    for path in all { for (s, e) in core.label_of(path).counted { if s == season && e > highest { highest = e } } }
+    let listed = f.units.count({ u => !u.unlisted && (if u.listed is .Some(n) { n.season == season } else { u.season() == .Some(season) }) })
+    if listed == 0 || highest.to_u64() <= listed || highest >= core.BY_THE_YEAR { return .None }
+    .Some("Here this season goes up to episode $highest, and the list has only $listed. So it leaves something out, or counts it otherwise.")
 }
 fn names_of_units(f: store.Folio, around: core.Around, units: Vec<core.UnitId>) -> Vec<UnitNamed> {
     let out: Vec<UnitNamed> = []
@@ -397,27 +408,34 @@ fn choose(req: http.Request) -> http.Response needs { native.Db, Bell } fails { 
     done()
 }
 
-@derive(std.Json) struct MatchAsked { name: str, units: Option<Vec<u64>>, never: Option<bool> }
-@derive(std.Json) struct MatchesAsked { name: Option<str>, units: Option<Vec<u64>>, never: Option<bool>, all: Option<Vec<MatchAsked>> }
+@derive(std.Json) struct MatchAsked { name: str, units: Option<Vec<u64>>, never: Option<bool>, unlisted: Option<bool> }
+@derive(std.Json) struct MatchesAsked { name: Option<str>, units: Option<Vec<u64>>, never: Option<bool>, unlisted: Option<bool>, all: Option<Vec<MatchAsked>> }
 /// One name, or all that hang together in one go: a season of forty videos is one answer.
 fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Errands, Bell, Now } fails { native.DbTrouble, No } {
     let id = id_in(req)?
     let a = body_of<MatchesAsked>(req)?
-    let all = a.all ?? [MatchAsked { name: a.name ?? "", units: a.units.clone(), never: a.never }]
+    let all = a.all ?? [MatchAsked { name: a.name ?? "", units: a.units.clone(), never: a.never, unlisted: a.unlisted }]
     if all.is_empty() || all.len() > 1_000 { fail bad("all", "Say what they are, a thousand at a time.") }
     let f = store.folio(id)? ?? { fail no_title() }
-    let mine: Vec<(str, Vec<core.UnitId>)> = []
+    let (mine, loners): (Vec<(str, Vec<core.UnitId>)>, Vec<str>) = ([], [])
+    let asked = store.unsure_names(id)?
     let roots = store.roots()?
     for x in all {
         let units = x.units ?? []
         if x.name == "" || x.name.len() > 1_000 { fail bad("name", "Say which name.") }
-        if units.is_empty() && x.never != .Some(true) { fail bad("units", "Say which episodes it is, or never.") }
+        if x.unlisted == .Some(true) {
+            if !x.name.contains("/") || !asked.any({ u => u.name == x.name }) { fail bad("name", "Nobody asks about a video of that name.") }
+            loners.push(x.name.clone())
+            continue
+        }
+        if units.is_empty() && x.never != .Some(true) { fail bad("units", "Say which episodes it is, or never, or unlisted.") }
         // Nothing is kept when one of them cannot be. What no list has is no episode that another video could be.
         if units.any({ n => !f.units.any({ u => u.id.n == n && !u.unlisted }) }) { fail bad("units", "Those are not episodes of this title.") }
         // A file as a title shows it, with the folder it is in.
         let name = if roots.find({ r => x.name.starts_with("${r.path}/") }) is .Some(r) { x.name[r.path.len() + 1..].clone() } else { x.name.clone() }
         mine.push((name, if x.never == .Some(true) { [] } else { units.map({ n => core.UnitId { n } }) }))
     }
+    for name in loners { let _ = store.settle_unlisted(id, name, Now.seconds())? }
     for (name, units) in mine { if !settle_match(f, name, units, Now.seconds())? { fail bad("units", "Those are not episodes of this title.") } }
     Errands.wake(.Reader)
     Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "orders", "questions"])

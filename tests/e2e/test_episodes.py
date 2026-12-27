@@ -43,11 +43,11 @@ class Episodes(Library):
             self.video(2, e, "Das andere Ufer" if e == 3 else n[2, e])
         self.choose()
         r = self.settled()
-        want = {"S01E01": ["1x01"], "S01E02": ["1x02"], "S01E04": ["1x03"], "S01E05": ["1x04"], "S01E06": ["1x05"], "S01E07": ["1x06"], "S01E08": ["1x07"], "S01E09": ["1x08"]}
-        want.update({"S02E{:02d}".format(e): ["2x{:02d}".format(e)] for e in range(1, 7)})
-        # What the list does not have at all is kept under the number it has, and nobody is asked about it.
-        want["S01E03"] = ["1x03"]
+        # Each goes by the number that it has, also what the list does not have at all, and is what its name says.
+        want = {"S{:02d}E{:02d}".format(s, e): ["{}x{:02d}".format(s, e)] for s, last in ((1, 9), (2, 6)) for e in range(1, last + 1)}
         self.assertEqual(self.taken(), want)
+        units = {(s["number"], u["episode"]): u["title"] for s in self.title(self.SHOW)["seasons"] for u in s["units"]}
+        self.assertEqual([units[1, e] for e in range(4, 10)], [n[1, e] for e in range(3, 9)])
         self.assertEqual((r["episodes"], r["titles"], r["known"]), ([], 0, 15))
         odd = [u for s in self.title(self.SHOW)["seasons"] for u in s["units"] if not u["listed"]]
         self.assertEqual([(u["title"], u["status"]) for u in odd], [("The Long Night Shift", "here")])

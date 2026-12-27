@@ -1,0 +1,109 @@
+/// What orders leave behind on the disk, and how it goes. A network share does not delete a file that somebody has open, and not
+/// at once when they close it. So whatever cannot go now is tried again, later each time, for as long as it is there. Somebody of
+/// his own does that, and no download waits for him. Only when it has gone on for an hour is it said, and only to whoever looks at
+/// the connection.
+///
+/// What goes are folders that carry the number of one of our orders, and only while no order needs them. The drawer of an
+/// order that is over stays, without the order, until all of it is gone. So the next life knows what is still to go.
+namespace usenet
+
+/// How long after the first try the second one comes. After that it is twice as long each time, up to some ten minutes.
+const SWEEP_S: u64 = 2
+const MOST_DOUBLED: u64 = 8
+/// Without the disk nothing can be said about what is on it, and it is looked for again after so long.
+const NO_DISK_S: u64 = 30
+/// What has been in the way for so long may be there for good. A laptop may have slept meanwhile, so it was also tried so often.
+const STUBBORN_S: u64 = 3_600
+const STUBBORN_TIMES: u64 = 8
+
+/// The folder of an order that is over, by its name.
+struct Leftover {
+    key: str
+    at: u64 = 0                           // when to try again
+    times: u64 = 0                        // so often it could not go, and the disk was there
+    since: u64 = 0                        // and since when
+    bytes: u64 = 0                        // how much of it is left
+    busy: bool = false                    // somebody is at it
+    again: bool = false                   // and has to look once more after that: something may have come into it meanwhile
+}
+
+/// All that is left of this one is to go, as soon as no order needs it.
+fn Board.leaves(mut b: Board, key: str) {
+    let i = b.leftovers.find_index({ l => l.key == key }) ?? { b.leftovers.push(Leftover { key: key.clone() }); return }
+    b.leftovers[i].at = 0
+    b.leftovers[i].again = b.leftovers[i].busy
+}
+/// Whether there is an order that still works in this folder, or may once more. One that is finished lies elsewhere.
+fn Board.needs(b: Board, key: str) -> bool { b.arriving.contains(key) || b.jobs.any({ j => !(j.stage is .Done) && key_for(j.kept.id) == key }) }
+/// Whoever hears yes deletes it, and says `swept` after that.
+fn Board.may_sweep(mut b: Board, key: str) -> bool {
+    let i = b.leftovers.find_index({ l => l.key == key }) ?? return false
+    if b.leftovers[i].busy || b.needs(key) { return false }
+    b.leftovers[i].busy = true
+    b.leftovers[i].again = false
+    true
+}
+/// How that went. `there`: the disk is.
+fn Board.swept(mut b: Board, key: str, gone: bool, there: bool, bytes: u64, now: u64) {
+    let i = b.leftovers.find_index({ l => l.key == key }) ?? return
+    let l = b.leftovers[i].clone()
+    if gone && !l.again { let _ = b.leftovers.try_remove(i); return }
+    if gone { b.leftovers[i] = Leftover { key: key.clone() }; return }
+    b.leftovers[i].busy = false
+    if !there { b.leftovers[i].at = now + NO_DISK_S; return }
+    b.leftovers[i].times += 1
+    b.leftovers[i].bytes = bytes
+    if l.since == 0 || now < l.since { b.leftovers[i].since = now }
+    b.leftovers[i].at = if l.again { 0 } else { now + (SWEEP_S << std.num.min(l.times, MOST_DOUBLED)) }
+}
+/// Which of them to try now. A clock that was set back makes nobody wait for longer.
+fn Board.to_sweep(b: Board, now: u64) -> Vec<str> { b.leftovers.filter({ l => !l.busy && (now >= l.at || now + (SWEEP_S << MOST_DOUBLED) < l.at) }).map({ l => l.key.clone() }) }
+/// An order with this number comes, and whatever is there of an earlier one is its own from now on. False: somebody is deleting
+/// that just now, and would take away what the new one brings.
+fn Board.comes(mut b: Board, key: str) -> bool {
+    if b.leftovers.any({ l => l.key == key && l.busy }) { return false }
+    b.leftovers.retain({ l => l.key != key })
+    b.arriving.push(key.clone())
+    true
+}
+
+/// Deletes what is left in one folder, if nobody needs it. What cannot go now is tried again by `sweep_for_ever`.
+fn sweep(own: str, board: std.sync.Mutex<Board>, key: str) needs { arrtery.Bench, std.sys.Clock } {
+    if !board.with({ mut b => b.may_sweep(key) }) { return }
+    let at = coming(own, key)
+    // Where a disk was taken away there is an empty folder, and that says nothing about what is on the disk.
+    let gone = has_disk() && (try arrtery.Bench.remove(at)) is .Ok(_) && (try arrtery.Bench.list(at)) is .Ok(left) && left.is_empty()
+    // One that is finished is still to be taken, and needs its drawer for that.
+    if gone && !board.with({ mut b => b.jobs.any({ j => key_for(j.kept.id) == key }) }) { gone = (try arrtery.Bench.remove(drawer(own, key))) is .Ok(_) }
+    let there = gone || has_disk()
+    let bytes = if gone || !there { 0 } else { (all_below(at, "", 0) ?? []).fold(0u64, { n, o => std.u64.saturating_add(n, o.bytes) }) }
+    let now = wall()
+    board.with { mut b => b.swept(key, gone, there, bytes, now) }
+}
+fn has_disk() -> bool needs { arrtery.Bench } { (try arrtery.Bench.room(.Work)) is .Ok(_) }
+/// For as long as the engine is there.
+fn sweep_for_ever(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock } {
+    while !std.tasks.scope_cancelled() {
+        let now = wall()
+        for key in board.with({ mut b => b.to_sweep(now) }) { if !std.tasks.scope_cancelled() { sweep(own, board, key) } }
+        std.sys.Clock.sleep(std.time.seconds(1))
+    }
+}
+
+/// Whether something beside the orders carries the name of this arrtery, which its orders are called after. Two may work in one
+/// folder, and what does not say that it is ours is left alone.
+fn is_ours(name: str, me: str) -> bool { name == TRYING || (me != "" && name.starts_with("$me-")) }
+/// What orders left behind that nobody has a drawer for any more.
+fn find_leftovers(own: str, me: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+    for t in arrtery.Bench.list(arrtery.Spot { shelf: .Work, path: "$COMING/$own" })? { if is_ours(t.name, me) { board.with { mut b => { if !b.needs(t.name) { b.leaves(t.name) } } } } }
+}
+
+/// What has been in the way for an hour, for whoever looks at the connection.
+fn Board.stubborn(b: Board, own: str, work: str, now: u64) -> Option<str> {
+    let all = b.leftovers.filter({ l => l.times >= STUBBORN_TIMES && now >= l.since + STUBBORN_S && l.bytes > 0 })
+    if all.is_empty() { return .None }
+    let bytes = all.fold(0u64, { n, l => std.u64.saturating_add(n, l.bytes) })
+    let folders = all.slice(0, std.num.min(all.len(), 3)).map({ l => "$work/$COMING/$own/${l.key}" })
+    let more = if all.len() > 3 { ", and in ${all.len() - 3} more beside them" } else { "" }
+    .Some("Some files that downloads came in cannot be deleted, though nobody needs them any more: ${size_said(bytes)} in ${std.text.join(folders, ", ")}$more. Another program may have one of them open. arrtery goes on trying, and you may delete ${if all.len() == 1 { "that folder" } else { "those folders" }} yourself.")
+}

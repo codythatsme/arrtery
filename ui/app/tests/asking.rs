@@ -324,7 +324,8 @@ fn a_copy_can_be_chosen_by_hand_and_each_says_why() {
     let mut rt = open(&stage, Route::Title(31));
     press(&mut rt, "button", "Choose a copy myself: Moth Season");
     see(&rt, "Copies of Moth Season.");
-    see(&rt, "Filmed in a cinema. You asked arrtery to avoid those.");
+    see(&rt, "It was filmed off a screen.");
+    see(&rt, "1080p, as you chose. It is a bit smaller than you like.");
     let at = |words: &str| rt.elements().iter().find(|e| e.text.as_deref() == Some(words)).unwrap().rect[1];
     assert!(at("The best one") < at("These would do") && at("These would do") < at("Not these, and why"));
     stage.say("POST /api/orders", no(409, "taken", "That upload is gone."));
