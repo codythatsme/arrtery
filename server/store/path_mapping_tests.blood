@@ -28,8 +28,13 @@ test "what a media server calls our folders is found out once, and anew when som
         assert wants_names(s, 72 * D)? && lost_there(s)? == ""
         // Whatever it had not noticed is told again, by the name it knows. That is what was asked, so it is asked at once for the rest.
         note_places([place("tv", "A/S01E01.mkv")], false, 300)?
-        was_told(s, [to_tell(s)?[0].id], 400)?
+        let change = to_tell(s)?[0].id
+        was_told(s, Map.new(), [change], 400)?
         assert to_tell(s)?[0].times == 1 && keep_names(s, named("", "/data/tv"), [], "", 72 * D)? && to_tell(s)?[0].times == 0 && found_of(s)? == "- /data/tv"
+        // A reply that was on its way while we learned the name must leave the retry due.
+        was_asked(s, change, true, 0)?
+        was_told(s, Map.new(), [change], 400)?
+        assert to_tell(s)?.map({ t => (t.id, t.times) }) == [(change, 0u64)]
         assert !wants_names(s, 100 * D)? && wants_held(s, 72 * D)? && !keep_names(s, named("", "/data/tv"), [], "", 73 * D)?
         // It does not know a folder by that name any more. Once an hour is often enough to look.
         doubt_names(s)?
