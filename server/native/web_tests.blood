@@ -1,7 +1,7 @@
 /// Against site/site.py, a small website on this machine that misbehaves on request. It needs python3 and openssl.
 namespace native
 
-@derive(std.Json) struct Ports { plain: u64, other: u64, good: u64, eavesdrop: u64, old: u64, elsewhere: u64, stranger: u64, gibberish: u64, shut: u64, trust: str, print: str }
+@derive(std.Json) struct Ports { plain: u64, other: u64, good: u64, eavesdrop: u64, old: u64, elsewhere: u64, stranger: u64, gibberish: u64, mute: u64, shut: u64, trust: str, print: str }
 @derive(std.Json) struct Seen { method: str, path: str, body: str, headers: Vec<Line>, visits: u64 }
 @derive(std.Json) struct Line { key: str, value: str }
 
@@ -306,6 +306,31 @@ test "many tasks at once each get their own answer" {
                 }
             } }).filter { said => said != "" }
             assert wrong == []
+        }
+    }
+}
+
+test "slow websites hold up nobody, and are left at once when nobody wants to know any more" {
+    provide { std.sys.Host, std.tasks.PoolTasks, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { Curl(.OnlyThisMachine, at.trust) } {
+            let from = std.sys.Clock.now()
+            scope {
+                // Far more than there are processors. Half of them are still shaking hands when they are left.
+                let all: Vec<std.tasks.Task<arrtery.Problem, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<arrtery.Problem, std.tasks.NoError>>()
+                for _ in 0..40 {
+                    all.push_linear(fork { problem_of(get(at.plain, "slow?seconds=30")) })
+                    all.push_linear(fork { problem_of(arrtery.WebRequest { url: "https://localhost:${at.mute}/" }) })
+                }
+                std.sys.Clock.sleep(std.time.millis(700))
+                let before = std.sys.Clock.now()
+                let quick = fork { problem_of(get(at.plain, "echo")).said }
+                assert quick.join_ok() == "it worked: 200"
+                assert (std.sys.Clock.now() - before) / 1_000_000 < 500
+                for t in move all { std.tasks.Task.cancel<arrtery.Problem, std.tasks.NoError>(move t) }
+            }
+            assert (std.sys.Clock.now() - from) / 1_000_000 < 8_000
         }
     }
 }

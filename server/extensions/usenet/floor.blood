@@ -39,6 +39,14 @@ fn put_away(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath) needs { arrtery.Wor
     } }
     for s in gone { arrtery.Workspace.close(s) }
 }
+/// Deletes one that was open a moment ago. A network share may not have let go of it yet, and whoever mends has the time to wait.
+fn remove_closed(at: arrtery.WorkPath) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
+    for _ in 0..10u64 {
+        if (try arrtery.Workspace.remove(at)) is .Ok(_) { return }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    arrtery.Workspace.remove(at)?
+}
 fn piece_at(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath, from: u64, n: u64, mut into: std.bytes.Bytes) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let _ = arrtery.Workspace.read(sheet_at(d, at, .None)?, from, n, mut into)?
 }
@@ -59,7 +67,7 @@ layer Patience.Endless: Patience {
 }
 
 /// For par2. All names are below `top`.
-layer Repairs(top: arrtery.WorkPath): par2.Bytes, par2.Folder, par2.Watch needs { arrtery.Workspace, Patience } {
+layer Repairs(top: arrtery.WorkPath): par2.Bytes, par2.Folder, par2.Watch needs { arrtery.Workspace, Patience, std.sys.Clock } {
     let open: std.sync.Mutex<Drawer> = empty_drawer()
     defer shut_drawer(move open)
     fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
@@ -69,7 +77,7 @@ layer Repairs(top: arrtery.WorkPath): par2.Bytes, par2.Folder, par2.Watch needs 
     }
     fn create(name: str, bytes: u64) -> () fails { arrtery.Problem } {
         put_away(open, top.below(name))
-        arrtery.Workspace.remove(top.below(name))?
+        remove_closed(top.below(name))?
         let _ = sheet_at(open, top.below(name), .Some(bytes))?
     }
     fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Problem } { arrtery.Workspace.write(sheet_at(open, top.below(name), .Some(0))?, at, bytes)? }
@@ -81,7 +89,7 @@ layer Repairs(top: arrtery.WorkPath): par2.Bytes, par2.Folder, par2.Watch needs 
     }
     fn remove(name: str) -> () fails { arrtery.Problem } {
         put_away(open, top.below(name))
-        arrtery.Workspace.remove(top.below(name))?
+        remove_closed(top.below(name))?
     }
     fn went(step: par2.Step, done: u64, of: u64) -> () fails { par2.Stopped } {
         if Patience.stop() { fail par2.Stopped {} }
@@ -105,7 +113,7 @@ layer Unpacking(from: arrtery.WorkPath, to: arrtery.WorkPath): unpack.Folder nee
         try {
             if !goes_on {
                 put_away(open, to.below(name))
-                arrtery.Workspace.remove(to.below(name))?
+                remove_closed(to.below(name))?
             }
             let _ = sheet_at(open, to.below(name), .Some(0))?
         } catch { e => fail no_disk(e) }
@@ -121,7 +129,7 @@ layer Unpacking(from: arrtery.WorkPath, to: arrtery.WorkPath): unpack.Folder nee
     }
     fn remove(name: str) -> () fails { unpack.Trouble } {
         put_away(open, to.below(name))
-        arrtery.Workspace.remove(to.below(name)) catch { e => fail no_disk(e) }
+        remove_closed(to.below(name)) catch { e => fail no_disk(e) }
         since.with { mut o => o.made.retain({ m => m != name }) }
     }
     fn note(work: unpack.Work) -> () fails { unpack.Trouble } {

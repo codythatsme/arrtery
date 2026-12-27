@@ -127,7 +127,12 @@ pub fn beyond(m: &Model, l: &Theme, columns: usize, w: f32, gap: f32) -> Option<
         finds.found.iter().filter(|f| !m.titles.value.iter().flat_map(|t| &t.titles).any(|t| Some(t.title.id) == f.id)).collect();
     if shown.is_empty() && !finds.looking {
         if finds.problem.is_none() {
-            out = out.child(empty(l, "No matches"));
+            let message = if m.titles.value.as_ref().is_some_and(|titles| titles.total > 0) {
+                "No other matches"
+            } else {
+                "No matches. Check the spelling or try fewer words."
+            };
+            out = out.child(empty(l, message));
         }
         return Some(out);
     }

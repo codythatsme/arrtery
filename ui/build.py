@@ -167,6 +167,7 @@ def main() -> None:
 
     # The page comes last: it names all the others, and says how large they are.
     page = (UI / "web" / "index.html").read_text()
+    page = page.replace("{mark}", (UI / "app" / "assets" / "mark.svg").read_text().strip())
     for hole, name in {"{js}": js_name, "{wasm}": wasm_name, "{icon}": icon, "{touch}": touch, "{manifest}": manifest_name}.items():
         page = page.replace(hole, name)
     page = page.replace("{bytes}", str(sizes[wasm_name]["bytes"])).replace("{mb}", str(round(sum(r.get("br", r["bytes"]) for r in rows) / 1e6)))

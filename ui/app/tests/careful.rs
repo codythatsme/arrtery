@@ -136,7 +136,7 @@ fn what_is_wrong_with_a_folder_is_not_hidden_behind_the_button() {
 }
 
 #[test]
-fn two_folders_can_change_places_in_one_go() {
+fn choosing_the_same_folder_keeps_both_paths_and_offers_a_correction() {
     let same = r#"{"error":{"code":"same_folder","said":"Shows and films need a folder each.","field":"films"}}"#;
     let stage = Stage::new(&[("PUT /api/folders", Says::Body(422, same.into()))]);
     let mut rt = open(&stage, Route::Setting(Corner::Folders));
@@ -146,10 +146,12 @@ fn two_folders_can_change_places_in_one_go() {
     rt.update(move |m, _| m.set_folder(Kind::Film, Some(chosen)));
     settle(&mut rt);
     see(&rt, "Shows and films need a folder each.");
-    stage.say("PUT /api/folders", Says::File("folders.json"));
-    press(&mut rt, "button", "Swap folders");
-    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"tv": films, "films": tv}));
     assert!(!sees(&rt, "Swap folders"));
+    assert_eq!(rt.state.folders.value.as_ref().unwrap().tv.as_ref().unwrap().path, tv);
+    assert_eq!(rt.state.folders.value.as_ref().unwrap().films.as_ref().unwrap().path, films);
+    press(&mut rt, "button", "Change the folder for films");
+    see(&rt, "Films folder");
+    assert_eq!(sent(&stage, Method::Put).len(), 1);
 }
 
 #[test]
@@ -265,18 +267,21 @@ fn every_question_of_setup_begins_at_its_first_words() {
 }
 
 #[test]
-fn folders_that_look_swapped_are_asked_about_in_place_of_what_is_in_them() {
+fn a_paused_scan_leads_to_the_affected_folder_without_changing_either_path() {
     let stage = Stage::new(&[("GET /api/recognition", known(|r| r["odd"] = json!(["films"])))]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "Wrong folder");
-    see(&rt, "holds shows");
-    press(&mut rt, "button", "Keep");
+    see(&rt, "Scan paused");
+    see(&rt, "contain shows");
+    press_starting(&mut rt, "link", "Scan paused.");
+    assert_eq!(rt.state.route, Route::Setting(Corner::Folders));
+    assert!(sent(&stage, Method::Put).is_empty());
+    press(&mut rt, "button", "Keep for films");
     let said = sent(&stage, Method::Put).pop().unwrap().body.unwrap();
     assert_eq!(said["sure"], json!(["films"]));
     stage.say("GET /api/recognition", Says::File("recognition.json"));
     rt.update(|m, _| m.heard(changed(r#""recognition""#)));
     settle(&mut rt);
-    assert!(!sees(&rt, "Folders swapped"));
+    assert!(!sees(&rt, "Scan paused"));
 }
 
 #[test]
@@ -509,8 +514,8 @@ fn a_part_that_is_not_built_yet_is_no_trouble() {
     let unbuilt = || no(404, "not_built", "This part of arrtery is not built yet.");
     let stage = Stage::new(&[("GET /api/requests", unbuilt()), ("GET /api/downloads", unbuilt())]);
     let rt = open(&stage, Route::Requests);
-    see(&rt, "No requests");
-    see(&open(&stage, Route::Activity), "Nothing on its way");
+    see(&rt, "No requests pending");
+    see(&open(&stage, Route::Activity), "No active downloads");
 }
 
 #[test]

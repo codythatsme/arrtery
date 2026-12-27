@@ -146,7 +146,9 @@ fn look_up(m: &Model, l: &Theme) -> El {
         return page;
     }
     match (&m.finds.value, &m.finds.failed) {
-        (Some(finds), _) if finds.found.is_empty() && !finds.looking => page.child(l.soft("No matches")),
+        (Some(finds), _) if finds.found.is_empty() && !finds.looking => {
+            page.child(l.soft("No matches. Check the spelling or try fewer words."))
+        }
         (Some(finds), _) => {
             let mut grid = col().role("list").label("Films and shows").w_full().gap(20.0);
             for line in finds.found.iter().take(12).collect::<Vec<_>>().chunks(columns) {
@@ -175,7 +177,14 @@ pub fn which(
         return episodes(m, l, title, false, tell, name);
     }
     let any = answer(l, "any", "Another episode", None, move |m: &mut Model| m.any_of(title));
-    which_episode(l, could_be, tell, name, Some(any))
+    // Only of a video that is here: what somebody posts is looked for by what the list has.
+    let unlisted = name.contains('/').then(|| {
+        let (name, tell) = (name.to_owned(), tell.clone());
+        answer(l, "unlisted", "Not in the list", Some("It stays with the show under its own name"), move |m: &mut Model, tx: &mut Tx| {
+            tell(&name, vec![asks::UNLISTED], m, tx)
+        })
+    });
+    which_episode(l, could_be, tell, name, [Some(any), unlisted].into_iter().flatten().collect())
 }
 
 /// Every episode there is, without a guess in front.

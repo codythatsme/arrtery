@@ -242,12 +242,17 @@ test "a media server that hangs holds up nobody" { provide { TestEnv.Set } {
     let _ = Server.stop()
     Server.env("BLOOD_THREADS", "1")
     Server.start()
-    // Before they hang, because on one thread arrtery may not get to know the second while it waits for the first.
-    read_through([connect("plex", "{}"), connect("jellyfin", "{}")])
-    trouble("plex", "how: slow, seconds: 8")
-    trouble("jellyfin", "how: slow, seconds: 8")
+    read_through([connect("plex", "{}")])
+    trouble("plex", "how: slow, seconds: 60")
     let since = last_asked()
-    let _ = eventually_every(20, "both to be waited for", 20) { => asked_since("plex", "", since).len() > 0 && asked_since("jellyfin", "", since).len() > 0 }
+    let _ = eventually_every(20, "Plex to be waited for", 20) { => asked_since("plex", "", since).len() > 0 }
+    // Library and playback requests can overlap. Jellyfin must finish before Plex answers either.
+    read_through([connect("jellyfin", "{}")])
+    let delayed = asked_since("plex", "", since)
+    assert !delayed.is_empty() && delayed.all({ r => !r.has("status") })
+    trouble("jellyfin", "how: slow, seconds: 60")
+    let after = last_asked()
+    let _ = eventually_every(20, "both to be waited for", 20) { => asked_since("jellyfin", "", after).len() > 0 }
     let slowest: u64 = 0
     for _ in 0..20 {
         let began = tick()
@@ -494,7 +499,10 @@ test "a folder that no library looks into is named" { provide { TestEnv.Set } {
     // Who is watching is known all the same, and the trouble does not come and go with every look.
     let _ = watch("who: imke, unit: kettle-and-co/s02e03")
     let _ = shown(1)
-    never("the trouble to be forgotten", 3) { => problem_of(plex) == .Null }
+    never("the trouble to be forgotten", 12) { => problem_of(plex) == .Null }
+    assert !Server.tail(400).contains("Plex is well again")
+    let _ = mock_set("library", "{server: plex, films: ${quoted(films())}}")
+    let _ = eventually("the folder to be looked into", 30) { => problem_of(plex) == .Null }
 } }
 
 // ---- a key

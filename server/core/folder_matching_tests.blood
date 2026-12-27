@@ -247,3 +247,66 @@ test "whatever a list leaves out or has more of, no video with a name is taken f
     // And not because everything is asked about.
     assert right > 3_100
 }
+
+// ---- what a list leaves out
+
+/// Four weeks of six evenings each, as a list has them that leaves out the look back on the seventh.
+fn four_weeks() -> TitleUnits {
+    let all: Vec<str> = []
+    for n in 1u32..=24 { all.push("1x${two(n)} Episode $n 2021-06-${two(n)}") }
+    all.push("2x01 Episode 1 2022-06-01")
+    listed_show("Villa Sunrise", all)
+}
+fn as_shown(look_back: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in 1u32..=28 { out.push("S01E${two(n)} - ${if n % 7 == 0 { "$look_back #${n / 7}" } else if n == 1 { "The Launch" } else { "Episode $n" }}") }
+    out
+}
+test "a look back every week that the list leaves out moves none of the others from its place" {
+    let said = laid(four_weeks(), as_shown("Second Helpings")).split(", ")
+    assert said[0] == "1x01" && said[5] == "1x06" && said[6] == "-" && said[7] == "1x07" && said[13] == "-" && said[26] == "1x24" && said[27] == "-"
+}
+test "without all of a season nobody knows what is too much in it" {
+    let some = as_shown("Second Helpings")
+    let _ = some.remove(9) ?? ""
+    assert laid(four_weeks(), some).split(", ")[7] != "1x07"
+    // The list does have it.
+    let v = four_weeks()
+    v.units[6].name = "Second Helpings #1"
+    assert laid(v, as_shown("Second Helpings")).split(", ")[6] == "1x07"
+}
+test "a show goes by the numbers of its own list, whatever its episodes are called here" {
+    let v = listed_show("Harbour Lights", ["1x01 Pilot", "1x02 Low Water", "1x03", "1x04"])
+    // Here each is one further, because its files say so, and so says another list. One that the list lacks has a number that is somebody's.
+    for u in mut v.units {
+        let n = (u.number(.Aired) ?? NOWHERE).clone()
+        u.listed = .Some(Number { by: .Other { name: "theirs" }, ..n.clone() })
+        u.numbers = [Number { episode: n.episode + 1, ..n }]
+    }
+    v.units.push(Unit { id: UnitId { n: 9_001 }, title: v.title.id, name: "The Reunion", numbers: [Number { by: .Aired, season: 1, episode: 3 }] })
+    assert laid(v, ["S01E03", "S01E04", "S01E07 - The Reunion"]) == "1x03, 1x04, 9x01"
+}
+test "a video that is counted twice goes by the count that the list has" {
+    // The list leaves out the number of each look back, and has no episode six.
+    let gaps: Vec<str> = []
+    for n in 1u32..=20 { if n % 7 != 6 { gaps.push("4x${two(n)} Episode $n 2021-06-${two(n)}") } }
+    let names: Vec<str> = []
+    let real = 0u32
+    for n in 1u32..=19 { if n % 7 != 6 { real += 1; names.push("S04E${two(n)} - Episode $real") } }
+    let said = laid(listed_show("Villa Sunrise", gaps), names).split(", ")
+    assert said[4] == "4x05" && said[5] == "4x07" && said[6] == "4x08" && said[16] == "4x19"
+    // The same when the look back has its number and a name of its own.
+    let whole: Vec<str> = []
+    for n in 1u32..=20 { whole.push("4x${two(n)} Episode $n${if n % 7 == 6 { " - Second Helpings" } else { "" }} 2021-06-${two(n)}") }
+    let said = laid(listed_show("Villa Sunrise", whole), names).split(", ")
+    assert said[4] == "4x05" && said[5] == "4x07" && said[6] == "4x08" && said[16] == "4x19"
+    // And one that has them all in turn goes by the names.
+    let turn: Vec<str> = []
+    for n in 1u32..=17 { turn.push("4x${two(n)} Episode $n 2021-06-${two(n)}") }
+    let said = laid(listed_show("Villa Sunrise", turn), names).split(", ")
+    assert said[4] == "4x05" && said[5] == "4x06" && said[16] == "4x17"
+}
+test "two on one evening go by their day, though one of their numbers is another evening's" {
+    let v = listed_show("Harbour Lights", ["21x49 One 2026-12-07", "21x50 Varra 2026-12-14", "0x01 Ilmar 2026-12-14", "21x51 Orlen 2026-12-21", "21x52 Quay 2026-12-28"])
+    assert laid(v, ["S21E49 - 2026-12-07 - No 809", "S21E50-E51 - 2026-12-14 - No 810 + No 811", "S21E52 - 2026-12-21 - No 812"]) == "21x49, 21x50+0x01, 21x51"
+}
