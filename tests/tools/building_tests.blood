@@ -1,0 +1,114 @@
+/// What ./dev setup and ui/build.py do on the way: libraries by the names of the system, JavaScript without its comments, and
+/// the licences of all that goes in.
+namespace tests
+
+/// A few lines of Python that may import what is in tools/ and ui/. They hear `typed`.
+fn in_tools(lines: str, typed: str, around: [(str, str)]) -> Ran needs { Effects } {
+    write_text("${folder()}/typed", typed)
+    let more = around.to_vec()
+    more.push(("PYTHONPATH", "${root()}/tools:${root()}/ui"))
+    run(program(["sh", "-c", "exec python3 -c \"$$0\" <\"$$1\"", lines.clone(), "${folder()}/typed"], more))
+}
+
+test "the names of libraries follow the age of the system" { provide { TestEnv.Set } {
+    begin_alone()
+    for (release, new) in [("ID=ubuntu\nVERSION_ID=\"24.04\"", true), ("ID=ubuntu\nVERSION_ID=\"22.04\"", false), ("ID=debian\nVERSION_ID=\"12\"", false), ("ID=debian\nVERSION_ID=\"13\"", true), ("ID=linuxmint\nID_LIKE=ubuntu\nVERSION_ID=\"22\"", false), ("ID=debian", true)] {
+        let names = in_tools("import fetch\nprint(' '.join(fetch.apt_names('/dev/stdin')))", "$release\n", []).out.trim().split(" ")
+        if names.contains("libasound2t64") != new || names.contains("libasound2") == new { wrong("for $release it says $names") }
+    }
+} }
+
+test "what is missing is one line to copy" { provide { TestEnv.Set } {
+    begin_alone()
+    write_program("${folder()}/bin/dpkg-query", "#!/bin/sh\nfor p in \"$$@\"; do case $$p in libnss3|libgbm1|-*|*' '*) ;; *) echo \"$$p install ok installed\" ;; esac; done\necho 'libgbm1 deinstall ok config-files'\nexit 1\n")
+    let r = in_tools("import fetch, pins\nfetch.MACHINE = 'linux-x86_64'\nfetch.apt_names = lambda: pins.APT\nfetch.system()", "", [("PATH", "${folder()}/bin:${std.sys.Env.var("PATH") ?? ""}")])
+    assert r.code == 1
+    assert r.err.contains("sudo apt-get install libnss3 libgbm1\n") || r.err.contains("sudo apt-get install libgbm1 libnss3\n")
+} }
+
+/// Taking the comments out of JavaScript must never change what it does.
+test "JavaScript says the same with fewer words" { provide { TestEnv.Set } {
+    begin_alone()
+    let tricky = "
+// A comment with a ` and a ' in it.
+const link = 'http://example.org/a'; // behind code
+/* one */ const two = \"/* no comment */\" /* between */ + `// nor this
+    $${[1, 2].map((n) => { /* here one */ return `<$${n / 1}>`; }).join('//')} and this stays indented`;
+const slash = /[/\"'`]\\/\\/+/g, half = 4 / 2 / 1; // two divisions and a pattern
+const odd = (() => {
+    return /* over
+    two lines */ 5
+})();
+    const last = [link, two, slash.source, slash.test('`//'), half, odd]
+console.log(JSON.stringify(last))
+"
+    let r = in_tools("import sys, quiet\nsys.stdout.write(quiet.quiet(sys.stdin.read()))", tricky, [])
+    if r.code != 0 { wrong(r.said()) }
+    let small = r.out
+    write_text("${folder()}/whole.mjs", tricky)
+    write_text("${folder()}/small.mjs", small)
+    assert run_well(program(["node", "${folder()}/small.mjs"], [])) == run_well(program(["node", "${folder()}/whole.mjs"], []))
+    for gone in ["A comment with", "behind code", "between", "two divisions", "over\n"] { assert !small.contains(gone) }
+    // What is inside `…` is no indentation.
+    assert small.contains("\n    $${")
+} }
+
+test "a pattern that never ends is an error and not a guess" { provide { TestEnv.Set } {
+    begin_alone()
+    let r = in_tools("import quiet\nquiet.quiet('const a = /oops\\nconst b = 1')", "", [])
+    assert r.code == 1
+    assert r.err.contains("a pattern without an end")
+} }
+
+// ---- everything inside arrtery is named with its terms, and nothing goes in that nobody has looked at
+
+/// tools/licences.py, for an app that Cargo says is made of these: (name, licence, kind of dependency, kind of target, its text).
+fn licences_of(crates: [(str, str, str, str, str)]) -> Ran needs { Effects } {
+    let packages: Vec<str> = ["{id: app, name: arrtery-app, version: '0', license: MIT, source: null, manifest_path: '/x/Cargo.toml', targets: [{kind: [lib]}]}"]
+    let nodes: Vec<str> = []
+    let deps: Vec<str> = []
+    for (name, licence, kind, target, text) in crates {
+        mkdir("${folder()}/$name")
+        if text != "" { write_text("${folder()}/$name/LICENSE-X", text) }
+        packages.push("{id: $name, name: $name, version: '1.0', license: '$licence', source: 'registry+x', manifest_path: '${folder()}/$name/Cargo.toml', targets: [{kind: [$target]}]}")
+        nodes.push("{id: $name, deps: []}")
+        deps.push("{pkg: $name, dep_kinds: [{kind: $kind}]}")
+    }
+    nodes.push("{id: app, deps: [${std.text.join(deps, ", ")}]}")
+    write_text("${folder()}/meta.json", json("{packages: [${std.text.join(packages, ", ")}], resolve: {nodes: [${std.text.join(nodes, ", ")}]}}").encode())
+    if !exists("${folder()}/.blood") { link_to("${std.sys.Env.var("HOME") ?? ""}/.blood", "${folder()}/.blood") }
+    write_program("${folder()}/.cargo/bin/cargo", "#!/bin/sh\ncat ${folder()}/meta.json\n")
+    run(program(["python3", "${root()}/tools/licences.py"], [("HOME", folder())]))
+}
+
+test "only what ends up in the app is named, with each text once" { provide { TestEnv.Set } {
+    begin_alone()
+    let r = licences_of([("kettle", "MIT", "null", "lib", "Do as you like."), ("teapot", "MIT", "null", "lib", "Do as you like."), ("builder", "GPL-3.0", "build", "lib", ""), ("macro", "GPL-3.0", "null", "proc-macro", "")])
+    if r.code != 0 { wrong(r.said()) }
+    assert r.out.contains("kettle 1.0 (MIT)") && r.out.contains("teapot 1.0 (MIT)")
+    assert r.out.split("Do as you like.").len() == 2
+    assert !r.out.contains("builder") && !r.out.contains("macro 1.0")
+} }
+
+test "what nobody has looked at does not go in, nor does one without its text" { provide { TestEnv.Set } {
+    begin_alone()
+    let odd = licences_of([("odd", "MIT OR SomethingElse-1.0", "null", "lib", "x")])
+    assert odd.code != 0 && odd.said().contains("odd 1.0")
+    let bare = licences_of([("bare", "MIT", "null", "lib", "")])
+    assert bare.code != 0 && bare.said().contains("brings no text")
+} }
+
+test "the real ones are all there" { provide { TestEnv.Set } {
+    let text = run_well(program(["python3", "${root()}/tools/licences.py"], []))
+    let small = std.text.lower(text)
+    let blood = read_text("${root()}/tools/pins.py").split("BLOOD = \"").get_cloned(1) ?? ""
+    for name in ["SQLite 3.", "libcurl", "Blood ${blood.split("\"").get_cloned(0) ?? "?"}", "Bricolage Grotesque", "rune 0.0.1 (MIT)", "wasm-bindgen 0.2", "SIL OPEN FONT LICENSE", "UNICODE LICENSE V3", "libarchive distribution", "Marko Kreen", "Copyright (c) 2026 Anomaly"] {
+        if !small.contains(std.text.lower(name)) { wrong("nothing is said of $name") }
+    }
+    assert !text.contains(std.sys.Env.var("HOME") ?? "?")
+    // Whoever ported something keeps the notice that stood above it, in what people get and in the source.
+    for (file, notice) in [("five", "Copyright (c) 2018 Grzegorz Antoniak (http://antoniak.org)"), ("four", "Copyright (c) 2003-2007 Tim Kientzle"), ("four", "Copyright (c) 2011 Andres Mejia")] {
+        assert text.contains(notice)
+        assert read_text("${root()}/server/shared/unpack/$file.blood").contains(notice)
+    }
+} }

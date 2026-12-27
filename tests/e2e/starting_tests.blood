@@ -1,0 +1,83 @@
+/// The first thing a server has to do: start, answer, stop when asked, and survive being killed.
+namespace tests
+
+test "a new server waits for its owner" { provide { TestEnv.Set } {
+    arrtery()
+    let s = get("/api/state")
+    assert s.text("setup") == "owner"
+    assert !s.is("signed_in")
+    assert s.text("version") != ""
+} }
+
+test "a change needs the header" { provide { TestEnv.Set } {
+    arrtery()
+    let a = me().ask_with("POST", "/api/setup/owner", std.bytes.of_str(json(OWNER).encode()), [("X-Arrtery", "")])
+    assert a.status == 403
+    assert a.json().text("error/code") == "no_header"
+    assert get("/api/state").text("setup") == "owner"
+} }
+
+test "an address that is not there" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    assert refused(404, "GET", "/api/nowhere", "") == json("{code: not_built, said: 'Not available', field: null}")
+    assert refused(404, "GET", "/nowhere", "").text("said") == "Not found"
+    assert refused(405, "DELETE", "/api/state", "").text("code") == "wrong_method"
+} }
+
+test "it stops when asked" { provide { TestEnv.Set } {
+    arrtery()
+    let _ = Server.stop()
+    assert Server.ended_with() == 0
+    assert Server.tail(15).contains("arrtery stopped")
+} }
+
+test "its folder is private" { provide { TestEnv.Set } {
+    arrtery()
+    assert permissions(home()) == 0o700
+    let databases = everything_in(home()).filter({ p => p.contains(".db") })
+    assert databases.len() > 0
+    for p in databases { assert permissions("${home()}/$p") & 0o077 == 0 }
+} }
+
+test "it asks nobody by itself" { provide { TestEnv.Set } {
+    arrtery()
+    never("a question to the mock server", 1) { => asked("", "") }
+} }
+
+/// What keeps it from starting is said in one line, and it ends.
+fn why_it_does_not_start(flags: [str]) -> str needs { Effects } {
+    let r = command(flags, "")
+    if r.code != 1 { wrong("it ended with ${r.code}, not 1:\n${r.said()}") }
+    let said = r.err.lines().filter({ x => x.contains(" error: ") && !x.contains("app is not in") })
+    if said.len() != 1 { wrong("one line should say what is wrong:\n${r.said()}") }
+    std.text.join(said, "")
+}
+
+test "a port that is taken" { provide { TestEnv.Set } {
+    start_mock([])
+    let (_, port) = TestEnv.listen()
+    let said = why_it_does_not_start(["--port", "$port"])
+    assert said.contains("Cannot listen on port $port")
+} }
+
+test "two with one folder" { provide { TestEnv.Set } {
+    arrtery()
+    let said = why_it_does_not_start(["--port", "0"])
+    assert said.contains("Another arrtery is using")
+    assert Server.alive()
+} }
+
+test "a folder it may not use" { provide { TestEnv.Set } {
+    start_mock([])
+    write_text("${folder()}/file", "")
+    let said = why_it_does_not_start(["--home", "${folder()}/file"])
+    assert said.contains("Cannot use data folder")
+} }
+
+test "a database that is none" { provide { TestEnv.Set } {
+    start_mock([])
+    mkdir(home())
+    write_text("${home()}/arrtery.db", std.text.repeat("this is not a database, whatever its name says", 100))
+    let _ = why_it_does_not_start([])
+} }

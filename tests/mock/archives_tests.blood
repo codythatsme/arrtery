@@ -1,0 +1,76 @@
+/// What the mock server's archives are, held against the formats' documents and against programs that did not write them.
+/// That arrtery opens every kind of them is in server/shared/unpack/world_tests.blood. That rar 6.24, 7-Zip 24.09 and bsdtar
+/// do was tried by hand, because they are not here.
+namespace tests
+
+/// The beginning of a film: 179,204 bytes.
+const FILM_HEAD: str = "import json, zlib\nfrom mock import archives\nFILM = b'\\x1aE\\xdf\\xa3' + bytes(range(256)) * 700\n"
+fn of_archives(lines: str) -> Json needs { Effects } { json(mock_inside("$FILM_HEAD$lines")) }
+
+test "the checksum of so many noughts is right without going through them" { provide { TestEnv.Set } {
+    let long = [0u64, 1, 7, 4096, 1_000_003]
+    let said = of_archives("print(json.dumps([archives.crc_of_noughts(n, zlib.crc32(b'abc')) for n in (0, 1, 7, 4096, 1000003)]))")
+    for i in 0..long.len() {
+        let should = std.hash.crc32_from(std.hash.crc32(std.bytes.of_str("abc")), std.bytes.of_str("\0".repeat(long[i])))
+        if said.num("$i") != should.to_i64() { wrong("abc and ${long[i]} noughts have the checksum ${said.num("$i")}, not $should") }
+    }
+} }
+
+test "the lock on its archives is the AES of the standard" { provide { TestEnv.Set } {
+    // The examples in appendix C of FIPS 197: this key, as long as it says, and one block.
+    let said = of_archives(r#"
+plain = bytes.fromhex("00112233445566778899aabbccddeeff")   # check: invented
+data, iv = bytes(range(256)) * 100, bytes(range(16))
+print(json.dumps({"128": archives._aes(bytes(range(16)), plain).hex(), "256": archives._aes(bytes(range(32)), plain).hex(),
+                  "same": archives.lock(bytes(range(32)), data, iv) == archives._aes(bytes(range(32)), data, iv)}))
+"#)
+    assert said.text("128") == "69c4e0d86a7b0430d8cdb78070b4c55a"   // check: invented
+    assert said.text("256") == "8ea2b7ca516745bfeafc49904b496089"   // check: invented
+    // With openssl, where there is one, and by itself: not every machine has it, and the archives have to be the same.
+    assert said.is("same")
+} }
+
+test "a film of eight gigabytes takes no room" { provide { TestEnv.Set } {
+    let said = of_archives(r#"
+volumes = archives.rar5([("film.mkv", archives.Film(FILM, 8_000_000_000))], volume=50_000_000)
+print(json.dumps({"names": [n for n, _ in volumes][::160], "longest": max(len(r) for _, r in volumes), "all": sum(len(r) for _, r in volumes),
+                  "begins": volumes[0][1].read(0, 7).hex(), "film": volumes[0][1].read(0, 400).find(FILM[:64]), "further on": volumes[7][1].read(1_000_000, 16).hex()}))
+"#)
+    assert said.at("names").whole() == json("[post.part001.rar, post.part161.rar]").whole()
+    assert said.num("longest") <= 50_000_000
+    assert said.num("all") > 8_000_000_000
+    assert said.text("begins") == "526172211a0701"
+    // The film begins soon after what is said about it, and is only noughts where nobody looks.
+    assert said.num("film") > 0
+    assert said.text("further on") == "0".repeat(32)
+} }
+
+test "volumes have the names that RAR gives them" { provide { TestEnv.Set } {
+    let said = of_archives(r#"
+files = [("film.mkv", FILM)]
+print(json.dumps({"old": [n for n, _ in archives.rar4(files, volume=70_000, old=True)], "new": [n for n, _ in archives.rar4(files, volume=70_000)],
+                  "many": archives._names("x", 103, True)[-3:]}))
+"#)
+    assert said.at("old").whole() == json("[post.rar, post.r00, post.r01]").whole()
+    assert said.at("new").whole() == json("[post.part01.rar, post.part02.rar, post.part03.rar]").whole()
+    assert said.at("many").whole() == json("[x.r99, x.s00, x.s01]").whole()
+} }
+
+test "a reader of zips that is not ours opens the mock server's" { provide { TestEnv.Set } {
+    let film: Vec<u8> = [0x1A, 'E', 0xDF, 0xA3]
+    for _ in 0..700 { for b in 0u32..256 { film.push(b.to_u8()) } }
+    let want = "a/film.mkv ${film.len()} ${std.hash.crc32(film.view_of())} | räksmörgås.txt 693 ${std.hash.crc32(std.bytes.of_str("Hello. ".repeat(99)))} | empty 0 0"
+    let said = of_archives(r#"
+import io, zipfile
+files = [("a/film.mkv", FILM), ("räksmörgås.txt", b"Hello. " * 99), ("empty", b"")]
+out = {}
+for kind, how in {"packed": {}, "only stored": {"how": "store"}, "locked the old way": {"password": "lantern", "strength": 0}}.items():
+    with zipfile.ZipFile(io.BytesIO(bytes(archives.zipped(files, **how)[0][1]))) as z:
+        read = [(n, z.read(n, pwd=b"lantern")) for n in z.namelist()]
+    out[kind] = " | ".join("{} {} {}".format(n, len(data), zlib.crc32(data)) for n, data in read)
+print(json.dumps(out))
+"#)
+    for kind in ["packed", "only stored", "locked the old way"] {
+        if said.text(kind) != want { wrong("a zip that is $kind has in it ${said.text(kind)}, not $want") }
+    }
+} }

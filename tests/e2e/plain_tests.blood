@@ -1,0 +1,106 @@
+/// /plain: signing in and seeing how everything is, for when the app cannot load. No script, no picture, no other file.
+namespace tests
+
+const RIGHT: [(str, str); 2] = [("name", "rowan"), ("password", "correct horse battery")]
+
+/// As a browser does: a form, with where it came from.
+fn plain_page() -> Answer needs { Effects } { me().ask_with("GET", "/plain", [], []) }
+fn send_form(fields: [(str, str)], own: [(str, str)]) -> Answer needs { Effects } {
+    let pairs: Vec<str> = []
+    for (k, v) in fields { pairs.push("$k=${in_url(v)}") }
+    let headers = own.to_vec()
+    if !headers.any({ h => h.0 == "Origin" }) { headers.push(("Origin", Server.address())) }
+    headers.push(("Content-Type", "application/x-www-form-urlencoded"))
+    // A form of plain HTML cannot send our header.
+    headers.push(("X-Arrtery", ""))
+    me().ask_with("POST", "/plain", std.bytes.of_str(std.text.join(pairs, "&")), headers)
+}
+fn needs_nothing_else(page: str) needs { Effects } {
+    for loads in ["<script", "<img", "<link", "url(", "@import"] { if page.contains(loads) { wrong("the plain page has $loads in it:\n$page") } }
+    // Nor anything like onclick="…".
+    for piece in page.split(" on") {
+        let word = piece.split("=").get_cloned(0) ?? ""
+        let one_word = !word.contains(" ") && !word.contains("<") && !word.contains(".")
+        if piece.contains("=") && page.contains(" on$word=") && one_word { wrong("the plain page has on$word= in it:\n$page") }
+    }
+}
+
+test "signing in by a form and out again" { provide { TestEnv.Set } {
+    arrtery()
+    let empty = plain_page()
+    assert empty.text().contains("Not set up")
+    needs_nothing_else(empty.text())
+    assert empty.header("Content-Security-Policy").contains("default-src 'none'")
+    assert empty.header("Content-Security-Policy").contains("form-action 'self'")
+    owner()
+    let _ = choose_folders()
+    me().forget_cookies()
+    let door = plain_page()
+    assert door.status == 200
+    assert door.header("Content-Type") == "text/html; charset=utf-8"
+    assert door.text().contains("type=\"password\"")
+    assert !door.text().contains(films())
+    needs_nothing_else(door.text())
+    let no = send_form([("name", "<b>\"rowan"), ("password", "wrong")], [])
+    assert no.status == 401
+    assert no.text().contains("Wrong name or password")
+    assert no.text().contains("&lt;b&gt;&quot;rowan")
+    assert !no.text().contains("<b>\"rowan")
+    let yes = send_form(RIGHT, [])
+    assert yes.status == 303
+    assert yes.header("Location") == "plain"
+    assert yes.body.is_empty()
+    let inside = plain_page().text()
+    assert inside.contains("All working")
+    assert inside.contains(films())
+    assert inside.contains("arrtery ${get("/api/state").text("version")}. ")
+    assert inside.contains(". Linux") || inside.contains(". macOS")
+    needs_nothing_else(inside)
+    assert get("/api/state").is("signed_in")
+    assert send_form([("leave", "yes")], []).status == 303
+    assert plain_page().text().contains("type=\"password\"")
+} }
+
+test "only our own page may send the form" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    me().forget_cookies()
+    for h in [("Origin", "https://evil.example"), ("Origin", "null"), ("Origin", ""), ("Sec-Fetch-Site", "cross-site"), ("Sec-Fetch-Site", "same-site")] {
+        let a = send_form(RIGHT, [h.clone()])
+        if a.status != 403 || a.json().text("error/code") != "from_elsewhere" { wrong("with ${h.0} \"${h.1}\" it was answered ${a.shortly()}") }
+        assert me().cookies() == ""
+    }
+    assert send_form(RIGHT, [("Sec-Fetch-Site", "same-origin")]).status == 303
+    // A proxy with https that asks us by another name, and says nothing about it.
+    assert send_form(RIGHT, [("Sec-Fetch-Site", "same-origin"), ("Origin", "https://arrtery.example.com")]).status == 303
+    // The same without https, where the browser says less: then the proxy has to say what it was asked for.
+    assert send_form(RIGHT, [("Origin", "http://arrtery.example.com")]).status == 403
+    assert send_form(RIGHT, [("Origin", "http://arrtery.example.com"), ("X-Forwarded-Host", "arrtery.example.com")]).status == 303
+} }
+
+test "the plain page says in words what is wrong" { provide { TestEnv.Set } {
+    Usenet.is("sabnzbd")
+    arrtery()
+    owner()
+    let _ = choose_folders()
+    let _ = connect("sabnzbd", "{}")
+    trouble("sabnzbd", "how: refuse")
+    let _ = eventually("it to need a look", 20) { => plain_page().text().contains("1 problem") }
+    let page = plain_page().text()
+    let said = page.split("<b>SABnzbd</b><div class=\"wrong\">").get_cloned(1) ?? { wrong("nothing is said below SABnzbd:\n$page"); "" }
+    assert !said.starts_with("<")
+    keeps_quiet(page, [key_of("sabnzbd").text("key")])
+} }
+
+test "guessing in the form is as slow as anywhere else, and a key that may only read does not open it" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let key = post("/api/keys", "{name: wall, read_only: true}").text("key")
+    me().forget_cookies()
+    assert with_key(key).ask("GET", "/plain", "").status == 403
+    let seen: Vec<u64> = []
+    for n in 0..8 { seen.push(send_form([("name", "rowan"), ("password", "wrong $n")], []).status) }
+    assert seen[0] == 401
+    assert seen.contains(429)
+    assert send_form(RIGHT, []).status == 429
+} }

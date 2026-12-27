@@ -1,0 +1,92 @@
+/// What fetches from Usenet in a test: SABnzbd, or arrtery itself. The same tests run with either of them.
+///
+///     ./dev e2e -k fetching              with SABnzbd
+///     ./dev e2e --own -k fetching        with arrtery's own engine and the mock news servers
+///
+/// A test says `Usenet.takes(600)` and `Usenet.queue()`, and does not know who it talks to. Where it needs a program that
+/// somebody else can use as well it is tagged "program", and does not run with the engine.
+namespace tests
+
+pub struct Usenet {}
+
+/// Whether it is arrtery's own engine. A test that is about one of them says so: `Usenet.is("own")`, `Usenet.is("sabnzbd")`.
+pub fn is_own() -> bool needs { Effects } {
+    let said = TestEnv.noted("usenet")
+    if said == "" { std.sys.Env.var("ARRTERY_USENET") is .Some("own") } else { said == "own" }
+}
+pub fn Usenet.is(which: str) needs { Effects } { TestEnv.note("usenet", which) }
+
+/// The id of its form, what the mock server calls it, and what people read.
+pub fn Usenet.part() -> str needs { Effects } { if is_own() { "usenet" } else { "sabnzbd" } }
+pub fn Usenet.service() -> str needs { Effects } { if is_own() { "news" } else { "sabnzbd" } }
+pub fn Usenet.called() -> str needs { Effects } { if is_own() { "Usenet" } else { "SABnzbd" } }
+/// So many it is given at once.
+pub fn Usenet.room() -> u64 needs { Effects } { if is_own() { 4 } else { 3 } }
+/// Where what is finished lies until it is filed.
+pub fn Usenet.folder() -> str needs { Effects } { "${tests.folder()}/mock/downloads/${if is_own() { "usenet" } else { "complete" }}" }
+
+pub fn Usenet.settings() -> Json needs { Effects } {
+    if is_own() { return Usenet.settings_of("news", "{}") }
+    let k = key_of("sabnzbd")
+    json("{address: ${quoted(k.text("address"))}, key: ${quoted(k.text("key"))}}")
+}
+/// For arrtery's own: one of the mock news servers.
+pub fn Usenet.settings_of(server: str, more: str) -> Json needs { Effects } {
+    mkdir(Usenet.folder())
+    let k = key_of(server)
+    json("{address: ${quoted(k.text("address"))}, port: '${k.text("port")}', plain: 'true', name: ${quoted(k.text("name"))}, password: ${quoted(k.text("password"))}, folder: ${quoted(Usenet.folder())}}").with(more)
+}
+
+/// So long a download takes.
+pub fn Usenet.takes(seconds: u64) needs { Effects } { let _ = mock_set(if is_own() { "news" } else { "sab" }, "{seconds: $seconds}") }
+/// Only somebody else's program can be paused by somebody else.
+pub fn Usenet.paused(yes: bool) needs { Effects } { let _ = mock_set("sab", "{paused: $yes}") }
+/// Its disk is full, or no longer.
+pub fn Usenet.full(yes: bool) needs { Effects } {
+    if !is_own() { let _ = mock_set("sab", "{full: $yes}"); return }
+    let strings = TestEnv.noted("always").lines().filter({ x => x != "" })
+    if yes { strings.push("full") }
+    Server.inject(strings)
+}
+/// It knows of nothing any more, and nothing is left of it.
+pub fn Usenet.forgets() needs { Effects } {
+    if !is_own() { let _ = mock_set("sab", "{forget: true}"); return }
+    Server.kill()
+    if exists("${home()}/parts/usenet") { remove("${home()}/parts/usenet") }
+    for j in Usenet.jobs() { remove(j) }
+    Server.start()
+}
+/// A folder for each download of its own engine: "Title.[k3-17]".
+pub fn Usenet.jobs() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for n in names_in(Usenet.folder()) { if n.ends_with("]") { out.push("${Usenet.folder()}/$n") } }
+    out
+}
+/// How many it has not finished, and how many it has finished and not let go.
+pub fn Usenet.queue() -> u64 needs { Effects } { Usenet.queued().len() }
+pub fn Usenet.queued() -> Vec<Json> needs { Effects } {
+    if !is_own() { return mock("sab").all("queue") }
+    downloads().all("now").filter({ o => o.said("downloader") == Usenet.called() && (o.said("status") == "ordered" || o.said("status") == "fetching") && o.is_null("question") })
+}
+pub fn Usenet.history() -> u64 needs { Effects } { if is_own() { Usenet.jobs().len() } else { mock("sab").len("history") } }
+/// The names of what it was handed, each as often as that happened. For its own engine: as often as it began anew.
+pub fn Usenet.given() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    if is_own() {
+        let given = mock("news").at("given")
+        for name in given.names("") {
+            for _ in 0..given.at(name).num("anew") { out.push(name.clone()) }
+            out.push(name.clone())
+        }
+        return out
+    }
+    for r in asked("sabnzbd", "") {
+        let body = r.said("body")
+        if !body.contains("addfile") || !body.contains("name=\"nzbname\"") { continue }
+        let after = body.split("name=\"nzbname\"").get_cloned(1) ?? ""
+        out.push(cut_at(after, 300).trim().lines().get_cloned(0) ?? "")
+    }
+    out
+}
+/// The worst moments to die: when it is told of a download. For `Server.die_when`.
+pub fn Usenet.worst() -> (str, str) needs { Effects } { if is_own() { ("news", "BODY") } else { ("sabnzbd", "addfile") } }

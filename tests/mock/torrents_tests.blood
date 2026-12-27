@@ -1,0 +1,434 @@
+/// The torrent sites and the two programs that fetch from them. Shapes as in the Torznab specification, qBittorrent's wiki
+/// and Transmission's rpc-spec.md.
+namespace tests
+
+const TIDE_POOL: str = "1"      // private, answers by id and hands out torrents
+const OPEN_QUAY: str = "2"      // public, and has only magnet links
+
+fn tracker_asked(site: str, query: str, status: u64 = 200) -> str needs { Effects } {
+    let a = visit("/torznab/$site/api?apikey=mock-torznab-key&$query")
+    if a.status != status { wrong("the torrent site $site answers $query with ${a.shortly()}, not with $status") }
+    a.text()
+}
+/// The items that a site has for these words, those of one name if there is one.
+fn tracked(site: str, words: str, name: str = "") -> Vec<str> needs { Effects } {
+    let found = xml_tags(tracker_asked(site, "t=search&q=${in_url(words)}"), "item").filter({ i => name == "" || xml_text(i, "title") == name })
+    if found.is_empty() { give_up("the torrent site $site has nothing for $words $name") }
+    found
+}
+/// What an item says about itself under that name, or "".
+fn tracked_as(item: str, name: str) -> str {
+    for a in xml_tags(item, "torznab:attr") { if xml_attr(a, "name") == name { return xml_attr(a, "value") } }
+    ""
+}
+fn link_in(item: str) -> str needs { Effects } { xml_text(item, "link").replace(mock_address(), "") }
+
+// ---- what is in a .torrent
+
+/// A torrent file as JSON, with the bytes of `info` for its hash. Whatever is not as the specification has it is wrong: a
+/// client that writes it again would get another hash.
+struct Torn { all: Json, hash: str }
+struct Bencode { of: Vec<u8>, at: u64 = 0, out: str = "", info_from: u64 = 0, info_to: u64 = 0, wrong: str = "" }
+fn Bencode.next(b: Bencode) -> u8 { b.of.get_cloned(b.at) ?? 0 }
+fn Bencode.number(mut b: Bencode, end: u8) -> str {
+    let from = b.at
+    while b.at < b.of.len() && b.next() != end { b.at += 1 }
+    let said = std.text.from_utf8_lossy(b.of.view_of()[from..b.at])
+    b.at += 1
+    said
+}
+fn Bencode.bytes(mut b: Bencode) -> str {
+    let n = std.num.parse_u64(b.number(':')) ?? std.u64.MAX
+    if b.of.len() < b.at || n > b.of.len() - b.at { b.wrong = "a text of $n bytes at ${b.at}"; b.at = b.of.len(); return "" }
+    b.at += n
+    std.text.from_utf8_lossy(b.of.view_of()[b.at - n..b.at])
+}
+fn Bencode.read(mut b: Bencode) -> () {
+    if b.at >= b.of.len() { b.wrong = "it ends too early"; return }
+    match b.next() {
+        'i' => { b.at += 1; b.out.push(b.number('e')) }
+        'l' => {
+            b.at += 1
+            b.out.push("[")
+            while b.next() != 'e' && b.wrong == "" {
+                if !b.out.ends_with("[") { b.out.push(",") }
+                b.read()
+            }
+            b.at += 1
+            b.out.push("]")
+        }
+        'd' => {
+            b.at += 1
+            b.out.push("{")
+            let last = ""
+            while b.next() != 'e' && b.wrong == "" {
+                let name = b.bytes()
+                if last != "" {
+                    b.out.push(",")
+                    if name <= last { b.wrong = "$name comes after $last" }
+                }
+                b.out.push("${quoted(name)}:")
+                let from = b.at
+                b.read()
+                if name == "info" { b.info_from = from; b.info_to = b.at }
+                last = if name == "" { "\0" } else { name }
+            }
+            b.at += 1
+            b.out.push("}")
+        }
+        _ => { let said = b.bytes(); b.out.push(quoted(said)) }
+    }
+}
+fn torn(body: Vec<u8>) -> Torn needs { Effects } {
+    let b = Bencode { of: body.clone() }
+    b.read()
+    if b.wrong == "" && b.at != body.len() { b.wrong = "${body.len() - b.at} bytes too many" }
+    if b.wrong != "" { give_up("that is no torrent: ${b.wrong}") }
+    Torn { all: json(b.out), hash: std.enc.hex_str(std.crypto.sha1(body.view_of()[b.info_from..b.info_to])) }
+}
+
+/// A torrent that somebody can hand to one of the programs.
+struct Handed { name: str, body: Vec<u8>, hash: str, magnet: str, size: i64, first: str }
+fn handed(words: str, site: str = TIDE_POOL) -> Handed needs { Effects } {
+    let item = tracked(site, words)[0].clone()
+    let name = xml_text(item, "title")
+    let a = visit(link_in(item))
+    if site == OPEN_QUAY {
+        let magnet = a.header("Location")
+        return Handed { name: name.clone(), body: [], hash: magnet.split("btih:").get_cloned(1).unwrap_or("").split("&")[0].clone(), magnet, size: 0, first: "$name.mkv" }
+    }
+    let t = torn(a.body)
+    let one_file = t.all.has("info/length")
+    let size = if one_file { t.all.num("info/length") } else { t.all.all("info/files").fold(0, { n, f => n + f.num("length") }) }
+    Handed { name: name.clone(), body: a.body.clone(), hash: t.hash, magnet: "", size, first: if one_file { t.all.text("info/name") } else { "$name/${t.all.text("info/files/0/path/0")}" } }
+}
+const COPPERWING: str = "Copperwing.2025.720p.WEB-DL.DDP5.1.H.264-KITE"
+
+test "a torrent site says what it can do, and what it refuses is a status too" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    assert xml_attr(xml_tag(tracker_asked(TIDE_POOL, "t=caps"), "tv-search"), "supportedParams").contains("tvdbid")
+    assert !xml_attr(xml_tag(tracker_asked(OPEN_QUAY, "t=caps"), "tv-search"), "supportedParams").contains("tvdbid")
+    let stranger = visit("/torznab/1/api?t=search&apikey=no")
+    assert stranger.status == 401
+    assert xml_attr(xml_tag(stranger.text(), "error"), "code") == "100"
+    // Where several sites are looked after, the address above them all is a page for people.
+    assert visit("/torznab/api?t=caps").text().contains("<html")
+
+    let link = link_in(tracked(TIDE_POOL, "copperwing 720p")[0])
+    assert visit(link).status == 200
+    assert visit(link.replace("link=", "link=x")).status == 404
+    assert visit(link.replace("mock-torznab-key", "no")).status == 401
+    let _ = mock_set("limits", "{service: torznab, searches: 1, grabs: 0}")
+    assert visit(link).status == 429
+    assert tracker_asked(TIDE_POOL, "t=search").contains("<rss")
+    assert xml_attr(xml_tag(tracker_asked(TIDE_POOL, "t=search"), "error"), "code") == "500"
+} }
+
+test "a torrent is genuine, and has the same hash wherever it is named" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let item = tracked(TIDE_POOL, "copperwing 720p", COPPERWING)[0].clone()
+    assert (std.num.parse_i64(tracked_as(item, "seeders")) ?? 0) > 3
+    assert tracked_as(item, "minimumratio") == "1.0"
+    assert tracked_as(item, "minimumseedtime") == "259200"
+    assert tracked_as(item, "size") == xml_text(item, "size")
+    let a = visit(link_in(item))
+    assert a.header("Content-Type") == "application/x-bittorrent"
+    let film = torn(a.body)
+    assert film.all.at("info").show("name | length | private") == "$COPPERWING.mkv | ${xml_text(item, "size")} | 1"
+    // Only the address for all sites together names the hash, and there each site has a torrent of its own.
+    let both = tracked("all", "copperwing 720p", COPPERWING).map({ i => "${xml_text(i, "jackettindexer")} ${tracked_as(i, "infohash")}" })
+    assert both.len() == 2
+    assert both.contains("Tide Pool ${film.hash}")
+    assert both.any({ x => x.starts_with("Open Quay ") && !x.contains(film.hash) })
+
+    // A season of the newer kind and the older one at once says twice what is in it, with gaps in between.
+    let season = tracked(TIDE_POOL, "kettle s02 bluray").filter({ i => xml_text(i, "title").contains(".S02.") })
+    assert season.len() > 0
+    let info = torn(visit(link_in(season[0])).body).all.at("info")
+    assert info.num("meta version") == 2
+    let videos = info.all("files").filter({ f => f.text("path/-1").ends_with(".mkv") })
+    assert videos.len() > 1
+    assert info.names("file tree").filter({ n => n.ends_with(".mkv") }).len() == videos.len()
+    assert info.all("files").any({ f => f.has("attr") && f.text("attr") == "p" })
+} }
+
+test "a public site leads to a magnet link" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let item = tracked(OPEN_QUAY, "copperwing 720p")[0].clone()
+    // It does not say so before somebody follows the link.
+    assert tracked_as(item, "magneturl") == ""
+    let a = visit(link_in(item))
+    assert a.status == 302
+    assert a.header("Location").starts_with("magnet:?xt=urn:btih:")
+    let links = tracked("all", "copperwing").map({ i => tracked_as(i, "magneturl") }).filter({ m => m != "" })
+    assert links.len() > 0
+    for m in links { if !m.starts_with("magnet:?xt=urn:btih:") { wrong("this is no magnet link: $m") } }
+} }
+
+// ---- qBittorrent
+
+const QBIT: str = "/qbittorrent/api/v2"
+const QBIT_OWNER: str = "username=admin&password=mock-qbittorrent-password"
+
+/// Asks it something, with the cookie of the last to sign in. `form` is what is sent, or "" for a mere look.
+fn qbit_asked(name: str, status: u64, form: str = "", headers: str = "") -> Answer needs { Effects } {
+    let cookie = "${if headers == "" { "" } else { "$headers | " }}Cookie: ${TestEnv.noted("qbit")}"
+    let a = if form == "" { visit("$QBIT/$name", cookie) } else { submit("$QBIT/$name", form, cookie) }
+    if a.status != status { wrong("qBittorrent answers $name $form with ${a.shortly()}, not with $status") }
+    if a.header("Set-Cookie") != "" { TestEnv.note("qbit", a.header("Set-Cookie").split(";")[0]) }
+    a
+}
+/// A place in its folder. The folder of a torrent is `folder` below it.
+fn qbit_folder(folder: str = "") -> str needs { Effects } { "${tests.folder()}/mock/torrents/qbittorrent$folder" }
+/// Hands it a torrent, with these fields beside it.
+fn qbit_add(t: Handed, folder: str, status: u64, fields: [(str, str)]) -> Answer needs { Effects } {
+    let all = fields.to_vec()
+    all.push(("savepath", qbit_folder("/$folder")))
+    if t.magnet != "" { all.push(("urls", t.magnet.clone())) }
+    let file: (str, str, Vec<u8>) = if t.magnet == "" { ("torrents", "x.torrent", t.body.clone()) } else { ("", "", []) }
+    let a = submit_file("$QBIT/torrents/add", all, file, "Cookie: ${TestEnv.noted("qbit")}")
+    if a.status != status { wrong("qBittorrent answers to ${t.name} with ${a.shortly()}, not with $status") }
+    a
+}
+/// How it says that one of its torrents is, or null when it has none of that name.
+fn qbit_has(t: Handed) -> Json needs { Effects } { qbit_asked("torrents/info", 200).json().all("").filter({ x => x.text("hash") == t.hash }).get_cloned(0) ?? .Null }
+fn qbit_state(t: Handed) -> str needs { Effects } { let x = qbit_has(t); if x is .Null { "" } else { x.text("state") } }
+/// What a file begins with. A film begins with 1a45dfa3.
+fn file_begins(path: str) -> str needs { Effects } { std.enc.hex_str(piece_of(path, 0, 4)) }
+
+test "how somebody signs in at qBittorrent goes by its version" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = qbit_asked("auth/login", 204, QBIT_OWNER)
+    assert TestEnv.noted("qbit").starts_with("QBT_SID_8080=")
+    let _ = qbit_asked("app/webapiVersion", 200)
+    TestEnv.note("qbit", "")
+    let _ = qbit_asked("app/webapiVersion", 403)
+    let _ = qbit_asked("auth/login", 401, "username=admin&password=no")
+    let _ = qbit_asked("app/version", 200, "", "Authorization: Bearer qbt_MockMockMockMockMockMockMoc0")
+    let _ = qbit_asked("app/version", 401, "", "Referer: http://elsewhere.example/")
+
+    let _ = mock_set("qbittorrent", "{version: '4.6.7'}")
+    let refused_then = qbit_asked("auth/login", 200, "username=admin&password=no")
+    assert refused_then.text() == "Fails."
+    assert refused_then.header("Set-Cookie") == ""
+    assert qbit_asked("auth/login", 200, QBIT_OWNER).text() == "Ok."
+    assert TestEnv.noted("qbit").starts_with("SID=")
+    // Five wrong tries, and nobody comes in from there for an hour, whatever they know.
+    for _ in 0..5 { let _ = qbit_asked("auth/login", 200, "username=admin&password=no") }
+    let _ = qbit_asked("auth/login", 403, QBIT_OWNER)
+    advance_clock("62m")
+    assert qbit_asked("auth/login", 200, QBIT_OWNER).text() == "Ok."
+} }
+
+test "a torrent in qBittorrent is fetched, shared and stopped at its limit" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = qbit_asked("auth/login", 204, QBIT_OWNER)
+    let t = handed("copperwing 720p")
+    let fields = [("tags", "[a-1],x"), ("category", "arrtery"), ("ratioLimit", "1.0"), ("seedingTimeLimit", "-1")]
+    assert qbit_add(t, "one", 200, fields).json().at("added_torrent_ids").whole() == json("['${t.hash}']").whole()
+    assert qbit_add(t, "one", 409, []).json().num("failure_count") == 1
+    let at = qbit_folder("/one/${t.first}")
+    advance_clock("10s")
+    let x = qbit_has(t)
+    assert x.show("state | tags | category | total_size") == "downloading | [a-1], x | arrtery | ${t.size}"
+    if x.float("progress") < 0.45 || x.float("progress") > 0.55 { wrong("after half of the time it has ${x.float("progress")} of it") }
+    // As long as it will be, with nothing in it.
+    assert size_of(at).to_i64() == t.size
+    assert file_begins(at) == "00000000"
+    advance_clock("20s")
+    x = qbit_has(t)
+    if !(x.text("state") is "uploading" | "stalledUP") { wrong("it has all of it, and is ${x.text("state")}") }
+    assert x.show("amount_left | seeding_time") == "0 | 10"
+    assert file_begins(at) == "1a45dfa3"
+    advance_clock("5d")
+    x = qbit_has(t)
+    assert x.text("state") == "stoppedUP"
+    assert x.float("ratio") >= 1.0
+    let _ = qbit_asked("torrents/delete", 204, "hashes=${t.hash}&deleteFiles=true")
+    assert qbit_has(t) is .Null
+    assert !exists(at)
+    assert exists(qbit_folder("/one"))
+} }
+
+test "qBittorrent says everything once, and then only what is new" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = qbit_asked("auth/login", 204, QBIT_OWNER)
+    let t = handed("copperwing 720p")
+    let first = qbit_asked("sync/maindata?rid=0", 200).json()
+    assert first.is("full_update")
+    let _ = qbit_add(t, "one", 200, [])
+    let second = qbit_asked("sync/maindata?rid=${first.num("rid")}", 200).json()
+    assert !second.has("full_update")
+    assert second.text("torrents/${t.hash}/state") == "downloading"
+    advance_clock("5s")
+    let third = qbit_asked("sync/maindata?rid=${second.num("rid")}", 200).json()
+    assert !third.has("torrents/${t.hash}/name")
+    assert third.num("torrents/${t.hash}/amount_left") < t.size
+    let _ = qbit_asked("torrents/delete", 204, "hashes=${t.hash}&deleteFiles=true")
+    assert qbit_asked("sync/maindata?rid=${third.num("rid")}", 200).json().at("torrents_removed").whole() == json("['${t.hash}']").whole()
+    // Whoever has lost count is told everything.
+    assert qbit_asked("sync/maindata?rid=3", 200).json().is("full_update")
+} }
+
+test "qBittorrent finds out what a magnet link has in it when somebody has it" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = qbit_asked("auth/login", 204, QBIT_OWNER)
+    let (t, dead) = (handed("copperwing 720p", OPEN_QUAY), handed("slow thunder 2013 720p", OPEN_QUAY))
+    posts_of("slow-thunder", "{trouble: dead}")
+    let _ = qbit_add(t, "one", 200, [])
+    let _ = qbit_add(dead, "two", 200, [])
+    assert qbit_has(t).show("state | total_size") == "metaDL | -1"
+    assert qbit_asked("torrents/files?hash=${t.hash}", 200).json().whole() == json("[]").whole()
+    let _ = qbit_asked("torrents/filePrio", 409, "hash=${t.hash}&id=0&priority=0")
+    advance_clock("4s")
+    assert qbit_state(t) == "downloading"
+    assert qbit_asked("torrents/files?hash=${t.hash}", 200).json().text("0/name") == t.first
+    advance_clock("1d")
+    assert qbit_state(dead) == "metaDL"
+} }
+
+test "what goes wrong for qBittorrent, and what it waits for" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = qbit_asked("auth/login", 204, QBIT_OWNER)
+    let (t, dead, lost) = (handed("copperwing 720p"), handed("slow thunder 2013 720p"), handed("nine quiet 720p"))
+    posts_of("slow-thunder", "{trouble: dead}")
+    let _ = mock_set("qbittorrent", "{full: true}")
+    let _ = qbit_add(t, "one", 200, [])
+    let _ = qbit_add(dead, "two", 200, [])
+    advance_clock("5s")
+    assert qbit_state(t) == "error"
+    assert qbit_state(dead) == "stalledDL"
+    // Room on the disk is not enough. Somebody has to start it again.
+    let _ = mock_set("qbittorrent", "{full: false}")
+    advance_clock("5s")
+    assert qbit_state(t) == "error"
+    let _ = qbit_asked("torrents/start", 204, "hashes=${t.hash}")
+    assert qbit_state(t) == "downloading"
+    let _ = qbit_add(lost, "three", 200, [])
+    advance_clock("30s")
+    let _ = mock_set("qbittorrent", "{lose: nine}")
+    assert qbit_state(lost) == "missingFiles"
+} }
+
+test "older versions of qBittorrent have other words" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = mock_set("qbittorrent", "{version: '4.2.5'}")
+    let _ = qbit_asked("auth/login", 200, QBIT_OWNER)
+    let t = handed("copperwing 720p")
+    assert qbit_add(t, "one", 200, [("tags", "a"), ("paused", "true")]).text() == "Ok."
+    let x = qbit_has(t)
+    assert x.text("state") == "pausedDL"
+    // It takes no tags together with a torrent, and does not say how long it has shared one.
+    assert x.text("tags") == ""
+    assert !x.has("seeding_time")
+    let _ = qbit_asked("torrents/start", 404, "hashes=${t.hash}")
+    let _ = qbit_asked("torrents/resume", 200, "hashes=${t.hash}")
+    assert qbit_state(t) == "downloading"
+    assert qbit_add(t, "one", 200, []).text() == "Fails."
+} }
+
+// ---- Transmission
+
+const TRANSMISSION_OWNER: str = "Basic dHJhbnNtaXNzaW9uOm1vY2stdHJhbnNtaXNzaW9uLXBhc3N3b3Jk"
+
+/// Sends it a question as it is, with the number of the session that was noted last.
+fn rpc_raw(body: str) -> Answer needs { Effects } { submit("/transmission/rpc", body, "Authorization: $TRANSMISSION_OWNER | X-Transmission-Session-Id: ${TestEnv.noted("rpc")}") }
+/// All of the answer. Whoever is sent back with a number asks again with it.
+fn rpc_said(body: str) -> Json needs { Effects } {
+    let a = rpc_raw(body)
+    if a.status == 409 {
+        TestEnv.note("rpc", a.header("X-Transmission-Session-Id"))
+        a = rpc_raw(body)
+    }
+    if a.status != 200 { wrong("Transmission answers $body with ${a.shortly()}") }
+    a.json()
+}
+/// In the way of 4.1, and in the way of all before it.
+fn rpc(method: str, params: str) -> Json needs { Effects } { rpc_said("{jsonrpc: '2.0', method: $method, params: $params, id: 7}") }
+fn old_rpc(method: str, arguments: str) -> Json needs { Effects } { rpc_said("{method: $method, arguments: $arguments, tag: 7}") }
+fn rpc_folder(folder: str) -> str needs { Effects } { "${tests.folder()}/mock/torrents/transmission$folder" }
+fn rpc_add(t: Handed, folder: str, more: str = "{}") -> Json needs { Effects } {
+    rpc("torrent_add", json("{metainfo: '${std.enc.base64_str(t.body.view_of(), .Standard)}', download_dir: ${quoted(rpc_folder("/$folder"))}}").with(more).encode())
+}
+/// What it says of one of its torrents, or null.
+fn rpc_has(t: Handed, fields: str) -> Json needs { Effects } { rpc("torrent_get", "{ids: ['${t.hash}'], fields: [$fields]}").all("result/torrents").get_cloned(0) ?? .Null }
+
+test "Transmission sends the first question back with a number, and an older one has other names for everything" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let a = rpc_raw("{jsonrpc: '2.0', method: session_get, id: 7}")
+    assert a.status == 409
+    assert a.header("X-Transmission-Session-Id") != ""
+    assert a.header("X-Transmission-Rpc-Version") == "6.0.0"
+    assert submit("/transmission/rpc", "{}").status == 401
+    let session = "{fields: [rpc_version_semver, download_dir]}"
+    assert rpc("session_get", session).whole() == json("{jsonrpc: '2.0', id: 7, result: {rpc_version_semver: '6.0.0', download_dir: ${quoted(rpc_folder(""))}}}").whole()
+    // What it does not know is an error inside a 200.
+    assert rpc("no_such_thing", "{}").num("error/code") == -32602
+
+    let t = handed("copperwing 720p")
+    for version in ["4.1.0", "3.00"] {
+        let _ = mock_set("transmission", "{version: '$version', forget: 1}")
+        let added = old_rpc("torrent-add", "{metainfo: '${std.enc.base64_str(t.body.view_of(), .Standard)}', labels: [a], 'download-dir': ${quoted(rpc_folder("/one"))}}")
+        assert added.show("result | tag | arguments/torrent-added/hashString") == "success | 7 | ${t.hash}"
+        let x = old_rpc("torrent-get", "{ids: ['${t.hash}'], fields: [hashString, leftUntilDone, labels, files]}").at("arguments/torrents/0")
+        // Labels came with 3.00, and only 4.0 takes them together with a torrent.
+        let labels = if version == "4.1.0" { "[\"a\"]" } else { "[]" }
+        if x.show("leftUntilDone | labels | files/0/bytesCompleted") != "${t.size} | $labels | 0" { wrong("Transmission $version says ${x.encode()} of a torrent that was just added") }
+        assert old_rpc("session-get", "{}").has("arguments/rpc-version")
+    }
+    assert rpc("torrent_get", "{fields: [id]}").text("result") == "method name not recognized"
+} }
+
+test "a torrent in Transmission is fetched, and shared until it was enough" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let t = handed("copperwing 720p")
+    assert rpc_add(t, "one", "{labels: ['[a-1]']}").has("result/torrent_added")
+    // The same once more is no mistake.
+    assert rpc_add(t, "one").has("result/torrent_duplicate")
+    advance_clock("10s")
+    let x = rpc_has(t, "status, labels, left_until_done")
+    assert x.show("status | labels") == "4 | [\"[a-1]\"]"
+    let left = x.float("left_until_done") / t.size.to_f64()
+    if left < 0.45 || left > 0.55 { wrong("after half of the time $left of it is missing") }
+    advance_clock("10s")
+    advance_clock("6d")
+    assert rpc_has(t, "status, seconds_seeding, is_finished, files").show("status | seconds_seeding | is_finished | files/0/bytes_completed") == "6 | 518400 | false | ${t.size}"
+    let _ = rpc("torrent_set", "{ids: ['${t.hash}'], seed_ratio_limit: 1.0, seed_ratio_mode: 1}")
+    advance_clock("1s")
+    assert rpc_has(t, "status, is_finished").show("status | is_finished") == "0 | true"
+    let _ = rpc("torrent_remove", "{ids: ['${t.hash}'], delete_local_data: true}")
+    assert rpc_has(t, "status") is .Null
+    assert listed(everything_in(rpc_folder("/one"))) == "[]"
+    assert exists(rpc_folder("/one"))
+} }
+
+test "an empty list of files is all of them for Transmission" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let t = handed("kettle s02 720p")
+    let _ = rpc_add(t, "one", "{paused: true}")
+    let _ = rpc("torrent_set", "{ids: ['${t.hash}'], files_unwanted: [0, 1]}")
+    assert listed(rpc_has(t, "file_stats").rows("file_stats", "wanted").view_of()[0..3].to_vec()) == listed(["false", "false", "true"])
+    let _ = rpc("torrent_set", "{ids: ['${t.hash}'], files_wanted: []}")
+    assert !rpc_has(t, "file_stats").rows("file_stats", "wanted").contains("false")
+} }
+
+test "what goes wrong for Transmission, and what it waits for" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let (a, b, dead) = (handed("copperwing 720p"), handed("nine quiet 720p"), handed("slow thunder 2013 720p"))
+    posts_of("slow-thunder", "{trouble: dead}")
+    let _ = mock_set("transmission", "{download_queue_size: 1, full: 1}")
+    let _ = rpc_add(a, "one")
+    let _ = rpc_add(b, "two")
+    assert rpc_has(a, "status").num("status") == 4
+    assert rpc_has(b, "status").num("status") == 3      // it waits in the queue
+    advance_clock("3s")
+    assert rpc_has(a, "status, error, error_string").show("status | error | error_string") == "0 | 3 | No space left on device (28)"
+    assert rpc("free_space", "{path: ${quoted(rpc_folder(""))}}").num("result/size_bytes") < 100_000_000
+    let _ = mock_set("transmission", "{download_queue_size: 5, full: 0}")
+    let _ = rpc("torrent_start", "{ids: ['${a.hash}']}")
+    let _ = rpc_add(dead, "three")
+    for (t, peers) in [(a, 3i64), (b, 3), (dead, 0)] {
+        let n = rpc_has(t, "peers_sending_to_us").num("peers_sending_to_us")
+        if n != peers { wrong("${t.name} comes from $n others, not from $peers") }
+    }
+} }

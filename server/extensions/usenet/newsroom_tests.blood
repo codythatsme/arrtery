@@ -363,8 +363,9 @@ test "what was bought is counted, also over the end of a life, and nothing more 
 test "articles that lie do no harm" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
         let bytes = film(60_000, 1)
-        // One for each way of lying: about its place, its size, its sum, its end; and one that never ends.
-        for lie in 0..6u64 {
+        // One for each way of lying: about its place, its size, its sum, its end; one that never ends; and one that says it
+        // belongs where a later one does.
+        for lie in 0..7u64 {
             let o = fetched([("paper.lanterns.mkv", bytes.clone()), ("paper.r00", film(9_000, 3))], servers([]), OLD, { mut r => {
                 let some = bytes.slice(15_000, 18_000)
                 let p = yenc.Piece { name: "x", size: 60_000, number: 6, of: 20, at: 15_000, bytes: 3_000 }
@@ -375,7 +376,8 @@ test "articles that lie do no harm" {
                     2 => std.bytes.of_str(text.replace("end=15040", "end=18000"))
                     3 => std.bytes.of_str(text.replace("=yend", "=ynot"))
                     4 => b"begin 644 x.rar\r\nM1234\r\n.\r\n"
-                    _ => b".\r\n"
+                    5 => b".\r\n"
+                    _ => yenc.write(yenc.Piece { at: 45_000, ..p.clone() }, some, 128)
                 })
             } })
             assert o.names.all({ n => !n.starts_with(WHERE_IT_GOES) }) && "$lie ${o.said}" == "$lie failed FaultKind.Damaged: 1 of 23 articles damaged, not repairable"

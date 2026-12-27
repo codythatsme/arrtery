@@ -10,7 +10,8 @@ struct QueuedQuery { ticket: u64, source: u64, rank: u64, what: ToSource, taken:
 struct QueryQueue { last: u64 = 0, all: Vec<QueuedQuery> = [], open: Vec<u64> = [] }
 
 pub shareable service SourceQueues {
-    /// Waits for the answer. `rank`: smaller goes first.
+    /// Waits for the answer, and for whoever gives it: after a start, and when its settings change, a source has nobody for a
+    /// moment. `rank`: smaller goes first.
     fn ask(source: u64, what: ToSource, rank: u64) -> FromSource
     // For the task that looks after a source.
     fn next(source: u64) -> Option<(u64, ToSource)>
@@ -19,25 +20,30 @@ pub shareable service SourceQueues {
 }
 /// Nobody waits longer than this: a source that takes a minute for each question has a long line.
 const LONGEST_LINE_S: u64 = 180
+/// And no longer than this for a source that nobody looks after. Whoever searches would go on without it, and may take
+/// something worse than what it has.
+const OPENS_WITHIN_S: u64 = 10
 
 pub layer SourceQueues.Kept: SourceQueues needs { TaskSignals, std.sys.Clock } {
     let queue: std.sync.Mutex<QueryQueue> = no_queue()
     defer drop_queue(move queue)
     fn ask(source: u64, what: ToSource, rank: u64) -> FromSource {
         let ticket: u64 = queue.with { mut q => stand(mut q, source, what, rank) }
-        if ticket == 0 { return .Problem { problem: arrtery.Problem { cause: .Offline, said: "Site is not connected" } } }
         let name = "answer $ticket"
-        let end = std.sys.Clock.now() + LONGEST_LINE_S * 1_000_000_000
+        let began = std.sys.Clock.now()
         TaskSignals.wake("source $source")
         let got: Option<FromSource> = .None
         while got is .None {
             let now = std.sys.Clock.now()
+            let end = began + (if queue.with({ mut q => q.open.contains(source) }) { LONGEST_LINE_S } else { OPENS_WITHIN_S }) * 1_000_000_000
             if now >= end || !TaskSignals.rest(name, (end - now) / 1_000_000 + 1) { break }
             got = queue.with { mut q => collect(mut q, ticket) }
         }
         queue.with { mut q => q.all.retain({ s => s.ticket != ticket }) }
         TaskSignals.leave(name)
-        got ?? .Problem { problem: if TaskSignals.open() { arrtery.Problem { cause: .Offline, said: "Timed out" } } else { arrtery.Problem { cause: .Stopping, said: native.STOPPING } } }
+        if got is .Some(a) { return a.clone() }
+        if !TaskSignals.open() { return .Problem { problem: arrtery.Problem { cause: .Stopping, said: native.STOPPING } } }
+        .Problem { problem: arrtery.Problem { cause: .Offline, said: if queue.with({ mut q => q.open.contains(source) }) { "Timed out" } else { "Site is not connected" } } }
     }
     fn next(source: u64) -> Option<(u64, ToSource)> { queue.with { mut q => take_next(mut q, source) } }
     fn answer(ticket: u64, a: FromSource) {
@@ -52,7 +58,6 @@ pub layer SourceQueues.Kept: SourceQueues needs { TaskSignals, std.sys.Clock } {
 fn no_queue() -> std.sync.Mutex<QueryQueue> { std.sync.Mutex.new(QueryQueue {}) }
 fn drop_queue(move q: std.sync.Mutex<QueryQueue>) { let _ = std.sync.Mutex.into_inner(move q) }
 fn stand(mut q: QueryQueue, source: u64, what: ToSource, rank: u64) -> u64 {
-    if !q.open.contains(source) { return 0 }
     q.last += 1
     q.all.push(QueuedQuery { ticket: q.last, source, rank, what: what.clone() })
     q.last
@@ -62,7 +67,7 @@ fn take_next(mut q: QueryQueue, source: u64) -> Option<(u64, ToSource)> {
     let best: Option<u64> = .None
     for i in 0..q.all.len() {
         let s = q.all[i]
-        if s.source != source || s.taken { continue }
+        if s.source != source || s.taken || s.answer is .Some(_) { continue }
         if best is .Some(b) && q.all[b].rank <= s.rank { continue }
         best = .Some(i)
     }

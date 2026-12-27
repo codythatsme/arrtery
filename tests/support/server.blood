@@ -1,0 +1,257 @@
+/// The real arrtery. It keeps its folder and its port when it is started again.
+namespace tests
+
+/// The one that the test is about. A second one beside it is `Server.other`.
+pub struct Server {}
+
+pub fn root() -> str needs { Effects } { std.sys.Fs.resolve(".") ?? "." }
+/// The build that is tested: what `Server.is` said, ARRTERY_BIN, or what `./dev` made.
+pub fn binary() -> str needs { Effects } {
+    let own = TestEnv.noted("binary")
+    if own == "" { std.sys.Env.var("ARRTERY_BIN") ?? "${root()}/out/arrtery" } else { own }
+}
+/// From now on it is this program, and another one built for development.
+pub fn Server.is(program: str) needs { Effects } { TestEnv.note("binary", program) }
+/// From now on it is this one, as people run it. It knows nothing of the mock server, so it is started only behind
+/// `Server.stays_home`, and listens to this machine alone.
+pub fn Server.is_released(program: str) needs { Effects } {
+    Server.is(program)
+    TestEnv.note("released", "yes")
+    Server.env("ARRTERY_ADDRESS", "127.0.0.1")
+}
+
+fn whose() -> str needs { Effects } { TestEnv.noted("server") }
+/// From now on `Server` is another one, with a folder, a port and an environment of its own. "" is the first again.
+pub fn Server.other(name: str) needs { Effects } { TestEnv.note("server", name) }
+
+/// Its own folder.
+pub fn home() -> str needs { Effects } { "${folder()}/home${whose()}" }
+pub fn Server.log() -> str needs { Effects } { "${folder()}/server${whose()}.log" }
+fn faults_file() -> str needs { Effects } { "${folder()}/faults${whose()}" }
+pub fn Server.port() -> u16 needs { Effects } {
+    let key = "port${whose()}"
+    if TestEnv.noted(key) == "" { TestEnv.note(key, "${free_port()}") }
+    (std.num.parse_u64(TestEnv.noted(key)) ?? 0).to_u16()
+}
+pub fn Server.address() -> str needs { Effects } { "http://127.0.0.1:${Server.port()}" }
+/// None of those that the kernel gives to whoever wants any: every question of every test takes one, and one of them would
+/// have ours while arrtery is away. Tests that run at once begin to look in different places.
+pub fn free_port() -> u16 needs { Effects } {
+    let had = std.num.parse_u64(TestEnv.noted("ports")) ?? 0
+    for i in had..20_000 {
+        let port = (10_000 + (std.sys.Process.pid().to_u64() * 8 + i) % 20_000).to_u16()
+        let fd = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.ListenOptions {}) catch { _ => continue }
+        std.sys.Net.close_quiet(move fd)
+        TestEnv.note("ports", "${i + 1}")
+        return port
+    }
+    give_up("no port is free")
+    0
+}
+
+/// From its next start on.
+pub fn Server.env(name: str, value: str) needs { Effects } { TestEnv.note("env${whose()}:$name", "=$value") }
+pub fn Server.no_env(name: str) needs { Effects } { TestEnv.note("env${whose()}:$name", "") }
+/// Everything it has around it, for a command beside it too.
+fn around() -> Vec<str> needs { Effects } {
+    let set: Vec<(str, str)> = [
+        ("ARRTERY_HOME", "=${home()}"), ("ARRTERY_PORT", "=${Server.port()}"), ("ARRTERY_FAULTS", "=${faults_file()}"), ("ARRTERY_ALLOW_REAL", ""),
+    ]
+    if mock_address() != "" {
+        set.push(("ARRTERY_MOCK", "=${mock_address()}"))
+        set.push(("ARRTERY_CLOCK_FILE", "=${folder()}/mock/clock"))
+    }
+    for own in TestEnv.noted_under("env${whose()}:") {
+        set.retain { x => x.0 != own.0 }
+        set.push(own.clone())
+    }
+    let out: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !set.any({ x => x.0 == k }) { out.push("$k=$v") } }
+    for (k, v) in set { if v != "" { out.push("$k$v") } }
+    if TestEnv.noted("released") == "yes" && !out.any({ x => is_between(x) && x.contains("stay_home") && x.contains(folder()) }) { give_up("what people run would ask real services. Server.stays_home() comes first.") }
+    out
+}
+
+/// Starts it and does not wait for it to answer.
+pub fn Server.begin() needs { Effects } {
+    Server.begin_alone()
+    // Should this test end without clearing up, the mock server does it. It may have ended by itself already.
+    if mock_address() != "" { let _ = call(mock_port(), Ask { method: "POST", path: "/mock/guard", body: std.bytes.of_str("{\"pid\": ${Server.pid()}, \"folder\": ${quoted(folder())}, \"keep\": ${quoted(TestEnv.noted("kept"))}}") }) }
+}
+/// The same, and nobody hears of it, which takes a moment. For a test that ends it at once.
+pub fn Server.begin_alone() needs { Effects } {
+    // Or the test would talk to an arrtery that is not its own.
+    let stranger = TestEnv.dial(Server.port())
+    if stranger != 0 { give_up("somebody else listens on port ${Server.port()}") }
+    let c = std.sys.command(binary())
+    c.env = .Some(around())
+    let pid = TestEnv.begin("arrtery${whose()}", c, Server.log())
+    if pid == 0 { give_up("${binary()} could not be started. ./dev builds it.") }
+    TestEnv.note("pid${whose()}", "$pid")
+}
+pub fn Server.start() needs { Effects } { Server.start_within(20) }
+pub fn Server.start_within(secs: u64) needs { Effects } {
+    Server.begin()
+    let end = tick() + secs * 1000 * slowly()
+    while tick() < end {
+        if TestEnv.over("arrtery${whose()}") is .Some(how) { wrong("arrtery ended while it was starting (${code_of(how)}):\n${Server.tail(40)}"); return }
+        if answers("/api/state") { return }
+        rest(30)
+    }
+    wrong("arrtery did not answer /api/state within $secs seconds:\n${Server.tail(40)}")
+}
+/// Whether somebody is there and says that all is well. Nobody there is no reason to end the test.
+fn answers(path: str) -> bool needs { Effects } {
+    let was = TestEnv.noted("patient")
+    TestEnv.note("patient", "yes")
+    let a = call(Server.port(), Ask { path: path.clone(), secs: 5 })
+    TestEnv.note("patient", was)
+    a.status == 200
+}
+pub fn Server.pid() -> u64 needs { Effects } { std.num.parse_u64(TestEnv.noted("pid${whose()}")) ?? 0 }
+pub fn Server.alive() -> bool needs { Effects } { TestEnv.noted("pid${whose()}") != "" && TestEnv.over("arrtery${whose()}").is_none() }
+
+/// Asks nicely. It has to end by itself within ten seconds, and well. Answers how many milliseconds that took.
+pub fn Server.stop() -> u64 needs { Effects } {
+    let began = tick()
+    std.sys.Process.kill(Server.pid(), 15) ?? ()
+    let how = Server.end_within(10)
+    if how != 0 && how != -15 { wrong("arrtery ended with $how:\n${Server.tail(40)}") }
+    tick() - began
+}
+/// Waits for its end and answers with what: a signal is a number below 0.
+fn Server.end_within(secs: u64) -> i64 needs { Effects } {
+    let end = tick() + secs * 1000
+    loop {
+        if TestEnv.over("arrtery${whose()}") is .Some(how) { return code_of(how) }
+        if tick() > end { give_up("arrtery did not end within $secs seconds. Snares: ${if mock_address() == "" { "none" } else { mock("snare").encode() }}\n${Server.tail(20)}") }
+        rest(10)
+    }
+}
+/// With what it ended, or 255 while it has not.
+pub fn Server.ended_with() -> i64 needs { Effects } { if TestEnv.over("arrtery${whose()}") is .Some(how) { code_of(how) } else { 255 } }
+pub fn code_of(how: std.sys.Exit) -> i64 {
+    match how {
+        .Code { code } => code.to_i64()
+        .Signal { number } => 0 - number.to_i64()
+        .Unknown => 255
+    }
+}
+/// As a power cut would.
+pub fn Server.kill() needs { Effects } {
+    if !Server.alive() { return }
+    std.sys.Process.kill(Server.pid(), 9) ?? ()
+    let _ = Server.end_within(10)
+}
+/// Killed and started again.
+pub fn Server.restart() needs { Effects } { Server.kill(); Server.start() }
+/// Asked to stop, and started again.
+pub fn Server.restart_gently() needs { Effects } {
+    if Server.alive() { let _ = Server.stop() }
+    Server.start()
+}
+/// Kill it at the very moment it asks `service` for something with `contains` in it: "before" the service has heard,
+/// "after" it has acted but before the answer, or once the answer is "sent". Then `wait_dead`.
+pub fn Server.die_when(service: str, contains: str, when: str, skip: u64) needs { Effects } {
+    let _ = mock_set("snare", "{pid: ${Server.pid()}, service: '$service', contains: ${quoted(contains)}, when: '$when', skip: $skip}")
+}
+/// Answers with what it ended, as `end_within`.
+pub fn Server.wait_dead() -> i64 needs { Effects } { Server.end_within(30 * slowly()) }
+
+/// Faults inside arrtery: "die after order.held 2", "apart", "drag 30". What was injected before ends.
+pub fn Server.inject(lines: [str]) needs { Effects } {
+    write_text("${faults_file()}.new", std.text.join(lines.to_vec(), "\n"))
+    rename("${faults_file()}.new", faults_file())
+}
+/// Every place with a name that it came by, in order, since the beginning.
+pub fn Server.passed() -> Vec<str> needs { Effects } { if exists("${faults_file()}.passed") { read_text("${faults_file()}.passed").lines() } else { [] } }
+/// The end of what it said.
+pub fn Server.tail(lines: u64) -> str needs { Effects } {
+    if !exists(Server.log()) { return "" }
+    let all = read_text(Server.log()).lines()
+    std.text.join(all.slice(if all.len() > lines { all.len() - lines } else { 0 }, all.len()), "\n")
+}
+
+/// From its next start on tests/e2e/<name>.c is between it and its libc. It is built with clang, so there is one.
+pub fn Server.behind(name: str) needs { Effects } {
+    let lib = "${folder()}/$name.so"
+    let mac = std.sys.Fs.exists("/System/Library/CoreServices") ?? false
+    let c = std.sys.command("clang")
+    c.args = ["-shared", "-fPIC", "-D_GNU_SOURCE", "-o", lib.clone(), "${root()}/tests/support/$name.c"]
+    if !mac { c.args.push("-ldl") }
+    let _ = run_well(c)
+    let which = if mac { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" }
+    let key = "env${whose()}:$which"
+    let had = TestEnv.noted(key).replace("=", "").split(":").filter({ x => x != "" && x != lib })
+    had.insert(0, lib.clone()) ?? ()
+    TestEnv.note(key, "=${std.text.join(had, ":")}")
+}
+/// Memory runs out now and then, and some names take for ever to look up: sick_host.c.
+pub fn Server.on_a_sick_host() needs { Effects } { Server.behind("sick_host") }
+/// Nothing leaves this machine, whatever it is told: stay_home.c. For the build that people run, which does not know the
+/// mock server. Whom it wanted to reach is what `wanted` says.
+pub fn Server.stays_home() needs { Effects } {
+    Server.env("STAY_HOME_LOG", "${folder()}/stay_home.log")
+    Server.behind("stay_home")
+}
+pub fn Server.wanted() -> Vec<str> needs { Effects } { if exists("${folder()}/stay_home.log") { read_text("${folder()}/stay_home.log").lines().filter({ x => x != "" }) } else { [] } }
+/// Everything it changes on a disk outside its own folder, or tries to, is remembered: see_all.c.
+pub fn Server.is_watched() needs { Effects } {
+    Server.env("SEE_HOME", home())
+    Server.env("SEE_LOG", "${folder()}/see_all.log")
+    Server.behind("see_all")
+}
+/// What that was, such as "open /…/film.mkv". The faults a test injects are not arrtery's doing.
+pub fn Server.changed() -> Vec<str> needs { Effects } { if exists("${folder()}/see_all.log") { read_text("${folder()}/see_all.log").lines().filter({ x => !x.contains("/faults") }) } else { [] } }
+
+// ---- beside it
+
+/// What a program said, and how it ended.
+pub struct Ran { code: i64, out: str, err: str }
+pub fn Ran.said(r: Ran) -> str { "${r.out}${r.err}" }
+
+/// `arrtery …` beside the server, on the same folder. `typed` is what somebody types.
+pub fn command(words: [str], typed: str) -> Ran needs { Effects } {
+    let c = std.sys.command("sh")
+    // What is between arrtery and its libc is not for the system's own shell, and that of a Mac would keep it to itself.
+    let (between, others) = (around(), around())
+    between.retain { x => is_between(x) }
+    others.retain { x => !is_between(x) }
+    c.args = ["-c", "if [ \"$$1\" ]; then export \"$$1\"; fi; shift; printf %s \"$$0\" | \"$$@\"", typed.clone(), between.get_cloned(0) ?? "", binary()]
+    for w in words { c.args.push(w.clone()) }
+    c.env = .Some(others)
+    run(c)
+}
+fn is_between(x: str) -> bool { x.starts_with("LD_PRELOAD=") || x.starts_with("DYLD_INSERT_LIBRARIES=") }
+/// The same for one that has to end with `ends`. Answers all that it said.
+pub fn cli(words: [str], ends: i64) -> str needs { Effects } { cli_with_input(words, "", ends) }
+pub fn cli_with_input(words: [str], typed: str, ends: i64) -> str needs { Effects } {
+    let r = command(words, typed)
+    if r.code != ends { wrong("arrtery ${std.text.join(words.to_vec(), " ")} ended with ${r.code}, not $ends:\n${r.said()}") }
+    r.said()
+}
+/// `program(["git", "init"], [("HOME", folder())])`: with these set around it, and what is given as "" taken away.
+pub fn program(words: [str], around_it: [(str, str)]) -> std.sys.Command needs { Effects } {
+    let c = std.sys.command(words[0])
+    c.args = words.to_vec().slice(1, words.len())
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !around_it.to_vec().any({ x => x.0 == k }) { env.push("$k=$v") } }
+    for (k, v) in around_it { if v != "" { env.push("$k=$v") } }
+    c.env = .Some(env)
+    c
+}
+/// Runs a program to its end.
+pub fn run(c: std.sys.Command) -> Ran needs { Effects } { run_for(120, c) }
+pub fn run_for(secs: u64, c: std.sys.Command) -> Ran needs { Effects } {
+    let cmd = c.clone()
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    cmd.timeout_ns = secs * slowly() * 1_000_000_000
+    let o = std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind, path } => return Ran { code: 255, out: "", err: "$path: ${if kind is .TimedOut { "it took longer than $secs seconds" } else { "it could not be run" }}" } }
+    Ran { code: code_of(o.status), out: o.stdout.clone(), err: o.stderr.clone() }
+}
+pub fn run_well(c: std.sys.Command) -> str needs { Effects } {
+    let r = run(c)
+    if r.code != 0 { wrong("${c.program} ${std.text.join(c.args, " ")} ended with ${r.code}:\n${r.said()}") }
+    r.out
+}

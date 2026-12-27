@@ -1,0 +1,138 @@
+/// What every other test stands on. If one of these fails, do not trust the others.
+///
+/// A test cannot watch itself end, so here what is wrong is only written down: see `wrong`.
+namespace tests
+
+/// From here on nothing ends the test, until somebody asks what was wrong.
+fn forgiven() needs { Effects } { TestEnv.note("patient", "yes"); TestEnv.note("last trouble", "") }
+fn what_was_wrong() -> str needs { Effects } { TestEnv.note("patient", ""); TestEnv.noted("last trouble") }
+
+test "json is read as people write it, and found by paths" { provide { TestEnv.Set } {
+    let j = json("{name: rowan, at: 'a, b: {c}', gb: 4.5, less: -1_000, yes: true, none: null, empty: [], link: http://127.0.0.1:9/x?y=1, 'two words': \"\\u00e9\\n\\\"\", list: [{part: tmdb, of: {id: 3}}, {part: tvmaze, of: {id: 4}}]}")
+    assert j.show("name | at | gb | less | yes | none | link") == "rowan | a, b: {c} | 4.5 | -1000 | true | null | http://127.0.0.1:9/x?y=1"
+    assert j.text("two words") == "\u{e9}\n\""
+    assert j.show("list/1/part | list/-1/part | list/[part=tvmaze]/of/id | list/[of/id=3]/part") == "tvmaze | tvmaze | 4 | tmdb"
+    assert j.rows("list", "part | of/id") == ["tmdb | 3", "tvmaze | 4"]
+    assert j.num("less") == -1000 && j.len("list") == 2 && j.names("list/0") == ["part", "of"]
+    assert j.said("none") == "" && j.is_null("none") && j.has("none") && !j.has("nothing")
+    for (path, truth) in [("yes", true), ("name", true), ("list", true), ("none", false), ("empty", false)] { assert j.is(path) == truth }
+    // What was read is written so that it is read again. The order of names does not count, and that of a list does.
+    assert json(j.encode()) == j && json(j.whole()) == j
+    assert json("{a: 1, b: 2}") == json("{b: 2, a: 1}")
+    assert json("[1, 2]") != json("[2, 1]")
+    assert json("[1]") != json("['1']") && json("[null]") != json("['null']")
+    assert json("{a: 1}").with("{b: x, a: 2}") == json("{a: 2, b: x}")
+    // A name typed wrong does not pass for an empty answer, and half an answer not for a whole one.
+    for path in ["nothing", "list/2", "list/[part=plex]", "name/x"] {
+        forgiven()
+        let _ = j.said(path)
+        assert what_was_wrong().starts_with("there is no \"$path\" in {")
+    }
+    for half in ["", "{a: 1", "[1, 2", "{a: }", "{\"a\": \"b}", "1, 2", "{} {}"] {
+        forgiven()
+        let _ = json(half)
+        if what_was_wrong() == "" { give_up("\"$half\" was taken for JSON") }
+    }
+} }
+
+/// A question is called by twenty digits, and one time in three hundred they have the number of an episode in them.
+test "what was put into an example stays as it is" {
+    let real = [("e38-f5120", "e3-f1884121559755799050"), ("1215", "1"), ("/units/1215/", "/units/7/")]
+    assert with_real("/api/questions/e38-f5120", real) == "/api/questions/e3-f1884121559755799050"
+    assert with_real("/units/1215/ {\"units\": [1215]}", real) == "/units/7/ {\"units\": [1]}"
+}
+
+test "an example with another name, kind or order does not fit" { provide { TestEnv.Set } {
+    let wanted = json("{id: 1, who: {name: Sam}, all: [{at: 1}], none: null}")
+    fits_example(json("{id: 9, who: {name: Imke}, all: [{at: 5}, {at: 6}], none: 3}"), wanted, "it")
+    fits_example(json("{id: 9, who: null, all: [], none: null}"), wanted, "it")
+    for (other, about) in [("{id: x, who: null, all: [], none: null}", "it.id is a text"), ("{id: 9, who: {}, all: [], none: null}", "it.who has"), ("{who: null, id: 9, all: [], none: null}", "it has"), ("{id: 9, who: null, all: [{at: 1}, {at: x}], none: null}", "it.all[1].at is a text")] {
+        forgiven()
+        fits_example(json(other), wanted, "it")
+        let said = what_was_wrong()
+        if !said.starts_with(about) { give_up("$other should be told by \"$about\", not \"$said\"") }
+    }
+} }
+
+test "what is waited for is seen when it comes, and missed when it does not" { provide { TestEnv.Set } {
+    // Something that goes wrong on the way means not yet.
+    assert eventually_every(10, "the third look", 20) { => third_look() } == "tea"
+    assert TestEnv.noted("looks") == "3"
+    let began = tick()
+    never("a cup", 1) { => false }
+    assert tick() - began >= 1_000
+    forgiven()
+    let _ = eventually("a cup", 1) { => json("{pot: 1}").at("cup") }
+    let missed = what_was_wrong()
+    assert missed.starts_with("not within 1 seconds: a cup. The last that went wrong: there is no \"cup\" in")
+    forgiven()
+    never("a cup", 1) { => true }
+    assert what_was_wrong().starts_with("that should not have happened: a cup")
+    // What comes to its end by itself.
+    TestEnv.note("looks", "")
+    began = tick()
+    assert settles("the pouring", 1) { => pours() } == "5"
+    assert tick() - began >= 1_800
+} }
+fn third_look() -> str needs { Effects } {
+    TestEnv.note("looks", "${(std.num.parse_u64(TestEnv.noted("looks")) ?? 0) + 1}")
+    if TestEnv.noted("looks") == "3" { "tea" } else { json("{tea: null}").text("milk") }
+}
+fn pours() -> str needs { Effects } {
+    let n = std.num.min((std.num.parse_u64(TestEnv.noted("looks")) ?? 0) + 1, 5)
+    TestEnv.note("looks", "$n")
+    "$n"
+}
+
+test "arrtery dies at the very request that was chosen" { provide { TestEnv.Set } {
+    arrtery()
+    for (when, heard) in [("before", 0i64), ("after", 200), ("sent", 200)] {
+        Server.die_when("tvmaze", "singlesearch", when, 1)
+        let had = asked("tvmaze", "").len()
+        // The first is let through.
+        ask_outside(SHOW, "{}")
+        let first = eventually("the first to be answered", 20) { => answered_since(had) }
+        assert Server.alive()
+        // It may be gone before it has answered this one.
+        let _ = me().begin("POST", "/dev/ask", "{url: ${quoted(SHOW)}}")
+        assert Server.wait_dead() == -9
+        assert !Server.alive()
+        let all = asked("tvmaze", "")
+        assert all.len() == had + 2
+        assert all[had + 1].num("status") == heard
+        Server.start()
+        // Nobody has told it what the answer was. Once it is sent, it may have been quick enough.
+        if when != "sent" { assert get("/dev/asked") == first }
+    }
+} }
+/// What was written down, once so many more were asked than that and it is known.
+fn answered_since(had: u64) -> Json needs { Effects } {
+    if asked("tvmaze", "").len() == had + 1 && get("/dev/asked").num("at") >= mock_now() - 5 { get("/dev/asked") } else { .Null }
+}
+
+test "a string ends arrtery at a place in its code, and then it goes on" { provide { TestEnv.Set } {
+    fetching()
+    Server.inject(["die before download.held"])
+    let _ = ask_for("copperwing")
+    assert Server.wait_dead() == -9
+    assert last_of(Server.passed()) == "died before download.held"
+    assert !Server.passed().contains("after download.held")
+    Server.start()
+    let _ = eventually("the download to be held", 30) { => Server.passed().contains("after download.held") }
+} }
+
+test "a program on the server's port is noticed, and so is a server that does not start" { provide { TestEnv.Set } {
+    start_mock([])
+    no_strangers()
+    let _ = call(mock_port(), Ask { path: "/at/tracker.example/hello" })
+    forgiven()
+    no_strangers()
+    let odd = what_was_wrong()
+    assert odd.contains("tracker.example") && odd.contains("/hello")
+    Server.env("ARRTERY_ADDRESS", "nowhere")
+    forgiven()
+    Server.start()
+    let said = what_was_wrong()
+    assert said.starts_with("arrtery ended while it was starting (")
+    assert said.contains("nowhere")
+} }
