@@ -106,10 +106,15 @@ test "videos that were there already are one question" { provide { TestEnv.Set }
     // It is the one after.
     let name = t.text("unsure/0/videos/0/name")
     let _ = post("/api/titles/$id/match", "{name: ${quoted(name)}, units: [${unit(id, which_of(1, numbers_in(name).1 + 1)).text("id")}]}")
-    assert same(units_like(id, "here"), ["1x03", "1x04", "1x05", "1x06", "1x07", "1x08", "1x09", "1x10"])
+    assert same(units_like(id, "here"), ["1x02", "1x03", "1x04", "1x05", "1x06", "1x07", "1x08", "1x09"])
+    let listed = mock("titles/orbital-janitors")
     for which in units_like(id, "here") {
-        let path = unit(id, which).text("file/path")
-        if which_of(1, numbers_in(name_of(path)).1 + 1) != which { wrong("$which is $path") }
+        let u = unit(id, which)
+        let path = u.text("file/path")
+        let e = numbers_in(name_of(path)).1
+        assert which_of(1, e) == which && path.ends_with("S01E${two(e)}.mkv")
+        assert u.text("title") == listed.text("units/[key=orbital-janitors/s01e${two(e + 1)}]/name")
+
     }
     assert one(id).len("unsure") == 0
 } }
@@ -157,4 +162,39 @@ test "a key that comes later sheds light on what was there already" { provide { 
     let _ = eventually("the question about them", 60) { => recognition().len("episodes") > 0 }
     assert same(recognition().rows("episodes", "title/title | season | videos"), ["Orbital Janitors | 1 | 8"])
     assert here("Orbital Janitors").is_empty()
+} }
+
+test "what comes goes on from the numbers that are here" { provide { TestEnv.Set } {
+    counting()
+    let contest = mock("titles/marrow-contest")
+    let name = contest.text("title")
+    let all = contest.all("units")
+    let there = 0
+    for u in all {
+        let (year, episode) = (u.num("tmdb/0"), u.num("tmdb/1"))
+        if year > 2023 || (year == 2023 && episode >= 4) { continue }
+        let _ = put_file(tv(), "$name/Season $year/$name - S${year}E${two(episode)} - ${u.text("name")}.mkv", 100_000)
+        there += 1
+    }
+    assert look_again().len("episodes") == 0 && there == 9
+    let id = title(name).num("id")
+    for files in [false, true] {
+        if files {
+            monitor(id, "{monitor: all}")
+            let _ = eventually_every(500, "all the episodes", 120) { => one(id).num("here") == all.len().to_i64() }
+        }
+        let got = units(id)
+        assert got.len() == all.len()
+        for u in all {
+            let (year, episode) = (u.num("tmdb/0"), u.num("tmdb/1"))
+            let which = which_of(year, episode)
+            let v = got.find({ x => x.0 == which }) ?? { wrong("no $which"); return }
+            assert v.1.text("title") == u.text("name")
+            if files {
+                let path = v.1.text("file/path")
+                assert path.contains("/Season $year/") && name_of(path).contains(" - S${year}E${two(episode)} - ")
+            }
+        }
+    }
+    assert questions().is_empty()
 } }

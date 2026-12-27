@@ -86,7 +86,9 @@ pub fn NameMatcher.read_file(l: NameMatcher, path: str) -> Match {
 fn NameMatcher.with_memory(l: NameMatcher, r: parse.Read, move m: Match) -> Match {
     if m.sure is .Unsure { .. } {
         if l.by_habit(r) is .Some(h) { return Match { sure: h.sure.clone(), units: h.units.clone(), proven: h.proven, two_ways: false, ..m } }
-        if m.two_ways && l.by_others(r) is .Some(units) { return Match { sure: .Certain, units, proven: false, two_ways: false, ..m } }
+        let others: Option<Vec<UnitId>> = if m.two_ways { l.by_others(r) } else { .None }
+        if others is .None && m.two_ways { others = l.by_what_is_here(r) }
+        if others is .Some(units) { return Match { sure: .Certain, units, proven: false, two_ways: false, ..m } }
         return m
     }
     if !(m.sure is .Certain) || m.told || l.volume.title.name.kind == .Film { return m }
@@ -215,6 +217,19 @@ fn NameMatcher.by_others(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
     if crew != "" && l.heard.any({ h => h.crew == crew && h.season == season && h.ways.is_empty() }) { return .None }
     for who in [everybody(.Some(season)), everybody(.None)] { if l.habits.find({ h => h.crew == who }) is .Some(h) { return l.counted_by(r.says, h.how.split(",")) } }
     .None
+}
+
+/// And where nobody has said anything of it, as the videos are counted that are here: they came from people like these. Not for shows
+/// that are drawn, which those who post them cut in other ways than those who keep them. `posted`: nobody posts what was not shown yet.
+fn NameMatcher.by_what_is_here(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
+    let t = l.volume.title
+    let (crew, season) = (crew_in(r), season_in(r)?)
+    if t.telling < SO_MANY || t.drawn || t.country == "JP" || t.language == "ja" || season == NO_SEASON || season == 0 { return .None }
+    if l.heard.any({ h => h.season == season && h.ways.is_empty() || crew != "" && h.crew == crew }) { return .None }
+    let units = l.counted(r.says, "aired")?
+    let posted = if r.posted is .Some(d) { "${d.year}-${two(d.month)}-${two(d.day)}" } else { "" }
+    for u in l.volume.units { if units.contains(u.id) && posted != "" && u.day > posted && days_apart(u.day, posted) > 1 { return .None } }
+    .Some(units)
 }
 
 // ---- files that came together, or lie together ------------------------------------------------------------------

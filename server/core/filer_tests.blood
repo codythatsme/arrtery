@@ -34,6 +34,7 @@ struct House {
     dark: Vec<str> = []                   // folders of the library that nobody can read
     unread: Vec<UnreadableFolder> = []              // and those that the books know of
     disowns: bool = false                 // while something is moved the owner says that what is here is something else
+    clings: Vec<str> = []                 // paths of files that somebody has open, so that they cannot be deleted
 }
 fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
 
@@ -159,7 +160,11 @@ layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
     fn remove(at: arrtery.Place) -> () fails { arrtery.Problem } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(at, true) }
         if stop { fail off() }
-        std.sync.Shared.with_mutex(s) { mut h => h.things.retain({ t => !(t.at.root == at.root && (t.at.path == at.path || t.at.path.starts_with("${at.path}/"))) }) }
+        let some = std.sync.Shared.with_mutex(s) { mut h => {
+            h.things.retain({ t => h.clings.contains(t.at.path) || !(t.at.root == at.root && (t.at.path == at.path || t.at.path.starts_with("${at.path}/"))) })
+            h.clings.any({ p => p == at.path || p.starts_with("${at.path}/") })
+        } }
+        if some { fail arrtery.Problem { cause: .Storage, said: "Somebody is using it." } }
     }
     fn probe(at: arrtery.Place) -> Probe fails { arrtery.Fault, arrtery.Problem } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(at, false) }
@@ -619,6 +624,18 @@ test "killed at any moment and started again, the end is the same" {
         }
         assert moments >= 9
     } }
+}
+test "when the original cannot be deleted yet, what came is here all the same" {
+    let h = a_house()
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    let o = a_download([u(101)])
+    // Killed when its place was written down, and then it had been copied there as well.
+    assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck { .. } && h.filings.len() == 1
+    let from = h.things[0].clone()
+    h.things.push(Thing { at: h.filings[0].to.clone(), ..from })
+    h.clings = ["job/H.S01E01.mkv"]
+    assert h.take(o, "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(101)]
+    assert h.at_root("tv").len() == 1 && h.at_root("done") == ["job/H.S01E01.mkv"]
 }
 test "killed at any moment, and then somebody puts other files where ours should go" {
     for may_move in [true, false] { for bytes in [77u64, 2 * GIG + 2] {

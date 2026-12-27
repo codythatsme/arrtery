@@ -298,7 +298,7 @@ test "a backup can be put in place of a damaged database" { provide { TestEnv.Se
     let _ = backs_up(good, 0)
     Server.kill()
     for f in [database(), "${database()}-wal"] { make_nonsense_of(f) }
-    assert restores(good, 0).contains("start arrtery with --dry-run")
+    assert restores(good, 0).contains("start arrtery with --only-look")
     Server.start()
     after_a_restore()
     let aside = "${home()}/${put_aside()[0]}"
@@ -405,6 +405,25 @@ fn backups_snag() -> Json needs { Effects } { get("/api/health").at("backups/pro
 // ---- service. Everything goes into a folder of the test's own. Nothing is started, and nobody asks launchd or systemd
 
 fn service_says(words: str, typed: str, ends: i64) -> str needs { Effects } { cli_with_input("service $words".split(" "), typed, ends) }
+
+test "the service keeps Dry run whether set by option or environment" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    for env in [false, true] {
+        let top = "${folder()}/root-$env"
+        if env { Server.env("ARRTERY_ONLY_LOOK", "true") }
+        let option = if env { "" } else { " --only-look" }
+        let _ = service_says("install --root $top --yes$option", "", 0)
+        let file = service_file(top)
+        if file.ends_with(".plist") {
+            let c = std.sys.command("plutil")
+            c.args = ["-convert", "json", "-o", "-", file.clone()]
+            assert json(run_well(c)).rows("ProgramArguments", "").contains("--only-look")
+        } else {
+            assert read_text(file).lines().any({ l => l.starts_with("ExecStart=") && l.ends_with(" --only-look") })
+            assert read_text(file).contains("Wants=network-online.target")
+        }
+    }
+} }
 
 test "a service is shown first and then written" { provide { TestEnv.Set } {
     make_folder("arrtery-e2e-")
