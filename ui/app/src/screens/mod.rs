@@ -6,6 +6,7 @@ pub mod choices;
 mod connecting;
 pub mod hand;
 mod home;
+pub mod imports;
 mod keeping;
 mod library;
 pub mod naming;

@@ -309,6 +309,9 @@ pub fn folders(m: &Model, l: &Theme) -> El {
                 .child(about)
                 .child(change),
         );
+        if m.setup.at == Some(Step::Folders) {
+            whole = whole.child(super::imports::folder_link(m, l, kind));
+        }
         let field = if kind == Kind::Show { "tv" } else { "films" };
         if let Some(why) = m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)) {
             whole = whole.child(notice(l, "said", None, &why.said()));

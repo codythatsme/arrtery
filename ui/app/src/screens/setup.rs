@@ -2,6 +2,7 @@
 
 use super::choices::{self, Draft};
 use super::connecting;
+use super::imports::{self, Screen};
 use super::page::Page;
 use super::settings::dry_run;
 use crate::api::Failure;
@@ -31,6 +32,7 @@ pub struct Setup {
     /// They have one, and want another beside it.
     pub another: bool,
     pub past: Past,
+    pub imports: imports::Imports,
 }
 
 /// What the browser's Back has to go back through. Each question somebody goes on to is an entry of its own in its
@@ -99,6 +101,7 @@ impl Model {
     /// Shows a step, with its form filled in when it was done before.
     pub fn setup_open(&mut self, step: Step) {
         self.setup.at = Some(step);
+        self.setup.imports.screen = if step == Step::Done && self.setup.imports.review() { Screen::Tracking } else { Screen::Closed };
         self.draft.busy = false;
         self.draft.wrong = None;
         self.draft.picking = None;
@@ -125,7 +128,7 @@ impl Model {
     pub fn setup_place(&self) -> String {
         let form = self.form.as_ref().map_or(String::new(), |f| format!("{} {} {}", f.part.id, f.done.is_some(), f.asks_door()));
         let Setup { at, from_where, naming, another, .. } = &self.setup;
-        format!("{at:?} {from_where} {naming} {another} {} {form}", self.draft.deep())
+        format!("{at:?} {from_where} {naming} {another} {} {form} {:?}", self.draft.deep(), self.setup.imports.screen)
     }
 
     /// Another question is on screen: the browser hears of it.
@@ -179,6 +182,12 @@ impl Model {
     }
 
     pub fn setup_back(&mut self) {
+        if self.draft.busy || self.setup.imports.applied {
+            return;
+        }
+        if imports::back(self) {
+            return;
+        }
         self.draft.back = true;
         let Some(at) = self.setup.at else { return };
         if self.draft.picking.take().is_some() {
@@ -316,7 +325,7 @@ impl Model {
         });
     }
 
-    fn setup_finish(&mut self) {
+    pub(super) fn setup_finish(&mut self) {
         self.draft.busy = true;
         self.api.send(asks::at_step(Step::Done), |m, reply, tx| {
             m.draft.busy = false;
@@ -388,7 +397,11 @@ pub fn view(m: &Model, l: &Theme) -> El {
 
 /// Back, and how far along we are.
 fn head(m: &Model, l: &Theme, at: Step, width: f32) -> El {
-    let deep = m.draft.picking.is_some() || m.setup.from_where || m.setup.naming || m.form.as_ref().is_some_and(|f| f.done.is_none());
+    let deep = m.setup.imports.screen != Screen::Closed
+        || m.draft.picking.is_some()
+        || m.setup.from_where
+        || m.setup.naming
+        || m.form.as_ref().is_some_and(|f| f.done.is_none());
     let can_go_back = at != Step::Owner && (deep || at != Step::Folders);
     let place = at.place().min(Step::ALL.len());
     let mut bar = row()
@@ -432,6 +445,9 @@ fn skip(l: &Theme) -> El {
 }
 
 fn page(m: &Model, l: &Theme, at: Step) -> Page {
+    if let Some(page) = imports::page(m, l) {
+        return page;
+    }
     match at {
         Step::Owner | Step::Other => owner(m, l),
         Step::Folders => match &m.draft.picking {
@@ -490,7 +506,11 @@ fn folders(m: &Model, l: &Theme) -> Page {
         ask: "Folders".into(),
         why: String::new(),
         // It comes first, because it has to be said before anything is chosen.
-        body: col().w_full().gap(20.0).child(dry_run::first(m, l)).child(choices::folders(m, l)),
+        body: col()
+            .w_full()
+            .gap(20.0)
+            .child(if m.setup.imports.any() { l.strong("Dry run · On for import") } else { dry_run::first(m, l) })
+            .child(choices::folders(m, l)),
         main: Some(
             Button::new("main", "Continue", Loud::Main)
                 .full(true)
@@ -541,9 +561,9 @@ fn connection(m: &Model, l: &Theme, role: Role, ask: &str) -> Page {
             key: format!("{role:?}"),
             ask: ask.into(),
             why: String::new(),
-            body: connecting::list(m, l, role),
-            main: None,
-            skip: Some(skip(l)),
+            body: col().w_full().gap(10.).child(imports::connections(m, l, role)).child(connecting::list(m, l, role)),
+            main: imports::staged(m, role).map(|_| onward(l, m, "Continue")),
+            skip: imports::staged(m, role).is_none().then(|| skip(l)),
         },
     }
 }
@@ -553,7 +573,7 @@ fn quality(m: &Model, l: &Theme) -> Page {
         key: "quality".into(),
         ask: "Quality".into(),
         why: String::new(),
-        body: choices::quality(m, l),
+        body: col().w_full().gap(16.).child(imports::quality(m, l)).child(choices::quality(m, l)),
         main: Some(
             Button::new("main", "Continue", Loud::Main)
                 .full(true)
@@ -586,6 +606,9 @@ fn languages(m: &Model, l: &Theme) -> Page {
 fn done(m: &Model, l: &Theme) -> Page {
     let videos: u64 = m.folders.value.iter().flat_map(|f| [&f.tv, &f.films]).flatten().map(|f| f.videos).sum();
     let connected = |role| {
+        if let Some(staged) = imports::staged(m, role) {
+            return Some(staged);
+        }
         let all = m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == role);
         let names: Vec<String> =
             all.map(|c| if c.part == connecting::OWN { "arrtery".into() } else { connecting::called(&c.part, &c.name) }).collect();
@@ -637,12 +660,18 @@ fn done(m: &Model, l: &Theme) -> Page {
         key: "done".into(),
         ask: if nameless { "Almost ready" } else { "Ready" }.into(),
         why: String::new(),
-        body: col().w_full().gap(28.0).child_if(choices::odd(m, l)).child(list).child_if(m.dry_run_on().then(|| l.body(dry_run::SAID))),
+        body: col()
+            .w_full()
+            .gap(28.0)
+            .child_if(choices::odd(m, l))
+            .child(list)
+            .child_if(m.setup.imports.any().then(|| imports::summary(m, l)))
+            .child_if((m.dry_run_on() && !m.setup.imports.any()).then(|| l.body(dry_run::SAID))),
         main: Some(
-            Button::new("main", "Open arrtery", Loud::Main)
+            Button::new("main", if m.setup.imports.any() { "Open in dry run" } else { "Open arrtery" }, Loud::Main)
                 .full(true)
                 .busy(m.draft.busy)
-                .go(l, |m: &mut Model| m.setup_finish())
+                .go(l, imports::finish)
                 .default_button(),
         ),
         skip: None,
