@@ -189,7 +189,7 @@ class Sparing(Careful):
         # They are asked about one of them.
         self.assertEqual(len(self.questions("password")), 1)
         self.assertEqual({o["question"] for o in self.orders()["now"]}, {self.questions("password")[0]["id"]})
-        self.assertEqual(len([n for n in self.news() if "password needed" in n]), 1)
+        self.assertEqual(len([n for n in self.news() if "enter the password to unpack this download" in n]), 1)
         other = self.ask_for("copperwing")
         self.ready(other)
         self.api("POST", "/api/questions/" + self.questions("password")[0]["id"], {"password": "tide"})
