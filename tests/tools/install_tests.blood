@@ -1,0 +1,233 @@
+/// install.sh, against folders made here. It never sees this machine's real home, and nothing is started. And the packer that
+/// makes what it fetches.
+namespace tests
+
+/// Somebody's machine, as the programs say that the script asks.
+struct Computer { system: str = "Linux", processor: str = "x86_64", ldd: str = "ldd (GNU libc) 2.41", bits: str = "64", macos: str = "15.2" }
+fn a_computer(m: Computer) needs { Effects } {
+    fake_program("uname", "case $${1:-} in -m) echo ${m.processor} ;; *) echo ${m.system} ;; esac")
+    fake_program("ldd", "echo '${m.ldd}'")
+    fake_program("getconf", "echo ${m.bits}")
+    fake_program("sw_vers", "echo ${m.macos}")
+    fake_program("sysctl", "echo 0")
+    TestEnv.note("kind", match "${m.system} ${m.processor}" { "Darwin arm64" => "macos-arm64", "Linux x86_64" => "linux-x86_64", "Linux aarch64" => "linux-arm64", _ => "none" })
+}
+fn fake_program(name: str, does: str) needs { Effects } { write_program("${folder()}/fakes/$name", "#!/bin/sh\n$does\n") }
+fn somebody_who_installs() needs { Effects } {
+    begin_alone()
+    if run(program(["id", "-u"], [])).out.trim() == "0" { give_up("As root it installs into /opt, and this is somebody's machine.") }
+    mkdir(their_home())
+    mkdir("${folder()}/out")
+    a_computer(Computer {})
+}
+/// With a space in it, as some have.
+fn their_home() -> str needs { Effects } { "${folder()}/my home" }
+fn installed_at() -> str needs { Effects } { "${their_home()}/.local/share/arrtery" }
+fn their_link() -> str needs { Effects } { "${their_home()}/.local/bin/arrtery" }
+
+/// As tools/pack.py makes it, with a program that only knows its version.
+fn an_archive(version: str) needs { Effects } { an_archive_with("arrtery-$version-${TestEnv.noted("kind")}", "#!/bin/sh\necho arrtery $version\n") }
+fn an_archive_with(inside: str, text: str) needs { Effects } {
+    let name = "arrtery-${TestEnv.noted("kind")}.tar.gz"
+    write_program("${folder()}/packing/$inside/arrtery", text)
+    let _ = run_well(program(["tar", "-czf", "${folder()}/out/$name", "-C", "${folder()}/packing", inside.clone()], []))
+    write_text("${folder()}/out/$name.sha256", "${sum_of("${folder()}/out/$name")}  $name\n")
+}
+fn sum_of(path: str) -> str needs { Effects } { std.enc.hex_str(std.crypto.sha256(read(path))) }
+
+fn around_them() -> Vec<(str, str)> needs { Effects } { [("HOME", their_home()), ("PATH", "${folder()}/fakes:/usr/bin:/bin"), ("TMPDIR", folder())] }
+/// Runs the script. Answers all that it said.
+fn script(words: [str], ends: i64) -> str needs { Effects } {
+    let all: Vec<str> = ["/bin/sh", "${root()}/install.sh"]
+    for w in words { all.push(w.clone()) }
+    let r = run(program(all, around_them()))
+    if r.code != ends { wrong("install.sh ${std.text.join(words.to_vec(), " ")} ended with ${r.code}, not $ends:\n${r.said()}") }
+    r.said()
+}
+fn install(ends: i64) -> str needs { Effects } { script(["--from", "${folder()}/out"], ends) }
+fn versions_there() -> Vec<str> needs { Effects } {
+    let all = if exists(installed_at()) { names_in(installed_at()) } else { [] }
+    all.sort()
+    all
+}
+/// What the program says to whoever calls it by its name.
+fn arrtery_says() -> str needs { Effects } { run_well(program([their_link()], [])).trim() }
+
+test "installer help never runs a service command" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    fake_program("arrtery", "touch '${folder()}/was-run'")
+    assert script(["--help"], 0).contains("`arrtery service remove`")
+    assert !exists("${folder()}/was-run") && !exists(installed_at())
+} }
+
+test "a first time, and then newer ones" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    an_archive("0.1.0")
+    let first = install(0)
+    assert first.contains("arrtery 0.1.0")
+    assert first.contains("${their_link()} service install")
+    assert arrtery_says() == "arrtery 0.1.0"
+    an_archive("0.2.0")
+    assert install(0).contains("systemctl restart")
+    assert versions_there() == ["arrtery-0.2.0-linux-x86_64"]
+    // The same once more.
+    let _ = install(0)
+    assert versions_there() == ["arrtery-0.2.0-linux-x86_64"]
+    assert arrtery_says() == "arrtery 0.2.0"
+    an_archive("0.3.0")
+    let _ = install(0)
+    assert arrtery_says() == "arrtery 0.3.0"
+    assert versions_there() == ["arrtery-0.3.0-linux-x86_64"]
+} }
+
+test "an archive that is not whole changes nothing" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    an_archive("0.1.0")
+    let _ = install(0)
+    an_archive("0.2.0")
+    let archive = "${folder()}/out/arrtery-linux-x86_64.tar.gz"
+    let whole = read(archive)
+    write(archive, whole.slice(0, whole.len() - 20))
+    assert install(1).contains("not the one it should be")
+    remove(archive)
+    assert install(1).contains("could not be fetched")
+    assert versions_there() == ["arrtery-0.1.0-linux-x86_64"]
+    assert arrtery_says() == "arrtery 0.1.0"
+} }
+
+test "half a script does nothing" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    an_archive("0.1.0")
+    let text = read("${root()}/install.sh")
+    for part in [30u64, 60, 95] {
+        write("${folder()}/half.sh", text.slice(0, text.len() * part / 100))
+        let _ = run(program(["/bin/sh", "${folder()}/half.sh", "--from", "${folder()}/out"], around_them()))
+        if !names_in(their_home()).is_empty() { wrong("$part in a hundred of the script did something") }
+    }
+} }
+
+test "computers it is not made for" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    for (m, why) in [
+        (Computer { processor: "armv7l" }, "armv7l"),
+        (Computer { processor: "aarch64", bits: "32" }, "32"),
+        (Computer { ldd: "musl libc (x86_64)" }, "Docker image"),
+        (Computer { system: "Darwin" }, "Intel"),
+        (Computer { system: "Darwin", processor: "arm64", macos: "14.6" }, "macOS 15"),
+        (Computer { system: "FreeBSD", processor: "amd64" }, "FreeBSD"),
+    ] {
+        a_computer(m)
+        let said = install(1)
+        if !said.contains(why) { wrong("on ${m.system} ${m.processor} it does not say \"$why\":\n$said") }
+        assert versions_there() == []
+    }
+} }
+
+test "a Mac and a small board" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    for m in [Computer { system: "Darwin", processor: "arm64" }, Computer { processor: "aarch64" }] {
+        a_computer(m)
+        an_archive("0.1.0")
+        assert install(0).contains("arrtery-0.1.0-${TestEnv.noted("kind")}")
+    }
+} }
+
+test "what does not run is not installed" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    an_archive_with("arrtery-0.1.0-linux-x86_64", "#!/bin/sh\necho 'error while loading shared libraries: libcurl.so.4: cannot open shared object file' >&2\nexit 127\n")
+    assert install(1).contains("apt install libcurl4")
+    an_archive_with("something-else", "#!/bin/sh\necho arrtery 0.1.0\n")
+    assert install(1).contains("something else in the archive")
+    assert versions_there() == []
+} }
+
+test "a program of somebody else's stays" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    mkdir(folder_of(their_link()))
+    write_text(their_link(), "mine")
+    an_archive("0.1.0")
+    assert install(1).contains("not something this script made")
+    assert read_text(their_link()) == "mine"
+} }
+
+test "taking it away leaves what it knew, and what starts it goes first" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    an_archive("0.1.0")
+    let _ = install(0)
+    mkdir("${their_home()}/.arrtery")
+    let unit = "${their_home()}/Library/LaunchAgents/arrtery.plist"
+    mkdir(folder_of(unit))
+    write_text(unit, "<string>${their_link()}</string>")
+    assert script(["--remove"], 1).contains("${their_link()} service remove")
+    assert exists(their_link()) && exists(unit)
+    // Somebody else's is none of ours.
+    write_text(unit, "<string>/opt/other/arrtery</string>")
+    let said = script(["--remove"], 0)
+    assert said.contains("The program is gone")
+    assert said.contains("is still in ~/.arrtery")
+    assert !exists(installed_at()) && !names_in(folder_of(their_link())).contains("arrtery")
+    assert exists("${their_home()}/.arrtery") && exists(unit)
+} }
+
+test "from an address, and through a pipe" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    an_archive("0.1.0")
+    let port = free_port()
+    watch_over(TestEnv.begin("site", program(["python3", "-m", "http.server", "--bind", "127.0.0.1", "--directory", "${folder()}/out", "$port"], []), "${folder()}/site.log"))
+    let _ = eventually("the site to be there", 10) { => call(port, Ask { path: "/" }).status == 200 }
+    let _ = run_well(program(["/bin/sh", "-c", "/bin/sh -s -- --from http://127.0.0.1:$port <\"$$0\"", "${root()}/install.sh"], around_them()))
+    assert versions_there() == ["arrtery-0.1.0-linux-x86_64"]
+} }
+
+/// Wherever people are sent, in every file, it is where arrtery says that it is made.
+test "every address leads to where arrtery is made" { provide { TestEnv.Set } {
+    let made_at = between(read_text("${root()}/server/app/updates.blood"), "pub const MADE_AT: str = \"", "\"")
+    assert made_at.ends_with("/arrtery")
+    let install = read_text("${root()}/install.sh")
+    assert install.contains("\nrepo=$made_at\n")
+    for kind in ["macos-arm64", "linux-x86_64", "linux-arm64"] {
+        assert read_text("${root()}/tools/pack.py").contains("\"$kind\"")
+        assert install.contains("echo $kind")
+    }
+    let places: u64 = 0
+    let c = program(["git", "grep", "-howE", "(github(usercontent)?\\.com|ghcr\\.io)/[A-Za-z0-9_-]+/arrtery", "--", ":!tests", ":!tools/mock"], [])
+    c.cwd = root()
+    for found in run_well(c).lines() {
+        if !found.ends_with("/$made_at") { wrong("somewhere it says $found, and arrtery is made at $made_at") }
+        places += 1
+    }
+    assert places > 5
+} }
+
+/// Packs a small program in place of ours. Answers where the archive is.
+fn packed_into(out: str) -> str needs { Effects } {
+    mkdir("${folder()}/web/js")
+    write_text("${folder()}/web/licences.txt", "everybody's")
+    write_text("${folder()}/web/js/a.js", "1")
+    // It says what build.json beside it says, as the real one does.
+    write_program("${folder()}/program", "#!/bin/sh\necho \"arrtery ${our_version()}\"\ncat \"$$(dirname \"$$0\")/build.json\"\n")
+    let _ = run_well(program(["python3", "${root()}/tools/pack.py", "--out", "${folder()}/$out", "--program", "${folder()}/program", "--web", "${folder()}/web"], []))
+    for name in names_in("${folder()}/$out") { if name.ends_with(".tar.gz") { return "${folder()}/$out/$name" } }
+    wrong("nothing was packed")
+    ""
+}
+
+test "all of it is packed, and nothing says who did" { provide { TestEnv.Set } {
+    begin_alone()
+    let archive = packed_into("a")
+    let names: Vec<str> = []
+    // "-rwxr-xr-x 0/0 123 2026-01-01 00:00 arrtery-0.1.0-linux-x86_64/arrtery", and on a Mac with more columns.
+    for line in run_well(program(["tar", "--numeric-owner", "-tvzf", archive.clone()], [])).lines() {
+        let words = line.split(" ").filter({ w => w != "" })
+        if !(words[1] == "0/0" || words[2] == "0" && words[3] == "0") { wrong("somebody owns this: $line") }
+        let path = last_of(words)
+        let name = path[(path.find("/") ?? 0) + 1..].clone()
+        if name == "arrtery" { assert words[0] == "-rwxr-xr-x" }
+        if name == "build.json" { assert words[0] == "-rw-r--r--" }
+        if name != "" { names.push(if name.ends_with("/") { name[0..name.len() - 1].clone() } else { name.clone() }) }
+    }
+    names.sort()
+    assert names == ["LICENCES.txt", "LICENSE", "README.txt", "arrtery", "build.json", "web", "web/js", "web/js/a.js", "web/licences.txt"]
+    assert read_text("$archive.sha256") == "${sum_of(archive)}  ${name_of(archive)}\n"
+    assert sum_of(packed_into("b")) == sum_of(archive)
+} }

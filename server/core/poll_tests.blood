@@ -591,8 +591,15 @@ test "a locked post keeps its data while another is tried, and opens when the pa
     assert m.said(.Question) == ["Harbour Lights, season 1, episode 1: enter the password to unpack this download"]
     assert questions(m.pages.downloads) == [Question.Password { download: DownloadId { n: 1 }, post: "locked-1" }]
     m.owner(.Password { word: "wrong" })
+    // The downloader is told, and has not said anything about it yet.
+    b.look(mut m)
+    assert !m.download(1).untold && questions(m.pages.downloads).is_empty()
     for _ in 0..5 { b.turn(mut m) }
-    assert m.end(1) is .None
+    assert m.end(1) is .None && m.said(.Question).len() == 2
+    // What becomes more urgent is no answer.
+    m.owner(.Hurry { unit: u(1) })
+    b.look(mut m)
+    assert questions(m.pages.downloads).len() == 1 && m.said(.Question).len() == 2
     m.owner(.Password { word: "sesame" })
     for _ in 0..5 { b.turn(mut m) }
     let adds = b.adds()

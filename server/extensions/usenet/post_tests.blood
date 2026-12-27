@@ -167,6 +167,28 @@ test "of two on their way that say they belong to the same place only one is bel
     p.broke(1, 0, false, ONE)
     assert p.begin(0, x) is .Goes { .. }
 }
+test "an article that says it belongs where a later one does leaves no hole that nobody sees" {
+    for restarted in [false, true] {
+        let p = Post.of(listed([("a.rar", 6)]), 1)
+        for _ in 0..4 { let _ = p.next(0, ONE) }
+        comes(mut p, 0, "")
+        // The third says that it is the fifth, and nobody is there yet.
+        assert p.begin(2, yenc.Piece { at: 3_600, ..piece_of(p, 2) }) is .Goes { .. }
+        p.arrived(2, Got { at: 3_600, bytes: 900 }, [])
+        comes(mut p, 1, "")
+        comes(mut p, 3, "")
+        if restarted {
+            let log = std.bytes.of_str(p.lines)
+            p = Post.of(listed([("a.rar", 6)]), 1)
+            assert p.replay(log).0 == log.len()
+        }
+        for a in 4..6u64 { assert p.next(0, ONE) == .Some(a) }
+        comes(mut p, 5, "")
+        assert p.begin(4, piece_of(p, 4)) is .Refused { .. }
+        p.lacking(4, 0, ONE)
+        assert p.is_done() && p.has_holes() && p.files[0].gone == 1
+    }
+}
 test "what an article brings is held against how long its file is, whatever the list says" {
     // All that are listed came, and there should have been twice as many.
     let p = Post.of(listed([("film.mkv", 4)]), 1)
@@ -193,7 +215,8 @@ test "what an article brings is held against how long its file is, whatever the 
         if a >= 20 { comes(mut r, a, ""); continue }
         assert r.begin(a, yenc.Piece { size: 180_000, at: a * 900, bytes: 900 }) is .Goes { .. }
         r.arrived(a, Got { at: a * 900, bytes: 900 }, [])
-        assert "$a ${r.is_beyond()}" == "$a true"
+        // Twenty of two hundred are listed, however many of those have come. The other nine are for repairs.
+        assert "$a ${r.is_beyond()} ${r.toll()}" == "$a true (0, 180, 209)"
     }
     // A list that is wrong about how large its articles are condemns nothing.
     let small = "<nzb><file subject=\"&quot;film.mkv&quot; yEnc (1/3)\"><segments><segment bytes=\"7\" number=\"1\">1@x</segment><segment bytes=\"7\" number=\"2\">2@x</segment><segment bytes=\"7\" number=\"3\">3@x</segment></segments></file></nzb>"

@@ -1,0 +1,130 @@
+/// Somebody with a browser, or a program with a key.
+///
+///     get("/api/titles")                       whoever sits here: signed in once `owner()` was called
+///     let wall = with_key(key)
+///     wall.get("/api/downloads")
+///     refused(409, "PUT", "/api/looking", "{only: false}").text("code") == "fixed"
+namespace tests
+
+pub struct Client { who: str, key: str = "" }
+pub fn me() -> Client { Client { who: "me" } }
+/// Another browser, with nothing in it.
+pub fn another_browser(who: str) -> Client { Client { who: who.clone() } }
+pub fn with_key(key: str) -> Client { Client { who: "key $key", key: key.clone() } }
+
+pub fn Client.cookies(c: Client) -> str needs { Effects } { TestEnv.noted("cookies ${c.who}") }
+pub fn Client.forget_cookies(c: Client) needs { Effects } { TestEnv.note("cookies ${c.who}", "") }
+
+/// Whatever the answer is. A header given as "" is left out.
+pub fn Client.ask_with(c: Client, method: str, path: str, body: Vec<u8>, own: Vec<(str, str)>) -> Answer needs { Effects } {
+    let a = call(Server.port(), c.question(method, path, body, own))
+    for set in a.headers_called("Set-Cookie") { c.keep_cookie(set.split(";").get_cloned(0) ?? "") }
+    TestEnv.note("last answer", "$method $path: ${a.shortly()}")
+    a
+}
+fn Client.question(c: Client, method: str, path: str, body: Vec<u8>, own: Vec<(str, str)>) -> Ask needs { Effects } {
+    let headers: Vec<(str, str)> = own.clone()
+    if !(method == "GET" || method == "HEAD") { add_header(mut headers, "X-Arrtery", "1") }
+    if body.len() > 0 { add_header(mut headers, "Content-Type", "application/json") }
+    if c.cookies() != "" { add_header(mut headers, "Cookie", c.cookies()) }
+    if c.key != "" { add_header(mut headers, "Authorization", "Bearer ${c.key}") }
+    headers.retain { h => h.1 != "" }
+    Ask { method: method.clone(), path: path.clone(), headers: move headers, body: body.clone(), secs: 30 * slowly() }
+}
+/// Asks and does not wait for the answer. Cookies that come with it are not kept.
+pub fn Client.begin(c: Client, method: str, path: str, body: str) -> Asking needs { Effects } {
+    begin_call(Server.port(), c.question(method, path, bytes_of(body), []))
+}
+fn bytes_of(body: str) -> Vec<u8> needs { Effects } { if body == "" { [] } else { std.bytes.of_str(json(body).encode()) } }
+fn add_header(mut headers: Vec<(str, str)>, name: str, value: str) {
+    if !headers.any({ h => std.text.lower(h.0) == std.text.lower(name) }) { headers.push((name.clone(), value.clone())) }
+}
+fn Client.keep_cookie(c: Client, set: str) needs { Effects } {
+    let name = set.split("=").get_cloned(0) ?? ""
+    let all = c.cookies().split("; ").filter({ x => x != "" && !x.starts_with("$name=") })
+    if set != "$name=" { all.push(set.clone()) }
+    TestEnv.note("cookies ${c.who}", std.text.join(all, "; "))
+}
+/// `body` is JSON as `json` reads it, or "" for none.
+pub fn Client.ask(c: Client, method: str, path: str, body: str) -> Answer needs { Effects } {
+    c.ask_with(method, path, bytes_of(body), [])
+}
+/// The answer's JSON. Anything but a 2xx is wrong, in the server's own words.
+pub fn Client.api(c: Client, method: str, path: str, body: str) -> Json needs { Effects } {
+    let a = c.ask(method, path, body)
+    if a.status < 200 || a.status > 299 { wrong("$method $path $body answered ${a.shortly()}"); return .Null }
+    if a.body.is_empty() { .Null } else { a.json() }
+}
+/// It has to be refused with this status. Answers why: `code`, `said` and `field`.
+pub fn Client.refused(c: Client, status: u64, method: str, path: str, body: str) -> Json needs { Effects } {
+    let a = c.ask(method, path, body)
+    if a.status != status { wrong("$method $path $body answered ${a.shortly()}, not $status"); return .Null }
+    a.json().at("error")
+}
+pub fn Client.get(c: Client, path: str) -> Json needs { Effects } { c.api("GET", path, "") }
+pub fn Client.post(c: Client, path: str, body: str) -> Json needs { Effects } { c.api("POST", path, body) }
+pub fn Client.put(c: Client, path: str, body: str) -> Json needs { Effects } { c.api("PUT", path, body) }
+pub fn Client.delete(c: Client, path: str) -> Json needs { Effects } { c.api("DELETE", path, "") }
+
+pub fn get(path: str) -> Json needs { Effects } { me().get(path) }
+pub fn post(path: str, body: str) -> Json needs { Effects } { me().post(path, body) }
+pub fn put(path: str, body: str) -> Json needs { Effects } { me().put(path, body) }
+pub fn delete(path: str) -> Json needs { Effects } { me().delete(path) }
+pub fn ask(method: str, path: str, body: str) -> Answer needs { Effects } { me().ask(method, path, body) }
+pub fn refused(status: u64, method: str, path: str, body: str) -> Json needs { Effects } { me().refused(status, method, path, body) }
+
+pub const OWNER: str = "{name: rowan, password: 'correct horse battery'}"
+/// Sets up the owner, which also signs in. Afterwards the server thinks that setup has just begun.
+pub fn owner() needs { Effects } { let _ = post("/api/setup/owner", OWNER) }
+/// A mock server, and a server that waits for its owner.
+pub fn arrtery() needs { Effects } {
+    start_mock([])
+    Server.start()
+}
+
+// ---- a page that is open and listens
+
+/// Everything it hears is kept, from when it was opened.
+@derive(Copy) pub struct Page { line: u64 }
+pub fn Client.opens_a_page(c: Client) -> Page needs { Effects } {
+    let line = TestEnv.dial(Server.port())
+    if line == 0 { wrong("nobody answers on port ${Server.port()}") }
+    let headers: Vec<(str, str)> = [("Accept", "text/event-stream"), ("Cookie", c.cookies())]
+    if c.key != "" { headers.push(("Authorization", "Bearer ${c.key}")) }
+    say(line, request(Server.port(), Ask { path: "/api/events", headers: move headers }), std.sys.Clock.now() + 10_000_000_000)
+    let p = Page { line }
+    let _ = eventually_every(10, "the line of an open page", 10) { => p.raw().contains("\r\n\r\n") }
+    if !p.raw().starts_with("HTTP/1.1 200") { wrong("an open page was answered: ${cut_at(p.raw(), 300)}") }
+    p
+}
+pub fn open_page() -> Page needs { Effects } { me().opens_a_page() }
+/// All that came so far, byte for byte.
+pub fn Page.raw(p: Page) -> str needs { Effects } {
+    let key = "page ${p.line}"
+    let all = TestEnv.noted(key)
+    loop {
+        let more = TestEnv.take(p.line, 1_048_576) ?? { TestEnv.note("$key over", "yes"); break }
+        if more.is_empty() { break }
+        all.push(std.text.from_utf8_lossy(more))
+    }
+    TestEnv.note(key, all)
+    all
+}
+/// Whether the server has hung up.
+pub fn Page.over(p: Page) -> bool needs { Effects } { let _ = p.raw(); TestEnv.noted("page ${p.line} over") == "yes" }
+/// What came under this name, such as "changed" or "playing", oldest first.
+pub fn Page.heard(p: Page, name: str) -> Vec<Json> needs { Effects } {
+    let out: Vec<Json> = []
+    for event in p.raw().replace("\r\n", "\n").split("\n\n") {
+        let (is, data) = ("", "")
+        for line in event.split("\n") {
+            if line.starts_with("event:") { is = line["event:".len()..].clone().trim() }
+            if line.starts_with("data:") { data.push(line["data:".len()..].clone().trim()) }
+        }
+        if is == name && data != "" { out.push(json(data)) }
+    }
+    out
+}
+/// Whether it was told that this changed: `changed("downloads")`.
+pub fn Page.changed(p: Page, what: str) -> bool needs { Effects } { p.heard("changed").any({ e => e.at("what").encode().contains(quoted(what)) }) }
+pub fn Page.close(p: Page) needs { Effects } { TestEnv.hang_up(p.line) }

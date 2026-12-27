@@ -1,0 +1,209 @@
+/// The mock SABnzbd, after https://sabnzbd.org/wiki/configuration/5.3/api. That arrtery gets along with all of this is
+/// tested beside its extension. Here is what is odd, and what somebody who writes such an extension has to know.
+namespace tests
+
+fn sab_raw(query: str) -> Answer needs { Effects } { visit("/sabnzbd/api?output=json&$query") }
+fn sab(query: str) -> Json needs { Effects } {
+    let a = sab_raw("apikey=mock-sabnzbd-key&$query")
+    if a.status != 200 { wrong("SABnzbd: OK $query with ${a.shortly()}") }
+    a.json()
+}
+fn sab_queue() -> Json needs { Effects } { sab("mode=queue").at("queue") }
+/// What it had, the newest first. `more` narrows that: "&archive=1".
+fn sab_past(more: str = "") -> Json needs { Effects } { sab("mode=history$more").at("history/slots") }
+
+/// Hands it a post, found by the words in its name, as a page of its own would. Answers the number of the job. `more` is
+/// what else is said of it: "cat: tv | priority: 2". `head` is what somebody has written into the head of the list.
+fn sab_add(words: str, name: str, more: str = "cat: movies", head: str = "") -> str needs { Effects } {
+    let post_there = mock("posts?words=${in_url(words)}").at("0")
+    let all: Vec<(str, str)> = [("mode", "addfile"), ("output", "json"), ("apikey", "mock-sabnzbd-key"), ("nzbname", name.clone())]
+    for f in headers_in(more) { all.push(f.clone()) }
+    let nzb = mock("posts/${post_there.text("id")}?nzb=1").text("0/nzb").replace("<head>", "<head>$head")
+    let out = submit_file("/sabnzbd/api", all, ("name", "${post_there.text("name")}.nzb", std.bytes.of_str(nzb))).json()
+    if !out.is("status") { wrong("SABnzbd does not take $words: ${out.encode()}") }
+    out.text("nzo_ids/0")
+}
+fn sab_folder(path: str) -> str needs { Effects } { "${folder()}/mock/downloads/complete$path" }
+
+test "SABnzbd says its version to anybody, and what is wrong in plain text" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    assert sab_raw("mode=version").json().text("version").split(".").filter({ n => (std.num.parse_u64(n) ?? 1000) < 1000 }).len() == 3
+    // Neither is JSON, whatever was asked for.
+    for (query, said) in [("mode=queue", "API Key Required"), ("mode=queue&apikey=no", "API Key Incorrect")] {
+        let a = sab_raw(query)
+        if a.status != 403 || a.text() != said { wrong("SABnzbd: OK $query with ${a.shortly()}") }
+    }
+    let empty = sab_queue()
+    assert empty.show("status | slots | noofslots | paused") == "Idle | [] | 0 | false"
+    // Numbers in the queue are texts.
+    assert empty.at("diskspace1").kind() == "text"
+    let rubbish = submit_file("/sabnzbd/api?mode=addfile&output=json&apikey=mock-sabnzbd-key", [], ("name", "x.nzb", std.bytes.of_str("<html>")))
+    assert rubbish.json().whole() == json("{status: false, nzo_ids: []}").whole()
+    // A question that the mock server does not understand is a gap in it, and nobody should take it for an answer.
+    assert sab("mode=queue&name=delete&value=all&search=mine").whole() == json("{status: false, error: 'not implemented in this mock server: search'}").whole()
+    // What it says in another language it says to whoever asks for the sentence in English.
+    let _ = mock_set("sab", "{sentences: {'Watched Folder': 'Bewaakte map'}}")
+    assert sab("mode=translate&value=Watched%20Folder").whole() == json("{value: 'Bewaakte map'}").whole()
+    assert sab("mode=translate&value=Paused").whole() == json("{value: Paused}").whole()
+} }
+
+test "a job in SABnzbd goes from the queue to the history, and for a moment it is in neither" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let name = "Copperwing (2025) [a1-7]"
+    let job = sab_add("copperwing 1080p web-dl", name)
+    assert sab_queue().at("slots/0").show("nzo_id | filename | status | percentage | cat") == "$job | $name | Downloading | 0 | movies"
+    assert sab_queue().at("slots/0/mb").kind() == "text"
+    advance_clock("10s")
+    let half = sab_queue()
+    assert half.at("slots/0").show("percentage | timeleft") == "50 | 0:00:10"
+    assert (std.num.parse_f64(half.text("kbpersec")) ?? 0.0) > 1000.0
+    advance_clock("11s")
+    assert sab_queue().len("slots") == 0
+    assert sab_past().len("") == 0
+    let seen: Vec<str> = []
+    let folders: Vec<str> = []
+    for _ in 0..12 {
+        let _ = mock_set("clock", "{advance: 0.5}")
+        for h in sab_past().all("") { if !seen.contains(h.text("status")) { seen.push(h.text("status")) } }
+        for n in if exists(sab_folder("/movies")) { names_in(sab_folder("/movies")) } else { [] } { if !folders.contains(n) { folders.push(n.clone()) } }
+    }
+    assert listed(seen) == listed(["Queued", "Verifying", "Extracting", "Moving", "Completed"])
+    // The folder says so too, until everything is in it.
+    assert listed(folders) == listed(["_UNPACK_$name", name.clone()])
+    let h = sab_past().at("0")
+    let there = sab_folder("/movies/$name")
+    assert h.show("nzo_id | name | category | fail_message | loaded | storage") == "$job | $name | movies |  | false | $there"
+    // Here a number is one.
+    assert h.at("bytes").kind() == "number"
+    let files = names_in(there)
+    files.sort()
+    assert listed(files) == listed(["Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-HARBR.mkv", "copperwing.2025.1080p.web-dl.ddp5.1.h.264-harbr.nfo"])
+    assert std.enc.hex_str(piece_of("$there/${files[0]}", 0, 4)) == "1a45dfa3"
+} }
+
+test "what SABnzbd leaves is as large as the post says, and takes no room" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let film = mock("posts?words=copperwing%201080p%20web-dl").at("0")
+    let _ = sab_add("copperwing 1080p web-dl", "Big [a1-9]")
+    let _ = sab_add("kettle.and.co.s02.1080p.web-dl", "", "cat: tv")
+    let _ = sab_add("slow thunder 2013 mossy", "Slow Thunder")
+    // A post of somebody's own, with something in it that is no film.
+    let _ = mock_set("posts/new", "{name: 'Copperwing.2025.PROPER.1080p.WEB.H264-TEST', title: copperwing, bytes: 123456789, files: [{name: 'setup.exe', text: 'no film here'}]}")
+    assert xml_attr(xml_tag(last_of(listed_at(HARBOUR, "t=search&q=copperwing%20proper%20test")), "enclosure"), "length") == "123456789"
+    let _ = sab_add("copperwing proper test", "Own")
+    advance_clock("100s")
+    let there = "${sab_folder("/movies/Big [a1-9]")}/${film.text("name")}.mkv"
+    assert size_of(there).to_i64() == film.num("bytes")
+    let du = std.sys.command("du")
+    du.args = ["-k", there.clone()]
+    let kilobytes = std.num.parse_u64(run_well(du).split("\t")[0]) ?? std.u64.MAX
+    if kilobytes > 2_000 { wrong("a film that is only said to have ${film.num("bytes")} bytes takes $kilobytes kB on the disk") }
+    // A season has all of its episodes, and a name that was scrambled is that of the job.
+    let season = sab_past("&cat=tv").text("0/storage")
+    assert names_in(season).filter({ n => n.ends_with(".mkv") }).len() == 8
+    assert listed(names_in(sab_folder("/movies/Slow Thunder"))) == listed(["Slow Thunder.mkv"])
+    assert listed(names_in(sab_folder("/movies/Own"))) == listed(["setup.exe"])
+} }
+
+test "how a job in SABnzbd fails, and a second one of its name" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    for (how, said) in [("dead", "Aborted, cannot be completed - https://sabnzbd.org/not-complete"), ("damaged", "Repair failed, not enough repair blocks (212 short)")] {
+        let _ = mock_set("posts", "{words: 'copperwing 720p', trouble: $how}")
+        let job = sab_add("copperwing 720p", "Bad $how")
+        advance_clock("60s")
+        let h = sab_past("&nzo_ids=$job").at("0")
+        if h.show("status | fail_message | storage") != "Failed | $said | ${sab_folder("/movies/_FAILED_Bad $how")}" { wrong("a post that is $how ends as ${h.encode()}") }
+    }
+    // It tries every password that stands in the head of the list, and stops for somebody when none is the right one.
+    let _ = mock_set("posts", "{words: 'copperwing 720p', trouble: locked, password: 'open & shut'}")
+    let wrong_one = "<meta type=\"password\">wrong</meta>"
+    let opens = sab_add("copperwing 720p", "Opens", "cat: movies", "$wrong_one<meta type=\"password\">open &amp; shut</meta>")
+    let shut = sab_add("copperwing 720p", "Shut", "cat: movies", wrong_one)
+    advance_clock("60s")
+    assert sab_past("&nzo_ids=$opens").text("0/status") == "Completed"
+    assert listed(sab_queue().rows("slots", "nzo_id | status | labels")) == listed(["$shut | Paused | [\"ENCRYPTED\"]"])
+    let _ = sab("mode=queue&name=delete&value=$shut")
+    let _ = mock_set("posts", "{words: 'copperwing 720p', trouble: fine, password: ''}")
+    // It is called off while it is being unpacked. Once more is too late.
+    let off = sab_add("copperwing 720p", "Off")
+    let _ = mock_set("clock", "{advance: 22.2}")
+    assert sab_past().text("0/status") == "Verifying"
+    assert sab("mode=cancel_pp&value=$off").at("nzo_ids").whole() == json("['$off']").whole()
+    assert sab_past().at("0").show("status | fail_message") == "Failed | Post-processing was aborted"
+    assert sab("mode=cancel_pp&value=$off").text("error") == "item does not exist"
+    // An address is taken whatever it is. That it leads nowhere is found out later.
+    let link = last_of(listed_at(HARBOUR, "t=search&q=copperwing%20720p"))
+    let good = sab("mode=addurl&cat=movies&name=${in_url(xml_text(link, "link"))}")
+    assert sab_queue().text("slots/0/filename").contains("Trying to fetch NZB")
+    let bad = sab("mode=addurl&name=${in_url("http://nowhere.example/x.nzb")}")
+    assert bad.is("status")
+    advance_clock("60s")
+    assert sab_past("&nzo_ids=${good.text("nzo_ids/0")}").text("0/status") == "Completed"
+    assert sab_past("&nzo_ids=${bad.text("nzo_ids/0")}").text("0/status") == "Failed"
+    for _ in 0..2 { let _ = sab_add("copperwing 720p", "Twice") }
+    advance_clock("60s")
+    assert names_in(sab_folder("/movies")).filter({ n => n.starts_with("Twice") }).len() == 2
+    assert exists(sab_folder("/movies/Twice.1"))
+} }
+
+test "a full disk pauses SABnzbd, and only its owner or a setting makes it go on" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = sab_add("copperwing 720p", "Copperwing")
+    advance_clock("5s")
+    let _ = mock_set("sab", "{full: true}")
+    advance_clock("1h")
+    let q = sab_queue()
+    assert q.show("paused | status | diskspace1 | slots/0/percentage") == "true | Paused | 0.00 | 25"
+    assert sab("mode=warnings").text("warnings/-1/text").contains("Disk full")
+    // There is no room yet, so it stops again at once.
+    let _ = sab("mode=resume")
+    assert sab_queue().is("paused")
+    for resumes in [false, true] {
+        let _ = mock_set("sab", "{fulldisk_autoresume: ${if resumes { 1u64 } else { 0 }}, full: true}")
+        let _ = mock_set("sab", "{full: false}")
+        if sab_queue().is("paused") == resumes { wrong("there is room again, it should${if resumes { "" } else { " not" }} go on by itself, and paused is $resumes") }
+    }
+    advance_clock("60s")
+    // No post is blamed for a disk.
+    assert sab_past().text("0/status") == "Completed"
+} }
+
+test "what is more urgent goes first in SABnzbd, and some of it even while it is paused" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    for (name, priority) in [("low", "-1"), ("normal", "0"), ("high", "1")] { let _ = sab_add("copperwing 720p", name, "priority: $priority") }
+    assert listed(sab_queue().rows("slots", "filename")) == listed(["high", "normal", "low"])
+    let _ = sab("mode=pause")
+    let _ = sab_add("copperwing 720p", "force", "priority: 2")
+    advance_clock("60s")
+    assert listed(sab_past().rows("", "name")) == listed(["force"])
+    assert sab_queue().len("slots") == 3
+} }
+
+test "what is taken out of SABnzbd's lists is no more than was named, and its files stay" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let at = sab("mode=history").num("history/last_history_update")
+    assert sab("mode=history&last_history_update=$at").whole() == json("{history: false}").whole()
+    let (mine, theirs) = (sab_add("copperwing 720p", "Mine"), sab_add("copperwing 720p", "Theirs"))
+    for (search, gone) in [("zzzz", "[]"), ("mine", "[\"$mine\"]")] {
+        let answer = sab("mode=queue&name=purge&search=$search")
+        if answer.text("nzo_ids") != gone { wrong("of what is called $search it takes out ${answer.encode()}, not $gone") }
+    }
+    assert listed(sab_queue().rows("slots", "nzo_id")) == listed([theirs.clone()])
+    let again = sab_add("copperwing 720p", "Mine")
+    advance_clock("120s")
+    assert sab("mode=history&last_history_update=$at").len("history/slots") == 2
+    for query in ["value=all&search=zzzz", "value=completed&search=zzzz", "value=failed"] {
+        let _ = sab("mode=history&name=delete&$query")
+        if sab_past().len("") != 2 { wrong("$query took out more than it should: ${sab_past().encode()}") }
+    }
+    let there = sab_folder("/movies/Mine")
+    let _ = sab("mode=history&name=delete&value=all&search=mine&del_files=1")
+    assert listed(sab_past().rows("", "name")) == listed(["Theirs"])
+    // Its files belong to whoever asked for them, and it is only out of sight.
+    assert names_in(there).len() > 0
+    assert listed(sab_past("&archive=1").rows("", "nzo_id")) == listed([again.clone()])
+    // The other one by its number and for good. What was only put out of sight stays there.
+    let _ = sab("mode=history&name=delete&value=$theirs&archive=0")
+    assert listed(sab_past().rows("", "name")) == "[]"
+    assert listed(sab_past("&archive=1").rows("", "nzo_id")) == listed([again])
+} }

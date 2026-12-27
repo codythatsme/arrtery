@@ -1,0 +1,323 @@
+/// The mock Plex, plex.tv and Jellyfin: the shapes and habits that somebody who asks them has to know. That arrtery
+/// understands them is tested beside each extension.
+namespace tests
+
+/// A still mock server with four films and three shows, which the servers have read.
+fn media_there() needs { Effects } {
+    start_stopped_mock()
+    let _ = mock_set("shelve", "{folder: ${quoted(films())}, titles: [slow-thunder, harbour-nine-2017, harbour-nine-2025, two-moons]}")
+    let _ = mock_set("shelve", "{folder: ${quoted(tv())}, titles: [kettle-and-co, beekeepers-route-9, glass-parish-2021]}")
+    servers_look()
+}
+
+fn plex_raw(path: str, headers: str = "Accept: application/json | X-Plex-Token: mock-plex-token", method: str = "GET") -> Answer needs { Effects } { submit("/plex$path", "", headers, method) }
+fn plex(path: str, method: str = "GET") -> Json needs { Effects } {
+    let a = plex_raw(path, "Accept: application/json | X-Plex-Token: mock-plex-token", method)
+    if a.status != 200 { wrong("Plex answers $method $path with ${a.shortly()}") }
+    if a.body.len() == 0 { .Null } else { a.json().at("MediaContainer") }
+}
+fn plex_films() -> Vec<str> needs { Effects } { let all = plex("/library/sections/1/all"); if all.has("Metadata") { all.rows("Metadata", "title") } else { [] } }
+/// The name of every element right below the first one, each once.
+fn elements_in(xml: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    let at: u64 = 0
+    loop {
+        let from = xml.find_from("<", at) catch { _ => break }
+        let to = xml.find_from(">", from) catch { _ => break }
+        at = to
+        let t = xml[from + 1..to].clone()
+        if t.starts_with("?") { continue }
+        if t.starts_with("/") { depth -= 1; continue }
+        let name = t.replace("/", " ").split(" ")[0].clone()
+        if depth == 1 && !out.contains(name) { out.push(name) }
+        if !t.ends_with("/") { depth += 1 }
+    }
+    out.sort()
+    out
+}
+
+test "Plex speaks XML until somebody asks for JSON, and tells a guest less than its owner" { provide { TestEnv.Set } {
+    media_there()
+    assert xml_attr(xml_tag(visit("/plex/identity").text(), "MediaContainer"), "machineIdentifier") == "mock-plex-machine"
+    assert plex("/identity").is("claimed")
+    // Nobody is watching, and then there is no list at all.
+    assert plex("/status/sessions").whole() == json("{size: 0}").whole()
+    let _ = watch("who: imke, unit: slow-thunder")
+    let xml = plex_raw("/status/sessions", "X-Plex-Token: mock-plex-token").text()
+    assert listed(elements_in(xml)) == listed(["Video"])
+    assert listed(elements_in(xml_tag(xml, "Video"))) == listed(["Media", "Player", "Session", "User"])
+    // A show is a folder there.
+    assert listed(elements_in(plex_raw("/library/sections/2/all", "X-Plex-Token: mock-plex-token").text())) == listed(["Directory"])
+
+    assert visit("/plex/library/sections").status == 401
+    assert visit("/plex/library/sections?X-Plex-Token=no").status == 401
+    let guest = signed_in_at_plex("imke")
+    assert plex_raw("/library/sections", "X-Plex-Token: $guest").status == 200
+    assert plex_raw("/status/sessions", "X-Plex-Token: $guest").status == 403
+} }
+
+test "what Plex says of somebody who watches, and what counts as having watched" { provide { TestEnv.Set } {
+    media_there()
+    let far = watch("who: teodor, unit: 'kettle-and-co/s02e03', at: 600, player: Phone, away: true, delivery: convert, sound: convert, kbps: 3000")
+    advance_clock("1m")
+    let s = plex("/status/sessions").at("Metadata/0")
+    assert s.show("type | grandparentTitle | parentIndex | index | viewOffset") == "episode | Kettle & Co. | 2 | 3 | 660000"
+    assert s.show("User/title | Player/title | Player/state | Player/local | Session/bandwidth | Session/location") == "teodorv | Phone | playing | false | 3000 | wan"
+    // The number of a person is a text here, and a number in the history.
+    assert s.at("User/id").kind() == "text"
+    assert s.show("TranscodeSession/videoDecision | Media/0/Part/0/decision") == "transcode | transcode"
+    assert s.text("Media/0/Part/0/file").ends_with("Kettle & Co. - S02E03 - ${s.text("title")}.mkv")
+    // Which film it is by the numbers of others a session never says. The item does.
+    assert !s.has("Guid")
+    let _ = mock_delete("watching/$far")
+
+    // Whoever stops early has watched nothing.
+    let _ = watch("who: rowan, unit: slow-thunder, at: 1000")
+    let _ = mock_delete("watching")
+    assert plex("/status/sessions/history/all").num("size") == 0
+
+    let own = watch("who: rowan, unit: slow-thunder, at: 1000")
+    let _ = mock_set("watching/$own", "{paused: true}")
+    advance_clock("500")
+    // The owner of a server is the first account, whatever their number is elsewhere.
+    assert plex("/status/sessions").at("Metadata/0").show("viewOffset | Player/state | User/id") == "1000000 | paused | 1"
+    let _ = mock_set("watching/$own", "{paused: false}")
+    advance_clock("126m")
+    assert plex("/status/sessions").num("size") == 0
+    let history = plex("/status/sessions/history/all")
+    assert listed(history.rows("Metadata", "title | accountID | type")) == listed(["Slow Thunder | 1 | movie"])
+    assert history.at("Metadata/0/accountID").kind() == "number"
+} }
+
+test "a list at Plex says less than each item, and more to whoever asks" { provide { TestEnv.Set } {
+    media_there()
+    assert listed(plex("/library/sections").rows("Directory", "key | type | Location/0/path")) == listed(["1 | movie | ${films()}", "2 | show | ${tv()}"])
+    let list = plex("/library/sections/1/all")
+    let names = list.rows("Metadata", "title | year")
+    names.sort()
+    assert listed(names) == listed(["Harbour Nine | 2017", "Harbour Nine | 2025", "Slow Thunder | 2013", "Two Moons over Kessel | 2022"])
+    if list.all("Metadata").any({ f => f.has("Guid") || f.has("Marker") }) { wrong("a list says the numbers of others only to whoever asks for them: ${list.encode()}") }
+    // What is asked for by its title has the words in it, whatever stands around them.
+    assert listed(plex("/library/sections/1/all?type=1&title=thunder").rows("Metadata", "title")) == listed(["Slow Thunder"])
+    assert !plex("/library/sections/1/all?type=1&title=nothing").has("Metadata")
+    let nine = "[{id: 'imdb://tt99000010'}, {id: 'tmdb://9000010'}, {id: 'tvdb://8900010'}]"
+    assert plex("/library/sections/1/all?type=1&includeGuids=1").at("Metadata/[year=2025]/Guid").whole() == json(nine).whole()
+    let key = list.text("Metadata/[year=2025]/key")
+    let film = plex(key).at("Metadata/0")
+    assert film.at("Guid").whole() == json(nine).whole()
+    // Where the credits begin has to be asked for even of a single film.
+    assert !film.has("Marker")
+    let marked = plex("$key?includeMarkers=1").at("Metadata/0")
+    assert listed(marked.rows("Marker", "type | final | startTimeOffset")) == listed(["credits | true | ${marked.num("duration") * 19 / 20}"])
+    let bees = plex("/library/sections/2/all").all("Metadata").filter({ s => s.text("title").starts_with("Beekeepers") })
+    assert std.text.show(bees.map({ s => s.num("leafCount") })) == "[10]"
+    assert listed(plex(bees[0].text("key")).rows("Metadata", "title")) == listed(["Specials", "Season 1"])
+} }
+
+test "Plex finds a file when somebody has it look into its folder, and no sooner" { provide { TestEnv.Set } {
+    media_there()
+    let copperwing = "${films()}/Copperwing (2025)"
+    let _ = mock_set("shelve", "{folder: ${quoted(films())}, titles: [copperwing]}")
+    advance_clock("1h")
+    assert !plex_films().contains("Copperwing")
+    let _ = plex("/library/sections/1/refresh?path=${in_url("/somewhere/else")}")
+    advance_clock("5s")
+    assert !plex_films().contains("Copperwing")
+    let _ = plex("/library/sections/1/refresh?path=${in_url(copperwing)}")
+    // It has answered, and has not looked yet.
+    assert !plex_films().contains("Copperwing")
+    advance_clock("2s")
+    assert plex_films().contains("Copperwing")
+    for f in names_in(copperwing) { remove("$copperwing/$f") }
+    let _ = plex("/library/sections/1/refresh?path=${in_url(copperwing)}", "POST")
+    advance_clock("2s")
+    assert !plex_films().contains("Copperwing")
+    // The name of a file is no folder, and nothing is lost by it.
+    assert exists("${films()}/Slow Thunder (2013)/Slow Thunder (2013) 1080p.mkv")
+    let _ = plex("/library/sections/1/refresh?path=${in_url("${films()}/Slow Thunder (2013)/Slow Thunder (2013) 1080p.mkv")}", "POST")
+    advance_clock("3s")
+    assert plex_films().contains("Slow Thunder")
+} }
+
+test "Plex numbers everything anew when its library is made again" { provide { TestEnv.Set } {
+    media_there()
+    let _ = mock_set("watched", "{who: imke, unit: slow-thunder, at: '2026-12-20T20:00:00Z'}")
+    let before = plex("/library/sections/1/all").text("Metadata/[title=Slow Thunder]/ratingKey")
+    let _ = mock_set("library", "{renumber: true}")
+    let now = plex("/library/sections/1/all").text("Metadata/[title=Slow Thunder]/ratingKey")
+    assert now != before
+    assert plex_raw("/library/metadata/$before").status == 404
+    assert plex("/status/sessions/history/all").text("Metadata/0/ratingKey") == now
+} }
+
+test "Plex in a container or on Windows calls every folder something else" { provide { TestEnv.Set } {
+    media_there()
+    let name = "Midnight at the Button Museum (2025)"
+    for (theirs, stroke) in [("/data/films", "/"), ("D:\\Films", "\\")] {
+        let _ = mock_set("library", "{films: ${quoted(films())}, films_as: ${quoted(theirs)}, server: plex}")
+        if plex("/library/sections").text("Directory/0/Location/0/path") != theirs { wrong("it should call its folder $theirs: ${plex("/library/sections").encode()}") }
+        let _ = mock_set("shelve", "{folder: ${quoted(films())}, titles: [button-museum]}")
+        let _ = plex("/library/sections/1/refresh?path=${in_url("$theirs$stroke$name")}")
+        advance_clock("2s")
+        let files = plex("/library/sections/1/all").rows("Metadata", "Media/0/Part/0/file")
+        if !files.contains("$theirs$stroke$name$stroke$name 1080p.mkv") { wrong("nobody writes $theirs$stroke$name$stroke… among ${std.text.join(files, ", ")}") }
+        remove("${films()}/$name")
+        servers_look()
+    }
+} }
+
+// ---- plex.tv
+
+fn plex_tv(host: str, path: str, headers: str = "Accept: application/json | X-Plex-Token: mock-plex-token", method: str = "GET") -> Answer needs { Effects } { submit("/at/$host$path", "", headers, method) }
+const PLEX_APP: str = "Accept: application/json | X-Plex-Client-Identifier: test | X-Plex-Product: arrtery"
+/// Signs somebody in with a pin, as an app does. Answers their token.
+fn signed_in_at_plex(who: str) -> str needs { Effects } {
+    let pin = plex_tv("plex.tv", "/api/v2/pins?strong=true", PLEX_APP, "POST").json()
+    assert mock_set("signin", "{service: plex, who: $who, code: '${pin.text("code")}'}").whole() == json("{let_in: 1}").whole()
+    plex_tv("plex.tv", "/api/v2/pins/${pin.num("id")}", PLEX_APP).json().text("authToken")
+}
+
+test "signing in at plex.tv with a pin" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    // Whoever asks for one has to say which app they are.
+    assert plex_tv("plex.tv", "/api/v2/pins?strong=true", "Accept: application/json", "POST").status == 400
+    let a = plex_tv("plex.tv", "/api/v2/pins?strong=true", PLEX_APP, "POST")
+    assert a.status == 201
+    assert a.json().show("authToken | product") == "null | arrtery"
+    assert a.json().text("code").len() == 25
+    let pin = "/api/v2/pins/${a.json().num("id")}"
+    assert plex_tv("plex.tv", pin, PLEX_APP).json().is_null("authToken")
+    assert mock_set("signin", "{service: plex, who: rowan, code: '${a.json().text("code")}'}").whole() == json("{let_in: 1}").whole()
+    let token = plex_tv("plex.tv", pin, PLEX_APP).json().text("authToken")
+    assert plex_tv("plex.tv", "/api/v2/user", "Accept: application/json | X-Plex-Token: $token").json().text("username") == "rowanhale"
+    // Of the addresses that a server has the first is of the kind that does not answer from here. There usually is one.
+    let server = plex_tv("plex.tv", "/api/v2/resources?includeHttps=1", "Accept: application/json | X-Plex-Token: $token").json().at("0")
+    assert server.show("provides | owned | clientIdentifier") == "server | true | mock-plex-machine"
+    assert listed(server.rows("connections", "uri")) == listed(["http://192.0.2.10:32400", "http://127.0.0.1:${mock_port()}/plex"])
+    // A pin is good for half an hour.
+    advance_clock("29m")
+    assert plex_tv("plex.tv", pin, PLEX_APP).status == 200
+    advance_clock("61")
+    assert plex_tv("plex.tv", pin, PLEX_APP).status == 404
+    assert plex_tv("plex.tv", "/api/v2/user", "Accept: application/json | X-Plex-Token: old").status == 401
+} }
+
+test "plex.tv lists people in XML, and a watchlist in pages without the numbers of others" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    assert plex_tv("plex.tv", "/api/v2/friends").json().len("") == 4
+    // XML, whatever somebody asks for.
+    let users = xml_attrs(plex_tv("plex.tv", "/api/users").text(), "User", "username")
+    users.sort()
+    assert listed(users) == listed(["imke.osei", "mireledask", "sunnivapell", "teodorv"])
+
+    for t in ["copperwing", "paper-comets", "ice-factory"] { add_to_watchlist("rowan", t) }
+    let first = watchlist_page(0, 2).json().at("MediaContainer")
+    assert first.show("totalSize | size") == "3 | 2"
+    assert listed(first.rows("Metadata", "title")) == listed(["Children of the Ice Factory", "Paper Comets"])
+    assert !first.has("Metadata/0/Guid")
+    // Fifty are too many at once, and behind the last page there is not even an empty list.
+    assert watchlist_page(0, 50).status == 400
+    assert !watchlist_page(10, 20).json().has("MediaContainer/Metadata")
+    let whole = plex_tv("discover.provider.plex.tv", "/library/metadata/${first.text("Metadata/1/ratingKey")}").json()
+    assert whole.rows("MediaContainer/Metadata/0/Guid", "id").contains("tvdb://8900004")
+} }
+fn watchlist_page(from: u64, n: u64) -> Answer needs { Effects } { plex_tv("discover.provider.plex.tv", "/library/sections/watchlist/all?X-Plex-Container-Start=$from&X-Plex-Container-Size=$n") }
+
+test "the feed of a watchlist has not every number of everything" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    add_to_watchlist("mirele", "whale-post-office")
+    add_to_watchlist("mirele", "grandmother-moon")
+    let items = visit("/at/rss.plex.tv/mock-feed-friends?format=json").json()
+    assert items.at("items/0").show("title | category") == "Grandmother Versus the Moon (2024) | movie"
+    assert items.at("items/0/guids").encode().contains("tmdb://9000013")
+    assert items.len("items/1/guids") > 0
+    assert !items.at("items/1/guids").encode().contains("tmdb://")
+    // Without that word it is XML, and there an item has one.
+    let xml = visit("/at/rss.plex.tv/mock-feed-friends").text()
+    assert xml_text(xml_tag(xml, "item"), "guid") == "imdb://tt99000013"
+    assert visit("/at/rss.plex.tv/somebody-else").status == 404
+} }
+
+// ---- Jellyfin
+
+fn jelly(path: str, key: str = "mock-jellyfin-key") -> Json needs { Effects } {
+    let a = visit("/jellyfin$path", "Authorization: MediaBrowser Token=\"$key\"")
+    if a.status != 200 { wrong("Jellyfin answers $path with ${a.shortly()}") }
+    a.json()
+}
+
+test "the key of Jellyfin goes in two places, and in four more only where its owner allows that" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    assert visit("/jellyfin/System/Info/Public").json().text("ProductName") == "Jellyfin Server"
+    assert visit("/jellyfin/System/Info").status == 401
+    let key = "mock-jellyfin-key"
+    for allowed in [false, true] {
+        let _ = mock_set("library", "{old_keys: ${if allowed { 1u64 } else { 0 }}}")
+        for (query, headers, always) in [
+            ("", "Authorization: MediaBrowser Token=\"$key\"", true), ("?ApiKey=$key", "", true)
+            ("", "X-Emby-Token: $key", false), ("", "X-MediaBrowser-Token: $key", false), ("?api_key=$key", "", false), ("", "X-Emby-Authorization: MediaBrowser Token=\"$key\"", false)
+        ] {
+            let status = visit("/jellyfin/System/Info$query", headers).status
+            if status != (if always || allowed { 200u64 } else { 401 }) { wrong("a key as \"$query$headers\" is answered with $status, while the older ways are ${if allowed { "" } else { "not " }}allowed") }
+        }
+    }
+} }
+
+test "signing in at Jellyfin with a password, and with a code" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let app = "Authorization: MediaBrowser Client=\"arrtery\", Device=\"test\", DeviceId=\"1\", Version=\"0\""
+    assert submit("/jellyfin/Users/AuthenticateByName", "{Username: rowanhale, Pw: wrong}", app).status == 401
+    let token = submit("/jellyfin/Users/AuthenticateByName", "{Username: rowanhale, Pw: 'mock-password'}", app).json().text("AccessToken")
+    assert jelly("/Users/Me", token).text("Name") == "rowanhale"
+    let quick = submit("/jellyfin/QuickConnect/Initiate", "").json()
+    let look = "/jellyfin/QuickConnect/Connect?secret=${in_url(quick.text("Secret"))}"
+    assert !visit(look).json().is("Authenticated")
+    let _ = mock_set("signin", "{service: jellyfin, who: imke, code: '${quick.text("Code")}'}")
+    assert visit(look).json().is("Authenticated")
+    assert submit("/jellyfin/Users/AuthenticateWithQuickConnect", "{Secret: ${quoted(quick.text("Secret"))}}").json().text("User/Name") == "imke.osei"
+} }
+
+test "Jellyfin counts in ticks, lists people who watch nothing, and says no more than it was asked" { provide { TestEnv.Set } {
+    media_there()
+    let _ = watch("server: jellyfin, who: sunniva, unit: 'kettle-and-co/s01e02', at: 90, delivery: convert")
+    let all = jelly("/Sessions").all("")
+    assert all.len() == 2
+    let playing = all.filter({ s => s.has("NowPlayingItem") })
+    assert playing.len() == 1
+    let s = playing[0].clone()
+    // Ten million to the second.
+    assert s.show("UserName | PlayState/PositionTicks | PlayState/PlayMethod") == "sunnivapell | 900000000 | Transcode"
+    assert s.at("NowPlayingItem").show("Type | SeriesName | ParentIndexNumber | IndexNumber | RunTimeTicks") == "Episode | Kettle & Co. | 1 | 2 | 16800000000"
+    // Seven digits behind the second, one more than most programs can read.
+    let at = s.text("LastActivityDate")
+    assert at.starts_with("2026-12-24T18:00:")
+    assert at.len() == 28
+    assert at.ends_with("Z")
+
+    let films_there = "/Items?recursive=true&includeItemTypes=Movie"
+    let plain = jelly(films_there)
+    assert plain.num("TotalRecordCount") == 4
+    assert !plain.has("Items/0/Path")
+    let full = jelly("$films_there&fields=Path,ProviderIds&limit=1")
+    assert full.len("Items") == 1
+    assert full.num("TotalRecordCount") == 4
+    assert full.text("Items/0/Path").starts_with(films())
+    assert full.has("Items/0/ProviderIds/Tmdb")
+    // Whoever does not say "recursive" gets the libraries and nothing in them.
+    let top = jelly("/Items").rows("Items", "Type")
+    assert top.len() > 0
+    assert top.all({ t => t == "CollectionFolder" })
+    let show = jelly("/Items?recursive=true&includeItemTypes=Series&searchTerm=kettle")
+    assert show.len("Items") == 1
+    let one = jelly("/Items?recursive=true&includeItemTypes=Episode&parentIndexNumber=2&indexNumber=3&parentId=${show.text("Items/0/Id")}")
+    assert listed(one.rows("Items", "SeriesName | ParentIndexNumber | IndexNumber")) == listed(["Kettle & Co. | 2 | 3"])
+    let outro = jelly("/MediaSegments/${one.text("Items/0/Id")}?includeSegmentTypes=Outro")
+    assert listed(outro.rows("Items", "Type | StartTicks")) == listed(["Outro | ${one.num("Items/0/RunTimeTicks") * 19 / 20}"])
+    // What came last is first where somebody asks for that.
+    advance_clock("1h")
+    let _ = mock_set("shelve", "{folder: ${quoted(films())}, titles: [copperwing]}")
+    // Another look at the same folders. Whoever names them anew has everything come at once.
+    let _ = mock_set("library", "{scan: true}")
+    assert listed(jelly("$films_there&sortBy=DateCreated&sortOrder=Descending&limit=1").rows("Items", "Name")) == listed(["Copperwing"])
+} }

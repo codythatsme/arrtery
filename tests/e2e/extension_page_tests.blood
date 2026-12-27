@@ -1,0 +1,78 @@
+/// docs/extensions.md, followed to the letter in a copy of arrtery: its files, its lines, its test, and then a doorbell that is
+/// connected and rings in the mock server.
+namespace tests
+
+/// A copy of all that is needed to build arrtery.
+fn copy_of_arrtery() -> str needs { Effects } {
+    let at = "${folder()}/copy"
+    mkdir(at)
+    for name in ["server", "tools", "docs", "tests", "workspace.blood", "package.lock", "dev"] { let _ = run_well(program(["cp", "-R", "${root()}/$name", "$at/$name"], [])) }
+    at
+}
+/// What Blood remembers from one build to the next is a gigabyte or two. It is kept with that of the other tests, and not in
+/// the folder of this one, which is in memory on many machines.
+fn its_store() -> str needs { Effects } { "${root()}/.dev/blood-extension" }
+
+/// What somebody types who stands in the copy.
+fn types_in(copy: str, words: [str]) -> str needs { Effects } {
+    let c = std.sys.command(words[0])
+    for w in words[1..] { c.args.push(w.clone()) }
+    c.cwd = copy.clone()
+    let env: Vec<str> = ["NO_COLOR=1", "BLOOD_CALLS=off"]
+    for (k, v) in std.sys.Env.vars() { if !["NO_COLOR", "BLOOD_CALLS", "ARRTERY_IN_SLOT"].any({ x => x == k }) { env.push("$k=$v") } }
+    c.env = .Some(env)
+    let r = run_for(900, c)
+    if r.code != 0 { wrong("${std.text.join(words.to_vec(), " ")} ended with ${r.code}:\n${last_part(r.said())}") }
+    r.said()
+}
+/// A compiler says at the end what is wrong.
+fn last_part(said: str) -> str {
+    let lines = said.lines()
+    let from = if lines.len() > 60 { lines.len() - 60 } else { 0 }
+    std.text.join(lines[from..].to_vec(), "\n")
+}
+/// What stands in the page between each of these and the next `end`.
+fn in_the_page(page: str, start: str, end: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in page.split(start)[1..] { out.push(part.split(end)[0].clone()) }
+    out
+}
+
+test "whoever follows the page about extensions has a doorbell that rings" { provide { TestEnv.Set } {
+    // Once it has run, the mock server clears up after this test, however it ends.
+    arrtery()
+    let _ = Server.stop()
+    let page = read_text("${root()}/docs/extensions.md")
+    let copy = copy_of_arrtery()
+    let files = in_the_page(page, "\n`server/extensions/doorbell/", "\n```\n")
+    assert files.len() == 3
+    mkdir("$copy/server/extensions/doorbell")
+    for f in files {
+        let parts = f.split("`:\n\n```blood\n")
+        write_text("$copy/server/extensions/doorbell/${parts[0]}", "${parts[1]}\n")
+    }
+    let lines = in_the_page(page, "\n```diff\n", "\n```\n")
+    assert lines.len() == 4
+    for i in 0..4u64 {
+        let file = if i < 3 { "$copy/server/app/extensions.blood" } else { "$copy/server/app/package.blood" }
+        let there = lines[i].lines()[0].trim()
+        let new = lines[i].lines()[1][1..]
+        let text = read_text(file)
+        if text.split(there).len() != 2 { wrong("${name_of(file)} has this line ${text.split(there).len() - 1} times, and the page says to write behind it:\n$there") }
+        write_text(file, text.replace(there, "$there\n$new"))
+    }
+    let _ = types_in(copy, ["python3", "tools/rules.py", "packages", "words", "cuts"])
+    let tried = types_in(copy, ["./dev", "slot", "blood", "--db", its_store(), "test", "doorbell"])
+    if !tried.contains(" passed=") || tried.contains(" passed=0 ") { wrong("its own tests did not run:\n${last_part(tried)}") }
+    mkdir("$copy/out")
+    let _ = types_in(copy, ["./dev", "slot", "blood", "--db", its_store(), "build", "app.dev.main", "--dev", "-o", "out/arrtery"])
+    Server.is("$copy/out/arrtery")
+    Server.start()
+    owner()
+    // What is not needed is folded away, and arrtery puts something of its own there.
+    let form = get("/api/parts").those("parts/[name=Doorbell]/settings", "needed")
+    assert listed(each_shown(form, "key")) == listed(["address", "key"])
+    let tried_out = post("/api/connections/try", "{part: doorbell, settings: {address: '${mock_address()}/hook/doorbell', key: x}}")
+    if !tried_out.is("ok") { wrong("the doorbell could not be reached: ${tried_out.encode()}") }
+    assert listed(each_shown(asked("hook", ""), "path | body")) == listed(["/doorbell/say | arrtery can reach you"])
+} }

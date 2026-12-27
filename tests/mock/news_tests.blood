@@ -1,0 +1,595 @@
+/// The mock news servers: RFC 3977 and 4643, articles that hold together, and everything that goes wrong with them. The
+/// encrypted line is tested where arrtery uses it, and what lies in the archives in server/shared/unpack.
+namespace tests
+
+/// A still mock server in which articles come as fast as they can.
+fn quick_news() needs { Effects } {
+    start_stopped_mock()
+    let _ = mock_set("news", "{seconds: 0}")
+}
+
+/// Just enough of a client to look at what comes.
+struct Newsreader { line: u64, heard: Vec<u8> = [], at: u64 = 0, gone: bool = false, greeting: str = "", let_in: str = "" }
+
+/// Somebody at the door of "news" or "news2", signed in unless told otherwise.
+fn at_news(server: str = "news", sign_in: bool = true) -> Newsreader needs { Effects } {
+    let about = mock("news").at(server)
+    let r = Newsreader { line: TestEnv.dial(about.num("port").to_u16()) }
+    // One that goes away may do so before anybody has come in.
+    if r.line == 0 { r.gone = true } else { r.greeting = r.hear() }
+    if sign_in && !r.gone {
+        let _ = r.ask("AUTHINFO USER ${about.text("name")}")
+        r.let_in = r.ask("AUTHINFO PASS ${about.text("password")}")
+    }
+    r
+}
+fn Newsreader.send(r: Newsreader, lines: [str]) needs { Effects } {
+    say(r.line, std.bytes.of_str(std.text.join(lines.to_vec().map({ l => "$l\r\n" }), "")), std.sys.Clock.now() + 10_000_000_000)
+}
+/// Everything up to these bytes, which go too. When they hang up before, or nothing comes for so long, there is nothing.
+fn Newsreader.until(mut r: Newsreader, mark: [u8], ms: u64 = 10_000) -> Option<Vec<u8>> needs { Effects } {
+    let end = tick() + ms
+    let from = r.at
+    loop {
+        while from + mark.len() <= r.heard.len() {
+            if r.heard.view_of()[from..from + mark.len()] == mark {
+                let out = r.heard.view_of()[r.at..from].to_vec()
+                r.at = from + mark.len()
+                return .Some(out)
+            }
+            from += 1
+        }
+        if r.gone || tick() > end { return .None }
+        match TestEnv.take(r.line, 1_048_576) {
+            .Some(more) => if more.len() == 0 { rest(1) } else {
+                // What was read is let go now and then, so that a long talk stays quick.
+                r.heard = r.heard.view_of()[r.at..].to_vec()
+                from -= r.at
+                r.at = 0
+                r.heard.append_copy(more)
+            }
+            .None => r.gone = true
+        }
+    }
+}
+/// One line, or "" when they have hung up.
+fn Newsreader.hear(mut r: Newsreader) -> str needs { Effects } {
+    if r.until(std.bytes.of_str("\r\n").view_of()) is .Some(l) { return std.text.from_utf8_lossy(l.view_of()) }
+    if !r.gone { give_up("the news server says nothing for ten seconds") }
+    ""
+}
+fn Newsreader.ask(mut r: Newsreader, line: str) -> str needs { Effects } { r.send([line.clone()]); r.hear() }
+/// The three digits with which it answers.
+fn Newsreader.code(mut r: Newsreader, line: str) -> str needs { Effects } { let said = r.ask(line); if said.len() < 3 { said } else { said[0..3].clone() } }
+/// What comes after the first line, with its dots put right.
+fn Newsreader.block(mut r: Newsreader) -> Vec<u8> needs { Effects } {
+    // An empty one has only its dot.
+    while r.heard.len() - r.at < 3 && !r.gone { let _ = r.until(std.bytes.of_str("\0never").view_of(), 1) }
+    if r.heard.len() - r.at >= 3 && std.text.from_utf8_lossy(r.heard.view_of()[r.at..r.at + 3]) == ".\r\n" { r.at += 3; return [] }
+    let all = r.until(std.bytes.of_str("\r\n.\r\n").view_of()) ?? { give_up("an article without an end"); [] }
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i] == '.' && (i == 0 || (i > 1 && all[i - 1] == '\n' && all[i - 2] == '\r')) && i + 1 < all.len() && all[i + 1] == '.' { i += 1 }
+        out.push(all[i])
+        i += 1
+    }
+    out
+}
+/// The article, or nothing and what was said instead.
+fn Newsreader.body(mut r: Newsreader, id: str) -> (Vec<u8>, str) needs { Effects } {
+    let said = r.ask("BODY <$id>")
+    if said.starts_with("222") { (r.block(), "") } else { ([], said) }
+}
+/// Which of these are there: "+" for each that is, "-" for each that is not.
+fn Newsreader.has(mut r: Newsreader, ids: Vec<str>) -> str needs { Effects } {
+    r.send(ids.map({ i => "STAT <$i>" }).view_of())
+    let out = ""
+    for _ in ids { out.push(if r.hear().starts_with("223") { "+" } else { "-" }) }
+    out
+}
+
+/// What somebody hears who comes only for that.
+fn there_at(server: str, ids: Vec<str>) -> str needs { Effects } {
+    let r = at_news(server)
+    let out = r.has(ids)
+    TestEnv.hang_up(r.line)
+    out
+}
+
+// ---- an article
+
+/// What one yEnc article has in it, as http://www.yenc.org/yenc-draft.1.3.txt says.
+struct Uncoded { name: str, size: u64, at: u64, data: Vec<u8>, fits: bool }
+fn yenc_word(line: str, name: str) -> str { (line.split(" $name=").get_cloned(1) ?? "").split(" ")[0].clone() }
+fn yenc_number(line: str, name: str) -> u64 needs { Effects } { std.num.parse_u64(yenc_word(line, name)) ?? { give_up("no $name in $line"); 0 } }
+/// The numbers of its lines go from the first byte of each to behind its last.
+fn lines_of(a: Vec<u8>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for i in 0..a.len() { if a[i] == '\n' && i > 0 && a[i - 1] == '\r' { out.push((from, i - 1)); from = i + 1 } }
+    out.push((from, a.len()))
+    out
+}
+fn uncoded(a: Vec<u8>) -> Uncoded needs { Effects } {
+    let lines = lines_of(a)
+    if lines.len() < 4 { give_up("that is no article: ${std.text.from_utf8_lossy(a.view_of())}") }
+    let line = lines.map({ l => if l.0 == lines[0].0 || l.0 == lines[1].0 || l.0 == lines[lines.len() - 1].0 { std.text.from_utf8_lossy(a.view_of()[l.0..l.1]) } else { "" } })
+    let (begin, part, end) = (line[0].clone(), line[1].clone(), line[line.len() - 1].clone())
+    if !(begin.starts_with("=ybegin ") && part.starts_with("=ypart ") && end.starts_with("=yend ")) { give_up("that is not yEnc: $begin / $part / $end") }
+    let data: Vec<u8> = []
+    for n in 2..lines.len() - 1 {
+        let (from, to) = lines[n]
+        // A letter that means something else may be the last of a line, and then the line is one longer.
+        if n < lines.len() - 2 && !(to - from is 128 | 129) { give_up("line $n of an article has ${to - from} letters, and only the last may have fewer than 128") }
+        let i = from
+        while i < to {
+            let b = a[i].to_u32()
+            if b == 61 { i += 1; b = a[i].to_u32() + 192 }
+            data.push(((b + 214) % 256).to_u8())
+            i += 1
+        }
+    }
+    let (first, last) = (yenc_number(part, "begin"), yenc_number(part, "end"))
+    if data.len() != yenc_number(end, "size") || data.len() != last + 1 - first { give_up("an article has ${data.len()} bytes in it, and says: $part, $end") }
+    let fits = yenc_word(end, "pcrc32") == hex8(std.hash.crc32(data.view_of()))
+    Uncoded { name: begin.split(" name=")[1].clone(), size: yenc_number(begin, "size"), at: first - 1, fits, data: move data }
+}
+fn hex8(n: u32) -> str { std.enc.hex_str([((n >> 24) & 255).to_u8(), ((n >> 16) & 255).to_u8(), ((n >> 8) & 255).to_u8(), (n & 255).to_u8()]) }
+
+// ---- a post
+
+struct Listed { subject: str, ids: Vec<str>, bytes: i64 }
+struct Posted { id: str, name: str, bytes: i64, nzb: str, inside: Json, files: Vec<Listed> }
+/// Everything that is known of a post. `change` is what is done to it before: by itself it is a zip, for that is what
+/// others can open too.
+fn news_post(words: str, change: str = "{box: zip}") -> Posted needs { Effects } {
+    let about = mock("posts?words=${in_url(words)}").at("0")
+    let id = about.text("id")
+    if change != "" { let _ = mock_set("posts/$id", change) }
+    let p = mock("posts/$id?nzb=1").at("0")
+    let files = xml_tags(p.text("nzb"), "file").map({ f => listed_file(f) })
+    Posted { id, name: p.text("name"), bytes: p.num("bytes"), nzb: p.text("nzb"), inside: p.at("inside"), files: move files }
+}
+fn listed_file(f: str) -> Listed {
+    let ids: Vec<str> = []
+    let bytes: i64 = 0
+    for s in xml_tags(f, "segment") { ids.push(xml_text(s, "segment")); bytes += std.num.parse_i64(xml_attr(s, "bytes")) ?? 0 }
+    Listed { subject: xml_attr(f, "subject"), ids, bytes }
+}
+fn is_for_mending(f: Listed) -> bool { f.subject.contains(".par2") }
+/// The ids of all that is in it, without what is there to mend it.
+fn Posted.ids(p: Posted) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in p.files { if !is_for_mending(f) { for i in f.ids { out.push(i.clone()) } } }
+    out
+}
+/// Fetches all of its files, those for mending only when asked to. The checksum of every article has to fit.
+fn Posted.fetched(p: Posted, mut r: Newsreader, all: bool = false) -> Vec<(str, Vec<u8>)> needs { Effects } {
+    let out: Vec<(str, Vec<u8>)> = []
+    for f in p.files {
+        if is_for_mending(f) && !all { continue }
+        let whole: Vec<u8> = []
+        let name = ""
+        r.send(f.ids.map({ i => "BODY <$i>" }).view_of())
+        for id in f.ids {
+            let said = r.hear()
+            if !said.starts_with("222") { give_up("$id: $said") }
+            let a = uncoded(r.block())
+            if !a.fits { give_up("the checksum of $id does not fit") }
+            // They are listed in the order in which they belong, so each begins where the last one ended.
+            if a.at != whole.len() { give_up("$id begins at ${a.at}, and the ones before it have ${whole.len()} bytes") }
+            name = a.name.clone()
+            whole.append_copy(a.data)
+            if id == f.ids[f.ids.len() - 1] && a.size != whole.len() { give_up("$name should have ${a.size} bytes, and has ${whole.len()}") }
+        }
+        out.push((name, move whole))
+    }
+    out
+}
+/// The same for whoever comes only for that.
+fn Posted.fetched_alone(p: Posted, all: bool = false) -> Vec<(str, Vec<u8>)> needs { Effects } {
+    let r = at_news()
+    let got = p.fetched(mut r, all)
+    TestEnv.hang_up(r.line)
+    got
+}
+/// What a reader of zips that is not ours says is in one: the MD5 of each file by its name, or what it could not read.
+fn zip_opened(bytes: Vec<u8>) -> Json needs { Effects } {
+    write("${folder()}/post.zip", bytes)
+    json(mock_inside(r#"
+import hashlib, json, zipfile
+out = {}
+with zipfile.ZipFile(sys.argv[1] + "/post.zip") as z:
+    for n in z.namelist():
+        try: out[n] = hashlib.md5(z.read(n)).hexdigest()
+        except Exception as e: out[n] = type(e).__name__
+print(json.dumps(out))
+"#))
+}
+const HARBR: str = "copperwing 1080p web-dl harbr"
+
+// ---- speaking
+
+test "a news server greets, lets in who knows the password, and says what it does not know" { provide { TestEnv.Set } {
+    quick_news()
+    let r = at_news("news", false)
+    assert r.greeting.starts_with("200 ")
+    assert r.code("CAPABILITIES") == "101"
+    let can = std.text.from_utf8_lossy(r.block().view_of()).split("\r\n")
+    assert can.get_cloned(0) == .Some("VERSION 2")
+    assert can.get_cloned(1) == .Some("READER")
+    assert r.ask("DATE") == "111 20261224180000"
+    for (line, code) in [
+        ("BODY <a@b>", "480"), ("AUTHINFO PASS x", "482"), ("AUTHINFO USER reader", "381"), ("AUTHINFO PASS wrong", "481"), ("AUTHINFO PASS again", "482")
+        ("AUTHINFO USER reader", "381"), ("AUTHINFO PASS mock-news-password", "281"), ("MODE READER", "200"), ("GROUP alt.binaries.example", "211"), ("GROUP alt.nothing", "411")
+        ("XWHAT", "500"), ("QUIT", "205")
+    ] {
+        let said = r.ask(line)
+        if !said.starts_with("$code ") { wrong("the news server answers $line with $said, not with $code") }
+    }
+    assert mock("requests?service=news&unknown=1").rows("", "method").contains("XWHAT")
+    assert !mock("requests?service=news").encode().contains("mock-news-password")
+} }
+
+test "a news server answers many questions in their order" { provide { TestEnv.Set } {
+    quick_news()
+    let ids = news_post(HARBR).ids()
+    let r = at_news()
+    let lines = ["STAT <${ids[0]}>", "BODY <${ids[0]}>", "BODY <nobody@mock.example>", "HEAD <${ids[1]}>", "ARTICLE <${ids[2]}>"].to_vec()
+    for _ in 0..200 { for i in 0u64..6 { lines.push("STAT <${ids[i]}>") } }
+    r.send(lines.view_of())
+    assert r.hear() == "223 0 <${ids[0]}>"
+    assert r.hear().starts_with("222")
+    assert uncoded(r.block()).at == 0
+    assert r.hear().starts_with("430")
+    assert r.hear().starts_with("221")
+    assert std.text.from_utf8_lossy(r.block().view_of()).contains("Message-ID: <${ids[1]}>")
+    assert r.hear().starts_with("220")
+    let article = r.block()
+    let body = after_head(article.view_of(), 0)
+    assert std.text.from_utf8_lossy(article.view_of()[0..body]).contains("Newsgroups: alt.binaries.example\r\n")
+    assert uncoded(article.view_of()[body..].to_vec()).at > 0
+    for n in 0u64..1200 {
+        let said = r.hear()
+        if said != "223 0 <${ids[n % 6]}>" { give_up("the answer $n of 1200 is $said") }
+    }
+} }
+
+// ---- what is in it
+
+test "a post on the news servers is whole, and it is known how much of it was fetched" { provide { TestEnv.Set } {
+    quick_news()
+    let p = news_post("two moons 1080p web-dl harbr")
+    // Both the site and the list say the same, and it is what a film would have.
+    assert p.files.filter({ f => !is_for_mending(f) }).fold(0i64, { n, f => n + f.bytes }) == p.bytes
+    assert p.bytes > 1_000_000_000
+    let got = p.fetched_alone()
+    assert got.len() == 1
+    assert got[0].0.ends_with(".zip")
+    assert p.inside.names("").len() > 0
+    assert zip_opened(got[0].1.clone()).whole() == p.inside.whole()
+
+    let ids = p.ids()
+    let given = json("{of: ${ids.len()}, articles: ${ids.len()}, again: 0, anew: 0}")
+    assert ids.len() == 24
+    assert mock("news").at("given/${p.name}").whole() == given.whole()
+    // A half of it after each of two ends is what was lost there. All of it in one go is somebody who began anew.
+    for (from, to, again, anew) in [(0u64, 12u64, 12i64, 0i64), (12, 24, 24, 0), (0, 24, 48, 1)] {
+        let _ = eventually("everybody to have left", 5) { => mock("news").num("news/open") == 0 }
+        let r = at_news()
+        for i in from..to { let _ = r.body(ids[i]) }
+        TestEnv.hang_up(r.line)
+        if mock("news").at("given/${p.name}").show("again | anew") != "$again | $anew" { wrong("after the articles from $from to $to came once more it says ${mock("news").at("given/${p.name}").encode()}") }
+    }
+} }
+
+test "every group packs its posts in its own way" { provide { TestEnv.Set } {
+    quick_news()
+    let r = at_news()
+    for (words, second, begins) in [("two moons 2160p web-dl harbr", ".part02.rar", "526172211a070100"), ("two moons 1080p bluray lantrn", ".r00", "526172211a0700"), ("copperwing x265 crumb", ".7z.002", "377abcaf271c")] {
+        let p = news_post(words, "")
+        let got = p.fetched(mut r)
+        if got.len() <= 10 { wrong("${p.name} has only ${got.len()} files") }
+        if !std.enc.hex_str(got[0].1.view_of()[0..8]).starts_with(begins) { wrong("${p.name} begins with ${std.enc.hex_str(got[0].1.view_of()[0..8])}, not with $begins") }
+        if !got[1].0.ends_with(second) { wrong("the second file of ${p.name} is ${got[1].0}, and should end in $second") }
+        for (name, _) in got { if !name.starts_with(p.name) { wrong("${p.name} has a file called $name") } }
+    }
+    let plain = news_post("tansu 1080p", "").fetched(mut r)
+    assert plain.len() == 1
+    assert plain[0].0.ends_with(".mkv")
+    assert std.enc.hex_str(plain[0].1.view_of()[0..4]) == "1a45dfa3"
+    // One kind of archive has everything in it as it was, and another really packs it.
+    let film = std.enc.base64_decode_vec(mock("posts/${news_post(HARBR).id}?video=1").text("0/video"), .Standard) ?? []
+    let some = film.view_of()[5000..5100].to_vec()
+    for (kind, as_it_is) in [("7z", true), ("7z-packed", false)] {
+        let all: Vec<u8> = []
+        for (_, bytes) in news_post(HARBR, "{box: '$kind'}").fetched(mut r) { all.append_copy(bytes) }
+        if holds(all.view_of(), some.view_of()) != as_it_is { wrong("a piece of the film should${if as_it_is { "" } else { " not" }} be found in a post packed as $kind") }
+    }
+} }
+fn holds(all: [u8], piece: [u8]) -> bool {
+    let i: u64 = 0
+    while i + piece.len() <= all.len() {
+        if all[i] == piece[0] && all[i..i + piece.len()] == piece { return true }
+        i += 1
+    }
+    false
+}
+
+test "a group that hides every name hides it in its list and in every article" { provide { TestEnv.Set } {
+    quick_news()
+    let p = news_post("slow thunder 2013 mossy")
+    // Nobody can tell which files are there for mending, so the size is that of all.
+    assert p.files.fold(0i64, { n, f => n + f.bytes }) == p.bytes
+    let got = p.fetched_alone(true)
+    let said = [p.nzb[p.nzb.find("<file") ?? 0..].clone()].to_vec()
+    for (name, _) in got { said.push(name.clone()) }
+    for s in said { for word in ["Thunder", ".zip", "par2"] { if s.contains(word) { wrong("$word can be read in ${cut_at(s, 300)}") } } }
+    assert std.enc.hex_str(got[0].1.view_of()[0..4]) == "504b0304"
+} }
+
+test "the list, the site or nobody says the password of a post" { provide { TestEnv.Set } {
+    quick_news()
+    for (change, in_list, at_site) in [
+        ("{box: zip, password: sesame, tells: nzb}", "sesame", "1")
+        ("{box: zip, password: sesame, tells: site}", "", "sesame")
+        ("{box: zip, password: sesame, tells: nzb, trouble: locked}", "", "1")
+    ] {
+        let p = news_post(HARBR, change)
+        let word = xml_tags(p.nzb, "meta").filter({ m => xml_attr(m, "type") == "password" }).map({ m => xml_text(m, "meta") })
+        let item = last_of(listed_at(HARBOUR, "t=search&q=${in_url(p.name)}"))
+        let site = said_of(item, "password")
+        if std.text.join(word, " ") != in_list || site != [at_site.clone()] { wrong("with $change the list says ${std.text.join(word, " ")} and the site ${std.text.join(site, " ")}, not \"$in_list\" and $at_site") }
+        let inside = zip_opened(p.fetched_alone()[0].1.clone())
+        assert inside.names("").len() > 0
+        // That is how the reader of zips says that it needs a password, or that it knows no way to use one.
+        if !inside.all("").all({ x => x.text("") is "RuntimeError" | "NotImplementedError" }) { wrong("with $change it should take a password to read this: ${inside.encode()}") }
+    }
+} }
+
+test "a post that is really as large as it says is made while it is sent" { provide { TestEnv.Set } {
+    quick_news()
+    let _ = mock_set("posts/new", "{name: 'Copperwing.2025.1080p.WEB.H264-WHOLE', title: copperwing, group: WHOLE, bytes: 12000000, whole: 1}")
+    let p = news_post("copperwing whole", "")
+    assert p.ids().len() == 17
+    let got = p.fetched_alone()
+    assert got.len() == 1
+    assert got[0].0 == "Copperwing.2025.1080p.WEB.H264-WHOLE.mkv"
+    let film = got[0].1.view_of()
+    assert film.len() == 12_000_000
+    assert std.enc.hex_str(film[0..4]) == "1a45dfa3"
+    // Nothing makes it smaller, or a test of how fast something is would measure noughts.
+    assert std.compress.deflate.deflate_level(film[1_000_000..2_000_000], 1).len() > 990_000
+    // One element after the other up to the very end, as a player goes through it. The last is filling, and says how long it is.
+    let at: u64 = 200_000
+    while at < film.len() && film[at] != 0xEC { at += 1 }
+    assert at + 9 + (std.bytes.load_u64_be(film, at + 1) & 0xFF_FFFF_FFFF_FFFF) == film.len()
+} }
+
+// ---- what goes wrong with articles
+
+/// Of 24 articles the first `n`, as `has` tells it.
+fn first_ones(n: u64) -> str { "${"+".repeat(n)}${"-".repeat(24 - n)}" }
+test "articles are missing for good, at one server, or in a row" { provide { TestEnv.Set } {
+    quick_news()
+    let p = news_post(HARBR)
+    let ids = p.ids()
+    let (all, dead) = ("+".repeat(24), first_ones(9))
+    let _ = mock_set("articles/${p.id}", "{lacks: 5, server: news}")
+    let there = there_at("news", ids)
+    assert there.len() == 24
+    assert there.replace("+", "") == "-----"
+    assert there_at("news2", ids) == all
+    let _ = mock_set("articles/${p.id}", "{fine: 1, lacks: '25%', row: 1}")
+    there = there_at("news", ids)
+    assert there.contains("------")
+    assert there.replace("+", "") == "------"
+    assert there_at("news2", ids) == there
+    // Of a dead one the first third is still there, which is why nobody notices at once.
+    let _ = mock_set("articles/${p.id}", "{fine: 1}")
+    let _ = mock_set("posts/${p.id}", "{trouble: dead}")
+    for server in ["news", "news2"] {
+        let left = there_at(server, ids)
+        if left != dead { wrong("of a dead post $server has $left, not $dead") }
+    }
+} }
+
+test "articles are damaged, and their checksum says so or does not" { provide { TestEnv.Set } {
+    quick_news()
+    let p = news_post(HARBR)
+    let ids = p.ids()
+    for (server, crc, wrong_there) in [("all", "right", 0u64), ("all", "wrong", 3), ("news2", "right", 0), ("news2", "wrong", 0)] {
+        let _ = mock_set("articles/${p.id}", "{fine: 1}")
+        let good = articles_of(ids)
+        let _ = mock_set("articles/${p.id}", "{spoil: 3, crc: $crc, server: '$server'}")
+        let now = articles_of(ids)
+        let (other, misfits) = (differing(good, now), now.filter({ a => !a.fits }).len())
+        // One of the servers has them as they were when only the other one is meant.
+        let should: u64 = if server == "all" { 3 } else { 0 }
+        if other != should || misfits != wrong_there { wrong("with a checksum that is $crc at $server, $other articles are others than before and $misfits do not fit their checksum, not $should and $wrong_there") }
+    }
+    let _ = mock_set("articles/${p.id}", "{fine: 1}")
+    // What cannot be mended looks well until it is opened.
+    let broken = zip_opened(news_post(HARBR, "{box: zip, trouble: damaged}").fetched_alone()[0].1.clone())
+    assert broken.all("").any({ x => x.text("") == "BadZipFile" })
+} }
+/// Each of them as the first server has it now.
+fn articles_of(ids: Vec<str>) -> Vec<Uncoded> needs { Effects } {
+    let r = at_news()
+    let out: Vec<Uncoded> = []
+    for i in ids {
+        let (a, said) = r.body(i)
+        if said != "" { give_up("$i: $said") }
+        out.push(uncoded(a))
+    }
+    TestEnv.hang_up(r.line)
+    out
+}
+fn differing(a: Vec<Uncoded>, b: Vec<Uncoded>) -> u64 {
+    let n: u64 = 0
+    for i in 0..a.len() { if a[i].data != b[i].data { n += 1 } }
+    n
+}
+
+/// A post of its own group, that of its name.
+fn own_post(group: str, more: str) -> Posted needs { Effects } {
+    let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB.H264-$group", json("{group: $group, bytes: 5000000000}").with(more).encode())
+    news_post("copperwing ${std.text.lower(group)}")
+}
+
+test "a post is taken down while it is fetched, is refused, or has not arrived everywhere" { provide { TestEnv.Set } {
+    quick_news()
+    let r = at_news()
+    let brief = own_post("BRIEF", "{posted: '2026-12-01'}")
+    let _ = mock_set("articles/${brief.id}", "{gone_after: 10}")
+    let came = ""
+    let last = ""
+    for i in brief.ids() {
+        let (_, said) = r.body(i)
+        came.push(if said == "" { "+" } else { "-" })
+        last = said
+    }
+    assert came == first_ones(10)
+    assert last.starts_with("430")
+
+    // It says that it has them, and hands them to nobody. Other posts are none of this.
+    let p = news_post(HARBR)
+    let ids = p.ids()
+    let _ = mock_set("articles/${p.id}", "{refused: '502 temporarily unavailable'}")
+    assert r.body(ids[0]).1 == "502 temporarily unavailable"
+    assert r.has(ids) == "+".repeat(24)
+    assert r.body(news_post("slow thunder").ids()[0]).1 == ""
+    let _ = mock_set("articles/${p.id}", "{refused: none}")
+    assert r.body(ids[0]).1 == ""
+
+    let fresh = own_post("FRESH", "{}")
+    let _ = mock_set("articles/${fresh.id}", "{young: 10m}")
+    for (pass, here, there) in [("0m", 0u64, 0u64), ("5m", 16, 8), ("5m", 24, 16), ("10m", 24, 24)] {
+        advance_clock(pass)
+        for (server, n) in [("news", here), ("news2", there)] {
+            let has = there_at(server, fresh.ids())
+            // The first come first.
+            if has != first_ones(n) { wrong("another $pass later $server has $has of a young post, not the first $n") }
+        }
+    }
+} }
+
+// ---- what goes wrong with servers
+
+test "a news server has so many places, and one is paid by the byte" { provide { TestEnv.Set } {
+    quick_news()
+    let _ = mock_set("news", "{server: news2, limit: 2}")
+    let (a, b, c) = (at_news("news2"), at_news("news2"), at_news("news2"))
+    assert a.let_in.starts_with("281")
+    assert b.let_in.starts_with("281")
+    // That there is no place is said only to who has signed in, and then it hangs up.
+    assert c.let_in.starts_with("502")
+    assert c.ask("DATE") == ""
+    assert c.gone
+    TestEnv.hang_up(b.line)
+    let _ = eventually("a place to be free", 5) { => mock("news").num("news2/open") == 1 }
+    assert at_news("news2").let_in.starts_with("281")
+    assert mock("news").num("news2/most_open") == 2
+
+    let _ = mock_set("news", "{server: news2, limit: 20, allowance: 30000}")
+    let r = at_news("news2")
+    let ids = news_post(HARBR).ids()
+    let came: u64 = 0
+    for i in ids {
+        let (article, said) = r.body(i)
+        if article.len() == 0 { assert said == "502 Your block is used up"; break }
+        came += 1
+    }
+    if came == 0 || came >= ids.len() { wrong("the allowance should have run out in the middle, and $came of ${ids.len()} articles came") }
+    assert r.ask("DATE") == ""
+    assert at_news("news2").let_in == "502 Your block is used up"
+    assert at_news("news").let_in.starts_with("281")
+} }
+
+test "a news server refuses, goes away, breaks off or says nothing" { provide { TestEnv.Set } {
+    quick_news()
+    let ids = news_post(HARBR).ids()
+    let there = at_news()
+    trouble("news", "how: refuse")
+    assert at_news().let_in.starts_with("481")
+    // Who is in already hears it too.
+    assert there.ask("DATE").starts_with("481")
+    trouble("news", "how: busy")
+    assert at_news().let_in.starts_with("502")
+    trouble("news", "how: away")
+    let nobody = at_news()
+    assert nobody.greeting == ""
+    assert nobody.gone
+    trouble("news", "how: fine")
+
+    let _ = mock_set("news", "{server: news, cuts: 2}")
+    let r = at_news()
+    for n in 0u64..2 { assert r.body(ids[n]).1 == "" }
+    // The third comes to its middle, and they are gone.
+    r.send(["BODY <${ids[2]}>"])
+    assert r.hear().starts_with("222")
+    assert r.until(std.bytes.of_str("\r\n.\r\n").view_of()).is_none()
+    assert r.gone
+    assert r.heard.len() - r.at > 1000
+    let _ = mock_set("news", "{server: news, cuts: null}")
+
+    // Many let everybody in, and then say what is wrong each time they are asked for something.
+    let _ = mock_set("news", "{server: news, body: '502 Download limit reached', stat: '500 What?'}")
+    let one_more = at_news()
+    assert one_more.let_in.starts_with("281")
+    assert one_more.ask("BODY <${ids[0]}>") == "502 Download limit reached"
+    assert one_more.ask("STAT <${ids[0]}>") == "500 What?"
+    let _ = mock_set("news", "{server: news, body: none, stat: none}")
+    assert one_more.ask("STAT <${ids[0]}>").starts_with("223")
+    trouble("news", "how: hang")
+    one_more.send(["DATE"])
+    assert one_more.until(std.bytes.of_str("\r\n").view_of(), 300).is_none()
+    assert !one_more.gone
+} }
+
+// ---- how fast
+
+test "the line of a news server is as thin as somebody says, and shared" { provide { TestEnv.Set } {
+    quick_news()
+    let _ = mock_set("news", "{seconds: 24}")
+    let ids = news_post(HARBR).ids()
+    let end = std.bytes.of_str("\r\n.\r\n").view_of()
+    let (a, b) = (at_news(), at_news())
+    a.send(["BODY <${ids[0]}>"])
+    b.send(["BODY <${ids[1]}>"])
+    let _ = eventually("both to be asked for", 5) { => asked("news", ids[0].split(".")[0]).len() >= 2 }
+    rest(50)
+    // Each is a second long, and there are two: after a second both are half there, and after two whole.
+    let _ = mock_set("clock", "{advance: 1.2}")
+    assert a.until(end, 300).is_none()
+    if a.heard.len() - a.at < 3000 { wrong("after more than half of its time only ${a.heard.len() - a.at} bytes of an article are there") }
+    let _ = mock_set("clock", "{advance: 1}")
+    assert a.until(end).is_some()
+    assert b.until(end).is_some()
+    // It gets faster in the middle of something.
+    let _ = mock_set("news", "{seconds: 100000}")
+    a.send(["BODY <${ids[3]}>"])
+    assert a.until(end, 200).is_none()
+    let _ = mock_set("news", "{seconds: 0}")
+    assert a.until(end).is_some()
+    // An hour in which nobody asked for anything is good for nothing afterwards.
+    let _ = mock_set("news", "{seconds: 24}")
+    let _ = mock_set("clock", "{run: true}")
+    let _ = mock_set("clock", "{pace: 50}")
+    rest(400)
+    let _ = mock_set("clock", "{pace: 1}")
+    let _ = mock_set("clock", "{stop: true}")
+    let c = at_news()
+    c.send(["BODY <${ids[2]}>"])
+    assert c.until(end, 300).is_none()
+    // One in which they did is long enough for all of it.
+    let d = at_news()
+    d.send(ids.map({ i => "BODY <$i>" }).view_of())
+    rest(100)
+    advance_clock("1h")
+    for _ in ids {
+        assert d.hear().starts_with("222")
+        assert d.block().len() > 1000
+    }
+} }

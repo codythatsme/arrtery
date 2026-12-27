@@ -313,7 +313,10 @@ fn beside_nobody(o: Download, room: TitleFiles, units: Vec<UnitId>) needs { Disk
         let there = Disk.videos(at)
         for e in there.videos {
             let v = inside(at, e.path)
-            if room.files.any({ f => same_place(f.place, v) }) || !Library.is_new(v)? { continue }
+            if room.files.any({ f => same_place(f.place, v) }) { continue }
+            let new = Library.is_new(v)?
+            // It may have been recognised since `room` was read, and be the very same. The next look knows it.
+            if !new && !Library.room(o.title)?.files.any({ f => same_place(f.place, v) }) { continue }
             let other = false
             if title.name.kind == .Show {
                 let m = Names.read(o.title, if e.path == "" { name_of(h) } else { "${name_of(h)}/${e.path}" })?
@@ -322,7 +325,7 @@ fn beside_nobody(o: Download, room: TitleFiles, units: Vec<UnitId>) needs { Disk
                 if other && (settled || e.path == "" || rests != "") { continue }
             }
             // One that waits to be recognised was seen already.
-            if !Library.knows(v)? { Library.look_again(root)? }
+            if new && !Library.knows(v)? { Library.look_again(root)? }
                         fail arrtery.Problem { cause: .Storage, said: "${if other { "Same show" } else { "May be the same" }}: “${name_of(v.path)}”, new in ${if e.path == "" { "your folder" } else { "“$h”" }}, ${if rests == "" { "checking" } else { rests }}" }
         }
         // Whoever picked it knows.

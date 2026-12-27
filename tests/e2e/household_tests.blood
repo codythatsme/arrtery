@@ -1,0 +1,67 @@
+/// A library as people really have one: sixty films and twelve shows, named in every way there is. What arrtery takes each video for
+/// is compared with what it is.
+namespace tests
+
+/// Every video that arrtery knows, by its path, and what it takes it for: "copperwing" or "sable-junction/s01e02", in the mock server's words.
+fn taken_for() -> Vec<(str, str)> needs { Effects } {
+    let names: std.Map<str, str> = std.Map.new()
+    for t in mock("titles").all("") {
+        let by = if t.text("kind") == "film" { "tmdb" } else { "tvmaze" }
+        names.insert("$by ${t.text(by)}", t.text("key"))
+    }
+    let out: Vec<(str, str)> = []
+    for row in db_texts(sql"SELECT f.root || char(9) || f.path || char(9) || (SELECT group_concat(key || ' ' || value, char(10)) FROM ident WHERE title = f.title) || char(9) || coalesce((SELECT printf('/s%02de%02d', season, episode) FROM number WHERE unit = u.unit AND by = 'aired' AND t.kind = 'show'), '') FROM file f JOIN title t ON t.id = f.title JOIN file_unit u ON u.file = f.id") {
+        let part = row.split("\t")
+        let key = "nothing the mock server knows: ${part[2]}"
+        for id in part[2].lines() { if names.get_cloned(id) is .Some(k) { key = k } }
+        out.push(("${if part[0] == "tv" { tv() } else { films() }}/${part[1]}", "$key${part[3]}"))
+    }
+    out
+}
+
+test "everything in a household is what it is or is asked about" { provide { TestEnv.Set } {
+    arrtery()
+    let made = mock_set("mess", "{films: ${quoted(films())}, tv: ${quoted(tv())}}").at("made")
+    owner()
+    let _ = choose_folders()
+    let r = settled_within(120)
+    let is: std.Map<str, str> = std.Map.new()
+    for i in 0..made.len("") { is.insert(made.names("")[i].clone(), made.all("")[i].text("")) }
+    let known = taken_for()
+    assert known.len() > 200
+    let wrongly: Vec<str> = []
+    let left = made.names("")
+    for (path, key) in known {
+        let really = is.get_cloned(path) ?? "no video of theirs"
+        if really != key { wrongly.push("$path is $really, and not $key") }
+        left.retain { p => p != path }
+    }
+    if wrongly.len() > 0 { wrong(std.text.join(wrongly, "\n")) }
+    // What it does not know, nobody could: two films have that name, and the rest are somebody's own.
+    let media = "${folder()}/mock/media/"
+    let odd = left.map({ p => p.replace(media, "") })
+    odd.sort()
+    assert same(odd, [
+        "films/Harbour Nine/Harbour Nine.mkv", "films/Holiday 2019/beach day.mp4", "films/Holiday 2019/the boat.mp4", "films/Holiday 2019/uncle falls in.mp4", "films/untitled folder/final_v3_really.mp4",
+        "tv/Kettle & Co. (2009)/Season 02/the one with the tea cosy.mkv",
+    ])
+    let unclear = r.rows("unclear", "name | videos")
+    unclear.sort()
+    assert same(unclear, ["Harbour Nine | 1", "Holiday 2019 | 3", "untitled folder | 1"])
+    assert r.num("of") == made.len("").to_i64()
+    assert r.num("known") == (made.len("") - odd.len()).to_i64()
+    assert same(title("Kettle & Co.").rows("unsure/0/videos", "name"), ["Kettle & Co. (2009)/Season 02/the one with the tea cosy.mkv"])
+    assert same(r.rows("episodes", "title/title | videos"), ["Kettle & Co. | 1"])
+    // All of that was there already. What comes from now on is new.
+    let fresh = get("/api/overview").rows("fresh", "found")
+    assert fresh.len() > 0
+    assert fresh.all({ f => f == "true" })
+    let _ = shelve(films(), "[marrow-and-tin]", "film")
+    advance_clock("1m")
+    look_now()
+    let _ = eventually("the new film", 20) { => fresh_ones() }
+    assert same(fresh_ones(), ["Marrow & Tin"])
+    no_strangers()
+} }
+/// What came since arrtery knows the folders, and was not found in them.
+fn fresh_ones() -> Vec<str> needs { Effects } { get("/api/overview").those("fresh", "found=false").map({ f => f.text("title/title") }) }
