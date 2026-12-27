@@ -75,6 +75,13 @@ test "whatever a person has set up in SABnzbd is noticed, and nobody loses a fil
             // A script that always fails, and settings that may not be changed.
             mock.tell(base, "sab", "{\"script_fails\": 1, \"locked\": 1}")?
             provide { Sabnzbd(with(config, "category", "elsewhere")) } {
+                let blocked = try { arrtery.Downloader.put(download_of(base, "k3-4", .Good)?)?; false } catch {
+                    arrtery.Problem { cause: .Setup, .. } => true
+                    _ => ?
+                }
+                assert blocked
+            }
+            provide { Sabnzbd(config) } {
                 arrtery.Downloader.put(download_of(base, "k3-4", .Good)?)?
                 assert end_of_job(base, "k3-4")? == .Done && handed("k3-4").contains("FileAccess.Yours")
                 assert arrtery.Downloader.look()?.hints.any({ h => h.contains("script") })
