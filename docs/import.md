@@ -1,0 +1,35 @@
+# Import during setup
+
+Each step still works without connecting an app. An import takes a snapshot. Later changes in Sonarr or Radarr do not sync.
+
+| Step | Choices |
+| --- | --- |
+| Folders | Import shows from Sonarr, films from Radarr, or both. Select one source folder per kind and confirm the corresponding path on this server. Choose titles alone or include tracking. |
+| Search sites | Select individual Usenet or torrent sites through Prowlarr. Leave Prowlarr running while using those sites. |
+| Downloader | Review a compatible downloader from Sonarr or Radarr. Confirm the account, credentials and finished folder. |
+| Quality | Keep each title’s assigned resolutions or use the library defaults. Review groups with rules that cannot be transferred. |
+| Ready | Review upcoming releases and older gaps. Open a title to see its seasons, exceptions and quality. Select any older gaps you actually want. Open arrtery in dry run. |
+
+**Find apps** checks standard ports on the arrtery machine and a host you enter or have connected to. An answer to `/ping` is only a suggestion. Confirm the address, including the port and any reverse proxy path, and enter that app’s API key from Settings → General. An address works even when discovery finds nothing.
+
+A preview uses read-only API calls. It cannot test a downloader, search a site, run a sync, edit a source or enqueue a download. The browser session owns the preview for one hour. Restarting the server loses the preview. Removing an import discards the corresponding plan. Confirming a folder saves that local folder setting and turns on dry run straight away. Discarding a plan leaves the folder and dry run in place.
+
+## What carries over
+
+- **Library** uses TVDB or IMDb identifiers for shows and TMDB or IMDb identifiers for films. Titles without usable identifiers and titles outside the selected folder are skipped. Existing local requests and quality choices take precedence. The ordinary library scan recognizes local files. The import leaves names and paths alone.
+- **Search sites** use the selected Prowlarr feeds and their manager key. Disabled, tagged, unsupported or search-restricted sites are skipped. Direct site credentials, custom trackers and site routing stay in Prowlarr. Configure a direct Newznab or Torznab feed manually if retiring Prowlarr.
+- **Downloaders** support SABnzbd, qBittorrent and Transmission. Matching endpoints and accounts appear once. Masked credentials must be entered again. When the downloader address changes, enter its credential again for that address. SABnzbd and qBittorrent use a separate `arrtery` category. Check the finished folder and permissions when the two machines use different paths. No queue or download history is transferred.
+- **Quality** uses the allowed items of each assigned profile. The last recognized enabled resolution is preferred, and candidates outside the allowed set are rejected. SD, 720p, 1080p and 4K work the same way. Existing files stay in place. Size comes from the library default at import. A detected unsupported rule, such as a WEB-only profile, custom format scores, language restrictions or an upgrade cutoff, pauses downloads for affected titles. Review the group during setup or replace an individual title’s rules from Quality later. Source rankings, cutoffs, editions, custom scores and per-source size ranges are not reproduced.
+- **Other settings** such as notifications, accounts, playback history, subscriptions, blocklists, renaming, deletion, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
+
+## Tracking
+
+A tracked title is not permission to fill its backlog. Older gaps start off. Selecting a show’s missing episodes enables only its individually monitored gaps. Untracked titles, skipped episodes and files the source reports present do not create requests. The space estimate for a show uses the average size of its files where available.
+
+Known episodes need a matching aired season, episode number and date. Unknown, ambiguous and mismatched entries wait. A season flag controls new episodes in that season. Following new seasons is a separate source setting and can be turned off per show. A correction to an old episode cannot trigger an order as a new episode. The catalogue reader applies these rules again on refresh. Imported selections exclude packs, so one missing episode cannot order an entire season.
+
+A film needs a known release date. Films with an incompatible availability rule wait for review. A source file that arrtery has not recognized is never treated as an instruction to download another copy. Check recognition and the path mapping before enabling downloads.
+
+The final step rechecks the session, folders, identities, local choices and connection settings, then saves the approved titles and connections together. Dry run can use search quota. Before turning it off, review the results and remaining disk space, let old queues drain and turn off overlapping automation yourself. arrtery never stops the other apps.
+
+See the [design decisions](import-decisions.md) and [API](api.md).
