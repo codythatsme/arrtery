@@ -502,10 +502,10 @@ def snare(mock, method, rest, ask):
 
 
 def releases(mock, method, rest, ask):
-    """version=0.2.0: arrtery has a new version from now on. kind=draft or prerelease: one that is not for everybody. DELETE: there is none"""
+    """version=0.2.0: arrtery has a new version from now on. kind=draft or prerelease: one that is not for everybody. files=FOLDER: what can be downloaded of it. DELETE: there is none"""
     all = mock.services["github"].releases
     if method == "POST":
-        all.append({"version": need(ask.get("version"), "say version=0.2.0"), "at": mock.now(), "kind": ask.get("kind", "")})
+        all.append({"version": need(ask.get("version"), "say version=0.2.0"), "at": mock.now(), "kind": ask.get("kind", ""), "files": ask.get("files", "")})
     if method == "DELETE":
         del all[:]
     return all

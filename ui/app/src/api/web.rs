@@ -22,6 +22,12 @@ pub fn address_of(page: &str) -> String {
     format!("{}/{page}", app.rsplit_once('/').map_or(app, |(above, _)| above))
 }
 
+pub fn reload() {
+    if let Some(window) = web_sys::window() {
+        let _ = window.location().reload();
+    }
+}
+
 pub fn send(ask: RawAsk, done: impl FnOnce(RawReply) + 'static) {
     spawn_local(async move { done(fetch(ask).await.ok()) });
 }

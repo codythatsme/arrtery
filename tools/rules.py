@@ -13,6 +13,7 @@ private    no addresses, keys, e-mail or home folders of real people in any file
 contract   every file in contract/ is valid JSON, and says each thing once
 links      every link between our documents leads somewhere
 pins       versions written down twice agree
+schemas    the database of a release stays as it was released: tools/schemas.py
 """
 import ipaddress
 import json
@@ -167,7 +168,8 @@ SECRET = re.compile(r"\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bsk-[\w-]{20,}|\
 HOME = re.compile(r"(?<!\w)/(?:Users|home)/(?!(?:you|me|someone|somebody|runner|user|arrtery|name|<|\$|\{|\.|\*)\b|[<${.*])[\w.-]+/")
 HOSTS = re.compile(r"(?i)\b[\w-]+\.(?:ts\.net|duckdns\.org|myds\.me|synology\.me|plex\.direct)\b")
 NOT_OURS = ("server/native/vendor/",)
-CHECKSUMS = re.compile(r"(^|/)(?:[\w-]+\.lock|pins\.py)$")
+# What is in the last of them comes from the mock server: ./dev freeze.
+CHECKSUMS = re.compile(r"(^|/)(?:[\w-]+\.lock|pins\.py|released/\d+\.sql)$")
 
 
 def git_files(root):
@@ -283,7 +285,15 @@ def pins(root):
             yield "ui/Cargo.toml: Rune must be pinned to one whole revision. It says {}".format(", ".join(sorted(revs)) or "none")
 
 
-RULES = {"packages": packages, "words": words, "cuts": cuts, "private": private, "contract": contract, "links": links, "pins": pins}
+# schemas -----------------------------------------------------------------------------------------------------------------
+
+def schemas(root):
+    sys.path.insert(0, str(root / "tools"))
+    from schemas import wrong
+    return wrong(root)
+
+
+RULES = {"packages": packages, "words": words, "cuts": cuts, "private": private, "contract": contract, "links": links, "pins": pins, "schemas": schemas}
 
 
 def main():

@@ -293,6 +293,7 @@ fn every_question_is_asked_as_agreed() {
         asks::back_up_now().raw,
         asks::updates().raw,
         asks::tell_of_updates(true).raw,
+        asks::update_to("0.2.0").raw,
     ];
     let agreed: Vec<(String, Option<Value>)> = index()
         .iter()

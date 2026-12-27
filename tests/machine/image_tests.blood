@@ -60,7 +60,10 @@ test "the image from its first start to its second" { provide { TestEnv.Set } {
     let _ = in_the_box("POST", "/api/setup/owner", OWNER)
     let cookie = TestEnv.noted("cookie of http://${container_address(BOX)}:4747")
     assert in_the_box("GET", "/api/browse", "").text("path") == "/media"
-    assert in_the_box("GET", "/api/updates", "").text("how").contains("docker compose pull")
+    let updates = in_the_box("GET", "/api/updates", "")
+    assert updates.text("how").contains("docker compose pull") && !updates.is("can_update")
+    let no = ask_by_curl("http://${container_address(BOX)}:4747", "POST", "/api/updates", "{\"version\":\"99.0.0\"}", [])
+    assert no.status == 409 && no.json().text("error/code") == "not_here"
     let _ = must(["sudo", "chown", "-R", "1234:2345", "${folder()}/media"])
     assert in_the_box("PUT", "/api/folders", "{tv: '/media/tv', films: '/media/films'}").is("films/writable")
     assert whose_file("config/arrtery.db").starts_with("1234:2345 600")

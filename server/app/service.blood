@@ -264,7 +264,7 @@ fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Ho
     say("Installed: $file")
     if f.root is .Some(_) { return 0 }
     let argv: Vec<str> = if m == .Systemd { ["systemctl", "is-active", "arrtery.service"] } else { ["launchctl", "print", "gui/${w.id}/arrtery"] }
-    let (code, out) = run_quietly(argv)
+    let (code, out) = run_quietly(argv, 60_000)
     let runs = code == 0 && (m == .Systemd || out.contains("state = running"))
     say(if runs { "Running" } else { "Not running. Logs: ${if m == .Systemd { "journalctl -u arrtery -n 50" } else { "tail -n 50 ${quoted(agent_log(w))}" }}" })
     if runs { 0 } else { 1 }
@@ -296,15 +296,15 @@ fn asked_and_yes(question: str) -> bool needs { std.sys.Stdio } {
 }
 fn do_all(p: ServicePlan) needs { std.sys.Process } fails { StartupError } {
     for c in p.commands {
-        let (code, out) = run_quietly(c.argv)
+        let (code, out) = run_quietly(c.argv, 60_000)
         if code != 0 && !c.may_fail { fail StartupError { said: "`${std.text.join(c.argv, " ")}` failed: ${if out.trim() == "" { "exit code $code" } else { out.trim() }}" } }
     }
 }
 /// How it ended, and everything it said.
-fn run_quietly(argv: Vec<str>) -> (i32, str) needs { std.sys.Process } {
+fn run_quietly(argv: Vec<str>, wait_ms: u64) -> (i32, str) needs { std.sys.Process } {
     let c = std.sys.argv_command(argv)
     c.stdout = .Capture
-    c.timeout_ns = 60_000_000_000
+    c.timeout_ns = wait_ms * 1_000_000
     let o = std.sys.Process.run_status(c) catch { std.sys.IoError { kind, .. } => return (127, "$kind") }
     (match o.status { .Code { code } => code.to_i32(), _ => 1 }, "${o.stdout}${o.stderr}")
 }

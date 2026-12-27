@@ -3,30 +3,30 @@ namespace store
 test "a new database is laid out, waits for its owner, and may be opened again" {
     provide { std.tasks.PoolTasks, native.C } {
         provide { native.Db.Memory } {
-            assert is_empty()?
+            assert state(schema())? == .Empty
             lay_out()?
             lay_out()?
-            assert !is_empty()? && is_laid_out()?
+            assert state(schema())? == .Current
             assert setup()? == "owner"
         }
     }
 }
 
-test "a database that is laid out otherwise is told apart, and left as it is" {
+test "a database that somebody else changed is told apart, and left as it is" {
     provide { std.tasks.PoolTasks, native.C } {
-        for change in ["CREATE TABLE a(x INTEGER) STRICT", "ALTER TABLE doubt ADD COLUMN x INTEGER", "DROP INDEX play_loose", "DROP TRIGGER request_ended"] {
+        for change in ["CREATE TABLE a(x INTEGER) STRICT", "ALTER TABLE doubt ADD COLUMN x INTEGER", "DROP INDEX play_loose", "DROP TRIGGER request_ended", "PRAGMA user_version = 0", "PRAGMA application_id = 7"] {
             provide { native.Db.Memory } {
                 lay_out()?
                 native.write { mut tx => tx.script(change)? }?
-                assert !is_laid_out()?
+                assert state(schema())? == .Foreign
                 lay_out()?
-                assert !is_laid_out()?
+                assert state(schema())? == .Foreign
             }
         }
         provide { native.Db.Memory } {
             native.write { mut tx => tx.script("CREATE TABLE a(x INTEGER) STRICT")? }?
             lay_out()?
-            assert !is_empty()? && !is_laid_out()?
+            assert state(schema())? == .Foreign
             assert native.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 1
         }
     }

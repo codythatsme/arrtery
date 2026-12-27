@@ -45,7 +45,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `GET PUT` | `/api/address` | Where links in messages lead: `{address, seen, links}`. `seen` is the address somebody signed in has come by, or null, and it is used unless `PUT {address}` says another. `{address: null}` goes back to that, and `{links: false}` leaves links out. |
 | `GET PUT` | `/api/backups` | Copies of everything arrtery knows, one a day. `PUT {folder, keep}`: a folder that is there, or null for arrtery's own, and how many of the daily ones to keep. `named` says whether the owner chose the folder. `backups` are those in it, newest first. A folder that will not do is a 422 with its `field`. |
 | `POST` | `/api/backups` | Makes one now, which stays until somebody deletes it. A 422 `no_backup` says why it could not be. There is no way to read one through this API, because it has every key in it. |
-| `GET PUT` | `/api/updates` | `PUT {tell: true}` has arrtery ask GitHub once a day whether there is a newer version. Until then nobody is asked. `newest` is there only when it is newer than this one, and `how` says what to do about it. arrtery never updates itself. |
+| `GET PUT POST` | `/api/updates` | `PUT {tell: true}` has arrtery ask GitHub once a day whether there is a newer version. Until then nobody is asked. `newest` is there only when it is newer than this one. `POST {version}` installs that version and restarts arrtery, where `can_update` is true; elsewhere `how` says what to do. `progress.step` is `downloading` (with `percent`), `checking`, `waiting` (for so many `files` that are being moved) or `restarting`. `failed` is why the last attempt did not work. Only the owner's session can `POST`, no key. |
 
 ## The library
 

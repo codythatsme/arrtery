@@ -15,3 +15,26 @@ test "the latest release is neither a draft nor one to try out, and whoever asks
     assert listed(visit(LATEST_RELEASE.replace("/latest", ""), who).json().rows("", "tag_name")) == listed(["v0.3.0", "v0.2.0"])
     assert visit(LATEST_RELEASE).status == 403
 } }
+
+test "a release asset is on another host and comes in parts" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let files = "/at/github.com/someone/arrtery/releases/download/"
+    let there = "${folder()}/release"
+    mkdir(there)
+    write_text("$there/SHA256SUMS", "0123456789")
+    let _ = mock_set("releases", "{version: '0.2.0', files: ${quoted(there)}}")
+    let _ = mock_set("releases", "{version: '0.3.0', files: ${quoted(there)}, kind: draft}")
+    let who = "User-Agent: x"
+    let a = visit("${files}v0.2.0/SHA256SUMS", who)
+    assert a.status == 302
+    assert a.header("Location").starts_with("${mock_address()}/at/release-assets.githubusercontent.com/")
+    let asset = a.header("Location").replace(mock_address(), "")
+    assert visit(asset, who).text() == "0123456789"
+    for (range, text, span) in [("4-7", "4567", "4-7"), ("8-99", "89", "8-9")] {
+        let part = visit(asset, "$who | Range: bytes=$range")
+        assert part.status == 206 && part.text() == text && part.header("Content-Range") == "bytes $span/10"
+    }
+    assert visit(asset, "$who | Range: bytes=10-19").status == 416
+    assert visit(asset.split("?")[0], who).status == 404
+    for other in ["v0.2.0/missing", "v0.3.0/SHA256SUMS", "v0.4.0/SHA256SUMS", "v0.2.0/..%2F..%2Fclock"] { assert visit("$files$other", who).status == 404 }
+} }

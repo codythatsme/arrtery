@@ -4,6 +4,8 @@
 /// What a catalogue said is kept with that catalogue's name, so that all of one can be taken out in one step:
 /// `forget_catalogue`. Where the name is '', it is what the disk or a person said. Numbers of 64 bits that may be
 /// anything at all, such as the size a downloader claims, are kept as the same 64 bits with a sign: see `signed`.
+///
+/// Once a release has gone out with it, a change here also needs a step in upgrade.blood.
 namespace store
 
 priv const SCHEMA: str = "
@@ -879,26 +881,3 @@ priv const SCHEMA: str = "
     -- Whoever ends a Request without saying more has taken its title out.
     CREATE TRIGGER request_ended AFTER DELETE ON request BEGIN UPDATE watchlist_item SET standing = 'removed', request = NULL, verdict = 'removed', said = 0 WHERE request = OLD.id; END;
 "
-
-/// Whether there is nothing in it yet, not even a table.
-pub fn is_empty() -> bool needs { native.Db } fails { native.DbError } { native.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 }
-
-/// Gives an empty database all of the schema, or nothing of it. One that has anything in it is left as it is.
-pub fn lay_out() needs { native.Db } fails { native.DbError } {
-    native.write { mut tx => if tx.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 { tx.script(SCHEMA)? } }?
-}
-
-/// Whether this database has the tables, columns, indexes and triggers that `lay_out` gives one, written as it writes them:
-/// it is held against one that is laid out just now.
-pub fn is_laid_out() -> bool needs { native.Db, native.C } fails { native.DbError } {
-    let fresh = provide { native.Db.Memory } {
-        lay_out()?
-        layout()?
-    }
-    layout()? == fresh
-}
-/// What SQLite keeps of its own, such as how full the tables are, is left out.
-@derive(Eq, sql.Row) priv struct Piece { kind: str, name: str, of: str, text: Option<str> }
-priv fn layout() -> Vec<Piece> needs { native.Db } fails { native.DbError } {
-    native.rows<Piece>(sql"SELECT type AS kind, name, tbl_name AS of, sql AS text FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")?
-}
