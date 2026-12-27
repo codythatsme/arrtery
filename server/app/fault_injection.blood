@@ -7,6 +7,8 @@
 ///     die any 40                  the same, at the fortieth place, whichever that is
 ///     apart                       films, shows and downloads are on disks of their own, so files have to be copied
 ///     slow 3000                   a copy stands still for so many milliseconds in the middle
+///     watch listing               write the number of missing downloads to <file>.unlisted
+///     torrent seconds 61          advance the torrent client's elapsed time by 61 seconds
 ///     full                        a copy finds the disk full, whatever that said before
 ///     drag 30                     the disk where downloads are kept needs so many milliseconds each time an engine reads
 ///                                 or writes something, so that whatever it does there takes a while
@@ -22,6 +24,8 @@ pub shareable service FaultInjection {
     fn full() -> bool
     /// How long each reading and writing of an engine takes, in milliseconds.
     fn drags() -> u64
+    fn listing(view: arrtery.DownloaderView)
+    fn torrent_seconds() -> u64
 }
 pub layer FaultInjection.In(file: str): FaultInjection needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let count: std.sync.Mutex<Countdown> = nobody_counts()
@@ -41,10 +45,17 @@ pub layer FaultInjection.In(file: str): FaultInjection needs { std.sys.Fs, std.s
     }
     fn apart() -> bool { file != "" && strings_in(file).contains("apart") }
     fn full() -> bool { file != "" && strings_in(file).contains("full") }
-    fn rests() -> u64 { if file == "" { 0 } else { ms_after(strings_in(file), "slow ") } }
-    fn drags() -> u64 { if file == "" { 0 } else { ms_after(strings_in(file), "drag ") } }
+    fn rests() -> u64 { if file == "" { 0 } else { amount_after(strings_in(file), "slow ") } }
+    // The crash tests must be able to reproduce every place in .passed.
+    fn listing(view: arrtery.DownloaderView) {
+        if file == "" || !strings_in(file).contains("watch listing") { return }
+        let n = view.jobs.count({ job => !job.listed })
+        std.sys.Fs.write("$file.unlisted", std.bytes.of_str("$n")) ?? ()
+    }
+    fn torrent_seconds() -> u64 { if file == "" { 0 } else { amount_after(strings_in(file), "torrent seconds ") } }
+    fn drags() -> u64 { if file == "" { 0 } else { amount_after(strings_in(file), "drag ") } }
 }
-fn ms_after(lines: Vec<str>, word: str) -> u64 { std.num.min(std.num.parse_u64(said_after(lines, word)) ?? 0, 60_000) }
+fn amount_after(lines: Vec<str>, word: str) -> u64 { std.num.min(std.num.parse_u64(said_after(lines, word)) ?? 0, 60_000) }
 
 struct Countdown { download: str = "", seen: u64 = 0 }
 fn nobody_counts() -> std.sync.Mutex<Countdown> { std.sync.Mutex.new(Countdown {}) }
@@ -146,7 +157,11 @@ layer NamedSources: core.Sources needs { core.Sources, FaultInjection } {
     }
 }
 layer NamedDownloader: arrtery.Downloader needs { arrtery.Downloader, FaultInjection } {
-    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } { arrtery.Downloader.look()? }
+    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } {
+        let view = arrtery.Downloader.look()?
+        FaultInjection.listing(view)
+        view
+    }
     fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Problem } { arrtery.Downloader.files(id)? }
     fn put(download: arrtery.Download) -> () fails { arrtery.Fault, arrtery.Problem } {
         FaultInjection.passes("before job.put")

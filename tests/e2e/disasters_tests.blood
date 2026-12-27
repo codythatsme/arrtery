@@ -9,10 +9,20 @@ namespace tests
 @derive(Copy) pub struct Fetcher { torrents: bool }
 fn Fetcher.called(f: Fetcher) -> str needs { Effects } { if f.torrents { "qbittorrent" } else { Usenet.service() } }
 fn Fetcher.takes(f: Fetcher, seconds: u64) needs { Effects } { if f.torrents { let _ = mock_set("qbittorrent", "{seconds: $seconds}") } else { Usenet.takes(seconds) } }
-fn Fetcher.forgets(f: Fetcher) needs { Effects } { if f.torrents { let _ = mock_set("qbittorrent", "{forget: true}") } else { Usenet.forgets() } }
-/// So many seconds until arrtery is sure that something is gone. A torrent client may be reading its list still, and gets a
-/// minute for that.
-fn Fetcher.believed(f: Fetcher) -> u64 { if f.torrents { 90 } else { 30 } }
+fn Fetcher.forgets(f: Fetcher) needs { Effects } {
+    if f.torrents {
+        Server.inject(["watch listing"])
+        let _ = mock_set("qbittorrent", "{forget: true}")
+    } else { Usenet.forgets() }
+}
+/// The first missing listing must still be treated as a restart. Let the client's grace period pass only then.
+fn Fetcher.wait_for_listing(f: Fetcher, n: u64) needs { Effects } {
+    if !f.torrents { return }
+    let _ = eventually("the client to omit $n downloads", 30) { => Server.unlisted() == n }
+    if Server.passed().contains("unlisted $n") { wrong("a missing download was counted as a place to kill the server") }
+    if !questions().is_empty() { wrong("arrtery asked about a missing torrent before the client had time to restart") }
+    Server.inject(["torrent seconds 61"])
+}
 /// How many it has not finished, and how many it has.
 fn Fetcher.waiting(f: Fetcher) -> u64 needs { Effects } { if f.torrents { qbit_done(false) } else { Usenet.queue() } }
 fn Fetcher.finished(f: Fetcher) -> u64 needs { Effects } { if f.torrents { qbit_done(true) } else { mock("sab").those("history", "status=Completed").len() } }
@@ -22,8 +32,7 @@ fn a_bad_day(f: Fetcher) -> CrashRun needs { Effects } {
     if !f.torrents { return begin_crash_run(Household { seconds: 4 }, ["en"]) }
     let l = begin_crash_run(Household { seconds: 4, sites: "torznab", grabbers: "qbittorrent" }, ["en"])
     l.complete = "${folder()}/mock/torrents/qbittorrent"
-    // That minute is a real one. With ten minutes passing in it, what is not listed yet would count as stuck before it counts as
-    // gone, and another copy would be on its way.
+    // Leave room for the client to restart before an idle download is considered stuck.
     let _ = mock_set("clock", "{pace: 3}")
     l
 }
@@ -52,8 +61,11 @@ pub fn comes_back_and_knows_of_nothing(f: Fetcher) needs { Effects } {
     let (a, b) = (l.request("copperwing", 1, "{}"), l.request("slow-thunder", 1, "{}"))
     until_at_the_client(f, 2)
     let _ = eventually("both to be on their way", 20) { => is_at_the_client(a) && is_at_the_client(b) }
+    // An order can already be at the client before arrtery has ever seen it in a listing.
+    if f.torrents { let _ = eventually("both torrents to be listed", 20) { => status_of_film(a) == "fetching" && status_of_film(b) == "fetching" } }
     f.forgets()
-    let q = eventually("one question about both", f.believed()) { => asks_about_downloads(2) }
+    f.wait_for_listing(2)
+    let q = eventually("one question about both", 30) { => asks_about_downloads(2) }
     it_says(said_of_film(a), "Vanished")
     // A restart does not forget the question, and nobody answers it by themselves.
     Server.restart()
@@ -80,7 +92,8 @@ pub fn comes_back_without_the_only_one(f: Fetcher) needs { Effects } {
     let _ = eventually("the client to be missed", 20) { => !get("/api/health").at("connections/[part=${f.called()}]").is_null("problem") }
     f.forgets()
     no_trouble()
-    let q = eventually("a question", f.believed()) { => asks_about_downloads(1) }
+    f.wait_for_listing(1)
+    let q = eventually("a question", 30) { => asks_about_downloads(1) }
     assert q.text("said") == "The downloader no longer lists this download. Did you remove it?"
     assert q.text("name") != ""
     f.takes(2)
