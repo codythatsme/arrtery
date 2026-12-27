@@ -149,11 +149,13 @@ layer News(room: std.sync.Shared<std.sync.Mutex<Newsroom>>): arrtery.Tcp needs {
     fn close(w: arrtery.TcpSocket) -> () { std.sync.Shared.with_mutex(room) { mut r => r.calls.retain({ c => c.n != w.n }) } }
 }
 
+fn start_of_test() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
 /// A clock that runs so many times as fast, for whatever takes minutes.
 layer Swift(times: u64): std.sys.Clock needs { std.sys.Clock } {
-    fn now() -> u64 { std.sys.Clock.now() * times }
-    // Some day in 2027, and the same one until the machine is started again.
-    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_800_000_000_000_000_000 + (std.sys.Clock.now() * times).to_i64() } }
+    // Only scale time since this test began. Scaling the machine's uptime can overflow.
+    let began: u64 = start_of_test()
+    fn now() -> u64 { began + (std.sys.Clock.now() - began) * times }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_800_000_000_000_000_000 + ((std.sys.Clock.now() - began) * times).to_i64() } }
     fn zone_offset(t: std.time.Timestamp) -> i64 { 0 }
     fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(std.time.Duration { ns: d.ns / times.to_i64() }) }
 }
@@ -328,12 +330,23 @@ test "a server that hangs, breaks off, allows less than was said, or is away for
         assert mute.said == "done" && mute.film == bytes
     }
 }
-test "whatever a server says, what comes out is what was posted or nothing" (seed: u64) {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+@tag("sweep")
+test "whatever a server says, what comes out is what was posted or nothing" (seed: u64) { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(seed) } }
+test "a noisy server returns the right file or nothing, seed 0" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(0) } }
+test "a noisy server returns the right file or nothing, seed 1" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(1) } }
+test "a noisy server returns the right file or nothing, seed 2" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(2) } }
+test "a noisy server returns the right file or nothing, seed 3" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(3) } }
+test "a noisy server returns the right file or nothing, seed 4" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(4) } }
+test "a noisy server returns the right file or nothing, seed 5" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(5) } }
+test "a noisy server returns the right file or nothing, seed 6" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(6) } }
+test "a noisy server returns the right file or nothing, seed 7" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { noisy_server(7) } }
+
+fn noisy_server(seed: u64) -> () needs { std.sys.Clock, std.tasks.Tasks } {
+    provide { Swift(20) } {
         let bytes = film(60_000, seed)
         let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 6_000, { all => all.clone() }, { mut r => { r.noise = .Some(std.rand.seeded(seed)) } })
         if o.names.contains(WHERE_IT_GOES) { assert o.film == bytes && o.said == "done" } else { assert o.said.starts_with("failed") || o.said.starts_with("waiting") || o.said.starts_with("working") }
-    } }
+    }
 }
 test "there are never more connections than help, and every server has some" {
     for (allowed, get) in [([8u64].to_vec(), [8u64].to_vec()), ([100], [60]), ([50, 50, 1], [50, 8, 1]), ([100, 100, 100], [56, 2, 2]), ([], [])] {
@@ -457,39 +470,40 @@ test "a download that ends arrtery each time is found out, and those beside it a
     } }
 }
 /// A life takes a third of a second. More: `blood test -k "ended at any" --seeds 8:40`.
-test "ended at any moment, nothing is lost and hardly anything is fetched twice" (seed: u64) {
-    if seed > 0 && seed < 8 { return }
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
-        let rng = std.rand.seeded(seed)
-        let bytes = film(240_000, seed)
-        for power in [false, true] {
-            let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 8 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
-            let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone()), ("paper.srt", b"1\n")], 3_000, OLD) }
-            let (said, lives) = ("", 0u64)
-            while said != "done" && lives < 40 {
-                lives += 1
-                // With the power goes all that was not settled, so such a life has to be longer to get anywhere.
-                let after = 1 + rng.below(if power { 260 } else { 60 })
-                std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(after) } }
-                // It is ordered anew each time, as the core does that never heard an answer.
-                said = a_life(servers([]), room, disk, "k1-1", body, 40)
-                std.sync.Shared.with_mutex(disk) { mut d => {
-                    d.changes = .None
-                    if power { d.power_cut() }
-                } }
-            }
-            let o = outcome(room, disk, said)
-            // And one more life finds it finished, and does nothing.
-            let again = a_life(servers([]), room, disk, "k1-1", [], 200)
-            let p = outcome(room, disk, again)
-            std.sync.Shared.release_mutex(move room)
-            std.sync.Shared.release_mutex(move disk)
-            assert "$lives lives: $said" == "$lives lives: done" && "$again: ${std.text.join(o.names, ", ")}" == "done: $WHERE_IT_GOES, Work/Paper Lanterns.[k1-1]/paper.srt"
-            assert first_wrong(o.film, bytes) == "nothing"
-            assert "power cut $power, given ${p.given}" == "power cut $power, given ${o.given}"
-            // Of 81 articles. Each end costs what was on its way and what was not written down: with a power cut all of it.
-            assert o.twice <= lives * (if power { 110 } else { 35 })
+@tag("sweep")
+test "ended at any moment, nothing is lost and hardly anything is fetched twice" (seed: u64) { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { restart_during_download(seed) } }
+test "restart a download without losing work, seed 0" { provide { std.sys.Clock.Live, std.tasks.PoolTasks } { restart_during_download(0) } }
+
+fn restart_during_download(seed: u64) -> () needs { std.sys.Clock, std.tasks.Tasks } {
+    let rng = std.rand.seeded(seed)
+    let bytes = film(240_000, seed)
+    for power in [false, true] {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 8 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone()), ("paper.srt", b"1\n")], 3_000, OLD) }
+        let (said, lives) = ("", 0u64)
+        while said != "done" && lives < 40 {
+            lives += 1
+            // With the power goes all that was not settled, so such a life has to be longer to get anywhere.
+            let after = 1 + rng.below(if power { 260 } else { 60 })
+            std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(after) } }
+            // It is ordered anew each time, as the core does that never heard an answer.
+            said = a_life(servers([]), room, disk, "k1-1", body, 40)
+            std.sync.Shared.with_mutex(disk) { mut d => {
+                d.changes = .None
+                if power { d.power_cut() }
+            } }
         }
+        let o = outcome(room, disk, said)
+        // And one more life finds it finished, and does nothing.
+        let again = a_life(servers([]), room, disk, "k1-1", [], 200)
+        let p = outcome(room, disk, again)
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert "$lives lives: $said" == "$lives lives: done" && "$again: ${std.text.join(o.names, ", ")}" == "done: $WHERE_IT_GOES, Work/Paper Lanterns.[k1-1]/paper.srt"
+        assert first_wrong(o.film, bytes) == "nothing"
+        assert "power cut $power, given ${p.given}" == "power cut $power, given ${o.given}"
+        // Of 81 articles. Each end costs what was on its way and what was not written down: with a power cut all of it.
+        assert o.twice <= lives * (if power { 110 } else { 35 })
     }
 }
 
