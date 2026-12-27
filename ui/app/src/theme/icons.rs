@@ -37,11 +37,7 @@ icons! {
     WORDS = "words", r#"<rect x="3.5" y="5" width="17" height="14" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 12h3.5M13 12h4M7 15.5h6M15.5 15.5H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#;
 }
 
-/// The mark, cut close so it lines up with words. assets/icon.svg is the same drawing on its tile.
-pub static MARK: Icon = Icon::svg(
-    "arrtery",
-    r#"<svg viewBox="10.4 11.6 41.6 41.6"><path fill="currentColor" fill-rule="evenodd" d="M44 21.6V18a4 4 0 0 1 8 0v29a4 4 0 0 1-8 0v-3.6A18.5 18.5 0 1 1 44 21.6ZM23.5 25.1v14.8a2.2 2.2 0 0 0 3.3 1.9l12.6-7.4a2.2 2.2 0 0 0 0-3.8l-12.6-7.4a2.2 2.2 0 0 0-3.3 1.9Z"/></svg>"#,
-);
+pub static MARK: Icon = Icon::svg("arrtery", include_str!("../../assets/mark.svg"));
 
 /// TMDB's own logo, in its own colours, as its terms ask of whoever uses its data. From
 /// https://www.themoviedb.org/about/logos-attribution, with the style sheet inside it written out.

@@ -357,10 +357,10 @@ const plays = {
     const before = await known();
     await p.until('more to be recognised', async () => (await known()) > before + 100);
     await p.picture('first-day');
-    await p.press(await named(p, '6 questions. ', 'link'), 'link');
-    await p.see('Not recognised');
+    await p.press(await named(p, '6 unidentified titles. ', 'link'), 'link');
+    await p.see('Unidentified title');
     await p.press('Harbour Nine 2017 The last harbour pilot has a ship nobody ordered.', 'button');
-    await p.see('Not recognised');
+    await p.see('Unidentified title');
     await p.press('Later', 'button');
     await p.see('slow thndr');
     await p.type('Search films', 'moon');
@@ -382,14 +382,14 @@ const plays = {
     const told = (await p.dev('asked')).filter((a) => a.startsWith('POST /api/titles/24/match'));
     equal(told.length, 2, 'eight videos in two goes');
     await p.press('Home', 'link');
-    await p.until('the day to pass', async () => (await p.words()).replace(/\s+/g, ' ').includes('Salt and Satellites Ready to watch'), 45000);
+    await p.until('the day to pass', async () => (await p.words()).replace(/\s+/g, ' ').includes('Salt and Satellites 221 films'), 45000);
     const asked = await p.dev('asked');
     equal(asked.filter((a) => a.startsWith('POST /api/setup')), ['POST /api/setup/owner', ...Array(7).fill('POST /api/setup/step')], 'setup told the server');
   }),
 
   // Everyday use on a desk, with a mouse, the Back button and news from the server.
   desk: () => visit({ size: [1280, 800] }, async (p) => {
-    await p.see('Salt and Satellites Ready to watch');
+    await p.see('Salt and Satellites 221 films');
     await p.picture('home');
     await p.press('Approve Moth Season', 'button');
     await p.see('Approved');
@@ -399,7 +399,7 @@ const plays = {
     await p.picture('library');
     await p.type('Search for a film or show', 'lantern');
     await p.see('1 in your library');
-    await p.see('No matches');
+    await p.see('No other matches');
     await p.press('The Lantern Keepers On its way', 'link');
     await p.see('A Ship Without Lights');
     await p.picture('title');
@@ -461,29 +461,29 @@ const plays = {
     await p.picture('activity');
     await p.press('Home', 'link');
     // The same line stands on both pages.
-    await p.see('Salt and Satellites Ready to watch');
-    await p.press('7 questions. Password needed: Everything Maud Buried', 'link');
-    await p.see('Password needed');
+    await p.see('Salt and Satellites 221 films');
+    await p.press('7 items to review. Enter the password to unpack “Everything Maud Buried”.', 'link');
+    await p.see('Encrypted download');
     await p.type('Password', 'tide 42');
     await p.press('Try', 'button');
     await p.see('Episode unclear');
     await p.press('The Long Table. Season 1, episode 7', 'button');
-    await p.see('Downloads gone');
+    await p.see('Missing downloads');
     await p.picture('questions');
-    await p.press('Get again', 'button');
-    await p.see('Files gone');
+    await p.press('Get again. Retry the same downloads', 'button');
+    await p.see('Missing files');
     await p.press('Later', 'button');
     await p.see('Film unclear');
     await p.press('This film', 'button');
-    await p.see('Keeps failing');
+    await p.see('Failed downloads');
     await p.press('Try next copy', 'button');
     await p.see('Folders unreadable');
     await p.press('Wait until readable', 'button');
-    await p.see('Rest postponed');
+    await p.see('Saved for later');
     await p.press('Done', 'button');
-    await p.press(await named(p, 'Files gone', 'link'), 'link');
-    await p.press('I removed them. Not fetched again', 'button');
-    await p.see('All answered');
+    await p.press(await named(p, 'Missing files', 'link'), 'link');
+    await p.press('I removed them. Remove from the library without downloading again', 'button');
+    await p.see('Review complete');
     await p.press('Requests, 2 waiting', 'link');
     await p.press('Quality: Moth Season', 'button');
     await p.press('Small', 'radio');
@@ -556,7 +556,7 @@ const plays = {
     await p.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 90_000 });
   } }, async (p) => {
     const began = Date.now();
-    await p.until('the first words', () => p.run(`(() => { const e = document.getElementById('first'); return !!e && getComputedStyle(e).opacity > .5 && e.innerText.replace(/\\s+/g, ' ').includes('Salt and Satellites Ready to watch'); })()`), 8000);
+    await p.until('the first words', () => p.run(`(() => { const e = document.getElementById('first'); return !!e && getComputedStyle(e).opacity > .5 && !e.innerText.includes('Ready to watch') && e.innerText.replace(/\\s+/g, ' ').includes('Salt and Satellites 221 films'); })()`), 8000);
     const took = Date.now() - began;
     console.log(`  the first words are there after ${took} ms`);
     // A shared machine that builds other things meanwhile gets twice that.
@@ -566,7 +566,7 @@ const plays = {
 
   // Without a mouse: in at the top, to a title and back, and always on from where they were.
   keys: () => visit({ size: [1280, 800] }, async (p) => {
-    await p.see('Salt and Satellites Ready to watch');
+    await p.see('Salt and Satellites 221 films');
     equal(await p.run('document.title'), 'arrtery', 'the tab');
     const walk = [];
     for (let i = 0; i < 3; i++) walk.push(await p.tab());
@@ -594,19 +594,19 @@ const plays = {
     setTimeout(async () => { for (; !p.told; await sleep(200)) p.told = await p.run(`document.getElementById('why')?.textContent || ''`).catch(() => 'the page was gone'); }, 5200);
   } }, async (p) => {
     equal(/^Downloading app, [3-7] MB$/.test(p.told), true, `what a slow start says: ${p.told}`);
-    await p.see('Salt and Satellites Ready to watch');
+    await p.see('Salt and Satellites 221 films');
   }),
 
   // The server is switched off while the app is open, and on again.
   gone: () => visit({ size: [390, 844], touch: true }, async (p) => {
     p.expects = true;
-    await p.see('Salt and Satellites Ready to watch');
+    await p.see('Salt and Satellites 221 films');
     await p.leave();
-    await p.see('Not connected · as of');
-    await p.see('Salt and Satellites Ready to watch');
+    await p.see('Lost connection to arrtery at');
+    await p.see('Salt and Satellites 221 films');
     await p.picture('gone');
     await p.back();
-    await p.until('the line about it to go', async () => !(await p.words()).includes('Not connected'), 40000);
+    await p.until('the line about it to go', async () => !(await p.words()).includes('Lost connection'), 40000);
   }),
 
   // A phone at home, before anybody set up https: no GPU, no getCoalescedEvents.
@@ -631,7 +631,7 @@ const plays = {
     if (start - (await top()) < 120) throw new Error('scrolling by touch stopped');
     await p.picture('phone-plain-http');
     await p.press('Home', 'link');
-    await p.see('Salt and Satellites Ready to watch');
+    await p.see('Salt and Satellites 221 films');
     console.log(`  at rest, drawn without a GPU, it takes ${((await p.busy()) * 100).toFixed(1)}% of a processor`);
   }),
 };
@@ -743,7 +743,7 @@ if (real) {
   });
 
   // Somebody has SABnzbd and wants to be rid of it: arrtery fetches by itself from now on. A film is on its way meanwhile. See
-  // tests/e2e/test_usenet.py.
+  // tests/e2e/usenet_tests.blood.
   plays['moving-over'] = () => visit({ size: [390, 844], touch: true, at: '#/settings' }, async (p) => {
     const { services } = await told('');
     const news = services.news;
@@ -800,7 +800,7 @@ if (real) {
     await p.press('Cancel', 'button');
     await told('sab', { seconds: 1 });
     await p.press('Activity', 'link');
-    await p.see('Nothing on its way');
+    await p.see('No active downloads');
     await p.press('Settings', 'link');
     await p.press(await named(p, 'SABnzbd'), 'link');
     await p.press('Remove', 'button');
@@ -817,9 +817,9 @@ if (real) {
     await p.until('how fast it comes', async () => /left · [^]* of [^]*\/s/.test(await p.words()), 30000);
     await p.picture('usenet-6-coming');
     await told('news', { seconds: 1 });
-    await p.until('it to arrive', async () => /Nothing on its way/.test(await p.words()), 60000);
+    await p.until('it to arrive', async () => /No active downloads/.test(await p.words()), 60000);
     await p.press('Home', 'link');
-    await p.see('Ready to watch');
+    await p.see('Two Moons over Kessel');
   });
 
   // The front page while the folders are gone through, and a folder only the owner can name.
@@ -831,11 +831,11 @@ if (real) {
     await p.until('the number to grow by itself', async () => (await known()) > before, 60000);
     await p.picture('real-first-day');
     await p.until('the day to pass', async () => (await known()) < 0, 90000);
-    await p.press(await named(p, 'Not recognised', 'link'), 'link');
+    await p.press(await named(p, 'Unidentified title', 'link'), 'link');
     await p.see('2 films have this name');
     await p.press(await named(p, 'Harbour Nine 2025'), 'button');
     await p.see('Saved');
-    await p.see('All answered');
+    await p.see('Review complete');
   });
 
   // arrtery took a film for the one that everybody knows. On its page somebody says so, and then what it is.
@@ -849,13 +849,13 @@ if (real) {
     await p.see('Wrong film');
     await p.picture('real-not-it');
     await p.press(await named(p, 'The Lodge Keeper (2014). 1 video'), 'button');
-    await p.see('Not recognised');
+    await p.see('Unidentified title');
     await p.see('Marked as not The Lodge Keeper (2014)');
     await p.see('The Lodge Keeper 2014');
     await p.picture('real-what-then');
     await p.press(await named(p, 'The Lodge Keeper 2014'), 'button');
     await p.see('Saved');
-    await p.see('All answered');
+    await p.see('Review complete');
   });
 
   // On a phone, while a friend watches: who that is, and what two others would like.
@@ -876,7 +876,7 @@ if (real) {
     await p.see('No requests');
   });
 
-  // ---- arrtery from the first minute on, in three plays with one library: see tests/e2e/test_first_run.py
+  // ---- arrtery from the first minute on, in three plays with one library: see tests/e2e/first_run_tests.blood
 
   /** A picture for each thing a newcomer sees, in order. */
   let page_no = 0;
@@ -979,7 +979,7 @@ if (real) {
     // Nobody wants to watch the rest at this pace.
     await told('trouble', undefined, 'DELETE');
     await p.until('all of it to be gone through', async () => (await known()) < 0, 120000);
-    await p.see('4 questions');
+    await p.see('4 unidentified titles');
     await album(p, 'home');
   });
 
@@ -990,12 +990,12 @@ if (real) {
     await p.type('Name', 'Robin');
     await p.type('Password', PASSWORD);
     await p.press('Sign in', 'button');
-    await p.see('questions');
+    await p.see('unidentified titles');
     await album(p, 'home');
-    await p.press(await named(p, '4 questions', 'link'), 'link');
+    await p.press(await named(p, '4 unidentified titles', 'link'), 'link');
     const asked = [];
     for (let i = 0; i < 3; i++) {
-      await p.see('Not recognised');
+      await p.see('Unidentified title');
       await p.sleep(600);
       const words = await p.words();
       const folder = ['Harbour Nine', 'Holiday 2019', 'untitled folder'].find((n) => words.includes(`/films/${n} ·`));
@@ -1010,7 +1010,7 @@ if (real) {
     await p.see('Episode unclear');
     await album(p, 'question-kettle');
     await p.press('Later', 'button');
-    await p.see('Rest postponed');
+    await p.see('Saved for later');
     await album(p, 'all-known');
     // The page of its show leads there as well.
     await p.press('Library', 'link');
@@ -1023,7 +1023,7 @@ if (real) {
     await album(p, 'which-episode');
     await p.press('None of these', 'button');
     await p.see('Ignored');
-    await p.see('All answered');
+    await p.see('Review complete');
     // Something changed in Settings.
     await p.press('Settings', 'link');
     await p.see('All working');
@@ -1045,14 +1045,14 @@ if (real) {
     await p.type('Password', PASSWORD);
     await p.press('Sign in', 'button');
     await p.press('Home', 'link');
-    await p.until('the front page without a question', async () => /films · \d+ shows/.test(await p.words()) && !(await p.words()).includes('question'));
+    await p.until('the front page without a question', async () => /films · \d+ shows/.test(await p.words()) && !(await p.words()).includes('unidentified titles'));
     await album(p, 'in-again');
   });
 
   // Setup as people have it today: folders chosen the wrong way round, a key for the films, and subtitles that nobody can
   // look for yet. The browser's Back and a reload in the middle of it.
   plays['keyless-setup'] = () => visit({ size: [390, 844], touch: true }, async (p) => {
-    const { services } = await told('');
+    const { services, home } = await told('');
     await signIn(p);
     await p.see('2 of 7');
     await p.press('Continue', 'button');
@@ -1081,19 +1081,30 @@ if (real) {
     await p.press('English', 'checkbox');
     await p.press('Continue', 'button');
     await p.see('Ready');
-    // Both folders hold the other kind, and nobody is asked about each thing in them.
-    await p.see('Wrong folder');
-    await p.picture('keyless-setup-swapped');
-    await p.press('Swap folders', 'button');
-    await p.until('the question to go', async () => !(await p.words()).includes('Wrong folder'));
+    await p.see('Scan paused');
+    await p.picture('keyless-setup-paused');
     await p.press('Open arrtery', 'button');
+    await p.press(await named(p, 'Scan paused.', 'link'), 'link');
+    // Release the path needed for shows before choosing the two folders independently.
+    await p.press('Remove films folder', 'button');
+    await p.press('Remove', 'button');
+    await p.see('Choose');
+    await p.press('Change the folder for shows', 'button');
+    await p.press(`Up, to ${home}/media`, 'button');
+    await p.press('Open tv', 'button');
+    await p.press(`Use ${home}/media/tv`, 'button');
+    await p.press('Choose the folder for films', 'button');
+    await p.press('Open films', 'button');
+    await p.press(`Use ${home}/media/films`, 'button');
+    await p.see(`${home}/media/films`);
+    await p.press('Home', 'link');
     await p.until('everything to be known', async () => /[1-9]\d* films? · [1-9]\d* shows?/.test(await p.words()), 60000);
     equal(await p.run('location.hash'), '#/', 'the address');
     await p.picture('keyless-setup-done');
   });
 
   // Something is asked for, turns out to be locked, is opened with a word from the owner, and is there. See
-  // tests/e2e/test_evening.py.
+  // tests/e2e/evening_tests.blood.
   plays.evening = () => visit({ size: [390, 844], touch: true, dark: true, at: '#/library' }, async (p) => {
     await signIn(p);
     await p.type('Search for a film or show', 'slow thunder');
@@ -1103,17 +1114,17 @@ if (real) {
     await p.picture('evening-1-asked');
     await p.press('Activity', 'link');
     await p.see('Slow Thunder');
-    await p.see('Password needed');
+    await p.see('A password is required to unpack this download.');
     await p.picture('evening-2-locked');
     await p.press('Enter password: Slow Thunder', 'button');
     await p.type('Password', 'tide 42');
     await p.press('Try', 'button');
-    await p.see('All answered');
+    await p.see('Review complete');
     await p.press('Activity', 'link');
-    await p.until('it to arrive', async () => /Nothing on its way/.test(await p.words()), 60000);
+    await p.until('it to arrive', async () => /No active downloads/.test(await p.words()), 60000);
     await p.picture('evening-3-news');
     await p.press('Home', 'link');
-    await p.see('Slow Thunder Ready to watch');
+    await p.see('Slow Thunder 1 film');
     await p.picture('evening-4-ready');
     await p.press('Open Slow Thunder', 'link');
     await p.see('Slow Thunder (2013) - 1080p.mkv');
@@ -1129,7 +1140,7 @@ if (real) {
   };
   plays['one-product'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     await signIn(p);
-    await p.see('Coming up');
+    await p.see('Upcoming releases');
     await p.picture('one-product-01-home');
     await p.press('Library', 'link');
     await p.type('Search for a film or show', 'copperwing');
@@ -1147,7 +1158,7 @@ if (real) {
     await p.picture('one-product-05-another');
     await p.until('it to arrive', async () => /Copperwing: ready to watch/.test(await p.words()), 60000);
     await p.press('Home', 'link');
-    await p.see('Copperwing Ready to watch');
+    await p.see('Copperwing');
     await p.picture('one-product-06-ready');
     await p.press('Open Copperwing', 'link');
     await p.see('Copperwing (2025) - 1080p.mkv');
@@ -1180,7 +1191,7 @@ if (real) {
     await p.see('Harbour.Nine.1080p');
     await p.picture('one-product-11-answer');
     await p.press('This film', 'button');
-    await p.see('All answered');
+    await p.see('Review complete');
     await p.press('Activity', 'link');
     await p.until('it to arrive', async () => /Harbour Nine: ready to watch/.test(await p.words()), 60000);
 
@@ -1246,10 +1257,10 @@ if (real) {
     // How far it is changes its name every few seconds, and what it is called does not.
     await p.press('Copperwing');
     await p.press('Stop: Copperwing', 'button');
-    await p.see('Nothing on its way');
+    await p.see('No active downloads');
     await p.press('Library', 'link');
     // The words from before are still in the search. For a moment the film stands among what else there is, too.
-    await p.see('No matches');
+    await p.see('No other matches');
     await p.press(await named(p, 'Copperwing', 'link'), 'link');
     await p.see('Stopped');
     await p.picture('evening-choosing-3-stopped');
@@ -1265,17 +1276,17 @@ if (real) {
     await p.press('Add to library: Marrow & Tin', 'button');
     await p.see('Added');
     await p.press('Home', 'link');
-    await p.see('Marrow & Tin Ready to watch');
+    await p.see('Marrow & Tin');
     await fetch(`${services.sabnzbd.address}/api?mode=queue&name=delete&value=all&output=json&apikey=${services.sabnzbd.key}`);
     // It is not a word from arrtery's own: three looks in a row have to agree.
-    await p.until('it to be asked about', async () => /Downloads gone/.test(await p.words()), 60000);
+    await p.until('it to be asked about', async () => /Missing downloads/.test(await p.words()), 60000);
     await p.picture('evening-by-hand-2-asked');
-    await p.press(await named(p, 'Downloads gone', 'link'), 'link');
-    await p.see('Downloads gone');
+    await p.press(await named(p, 'Missing downloads', 'link'), 'link');
+    await p.see('Missing downloads');
     await p.see('Copperwing.2025');
     await p.picture('evening-by-hand-3-question');
-    await p.press('Get again', 'button');
-    await p.see('All answered');
+    await p.press('Get again. Retry the same downloads', 'button');
+    await p.see('Review complete');
     await p.press('Activity', 'link');
     await p.see('2 on the way');
     await p.until('it to be fetched again', async () => /left|Downloading/.test(await p.words()), 60000);

@@ -82,7 +82,7 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
     loop {
         let picks = choose(left, needed)
         let .Some(v) = picks.get_view(0) else { break }
-        let (at, units, replaces, holds) = (v.at, v.units.clone(), v.replaces, v.of)
+        let (at, units, replaces, holds, off) = (v.at, v.units.clone(), v.replaces, v.of, v.is_off())
         left.retain({ x => x.at != at })
         if replaces && !units.all({ u => needs_more(u, running, b.downloader_statuses, b.now) }) { continue }
         let c = candidates[at].clone()
@@ -103,8 +103,9 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
         // Before a source is asked for it, because most count how often they are.
         if b.no_room_for(c) is .Some(full) {
             if !done.problems.contains(full) { done.problems.push(full.clone()) }
-            // A smaller one of what they chose would fit, and they did not choose that.
-            needed.retain({ u => !units.contains(u) })
+            // A smaller one of what they chose would fit, and they did not choose that. Nor did they choose one that is only near
+            // it, so whatever comes after that may have the room.
+            if !off { needed.retain({ u => !units.contains(u) }) }
             continue
         }
 
@@ -135,7 +136,7 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
         }
         if b.no_room_for(real) is .Some(full) {
             if !done.problems.contains(full) { done.problems.push(full.clone()) }
-            needed.retain({ u => !units.contains(u) })
+            if !off { needed.retain({ u => !units.contains(u) }) }
             continue
         }
         if !units.all({ u => if replaces { needs_more(u, running, b.downloader_statuses, b.now) } else { needed.contains(u) } }) { continue }
@@ -179,7 +180,7 @@ fn Candidate.of_size(c: Candidate, bytes: u64) -> Candidate { if bytes == 0 { c.
 fn SearchContext.is_other_size(b: SearchContext, offered: Candidate, real: Candidate) -> bool {
     let (said, is) = (offered.offer.bytes, real.offer.bytes)
     if said > 0 && far_from(is, said) <= said / 10 { return false }
-    b.judge(0, real).no.any({ n => n is .TooSmall { .. } | .TooBig { .. } })
+    b.judge(0, real, b.paces()).no.any({ n => n is .TooSmall { .. } | .TooBig { .. } })
 }
 /// Why the disk it would go to cannot take it. `.None`: it can, or nobody could look.
 pub fn SearchContext.no_room_for(b: SearchContext, c: Candidate) -> Option<arrtery.Problem> { if b.space is .Some(s) { s.refuses(c.offer.bytes, whose_of(b.title.name.kind)) } else { .None } }
@@ -237,7 +238,8 @@ pub fn hurry(b: SearchContext) -> u64 needs { DownloadStore } fails { arrtery.Pr
         if rank_of(now) >= rank_of(o.urgency) { continue }
         let r = change(o.id, .None, b.now) { mut o =>
             o.urgency = now
-            if o.stage == .Held { o.untold = true }
+            // One that is locked waits for a password, and hears of this together with it.
+            if o.stage == .Held && !o.is_locked() { o.untold = true }
             true
         }?
         if r.is_some() { n += 1 }

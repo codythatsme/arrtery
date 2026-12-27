@@ -1,0 +1,115 @@
+/// The sets of .par2 files that the mock server posts are the ones that everybody else would have made. arrtery's reader
+/// of them (server/shared/par2) is tested against the same checksums, so neither side only agrees with the other.
+namespace tests
+
+/// Two small files, in blocks of 200 bytes, as they were once given to a well known program too.
+const TIDE: str = r#"
+from mock import par2
+def steps(n, by): return bytes((i * i * by + i * 7) & 255 for i in range(n))
+files = [("Tide.bin", steps(1003, 31)), ("Tide é.nfo", steps(130, 5))]
+for name, data in par2.create(files, "Tide", 200, RECOVERY).items():
+    open(sys.argv[1] + "/" + name, "wb").write(data)
+    print(name)
+"#
+/// Has a set written into the test's folder. Answers its names in their order. `recovery`: how many blocks, and more.
+fn tide_posted(recovery: str) -> Vec<str> needs { Effects } { mock_inside(TIDE.replace("RECOVERY", recovery)).trim().lines() }
+
+struct Packet { kind: str, checksum: str, body: Vec<u8> }
+/// All that a .par2 file consists of, one behind the other.
+fn packets_of(name: str) -> Vec<Packet> needs { Effects } {
+    let all = read("${folder()}/$name")
+    let out: Vec<Packet> = []
+    let at: u64 = 0
+    while at < all.len() {
+        if at + 64 > all.len() || std.text.from_utf8_lossy(all.view_of()[at..at + 4]) != "PAR2" { give_up("$name: no packet begins at $at") }
+        let long = std.bytes.load_u64_le(all.view_of(), at + 8)
+        if long < 64 || at + long > all.len() { give_up("$name: the packet at $at says that it has $long bytes") }
+        out.push(Packet {
+            kind: std.text.from_utf8_lossy(all.view_of()[at + 56..at + 64]).replace("\0", "")
+            checksum: std.enc.hex_str(all.view_of()[at + 16..at + 32])
+            body: all.view_of()[at + 64..at + long].to_vec()
+        })
+        at += long
+    }
+    out
+}
+/// Sorted, and each only once.
+fn each_once(all: Vec<str>) -> Vec<str> {
+    let sorted = all.clone()
+    sorted.sort()
+    let out: Vec<str> = []
+    for x in sorted { if out.len() == 0 || out[out.len() - 1] != x { out.push(x.clone()) } }
+    out
+}
+
+/// The checksum of each packet that par2cmdline 1.0.0 writes about these files.
+const PACKETS_OF_PAR2CMDLINE: [str; 8] = [
+    "FileDesc 5015c809b120dbbac26980e6485cadc3"   // checksum
+    "FileDesc 5464921b39a364daca0c82f6392431a0"   // checksum
+    "IFSC 9da9fd28516b7df15e1aa023492b9a6d"       // checksum
+    "IFSC a1fd6ee4c3166ca9e52995c4e1d550f2"       // checksum
+    "Main 680087839aa44b0d94cf8739be4fe354"       // checksum
+    "RecvSlic 2a613b961e30d24ec9ea677ddbb8a9e5"   // checksum
+    "RecvSlic c611877a798158a84cd9fff74446075d"   // checksum
+    "RecvSlic f1b821db6300e83a383452620b9be744"   // checksum
+]
+test "every packet of a mending set is the one that a well known program writes" { provide { TestEnv.Set } {
+    let ours: Vec<str> = []
+    for name in tide_posted("3") {
+        // Who made it is said in one too, and there they differ.
+        for p in packets_of(name) { if p.kind != "Creator" { ours.push("${p.kind} ${p.checksum}") } }
+    }
+    assert listed(each_once(ours)) == listed(PACKETS_OF_PAR2CMDLINE)
+} }
+
+test "mending volumes are named by the blocks in them, and each says everything again" { provide { TestEnv.Set } {
+    let names = tide_posted("6, first=9")
+    assert listed(names) == listed(["Tide.par2", "Tide.vol009+01.par2", "Tide.vol010+02.par2", "Tide.vol012+03.par2"])
+    let exponents: Vec<u32> = []
+    for name in names {
+        let all = packets_of(name)
+        let kinds = std.text.join(each_once(all.map({ p => p.kind.clone() })), " ")
+        let should = if name == "Tide.par2" { "Creator FileDesc IFSC Main" } else { "Creator FileDesc IFSC Main RecvSlic" }
+        if kinds != should { wrong("$name has $kinds in it, not $should") }
+        for p in all { if p.kind == "RecvSlic" { exponents.push(std.bytes.load_u32_le(p.body.view_of(), 0)) } }
+    }
+    assert std.text.show(exponents) == "[9, 10, 11, 12, 13, 14]"
+} }
+
+/// Two words of sixteen bits, multiplied as the specification has it: without carrying, and brought back by 0x1100B.
+fn field_product(a: u32, b: u32) -> u32 {
+    let out: u32 = 0
+    for i in 0u32..16 { if (b >> i) & 1 == 1 { out = out ^ (a << i) } }
+    let i: u32 = 30
+    while i > 15 {
+        if (out >> i) & 1 == 1 { out = out ^ (0x1100Bu32 << (i - 16)) }
+        i -= 1
+    }
+    out
+}
+test "a mending block is the sum of all blocks in the field of the specification" { provide { TestEnv.Set } {
+    let said = json(mock_inside(r#"
+import json
+from mock import par2
+blocks = [bytes((i * i * by + i * 7) & 255 for i in range(8)) for by in (3, 5, 11)]
+print(json.dumps({"constants": [par2._powers[c] for c in par2.constants(11)], "blocks": [list(b) for b in blocks],
+                  "sums": [{"exponent": e, "is": list(par2.recovery_block(blocks, e))} for e in (0, 1, 2, 70)]}))
+"#))
+    // The specification lists them: the powers of two whose exponent has nothing in common with 65535.
+    assert said.at("constants").whole() == json("[2, 4, 16, 128, 256, 2048, 8192, 16384, 4107, 32856, 17132]").whole()
+    assert said.len("sums") == 4
+    for one_sum in said.all("sums") {
+        let exponent = one_sum.num("exponent")
+        for w in 0u64..4 {
+            let total: u32 = 0
+            for (b, constant) in [(0u64, 2u32), (1, 4), (2, 16)] {
+                let by: u32 = 1
+                for _ in 0..exponent { by = field_product(by, constant) }
+                let word = (said.num("blocks/$b/${w * 2}") + said.num("blocks/$b/${w * 2 + 1}") * 256).to_u32()
+                total = total ^ field_product(word, by)
+            }
+            let theirs = (one_sum.num("is/${w * 2}") + one_sum.num("is/${w * 2 + 1}") * 256).to_u32()
+            if theirs != total { wrong("word $w of the mending block with the exponent $exponent is $theirs, not $total") }
+        }
+    }
+} }

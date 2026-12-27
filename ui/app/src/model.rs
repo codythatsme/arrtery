@@ -11,7 +11,7 @@ use crate::screens::hand::Hand;
 use crate::screens::naming::Naming;
 use crate::screens::settings::Desk;
 use crate::screens::setup::Setup;
-use crate::words::Clock;
+use crate::words::{self, Clock};
 use rune::{TextEdit, Tx};
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
@@ -478,7 +478,7 @@ impl Model {
             Route::Questions => {
                 // Another question is another screen.
                 key.push_str(&self.question_now().map_or_else(String::new, |q| q.key()));
-                "Questions".into()
+                "Needs review".into()
             }
             // Another person is another answer on the same screen.
             Route::Watching(_) => {
@@ -546,11 +546,11 @@ impl Model {
         self.lost.is_some()
     }
     /// Whether what is on screen is older than it should be, and since when.
-    pub fn stale(&self) -> Option<(String, Option<i64>)> {
-        if self.away.is_some() {
-            return Some(("Not connected".into(), self.away));
+    pub fn stale(&self) -> Option<String> {
+        if let Some(at) = self.away {
+            return Some(format!("Lost connection to arrtery at {}. Retrying…", words::time(at, self.clock)));
         }
-        self.failing().then(|| ("Some of this could not be loaded".into(), None))
+        self.failing().then(|| "Some information could not be updated. Retrying…".into())
     }
     /// Something on this screen is shown, and the newer answer to it did not come.
     fn failing(&self) -> bool {
@@ -1164,7 +1164,9 @@ impl Model {
         if has("requesters") && on == Route::Requests {
             self.load(asks::requesters(), |m| &mut m.requesters);
         }
-        if has("recognition") && matches!(on, Route::Home | Route::Questions | Route::Activity | Route::Library) {
+        if has("recognition")
+            && matches!(on, Route::Home | Route::Questions | Route::Activity | Route::Library | Route::Setting(Corner::Folders))
+        {
             self.load(asks::recognition(), |m| &mut m.recognition);
         }
         if has("news") && on == Route::Activity {

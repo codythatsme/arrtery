@@ -1,0 +1,27 @@
+/// Only ./dev freeze writes a release fixture. It has to cover at least half of the tables.
+namespace tests
+
+@tag("freeze") test "write the schema of a household for release testing" { provide { TestEnv.Set } {
+    watching_household_with("[copperwing]", "[glass-parish-2021]")
+    let _ = known()
+    for part in ["newznab", "torznab", "sabnzbd", "qbittorrent"] { let _ = connect(part, "{}") }
+    let _ = subtitle_site()
+    Usenet.takes(2)
+    let _ = put("/api/languages", "{subtitles: [en], sound: null}")
+    let _ = post("/api/keys", "{name: Doorbell, read_only: true}")
+    let _ = mock_set("watched", "{who: imke, title: copperwing, at: '2026-10-01T20:00:00Z'}")
+    read_through([connect("plex", "{}"), connect("jellyfin", "{}")])
+    add_to_watchlist("imke", "moth-department")
+    add_to_watchlist("teodor", "grandmother-moon")
+    let _ = lists()
+    let _ = waiting(["imke.osei: The Moth Department", "teodorv: Grandmother Versus the Moon"])
+    let _ = post("/api/requests/${wish_of("teodorv").num("id")}", "{do: approve}")
+    let _ = eventually("the film to arrive", 90) { => title("Grandmother Versus the Moon").text("status") == "here" }
+    let _ = put_file(films(), "holiday/beach.avi", 100_000)
+    let _ = look_again()
+    let _ = eventually("play history, subtitles and an unknown folder", 30) { =>
+        db_number(sql"SELECT EXISTS(SELECT 1 FROM play) AND EXISTS(SELECT 1 FROM placed_subtitle) AND EXISTS(SELECT 1 FROM unmatched_folder)") == 1
+    }
+    let _ = Server.stop()
+    let _ = run_well(program(["python3", "${root()}/tools/freeze_schema.py", database(), folder()], []))
+} }

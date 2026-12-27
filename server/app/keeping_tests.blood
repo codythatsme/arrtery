@@ -45,6 +45,12 @@ test "how fast something comes in is said once there is something to go by" {
     assert all[0].rate > r / 2 && all[0].rate < r
     note_pace(mut all, 1, 5, 9_000)
     assert all[0].rate == 0
+    // After a restart half of it is there at once, which nobody fetched in three seconds.
+    note_pace(mut all, 2, 0, 1_000)
+    note_pace(mut all, 2, 17_000_000_000, 4_000)
+    assert all[1].rate == 0
+    note_pace(mut all, 2, 17_060_000_000, 7_000)
+    assert all[1].rate > 19_000_000 && all[1].rate < 21_000_000
 }
 fn a_linked(part: str, problem: Option<arrtery.Problem>) -> store.SavedConnection {
     store.SavedConnection { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: part.clone(), name: "It", problem: problem.clone() }, settings: Map.new(), found: Map.new() }
@@ -54,7 +60,7 @@ test "what keeps everything from being looked for is said, the first reason firs
     let (site, client) = (a_linked("newznab", .None), a_linked("sabnzbd", trouble))
     assert kept_from(.Film, [], [], [], []).contains("No search site")
     assert kept_from(.Film, [site.clone()], ["films"], [], []).contains("No downloader")
-    assert kept_from(.Film, [site.clone(), client.clone()], ["tv"], [], []) == "No folder for films"
+    assert kept_from(.Film, [site.clone(), client.clone()], ["tv"], [], []) == "No folder for films. Choose one in Settings."
     assert kept_from(.Film, [site.clone(), client.clone()], ["films"], ["films"], ["films"]).contains("Disk for films not found")
     assert kept_from(.Film, [a_linked("newznab", trouble), client.clone()], ["films"], [], []) == "It: It is not responding"
     assert kept_from(.Film, [site.clone(), client.clone()], ["films"], [], ["films"]).contains("Still reading your films")

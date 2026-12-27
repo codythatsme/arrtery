@@ -445,7 +445,7 @@ fn locked_download() -> String {
     download["label"] = serde_json::Value::Null;
     download["name"] = q["name"].clone();
     download["problem"] = serde_json::Value::Null;
-    download["said"] = "Password needed".into();
+    download["said"] = "A password is required to unpack this download.".into();
     downloads["now"].as_array_mut().unwrap().push(download);
     downloads["next"].as_array_mut().unwrap().pop();
     downloads.to_string()
@@ -544,6 +544,14 @@ pub fn two_ways_to_usenet() -> String {
             "address.2": "block.example.net", "name.2": "robin", "password.2": {"set": true}, "allowance.2": "500", "reserve.2": "true", "plain.2": "false",
         },
     }));
+    all.to_string()
+}
+/// The same, and some files of a download that is over cannot be deleted.
+pub fn that_left_something() -> String {
+    let mut all: serde_json::Value = serde_json::from_str(&two_ways_to_usenet()).unwrap();
+    all["connections"].as_array_mut().unwrap().last_mut().unwrap()["hints"] = serde_json::json!([
+        "Some files that downloads came in cannot be deleted, though nobody needs them any more: 482 MB in /media/films/.arrtery-downloads/coming/c32/0f3a9c2d71-17. Another program may have one of them open. arrtery goes on trying, and you may delete that folder yourself."
+    ]);
     all.to_string()
 }
 fn two_sources() -> String {
@@ -836,6 +844,7 @@ pub fn scenes() -> Vec<Scene> {
             .tall(1400.0, 1000.0),
         Scene::new("requests-away", Route::Requests).with("GET /api/requests", Says::Nothing),
         Scene::new("requests-none", Route::Requests).with("GET /api/requests", Says::Body(200, r#"{"requests":[]}"#.into())),
+        Scene::new("requests-disconnected", Route::Requests).with("GET /api/requests", Says::Body(200, r#"{"requests":[]}"#.into())).with("GET /api/health", Says::Body(200, r#"{"connections":[],"roots":[],"backups":{"last":null,"problem":null}}"#.into())).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())),
         Scene::new("requests-later", Route::Requests).with("GET /api/requests", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
         Scene::new("activity-later", Route::Activity).with("GET /api/downloads", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
         Scene::new("requests-answered", Route::Requests).act(|m, tx| m.answer(71, true, tx)),
@@ -896,6 +905,10 @@ pub fn scenes() -> Vec<Scene> {
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
             .tall(1100.0, 900.0),
+        Scene::new("settings-usenet-left", Route::Setting(Corner::Connection(32)))
+            .with("GET /api/parts", Says::Body(200, parts_with_ours()))
+            .with("GET /api/connections", Says::Body(200, that_left_something()))
+            .tall(1200.0, 1000.0),
         Scene::new("settings-usenet-second", Route::Setting(Corner::Connection(32)))
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
@@ -916,6 +929,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connect", Route::Setting(Corner::Connect(Role::MediaServer))),
         Scene::new("settings-connect-source", Route::Setting(Corner::Connect(Role::Source))),
         Scene::new("settings-folders", Route::Setting(Corner::Folders)),
+        Scene::new("settings-folders-mismatch", Route::Setting(Corner::Folders)).with("GET /api/recognition", Says::Body(200, odd_folders())),
         Scene::new("settings-folders-away", Route::Setting(Corner::Folders)).with("GET /api/health", Says::File("health.trouble.json")).act(|m, _| m.desk.sure = Some("anew-shows".into())),
         Scene::new("settings-folders-unread", Route::Setting(Corner::Folders)).with("GET /api/folders", Says::File("folders.unread.json")),
         Scene::new("settings-folders-pick", Route::Setting(Corner::Folders)).act(|m, _| m.pick(Kind::Film, None)),

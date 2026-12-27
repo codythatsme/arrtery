@@ -17,9 +17,9 @@ pub shareable service Now {
 /// read each time, because the mock server moves it whenever a test says so. A second number says how much of that is no time
 /// that passed: somebody set the clock.
 pub layer Now.Of(file: str): Now needs { std.sys.Clock, std.sys.Fs } {
-    let began: ClockStart = begin(file)
+    let began: u64 = passed(file)
     fn seconds() -> u64 { seconds_by(file) }
-    fn running() -> u64 { since(began, std.sys.Clock.now(), ahead(file)) }
+    fn running() -> u64 { since(began, passed(file)) }
     fn zone() -> i64 { offset_at(seconds_by(file)) }
     fn zone_at(seconds: u64) -> i64 { offset_at(seconds) }
 }
@@ -46,25 +46,20 @@ fn by_day(all: Vec<store.Quarter>) -> Map<u64, DaySaid> needs { Now } {
     out
 }
 
-/// What a clock that only runs said at the start, and how far the mock server was ahead of the real one then.
-@derive(Copy) struct ClockStart { at: u64, ahead: i64 }
-fn begin(file: str) -> ClockStart needs { std.sys.Clock, std.sys.Fs } { ClockStart { at: std.sys.Clock.now(), ahead: ahead(file) } }
-
 fn real_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
 fn seconds_by(file: str) -> u64 needs { std.sys.Clock, std.sys.Fs } {
     let real = real_seconds()
     if file.is_empty() { real } else { shifted(real, std.sys.Fs.read_text(file) ?? "") }
 }
-fn ahead(file: str) -> i64 needs { std.sys.Clock, std.sys.Fs } {
-    if file.is_empty() { return 0 }
-    let real = real_seconds()
+/// How much time has passed since some moment that stays the same, in nanoseconds. With the mock server's clock it goes by that one
+/// alone: two clocks begin their seconds at different moments, so their sum would now and then go back by one.
+fn passed(file: str) -> u64 needs { std.sys.Clock, std.sys.Fs } {
+    if file.is_empty() { return std.sys.Clock.now() }
     let line = std.sys.Fs.read_text(file) ?? ""
-    shifted(real, line).to_i64() - real.to_i64() - set_by(line)
+    let at = shifted(real_seconds(), line).to_i64() - set_by(line)
+    std.num.clamp(at, 0, 9_000_000_000).to_u64() * 1_000_000_000
 }
-fn since(began: ClockStart, now: u64, ahead: i64) -> u64 {
-    let real = ((now - std.num.min(now, began.at)) / 1_000_000_000).to_i64()
-    std.num.max(real + ahead - began.ahead, 0).to_u64()
-}
+fn since(began: u64, now: u64) -> u64 { (now - std.num.min(now, began)) / 1_000_000_000 }
 
 fn set_by(line: str) -> i64 {
     let words = line.trim().split(" ")

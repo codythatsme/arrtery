@@ -202,7 +202,9 @@ pub fn view(m: &Model, l: &Theme, now: i64, whose: Whose) -> El {
     let much = match (whose, &m.totals.value) {
         _ if unbuilt => Some("Nothing watched yet".to_owned()),
         (Whose::Title(_), _) | (_, None) => None,
-        (Whose::All, Some(_)) if none => Some("Nothing watched yet".into()),
+        (Whose::All, Some(_)) if none => {
+            Some("Nothing watched yet. History starts when someone plays a film or episode on your media server.".into())
+        }
         (_, Some(t)) if t.minutes == 0 => Some("Nothing in four weeks".into()),
         (_, Some(t)) => Some(format!("{} in four weeks", long(t.minutes))),
     };

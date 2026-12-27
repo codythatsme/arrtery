@@ -1,0 +1,113 @@
+/// Files and folders, for tests that move them about while arrtery looks. What cannot be done is wrong.
+namespace tests
+
+/// The test's own folder. It is gone when the test is over.
+pub fn folder() -> str needs { Effects } { TestEnv.noted("folder") }
+pub fn make_folder(start: str) needs { Effects } {
+    let at = "${std.sys.temp_dir()}/$start${std.enc.hex_str(std.sys.Random.bytes(5) ?? std.bytes.of_str("${std.sys.Clock.now()}"))}"
+    std.sys.Fs.create_dir_mode(at, 0o700) catch { std.sys.IoError { .. } => give_up("cannot make $at") }
+    TestEnv.note("folder", std.sys.Fs.resolve(at) ?? at)
+}
+/// A test that needs no mock server. When it fails nobody clears up after it, so it says where to look.
+pub fn begin_alone() needs { Effects } {
+    make_folder("arrtery-test-")
+    std.sys.Stdio.eprintln("what it made is in ${folder()}")
+}
+pub fn films() -> str needs { Effects } { "${folder()}/mock/media/films" }
+pub fn tv() -> str needs { Effects } { "${folder()}/mock/media/tv" }
+
+pub fn exists(path: str) -> bool needs { Effects } { std.sys.Fs.exists(path) ?? false }
+pub fn is_dir(path: str) -> bool needs { Effects } { exists(path) && ((try std.sys.Fs.list(path)).is_ok()) }
+pub fn mkdir(path: str) needs { Effects } { std.sys.Fs.make_dir_all(path) catch { _ => wrong("cannot make the folder $path") } }
+/// A file, or a folder with all that is in it.
+pub fn remove(path: str) needs { Effects } {
+    let is_folder = if (try std.sys.Fs.lstat(path)) is .Ok(s) { s.kind is .Dir } else { false }
+    if is_folder { std.sys.Fs.remove_tree(path) catch { _ => wrong("cannot remove the folder $path") } } else { std.sys.Fs.remove(path) catch { _ => wrong("cannot remove $path") } }
+}
+pub fn rename(from: str, to: str) needs { Effects } { std.sys.Fs.rename(from, to) catch { _ => wrong("cannot rename $from to $to") } }
+pub fn copy(from: str, to: str) needs { Effects } { if !(try std.sys.Fs.copy_file(from, to)).is_ok() { wrong("cannot copy $from to $to") } }
+pub fn read(path: str) -> Vec<u8> needs { Effects } { std.sys.Fs.read(path) catch { _ => { wrong("cannot read $path"); [] } } }
+pub fn read_text(path: str) -> str needs { Effects } { std.text.from_utf8_lossy(read(path)) }
+pub fn write(path: str, bytes: Vec<u8>) needs { Effects } { std.sys.Fs.write(path, bytes) catch { _ => wrong("cannot write $path") } }
+pub fn write_text(path: str, text: str) needs { Effects } { write(path, std.bytes.of_str(text)) }
+/// Puts it at the end of what is there.
+pub fn add_text(path: str, text: str) needs { Effects } {
+    let fd = std.sys.Fs.open(path, .Append) catch { _ => { wrong("cannot open $path"); return } }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text)) catch { _ => wrong("cannot write $path") }
+    std.sys.Fs.close_quiet(move fd)
+}
+/// A script or a program of the test's own, with the folder it is in.
+pub fn write_program(path: str, text: str) needs { Effects } {
+    mkdir(folder_of(path))
+    write_text(path, text)
+    permit(path, "0755")
+}
+pub fn link_to(target: str, at: str) needs { Effects } { std.sys.Fs.symlink(target, at) catch { _ => wrong("cannot make a link at $at") } }
+/// `permit(path, "0555")`
+pub fn permit(path: str, how: str) needs { Effects } {
+    let c = std.sys.command("chmod")
+    c.args = [how.clone(), path.clone()]
+    let _ = run_well(c)
+}
+pub fn may_write(path: str) -> bool needs { Effects } {
+    let c = std.sys.command("test")
+    c.args = ["-w", path.clone()]
+    run(c).code == 0
+}
+
+/// About the file itself, and not what a link leads to.
+pub fn about_file(path: str) -> std.sys.Stat needs { Effects } {
+    std.sys.Fs.lstat(path) catch { _ => { wrong("there is no $path"); std.sys.Stat { kind: .Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } } }
+}
+pub fn size_of(path: str) -> u64 needs { Effects } { about_file(path).len }
+/// Which file it is. A copy has another number, and one that was only renamed has the same.
+pub fn which_file(path: str) -> u64 needs { Effects } { about_file(path).inode }
+/// 0o700 and the like.
+pub fn permissions(path: str) -> u16 needs { Effects } { about_file(path).mode & 0o777 }
+/// Under how many names it is on the disk.
+pub fn names_of(path: str) -> u64 needs { Effects } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", "stat -c %h \"$$1\" 2>/dev/null || stat -f %l \"$$1\"", "sh", path.clone()]
+    std.num.parse_u64(run_well(c).trim()) ?? 0
+}
+
+/// Every file in a folder and those in it, by its path from there, in alphabetical order. Not what begins with a
+/// dot, nor what lies in a folder that does not.
+pub fn on_disk(folder: str) -> Vec<str> needs { Effects } { everything_in(folder).filter({ p => !name_of(p).starts_with(".") }) }
+/// The same with those.
+pub fn everything_in(folder: str) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    walk(folder, "", mut out)
+    out.sort()
+    out
+}
+fn walk(top: str, under: str, mut out: Vec<str>) needs { Effects } {
+    for e in std.sys.Fs.list(if under == "" { top.clone() } else { "$top/$under" }) ?? [] {
+        let at = if under == "" { e.name.clone() } else { "$under/${e.name}" }
+        if e.kind is .Dir { walk(top, at, mut out) } else { out.push(move at) }
+    }
+}
+/// The names in a folder.
+pub fn names_in(folder: str) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(folder) ?? [] { out.push(e.name.clone()) }
+    out
+}
+pub fn name_of(path: str) -> str { last_of(path.split("/")) }
+pub fn last_of(all: Vec<str>) -> str { if all.is_empty() { "" } else { all.get_cloned(all.len() - 1) ?? "" } }
+pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "" }
+/// A video of so many bytes. Answers where it is.
+pub fn put_file(folder: str, path: str, bytes: u64) -> str needs { Effects } {
+    let at = "$folder/$path"
+    mkdir(folder_of(at))
+    write(at, Vec.filled(bytes, 'v'))
+    at
+}
+
+/// What stands in a text after `before`, up to `after`, or "".
+pub fn between(text: str, before: str, after: str) -> str {
+    let rest = text.split(before).get_cloned(1) ?? return ""
+    rest.split(after).get_cloned(0) ?? ""
+}
+/// The version of arrtery, from the one place that says it.
+pub fn our_version() -> str needs { Effects } { between(read_text("${root()}/server/arrtery/web.blood"), "pub const VERSION: str = \"", "\"") }

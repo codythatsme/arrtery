@@ -1,0 +1,303 @@
+/// The controls of the mock server: time, trouble, the record of what was asked, and what it does when a test ends without
+/// clearing up. Everything else that is tested leans on these.
+namespace tests
+
+const OFFICE_AT_TVMAZE: str = "/at/api.tvmaze.com/shows/900001"
+
+/// What somebody hears within so many milliseconds: "an answer", "nothing", or that they "hung up".
+fn what_is_heard(path: str, ms: u64) -> str needs { Effects } {
+    let line = TestEnv.dial(mock_port())
+    say(line, request(mock_port(), Ask { path: path.clone() }), std.sys.Clock.now() + 1_000_000_000)
+    let end = tick() + ms
+    let heard = "nothing"
+    while heard == "nothing" && tick() < end {
+        match TestEnv.take(line, 1000) {
+            .Some(bytes) => if bytes.len() > 0 { heard = "an answer" } else { rest(5) }
+            .None => heard = "hung up"
+        }
+    }
+    TestEnv.hang_up(line)
+    heard
+}
+
+fn seconds_here() -> f64 needs { Effects } { std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0 }
+/// Time passes there between so many and so many times as fast as here. It does so in steps, and on a crowded machine one of
+/// them comes late, so there is more than one look.
+fn time_passes(from: f64, to: f64) needs { Effects } {
+    let seen: Vec<f64> = []
+    for _ in 0..20 {
+        let (began, at) = (tick(), mock("clock").float("now"))
+        rest(300)
+        let pace = (mock("clock").float("now") - at) * 1000.0 / (tick() - began).to_f64()
+        if pace > from && pace < to { return }
+        seen.push(pace)
+    }
+    wrong("time there should pass between $from and $to times as fast as here, and does so ${std.text.show(seen)} times")
+}
+
+test "the clock of the mock server is a file too, for a server to read" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let file = "${folder()}/mock/clock"
+    assert read_text(file) == "=1798135200.000\n"
+    assert mock_set("clock", "{advance: 90m}").text("iso") == "2026-12-24T19:30:00Z"
+    assert read_text(file) == "=1798140600.000\n"
+    // While it runs, the file says how far it is from the clock of this machine.
+    let _ = mock_set("clock", "{run: true}")
+    let said = read_text(file)
+    assert said.starts_with("+") || said.starts_with("-")
+    assert said.ends_with("\n")
+    let apart = std.num.parse_f64(said.trim().replace("+", "")) ?? 0.0
+    let before = seconds_here()
+    let there = mock("clock").float("now") - apart
+    let after = seconds_here()
+    if there < before - 0.01 || there > after + 0.01 { wrong("whoever reads ${said.trim()} takes it to be ${there - before} seconds later there than it is") }
+    // Faster, and then no more.
+    let _ = mock_set("clock", "{pace: 100}")
+    time_passes(60.0, 140.0)
+    let _ = mock_set("clock", "{pace: 1}")
+    time_passes(0.0, 2.0)
+    let _ = mock_set("clock", "{stop: true}")
+    let _ = mock_set("clock", "{set: '2026-12-24T18:00:00Z'}")
+    assert read_text(file) == "=1798135200.000\n"
+} }
+
+test "every kind of trouble is what it says, and passes" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let ask_it = "/sabnzbd/api?mode=queue&output=json&apikey=mock-sabnzbd-key"
+    trouble("sabnzbd", "how: error")
+    assert visit(ask_it).status == 500
+    trouble("sabnzbd", "how: refuse")
+    assert visit(ask_it).shortly() == "403 API Key Incorrect"
+    trouble("sabnzbd", "how: busy, seconds: 30")
+    assert visit(ask_it).status == 429
+    assert visit(ask_it).header("Retry-After") == "30"
+    trouble("sabnzbd", "how: away")
+    assert what_is_heard(ask_it, 5000) == "hung up"
+    trouble("sabnzbd", "how: hang")
+    assert what_is_heard(ask_it, 400) == "nothing"
+    trouble("sabnzbd", "how: slow, seconds: 0.3")
+    let began = tick()
+    assert visit(ask_it).status == 200
+    assert tick() - began >= 300
+    trouble("sabnzbd", "how: fine")
+    assert mock("trouble").whole() == json("{}").whole()
+    assert visit(ask_it).status == 200
+} }
+
+test "trouble can wait, be picky and pass by itself" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    trouble("tvmaze", "how: error, after: 2, only: episodes")
+    let seen: Vec<u64> = []
+    for path in ["", "/episodes", "/episodes", "/episodes", ""] { seen.push(visit("$OFFICE_AT_TVMAZE$path").status) }
+    assert std.text.show(seen) == "[200, 200, 200, 500, 200]"
+    trouble("tvmaze", "how: error, times: 2")
+    seen = []
+    // The same service under both of its addresses.
+    for path in [OFFICE_AT_TVMAZE, "/tvmaze/shows/900001", OFFICE_AT_TVMAZE] { seen.push(visit(path).status) }
+    assert std.text.show(seen) == "[500, 500, 200]"
+} }
+
+test "a key that is refused looks different at each service" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    trouble("all", "how: refuse")
+    for (path, status, has) in [
+        ("/newznab/api?t=search&apikey=mock-newznab-key", 200u64, "code=\"100\"")
+        ("/plex/library/sections?X-Plex-Token=mock-plex-token", 401, "")
+        ("/jellyfin/System/Info?api_key=mock-jellyfin-key", 401, "")
+        ("/at/api.themoviedb.org/3/configuration?api_key=mock-tmdb-key", 401, "\"status_code\": 7")
+    ] {
+        let a = visit(path)
+        if a.status != status || !a.text().contains(has) { wrong("$path is refused with ${a.shortly()}, not with $status $has") }
+    }
+} }
+
+test "everything that is asked is remembered, also what nobody has" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = submit("/hook/abc?x=1", "{hello: true}", "X-Test: yes")
+    assert visit("/at/somewhere.example/path").status == 502
+    assert visit("/jellyfin/No/Such/Thing?ApiKey=mock-jellyfin-key").status == 404
+    let all = mock("requests")
+    assert listed(all.rows("", "service | path | status")) == listed(["hook | /abc | 200", "stranger | /path | 502", "jellyfin | /No/Such/Thing | 404"])
+    assert all.at("0").show("query/x | headers/X-Test") == "1 | yes"
+    assert json(all.text("0/body")).whole() == json("{hello: true}").whole()
+    assert all.text("1/host") == "somewhere.example"
+    assert mock("requests?unknown=1").len("") == 2
+    assert asked_since("", "", all.num("1/n")).len() == 1
+    // A body whose length nobody knew when it was begun.
+    let line = TestEnv.dial(mock_port())
+    let end = std.sys.Clock.now() + 10_000_000_000
+    say(line, std.bytes.of_str("POST /hook/chunked HTTP/1.1\r\nHost: mock\r\nTransfer-Encoding: chunked\r\n\r\n4\r\none \r\n"), end)
+    say(line, std.bytes.of_str("3\r\ntwo\r\n0\r\n\r\n"), end)
+    let _ = eventually("the body in two pieces", 10) { => asked("hook", "chunked") }
+    assert asked("hook", "chunked")[0].text("body") == "one two"
+    TestEnv.hang_up(line)
+} }
+
+test "the mock server writes in its own folder only, and says what it does not understand" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let own = "${folder()}/mock"
+    for (path, body, why) in [
+        ("shelve", "{folder: ${quoted(folder())}, titles: [copperwing]}", "is not inside")
+        ("shelve", "{folder: ${quoted("$own/../x")}, titles: [copperwing]}", "is not inside")
+        ("library", "{films: '/'}", "is not inside")
+        ("watching", "{who: zoe, unit: copperwing}", "nobody is called zoe")
+        ("watching", "{who: imke, unit: tidewater-office}", "no unit")
+        ("posts", "{title: copperwing, trouble: sad}", "a post can be dead")
+        ("posts", "{trouble: dead}", "which posts?")
+    ] {
+        let said = said_no(path, body)
+        if !said.contains(why) { wrong("the mock server refuses $path $body with $said, and does not say \"$why\"") }
+    }
+    assert listed(names_in(folder()).filter({ n => n == "x" || n.contains("Copperwing") })) == "[]"
+    assert visit("/mock/nothing").status == 404
+} }
+
+// ---- as a program
+
+/// Begins one more mock server, called `name` here, that has to find a folder by itself below `temp`. Answers its number.
+fn start_own_mock(name: str, temp: str, flags: [str]) -> u32 needs { Effects } {
+    let c = std.sys.command("python3")
+    // It ends with this test, whatever becomes of that. Flags may name another friend.
+    c.args = ["${root()}/tools/mock", "--port", "0", "--with", "${std.sys.Process.pid()}"]
+    for f in flags { c.args.push(f.clone()) }
+    c.env = .Some(["TMPDIR=$temp", "PATH=${std.sys.Env.var("PATH") ?? ""}"])
+    let pid = TestEnv.begin(name, c, "${folder()}/$name.log")
+    let _ = eventually("$name to say where it is", 20) { => exists("${folder()}/$name.log") && read_text("${folder()}/$name.log").starts_with("mock http://") && read_text("${folder()}/$name.log").ends_with("\n") }
+    pid
+}
+fn it_ends(name: str, secs: u64) -> i64 needs { Effects } {
+    let end = tick() + secs * 1000 * slowly()
+    loop {
+        if TestEnv.over(name) is .Some(how) { return code_of(how) }
+        let log = "${folder()}/$name.log"
+        if tick() > end { give_up("$name did not end within $secs seconds${if exists(log) { ": ${read_text(log)}" } else { "" }}") }
+        rest(10)
+    }
+}
+fn signalled(pid: u32, signal: i32) needs { Effects } { std.sys.Process.kill(pid.to_u64(), signal) catch { _ => wrong("there is no process $pid") } }
+
+test "the mock server ends quietly while people hang up on it" { provide { TestEnv.Set } {
+    // Once in a while Python aborted here, and a Mac told its owner that Python quit unexpectedly.
+    make_folder("arrtery-e2e-")
+    let pid = start_own_mock("rude", folder(), [])
+    let said = read_text("${folder()}/rude.log")
+    let port = port_in(said)
+    let began = tick()
+    let asked_to_end = false
+    let guests: u64 = 0
+    while TestEnv.over("rude").is_none() && tick() - began < 20_000 {
+        if !asked_to_end && tick() - began > 600 {
+            signalled(pid, 15)
+            asked_to_end = true
+        }
+        // Several at a time, who are gone before they were answered.
+        let lines: Vec<u64> = []
+        for _ in 0..4 { lines.push(TestEnv.dial(port)) }
+        for line in lines { if line != 0 { say(line, std.bytes.of_str("GET /mock/ HTTP/1.1\r\nHost: mock\r\n\r\n"), std.sys.Clock.now() + 100_000_000); guests += 1 } }
+        rest(5)
+        for line in lines { TestEnv.hang_up(line) }
+    }
+    assert it_ends("rude", 1) == 0
+    if guests < 40 { wrong("only $guests people came, and that proves nothing") }
+    assert read_text("${folder()}/rude.log") == said
+} }
+
+test "the mock server is a program that can be talked to, and leaves nothing behind" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let temp = "${folder()}/temp"
+    mkdir(temp)
+    let pid = start_own_mock("lively", temp, ["--lively"])
+    let base = read_text("${folder()}/lively.log").trim().replace("mock ", "").replace("/mock", "")
+    assert names_in(temp).len() == 1
+    let there = "$temp/${names_in(temp)[0]}"
+    for (words, code, has) in [("", 0i64, there.clone()), ("watching", 0, "\"plex-1\""), ("posts title=copperwing trouble=dead", 0, "\"dead\""), ("clock advance=soon", 1, "error")] {
+        let c = std.sys.command("python3")
+        c.args = ["${root()}/tools/mock", "ask"]
+        for w in words.split(" ") { c.args.push(w.clone()) }
+        c.env = .Some(["ARRTERY_MOCK=$base", "PATH=${std.sys.Env.var("PATH") ?? ""}"])
+        let r = run(c)
+        if r.code != code || !r.said().contains(has) { wrong("asked for \"$words\" it ends with ${r.code}, not $code, and should say $has: ${cut_at(r.said(), 700)}") }
+    }
+    signalled(pid, 15)
+    assert it_ends("lively", 10) == 0
+    assert listed(names_in(temp)) == "[]"
+} }
+
+test "what a killed mock left is cleared away by the next, and one that runs keeps its own" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let temp = "${folder()}/temp"
+    mkdir(temp)
+    let killed = start_own_mock("killed", temp, [])
+    let _ = start_own_mock("running", temp, [])
+    let left = names_in(temp)
+    assert left.len() == 2
+    signalled(killed, 9)
+    assert it_ends("killed", 10) == -9
+    assert names_in(temp).len() == 2
+    let _ = start_own_mock("next", temp, [])
+    let now = names_in(temp)
+    if now.any({ n => n.starts_with("arrtery-mock-$killed-") }) { wrong("the folder of the killed one is still there: ${std.text.join(now, ", ")}") }
+    if now.len() != 2 || now.filter({ n => left.contains(n) }).len() != 1 { wrong("there should be the folder of the one that runs and of the next, and there are ${std.text.join(now, ", ")}") }
+} }
+
+/// Something that `ps` shows as arrtery, and does nothing. It is only on its way to being that for a moment, as after the
+/// start of a script.
+fn a_server_called(name: str) -> u32 needs { Effects } {
+    if !exists("${folder()}/arrtery") { link_to("/bin/sleep", "${folder()}/arrtery") }
+    let c = std.sys.command("/bin/sh")
+    c.args = ["-c", "sleep 0.2; exec \"$$IT\" 60"]
+    c.env = .Some(["IT=${folder()}/arrtery", "PATH=/bin:/usr/bin"])
+    TestEnv.begin(name, c, "/dev/null")
+}
+/// Tells another mock server than that of the test whom to look after.
+fn guarded_at(port: u16, body: str) -> Answer needs { Effects } { call(port, Ask { method: "POST", path: "/mock/guard", body: std.bytes.of_str(json(body).encode()) }) }
+test "when a test is killed, the mock server ends its servers, clears its folder away and keeps what tells why" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    // Stands for the test. A shell of its own, so that nothing else ends with it.
+    let sleeper = std.sys.command("/bin/sleep")
+    sleeper.args = ["60"]
+    let friend = TestEnv.begin("friend", sleeper, "/dev/null")
+    let _ = start_own_mock("theirs", folder(), ["--with", "$friend"])
+    let port = port_in(read_text("${folder()}/theirs.log"))
+
+    let (one_home, two_home, keep) = ("${folder()}/arrtery-one", "${folder()}/arrtery-two", "${folder()}/kept")
+    for f in ["$one_home/home/packs", "$one_home/home2", "$two_home/home"] { mkdir(f) }
+    for (path, text) in [
+        ("$one_home/server.log", "said"), ("$one_home/faults.passed", "passed"), ("$one_home/film.mkv", "film"), ("$one_home/home/arrtery.db", "books"), ("$one_home/home/arrtery.db-wal", "more books")
+        ("$one_home/home/arrtery.db-shm", "nothing"), ("$one_home/home2/arrtery.db", "other books"), ("$two_home/server.log", "said too")
+    ] { write_text(path, text) }
+
+    // A number typed wrong must not end somebody else's program, nor a folder typed wrong be removed.
+    let a = guarded_at(port, "{pid: $friend, folder: ${quoted(one_home)}}")
+    assert a.status == 400
+    assert a.text().contains("process $friend is not arrtery")
+    let snared = call(port, Ask { method: "POST", path: "/mock/snare", body: std.bytes.of_str("{\"pid\": $friend, \"service\": \"sabnzbd\"}") })
+    assert snared.status == 400
+    assert snared.text().contains("process $friend is not arrtery")
+    let servers = [a_server_called("server one"), a_server_called("server two"), a_server_called("server three")]
+    let b = guarded_at(port, "{pid: ${servers[0]}, folder: ${quoted("${folder()}/kept")}}")
+    assert b.status == 400
+    assert b.text().contains("the folder must be a temporary arrtery-")
+    // Two servers of one test have one folder. The third has another, and nobody wants to know why.
+    for (pid, where_to, kept) in [(servers[0], one_home.clone(), keep.clone()), (servers[1], one_home.clone(), keep.clone()), (servers[2], two_home.clone(), "")] {
+        let c = guarded_at(port, "{pid: $pid, folder: ${quoted(where_to)}, keep: ${quoted(kept)}}")
+        if c.status != 200 { give_up("the mock server does not look after $pid: ${c.shortly()}") }
+    }
+    assert call(port, Ask { path: "/hook/remember" }).status == 200
+    for name in ["server one", "server two", "server three"] { assert TestEnv.over(name).is_none() }
+    assert exists(one_home)
+
+    signalled(friend, 9)
+    assert it_ends("friend", 5) == -9
+    assert it_ends("theirs", 10) == 0
+    for name in ["server one", "server two", "server three"] { if it_ends(name, 5) != -9 { wrong("$name should have been killed") } }
+    assert !exists(one_home)
+    assert !exists(two_home)
+    let names = names_in(keep)
+    names.sort()
+    assert listed(names) == listed(["2arrtery.db", "arrtery.db", "arrtery.db-wal", "faults.passed", "requests.json", "server.log"])
+    assert read_text("$keep/server.log") == "said"
+    assert read_text("$keep/arrtery.db") == "books"
+    assert read_text("$keep/2arrtery.db") == "other books"
+    assert json(read_text("$keep/requests.json")).rows("", "service | path").contains("hook | /remember")
+} }

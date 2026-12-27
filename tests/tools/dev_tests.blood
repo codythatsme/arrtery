@@ -1,0 +1,197 @@
+/// ./dev itself, in a small repository of its own with toolchains that only pretend: what is fine, what is not, what was not
+/// run, and Ctrl-C.
+namespace tests
+
+const END_TO_END: [str; 4] = ["tests/e2e/dying_tests.blood", "tests/e2e/fetching_tests.blood", "tests/e2e/lid_tests.blood", "tests/support/stage_tests.blood"]
+
+/// The least that ./dev needs. Its Blood and its Cargo are always content, unless `blood_says` was called.
+fn small_repository() needs { Effects } {
+    begin_alone()
+    for f in ["dev", "tools/unit.py", "tools/slot.py", "tools/fetch.py", "tools/pins.py"] {
+        mkdir(folder_of("${folder()}/repo/$f"))
+        copy("${root()}/$f", "${folder()}/repo/$f")
+    }
+    for f in ["tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "ui/shots.py", "tools/pack.py", "tools/next_release.py"] {
+        mkdir(folder_of("${folder()}/repo/$f"))
+        write_text("${folder()}/repo/$f", "")
+    }
+    write_text("${folder()}/repo/ui/build.py", "import os\nos.makedirs('out/web', exist_ok=True)\nopen('out/web/index.html', 'w').close()\n")
+    write_text("${folder()}/repo/tools/rules.py", "import sys\nprint('pins' if '--list' in sys.argv else 'ok   pins')\n")
+    for f in END_TO_END {
+        mkdir(folder_of("${folder()}/repo/$f"))
+        write_text("${folder()}/repo/$f", "// $f")
+    }
+    // It notes what it was asked. `build` makes a program, and `test` says what was laid down for that target, if anything was.
+    write_program("${folder()}/home/.blood/bin/blood", "#!/bin/sh
+echo \"usenet=$$ARRTERY_USENET bin=$$ARRTERY_BIN $$*\" >>\"$$HOME/blood.asked\"
+case \" $$* \" in
+  *' build '*) while [ \"$$1\" != -o ]; do shift; done; echo '#!/bin/sh' >\"$$2\"; chmod +x \"$$2\" ;;
+  *' test '*)
+    for f in \"$$HOME\"/says-*; do
+      case \" $$* \" in *\" tests/$${f##*/says-} \"*) . \"$$f\"; exit ;; esac
+    done
+    echo 'ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0' ;;
+esac
+")
+    cargo_says("5 passed; 0 failed; 0 ignored")
+}
+fn cargo_says(said: str) needs { Effects } { write_program("${folder()}/home/.cargo/bin/cargo", "#!/bin/sh\n[ \"$$1\" = test ] && echo 'test result: ok. $said; 0 measured'\nexit 0\n") }
+/// A few lines of shell that Blood runs when it is to test tests/<target>.
+fn blood_says(target: str, script: str) needs { Effects } { write_text("${folder()}/home/says-$target", script) }
+fn around_dev() -> Vec<(str, str)> needs { Effects } { [("HOME", "${folder()}/home"), ("CARGO_TARGET_DIR", "${folder()}/target"), ("ARRTERY_STRICT", ""), ("ARRTERY_BIN", ""), ("ARRTERY_USENET", ""), ("ARRTERY_MACHINE", "")] }
+fn dev(words: [str]) -> Ran needs { Effects } {
+    let all: Vec<str> = ["${folder()}/repo/dev"]
+    for w in words { all.push(w.clone()) }
+    run(program(all, around_dev()))
+}
+/// Whether a line says so of a part, as in "ok    tools-test   1s  7 tests".
+fn told_of(r: Ran, how: str, part: str) -> bool { r.said().lines().any({ x => x.split(" ").filter({ w => w != "" }).slice(0, 2) == [how.clone(), part.clone()] }) }
+/// It has to end well, or not.
+fn dev_ends(words: [str], code: i64) -> Ran needs { Effects } {
+    let r = dev(words)
+    if r.code != code { wrong("./dev ${std.text.join(words.to_vec(), " ")} ended with ${r.code}, not $code:\n${r.said()}") }
+    r
+}
+
+test "what is fine takes one line" { provide { TestEnv.Set } {
+    small_repository()
+    let r = dev_ends(["test", "tools"], 0)
+    assert r.said().lines().len() == 2
+    assert told_of(r, "ok", "tools-test") && r.said().contains("7 tests")
+    assert r.said().contains("all passed")
+} }
+
+test "a failure shows why, and what it left has the name of the test" { provide { TestEnv.Set } {
+    small_repository()
+    blood_says("e2e", "mkdir -p out/e2e/4711
+echo '[]' >out/e2e/4711/requests.json
+echo 'arrtery says that the kettle is empty' >out/e2e/4711/server.log
+echo \"tests.a kettle, and its lid (depth 0, Direct) native
+  fail cases=1: kept in out/e2e/4711
+blood failure: the kettle is empty\"
+exit 1")
+    let r = dev_ends(["e2e", "-k", "kettle"], 1)
+    assert told_of(r, "FAIL", "e2e")
+    assert r.said().contains("blood failure: the kettle is empty")
+    assert r.said().contains("arrtery says that the kettle is empty")
+    assert read_text("${folder()}/repo/out/logs/e2e.log").contains("the kettle is empty")
+    assert names_in("${folder()}/repo/out/e2e") == ["a-kettle-and-its-lid"]
+} }
+
+test "verify runs everything, and tests only what it built" { provide { TestEnv.Set } {
+    small_repository()
+    let around = around_dev().filter({ x => x.0 != "ARRTERY_BIN" })
+    around.push(("ARRTERY_BIN", "/somebody/elses"))
+    let r = run(program(["${folder()}/repo/dev", "verify"], around))
+    if r.code != 0 { wrong(r.said()) }
+    for part in ["blood-check", "blood-lint", "rule-pins", "rust-lint", "build-server", "build-ui", "build-release", "build-next", "pack", "blood-test", "rust-test", "tools-test", "mock-test", "e2e-one", "e2e-two", "e2e-own", "e2e-release", "kill-test", "ui-played", "ui-drawn"] {
+        if !told_of(r, "ok", part) { wrong("nothing is said of $part:\n${r.said()}") }
+    }
+    assert !r.said().contains("skip")
+    assert !read_text("${folder()}/home/blood.asked").contains("/somebody/elses")
+} }
+
+test "the end-to-end tests are run in two halves, and none is left out or run twice" { provide { TestEnv.Set } {
+    small_repository()
+    let _ = dev_ends(["e2e"], 0)
+    let halves = read_text("${folder()}/home/blood.asked").lines().filter({ x => x.contains(" test ") })
+    assert halves.len() == 2
+    let all: Vec<str> = []
+    for h in halves { for w in h.split(" ") { if w.ends_with("_tests.blood") { all.push(w.clone()) } } }
+    all.sort()
+    assert same(all, END_TO_END)
+} }
+
+test "what fetches is tested with both downloaders" { provide { TestEnv.Set } {
+    small_repository()
+    let _ = dev_ends(["verify"], 0)
+    let own = tests_with_our_own()
+    assert own.contains("fetching_tests.blood") && own.contains("dying_tests.blood")
+    // That one is for `./dev e2e --own`.
+    assert !own.contains("evening_tests.blood")
+    let _ = dev_ends(["e2e", "--own"], 0)
+    assert tests_with_our_own().contains("evening_tests.blood")
+} }
+fn tests_with_our_own() -> str needs { Effects } { std.text.join(read_text("${folder()}/home/blood.asked").lines().filter({ x => x.starts_with("usenet=own ") }), "\n") }
+
+test "every file that is tested with our own engine is there" { provide { TestEnv.Set } {
+    small_repository()
+    let _ = dev_ends(["e2e", "--own"], 0)
+    let files = tests_with_our_own().split(" ").filter({ w => w.starts_with("tests/e2e/") })
+    assert files.len() > 3
+    for f in files { if !exists("${root()}/$f") { wrong("./dev names $f, which is not there") } }
+} }
+
+test "verify lets nothing be skipped in silence" { provide { TestEnv.Set } {
+    small_repository()
+    cargo_says("3 passed; 0 failed; 2 ignored")
+    let r = dev_ends(["verify"], 1)
+    assert told_of(r, "FAIL", "rust-test") && r.said().contains("2 were skipped")
+    // Somebody who is in dry run at one part is told, and that is all.
+    let one = dev_ends(["test", "rust"], 0)
+    assert one.said().contains("2 SKIPPED")
+    cargo_says("5 passed; 0 failed; 0 ignored")
+    blood_says("mock", "echo 'ok listed=0 picked=8 executed=7 passed=7 failed=0 skipped=1 refused=0'")
+    let two = dev_ends(["verify"], 1)
+    assert told_of(two, "FAIL", "mock-test") && two.said().contains("1 were skipped")
+} }
+
+test "verify wants every rule to have something to check" { provide { TestEnv.Set } {
+    small_repository()
+    write_text("${folder()}/repo/tools/rules.py", "import sys\nprint('contract' if '--list' in sys.argv else 'skip contract: there is no contract/ yet')\n")
+    assert told_of(dev_ends(["verify"], 1), "FAIL", "rule-contract")
+    assert told_of(dev_ends(["check"], 0), "skip", "rule-contract")
+} }
+
+test "rules that do not run are a failure, and so is a folder without tests" { provide { TestEnv.Set } {
+    small_repository()
+    write_text("${folder()}/repo/tools/rules.py", "import nothing_like_it\n")
+    assert told_of(dev_ends(["check"], 1), "FAIL", "rules")
+    blood_says("tools", "echo 'refused tests/tools: no matching tests'; exit 1")
+    let _ = dev_ends(["test", "tools"], 1)
+} }
+
+test "a name that nothing has, and a command that is none" { provide { TestEnv.Set } {
+    small_repository()
+    for f in ["tools", "mock", "e2e"] { blood_says(f, "echo 'refused kettle: no matching tests'; exit 1") }
+    let r = dev_ends(["e2e", "-k", "kettle"], 1)
+    assert r.said().contains("nothing is called kettle")
+    assert dev(["tset"]).code == 2
+    assert dev([]).said().contains("./dev verify")
+} }
+
+test "Ctrl-C ends everything it started" { provide { TestEnv.Set } {
+    small_repository()
+    blood_says("tools", "sleep 61.25")
+    let pid = TestEnv.begin("dev", program(["${folder()}/repo/dev", "test", "tools"], around_dev()), "${folder()}/dev.log")
+    watch_over(pid)
+    let _ = eventually("it to sleep", 15) { => sleepers() }
+    let _ = run_well(program(["sh", "-c", "kill -INT -- -$pid"], []))
+    let _ = eventually("it to end", 10) { => TestEnv.over("dev").is_some() }
+    if TestEnv.over("dev") is .Some(how) { assert code_of(how) == 130 }
+    assert read_text("${folder()}/dev.log") == "stopped\n"
+    let _ = eventually("nobody to sleep any more", 3) { => sleepers().is_empty() }
+} }
+fn sleepers() -> Vec<str> needs { Effects } { run(program(["pgrep", "-f", "sleep 61.25"], [])).out.lines().filter({ x => x != "" }) }
+
+test "no more than the slots run at once, and alone means alone" { provide { TestEnv.Set } {
+    begin_alone()
+    mkdir("${folder()}/tools")
+    copy("${root()}/tools/slot.py", "${folder()}/tools/slot.py")
+    let ways: Vec<(str, i64)> = [("", 2), ("--alone", 1)]
+    for (flag, most) in ways {
+        let log = "${folder()}/log$most"
+        // Five at once. Each notes when it begins and when it ends.
+        let five = "for i in 1 2 3 4 5; do python3 tools/slot.py $flag sh -c 'echo + >>\"$$0\"; sleep 0.3; echo - >>\"$$0\"' $log & done; wait"
+        let c = program(["sh", "-c", five], [("HOME", "${folder()}/home"), ("ARRTERY_SLOTS", "2"), ("ARRTERY_IN_SLOT", "")])
+        c.cwd = folder()
+        let _ = run_well(c)
+        let now: i64 = 0
+        let high: i64 = 0
+        for mark in read_text(log).lines() {
+            now += if mark == "+" { 1 } else { -1 }
+            if now > high { high = now }
+        }
+        assert (high, now) == (most, 0)
+    }
+} }

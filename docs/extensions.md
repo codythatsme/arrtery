@@ -162,4 +162,4 @@ In Settings, under *Messages*, there is a Doorbell now, with your form. Whatever
 - Check the extension against the service's documentation.
 - Nothing real is in it: no address, key, or name of anything somebody has.
 
-`tests/e2e/test_extension_page.py` follows this page to the letter, so it is as true as the day it was written.
+`tests/e2e/extension_page_tests.blood` follows this page to the letter, so it is as true as the day it was written.

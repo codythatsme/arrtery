@@ -119,7 +119,7 @@ If other programs already manage your library, start with a dry run. The switch,
 
 When you like what you see, turn it off in Settings, under *Dry run*. That page says before what begins then: how much is fetched, and how many of the videos you have get subtitles. You can keep those as they are with one more switch there.
 
-Whoever would rather not trust a switch starts it with `--dry-run`, or in Docker with `ARRTERY_DRY_RUN: "true"` and the library as `:ro`.
+To lock Dry run on, start arrtery with `--only-look`. In Docker, set `ARRTERY_ONLY_LOOK: "true"` and mount the library as `:ro`. Settings cannot turn it off while that option is set.
 
 ## Downloading
 
@@ -165,7 +165,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc        # Linux, mostly: 
 | `--port` | `ARRTERY_PORT` | 4747 |
 | `--address` | `ARRTERY_ADDRESS` | on which of the machine's addresses it listens. All, unless you say so: `127.0.0.1` is only this machine |
 | `--media` | `ARRTERY_MEDIA` | where choosing a folder begins |
-| `--dry-run` | `ARRTERY_DRY_RUN` | `true`: it changes nothing. See [below](#beside-other-programs) |
+| `--only-look` | `ARRTERY_ONLY_LOOK` | `true` locks [Dry run](#beside-other-programs) on |
 
 `arrtery service install` takes the same, and starts it with them every time. To change one, install the service again.
 

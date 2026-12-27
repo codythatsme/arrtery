@@ -77,7 +77,7 @@ pub fn view(m: &Model, l: &Theme, now: i64) -> El {
     let (moving, waiting): (Vec<&Download>, Vec<&Download>) = rest.into_iter().partition(|o| o.status != Status::Ordered);
     let voice = match (downloads.map(|_| moving.len() + waiting.len()), asking.len()) {
         (None, _) if !unbuilt => String::new(),
-        (None, _) | (Some(0), 0) => "Nothing on its way".into(),
+        (None, _) | (Some(0), 0) => "No active downloads".into(),
         (Some(0), n) => format!("{} waiting for you", words::thousands(n as i64)),
         (Some(n), _) => format!("{} on the way", words::thousands(n as i64)),
     };
@@ -119,7 +119,12 @@ pub fn view(m: &Model, l: &Theme, now: i64) -> El {
     let news = news(m, l, now);
     let page = if nothing {
         // With nothing beside it the news would hang in half the page.
-        col().w_full().max_w(720.0).child_if(news)
+        col()
+            .w_full()
+            .max_w(720.0)
+            .gap(20.0)
+            .child_if(news.is_none().then(|| l.soft("Search for a film or show to start a download.")))
+            .child_if(news)
     } else if l.wide {
         row().w_full().gap(72.0).items_start().child(left).child(col().grow(1.0).flex_basis(0.0).shrink().child_if(news))
     } else {

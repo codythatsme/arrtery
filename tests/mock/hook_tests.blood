@@ -1,0 +1,33 @@
+/// Messages, each in the shape its receiver wants. The addresses of their documentation are in tools/mock/hook.py.
+namespace tests
+
+test "every receiver of messages takes its own shape, and refuses another in its own way" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let long = "x".repeat(256)
+    let key = "X-Gotify-Key: mock-gotify-key"
+    // Where to, with which headers, what, and the status and something that the answer has in it.
+    for (path, headers, body, status, has) in [
+        ("anything", "", "{a: 1}", 200u64, "")
+        ("discord/1/t", "", "{}", 400, "50006")
+        ("discord/1/t", "", "{content: hello}", 204, "")
+        ("discord/1/t?wait=true", "", "{embeds: [{title: $long}]}", 200, "")
+        ("discord/1/t", "", "{embeds: [{title: x$long}]}", 400, "")
+        ("slack/T/B/x", "", "{text: hello}", 200, "ok")
+        ("slack/T/B/x", "", "{}", 400, "")
+        ("ntfy", "", "{message: hello}", 400, "")
+        ("ntfy", "Authorization: Bearer no", "{topic: films}", 401, "")
+        ("gotify/message", "", "{message: hello}", 401, "")
+        ("gotify/message", key.clone(), "{title: hello}", 400, "")
+        ("gotify", key.clone(), "{message: hello}", 404, "")
+    ] {
+        let a = submit("/hook/$path", body, headers)
+        if a.status != status || !a.text().contains(has) { wrong("$path answers $body with ${a.shortly()}, not with $status${if has == "" { "" } else { " and $has" }}") }
+    }
+    assert submit("/hook/slack/T/B/x", "{text: hello}").text() == "ok"
+    assert submit("/hook/gotify/message", "{message: hello}", key).json().text("message") == "hello"
+    // ntfy wants JSON at its root, with the topic in it. Sent to a topic, the same is taken for the text of a message.
+    let to_films = "{topic: films, message: hello}"
+    assert submit("/hook/ntfy", to_films).json().text("message") == "hello"
+    assert json(submit("/hook/ntfy/films", to_films).json().text("message")).whole() == json(to_films).whole()
+    assert asked("hook", "/anything")[0].text("body") == json("{a: 1}").encode()
+} }

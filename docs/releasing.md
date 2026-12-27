@@ -41,7 +41,7 @@ Updating itself is tested with an invented next release, which [`tools/next_rele
 | `arrtery-linux-arm64` | Debian 12 | any 64-bit ARM, a Raspberry Pi 3 included, glibc 2.34 or newer |
 | `arrtery-macos-arm64` | macOS 15 | Apple silicon, macOS 15 or newer |
 
-**Processors.** Told nothing, Blood builds for x86-64-v3, which means AVX2 (Intel since 2013, not every Celeron since), and on ARM for v8.2, which is newer than a Raspberry Pi 4. `BLOOD_CPU=generic` makes it emit plain x86-64 and ARMv8.0; `./dev build` sets it on Linux. What is left of newer instructions are five functions for hashing and encryption that look first whether the processor has them. `tests/machine/test_processors.py` runs the result on an emulated Core 2 and Cortex-A53.
+**Processors.** Told nothing, Blood builds for x86-64-v3, which means AVX2 (Intel since 2013, not every Celeron since), and on ARM for v8.2, which is newer than a Raspberry Pi 4. `BLOOD_CPU=generic` makes it emit plain x86-64 and ARMv8.0; `./dev build` sets it on Linux. What is left of newer instructions are five functions for hashing and encryption that look first whether the processor has them. `tests/machine/processors_tests.blood` runs the result on an emulated Core 2 and Cortex-A53.
 
 **libcurl** is the system's own, so that its holes are mended by whoever mends the rest of the system. SQLite is compiled in.
 

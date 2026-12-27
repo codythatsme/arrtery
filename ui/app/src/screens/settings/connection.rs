@@ -108,7 +108,7 @@ pub fn change(m: &Model, l: &Theme, now: i64, id: u64) -> Page {
     let gone = |body: El, ask: &str| Page { key: key.clone(), ask: ask.into(), why: String::new(), body, main: None, skip: None };
     let Some(all) = &m.connections.value else { return gone(missing(l, m.connections.failed.as_ref()), "Settings") };
     let Some(it) = all.connections.iter().find(|c| c.id == id) else {
-        return gone(col(), "Not connected");
+        return gone(col().child(l.soft("This connection has been removed. You can add it again in Settings.")), "Connection removed");
     };
     let health = m.health.value.as_ref().and_then(|h| h.connections.iter().find(|c| c.id == id));
     let problem = health.map_or(it.problem.as_ref(), |h| h.problem.as_ref());
@@ -131,6 +131,11 @@ pub fn change(m: &Model, l: &Theme, now: i64, id: u64) -> Page {
                 .child(sign(&icons::CLOCK, 24.0, l.c.soft))
                 .child(l.body(said).grow(1.0).shrink())
         });
+    }
+    if form.is_none_or(|f| f.done.is_none()) {
+        for (i, hint) in it.hints.iter().enumerate() {
+            body = body.child(l.soft(hint.clone()).key(format!("hint-{i}")));
+        }
     }
     if it.role == Role::Other {
         body = body.child(l.soft("Reload the page"));

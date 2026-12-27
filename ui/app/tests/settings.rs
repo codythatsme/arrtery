@@ -671,6 +671,18 @@ fn news_servers_change_places_and_leave_with_all_that_is_theirs() {
     assert!(settings.as_object().unwrap().keys().all(|k| !k.contains('.')), "{settings}");
 }
 
+/// What stops nothing is said where somebody looks at the downloader, without a sign that something is wrong, and not on the way there.
+#[test]
+fn what_a_downloader_hints_at_is_said_on_its_page_and_nowhere_else() {
+    let stage = usenet();
+    let hint = "Some files that downloads came in cannot be deleted";
+    stage.say("GET /api/connections", Says::Body(200, arrtery_app::proof::that_left_something()));
+    see(&open(&stage, Route::Setting(Corner::Connection(32))), hint);
+    for elsewhere in [Route::Setting(Corner::Connection(3)), Route::Settings, Route::Home, Route::Activity] {
+        assert!(!sees(&open(&stage, elsewhere.clone()), hint), "{elsewhere:?}");
+    }
+}
+
 #[test]
 fn what_is_wrong_with_the_second_news_server_is_said_there() {
     let stage = usenet();

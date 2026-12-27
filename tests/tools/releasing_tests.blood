@@ -1,0 +1,94 @@
+/// A tiny local repository with invented releases. Only the signing example from RFC 8032 is used here.
+namespace tests
+
+fn release_git(words: [str]) needs { Effects } {
+    let cmd: Vec<str> = ["git", "-C", folder(), "-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+    for word in words { cmd.push(word.clone()) }
+    let _ = run_well(program(cmd, []))
+}
+fn release_tag(name: str) needs { Effects } {
+    release_git(["add", "-A"])
+    release_git(["commit", "-q", "--allow-empty", "-m", name.clone()])
+    release_git(["tag", name])
+}
+fn release_steps(n: i64) needs { Effects } {
+    write_text("${folder()}/server/store/upgrade.blood", "priv const STEPS: [str; $n] = []\n")
+}
+fn release_repo() needs { Effects } {
+    begin_alone()
+    release_git(["init", "-q"])
+    mkdir("${folder()}/server/store/released")
+    release_steps(0)
+}
+fn schema_result(expression: str) -> str needs { Effects } {
+    run_well(program(["python3", "-c", "import sys, schemas, pathlib\nhere = pathlib.Path(sys.argv[1])\nprint($expression)", folder()], [("PYTHONPATH", "${root()}/tools")])).trim()
+}
+fn release_problem() -> str needs { Effects } { schema_result("' '.join(schemas.wrong(here, release=True))") }
+
+test "a release needs its database, including after another step" { provide { TestEnv.Set } {
+    release_repo()
+    assert schema_result("list(schemas.wrong(here))") == "[]"
+    assert release_problem().contains("1.sql is not there")
+    write_text("${folder()}/server/store/released/1.sql", "one")
+    release_tag("v0.1.0")
+    assert release_problem().is_empty()
+    release_tag("v0.1.1")
+    assert release_problem().is_empty()
+    assert schema_result("schemas.released(here)") == "{'1.sql': 'v0.1.0'}"
+    release_steps(1)
+    assert release_problem().contains("2.sql is not there")
+    write_text("${folder()}/server/store/released/2.sql", "two")
+    assert release_problem().is_empty()
+} }
+
+test "a released database cannot be changed or removed" { provide { TestEnv.Set } {
+    release_repo()
+    let path = "${folder()}/server/store/released/1.sql"
+    write_text(path, "one")
+    release_tag("v0.1.0")
+    write_text(path, "another")
+    assert schema_result("list(schemas.wrong(here))").contains("add a step")
+    remove(path)
+    assert schema_result("list(schemas.wrong(here))").contains("is gone")
+} }
+
+test "the repository has a valid schema number and every released database" { provide { TestEnv.Set } {
+    begin_alone()
+    assert schema_result("not list(schemas.wrong()) and schemas.number() > 0") == "True"
+} }
+
+fn signature_result(action: str, same: bool = true) -> Ran needs { Effects } {
+    let key = if same { "d.PUBLIC_KEY" } else { "'00' * 32" }
+    run(program(["python3", "-c", "
+import sys, pathlib, base64, signature
+from mock import distribution as d
+here = pathlib.Path(sys.argv[1])
+key, sums = here / 'key', here / 'SHA256SUMS'
+key.write_bytes(b'-----BEGIN PRIVATE KEY-----\\n' + base64.b64encode(d.SIGNING_KEY) + b'\\n-----END PRIVATE KEY-----\\n')  # check: invented
+assert signature.public(key) == d.PUBLIC_KEY
+signature.release_key = lambda: $key
+signature.main(['$action'] + ([str(key)] if '$action' == 'sign' else []) + [str(sums)])
+", folder()], [("PYTHONPATH", "${root()}/tools")]))
+}
+
+test "the signature is good until somebody changes the checksums" { provide { TestEnv.Set } {
+    begin_alone()
+    let sums = "${folder()}/SHA256SUMS"
+    write_text(sums, "0  arrtery-linux-x86_64.tar.gz\n")
+    assert signature_result("check").err.contains(".sig is not there")
+    assert signature_result("sign").code == 0
+    assert signature_result("check").code == 0
+    write_text(sums, "1  arrtery-linux-x86_64.tar.gz\n")
+    assert signature_result("check").err.contains(".sig is not there")
+} }
+
+test "signing notices a different public key" { provide { TestEnv.Set } {
+    begin_alone()
+    write_text("${folder()}/SHA256SUMS", "0  arrtery-linux-x86_64.tar.gz\n")
+    assert signature_result("sign", false).err.contains(".sig is not there")
+} }
+
+test "the release key is empty or whole" { provide { TestEnv.Set } {
+    begin_alone()
+    assert schema_result("len(__import__('signature').release_key()) in (0, 64)") == "True"
+} }
