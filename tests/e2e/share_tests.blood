@@ -108,12 +108,13 @@ test "one busy archive holds up no other file on the share" { provide { TestEnv.
     assert news_with("Kettle") == before
     closed_before_deletion()
 } }
+fn share_disk_full() -> bool needs { Effects } { downloads().all("now").any({ o => o.is("problem") && o.text("problem/said").contains("full") }) }
 test "a partial copy is closed before deletion" { provide { TestEnv.Set } {
     on_share()
     let id = episode_on_share(true)
     let _ = eventually("the copy to begin", 60) { => Server.passed().contains("before disk.copy") }
     Server.inject(["apart", "full"])
-    let _ = eventually("the disk to fill", 30) { => downloads().all("now").any({ o => o.is("problem") && o.text("problem/said").contains("full") }) }
+    let _ = eventually("the disk to fill", 30) { => share_disk_full() }
     closed_before_deletion()
     Server.inject(["apart"])
     let _ = ready(id, "1x01")
