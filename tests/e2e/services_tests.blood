@@ -1,0 +1,79 @@
+/// Jellyfin, OpenSubtitles, messages and watchlists, connected through the real server and the mock server.
+namespace tests
+
+fn tries_part(part: str, settings: str) -> Json needs { Effects } { post("/api/connections/try", "{part: $part, settings: $settings}") }
+
+test "jellyfin by the address in somebody's browser" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let form = form_of("jellyfin", "{}")
+    let address = form.text("settings/address")
+    assert post("/api/connections/try", form_of("jellyfin", "{address: '$address/web/index.html#/home'}").encode()).show("ok | field") == "true | null"
+    let no = post("/api/connections/try", form_of("jellyfin", "{key: wrong}").encode())
+    assert no.show("ok | field") == "false | key"
+    assert no.text("said").contains("Create one")
+    let c = post("/api/connections", form.encode())
+    assert c.text("role") == "media_server"
+    assert c.at("settings/key") == json("{set: true}")
+    no_strangers()
+} }
+
+test "opensubtitles with a name and never a key" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    assert get("/api/parts").rows("parts/[id=opensubtitles]/settings", "key") == ["name", "password"]
+    let k = key_of("opensubtitles")
+    let (name, password) = (quoted(k.text("name")), quoted(k.text("password")))
+    for _ in 0..3 { assert tries_part("opensubtitles", "{name: $name, password: wrong}").show("ok | field") == "false | password" }
+    // They ask not to be asked twice.
+    assert logins() == ["401"]
+    assert tries_part("opensubtitles", "{name: $name, password: $password}").show("ok | field") == "true | null"
+    let _ = post("/api/connections", "{part: opensubtitles, settings: {name: $name, password: $password}}")
+    let _ = eventually("the connection to be looked after", 20) { => asked("opensubtitles", "/infos/user") }
+    // And one pass serves everybody here.
+    assert logins() == ["401", "200"]
+    assert !asked("opensubtitles", "").any({ q => q.num("status") == 301 })
+    keeps_quiet("${Server.tail(1000)}${get("/api/connections").encode()}", [k.text("password")])
+    no_strangers()
+} }
+fn logins() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for q in asked("opensubtitles", "/login") { out.push(q.text("status")) }
+    out
+}
+
+test "a message arrives when it is tried and not by itself" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let settings = "{address: '${mock_address()}/hook/discord/1/s3cret-address', kind: discord}"
+    assert tries_part("webhook", settings).is("ok")
+    let came = asked("hook", "")
+    assert came.len() == 1
+    assert came[0].num("status") == 200
+    assert json(came[0].text("body")).text("embeds/0/title") == "arrtery can reach you"
+    let c = post("/api/connections", "{part: webhook, settings: $settings}")
+    assert c.text("role") == "notifier"
+    assert c.at("settings/address") == json("{set: true}")
+    trouble("hook", "how: refuse")
+    let no = tries_part("webhook", settings)
+    assert !no.is("ok")
+    assert no.text("said").contains("Create a new one")
+    never("a message that nobody asked for", 3) { => asked("hook", "").len() > 2 }
+    keeps_quiet("${Server.tail(1000)}${no.encode()}${c.encode()}", ["s3cret-address"])
+} }
+
+test "watchlists with friends and without" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    add_to_watchlist("rowan", "copperwing")
+    add_to_watchlist("imke", "moth-department")
+    let token = quoted(key_of("plex").text("token"))
+    assert tries_part("plex.watchlist", "{token: $token}").is("ok")
+    assert asked("plextv", "").any({ q => q.text("host") == "community.plex.tv" })
+    let since = last_asked()
+    assert tries_part("plex.watchlist", "{token: $token, alone: true}").is("ok")
+    assert asked_since("plextv", "", since).len() > 0
+    assert !asked_since("plextv", "", since).any({ q => q.text("host") == "community.plex.tv" })
+    assert tries_part("plex.watchlist", "{token: old}").show("ok | field") == "false | token"
+    no_strangers()
+} }

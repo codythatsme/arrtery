@@ -1,0 +1,402 @@
+/// Choosing folders, looking for them, and disks that come and go.
+namespace tests
+
+/// The file by which arrtery knows a folder again.
+const FOLDER_MARK: str = ".arrtery-folder"
+
+/// Chooses both folders, but for what `more` says: "{films: null}".
+fn chosen_with(more: str) -> Json needs { Effects } { put("/api/folders", both_folders(more)) }
+fn both_folders(more: str) -> str needs { Effects } { json("{tv: ${quoted(tv())}, films: ${quoted(films())}}").with(more).encode() }
+/// So many videos without anything in them, in one folder below this one.
+fn some_videos(folder: str, n: u64, at: str) needs { Effects } {
+    for i in 0..n { let _ = put_file(folder, "$at/video $i.mkv", 0) }
+}
+fn root_in_health(which: str) -> Json needs { Effects } { get("/api/health").at("roots/[id=$which]") }
+/// Waits until the server sees it like this. Asking makes it look again.
+fn seen_as(which: str, want: str) -> Json needs { Effects } { eventually_every(300, "$which to be $want", 15) { => folder_if(which, want) } }
+fn folder_if(which: str, want: str) -> Json needs { Effects } {
+    let f = get("/api/folders").at(which)
+    if f is .Null { return .Null }
+    if f.with(want) == f { f } else { .Null }
+}
+fn names_sorted(folder: str) -> Vec<str> needs { Effects } {
+    let all = names_in(folder)
+    all.sort()
+    all
+}
+
+test "a folder that is given up has nothing of ours in it" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 2, "Copperwing (2021)")
+    let _ = chosen_with("{}")
+    let other = "${folder()}/mock/media/other films"
+    some_videos(other, 1, "Copperwing (2021)")
+    let _ = chosen_with("{films: ${quoted(other)}}")
+    assert same(names_in(films()), ["Copperwing (2021)"])
+    assert same(names_sorted(other), [FOLDER_MARK, "Copperwing (2021)"])
+    // Somebody else's file is left alone, whatever it is called.
+    write_text("$other/$FOLDER_MARK", "folder of-another-arrtery\n")
+    let _ = chosen_with("{}")
+    assert read_text("$other/$FOLDER_MARK") == "folder of-another-arrtery\n"
+    assert exists("${films()}/$FOLDER_MARK")
+} }
+
+test "what is found in the folders that somebody chose" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 3, "Copperwing (2021)")
+    some_videos(tv(), 2, "Paper Comets/Season 01")
+    let got = chosen_with("{}")
+    for (which, path, n) in [("tv", tv(), 2u64), ("films", films(), 3)] {
+        let f = got.at(which)
+        assert f.with("{free_bytes: 0}") == json("{path: ${quoted(path)}, there: true, writable: true, free_bytes: 0, videos: $n, counting: false, said: null, unread: null}")
+        assert f.num("free_bytes") > 1000
+        assert exists("$path/$FOLDER_MARK")
+    }
+    assert get("/api/folders").num("films/videos") == 3
+    assert same(get("/api/health").rows("roots", "id | path | there | problem"), ["tv | ${tv()} | true | null", "films | ${films()} | true | null"])
+    // It is all still there after the worst that can happen.
+    Server.restart()
+    assert get("/api/folders").text("tv/path") == tv()
+    let _ = seen_as("tv", "{videos: 2, counting: false}")
+} }
+
+test "one folder is enough, and both are said" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    assert chosen_with("{films: null}").is_null("films")
+    assert refused(400, "PUT", "/api/folders", "{tv: ${quoted(tv())}}").text("field") == "films"
+    assert get("/api/folders").text("tv/path") == tv()
+    assert chosen_with("{tv: null, films: null}") == json("{tv: null, films: null}")
+} }
+
+test "folders that will not do" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let a_file = put_file(films(), "file", 0)
+    let inside = "${tv()}/inside"
+    mkdir(inside)
+    let link = "${folder()}/link"
+    link_to(tv(), link)
+    let in_ours = "${home()}/media/tv"
+    mkdir(in_ours)
+    let cases: Vec<(str, str, u64, str)> = [
+        (quoted(tv()), quoted(tv()), 422, "films"),
+        (quoted(tv()), quoted("${tv()}/"), 422, "films"),
+        (quoted(tv()), quoted(inside), 422, "films"),
+        (quoted("${films()}/../films"), quoted(films()), 422, "films"),
+        // The same folder by another way.
+        (quoted(link), quoted(tv()), 422, "films"),
+        (quoted(link), quoted(inside), 422, "films"),
+        // arrtery's own things are somewhere below these, and nobody else's are among them.
+        ("'/'", "null", 422, "tv"),
+        (quoted(folder()), "null", 422, "tv"),
+        (quoted(in_ours), "null", 422, "tv"),
+        (quoted(tv()), quoted("${films()}-nowhere"), 422, "films"),
+        (quoted(a_file), "null", 422, "tv"),
+        ("media/tv", "null", 400, "tv"),
+        ("''", "null", 400, "tv"),
+        ("7", "null", 400, "tv"),
+        (quoted("/a\0b"), "null", 400, "tv"),
+        (quoted("/${std.text.repeat("x", 5000)}"), "null", 400, "tv"),
+    ]
+    for (shows, movies, status, field) in cases {
+        let why = refused(status, "PUT", "/api/folders", "{tv: $shows, films: $movies}")
+        if why.text("field") != field || why.said("said") == "" { wrong("tv ${cut_at(shows, 80)} and films $movies were refused with ${why.encode()}, not for $field") }
+    }
+    assert get("/api/folders") == json("{tv: null, films: null}")
+    // Nothing is written before everything was looked at.
+    assert !exists("${tv()}/$FOLDER_MARK")
+} }
+
+test "a folder it may only read is said to be one, until that is mended" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 1, "Copperwing (2021)")
+    permit(films(), "0555")
+    // Nothing is shut to root.
+    if may_write(films()) { return }
+    let f = chosen_with("{}").at("films")
+    assert f.show("there | writable | videos") == "true | false | 1"
+    assert f.text("said").contains("permission")
+    // Mended, it is noticed by itself, and the folder gets its mark after all.
+    permit(films(), "0755")
+    let _ = seen_as("films", "{writable: true, said: null}")
+    let _ = eventually("its mark", 20) { => exists("${films()}/$FOLDER_MARK") }
+} }
+
+test "a big tree is counted on the side" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    for n in 0..120 { some_videos(tv(), 25, "Show $n/Season 01") }
+    let _ = Server.stop()
+    // Every folder takes a while to open.
+    Server.on_a_sick_host()
+    Server.env("SICK_SLOW_FOLDERS", "20")
+    Server.start()
+    let began = tick()
+    let first = chosen_with("{}").at("tv")
+    assert tick() - began < 4000
+    assert first.is("counting")
+    let n = first.num("videos")
+    assert n < 3000
+    let grown = eventually_every(300, "more of them to be counted", 20) { => more_videos_than(n) }
+    assert grown <= 3000
+    let _ = seen_as("tv", "{videos: 3000, counting: false}")
+} }
+/// How many videos there are in the folder with the shows, once they are more than that.
+fn more_videos_than(n: i64) -> u64 needs { Effects } {
+    let now = get("/api/folders").num("tv/videos")
+    if now > n { now.to_u64() } else { 0 }
+}
+
+// ---- disks that come and go
+
+/// Not seen is not gone, ADR 5.
+test "an empty folder where the disk was is not the disk" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 4, "Copperwing (2021)")
+    let _ = chosen_with("{}")
+    let aside = "${films()}-unplugged"
+    rename(films(), aside)
+    assert seen_as("films", "{there: false}").text("said").contains("not found")
+    // What a disk leaves behind.
+    mkdir(films())
+    let _ = eventually_every(300, "the empty folder to be seen through", 15) { => get("/api/folders").text("films/said").contains("different disk") }
+    let h = root_in_health("films")
+    assert h.show("there | free_bytes | problem/cause") == "false | null | storage"
+    // The other one has nothing to do with it.
+    assert root_in_health("tv").is_null("problem")
+    // Choosing something else for the shows does not make the empty folder right.
+    let other = "${folder()}/other shows"
+    mkdir(other)
+    assert !chosen_with("{tv: ${quoted(other)}}").is("films/there")
+    assert !exists("${films()}/$FOLDER_MARK")
+    remove(films())
+    rename(aside, films())
+    assert seen_as("films", "{there: true, counting: false}").num("videos") == 4
+    assert root_in_health("films").is_null("problem")
+    assert Server.tail(15).contains("is back")
+} }
+
+test "a disk that is away from the start is remembered with what was on it" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 4, "Copperwing (2021)")
+    let _ = chosen_with("{}")
+    let _ = Server.stop()
+    rename(films(), "${films()}-unplugged")
+    Server.start()
+    assert seen_as("films", "{there: false}").num("videos") == 4
+} }
+
+test "two disks that changed places" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 4, "Copperwing (2021)")
+    some_videos(tv(), 4, "Copperwing (2021)")
+    let _ = chosen_with("{}")
+    rename(films(), "${folder()}/x")
+    rename(tv(), films())
+    rename("${folder()}/x", tv())
+    let _ = seen_as("films", "{there: false}")
+    let _ = seen_as("tv", "{there: false}")
+} }
+
+test "somebody who tidies away our file" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 4, "Copperwing (2021)")
+    let _ = chosen_with("{}")
+    let mark = "${films()}/$FOLDER_MARK"
+    let was = read_text(mark)
+    remove(mark)
+    let _ = eventually_every(300, "our file to be put back", 15) { => looked_and_there(mark) }
+    assert read_text(mark) == was
+    let _ = seen_as("films", "{there: true}")
+} }
+/// Whether it is there once somebody has looked at the folders.
+fn looked_and_there(path: str) -> bool needs { Effects } {
+    let _ = get("/api/folders")
+    exists(path)
+}
+
+test "a new disk is right when the owner says so" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 40, "Copperwing (2021)")
+    let _ = chosen_with("{}")
+    remove(films())
+    some_videos(films(), 3, "Copperwing (2021)")
+    let _ = seen_as("films", "{there: false}")
+    assert !chosen_with("{}").is("films/there")
+    // The answer waits a second and a half for the disk to be looked at. On a busy machine that may not be enough.
+    let _ = chosen_with("{anew: [films]}")
+    assert seen_as("films", "{there: true, counting: false}").num("videos") == 3
+    assert exists("${films()}/$FOLDER_MARK")
+} }
+
+test "a library that moved to another disk keeps its mark" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 4, "Copperwing (2021)")
+    let _ = chosen_with("{}")
+    let moved = "${folder()}/bigger disk"
+    rename(films(), moved)
+    let was = read_text("$moved/$FOLDER_MARK")
+    assert chosen_with("{films: ${quoted(moved)}}").num("films/videos") == 4
+    assert read_text("$moved/$FOLDER_MARK") == was
+} }
+
+test "a disk that hangs keeps nobody waiting" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    some_videos(films(), 4, "Copperwing (2021)")
+    let _ = chosen_with("{}")
+    let _ = Server.stop()
+    Server.on_a_sick_host()
+    Server.env("SICK_HANGING_FOLDER", films())
+    Server.start()
+    let began = tick()
+    for _ in 0..3 {
+        assert !get("/api/folders").is("films/there")
+        let _ = get("/api/health")
+        assert get("/api/folders").is("tv/there")
+    }
+    assert tick() - began < 15_000
+    // Nor does it keep arrtery from stopping.
+    let _ = Server.stop()
+    assert Server.tail(15).contains("stopping without it")
+} }
+
+test "open pages hear of a disk that goes away" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let _ = chosen_with("{}")
+    let page = open_page()
+    rename(films(), "${films()}-unplugged")
+    let _ = seen_as("films", "{there: false}")
+    let _ = eventually("the page to hear of it", 20) { => heard_of_the_disk(page) }
+} }
+/// Health and folders in one word, so that no page shows the one without the other.
+fn heard_of_the_disk(page: Page) -> bool needs { Effects } {
+    for e in page.heard("changed") {
+        let what = e.rows("what", "")
+        if what.contains("health") && what.contains("folders") { return true }
+    }
+    false
+}
+
+// ---- looking through the disk
+
+fn browsed(path: str) -> Json needs { Effects } { get("/api/browse?path=${in_url(path)}") }
+fn cannot_browse(status: u64, path: str) -> Json needs { Effects } { refused(status, "GET", "/api/browse?path=${in_url(path)}", "") }
+
+test "choosing shows only folders and the way up" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    for name in ["Shows", "films", "a b", "Zoë", "od\"d\nname", "%41", "+plus"] { mkdir("${films()}/$name/inner") }
+    for name in [".hidden", "@eaDir", "lost+found"] { mkdir("${films()}/$name") }
+    let _ = put_file(films(), "film.mkv", 0)
+    link_to("${films()}/Shows", "${films()}/linked")
+    link_to("/nowhere/at/all", "${films()}/dangling")
+    link_to("${films()}/circle", "${films()}/circle")
+    let got = browsed(films())
+    assert got.show("path | up") == "${films()} | ${folder_of(films())}"
+    // Some disks of a Mac keep an ë in two pieces.
+    let names = got.rows("folders", "name").map({ n => n.replace("e\u{308}", "ë") })
+    assert same(names, ["%41", "+plus", "a b", "films", "linked", "od\"d\nname", "Shows", "Zoë"])
+    for f in got.all("folders") {
+        let inside = browsed(f.text("path")).rows("folders", "name")
+        if inside != ["inner"] { wrong("in ${f.encode()} there is $inside") }
+    }
+    assert browsed("${films()}//Shows/../Shows/").text("path") == "${films()}/Shows"
+} }
+
+fn make_folders(names: [str], at: str) -> Json needs { Effects } { post("/api/browse", "{path: ${quoted(at)}, names: ${listed(names)}}") }
+fn cannot_make(status: u64, names: [str], at: str) -> Json needs { Effects } { refused(status, "POST", "/api/browse", "{path: ${quoted(at)}, names: ${listed(names)}}") }
+
+test "whoever starts with nothing makes the folders here" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let top = "${films()}/nothing yet"
+    mkdir(top)
+    assert same(make_folders(["films", " tv "], top).rows("folders", "name"), ["films", "tv"])
+    assert is_dir("$top/tv")
+    // Pressed twice it is the same, and they can be chosen at once.
+    assert make_folders(["tv"], top).len("folders") == 2
+    assert put("/api/folders", "{tv: ${quoted("$top/tv")}, films: ${quoted("$top/films")}}").show("tv/writable | films/there") == "true | true"
+    for name in ["../out", "a/b", ".hidden", std.text.repeat("x", 300), "two\nlines", ".."] {
+        let why = cannot_make(422, [name.clone()], top)
+        if why.text("field") != "names" { wrong("a folder called ${quoted(name)} was refused with ${why.encode()}, not for its name") }
+    }
+    let none: [str] = []
+    let _ = cannot_make(400, none, top)
+    let _ = cannot_make(400, [""], top)
+    let _ = cannot_make(400, ["a", "b", "c", "d", "e"], top)
+    let _ = cannot_make(400, ["films"], "relative")
+    let _ = cannot_make(422, ["films"], "$top/nowhere")
+    assert !exists("$top/nowhere")
+    permit(top, "0555")
+    // Nothing is shut to root.
+    if !may_write(top) { assert cannot_make(422, ["more"], top).text("said").contains("No permission to write") }
+    permit(top, "0755")
+    assert same(names_sorted(top), ["films", "tv"])
+} }
+
+test "choosing begins at the top, or where the collection is said to be" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let top = browsed("/")
+    assert top.is_null("up")
+    let paths = top.rows("folders", "path")
+    assert paths.len() > 0
+    for no_disk in ["/proc", "/sys", "/dev"] { assert !paths.contains(no_disk) }
+    assert get("/api/browse") == top
+    for (told, begins) in [(films(), films()), ("${films()}/nowhere", "/"), ("films", "/")] {
+        Server.env("ARRTERY_MEDIA", told)
+        Server.restart()
+        let at = get("/api/browse").text("path")
+        if at != begins { wrong("told to begin at $told it begins at $at, not at $begins") }
+        assert browsed("/") == top
+    }
+} }
+
+test "what cannot be looked into" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let _ = put_file(films(), "file", 0)
+    let shut = "${films()}/shut"
+    mkdir(shut)
+    permit(shut, "0000")
+    let _ = cannot_browse(404, "${films()}/nowhere")
+    let _ = cannot_browse(400, "${films()}/file")
+    let _ = cannot_browse(400, "relative")
+    assert ask("GET", "/api/browse?path=%zz", "").status == 400
+    // Nothing is shut to root.
+    if !is_dir(shut) { assert cannot_browse(403, shut).text("said").contains("permission") }
+    assert browsed(films()).rows("folders", "name").contains("shut")
+} }
+
+test "thousands of folders are shown within three seconds" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    for n in 0..5000 { mkdir("${films()}/title $n") }
+    let began = tick()
+    assert browsed(films()).len("folders") == 5000
+    assert tick() - began < 3000
+} }
+
+test "a folder whose name is no text is passed over" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    // A Mac's disks take no such names.
+    if exists("/System/Library/CoreServices") { return }
+    mkdir("${films()}/fine")
+    let c = std.sys.command("sh")
+    c.args = ["-c", "mkdir \"$$1/$$(printf 'caf\\351')\"", "sh", films()]
+    let _ = run_well(c)
+    assert same(browsed(films()).rows("folders", "name"), ["fine"])
+} }

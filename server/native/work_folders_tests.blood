@@ -84,3 +84,35 @@ test "nothing leads out of the two folders, and none of them is made where a dis
         }
     }
 }
+test "what cannot be deleted keeps nothing else" {
+    provide { std.sys.Host, C } {
+        let t = std.r#test.TempDir.with_prefix("work_folders")?
+        defer t.close()?
+        let top = t.path().clone()
+        std.sys.Fs.make_dir_all("$top/home")?
+        // Nothing can be taken out of these folders, and they lie between the others whatever order the disk lists them in.
+        let shut: Vec<str> = [ "$top/work/k/in/shut$i" for i in 0..5u64 ]
+        for path in shut {
+            std.sys.Fs.make_dir_all(path)?
+            std.sys.write_text("$path/film.rar", "x")?
+        }
+        for i in 0..40u64 { std.sys.write_text("$top/work/k/in/film.part$i.rar", "x")? }
+        std.sys.Fs.make_dir_all("$top/work/k/out/deep/er")?
+        std.sys.write_text("$top/work/k/out/deep/er/film.mkv", "x")?
+        for path in shut { chmod(path, 0o555)? }
+        let (r, left): (str, u64) = provide { WorkspaceFolders("$top/home", "$top/work") } {
+            let r = match (try arrtery.Workspace.remove(at("k"))) { .Ok(_) => "it worked", .Err(s) => "${s.cause}: ${s.said}" }
+            (r, arrtery.Workspace.list(at("k/in"))?.len() + arrtery.Workspace.list(at("k/out"))?.len())
+        }
+        for path in shut { chmod(path, 0o755)? }
+        // Nothing is shut to root.
+        if r != "it worked" { assert r.starts_with("Cause.Setup: arrtery is not allowed to change $top/work/k/in/shut") && r.ends_with("/film.rar.") && left == 5 }
+        provide { WorkspaceFolders("$top/home", "$top/work") } {
+            arrtery.Workspace.remove(at("k"))?
+            assert arrtery.Workspace.list(at(""))?.is_empty()
+        }
+    }
+}
+test "that somebody has a file open is said in words" {
+    assert io_trouble(std.sys.IoError { kind: .Other { code: std.os.EBUSY }, path: "" }, "/films/a.rar").said == "Somebody is using /films/a.rar just now."
+}

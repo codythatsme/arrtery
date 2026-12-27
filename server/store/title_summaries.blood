@@ -163,11 +163,11 @@ pub fn watched_since(since: u64) -> Vec<Quarter> needs { native.Db } fails { nat
 /// What came last, one line for each title. `found`: it was in the folder already when arrtery first went through it,
 /// and is no news.
 pub fn arrived_last(most: u64) -> Vec<UnitEvent> needs { native.Db } fails { native.DbError } {
-    native.rows<UnitEvent>(sql"SELECT l.title, x.unit, n.season, n.episode, l.added AS at,
-            coalesce((SELECT substr(a.airs, 1, 10) FROM unit_facts a WHERE a.unit = x.unit AND a.catalogue = (SELECT lead FROM title WHERE id = l.title)), '') AS day,
+    native.rows<UnitEvent>(sql"SELECT l.title, x.unit, u.season, u.episode, l.added AS at,
+            coalesce((SELECT substr(a.airs, 1, 10) FROM unit_facts a WHERE a.unit = x.unit ORDER BY a.catalogue <> (SELECT lead FROM title WHERE id = l.title), a.catalogue = '' LIMIT 1), '') AS day,
             coalesce((SELECT r.known <> r.path OR l.added <= r.came FROM root r WHERE r.id = l.root), 1) AS found
         FROM (SELECT f.title, f.id, f.root, f.added, row_number() OVER (PARTITION BY f.title ORDER BY f.added DESC, f.id DESC) AS nth FROM file f JOIN title t ON t.id = f.title WHERE t.removed IS NULL AND f.id IN (SELECT id FROM file ORDER BY added DESC, id DESC LIMIT 400)) l
-        JOIN file_unit x ON x.file = l.id AND x.at = 0 LEFT JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.catalogue = (SELECT lead FROM title WHERE id = l.title)
+        JOIN file_unit x ON x.file = l.id AND x.at = 0 JOIN unit u ON u.id = x.unit
         WHERE l.nth = 1 ORDER BY l.added DESC, l.id DESC LIMIT $most")?
 }
 @derive(sql.Row) struct SoonRow { title: u64, unit: u64, season: Option<u32>, episode: Option<u32>, airs: str }
@@ -176,8 +176,8 @@ pub fn arrived_last(most: u64) -> Vec<UnitEvent> needs { native.Db } fails { nat
 /// `yesterday` and `today` are those of the people here.
 pub fn out_soon(now: u64, yesterday: str, today: str, end: str, most: u64) -> Vec<UnitEvent> needs { native.Db } fails { native.DbError } {
     let rows = native.rows<SoonRow>(sql"SELECT title, unit, season, episode, airs FROM (
-        SELECT u.title, u.id AS unit, n.season, n.episode, f.airs, row_number() OVER (PARTITION BY u.title ORDER BY f.airs, n.season, n.episode) AS nth
-        FROM unit_facts f JOIN unit u ON u.id = f.unit JOIN title t ON t.id = u.title AND t.lead = f.catalogue LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.catalogue = f.catalogue
+        SELECT u.title, u.id AS unit, u.season, u.episode, f.airs, row_number() OVER (PARTITION BY u.title ORDER BY f.airs, u.season, u.episode) AS nth
+        FROM unit_facts f JOIN unit u ON u.id = f.unit JOIN title t ON t.id = u.title AND f.catalogue = (SELECT y.catalogue FROM unit_facts y WHERE y.unit = u.id ORDER BY y.catalogue <> t.lead, y.catalogue = '' LIMIT 1)
         WHERE f.airs >= $yesterday AND f.airs < $end AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)
           AND (EXISTS (SELECT 1 FROM file y WHERE y.title = t.id) OR EXISTS (SELECT 1 FROM request w WHERE w.title = t.id AND w.answer = 'approved'))
         ) WHERE nth <= 9 ORDER BY airs, title")?

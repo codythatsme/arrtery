@@ -1,0 +1,200 @@
+/// Shows that two lists count in two ways. Whatever a post calls an episode, what comes is the one that was asked for.
+namespace tests
+
+fn counting() needs { Effects } {
+    fetching()
+    sharp_shows()
+}
+/// Until so many of its episodes are here. Each of them has to be what it is filed as.
+fn come_right(key: str, id: i64, many: u64) needs { Effects } {
+    let _ = eventually_every(500, "$many episodes", 90) { => one(id).num("here") == many.to_i64() }
+    assert filed_right(key, id) == many
+}
+/// Nothing else was ever posted of this title, and these episodes on one day, by people who count as `by` does. `crews` do each of them.
+fn only_posts(key: str, by: str, crews: str, first: u64, last: u64, minutes: i64) needs { Effects } {
+    posts_of(key, "{trouble: dead, sites: []}")
+    let t = mock("titles/$key")
+    for u in t.all("units").slice(first, last) {
+        let (s, e) = if by == "tmdb" { (u.num("tmdb/0"), u.num("tmdb/1")) } else { numbers_in(u.text("key")) }
+        for crew in crews.split(" ") {
+            let _ = new_post(key, "${t.text("title").replace(" ", ".")}.S${two(s)}E${two(e)}.1080p.WEB.H264-$crew", "{group: $crew, units: [${quoted(u.text("key"))}], bytes: ${50_000_000 * minutes}, posted: '2026-06-01'}")
+        }
+    }
+}
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+test "a pilot that one of two lists does not count" { provide { TestEnv.Set } {
+    counting()
+    let id = ask_for("orbital-janitors")
+    come_right("orbital-janitors", id, 11)
+    // The people who write no titles were found out by when they post, or by others. Nobody had to be asked.
+    assert questions().is_empty()
+    // TMDB's number is known now, for whoever asks for it by that.
+    assert one(id).rows("ids", "key | value").contains("tmdb | ${mock("titles/orbital-janitors").text("tmdb")}")
+} }
+
+test "a season that one of two lists cuts in two" { provide { TestEnv.Set } {
+    counting()
+    let id = ask_for_with("winter-timetable", "{monitor: season, season: 2}")
+    come_right("winter-timetable", id, 16)
+    monitor(id, "{monitor: season, season: 3}")
+    come_right("winter-timetable", id, 24)
+    assert questions().is_empty()
+} }
+
+test "seasons by the year" { provide { TestEnv.Set } {
+    counting()
+    // Only those who write the year have it.
+    for g in ["CRUMB", "LANTRN"] { posts_of("marrow-contest", "{group: $g, sites: []}") }
+    let id = ask_for_with("marrow-contest", "{monitor: season, season: 2}")
+    come_right("marrow-contest", id, 6)
+    assert same(units_like(id, "here"), ["2x01", "2x02", "2x03", "2x04", "2x05", "2x06"])
+    assert questions().is_empty()
+} }
+
+test "episodes counted from the very first" { provide { TestEnv.Set } {
+    counting()
+    let id = ask_for_with("captain-umbrella", "{monitor: season, season: 2}")
+    come_right("captain-umbrella", id, 13)
+    assert units_like(id, "here").all({ w => w.starts_with("2x") })
+    assert questions().is_empty()
+} }
+
+test "people nobody knows are asked about once a season" { provide { TestEnv.Set } {
+    counting()
+    // The pilot would give them away: it is a special to them.
+    only_posts("orbital-janitors", "tmdb", "VAGUE MURKY", 1, 8, 22)
+    let id = ask_for_with("orbital-janitors", "{monitor: season, season: 1}")
+    let q = eventually("a question", 60) { => questions() }[0]
+    never("a second question, or a download", 3) { => questions().len() > 1 || downloads().len("now") > 0 }
+    assert q.text("kind") == "name"
+    assert q.len("could_be") == 2
+    assert q.text("said") == "Episode number is ambiguous"
+    // It is the one of TMDB: S01E02 is what TVmaze calls the third.
+    let at = numbers_in(q.text("name")).1
+    let _ = post("/api/questions/${q.text("id")}", "{units: [${unit(id, which_of(1, at + 1)).text("id")}]}")
+    come_right_by_one(id, 7)
+    assert questions().is_empty()
+} }
+/// So many are here, and each is the one after what its maker called it.
+fn come_right_by_one(id: i64, many: u64) needs { Effects } {
+    let _ = eventually_every(500, "$many episodes", 90) { => how_many(id, "here") == many }
+    for which in units_like(id, "here") {
+        let name = name_inside(unit(id, which).text("file/path"))
+        if which_of(1, numbers_in(name).1 + 1) != which { wrong("$which is $name") }
+    }
+}
+
+/// Eight files of a season, named by somebody who counts without the pilot, and without a title in them.
+fn janitors_without_a_pilot() needs { Effects } { for e in 2i64..10 { let _ = put_file(tv(), "Orbital Janitors/Season 1/Orbital.Janitors.S01E${two(e)}.mkv", 100_000) } }
+
+test "videos that were there already are one question" { provide { TestEnv.Set } {
+    counting()
+    janitors_without_a_pilot()
+    // And a folder in which one of them gives the others away: there is no sixteenth by the other list.
+    for e in ["03", "04", "16"] { let _ = put_file(tv(), "The Winter Timetable/Season 2/The.Winter.Timetable.S02E$e.mkv", 100_000) }
+    let r = look_again()
+    assert same(r.rows("episodes", "title/title | season | videos"), ["Orbital Janitors | 1 | 8"])
+    assert r.num("titles") == 1
+    assert same(here("The Winter Timetable"), ["2x03", "2x04", "2x16"])
+    let t = title("Orbital Janitors")
+    let id = t.num("id")
+    assert t.num("here") == 0
+    assert t.len("unsure") == 1
+    assert t.len("unsure/0/videos") == 8
+    assert t.is("unsure/0/alike")
+    // It is the one after.
+    let name = t.text("unsure/0/videos/0/name")
+    let _ = post("/api/titles/$id/match", "{name: ${quoted(name)}, units: [${unit(id, which_of(1, numbers_in(name).1 + 1)).text("id")}]}")
+    assert same(units_like(id, "here"), ["1x02", "1x03", "1x04", "1x05", "1x06", "1x07", "1x08", "1x09"])
+    let listed = mock("titles/orbital-janitors")
+    for which in units_like(id, "here") {
+        let u = unit(id, which)
+        let path = u.text("file/path")
+        let e = numbers_in(name_of(path)).1
+        assert which_of(1, e) == which && path.ends_with("S01E${two(e)}.mkv")
+        assert u.text("title") == listed.text("units/[key=orbital-janitors/s01e${two(e + 1)}]/name")
+
+    }
+    assert one(id).len("unsure") == 0
+} }
+
+// ---- nobody has a key for TMDB. Then arrtery knows that it does not know
+
+fn with_one_list() needs { Effects } {
+    Server.env("ARRTERY_KEYLESS", "1")
+    arrtery()
+    owner()
+    Usenet.takes(1)
+    let _ = choose_folders()
+    let _ = connect("newznab", "{}")
+    let _ = connect("sabnzbd", "{}")
+    sharp_shows()
+}
+
+test "a drawn show that was cut up is not taken at its word" { provide { TestEnv.Set } {
+    with_one_list()
+    only_posts("captain-umbrella", "tmdb", "VAGUE", 0, 38, 24)
+    let _ = ask_for_with("captain-umbrella", "{monitor: season, season: 2}")
+    let q = eventually("a question", 60) { => questions() }
+    assert q.len() == 1
+    assert q[0].text("said").contains("Episode number is ambiguous")
+    never("a download", 3) { => downloads().len("now") }
+    assert asked("tmdb", "").is_empty()
+} }
+
+test "an ordinary show is taken at its word" { provide { TestEnv.Set } {
+    with_one_list()
+    only_posts("sable-junction", "tvmaze", "VAGUE", 0, 10, 55)
+    let id = ask_for_with("sable-junction", "{monitor: season, season: 1}")
+    come_right("sable-junction", id, 10)
+    assert questions().is_empty()
+} }
+
+test "a key that comes later sheds light on what was there already" { provide { TestEnv.Set } {
+    with_one_list()
+    janitors_without_a_pilot()
+    let r = look_again()
+    assert r.len("episodes") == 0
+    assert same(here("Orbital Janitors"), ["1x02", "1x03", "1x04", "1x05", "1x06", "1x07", "1x08", "1x09"])
+    // The second list has no pilot, and nothing in the names says by which of them they go.
+    knows_films()
+    let _ = eventually("the question about them", 60) { => recognition().len("episodes") > 0 }
+    assert same(recognition().rows("episodes", "title/title | season | videos"), ["Orbital Janitors | 1 | 8"])
+    assert here("Orbital Janitors").is_empty()
+} }
+
+test "what comes goes on from the numbers that are here" { provide { TestEnv.Set } {
+    counting()
+    let contest = mock("titles/marrow-contest")
+    let name = contest.text("title")
+    let all = contest.all("units")
+    let there = 0
+    for u in all {
+        let (year, episode) = (u.num("tmdb/0"), u.num("tmdb/1"))
+        if year > 2023 || (year == 2023 && episode >= 4) { continue }
+        let _ = put_file(tv(), "$name/Season $year/$name - S${year}E${two(episode)} - ${u.text("name")}.mkv", 100_000)
+        there += 1
+    }
+    assert look_again().len("episodes") == 0 && there == 9
+    let id = title(name).num("id")
+    for files in [false, true] {
+        if files {
+            monitor(id, "{monitor: all}")
+            let _ = eventually_every(500, "all the episodes", 120) { => one(id).num("here") == all.len().to_i64() }
+        }
+        let got = units(id)
+        assert got.len() == all.len()
+        for u in all {
+            let (year, episode) = (u.num("tmdb/0"), u.num("tmdb/1"))
+            let which = which_of(year, episode)
+            let v = got.find({ x => x.0 == which }) ?? { wrong("no $which"); return }
+            assert v.1.text("title") == u.text("name")
+            if files {
+                let path = v.1.text("file/path")
+                assert path.contains("/Season $year/") && name_of(path).contains(" - S${year}E${two(episode)} - ")
+            }
+        }
+    }
+    assert questions().is_empty()
+} }

@@ -58,7 +58,10 @@ impl Model {
                 // What is still on its way there matters to whoever takes it away.
                 self.load(asks::downloads(), |m| &mut m.downloads);
             }
-            Corner::Folders => self.load(asks::folders(), |m| &mut m.folders),
+            Corner::Folders => {
+                self.load(asks::folders(), |m| &mut m.folders);
+                self.load(asks::recognition(), |m| &mut m.recognition);
+            }
             Corner::Quality => {
                 self.load(asks::quality(), |m| &mut m.quality);
                 self.load(asks::folders(), |m| &mut m.folders);

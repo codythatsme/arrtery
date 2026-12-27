@@ -5,9 +5,9 @@
 /// place alone: a place is just what the two may disagree about.
 namespace core
 
-/// What one number of another list means. `.None`: something that is none of our units, though the list in charge gives
-/// that very number to one of them. A name with it may mean either.
-@derive(Eq, Show) pub struct NumberMapping { number: Number, unit: Option<UnitId> }
+/// One episode of another list. `unit`: which of ours it is. `.None`: nobody can say, or it is none of them, and then a name with its
+/// number may mean something else than what we have there. `apart`: it is none of them for certain.
+@derive(Eq, Show) pub struct NumberMapping { number: Number, unit: Option<UnitId>, apart: bool = false, name: str = "", airs: str = "", minutes: u32 = 0 }
 
 /// How another list counts the units of a show. `believed`: enough of it is what we have, so it is about the same show.
 pub struct ListNumbering { spots: Vec<NumberMapping> = [], believed: bool = false }
@@ -28,21 +28,33 @@ pub fn count_by(list: str, units: Vec<Counted>, episodes: Vec<arrtery.Episode>, 
     if !out.believed { return out }
     let ours: Map<str, u64> = Map.new()
     for i in 0..units.len() { if units[i].other is .Some(at) { ours.insert("${at.0}x${at.1}", i) } }
+    let last = ""
+    for k in units { if k.other.is_some() && k.day > last { last = k.day.clone() } }
+    let lone = units.filter({ k => k.other.is_some() && !found.contains(.Some(k.unit)) })
     for i in 0..episodes.len() {
         let e = episodes[i]
-        let number = Number { by: .Other { name: list.clone() }, season: e.season, episode: e.episode }
+        let said = NumberMapping { number: Number { by: .Other { name: list.clone() }, season: e.season, episode: e.episode }, unit: found[i], name: e.title.clone(), airs: e.airs.clone(), minutes: e.minutes }
         if found[i] is .Some(u) {
-            out.spots.push(NumberMapping { number, unit: .Some(u) })
             if e.absolute is .Some(n) { out.spots.push(NumberMapping { number: Number { by: .Running { name: list.clone() }, season: 0, episode: n }, unit: .Some(u) }) }
+            out.spots.push(said)
             continue
         }
         // Nobody can say what it is. Where nothing speaks against it, it is what our own list has there, and there is
         // nothing to be careful about.
-        let j = ours.get_cloned("${e.season}x${e.episode}") ?? continue
-        if found.contains(.Some(units[j].unit)) || far_apart(units[j].day, arrtery.day_of(e.airs)) { out.spots.push(NumberMapping { number, unit: .None }) }
+        if ours.get_cloned("${e.season}x${e.episode}") is .Some(j) && !found.contains(.Some(units[j].unit)) && !far_apart(units[j].day, arrtery.day_of(e.airs)) { continue }
+        said.apart = is_apart(e, lone, last)
+        out.spots.push(said)
     }
     out
 }
+/// Whether an episode of another list is none of ours. `lone`: those of ours that it does not have, as far as anybody can see. One of
+/// them that was shown about then may be the same. `last`: the day of the last one that we have. What comes after that our list may only
+/// not know yet.
+fn is_apart(e: arrtery.Episode, lone: Vec<Counted>, last: str) -> bool {
+    let (day, name) = (arrtery.day_of(e.airs), plain_words(e.title))
+    day != "" && day < last && !lone.any({ k => k.day != "" && days_apart(k.day, day) <= A_FEW_DAYS || k.day == "" && k.other == .Some((e.season, e.episode)) || name != "" && !is_placeholder(name) && plain_words(k.name) == name })
+}
+const A_FEW_DAYS: u64 = 7
 fn far_apart(a: str, b: str) -> bool { a != "" && b != "" && days_apart(a, b) > 3 }
 
 /// Which unit each episode of another list is: whoever has a number in common somewhere outside, then who has the same name
@@ -83,6 +95,16 @@ fn join(units: Vec<Counted>, episodes: Vec<arrtery.Episode>) -> Vec<Option<UnitI
             out[e] = .Some(units[m[0]].unit)
         }
     }
+    // Several are called that, and in one place both lists have one of them.
+    for e in 0..episodes.len() {
+        if out[e].is_some() || names[e] == "" || is_placeholder(names[e]) { continue }
+        for i in 0..units.len() {
+            if taken.contains(i) || ours[i] != names[e] || units[i].other != .Some((episodes[e].season, episodes[e].episode)) || !days_agree(units[i].day, days[e], A_FEW_DAYS) { continue }
+            let _ = taken.insert(i)
+            out[e] = .Some(units[i].unit)
+            break
+        }
+    }
     let shown: Map<str, Vec<u64>> = Map.new()
     let listed: Map<str, Vec<u64>> = Map.new()
     for i in 0..units.len() { file_under(mut shown, units[i].day, i) }
@@ -118,11 +140,17 @@ fn join(units: Vec<Counted>, episodes: Vec<arrtery.Episode>) -> Vec<Option<UnitI
         if out[e].is_some() || days[e] == "" { continue }
         let near: Vec<u64> = []
         for i in 0..units.len() { if units[i].day != "" && days_apart(units[i].day, days[e]) <= 2 { near.push(i) } }
-        if near.len() != 1 || taken.contains(near[0]) || days.count({ d => d != "" && days_apart(d, days[e]) <= 2 }) != 1 { continue }
+        if near.len() != 1 || taken.contains(near[0]) || are_called_apart(ours[near[0]], names[e]) || days.count({ d => d != "" && days_apart(d, days[e]) <= 2 }) != 1 { continue }
         let _ = taken.insert(near[0])
         out[e] = .Some(units[near[0]].unit)
     }
     out
+}
+fn days_agree(a: str, b: str, most: u64) -> bool { a == "" || b == "" || days_apart(a, b) <= most }
+/// Both have a name that says something, and those have nothing in common: a look ahead on the evening before is not the first episode.
+fn are_called_apart(a: str, b: str) -> bool {
+    if a == "" || b == "" || is_placeholder(a) || is_placeholder(b) { return false }
+    closeness(parse.EpisodeName.of(a), parse.EpisodeName.of(b)) < ALIKE
 }
 fn called_on(name: str, day: str, dated: bool) -> str {
     if name == "" || (dated && day == "") || (!dated && is_placeholder(name)) { return "" }

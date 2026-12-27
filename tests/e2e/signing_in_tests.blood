@@ -1,0 +1,471 @@
+/// The owner, their browsers and their keys, and everybody who is not the owner. These follow docs/api.md.
+namespace tests
+
+const INTRUDER: str = "{name: intruder, password: 'let me in please'}"
+const LATER_PASSWORD: str = "staple battery horse"
+
+fn owned() needs { Effects } { arrtery(); owner() }
+fn signs_in(c: Client) needs { Effects } { let _ = c.post("/api/session", OWNER) }
+fn is_in(c: Client) -> bool needs { Effects } { c.get("/api/state").is("signed_in") }
+
+test "the owner can be set once" { provide { TestEnv.Set } {
+    arrtery()
+    assert post("/api/setup/owner", OWNER) == json("{name: rowan}")
+    assert get("/api/state").show("signed_in | setup") == "true | folders"
+    let why = another_browser("intruder").refused(409, "POST", "/api/setup/owner", INTRUDER)
+    assert why.text("code") == "taken"
+    assert why.said("said") != ""
+    assert get("/api/owner") == json("{name: rowan}")
+} }
+
+test "two at once make one owner" { provide { TestEnv.Set } {
+    arrtery()
+    let asking: Vec<Asking> = []
+    for n in 0..8 { asking.push(another_browser("$n").begin("POST", "/api/setup/owner", "{name: person $n, password: 'correct horse battery'}")) }
+    let seen: Vec<u64> = []
+    for a in asking { seen.push(a.answer().status) }
+    seen.sort()
+    assert seen == [200, 409, 409, 409, 409, 409, 409, 409]
+} }
+
+test "signing in and out" { provide { TestEnv.Set } {
+    owned()
+    let other = another_browser("other")
+    assert other.refused(401, "GET", "/api/titles", "").text("code") == "signed_out"
+    assert other.refused(401, "POST", "/api/session", "{name: rowan, password: wrong}").show("code | field") == "wrong_password | password"
+    // A phone writes a capital, and a space behind it.
+    assert other.post("/api/session", "{name: 'Rowan ', password: 'correct horse battery'}") == json("{name: rowan}")
+    assert is_in(other)
+    let was = other.cookies()
+    let _ = other.delete("/api/session")
+    assert !is_in(other)
+    // The cookie is worth nothing any more, whoever kept it. Other browsers stay signed in.
+    let thief = another_browser("thief").ask_with("GET", "/api/state", [], [("Cookie", was)])
+    assert !thief.json().is("signed_in")
+    assert is_in(me())
+} }
+
+test "being killed forgets nobody" { provide { TestEnv.Set } {
+    owned()
+    let script = with_key(post("/api/keys", "{name: script}").text("key"))
+    Server.restart()
+    assert is_in(me())
+    assert is_in(script)
+} }
+
+test "rubbish is refused and not the end" { provide { TestEnv.Set } {
+    arrtery()
+    let bodies: Vec<Vec<u8>> = [std.bytes.of_str("{"), std.bytes.of_str("[]"), std.bytes.of_str("{\"name\": 7}"), [0xff, 0xfe], [], std.bytes.of_str("{\"name\": \"x\"}"), std.bytes.of_str("null"), Vec.filled(60_000, '[')]
+    for body in bodies {
+        let a = me().ask_with("POST", "/api/setup/owner", body.clone(), [])
+        if a.status != 400 { wrong("${cut_at(std.text.from_utf8_lossy(body), 20)} is answered ${a.shortly()}") }
+        assert a.json().names("error") == ["code", "said", "field"]
+    }
+    // What is too long is not even read.
+    assert me().ask_with("POST", "/api/session", std.bytes.of_str("{\"name\": \"${std.text.repeat("x", 200_000)}\"}"), []).status == 413
+    assert get("/api/state").text("setup") == "owner"
+    assert Server.alive()
+} }
+
+test "a name and a password that will not do" { provide { TestEnv.Set } {
+    arrtery()
+    let cases = [
+        ("", "correct horse", "name"), ("  ", "correct horse", "name"), ("a\nb", "correct horse", "name"), (std.text.repeat("x", 61), "correct horse", "name")
+        ("rowan", "short", "password"), ("rowan", "password", "password"), ("rowan oak", "Rowan Oak", "password")
+    ]
+    for (name, password, field) in cases {
+        let a = ask("POST", "/api/setup/owner", "{name: ${quoted(name)}, password: ${quoted(password)}}")
+        if !(a.status == 400 || a.status == 422) || a.json().text("error/field") != field { wrong("${quoted(name)} with ${quoted(password)} is answered ${a.shortly()}, not that the $field will not do") }
+    }
+    assert get("/api/state").text("setup") == "owner"
+    // Nothing else is asked of one. And two dots over a letter are the same however a keyboard makes them.
+    let _ = post("/api/setup/owner", "{name: 'Zo\u{eb}', password: 'zes koeien in de wei'}")
+    assert another_browser("phone").post("/api/session", "{name: 'zoe\u{308}', password: 'zes koeien in de wei'}") == json("{name: 'Zo\u{eb}'}")
+} }
+
+/// arrtery cannot see who is asking, so a stranger who comes later finds the door shut.
+test "an owner is made within an hour, or after a restart" { provide { TestEnv.Set } {
+    arrtery()
+    assert Server.tail(40).contains("within an hour")
+    advance_clock("59m")
+    advance_clock("2m")
+    let why = refused(403, "POST", "/api/setup/owner", OWNER)
+    assert why.text("code") == "too_late"
+    assert why.text("said").contains("Restart it")
+    assert get("/api/state").text("setup") == "owner"
+    Server.restart_gently()
+    advance_clock("58m")
+    owner()
+} }
+
+test "setup carries on where it was" { provide { TestEnv.Set } {
+    owned()
+    for step in ["media_server", "source", "downloader"] { assert post("/api/setup/step", "{at: $step}") == json("{}") }
+    Server.restart()
+    assert get("/api/state").text("setup") == "downloader"
+    let _ = post("/api/setup/step", "{at: folders}")
+    assert get("/api/state").text("setup") == "folders"
+    let _ = post("/api/setup/step", "{at: done}")
+    // A page left open somewhere cannot begin it again for everybody.
+    assert refused(409, "POST", "/api/setup/step", "{at: source}").text("code") == "done"
+    let _ = post("/api/setup/step", "{at: done}")
+    assert get("/api/state").text("setup") == "done"
+} }
+
+test "no step leads around the owner" { provide { TestEnv.Set } {
+    arrtery()
+    let stranger = another_browser("stranger")
+    for lived_in in [false, true] {
+        if lived_in { owner() }
+        for step in ["owner", "folders", "done", "nonsense", ""] {
+            let why = stranger.refused(401, "POST", "/api/setup/step", "{at: '$step'}")
+            if why.text("code") != "signed_out" { wrong("step \"$step\" of a stranger: ${why.encode()}") }
+        }
+    }
+    for step in ["owner", "nonsense", "", "Done", "folders "] { assert refused(400, "POST", "/api/setup/step", "{at: '$step'}").text("field") == "at" }
+    assert get("/api/state").text("setup") == "folders"
+    assert stranger.refused(409, "POST", "/api/setup/owner", INTRUDER).text("code") == "taken"
+} }
+
+// ---- strangers
+
+test "every address asks who you are" { provide { TestEnv.Set } {
+    owned()
+    // The name of the real cookie, with a secret that somebody made up.
+    let cookie = session_cookie(me().cookies()).split("=")[0].clone()
+    let secret = std.text.repeat("x", 43)
+    let tokens = [("Cookie", ""), ("Cookie", "$cookie=1.$secret"), ("Authorization", "Bearer arrtery-1-$secret"), ("Authorization", "Basic cm93YW46eA==")]
+    let asked: u64 = 0
+    for line in read_text("${root()}/docs/api.md").lines() {
+        let cells = line.split("`")
+        if !line.starts_with("| `") || cells.len() < 5 || !cells[3].starts_with("/api/") { continue }
+        let path = with_sevens(cells[3].split("?")[0])
+        for method in cells[1].split(" ") {
+            if !(method is "GET" | "POST" | "PUT" | "DELETE") || "$method $path" is "GET /api/state" | "POST /api/setup/owner" | "POST /api/session" { continue }
+            let a = another_browser("stranger").ask_with(method, path, if method == "GET" { [] } else { std.bytes.of_str("{}") }, [tokens[asked % 4].clone()])
+            if a.status != 401 || a.json().text("error/code") != "signed_out" { wrong("$method $path with ${tokens[asked % 4].1} answers a stranger ${a.shortly()}") }
+            asked += 1
+        }
+    }
+    assert asked > 60
+} }
+/// `/api/titles/{id}` with a number in it.
+fn with_sevens(path: str) -> str {
+    let out = ""
+    for piece in path.split("{") { out.push(if out == "" { piece.clone() } else { "7${piece.split("}").get_cloned(1) ?? ""}" }) }
+    out
+}
+/// Behind its name is which arrtery it is, so that two of them on one machine keep out of each other's way.
+fn session_cookie(cookies: str) -> str { cookies.split("; ").find({ c => c.starts_with("arrtery-") }) ?? "" }
+
+/// What a page of another site could make a browser send, with its cookies along.
+test "only the app can change something" { provide { TestEnv.Set } {
+    owned()
+    let here = Server.address()
+    let cases: Vec<(Vec<(str, str)>, u64)> = [
+        ([("X-Arrtery", "")], 403), ([("X-Arrtery", "0")], 403)
+        ([("Origin", "https://evil.example")], 403), ([("Origin", "null")], 403), ([("Origin", "http://127.0.0.1:1")], 403)
+        ([("Sec-Fetch-Site", "cross-site"), ("Origin", here.clone())], 403), ([("Sec-Fetch-Site", "same-site"), ("Origin", here.clone())], 403)
+        ([("Origin", here.clone())], 200)
+        // Proxies that moved the name.
+        ([("Sec-Fetch-Site", "same-origin"), ("Origin", "https://arrtery.example")], 200), ([("X-Forwarded-Host", "arrtery.example"), ("Origin", "https://arrtery.example")], 200)
+        ([], 200)
+    ]
+    for (headers, status) in cases {
+        let a = me().ask_with("POST", "/api/setup/step", std.bytes.of_str("{\"at\": \"source\"}"), headers.clone())
+        if a.status != status {
+            let sent = ""
+            for (k, v) in headers { sent.push("$k: $v, ") }
+            wrong("with ${sent}it is answered ${a.shortly()}, not $status")
+        }
+    }
+} }
+
+test "every answer carries safe headers" { provide { TestEnv.Set } {
+    owned()
+    for path in ["/api/state", "/api/nowhere", "/nowhere", "/api/owner"] {
+        let a = ask("GET", path, "")
+        assert a.header("X-Content-Type-Options") == "nosniff"
+        assert a.header("X-Frame-Options") == "DENY"
+        assert a.header("Content-Security-Policy") == "default-src 'none'; frame-ancestors 'none'"
+        if !path.contains("nowhere") { assert a.header("Cache-Control") == "no-store" }
+        assert a.headers_called("Access-Control-Allow-Origin").is_empty()
+    }
+} }
+
+// ---- sessions
+
+test "what the cookie says" { provide { TestEnv.Set } {
+    owned()
+    let plain = cookie_for([], "arrtery-")
+    for bit in ["Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=5184000"] { assert plain.contains(bit) }
+    assert !plain.contains("Secure")
+    // By https it is protected, and has another name: an unprotected page could not replace it.
+    let ways: Vec<Vec<(str, str)>> = [[("X-Forwarded-Proto", "https")], [("Forwarded", "for=192.0.2.1;proto=https")], [("Origin", "https://arrtery.example"), ("Sec-Fetch-Site", "same-origin")]]
+    for way in ways {
+        let c = cookie_for(way.clone(), "__Host-arrtery-")
+        assert c.contains("; Secure")
+        assert c.contains("HttpOnly")
+        assert another_browser("that one").ask_with("GET", "/api/state", [], [("Cookie", c.split(";")[0].clone())]).json().is("signed_in")
+    }
+} }
+/// What a browser is told to keep when it signs in and sends these along: the one whose name begins like this.
+fn cookie_for(headers: Vec<(str, str)>, begins: str) -> str needs { Effects } {
+    let a = another_browser("new").ask_with("POST", "/api/session", std.bytes.of_str(json(OWNER).encode()), headers.clone())
+    for c in a.headers_called("Set-Cookie") { if c.starts_with(begins) { return c.clone() } }
+    wrong("no cookie called $begins… in ${a.status} ${a.headers_called("Set-Cookie")}")
+    ""
+}
+
+/// A browser sends the cookies of a machine to every port of it.
+test "two of them on one machine" { provide { TestEnv.Set } {
+    owned()
+    Server.other("two")
+    Server.start()
+    let browser = another_browser("both")
+    Server.other("")
+    signs_in(browser)
+    Server.other("two")
+    assert !is_in(browser)
+    let _ = browser.post("/api/setup/owner", "{name: imke, password: 'another long sentence'}")
+    for (which, name) in [("", "rowan"), ("two", "imke"), ("", "rowan")] {
+        Server.other(which)
+        assert browser.get("/api/owner").text("name") == name
+    }
+    let _ = browser.delete("/api/session")
+    assert !is_in(browser)
+    Server.other("two")
+    assert browser.get("/api/owner").text("name") == "imke"
+} }
+
+/// For the links in messages. Nobody has to say it, and the owner may.
+test "it remembers where it was reached" { provide { TestEnv.Set } {
+    owned()
+    // Set up on the machine itself, where that is of no use to a phone.
+    assert address_after([("Host", "localhost:4747")]) == json("{address: null, seen: null, links: true}")
+    let _ = another_browser("stranger").ask_with("GET", "/api/state", [], [("Host", "stranger.example")])
+    assert address_after([("Host", "192.0.2.10:4747")]).text("seen") == "http://192.0.2.10:4747"
+    // The first one stays, unless a better one comes.
+    assert address_after([("Host", "192.0.2.11:4747")]).text("seen") == "http://192.0.2.10:4747"
+    assert address_after([("Host", "127.0.0.1"), ("X-Forwarded-Host", "arrtery.example"), ("X-Forwarded-Proto", "https")]).text("seen") == "https://arrtery.example"
+    assert put("/api/address", "{address: 'https://films.example/#/library'}").text("address") == "https://films.example"
+    assert refused(400, "PUT", "/api/address", "{address: films.example}").text("field") == "address"
+    assert !put("/api/address", "{address: null, links: false}").is("links")
+    assert put("/api/address", "{address: null, links: true}") == json("{address: null, seen: 'https://arrtery.example', links: true}")
+} }
+fn address_after(headers: Vec<(str, str)>) -> Json needs { Effects } {
+    let _ = me().ask_with("GET", "/api/state", [], headers.clone())
+    get("/api/address")
+}
+
+test "only a fingerprint is kept" { provide { TestEnv.Set } {
+    owned()
+    let key = post("/api/keys", "{name: script}").text("key")
+    let secrets = [session_cookie(me().cookies()).split(".")[1].clone(), key["arrtery-1-".len()..].clone(), "correct horse battery"]
+    let _ = Server.stop()
+    let kept = Server.tail(1000)
+    for f in everything_in(home()) { kept.push(read_text("${home()}/$f")) }
+    assert kept.contains("$$argon2id$$v=19$$")
+    for s in secrets { assert s.len() > 20 }
+    keeps_quiet(kept, secrets)
+} }
+
+test "a session lasts while it is used and no longer" { provide { TestEnv.Set } {
+    owned()
+    let idle = another_browser("idle")
+    signs_in(idle)
+    for _ in 0..3 {
+        advance_clock("40d")
+        let a = ask("GET", "/api/owner", "")
+        assert a.status == 200
+        assert a.header("Set-Cookie").contains("Max-Age=5184000")
+        // Once a day is enough.
+        assert ask("GET", "/api/owner", "").header("Set-Cookie") == ""
+    }
+    assert !is_in(idle)
+    assert is_in(me())
+    // However often it is used, after a year it is over.
+    for _ in 0..7 { advance_clock("40d"); let _ = ask("GET", "/api/state", "") }
+    assert !is_in(me())
+} }
+
+test "a clock that was wrong for a moment signs nobody out" { provide { TestEnv.Set } {
+    owned()
+    let _ = mock_set("clock", "{set: '1970-01-02T00:00:00Z'}")
+    assert is_in(me())
+} }
+
+test "another password ends all other sessions" { provide { TestEnv.Set } {
+    owned()
+    let (phone, laptop) = (another_browser("phone"), another_browser("laptop"))
+    signs_in(phone)
+    signs_in(laptop)
+    assert phone.refused(422, "PUT", "/api/owner", "{password: wrong, new: '$LATER_PASSWORD'}").text("field") == "password"
+    assert phone.refused(422, "PUT", "/api/owner", "{password: 'correct horse battery', new: short}").text("field") == "new"
+    assert is_in(laptop)
+    assert phone.put("/api/owner", "{password: 'correct horse battery', new: '$LATER_PASSWORD'}") == json("{name: rowan, keys: 0}")
+    assert is_in(phone)
+    assert !is_in(laptop)
+    assert !is_in(me())
+    let _ = laptop.refused(401, "POST", "/api/session", OWNER)
+    let _ = laptop.post("/api/session", "{name: rowan, password: '$LATER_PASSWORD'}")
+} }
+
+test "keys outlive a password unless they are to end with it" { provide { TestEnv.Set } {
+    owned()
+    let script = with_key(post("/api/keys", "{name: doorbell}").text("key"))
+    let _ = post("/api/keys", "{name: tablet}")
+    assert put("/api/owner", "{password: 'correct horse battery', new: '$LATER_PASSWORD'}").num("keys") == 2
+    let _ = script.get("/api/connections")
+    assert put("/api/owner", "{password: '$LATER_PASSWORD', new: 'correct horse battery', end_keys: true}").num("keys") == 0
+    let _ = script.refused(401, "GET", "/api/connections", "")
+    assert get("/api/keys") == json("{keys: []}")
+} }
+
+/// The cost of a password goes up over the years. Whoever signs in brings theirs along.
+test "a password from a dearer or cheaper day still fits" { provide { TestEnv.Set } {
+    owned()
+    let _ = Server.stop()
+    let was = kept_password()
+    // "correct horse battery", made by Node with 2 MB and two passes.
+    let other = "$$argon2id$$v=19$$m=2048,t=2,p=1$$MDEyMzQ1Njc4OWFiY2RlZg$$a/b4BviE4es+KzdpDPniI/Mo18n3eoBbyHgkusc077U"
+    db_run(sql"UPDATE owner SET password = ${other}")
+    Server.start()
+    signs_in(another_browser("phone"))
+    let _ = Server.stop()
+    let now = kept_password()
+    assert now.split("$$")[3] == was.split("$$")[3]
+    assert now != was
+} }
+fn kept_password() -> str needs { Effects } { db_texts(sql"SELECT password FROM owner")[0].clone() }
+
+// ---- guessing
+
+/// What a wrong password is answered.
+fn guesses(who: Client, name: str) -> Answer needs { Effects } { who.ask("POST", "/api/session", "{name: '$name', password: guess}") }
+
+test "guessing gets slower and the owner still gets in" { provide { TestEnv.Set } {
+    owned()
+    let stranger = another_browser("stranger")
+    for n in 1..=6 { if guesses(stranger, "rowan").status != 401 { wrong("guess $n was not answered 401") } }
+    let a = guesses(stranger, "rowan")
+    assert a.status == 429
+    assert a.json().text("error/code") == "slow_down"
+    // Two seconds, and one of them may have gone by.
+    let wait = a.header("Retry-After")
+    assert wait is "1" | "2"
+    assert a.json().text("error/said").contains(if wait == "1" { "in a second" } else { "in 2 seconds" })
+    // Even the right one, for whoever has never been here: otherwise the answer would give it away.
+    let _ = stranger.refused(429, "POST", "/api/session", OWNER)
+    // A browser that was signed in before is counted by itself.
+    let _ = delete("/api/session")
+    signs_in(me())
+    // And nobody waits longer than a minute.
+    for _ in 0..12 { let _ = guesses(stranger, "rowan"); advance_clock("61s") }
+    signs_in(stranger)
+} }
+
+test "neither a cookie that somebody made up nor another name each time helps" { provide { TestEnv.Set } {
+    owned()
+    let known = me().cookies().split("; ").find({ c => c.starts_with("arrtery_known-") }) ?? { wrong("no browser is known: ${me().cookies()}"); "" }
+    let seen: Vec<u64> = []
+    for n in 0..12 { seen.push(another_browser("made up $n").ask_with("POST", "/api/session", std.bytes.of_str("{\"name\": \"rowan\", \"password\": \"guess\"}"), [("Cookie", "${known.split("=")[0]}=browser$n.${std.text.repeat("A", 43)}")]).status) }
+    assert seen.contains(429)
+    // A new hour, in which nobody has guessed yet.
+    advance_clock("1h")
+    seen = []
+    for n in 0..40 { seen.push(guesses(another_browser("stranger"), "name $n").status) }
+    for n in 0..30 { if seen[n] != 401 { wrong("name $n was answered ${seen[n]}") } }
+    assert seen.contains(429)
+} }
+
+/// Computing a password's fingerprint is slow on purpose. It has a line of its own.
+test "many who sign in do not hold up the rest" { provide { TestEnv.Set } {
+    owned()
+    let _ = Server.stop()
+    // What a real build makes. A development build is not optimised and needs about a second for it.
+    let dear = "$$argon2id$$v=19$$m=65536,t=4,p=1$$MDEyMzQ1Njc4OWFiY2RlZg$$"
+    db_run(sql"UPDATE owner SET password = ${dear} || substr(password, -43)")
+    Server.start()
+    let (began, slowest) = (tick(), 0u64)
+    let trying: Vec<Asking> = []
+    for n in 0..3 { trying.push(another_browser("$n").begin("POST", "/api/session", "{name: 'name $n', password: guess}")) }
+    rest(200)
+    for _ in 0..10 {
+        let from = tick()
+        let _ = get("/api/owner")
+        slowest = std.num.max(slowest, tick() - from)
+        rest(50)
+    }
+    let after = tick()
+    for t in trying { assert t.answer().status == 401 }
+    if tick() - after < 20 { wrong("they were too quick to be in anybody's way") }
+    assert tick() - began > 1000
+    assert slowest < 500
+} }
+
+// ---- keys
+
+test "a key does what a browser does until it is dropped" { provide { TestEnv.Set } {
+    owned()
+    let made = post("/api/keys", "{name: ' Backup script '}")
+    let id = made.num("id")
+    assert made.text("name") == "Backup script"
+    let listed = get("/api/keys")
+    assert listed.rows("keys", "id | name | used") == ["$id | Backup script | null"]
+    assert !listed.encode().contains(made.text("key"))
+    let script = with_key(made.text("key"))
+    let _ = script.post("/api/setup/step", "{at: source}")
+    assert get("/api/state").text("setup") == "source"
+    assert !get("/api/keys").is_null("keys/0/used")
+    // A change needs the header all the same, and nobody changes the password with a key.
+    assert script.ask_with("POST", "/api/setup/step", std.bytes.of_str("{\"at\": \"source\"}"), [("X-Arrtery", "")]).status == 403
+    assert script.refused(403, "PUT", "/api/owner", "{password: 'correct horse battery', new: '$LATER_PASSWORD'}").text("code") == "not_with_a_key"
+    let _ = delete("/api/keys/$id")
+    let _ = script.refused(401, "GET", "/api/owner", "")
+    let _ = refused(404, "DELETE", "/api/keys/$id", "")
+    assert get("/api/keys") == json("{keys: []}")
+} }
+
+test "what is almost a key" { provide { TestEnv.Set } {
+    owned()
+    let key = post("/api/keys", "{name: x}").text("key")
+    assert key.starts_with("arrtery-1-")
+    let secret: str = key["arrtery-1-".len()..]
+    for almost in ["", "arrtery", key[..key.len() - 1].clone(), "${key}x", "arrtery-2-$secret", "arrtery-0${std.text.repeat("9", 40)}-$secret", std.text.upper(key), "arrtery--$secret"] {
+        // A key that is wrong is not mended by a cookie that is right.
+        let a = me().ask_with("GET", "/api/owner", [], [("Authorization", "Bearer $almost")])
+        if a.status != 401 { wrong("\"$almost\" is taken for a key: ${a.shortly()}") }
+    }
+    assert me().ask_with("GET", "/api/owner", [], [("Authorization", "bearer $key")]).status == 200
+    // A proxy with a sign-in of its own passes it on. That is nothing to us, for better or worse.
+    assert me().ask_with("GET", "/api/owner", [], [("Authorization", "Basic cm93YW46eA==")]).status == 200
+    assert another_browser("stranger").ask_with("GET", "/api/owner", [], [("Authorization", "Basic cm93YW46eA==")]).status == 401
+    for name in ["", "  ", "a\nb", std.text.repeat("x", 61)] { let _ = refused(400, "POST", "/api/keys", "{name: ${quoted(name)}}") }
+    for number in ["0", "-1", "x", "99999999999999999999999"] { let _ = refused(404, "DELETE", "/api/keys/$number", "") }
+} }
+
+test "whoever is signed out, or whose key is dropped, hears nothing more" { provide { TestEnv.Set } {
+    owned()
+    let other = another_browser("other")
+    signs_in(other)
+    let made = post("/api/keys", "{name: doorbell}")
+    let (mine, theirs, scripts) = (open_page(), other.opens_a_page(), with_key(made.text("key")).opens_a_page())
+    for p in [mine, theirs, scripts] { let _ = eventually("page ${p.line} to hear a bell", 20) { => hears_bell(p) } }
+    let _ = other.delete("/api/session")
+    let _ = delete("/api/keys/${made.text("id")}")
+    // What was on its way to them may still arrive.
+    rest(300)
+    let (before, had, scripts_had) = (bells(mine), bells(theirs), bells(scripts))
+    let _ = eventually("the owner to hear one", 20) { => hears_bell(mine) && bells(mine) > before }
+    never("a sound for whoever was signed out", 1) { => bells(theirs) > had || bells(scripts) > scripts_had }
+} }
+/// A new key is something that every page hears of. A page may be answered a moment before it begins to hear, so whoever
+/// waits for this rings again and again.
+fn hears_bell(p: Page) -> bool needs { Effects } {
+    let had = p.heard("changed").len()
+    let _ = post("/api/keys", "{name: bell}")
+    rest(50)
+    p.heard("changed").len() > had
+}
+fn bells(p: Page) -> u64 needs { Effects } { p.heard("changed").len() }

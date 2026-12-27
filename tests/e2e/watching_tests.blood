@@ -1,0 +1,546 @@
+/// Who is watching what, what was watched, and telling the media servers about files: Plex and Jellyfin, both at once.
+namespace tests
+
+/// Whoever sits at the player with this name.
+fn sitting_at(player: str) -> Json needs { Effects } {
+    for s in playbacks() { if s.text("player").starts_with(player) { return s.clone() } }
+    wrong("nobody sits at $player")
+    .Null
+}
+
+test "several people at once on two servers" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    let (plex, jellyfin) = (connect("plex", "{}"), connect("jellyfin", "{}"))
+    read_through([plex, jellyfin])
+    let _ = watch("who: imke, unit: kettle-and-co/s02e03, at: 120, player: Kitchen, product: TV App, captions: nl")
+    let _ = watch("who: teodor, unit: copperwing, at: 600, away: true, delivery: convert, sound: convert, kbps: 3000, player: Phone, paused: true")
+    let _ = watch("server: jellyfin, who: sunniva, unit: two-moons, at: 60, delivery: convert, why: VideoRangeTypeNotSupported, player: Bedroom, product: Jellyfin Web")
+    // Of this one arrtery has no file: it is watched all the same.
+    let _ = watch("server: jellyfin, who: imke, unit: sable-junction/s01e01, at: 30, player: Attic")
+    let _ = shown(4)
+    let a = sitting_at("Kitchen")
+    assert a.show("title/id | title/title | label | server | captions | away | paused | video | why") == "${title("Kettle & Co.").num("id")} | Kettle & Co. | Season 2, episode 3 | $plex | nl | false | false | direct | null"
+    assert a.is("unit_title")
+    assert a.num("at_ms") >= 2 * MINUTE
+    let b = sitting_at("Phone")
+    assert b.show("title/title | label | unit_title | paused | away | video | sound | kbps | address") == "Copperwing | null | null | true | true | converted | converted | 3000 | 198.51.100.20"
+    assert b.is("why")
+    assert sitting_at("Bedroom").show("server | video | why") == "$jellyfin | converted | unsupported HDR"
+    let d = sitting_at("Attic")
+    assert d.show("title/id | title/title | title/poster | label") == "0 | Sable Junction | null | Season 1, episode 1"
+    // Somebody who is called the same on both servers is one person.
+    assert d.at("who").whole() == a.at("who").whole()
+    let _ = mock_delete("watching")
+    let _ = shown(0)
+    let watched = get("/api/plays").rows("plays", "title/title")
+    watched.sort()
+    assert same(watched, ["Copperwing", "Kettle & Co.", "Sable Junction", "Two Moons over Kessel"])
+    no_strangers()
+} }
+
+test "open pages hear who is playing" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    read_through([connect("plex", "{}")])
+    let page = open_page()
+    let id = watch("who: imke, unit: copperwing, at: 60")
+    let _ = eventually("the page to hear of it", 30) { => last_heard_playing(page) == ["Copperwing | false"] }
+    let _ = mock_set("watching/$id", "{paused: true}")
+    let _ = eventually("the page to hear of the pause", 30) { => last_heard_playing(page) == ["Copperwing | true"] }
+    let _ = mock_delete("watching/$id")
+    let _ = eventually("the page to hear that it is over", 30) { => last_heard_playing(page).is_empty() }
+} }
+/// Who was watching what by the last word that an open page had, and whether it was paused.
+fn last_heard_playing(page: Page) -> Vec<str> needs { Effects } {
+    let all = page.heard("playing")
+    if all.is_empty() { return ["nothing yet"] }
+    all[all.len() - 1].rows("playbacks", "title/title | paused")
+}
+
+/// Pauses, another device, a restart of arrtery, a crash, and a restart of the media server under new numbers.
+test "one evening is one play whatever happens to it" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    let plex = connect("plex", "{}")
+    read_through([plex])
+    let id = watch("who: imke, unit: copperwing, player: TV")
+    let _ = shown(1)
+    advance_clock("20m")
+    let first = at_least(20 * MINUTE)
+    let _ = mock_set("watching/$id", "{paused: true}")
+    let _ = eventually("the pause to be seen", 20) { => playbacks()[0].is("paused") }
+    advance_clock("45m")
+    let _ = mock_set("watching/$id", "{paused: false}")
+    let _ = eventually("the end of the pause to be seen", 20) { => !playbacks()[0].is("paused") }
+    Server.restart_gently()
+    advance_clock("10m")
+    let _ = at_least(30 * MINUTE)
+    // A power cut in the middle, and nobody is asked for ten minutes.
+    Server.kill()
+    advance_clock("10m")
+    Server.restart()
+    let again = at_least(40 * MINUTE)
+    assert again.text("id") == first.text("id")
+    // The media server is restarted, all its numbers are others afterwards, and Imke goes on in the kitchen.
+    trouble("plex", "how: away")
+    let _ = eventually("the media server to be missed", 20) { => problem_of(plex) }
+    let _ = mock_delete("watching")
+    let _ = mock_set("library", "{renumber: true}")
+    let _ = watch("who: imke, unit: copperwing, at: 2460, player: Kitchen")
+    no_trouble()
+    let _ = eventually("them to be seen in the kitchen", 20) { => playbacks()[0].text("player").starts_with("Kitchen") }
+    advance_clock("30m")
+    let _ = at_least(70 * MINUTE)
+    let _ = mock_delete("watching")
+    let _ = shown(0)
+    let plays = plays("")
+    assert plays.len() == 1
+    let p = plays[0]
+    assert "s-${p.text("id")} | ${p.show("finished | title/title")}" == "${first.text("id")} | false | Copperwing"
+    // 70 minutes of film and none of the pause, give or take what happened between two looks.
+    assert_minutes(p.num("watched_ms") / MINUTE, 70, 2)
+    assert p.num("ended") - p.num("began") > 110 * 60
+    // The days of the front page count it once, and count what was watched.
+    let days = get("/api/overview").all("days")
+    assert days.len() == 14
+    let (count, minutes) = (0i64, 0i64)
+    for d in days { count += d.num("plays"); minutes += d.num("minutes") }
+    assert count == 1
+    assert_minutes(minutes, 70, 2)
+} }
+fn assert_minutes(got: i64, about: i64, off: i64) needs { Effects } {
+    if got < about - off || got > about + off { wrong("$got minutes were watched, and not about $about") }
+}
+
+test "seen to the end while arrtery was away" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    read_through([connect("plex", "{}")])
+    let id = watch("who: imke, unit: kettle-and-co/s02e03")
+    let _ = shown(1)
+    advance_clock("5m")
+    let _ = at_least(5 * MINUTE)
+    Server.kill()
+    let _ = mock_set("watching/$id", "{finish: true}")
+    // And something that it never saw at all.
+    let _ = mock_set("watched", "{who: teodor, unit: copperwing, at: ${quoted(mock("").text("now"))}}")
+    Server.restart()
+    let _ = eventually("both to be finished", 20) { => finished_by() == ["imke.osei", "teodorv"] }
+    let mine = get("/api/plays").at("plays/[who/name=imke.osei]")
+    assert_minutes(mine.num("watched_ms") / MINUTE, 5, 1)
+    let kettle = title("Kettle & Co.")
+    assert unit(kettle.num("id"), "2x03").rows("watched_by", "").contains("imke.osei")
+} }
+/// Who has seen something to its end, when nothing else was watched.
+fn finished_by() -> Vec<str> needs { Effects } {
+    let names: Vec<str> = []
+    for p in plays("") { if p.is("finished") { names.push(p.text("who/name")) } else { names.push("somebody who is not done") } }
+    names.sort()
+    names
+}
+
+test "history outlives the numbers of the media server" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    for (day, who) in [("1", "imke"), ("2", "teodor"), ("3", "rowan")] {
+        let _ = mock_set("watched", "{who: $who, unit: all, at: '2026-10-0${day}T20:00:00Z', every: 2h}")
+        let _ = mock_set("watched", "{server: jellyfin, who: $who, unit: all, at: '2026-11-0${day}T20:00:00Z', every: 2h}")
+    }
+    read_through([connect("plex", "{}"), connect("jellyfin", "{}")])
+    let _ = eventually("every play to have found its title", 20) { => plays_without_title() == 0 }
+    let before = plays("")
+    assert before.len() == 6 * mock("library").len("plex/files")
+    for p in before { if !p.is("finished") { wrong("one of them is not finished: ${p.encode()}") } }
+    let _ = mock_set("library", "{renumber: true}")
+    // Read again from the beginning, as somebody would who connects it anew.
+    let _ = Server.stop()
+    db_run(sql"UPDATE server_state SET past = 0, looked = 0")
+    Server.start()
+    let _ = eventually("both to be read again", 20) { => db_number(sql"SELECT count(*) FROM server_state WHERE past > 0") == 2 }
+    let after = plays("")
+    assert after.len() == before.len()
+    for i in 0..after.len() { if after[i] != before[i] { wrong("this play was ${before[i].encode()}\nand is now ${after[i].encode()}") } }
+} }
+fn plays_without_title() -> u64 needs { Effects } {
+    let all = plays("")
+    if all.is_empty() { wrong("there are no plays at all") }
+    let out: u64 = 0
+    for p in all { if p.num("title/id") == 0 { out += 1 } }
+    out
+}
+
+/// The media server is connected before the folders are chosen, as in setup.
+test "plays are tied to the library when it gets to know them" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = mock_set("watched", "{who: imke, unit: all, at: '2026-12-01T20:00:00Z', every: 1h}")
+    read_through([connect("plex", "{}")])
+    let plays = plays("")
+    assert plays.len() == mock("library").len("plex/files")
+    for p in plays { if p.text("title/id") != "0" || !p.is("title/title") { wrong("nobody can know its title yet: ${p.encode()}") } }
+    let _ = known()
+    let _ = eventually("every play to find its title", 20) { => plays_without_title() == 0 }
+} }
+
+test "thousands of past plays and no slow page" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    for who in ["imke", "teodor", "rowan", "sunniva"] {
+        let _ = mock_set("watched", "{who: $who, unit: copperwing, at: '2024-01-01T20:00:00Z', times: 600, every: 37h}")
+        let _ = mock_set("watched", "{who: $who, unit: kettle-and-co/s01e01, at: '2024-01-02T20:00:00Z', times: 600, every: 31h}")
+    }
+    let began = tick()
+    read_through([connect("plex", "{}")])
+    assert tick() - began < 20_000
+    let somebody = get("/api/people").text("people/0/id")
+    for path in ["plays", "plays?title=${title("Copperwing").num("id")}", "plays?who=$somebody", "plays?kind=show&from=1735689600", "people", "overview", "now"] {
+        let began = tick()
+        let _ = get("/api/$path")
+        if tick() - began > 500 { wrong("/api/$path took ${tick() - began} ms") }
+    }
+    let counts = get("/api/people").rows("people", "plays")
+    assert same(counts, ["1200", "1200", "1200", "1200"])
+    let since: u64 = 0
+    for p in mock("watched").those("", "unit=copperwing") { if p.text("at") >= "2025-01-01" { since += 1 } }
+    assert since > 0
+    assert plays("from=1735689600&kind=film").len() == since
+} }
+
+test "years of the past do not hide who is watching now" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    for who in ["imke", "teodor"] { let _ = mock_set("watched", "{who: $who, unit: copperwing, at: '2024-01-01T20:00:00Z', times: 600, every: 37h}") }
+    trouble("plex", "how: slow, seconds: 12, only: history")
+    let plex = connect("plex", "{}")
+    let _ = eventually("its history to be asked for", 20) { => asked("plex", "history") }
+    let began = tick()
+    let stream = watch("who: rowan, unit: slow-thunder, at: 60")
+    let _ = shown_within(1, 6)
+    let _ = mock_delete("watching/$stream")
+    let _ = shown_within(0, 6)
+    if tick() - began > 11_000 { wrong("this took ${tick() - began} ms, too slow to tell") }
+    // Were the past here already, this would prove nothing.
+    assert same(get("/api/plays").rows("plays", "who/name"), ["rowan"])
+    trouble("plex", "how: fine")
+    read_through([plex])
+    assert plays("").len() == 1201
+} }
+
+test "plays that nobody can mean are refused" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    for query in ["who=x", "title=x", "kind=song", "from=yesterday", "until=99999999999999999999", "after=5", "after=x-1", "server=-1"] {
+        let a = ask("GET", "/api/plays?$query", "")
+        if a.status != 400 { wrong("?$query was answered ${a.shortly()}") }
+    }
+} }
+
+/// With as few threads as a small board has.
+test "a media server that hangs holds up nobody" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    let _ = Server.stop()
+    Server.env("BLOOD_THREADS", "1")
+    Server.start()
+    read_through([connect("plex", "{}")])
+    trouble("plex", "how: slow, seconds: 60")
+    let since = last_asked()
+    let _ = eventually_every(20, "Plex to be waited for", 20) { => asked_since("plex", "", since).len() > 0 }
+    // Plex answers nothing before this is over.
+    read_through([connect("jellyfin", "{}")])
+    assert asked_since("plex", "", since).len() == 1
+    trouble("jellyfin", "how: slow, seconds: 60")
+    let after = last_asked()
+    let _ = eventually_every(20, "both to be waited for", 20) { => asked_since("jellyfin", "", after).len() > 0 }
+    let slowest: u64 = 0
+    for _ in 0..20 {
+        let began = tick()
+        let _ = get("/api/titles")
+        slowest = std.num.max(slowest, tick() - began)
+        rest(100)
+    }
+    if slowest > 1000 { wrong("a page took $slowest ms while they were waited for") }
+} }
+
+// ---- a media server in a container, on another machine or behind another mount calls our folders something else, and nobody has said what
+
+fn sofa_elsewhere() needs { Effects } { watching_household_with("[copperwing, slow-thunder, two-moons, button-museum, gravelmouth, what-the-kelp-knew]", "[kettle-and-co, glass-parish-2021, sable-junction]") }
+/// Both media servers find our folders under these names.
+fn call_them(films_there: str, tv_there: str) needs { Effects } {
+    let _ = mock_set("library", "{films: ${quoted(films())}, tv: ${quoted(tv())}, films_as: ${quoted(films_there)}, tv_as: ${quoted(tv_there)}}")
+}
+fn connection(id: i64) -> Json needs { Effects } { get("/api/connections").at("connections/[id=$id]") }
+/// Until arrtery has found out that it calls them this. `found` is as in its answer.
+fn found_out(id: i64, found: str, secs: u64) needs { Effects } {
+    let _ = eventually("arrtery to find out what it calls the folders: $found", secs) { => connection(id).at("found") == json(found) }
+}
+/// How often all that it has was asked for.
+fn asked_for_all(part: str) -> u64 needs { Effects } {
+    let out: u64 = 0
+    for r in asked(part, if part == "plex" { "/library/sections/1/all" } else { "/Items" }) {
+        let q = r.at("query")
+        if q.has("includeGuids") || q.has("includeItemTypes") && q.text("includeItemTypes") == "Movie,Episode" && q.has("startIndex") && q.text("startIndex") == "0" && q.has("sortBy") && q.text("sortBy").contains("DateCreated") { out += 1 }
+    }
+    out
+}
+/// The paths of what a media server has, as this machine calls them.
+fn files_of(server: str) -> Vec<str> needs { Effects } { mock("library").rows("$server/files", "path") }
+fn has_file_with(server: str, part: str) -> bool needs { Effects } { files_of(server).any({ p => p.contains(part) }) }
+/// Another film is put there, and somebody presses the button.
+fn marrow_and_tin_comes() needs { Effects } {
+    let _ = shelve(films(), "[marrow-and-tin]", "film")
+    look_now()
+}
+
+/// Asking what it takes our files for, telling it of new ones, and who is watching what.
+fn goes_by_its_names(part: str, films_there: str, tv_there: str) needs { Effects } {
+    sofa_elsewhere()
+    let odd = mock_set("files", "{folder: ${quoted(tv())}, title: lamp-street-il, as: 'Lamp Street/Season {s}/{e:02d}.mkv'}").len("made")
+    let _ = known()
+    call_them(films_there, tv_there)
+    let _ = mock_set("library", "{takes: {${quoted("${tv()}/Lamp Street")}: lamp-street-il}}")
+    let it = post("/api/connections", form_of(part, "{}").encode())
+    assert it.at("found").whole() == json("{}").whole()
+    assert same(recognition().rows("unclear", "name"), ["Lamp Street"])
+    let id = it.num("id")
+    found_out(id, "{films_there: ${quoted(films_there)}, tv_there: ${quoted(tv_there)}}", 30)
+    let _ = eventually("the question to be answered", 30) { => title_of("Lamp Street", "2012").num("here") == odd.to_i64() }
+    let c = connection(id)
+    assert c.is_null("problem")
+    // What was typed in is nothing, and stays so.
+    assert !c.has("settings/films_there") && !c.has("settings/tv_there")
+    marrow_and_tin_comes()
+    let _ = eventually("it to have the new film", 60) { => has_file_with(part, "Marrow") }
+    let _ = watch("server: $part, who: imke, unit: kettle-and-co/s02e03, at: 60")
+    assert shown(1)[0].show("title/id | label") == "${title("Kettle & Co.").num("id")} | Season 2, episode 3"
+    // Once it is known it is not looked for again.
+    let n = asked_for_all(part)
+    assert n > 0
+    advance_clock("3d")
+    never("all of it to be asked for again", 3) { => asked_for_all(part) > n }
+    assert connection(id).is_null("problem")
+    no_strangers()
+}
+test "plex on windows has other names for the folders" { provide { TestEnv.Set } { goes_by_its_names("plex", "D:\\Media\\Films", "\\\\attic\\media\\tv") } }
+test "jellyfin in a container has other names for the folders" { provide { TestEnv.Set } { goes_by_its_names("jellyfin", "/data/movies", "/data/series") } }
+
+test "only one folder has another name there" { provide { TestEnv.Set } {
+    sofa_elsewhere()
+    let _ = mock_set("library", "{films: ${quoted(films())}, tv: ${quoted(tv())}, tv_as: /mnt/shows}")
+    let _ = known()
+    let id = connect("plex", "{}")
+    found_out(id, "{tv_there: /mnt/shows}", 30)
+    marrow_and_tin_comes()
+    let _ = eventually("Plex to have the new film", 60) { => has_file_with("plex", "Marrow") }
+} }
+
+/// Also when it is wrong, but then it is said.
+test "what somebody typed in goes first" { provide { TestEnv.Set } {
+    sofa_elsewhere()
+    call_them("/data/movies", "/data/series")
+    let _ = known()
+    let id = connect("plex", "{films_there: /data/film}")
+    found_out(id, "{tv_there: /data/series}", 30)
+    let _ = eventually("the slip to be said", 20) { => !connection(id).is_null("problem") }
+    assert connection(id).text("problem/said") == "Plex has no films in /data/film. It has them in /data/movies."
+    assert connection(id).text("settings/films_there") == "/data/film"
+    // Put right, and then taken out again: what arrtery knows is as good.
+    let _ = put("/api/connections/$id", form_of("plex", "{films_there: /data/movies, token: {set: true}}").encode())
+    let _ = eventually("it to be well", 20) { => connection(id).is_null("problem") && connection(id).at("found") == json("{tv_there: /data/series}") }
+    let _ = put("/api/connections/$id", form_of("plex", "{token: {set: true}}").encode())
+    found_out(id, "{films_there: /data/movies, tv_there: /data/series}", 30)
+} }
+
+test "a server with nothing of ours is said once and left in peace" { provide { TestEnv.Set } {
+    sofa_elsewhere()
+    let other = "${folder()}/mock/media/other"
+    let _ = shelve(other, "all", "show")
+    // Its videos have other names than ours, so nothing fits.
+    for f in on_disk(other) { rename("$other/$f", "$other/${folder_of(f)}/x ${name_of(f)}") }
+    let _ = mock_set("library", "{films: ${quoted(films())}, tv: ${quoted(other)}, films_as: /data/movies, tv_as: /data/series}")
+    for f in names_in(films()) { rename("${films()}/$f", "${films()}/Old $f") }
+    let _ = known()
+    let id = connect("plex", "{}")
+    let _ = eventually("it to be said", 30) { => !connection(id).is_null("problem") }
+    let problem = connection(id).at("problem")
+    assert problem.text("said").starts_with("Plex uses other folder names: films in /data/movies, shows in /data/series.")
+    assert problem.text("cause") == "setup"
+    assert connection(id).at("found").whole() == json("{}").whole()
+    // It is with the other things that need a look, and nobody's phone rings for it.
+    assert problem_of(id).text("said") == problem.text("said")
+    let _ = post("/api/connections", "{part: webhook, settings: {address: ${quoted("${key_of("hook").text("address")}/anything")}}}")
+    let n = asked_for_all("plex")
+    advance_clock("50m")
+    never("it to be asked again so soon", 3) { => asked_for_all("plex") > n }
+    advance_clock("20m")
+    let _ = eventually("it to be asked once more, an hour later", 20) { => asked_for_all("plex") == n + 1 }
+    advance_clock("2h")
+    never("it to be asked a third time", 3) { => asked_for_all("plex") > n + 1 }
+    for r in asked("hook", "") { if r.encode().contains("Plex") { wrong("somebody's phone rang for it: ${r.encode()}") } }
+    // Once it has ours the word is taken back.
+    call_them("/data/movies", "/data/series")
+    advance_clock("12h")
+    found_out(id, "{films_there: /data/movies, tv_there: /data/series}", 30)
+    let _ = eventually("it to be well", 20) { => connection(id).is_null("problem") }
+} }
+
+test "other folders are found out anew" { provide { TestEnv.Set } {
+    sofa_elsewhere()
+    call_them("/data/movies", "/data/series")
+    let _ = known()
+    let id = connect("plex", "{}")
+    found_out(id, "{films_there: /data/movies, tv_there: /data/series}", 30)
+    // Our films move to another disk, and Plex finds them there under another name.
+    let moved = "${folder()}/mock/media/larger"
+    rename(films(), moved)
+    let _ = mock_set("library", "{films: ${quoted(moved)}, films_as: /disk2/movies}")
+    let _ = put("/api/folders", "{films: ${quoted(moved)}, tv: ${quoted(tv())}}")
+    found_out(id, "{films_there: /disk2/movies, tv_there: /data/series}", 30)
+    // And then Plex moves by itself. It is told of a new film where there is nothing any more, and that is when it shows.
+    let _ = mock_set("library", "{films: ${quoted(moved)}, films_as: /disk3/movies}")
+    advance_clock("2h")
+    let _ = shelve(moved, "[marrow-and-tin]", "film")
+    look_now()
+    found_out(id, "{films_there: /disk3/movies, tv_there: /data/series}", 60)
+    let _ = eventually("Plex to have the new film", 60) { => has_file_with("plex", "Marrow") }
+} }
+
+// ---- telling them of files
+
+test "a new file is seen within a minute and nothing else is looked at" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    read_through([connect("plex", "{}"), connect("jellyfin", "{}")])
+    let since = last_asked()
+    let path = put_file(tv(), "Kettle & Co. (2009)/Season 02/Kettle & Co. - S02E03 - Another copy.mkv", 100_000)
+    marrow_and_tin_comes()
+    let began = tick()
+    let film = "${films()}/${on_disk(films()).filter({ f => f.contains("Marrow") })[0]}"
+    let _ = eventually("both servers to have both files", 60) { => has_both("plex", path, film) && has_both("jellyfin", path, film) }
+    assert tick() - began < 60_000
+    // They were sent to two folders, once, and then asked whether they had noticed.
+    let _ = eventually("arrtery to know that they have", 20) { => all_were_told("4 told, 4 done, 1 times") }
+    let sent: Vec<str> = []
+    for r in asked_since("plex", "/refresh", since) { sent.push(r.text("query/path")) }
+    sent.sort()
+    assert same(sent, [folder_of(film), "${tv()}/Kettle & Co. (2009)"])
+    assert asked_since("jellyfin", "/Media/Updated", since).len() == 1
+    assert asked("jellyfin", "/Library/Refresh").is_empty()
+} }
+fn all_were_told(want: str) -> bool needs { Effects } {
+    let told = std.text.join(db_texts(sql"SELECT count(*) || ' told, ' || sum(done) || ' done, ' || max(times) || ' times' FROM server_notice"), "")
+    if told != want { wrong("it says $told, and not $want") }
+    told == want
+}
+fn has_both(server: str, one: str, other: str) -> bool needs { Effects } {
+    let all = files_of(server)
+    all.contains(one) && all.contains(other)
+}
+
+/// So few files are here that nobody can tell by them what it calls the folders, and then its owner may say so.
+test "a server in a container that nobody can see through is told by its owner" { provide { TestEnv.Set } {
+    watching_household()
+    call_them("/data/films", "/data/tv")
+    let _ = known()
+    let id = connect("plex", "{}")
+    read_through([id])
+    marrow_and_tin_comes()
+    let _ = eventually("Plex not to know the folder", 20) { => !connection(id).is_null("problem") }
+    assert connection(id).text("problem/said").contains("enter its name there")
+    // What it says is asked on the page of this connection, and nobody has to say it for a server on the same machine.
+    assert same(get("/api/parts").at("parts/[id=plex]").those("settings", "needed=false").map({ s => s.text("key") }), ["trust", "films_there", "tv_there"])
+    let saved = put("/api/connections/$id", form_of("plex", "{films_there: /data/films, tv_there: /data/tv/}").encode())
+    assert saved.at("found").whole() == json("{}").whole()
+    let _ = eventually("Plex to have the film", 60) { => has_file_with("plex", "Marrow") }
+    let _ = eventually("Plex to be well", 20) { => connection(id).is_null("problem") }
+    assert asked("plex", "/refresh").any({ r => r.has("query/path") && r.encode().contains("/data/films/Marrow & Tin (2023)\"") })
+    let _ = watch("who: imke, unit: marrow-and-tin, at: 60")
+    assert shown(1)[0].num("title/id") == title("Marrow & Tin").num("id")
+} }
+
+fn copperwing_goes() needs { Effects } { let _ = delete("/api/titles/${title("Copperwing").num("id")}?files=delete") }
+
+test "what is deleted is gone at the media servers too" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    read_through([connect("plex", "{}"), connect("jellyfin", "{}")])
+    assert has_file_with("plex", "Copperwing") && has_file_with("jellyfin", "Copperwing")
+    copperwing_goes()
+    let _ = eventually("both to have forgotten it", 20) { => !has_file_with("plex", "Copperwing") && !has_file_with("jellyfin", "Copperwing") }
+} }
+
+test "a server that is away hears of it later even after a crash" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    let plex = connect("plex", "{}")
+    read_through([plex])
+    trouble("plex", "how: away")
+    copperwing_goes()
+    Server.restart()
+    let _ = eventually("the media server to be missed", 20) { => problem_of(plex) }
+    assert has_file_with("plex", "Copperwing")
+    no_trouble()
+    let _ = eventually("Plex to have forgotten it", 20) { => !has_file_with("plex", "Copperwing") }
+} }
+
+test "a folder that no library looks into is named" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    let plex = connect("plex", "{}")
+    read_through([plex])
+    mkdir("${folder()}/mock/elsewhere")
+    let _ = mock_set("library", "{server: plex, films: ${quoted("${folder()}/mock/elsewhere")}}")
+    copperwing_goes()
+    let _ = eventually("it to be said", 20) { => problem_of(plex) }
+    let problem = problem_of(plex)
+    assert problem.text("cause") == "setup"
+    assert problem.text("said").contains("Copperwing (2025)")
+    // Who is watching is known all the same, and the trouble does not come and go with every look.
+    let _ = watch("who: imke, unit: kettle-and-co/s02e03")
+    let _ = shown(1)
+    never("the trouble to be forgotten", 12) { => problem_of(plex) == .Null }
+    assert !Server.tail(400).contains("Plex is well again")
+    let _ = mock_set("library", "{server: plex, films: ${quoted(films())}}")
+    let _ = eventually("the folder to be looked into", 30) { => problem_of(plex) == .Null }
+} }
+
+// ---- a key
+
+/// For a screen on the wall, or a home that dims the lights.
+test "a key that may only read" { provide { TestEnv.Set } {
+    watching_household()
+    let _ = known()
+    read_through([connect("plex", "{}")])
+    let key = post("/api/keys", "{name: Hallway, read_only: true}")
+    assert same(get("/api/keys").rows("keys", "name | read_only"), ["Hallway | true"])
+    let wall = with_key(key.text("key"))
+    let page = wall.opens_a_page()
+    let _ = watch("who: imke, unit: copperwing, at: 60")
+    let _ = shown(1)
+    assert same(wall.get("/api/now").rows("playbacks", "title/title"), ["Copperwing"])
+    for path in ["state", "plays", "people", "overview", "titles", "titles/1", "news", "health"] {
+        let a = wall.ask("GET", "/api/$path", "")
+        if a.status != 200 { wrong("/api/$path was answered ${a.shortly()}") }
+    }
+    // What things are called, and not where they are.
+    let copperwing = title("Copperwing")
+    assert wall.get("/api/titles/${copperwing.num("id")}").text("unit/file/path") == name_of(copperwing.text("unit/file/path"))
+    let roots = wall.get("/api/health").rows("roots", "path")
+    roots.sort()
+    assert same(roots, ["films", "tv"])
+    let _ = eventually("a poster", 20) { => !playbacks()[0].is_null("title/poster") }
+    assert wall.ask("GET", playbacks()[0].text("title/poster"), "").status == 200
+    // Nothing that changes anything, that says how arrtery is set up, or that makes it ask somebody.
+    for (method, path, body) in [
+        ("POST", "titles/1/monitor", "{monitor: none}"), ("DELETE", "titles/1?files=delete", ""), ("GET", "keys", ""), ("POST", "keys", "{name: more}"), ("GET", "connections", ""), ("GET", "browse?path=/", ""),
+        ("GET", "find?words=moth", ""), ("GET", "folders", ""), ("POST", "requests/1", "{do: approve}"), ("PUT", "requesters/2", "{approve: always}"), ("PUT", "owner", "{password: x, new: y}"), ("DELETE", "session", ""),
+    ] {
+        let why = wall.refused(403, method, "/api/$path", body)
+        if why.text("code") != "read_only" { wrong("$method /api/$path was refused for another reason: ${why.encode()}") }
+    }
+    assert !(title("Copperwing") is .Null)
+    // It hears events, and nothing more once it is taken away.
+    let _ = eventually("its page to hear who is watching", 20) { => last_heard_playing(page) == ["Copperwing | false"] }
+    let _ = delete("/api/keys/${key.num("id")}")
+    assert wall.ask("GET", "/api/now", "").status == 401
+} }

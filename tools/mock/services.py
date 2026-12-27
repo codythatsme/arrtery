@@ -1,4 +1,5 @@
 """The mock server itself: what everybody shares, and which service answers which address."""
+import json
 import os
 import shutil
 import signal
@@ -177,8 +178,9 @@ class MockServer:
         # With what is wrong with it, because then it is another video.
         key = (post.id, post.trouble)
         if key not in self._hashes:
-            name, data = next((n, d) for n, d in post.files() if n.endswith(".mkv"))
-            self._hashes[key] = (video.moviehash(data), video.moviehash(data, post.sizes().get(name, 0)))
+            files = post.files()
+            name, data = next((n, d) for n, d in files if n.endswith(".mkv"))
+            self._hashes[key] = (video.moviehash(data), video.moviehash(data, post.sizes(files).get(name, 0)))
         return self._hashes[key]
 
     def person(self, key):
@@ -203,9 +205,25 @@ class MockServer:
         self.newsroom.stop()
 
     def tidy(self):
-        """Our friend was killed and could not clean up. See `guard`."""
-        for pid, folder in self.guarded:
-            if control.is_ours(pid):
+        """Our friend ended and did not clean up. See `guard`."""
+        for pid, _, _ in self.guarded:
+            if pid and control.is_ours(pid):
                 self.spring({"pid": pid})
+        for folder, keep in {(f, k) for _, f, k in self.guarded}:
+            if folder and keep:
+                self.keep(folder, keep)
             if folder:
                 shutil.rmtree(folder, ignore_errors=True)
+
+    def keep(self, folder, there):
+        """What tells why a test failed: what was said, what is in the database, and what the mock server was asked."""
+        os.makedirs(there, exist_ok=True)
+        for name in sorted(os.listdir(folder)):
+            if name.endswith((".log", ".passed")):
+                shutil.copy(os.path.join(folder, name), there)
+        for home, _, files in os.walk(folder):
+            for name in files:
+                if name.startswith("arrtery.db") and not name.endswith("-shm"):
+                    shutil.copy(os.path.join(home, name), os.path.join(there, os.path.basename(home).replace("home", "") + name))
+        with open(os.path.join(there, "requests.json"), "w") as f:
+            json.dump(list(self.asked), f, indent=1)

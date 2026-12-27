@@ -92,7 +92,7 @@ fn own_folder_in(path: str) -> Option<u64> needs { native.Db, std.sys.Random } {
     .None
 }
 fn root_called(id: str) -> Option<store.Root> needs { native.Db } fails { arrtery.Problem } { store.root(id) catch { t => fail t.problem() } }
-fn no_root(id: str) -> arrtery.Problem { arrtery.Problem { cause: .Setup, said: "No folder for ${what_is_in(id)}" } }
+fn no_root(id: str) -> arrtery.Problem { arrtery.Problem { cause: .Setup, said: "No folder for ${what_is_in(id)}. Choose one in Settings." } }
 fn top_of_root(id: str) -> str needs { native.Db } fails { arrtery.Problem } {
     if id == arrtery.MACHINE { return "/" }
     let .Some(r) = root_called(id)? else { fail no_root(id) }
@@ -300,10 +300,9 @@ priv fn copy_over(there: str, here: str, folder: str, bytes: u64, to: ResolvedPa
             }
         }
         native.Disk.settle(folder)?
-        if !keep {
-            let _ = native.Disk.remove(there)?
-            native.Disk.settle(above_of(there))?
-        }
+        // It is in its place, and nobody has to wait until a share lets go of what it was copied from. That lies in a folder of its
+        // order's own, which is cleared again and again until it is gone.
+        if !keep && (native.Disk.remove(there) catch { native.DiskError { why: .Busy, .. } => false, _ => ? }) { native.Disk.settle(above_of(there))? }
         true
     } catch {
         native.DiskError { why, said } => fail in_words(native.DiskError { why, said }, whose)
@@ -337,10 +336,10 @@ fn make_folders(top: str, below: str, whose: str) needs { native.Disk } fails { 
 /// What the disk said, for people. Its own words name paths that nobody knows.
 fn in_words(t: native.DiskError, whose: str) -> arrtery.Problem {
     let said = match t.why {
-        .Full => "Disk for $whose is full"
+        .Full => "Disk for $whose is full. Free up space to resume."
         .Refused => if whose == "downloads" { "No permission to move downloads." } else { "No permission to write in the $whose folder." }
         .Away => "Disk for $whose is not responding. $WAITS"
-        .TooLarge => "Disk for $whose is FAT32 and holds no file over 4 GB. Reformat it."
+        .TooLarge => "Disk for $whose is FAT32 and cannot store files over 4 GB. Choose another disk."
         .Busy => "A file in the $whose folder is in use, retrying"
         .Stopped => native.STOPPING.clone()
         .Changed => "The file is still changing, retrying"
@@ -367,11 +366,20 @@ fn remove_at(s: ResolvedPath) needs { native.Disk, Roots, std.sys.Fs } fails { a
     // A folder that only held what was replaced is of no use to anybody.
     if s.root.is_some() { tidy_folders(s.top, core.folder_of(s.below)) }
 }
+/// One that cannot go keeps no other. What was wrong with the first of them is said when all of them were tried.
 fn take_away(path: str, depth: u64) -> bool needs { native.Disk, std.sys.Fs } fails { native.DiskError } {
     let kind = match (try std.sys.Fs.stat(path)) { .Ok(x) => x.kind, .Err(_) => std.sys.FileKind.Other }
+    let first: Option<native.DiskError> = .None
     if kind == .Dir && depth < DEEPEST {
-        for e in std.sys.Fs.list(path) ?? [] { let _ = take_away(joined(path, e.name), depth + 1)? }
+        for e in std.sys.Fs.list(path) ?? [] {
+            if (try take_away(joined(path, e.name), depth + 1)) is .Err(t) {
+                if first is .None { first = .Some(t.clone()) }
+                // A disk that does not answer is not asked about each of them.
+                if t.why == .Away { break }
+            }
+        }
     }
+    if first is .Some(t) { fail t.clone() }
     native.Disk.remove(path)?
 }
 

@@ -19,7 +19,7 @@ arrtery finds, downloads and files films and shows for a home media server. `ser
 ./dev verify               # all of the above. CI runs exactly this.
 ```
 
-What was not run says `skip` and why. `./dev verify` fails when anything is skipped that [tests/not-yet.txt](tests/not-yet.txt) does not name, and when something it names is not. Whole logs are in `out/logs/`. On a shared machine, put `./dev slot` in front of any big compile you start yourself.
+What was not run says `skip` and why, and `./dev verify` fails when anything is skipped. Whole logs are in `out/logs/`. On a shared machine, put `./dev slot` in front of any big compile you start yourself.
 
 Finish by running `./dev verify` and reading what it says.
 
@@ -33,7 +33,7 @@ Finish by running `./dev verify` and reading what it says.
 
 ## Writing Python
 
-For tools and tests only. A program with threads in the background ends with `os._exit` after flushing, and its server has a `handle_error` that does not print through `sys.stderr`: otherwise Python aborts once in a while, and a Mac tells its owner that "Python quit unexpectedly". After a run, `~/Library/Logs/DiagnosticReports` should hold nothing new.
+For tools and the mock server only. Tests are Blood. A program with threads in the background ends with `os._exit` after flushing, and its server has a `handle_error` that does not print through `sys.stderr`: otherwise Python aborts once in a while, and a Mac tells its owner that "Python quit unexpectedly". After a run, `~/Library/Logs/DiagnosticReports` should hold nothing new.
 
 ## Writing Blood
 
@@ -43,10 +43,11 @@ Blood is pinned to 0.0.19 and changes daily, so trust `blood guide`, `blood show
 - There are no trait objects. Runtime choice is a `match` in `app` around `provide { Layer(..) }`. A trait method cannot do I/O; a service can.
 - `blood check` does not reach code nothing calls. Build the server before believing wiring.
 - The server has two entries: `app.main` is what people run, `app.dev.main` is for `./dev` and the tests. Only the second knows of the mock server.
-- A blocking C call ignores cancellation and holds a worker. Always pass a timeout. Never call `Web` or anything slow from an HTTP handler; hand it to a task. As many such calls as there are processors keep every new task from starting, so what waits often or for long asks C only for what is there, and waits with `std.sys.Poll`, which lets others work (`server/native/tcp.blood`). Blood's own file calls do too.
+- A blocking C call ignores cancellation and holds a worker. Always pass a timeout. As many such calls as there are processors keep every new task from starting, so what waits often or for long asks C only for what is there, and waits with `std.sys.Poll`, which lets others work (`web.blood` and `tcp.blood` in `server/native`). Blood's own file calls do too. Never call `Web` or anything slow from an HTTP handler; hand it to a task.
 - A trap in a handler ends the process. No `v[i]`, unchecked arithmetic or `unwrap` on anything that came from outside: use `get_view`, `?`, `??`. Text is cut with `arrtery.cut`: `text[1..3]` traps when a letter lies across the cut, and `./dev check` refuses it.
 - `std.Map` has a predictable hash. Use `std.SecureMap` for keys that strangers choose.
-- HTTP defaults cut off slow downloads (30 s) and big answers (16 MiB). `server/app/start.blood` raises both, and `tests/e2e/test_serving.py` downloads slowly to prove it.
+- HTTP defaults cut off slow downloads (30 s) and big answers (16 MiB). `server/app/start.blood` raises both, and `tests/e2e/serving_tests.blood` downloads slowly to prove it.
+- An `assert` that fails ends the test's process at once, with no `defer`. In `tests/` say what is wrong with `wrong("a sentence")`, and wait with `eventually`, never with a fixed sleep: [docs/mock-server.md](docs/mock-server.md#writing-an-end-to-end-test).
 - One statement a line. Say *why* in comments, in plain words, and only where the code cannot.
 
 ## Writing the app
@@ -61,10 +62,11 @@ Use the standard term for a thing, in code, tests, docs and on screen: "download
 
 A screen shows facts and controls. It does not explain itself.
 
-- A heading is the name of the thing or its state in one to three words: "Folders", "Password needed". Never a sentence or a question.
+- Use short, specific headings such as "Folders" or "Upcoming releases".
 - Facts are labelled values. Each stands in one place.
 - A button is a verb, plus only what tells it from the button beside it.
-- A main screen in its normal state has no sentences. Warnings appear only when true, and say what happened and what to do.
+- Keep routine screens concise. An empty state can explain what will appear and how to get started.
+- Errors and warnings should say what happened, what is affected and how to recover. Say when arrtery will retry if it knows.
 - Keep what cannot be guessed: a format, a limit, where to find a key, a consequence that cannot be undone.
 
 ## What people run

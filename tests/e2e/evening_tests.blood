@@ -1,0 +1,87 @@
+/// An evening with the app: asking for something, following it, answering what it asks, and seeing it arrive. In a real
+/// browser, against the real server and the mock server.
+namespace tests
+
+/// Setup is over, whatever was left out of it.
+fn setup_is_done() needs { Effects } { let _ = post("/api/setup/step", "{at: done}") }
+fn an_evening() needs { Effects } {
+    fetching_with(Household { seconds: 4 })
+    setup_is_done()
+}
+
+@tag("app") test "a locked film is opened with a word" { provide { TestEnv.Set } {
+    an_evening()
+    posts_of("slow-thunder", "{trouble: locked, password: 'tide 42'}")
+    play(["evening"])
+    assert title("Slow Thunder").text("status") == "here"
+    no_strangers()
+} }
+
+@tag("app") test "a copy is chosen by hand and stopped" { provide { TestEnv.Set } {
+    an_evening()
+    Usenet.takes(600)
+    play(["evening-choosing"])
+    assert downloads().len("now") == 0
+    let _ = eventually("the client to let it go", 20) { => Usenet.queue() == 0 }
+    no_strangers()
+} }
+
+/// Somebody downloads this without arrtery: they find it at the site and hand its address to the client.
+fn downloads_by_hand(title: str) needs { Effects } {
+    let name = mock("posts?title=$title&resolution=1080&group=HARBR").text("0/name")
+    let site = key_of("newznab")
+    let found = at_a_service(site.text("address"), "t=search&q=${in_url(name.replace(".", " ").replace("-", " "))}&apikey=${site.text("key")}")
+    let item = found.split("<title>$name</title>").get_cloned(1) ?? ""
+    let link = (item.split("<link>").get_cloned(1) ?? "").split("</link>")[0].clone().replace("&amp;", "&")
+    if link == "" { wrong("the site does not have $name: $found") }
+    let client = key_of("sabnzbd")
+    let said = json(at_a_service(client.text("address"), "mode=addurl&name=${in_url(link)}&apikey=${client.text("key")}&output=json"))
+    assert said.len("nzo_ids") == 1
+}
+fn at_a_service(address: str, query: str) -> str needs { Effects } {
+    let path = last_of(address.split("127.0.0.1:")).replace("${port_in(address)}", "")
+    let a = call(port_in(address), Ask { path: "$path/api?$query" })
+    assert a.status == 200
+    a.text()
+}
+
+@tag("app") @tag("program") test "what somebody did at the client is seen and asked about" { provide { TestEnv.Set } {
+    an_evening()
+    // A title we know and nobody asked for, downloaded by hand.
+    let _ = ask_for_with("marrow-and-tin", "{monitor: none}")
+    downloads_by_hand("marrow-and-tin")
+    let _ = eventually_every(500, "the one downloaded by hand", 90) { => get("/api/untracked-downloads").all("untracked_downloads") }
+    // And two that arrtery waits for, while somebody empties the client.
+    Usenet.takes(600)
+    for key in ["copperwing", "whale-post-office"] { let _ = ask_for(key) }
+    let _ = eventually("both to be at the client", 20) { => Usenet.queue() == 2 }
+    play(["evening-by-hand"])
+    assert title("Marrow & Tin").text("status") == "here"
+    // What was put into the library is not offered for that again, though it is still at the client.
+    assert get("/api/untracked-downloads").whole() == json("{untracked_downloads: []}").whole()
+} }
+
+/// Those who wait for a yes, once the owner can be shown what it is about.
+fn known_wants() -> Vec<Json> needs { Effects } { requests("asked").filter({ w => w.is("about_bytes") && w.is("title/poster") }) }
+
+@tag("app") test "a yes from the sofa and who watches what" { provide { TestEnv.Set } {
+    watchlist_household()
+    setup_is_done()
+    let plex = connect("plex", "{}")
+    // What was watched before arrtery came, and on the evenings since.
+    let _ = mock_set("watched", "{who: imke, unit: 'kettle-and-co/s01e01', at: '2026-12-20T20:00:00Z', times: 1}")
+    let _ = mock_set("watched", "{who: teodor, unit: slow-thunder, at: '2026-12-21T19:00:00Z', times: 1}")
+    read_through([plex])
+    add_to_watchlist("imke", "moth-department")
+    add_to_watchlist("teodor", "grandmother-moon")
+    let _ = lists()
+    let _ = eventually("both to be asked about", 20) { => known_wants().len() == 2 }
+    let _ = watch("who: imke, unit: 'kettle-and-co/s02e03', at: 120, player: Kitchen, product: 'TV App', captions: nl")
+    let _ = watch("who: teodor, unit: copperwing, at: 600, away: true, delivery: convert, sound: convert, kbps: 3000, player: Phone, paused: true")
+    let _ = shown(2)
+    play(["evening-together"])
+    assert listed(requested_by("asked")) == "[]"
+    assert listed(requested_by("declined")) == listed(["imke.osei: The Moth Department"])
+    assert title("Grandmother Versus the Moon").show("quality/resolution | quality/own") == "4k | true"
+    assert requester("imke.osei").text("approve") == "always"
+} }

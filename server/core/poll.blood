@@ -344,6 +344,8 @@ fn hand_over(mut o: Download, told: str, mut room: u64, now: u64) -> () needs { 
         leave(mut o, .Bad { fault_kind }, now)?
         return
     }
+    // It wanted a password before it had this one. The owner is asked again when it says so once more, and not until then.
+    if o.is_locked() { o.job = .None }
     held(mut o, now)?
 }
 
@@ -380,7 +382,7 @@ fn hold(mut o: Download, seen: Option<arrtery.Job>, stuck: Option<arrtery.Proble
     if o.is_locked() && !was_locked {
         // They are asked once for all copies of the same thing.
         let asked = DownloadStore.running(.None)?.any({ x => x.id != o.id && x.is_live() && x.is_locked() && shares_unit(x, o.units) })
-        keep(mut o, if asked { quiet() } else { told_people(o, .Question, "{it}: password needed", now) })?
+        keep(mut o, if asked { quiet() } else { told_people(o, .Question, "{it}: enter the password to unpack this download", now) })?
         return
     }
     if o.untold {

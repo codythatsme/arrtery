@@ -191,8 +191,26 @@ fn rename_spot(top: str, from: arrtery.WorkPath, other: str, to: arrtery.WorkPat
 fn remove_spot(top: str, at: arrtery.WorkPath) needs { std.sys.Fs } fails { arrtery.Problem } {
     let path = path_of(top, at)?
     if at.path == "" { fail arrtery.Problem { cause: .Setup, said: "The folder itself stays." } }
-    std.sys.Fs.remove_tree(path) catch { e => fail io_trouble(e, path).problem() }
+    if clear(path, 0) is .Some(t) { fail t.problem() }
 }
+/// Deletes a file, or a folder with all that is in it, and answers what is wrong with the first that cannot go. Blood's own call
+/// ends there, and all the others would stay with it. So then each of them is tried by itself.
+fn clear(path: str, deep: u64) -> Option<DiskError> needs { std.sys.Fs } {
+    let e = match (try std.sys.Fs.remove_tree(path)) { .Ok(_) => return .None, .Err(e) => io_trouble(e, path) }
+    // A disk that does not answer is not asked about each of them.
+    if e.why == .Away || deep >= DEEPEST || !((try std.sys.Fs.stat(path)) is .Ok(s) && s.kind == .Dir) { return .Some(e) }
+    let first: Option<DiskError> = .None
+    for x in std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return .Some(e) } {
+        let t = clear("$path/${x.name}", deep + 1) ?? continue
+        if first is .None { first = .Some(t.clone()) }
+        if t.why == .Away { break }
+    }
+    if first is .Some(_) { return first }
+    // What was in the way is gone by now, or has a name that is no text.
+    match (try std.sys.Fs.remove_tree(path)) { .Ok(_) => .None, .Err(e) => .Some(io_trouble(e, path)) }
+}
+/// No download has folders in folders like that.
+const DEEPEST: u64 = 32
 
 fn io_trouble(e: std.sys.IoError, path: str) -> DiskError {
     let (why, code): (i32, i32) = match e.kind {
@@ -212,6 +230,7 @@ fn meaning_of(code: i32) -> i32 {
     if code == std.os.EROFS { return 5 }
     if code == std.os.ELOOP { return 6 }
     if code == std.os.EFBIG { return 11 }
+    if code == std.os.EBUSY || code == 26 { return 10 }                                     // ETXTBSY
     // ENXIO, ENODEV and ESTALE have no name in Blood.
     if code == std.os.EIO || code == 6 || code == 19 || code == (if ON_LINUX { 116 } else { 70 }) || code == std.os.ENOTCONN || code == std.os.EHOSTUNREACH { return 7 }
     9

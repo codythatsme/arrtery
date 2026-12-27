@@ -1,0 +1,48 @@
+/// Development builds only. Two invented releases live under this test's temporary home.
+namespace tests
+
+pub fn mock_install() -> str needs { Effects } { "${folder()}/somebody/.local" }
+pub fn install_base() -> str needs { Effects } { "${mock_install()}/share/arrtery" }
+pub fn install_link() -> str needs { Effects } { "${mock_install()}/bin/arrtery" }
+pub fn next_version() -> str needs { Effects } { TestEnv.noted("next version") }
+pub fn release_dir(version: str) -> str needs { Effects } { "${install_base()}/arrtery-$version-${TestEnv.noted("platform")}" }
+pub fn update_record() -> str needs { Effects } { "${home()}/.arrtery-update" }
+pub fn release_tool(args: [str]) -> str needs { Effects } {
+    let cmd: Vec<str> = ["python3", "${root()}/tools/mock/distribution.py"]
+    for a in args { cmd.push(a.clone()) }
+    run_well(program(cmd, []))
+}
+pub fn prepare_install(page: str) needs { Effects } {
+    let info = json(release_tool(["install", folder(), binary(), page]))
+    TestEnv.note("next version", info.text("version"))
+    TestEnv.note("platform", info.text("kind"))
+    TestEnv.note("archive", info.text("archive"))
+    TestEnv.note("release public", info.text("public"))
+    Server.is(install_link())
+    Server.env("HOME", "${folder()}/somebody")
+    Server.env("ARRTERY_RELEASE_KEY", "")
+    Server.no_env("ARRTERY_WEB")
+    Server.no_env("ARRTERY_IMAGE")
+}
+pub fn publish_update(how: str = "normal") needs { Effects } {
+    let _ = release_tool(["publish", folder(), how])
+    let _ = mock_delete("releases")
+    let _ = mock_set("releases", "{version: '${next_version()}', files: ${quoted("${folder()}/releases")}}")
+}
+pub fn update_status() -> Json needs { Effects } { get("/api/updates") }
+pub fn running_version() -> str needs { Effects } { get("/api/state").text("version") }
+pub fn offered_update() needs { Effects } {
+    if !update_status().is("tell") { let _ = put("/api/updates", "{tell: true}") }
+    let _ = eventually("the new version to be offered", 30) { => update_status().is("newest") }
+    assert update_status().show("newest/version | can_update | progress") == "${next_version()} | true | null"
+}
+pub fn offer_release() needs { Effects } { publish_update(); offered_update() }
+pub fn update_body() -> str needs { Effects } { "{version: '${next_version()}'}" }
+pub fn start_update() needs { Effects } { assert post("/api/updates", update_body()).text("progress/step") == "downloading" }
+fn answers_as_next() -> bool needs { Effects } { patiently { => running_version() == next_version() } }
+pub fn upgraded() needs { Effects } {
+    let _ = eventually("the new server to answer", 60) { => answers_as_next() }
+}
+pub fn proven() needs { Effects } {
+    let _ = eventually("the new server to finish the update", 60) { => !exists(update_record()) && !exists(release_dir(our_version())) }
+}

@@ -49,7 +49,9 @@ pub fn view(m: &Model, l: &Theme) -> El {
     let may_be_it = unknown > 0 && (beginning || m.titles.value.as_ref().is_some_and(|t| !t.unnamed.is_empty()));
     let voice = count.unwrap_or_else(|| match (nothing, named.is_empty()) {
         (true, true) if missing => "Nothing missing".into(),
-        (true, true) => "Library empty".into(),
+        (true, true) if m.shelf.kind == Some(Kind::Film) => "No films yet".into(),
+        (true, true) if m.shelf.kind == Some(Kind::Show) => "No shows yet".into(),
+        (true, true) => "Your library is empty.".into(),
         // Something may well lie there and not have a name yet. Nobody should fetch it twice for that.
         (true, false) if may_be_it => "Not recognised yet".into(),
         (true, false) => "Not in your library".into(),
@@ -124,7 +126,11 @@ pub fn view(m: &Model, l: &Theme) -> El {
         page = page.child_if(super::asking::beyond(m, l, columns as usize, w, gap));
     }
     match &m.titles.value {
-        Some(t) if t.titles.is_empty() => {}
+        Some(t) if t.titles.is_empty() => {
+            if nothing && named.is_empty() && !missing && m.shelf.kind.is_none() {
+                page = page.child(l.soft("Search for a film or show to add, or choose your media folders in Settings.").max_w(460.0));
+            }
+        }
         Some(t) => {
             page = page.child(col().key("grid").w_full().role("list").label("Titles").gap(gap).virtual_grid(
                 t.titles.len(),

@@ -1,0 +1,311 @@
+/// JSON as tests read and write it: by paths, and as lines that can be compared.
+///
+///     let q = get("/api/questions").at("questions/0")
+///     assert q.show("title/title | count | problem") == "Copperwing | 3 | null"
+///     assert get("/api/titles").rows("titles", "title | year") == ["Copperwing | 2025"]
+///     put("/api/advanced", "{avoid: [cam], most_gb_per_hour: 4.5, sound: null}")
+///
+/// A path goes through objects by name and through lists by number, `-1` being the last. `[part=tmdb]` is the first in a
+/// list of which that is so. `*` at the end of a name is not special: names may hold anything but `/`. A path that leads
+/// nowhere is wrong, like everything else that is wrong: see `wrong`. What is there and null is null.
+namespace tests
+
+pub enum Json {
+    Null
+    Bool { is: bool }
+    /// As it was written.
+    Number { digits: str }
+    Text { said: str }
+    List { of: Vec<Json> }
+    Object { names: Vec<str>, of: Vec<Json> }
+}
+
+/// Reads JSON, or the shorter way in which tests write it: names need no quotes, texts take single ones, and a word that
+/// is no number, true, false or null is a text. What is put into it goes in quotes, or through `quoted`.
+pub fn json(text: str) -> Json needs { Effects } {
+    let r = Reader { of: std.bytes.of_str(text), at: 0 }
+    let v = r.value() catch { std.Malformed { at } => { wrong("not JSON at $at: ${cut_at(text, 1500)}"); return .Null } }
+    r.space()
+    if r.at < r.of.len() { wrong("more than one JSON, at ${r.at}: ${cut_at(text, 1500)}") }
+    v
+}
+/// A text for JSON, whatever is in it.
+pub fn quoted(text: str) -> str { std.json.encode(text) }
+/// A list of texts for JSON.
+pub fn listed(all: [str]) -> str {
+    let out: Vec<str> = []
+    for x in all { out.push(quoted(x)) }
+    "[${std.text.join(out, ", ")}]"
+}
+
+impl Yes for Json { fn yes(x: Json) -> bool { x.truth() } }
+/// The order of names does not count.
+impl std.Eq for Json { fn eq(a: Json, b: Json) -> bool { a.whole() == b.whole() } }
+
+fn Json.truth(j: Json) -> bool {
+    match j {
+        .Null => false
+        .Bool { is } => is
+        .Number { digits } => (std.num.parse_f64(digits) ?? 1.0) != 0.0
+        .Text { said } => said != ""
+        .List { of } => of.len() > 0
+        .Object { names, .. } => names.len() > 0
+    }
+}
+
+/// What is there. Nothing at all is wrong.
+pub fn Json.at(j: Json, path: str) -> Json needs { Effects } {
+    match j.find(path) {
+        .Some(x) => x
+        .None => { wrong("there is no \"$path\" in ${j.shortly()}"); .Null }
+    }
+}
+/// Whether there is something at all under that name, null included.
+pub fn Json.has(j: Json, path: str) -> bool { j.find(path).is_some() }
+/// True, or a number that is not 0, or a text or list that is not empty.
+pub fn Json.is(j: Json, path: str) -> bool needs { Effects } { j.at(path).truth() }
+pub fn Json.is_null(j: Json, path: str) -> bool needs { Effects } { j.at(path) is .Null }
+/// As a text. `null` is that word, and a list or object is the JSON of it.
+pub fn Json.text(j: Json, path: str) -> str needs { Effects } { j.at(path).as_text() }
+/// A text, or "" for null: for what somebody is told, which may be nothing.
+pub fn Json.said(j: Json, path: str) -> str needs { Effects } {
+    let x = j.at(path)
+    if x is .Null { "" } else { x.as_text() }
+}
+pub fn Json.num(j: Json, path: str) -> i64 needs { Effects } { j.float(path).to_i64() }
+pub fn Json.float(j: Json, path: str) -> f64 needs { Effects } {
+    let x = j.at(path)
+    if x is .Number { digits } { return std.num.parse_f64(digits) ?? 0.0 }
+    wrong("\"$path\" is no number: ${x.shortly()}")
+    0.0
+}
+/// How many there are in it.
+pub fn Json.len(j: Json, path: str) -> u64 needs { Effects } { j.all(path).len() }
+/// Everything in a list, or under the names of an object.
+pub fn Json.all(j: Json, path: str) -> Vec<Json> needs { Effects } {
+    let x = j.at(path)
+    match x {
+        .List { of } | .Object { of, .. } => of.clone()
+        _ => { wrong("\"$path\" is no list: ${x.shortly()}"); [] }
+    }
+}
+/// Those of a list of which `what` is so: `[part=tmdb]` without its brackets.
+pub fn Json.those(j: Json, path: str, what: str) -> Vec<Json> needs { Effects } { j.all(path).filter({ x => x.fits(what) }) }
+/// The names in an object, in their order.
+pub fn Json.names(j: Json, path: str) -> Vec<str> needs { Effects } {
+    let x = j.at(path)
+    if x is .Object { names, .. } { return names.clone() }
+    wrong("\"$path\" is no object: ${x.shortly()}")
+    []
+}
+/// Several of them in a line: `show("title | year")` is "Copperwing | 2025".
+pub fn Json.show(j: Json, paths: str) -> str needs { Effects } {
+    let out: Vec<str> = []
+    for p in paths.split("|") { out.push(j.text(p.trim())) }
+    std.text.join(out, " | ")
+}
+/// The same of each in a list.
+pub fn Json.rows(j: Json, path: str, paths: str) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for x in j.all(path) { out.push(x.show(paths)) }
+    out
+}
+/// The same object with these names set: `with("{want: none}")`.
+pub fn Json.with(j: Json, more: str) -> Json needs { Effects } {
+    let names = j.names("")
+    let of = j.all("")
+    if json(more) is .Object { names: n2, of: o2 } {
+        for i in 0..n2.len() {
+            let name = n2.get_cloned(i) ?? ""
+            let x = o2.get_cloned(i) ?? Json.Null
+            if names.find_index({ n => n == name }) is .Some(at) { of[at] = move x } else { names.push(name.clone()); of.push(move x) }
+        }
+    }
+    .Object { names: move names, of: move of }
+}
+/// All of it, as JSON in one line, with the names in alphabetical order.
+pub fn Json.whole(j: Json) -> str { let out = ""; j.write(mut out, true); out }
+/// The same as it came.
+pub fn Json.encode(j: Json) -> str { let out = ""; j.write(mut out, false); out }
+
+fn Json.find(j: Json, path: str) -> Option<Json> {
+    if path == "" { return .Some(j.clone()) }
+    let v = j.clone()
+    for step in steps_of(path) {
+        let next = v.step(step) ?? return .None
+        v = move next
+    }
+    .Some(move v)
+}
+/// `a/[b=c/d]/e` has three.
+fn steps_of(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = std.bytes.Bytes.new()
+    let inside = false
+    for c in std.bytes.of_str(path) {
+        if c == '[' && now.is_empty() { inside = true }
+        if c == '/' && !inside { out.push(std.text.from_utf8_lossy(now.view_of())); now.clear(); continue }
+        now.push_byte(c)
+        if c == ']' { inside = false }
+    }
+    out.push(std.text.from_utf8_lossy(now.view_of()))
+    out
+}
+fn Json.step(j: Json, step: str) -> Option<Json> {
+    match j {
+        .Object { names, of } => if names.find_index({ n => n == step }) is .Some(i) { of.get_cloned(i) } else { .None }
+        .List { of } => {
+            if step.starts_with("[") && step.ends_with("]") {
+                let what: str = step[1..step.len() - 1]
+                for x in of { if x.fits(what) { return .Some(x.clone()) } }
+                return .None
+            }
+            let n = std.num.parse_i64(step) ?? return .None
+            let i = if n < 0 { of.len().to_i64() + n } else { n }
+            if i < 0 { .None } else { of.get_cloned(i.to_u64()) }
+        }
+        _ => .None
+    }
+}
+/// `part=tmdb`, `title/id=7`, or a name alone for "it is there and not nothing".
+fn Json.fits(j: Json, what: str) -> bool {
+    let at = what.find("=") catch { _ => return if j.find(what) is .Some(x) { x.truth() } else { false } }
+    let path: str = what[0..at]
+    let want: str = what[at + 1..]
+    if j.find(path) is .Some(x) { x.as_text() == want } else { false }
+}
+
+fn Json.as_text(j: Json) -> str { if j is .Text { said } { said.clone() } else { j.encode() } }
+/// What it is, in a word.
+pub fn Json.kind(j: Json) -> str {
+    match j {
+        .Null => "nothing"
+        .Bool { .. } => "yes or no"
+        .Number { .. } => "number"
+        .Text { .. } => "text"
+        .List { .. } => "list"
+        .Object { .. } => "object"
+    }
+}
+/// Enough of it to see what it is.
+fn Json.shortly(j: Json) -> str { cut_at(j.encode(), 1500) }
+pub fn cut_at(text: str, most: u64) -> str { if text.len() <= most { text.clone() } else { "${text[0..text.floor_char_boundary(most)]}…" } }
+
+fn Json.write(j: Json, mut out: str, sorted: bool) {
+    match j {
+        .Null => out.push("null")
+        .Bool { is } => out.push(if is { "true" } else { "false" })
+        .Number { digits } => out.push(digits)
+        .Text { said } => out.push(quoted(said))
+        .List { of } => {
+            out.push("[")
+            for i in 0..of.len() {
+                if i > 0 { out.push(", ") }
+                of[i].write(mut out, sorted)
+            }
+            out.push("]")
+        }
+        .Object { names, of } => {
+            let at: Vec<u64> = []
+            for i in 0..names.len() { at.push(i) }
+            if sorted { at.sort_by({ (a: u64, b: u64) -> std.Ordering => names[a].cmp(names[b]) }) }
+            out.push("{")
+            for n in 0..at.len() {
+                if n > 0 { out.push(", ") }
+                out.push(quoted(names[at[n]]))
+                out.push(": ")
+                of[at[n]].write(mut out, sorted)
+            }
+            out.push("}")
+        }
+    }
+}
+
+// ---- reading it
+
+struct Reader { of: Vec<u8>, at: u64 }
+fn Reader.here(r: Reader) -> u8 { if r.at < r.of.len() { r.of[r.at] } else { 0 } }
+fn Reader.space(mut r: Reader) { while r.here() is ' ' | '\n' | '\r' | '\t' { r.at += 1 } }
+fn Reader.expect(mut r: Reader, c: u8) fails { std.Malformed } {
+    r.space()
+    if r.here() != c { fail std.Malformed { at: r.at } }
+    r.at += 1
+}
+/// After one of several: goes past a comma, and answers whether that was the last.
+fn Reader.ends(mut r: Reader, with: u8) -> bool fails { std.Malformed } {
+    r.space()
+    if r.here() == ',' { r.at += 1; r.space() } else if r.here() != with { fail std.Malformed { at: r.at } }
+    if r.here() != with { return false }
+    r.at += 1
+    true
+}
+fn Reader.value(mut r: Reader) -> Json fails { std.Malformed } {
+    r.space()
+    let c = r.here()
+    if c == '{' {
+        r.at += 1
+        let names: Vec<str> = []
+        let of: Vec<Json> = []
+        r.space()
+        let over = r.here() == '}'
+        if over { r.at += 1 }
+        while !over {
+            r.space()
+            names.push(if r.here() is '"' | '\'' { r.string()? } else { r.word(true)? })
+            r.expect(':')?
+            of.push(r.value()?)
+            over = r.ends('}')?
+        }
+        return .Object { names: move names, of: move of }
+    }
+    if c == '[' {
+        r.at += 1
+        let of: Vec<Json> = []
+        r.space()
+        let over = r.here() == ']'
+        if over { r.at += 1 }
+        while !over {
+            of.push(r.value()?)
+            over = r.ends(']')?
+        }
+        return .List { of: move of }
+    }
+    if c is '"' | '\'' { return .Text { said: r.string()? } }
+    let w = r.word(false)?
+    if w == "null" { return .Null }
+    if w == "true" { return .Bool { is: true } }
+    if w == "false" { return .Bool { is: false } }
+    if is_number(w) { .Number { digits: w.replace("_", "") } } else { .Text { said: move w } }
+}
+/// Up to whatever ends it. The name of something ends at its colon; a text may hold one, as an address does.
+fn Reader.word(mut r: Reader, name: bool) -> str fails { std.Malformed } {
+    let from = r.at
+    while r.at < r.of.len() && !(r.here() is ',' | '}' | ']' | '{' | '[' | '\n' | '"') && !(name && r.here() == ':') { r.at += 1 }
+    let out = std.text.from_utf8_lossy(r.of.view_of()[from..r.at]).trim()
+    if out == "" { fail std.Malformed { at: from } }
+    out
+}
+fn is_number(w: str) -> bool {
+    if w.is_empty() { return false }
+    let first = w.byte(0)
+    if !(first >= '0' && first <= '9') && first != '-' { return false }
+    for b in std.bytes.of_str(w) { if !(b >= '0' && b <= '9') && !(b is '-' | '+' | '.' | 'e' | 'E' | '_') { return false } }
+    (try std.num.parse_f64(w.replace("_", ""))).is_ok()
+}
+fn Reader.string(mut r: Reader) -> str fails { std.Malformed } {
+    let end = r.here()
+    let from = r.at
+    // Anything between single quotes is as it is; between double ones it is JSON.
+    let raw = std.bytes.Bytes.new()
+    r.at += 1
+    while r.here() != end || r.at >= r.of.len() {
+        if r.at >= r.of.len() { fail std.Malformed { at: from } }
+        if r.here() == '\\' && end == '"' { raw.push_byte('\\'); r.at += 1 }
+        raw.push_byte(r.here())
+        r.at += 1
+    }
+    r.at += 1
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    if end == '\'' { return text }
+    std.json.decode<str>("\"$text\"") catch { _ => fail std.Malformed { at: from } }
+}

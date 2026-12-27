@@ -190,7 +190,10 @@ pub fn take_stock(look: core.ScanInput, captions: Vec<str>, believed: Vec<core.F
         out.blind = keep_blind(mut tx, s)?
         out.renamed = renamed.len()
         look_by_number(mut tx, s.root, renamed, s.at)?
-        for t in out.titles { drop_unlisted(mut tx, t)? }
+        for t in out.titles {
+            let _ = drop_unlisted(mut tx, t)?
+            number_units(mut tx, t)?
+        }
     }?
     out
 }
@@ -231,7 +234,7 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
     for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
     no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))?
     add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” removed from its folder", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
-    drop_unlisted(mut tx, f.title)?
+    let _ = drop_unlisted(mut tx, f.title)?
 }
 
 /// One line a day for all copies that somebody else traded, because some programs do that all the time.
@@ -640,7 +643,10 @@ fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed
     }
     for f in folders { match_captions(mut tx, root, f)? }
     // What was asked for before anything of it was found has no folder yet, or one with nothing in it.
-    if !folders.is_empty() { follow_homes(mut tx, [title.n])? }
+    if !folders.is_empty() {
+        follow_homes(mut tx, [title.n])?
+        number_units(mut tx, title.n)?
+    }
     for u in unsure { put_unsure(mut tx, title.n, u, now)? }
     tx.run(sql"UPDATE unmatched_folder SET title = ${title.n}, asked = coalesce(asked, $now), guesses = '[]', said = ${unsure_said(unsure)}, tries = 0 WHERE id = $id")?
     tidy_unmatched_folders(mut tx)?

@@ -84,3 +84,29 @@ test "when it was posted tells a new episode from a namesake's" {
     assert is_unsure(l.read("Harbour.Lights.S02E01.1080p.WEB.H264-EXAMPLE", 0))
     assert l.read("Harbour.Lights.S02E01.1080p.WEB.H264-EXAMPLE", JAN + HOUR).sure == .Certain
 }
+test "where nobody has said how a show is counted, its videos that are here do" {
+    let v = two_counts()
+    let name = "Harbour.Lights.S01E02.1080p.WEB.H264-SOMEBODY"
+    v.title.telling = 2
+    assert is_unsure(a_matcher(v, [], []).read(name, 0))
+    v.title.telling = 3
+    let l = a_matcher(v, [], [])
+    assert l.read(name, 0).sure == .Certain && l.read(name, 0).units == [u(102)] && !l.read(name, 0).proven
+    // What the owner said of these people, or what was heard of them, counts for more.
+    assert a_matcher(v, [], [NumberingRule { crew: crew_of(name), how: "other elsewhere" }]).read(name, 0).units == [u(103)]
+    assert is_unsure(NameMatcher.of(v, [], [], [], [Heard { crew: crew_of(name), season: 1, ways: [] }]).read(name, 0))
+    // Nobody posts what was not shown yet.
+    v.units[1].day = "2026-03-05"
+    let .Day { day } = Out.from_text("2026-03-05") else { return assert false }
+    let dated = a_matcher(v, [], [])
+    assert dated.read(name, seconds_at(day + 1)).units == [u(102)]
+    let early = dated.read(name, seconds_at(day - 3))
+    assert early.units != [u(102)] || is_unsure(early)
+}
+test "a drawn show is cut up by those who post it, whatever its videos here are called" {
+    let v = two_counts()
+    v.title.telling = 9
+    for t in [Title { drawn: true, ..v.title.clone() }, Title { country: "JP", ..v.title.clone() }, Title { language: "ja", ..v.title.clone() }] {
+        assert is_unsure(a_matcher(TitleUnits { title: t.clone(), units: v.units.clone() }, [], []).read("Harbour.Lights.S01E02.1080p.WEB.H264-SOMEBODY", 0))
+    }
+}

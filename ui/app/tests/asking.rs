@@ -49,7 +49,8 @@ fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
     stage.say("GET /api/recognition", Says::File("recognition.json"));
     rt.update(|m, _| m.heard(changed(r#""recognition""#)));
     settle(&mut rt);
-    see(&rt, "Ready to watch");
+    see(&rt, "Salt and Satellites");
+    assert!(!sees(&rt, "Ready to watch"));
 }
 
 #[test]
@@ -106,7 +107,7 @@ fn a_whole_folder_is_left_alone_with_one_word() {
 fn unclear_folders_are_asked_about_one_at_a_time() {
     let stage = Stage::new(&[("GET /api/recognition", Says::File("recognition.first.json"))]);
     let mut rt = open(&stage, Route::Home);
-    press_starting(&mut rt, "link", "9 questions");
+    press_starting(&mut rt, "link", "9 unidentified titles");
     see(&rt, "Harbour Nine");
     see(&rt, "/media/films/Harbour Nine · 1 video");
     // What the server says next has one question fewer.
@@ -121,7 +122,7 @@ fn unclear_folders_are_asked_about_one_at_a_time() {
     );
     see(&rt, "Saved");
     see(&rt, "The Glass Parish");
-    assert_eq!(focus(&rt), "Not recognised", "the next question has the keyboard");
+    assert_eq!(focus(&rt), "Unidentified title", "the next question has the keyboard");
 
     press(&mut rt, "button", "Later");
     see(&rt, "slow thndr");
@@ -330,6 +331,7 @@ fn a_copy_can_be_chosen_by_hand_and_each_says_why() {
     press(&mut rt, "button", "Choose copy: Moth Season");
     see(&rt, "Moth Season · searched just now");
     see(&rt, "Cam recording");
+    see(&rt, "Slightly smaller");
     let at = |words: &str| rt.elements().iter().find(|e| e.text.as_deref() == Some(words)).unwrap().rect[1];
     assert!(at("Best") < at("Acceptable") && at("Acceptable") < at("Rejected"));
     stage.say("POST /api/downloads", no(409, "taken", "That upload is gone."));
@@ -382,7 +384,7 @@ fn removing_keeps_the_files_unless_they_say_twice_that_they_should_go() {
     press_starting(&mut rt, "link", "Remove. 30 GB");
     see(&rt, "13 episodes · 30 GB");
     press(&mut rt, "button", "Remove and delete files");
-    see(&rt, "Delete for good?");
+    see(&rt, "Delete files?");
     assert_eq!(focus(&rt), "Cancel", "the harmless answer has the keyboard");
     assert!(sent(&stage, Method::Delete).is_empty());
     press(&mut rt, "button", "Cancel");
@@ -436,5 +438,5 @@ fn a_choice_begun_on_one_title_is_not_made_for_another() {
     press(&mut rt, "button", "Remove and delete files");
     rt.update(|m, _| m.turn_to(Route::TitleRemove(14)));
     settle(&mut rt);
-    assert!(!sees(&rt, "Delete for good?"));
+    assert!(!sees(&rt, "Delete files?"));
 }

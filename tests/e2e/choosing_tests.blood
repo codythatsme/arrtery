@@ -1,0 +1,370 @@
+/// Which copy it is to be: names that could mean two things, two sites with the same, what the owner picks, and better ones.
+namespace tests
+
+/// Whatever was posted of this title until now is gone for good.
+fn nothing_left_of(title: str) needs { Effects } { posts_of(title, "{trouble: dead}") }
+
+/// The downloads with this in their names.
+fn orders_called(part: str) -> Vec<Json> needs { Effects } { downloads().all("now").filter({ o => o.text("name").contains(part) }) }
+
+// ---- names that could mean two things
+
+/// One group never says which of the two shows it means. When a post is new the day tells; these are from years later.
+test "a namesake is asked about once and the answer is used again" { provide { TestEnv.Set } {
+    fetching()
+    nothing_left_of("glass-parish-2021")
+    for e in 1..9 { let _ = new_post("glass-parish-2021", "The.Glass.Parish.S01E0$e.1080p.WEB.H264-VAGUE", "{group: VAGUE, units: ['glass-parish-2021/s01e0$e'], bytes: 2600000000, posted: '2026-06-01'}") }
+    let id = ask_for_with("glass-parish-2021", "{monitor: season, season: 1}")
+    let all = eventually("a question", 60) { => questions_about_a("name") }
+    assert all.len() == 1
+    let q = all[0].clone()
+    let name = q.text("name")
+    assert q.num("title/id") == id
+    assert name.ends_with("-VAGUE")
+    assert q.said("said") != ""
+    assert how_many(id, "here") == 0
+    let unsure: Vec<str> = []
+    for x in one(id).all("unsure") { for n in x.rows("videos", "name") { unsure.push(n.clone()) } }
+    assert listed(unsure) == listed([name])
+    never("one of them to be downloaded", 3) { => orders_called("VAGUE") }
+    // One word, and all eight of them come.
+    let _ = post("/api/questions/${q.text("id")}", "{units: [${q.text("could_be/0/unit")}]}")
+    let _ = eventually("all eight to be here", 90) { => units_like(id, "here").filter({ w => w.starts_with("1x") }).len() == 8 }
+    assert questions_about_a("name").is_empty()
+    let _ = refused(404, "POST", "/api/questions/${q.text("id")}", "{units: [1]}")
+} }
+
+test "a film of the same name as another" { provide { TestEnv.Set } {
+    fetching()
+    nothing_left_of("harbour-nine-2025")
+    let _ = new_post("harbour-nine-2025", "Harbour.Nine.1080p.WEB-DL.DDP5.1.H.264-VAGUE", "{group: VAGUE, bytes: 6100000000, posted: '2026-06-01'}")
+    let _ = new_post("harbour-nine-2025", "Harbour.Nine.1080p.WEB.H264-VAGUE", "{group: VAGUE, bytes: 6000000000, posted: '2026-06-02'}")
+    let id = ask_for("harbour-nine-2025")
+    let q = eventually("a question", 40) { => questions_about_a("name") }
+    assert q.len() == 1
+    let name = quoted(q[0].text("name"))
+    assert unit(id, "").text("status") == "wanted"
+    assert unit(id, "").text("said").contains("needs your answer")
+    // It is the other one. Then nothing is fetched, and nobody is asked again.
+    let _ = post("/api/titles/$id/match", "{name: $name, never: true}")
+    never("a question or a download", 4) { => questions_about_a("name").len() + downloads().len("now") }
+    // They changed their mind.
+    let _ = post("/api/titles/$id/match", "{name: $name, units: [${unit(id, "").text("id")}]}")
+    let _ = ready(id, "")
+} }
+
+/// A season whose files are called anything.
+test "a video that does not say which episode it is" { provide { TestEnv.Set } {
+    fetching()
+    nothing_left_of("halvorsens-hage")
+    let six: Vec<str> = []
+    for i in 1..7 { six.push("halvorsens-hage/s01e0$i") }
+    let _ = new_post("halvorsens-hage", "Halvorsens.Hage.S01.NORWEGIAN.1080p.WEB.H264-RIDDLE", "{group: MOSSY, units: ${listed(six)}, bytes: 14000000000, posted: '2024-01-01'}")
+    let _ = ask_for("halvorsens-hage")
+    let q = eventually("a question about each", 60) { => questions_about_a("episode") }
+    assert q.len() == 6
+    assert q[0].text("name").ends_with(".mkv")
+    let could_be = q[0].rows("could_be", "unit")
+    assert could_be.len() == 6
+    for i in 0..6 { let _ = post("/api/questions/${q[i].text("id")}", "{units: [${could_be[i]}]}") }
+    let _ = eventually("all six to be filed", 60) { => on_disk(tv()).len() == 6 }
+    let _ = eventually("nothing to be open", 20) { => downloads().len("now") == 0 && questions_about_a("episode").is_empty() }
+} }
+
+/// What somebody asks for may be in the folders already, and nobody knows yet.
+test "nothing is fetched that is there" { provide { TestEnv.Set } {
+    fetching()
+    let _ = shelve(films(), "[copperwing, slow-thunder, gravelmouth]", "film")
+    let _ = put_file(films(), "Harbour Nine/Harbour Nine.mkv", 100_000)
+    trouble("tmdb", "how: slow, seconds: 2")
+    look_now()
+    let _ = eventually("all four to be seen", 20) { => recognition().num("of") >= 4 }
+    let id = ask_for("gravelmouth")
+    let other = ask_for("harbour-nine-2025")
+    no_trouble()
+    let _ = ready(id, "")
+    let _ = eventually("a question about the one without a year", 20) { => recognition().all("unclear") }
+    let _ = eventually("the other one to say what it waits for", 20) { => said_with(other, "needs your answer") }
+    never("a download", 3) { => downloads().all("now") }
+    assert listed(Usenet.given()) == "[]"
+    // It is the older one of that name. So this one is not here.
+    let old = mock("titles/harbour-nine-2017").text("tmdb")
+    let _ = post("/api/recognition/${recognition().text("unclear/0/id")}", "{kind: film, ids: [{key: tmdb, value: '$old'}]}")
+    let _ = ready(other, "")
+    assert on_disk(films()).len() == 5
+} }
+
+// ---- two sites that have mostly the same
+
+test "the same upload at two sites is fetched once" { provide { TestEnv.Set } {
+    fetching_with(Household { sites: "newznab newznab2" })
+    nothing_left_of("slow-thunder")
+    let _ = new_post("slow-thunder", "Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-TWICE", "{group: TWICE, bytes: 6400000000, posted: '2026-06-01', trouble: dead}")
+    let id = ask_for("slow-thunder")
+    let _ = eventually("all of them to be tried", 60) { => said_with(id, "all rejected") }
+    assert Usenet.given().filter({ n => n.contains("TWICE") }).len() == 1
+    // Both had it, and both were asked for it: only opened does it show that they are the same.
+    assert offers_called(unit(id, "").text("id"), "TWICE").filter({ o => o.text("said").contains("Tried before") }).len() == 2
+} }
+
+test "one site that is down keeps nobody waiting" { provide { TestEnv.Set } {
+    fetching_with(Household { sites: "newznab newznab2" })
+    trouble("newznab", "how: slow, seconds: 25")
+    let id = ask_for("copperwing")
+    let _ = eventually("the other site to be asked", 20) { => asked("newznab2", "").len() > 0 && one(id).is("about") }
+    trouble("newznab", "how: away")
+    let _ = ready(id, "")
+} }
+
+// ---- what the owner picks
+
+/// Every copy there is, once arrtery has looked for them.
+fn all_offers_of(unit: str) -> Vec<Json> needs { Effects } { eventually("the copies there are", 30) { => offers_found(unit) } }
+fn offers_found(unit: str) -> Vec<Json> needs { Effects } {
+    let o = get("/api/units/$unit/offers")
+    if o.is("looking") || !o.is("at") { [] } else { o.all("offers") }
+}
+
+test "the owner looks and chooses" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for_with("copperwing", "{monitor: none}")
+    let film = eventually("the film to be known", 20) { => unit(id, "").text("id") }
+    assert get("/api/units/$film/offers").is("looking")
+    let o = all_offers_of(film)
+    assert o[0].text("verdict") == "best"
+    assert offers_judged(film, "best").len() == 1
+    for x in o { if x.text("verdict") == "no" && x.said("said") == "" { wrong("nothing is said of ${x.encode()}") } }
+    let sharp = o.filter({ x => x.text("resolution") == "4k" })[0]
+    assert sharp.text("verdict") == "no"
+    assert sharp.text("said").contains("4K")
+    // Whatever arrtery thinks of it.
+    let _ = post("/api/downloads", "{unit: $film, offer: ${quoted(sharp.text("id"))}}")
+    let _ = eventually("it to be on its way", 20) { => offers_judged(film, "coming").len() > 0 || unit(id, "").text("status") == "here" }
+    assert ready(id, "").text("file/resolution") == "4k"
+    let _ = refused(409, "POST", "/api/downloads", "{unit: $film, offer: f1}")
+    let _ = refused(404, "POST", "/api/downloads", "{unit: 999, offer: f1}")
+    // Until its download is closed, a moment later, it still counts as coming.
+    let here = eventually("one of them to be here", 20) { => offers_judged(film, "here") }
+    assert listed(here) == listed([sharp.text("name")])
+} }
+
+/// The copy that is here, unless it is one of these.
+fn others_here(unit: str, than: Vec<str>) -> Vec<str> needs { Effects } { offers_judged(unit, "here").filter({ n => !than.contains(n) }) }
+
+test "another copy takes the place of the one there is" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for("copperwing")
+    let film = ready(id, "").text("id")
+    let first = on_disk(films())
+    assert first.len() == 1
+    // Until its download is closed, a moment later, it still counts as coming.
+    let had = eventually("it to be here", 20) { => offers_judged(film, "here") }
+    assert had.len() == 1
+    let _ = post("/api/units/$film/another", "")
+    // It stays until there is another.
+    assert unit(id, "").text("status") == "here"
+    let _ = eventually("it to say that another one is looked for", 20) { => said_with(id, "nother copy") != "" || said_with(id, "better copy") != "" }
+    let _ = eventually("another one to be here", 60) { => others_here(film, had).len() == 1 }
+    let _ = eventually("nothing to be said any more", 20) { => unit(id, "").is_null("said") }
+    // It has the same name, and is another file.
+    assert listed(on_disk(films())) == listed(first)
+    never("a download", 3) { => downloads().all("now") }
+} }
+
+/// The library is on another disk, so a copy takes a while, and in the middle of it they say what the old one is not.
+test "what the owner says is something else is not deleted by a copy on its way" { provide { TestEnv.Set } {
+    fetching()
+    small_copies()
+    for (key, name, file) in [("copperwing", "Copperwing", "Copperwing (2025)/Copperwing (2025) - 1080p.mkv"), ("slow-thunder", "Slow Thunder", "Slow Thunder (2013)/what we had.mkv")] {
+        posts_of(key, "{sites: []}")
+        let _ = new_post(key, "${name.replace(" ", ".")}.${if key == "copperwing" { "2025" } else { "2013" }}.1080p.WEB-DL.H.264-SMALL", "{group: SMALL, resolution: 1080, bytes: 150000000}")
+        let path = mock_set("files", "{folder: ${quoted(films())}, title: $key, as: ${quoted(file)}}").text("made/0")
+        let had = which_file(path)
+        look_now()
+        let t = eventually("the old one to be known", 20) { => title(name) }
+        Server.inject(["apart", "slow 4000"])
+        let _ = post("/api/units/${t.text("unit/id")}/another", "")
+        let _ = eventually_every(50, "the copy to be on its way", 60) { => everything_in(films()).any({ f => f.ends_with(".part") }) }
+        let _ = post("/api/titles/${t.text("id")}/not-it", "{path: ${quoted(folder_of(path))}}")
+        Server.inject(["apart"])
+        let _ = eventually("the new one to be there as well", 60) { => on_disk(films()).len() == 2 && downloads().len("now") == 0 }
+        assert which_file(path) == had
+        assert listed(recognition().rows("unclear", "path")) == listed([folder_of(path)])
+        assert listed(news_with("replaced and deleted")) == "[]"
+        let _ = delete("/api/titles/${t.text("id")}?files=delete")
+        remove(path)
+        look_now()
+        let _ = eventually("all of it to be gone", 20) { => on_disk(films()).is_empty() && recognition().len("unclear") == 0 }
+    }
+} }
+
+test "not this one, the next" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 300 })
+    let id = ask_for("copperwing")
+    let o = eventually("a download", 20) { => first_download() }
+    let _ = delete("/api/downloads/${o.text("id")}?then=next")
+    let two = eventually("the next download", 20) { => download_after(o.text("id")) }
+    assert o.text("name") != two.text("name")
+    let _ = refused(404, "DELETE", "/api/downloads/${o.text("id")}?then=next", "")
+    // And now nothing any more.
+    let _ = delete("/api/downloads/${two.text("id")}?then=stop")
+    never("a download", 3) { => downloads().all("now") }
+    assert unit(id, "").show("status | said") == "unwanted | Removed"
+    let _ = eventually("the client to let it go", 20) { => Usenet.queue() == 0 }
+    monitor(id, "{monitor: all}")
+    assert eventually("a download", 20) { => first_download() }.num("title/id") == id
+} }
+/// The first download that is not this one, or null.
+fn download_after(old: str) -> Json needs { Effects } { downloads().all("now").filter({ x => x.text("id") != old }).get_cloned(0) ?? .Null }
+
+// ---- better ones
+
+test "a repair is suggested and replaces nothing unasked" { provide { TestEnv.Set } {
+    fetching()
+    let _ = mock_set("posts", "{title: copperwing, words: repack, trouble: dead}")
+    let id = ask_for("copperwing")
+    let film = ready(id, "").text("id")
+    let had = on_disk(films())
+    let path = "${films()}/${had[0]}"
+    let old = which_file(path)
+    let name = eventually("it to be here", 20) { => offers_judged(film, "here") }[0]
+    let _ = new_post("copperwing", name.replace(".1080p", ".REPACK2.1080p"), "{group: ${last_of(name.split("-"))}, bytes: 6000000000}")
+    advance_clock("4h")
+    let all = eventually("a suggestion", 30) { => suggestions() }
+    assert all.len() == 1
+    let s = all[0].clone()
+    assert s.show("title/id | now/resolution | then/resolution") == "$id | 1080p | 1080p"
+    assert s.text("said") == "Repaired version"
+    never("a download", 2) { => downloads().all("now") }
+    let _ = post("/api/suggestions/${s.text("id")}", "{do: yes}")
+    let _ = eventually("the repaired one to take its place", 40) { => on_disk(films()) == had && which_file(path) != old }
+    assert suggestions().is_empty()
+    let _ = refused(404, "POST", "/api/suggestions/${s.text("id")}", "{do: yes}")
+} }
+
+/// How often it was filed, as the news say.
+fn times_found(name: str) -> u64 needs { Effects } { news_with("$name: found, on its way").len() }
+
+test "unless the owner said that it may" { provide { TestEnv.Set } {
+    fetching()
+    let _ = put("/api/advanced", "{avoid: [], prefer: [], most_gb_per_hour: null, replace_by_itself: true}")
+    let _ = put("/api/quality", "{tv: {resolution: '1080p', size: standard}, films: {resolution: '720p', size: standard}}")
+    for g in ["HARBR", "CRUMB", "LANTRN", "MOSSY"] { posts_of("slow-thunder", "{group: $g, trouble: dead}") }
+    let id = ask_for("slow-thunder")
+    assert ready_within(id, "", 90).text("file/resolution") == "720p"
+    let _ = put("/api/quality", "{tv: {resolution: '1080p', size: standard}, films: {resolution: '1080p', size: standard}}")
+    let _ = new_post("slow-thunder", "Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-NEW", "{group: NEW, bytes: 6400000000}")
+    advance_clock("4h")
+    let _ = eventually("the sharper one to be here", 60) { => unit(id, "").text("file/resolution") == "1080p" }
+    let _ = eventually("the other one to be gone", 20) { => on_disk(films()).len() == 1 }
+    assert suggestions().is_empty()
+    // A repair of the very same thing is one as well, and once it is here it is no better than itself.
+    let _ = new_post("slow-thunder", "Slow.Thunder.2013.REPACK.1080p.WEB-DL.DDP5.1.H.264-NEW", "{group: NEW, bytes: 6400000000}")
+    advance_clock("4h")
+    let _ = eventually("the repair to be here", 60) { => times_found("Slow Thunder") == 3 }
+    finished_downloads()
+    for _ in 0..2 {
+        advance_clock("4h")
+        never("it to be fetched once more", 3) { => times_found("Slow Thunder") > 3 }
+    }
+} }
+
+fn size_choices() needs { Effects } {
+    fetching()
+    posts_of("kettle-and-co", "{sites: []}")
+}
+fn episode_copy(ending: str, mb: i64, resolution: i64, posted: str) needs { Effects } {
+    let _ = new_post("kettle-and-co", "Kettle.and.Co.S01E08.$ending", "{group: REEDS, units: ['kettle-and-co/s01e08'], bytes: ${mb * 1000000}, resolution: $resolution$posted}")
+}
+fn season_here(first: i64, last: i64, minutes: i64, resolution: i64) -> i64 needs { Effects } {
+    for e in first..=last {
+        let path = put_file(tv(), "Kettle & Co/Season 1/Kettle & Co - S01E${two(e)}.mkv", 1)
+        let _ = mock_inside("from mock import video\nwith open(${quoted(path)}, 'wb') as f:\n    f.write(video.matroska('ours $e', $minutes, $resolution))")
+    }
+    look_now()
+    // No resolution in the names. We must wait for the videos to be opened.
+    let t = eventually("every video to be measured", 60) { =>
+        let show = title("Kettle & Co.")
+        if show == .Null { .Null } else {
+            let got = units_in(show).filter({ x => x.1.has("file/resolution") && x.1.text("file/resolution") == "${resolution}p" })
+            if got.len().to_i64() == last - first + 1 { show } else { .Null }
+        }
+    }
+    t.num("id")
+}
+fn size_verdicts(id: str) -> Vec<str> needs { Effects } {
+    all_offers_of(id).map({ o => "${o.text("name").split("S01E08.")[1]} | ${o.show("verdict | said")}" })
+}
+test "resolution comes before size and existing videos say how long an episode is" { provide { TestEnv.Set } {
+    size_choices()
+    for (ending, mb, resolution) in [
+        ("480p.WEB.h264-REEDS", 450i64, 480i64), ("1080p.WEB.x265-REEDS", 853, 1080), ("720p.WEB.h264-REEDS", 1135, 720),
+        ("1080p.WEB.h264-REEDS", 2944, 1080), ("1080p.WEB.x265-CLIP", 90, 1080), ("1080p.BluRay.x264-DISC", 40000, 1080),
+    ] { episode_copy(ending, mb, resolution, ", posted: '2026-06-01'") }
+    let id = ask_for_with("kettle-and-co", "{monitor: none}")
+    let key = eventually("the episode to be listed", 30) { => units(id).find({ x => x.0 == "1x08" }).map({ x => x.1.text("id") }) ?? "" }
+    let now = size_verdicts(key)
+    assert now.slice(0, 4) == ["1080p.WEB.x265-REEDS | best | ", "1080p.WEB.h264-REEDS | fine | Slightly larger", "720p.WEB.h264-REEDS | fine | Only 720p · Slightly larger", "480p.WEB.h264-REEDS | fine | Only SD"]
+    assert same(now.slice(4, now.len()), ["1080p.WEB.x265-CLIP | no | Too small", "1080p.BluRay.x264-DISC | no | Too large"])
+    assert season_here(1, 4, 41, 1080) == id
+    let later = eventually("the best copy for 41 minutes", 60) { =>
+        let v = size_verdicts(key)
+        if v[0].starts_with("1080p.WEB.h264-REEDS") { v } else { [] }
+    }
+    assert later.slice(0, 2) == ["1080p.WEB.h264-REEDS | best | ", "1080p.WEB.x265-REEDS | fine | "]
+    assert later[2].starts_with("720p.WEB.h264-REEDS") && later[3].starts_with("480p.WEB.h264-REEDS")
+    monitor(id, "{monitor: unit, unit: $key}")
+    assert ready(id, "1x08").text("file/resolution") == "1080p"
+    assert Usenet.given().len() == 1 && Usenet.given()[0].contains("1080p.WEB.h264-REEDS")
+} }
+
+test "a slightly large season is taken when there is nothing nearer" { provide { TestEnv.Set } {
+    size_choices()
+    for p in mock("posts?title=kettle-and-co").all("") {
+        let name = p.text("name")
+        if name.contains(".S01.1080p.WEB") || name.contains(".S01.720p") {
+            let mb = if name.contains("1080p") { 2500i64 } else { 600 }
+            let _ = mock_set("posts/${p.text("id")}", "{sites: [newznab], bytes: ${8 * mb * 1000000}}")
+        }
+    }
+    let id = ask_for_with("kettle-and-co", "{monitor: season, season: 1}")
+    let _ = eventually("the season from one 1080p upload", 60) { =>
+        units(id).filter({ x => x.0.starts_with("1x") && x.1.text("status") == "here" && x.1.text("file/resolution") == "1080p" }).len() == 8
+    }
+    assert Usenet.given().len() == 1
+} }
+
+test "an automatic replacement has to be the requested size" { provide { TestEnv.Set } {
+    size_choices()
+    let _ = put("/api/advanced", "{avoid: [], prefer: [], most_gb_per_hour: null, replace_by_itself: true}")
+    let id = season_here(7, 8, 28, 720)
+    episode_copy("1080p.WEB.x265-REEDS", 600, 1080, "")
+    episode_copy("1080p.WEB.h264-REEDS", 2500, 1080, "")
+    advance_clock("4h")
+    let key = unit(id, "1x08").text("id")
+    assert same(all_offers_of(key).map({ x => x.text("verdict") }), ["best", "fine"])
+    never("a replacement or suggestion", 3) { => downloads().is("now") || get("/api/suggestions").is("suggestions") }
+    assert Usenet.given().is_empty()
+    episode_copy("1080p.WEB.h264-RIGHT", 1400, 1080, "")
+    advance_clock("4h")
+    let _ = eventually("the right size to replace it", 60) { => unit(id, "1x08").text("file/resolution") == "1080p" }
+    assert Usenet.given().all({ n => n.contains("RIGHT") })
+    advance_clock("4h")
+    never("another replacement", 3) { => downloads().is("now") }
+} }
+
+test "on the evening it airs a better size has a few hours to come" { provide { TestEnv.Set } {
+    size_choices()
+    posts_of("tidewater-office", "{sites: []}")
+    let id = ask_for_with("tidewater-office", "{monitor: new}")
+    let coming = eventually("an upcoming episode", 30) { => units_like(id, "not_out") }[0]
+    let parts = coming.split("x")
+    let number = "0${parts[0]}E${parts[1]}"
+    advance_clock("75m")
+    let _ = new_post("tidewater-office", "The.Tidewater.Office.S$number.1080p.WEB.H264-REEDS", "{group: REEDS, units: ['tidewater-office/s${std.text.lower(number)}'], bytes: 4000000000}")
+    advance_clock("15m")
+    let _ = eventually("the wait for a better size", 40) { => unit(id, coming).said("said").contains("Slightly larger, waiting for better") }
+    never("an early download", 2) { => downloads().is("now") }
+    advance_clock("110m")
+    assert ready(id, coming).text("file/resolution") == "1080p"
+} }

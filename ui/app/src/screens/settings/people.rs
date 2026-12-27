@@ -69,7 +69,7 @@ pub fn view(m: &Model, l: &Theme) -> Page {
     match &m.requesters.value {
         None => body = body.child(missing(l, m.requesters.failed.as_ref())),
         Some(all) if all.requesters.is_empty() => {
-            body = body.child(empty(l, "No requests yet"));
+            body = body.child(empty(l, "Nobody has requested a film or show from a watchlist yet."));
             if !m.parts_for(Role::Requests).is_empty() && m.connected(Role::Requests).is_none() {
                 skip = Some(
                     Button::new("add", "Connect watchlists", Loud::Soft)

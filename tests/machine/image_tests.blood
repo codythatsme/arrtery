@@ -1,0 +1,218 @@
+/// The image: small, never root unless somebody insists, and all that it knows in one folder.
+namespace tests
+
+const IMAGE: str = "arrtery-test"
+const BOX: str = "arrtery-test-1"
+
+/// Nothing in here gets out: the program is the real one, and with an owner it would ask real sites.
+fn an_image() needs { Effects } {
+    on_a_machine_of_its_own()
+    begin_alone()
+    let _ = may(["docker", "rm", "-f", BOX])
+    let r = run_for(600, program(["docker", "build", "-t", IMAGE, "-f", "${root()}/docker/Dockerfile", "--build-context", "docker=${root()}/docker", unpacked()], []))
+    if r.code != 0 { wrong(r.said()) }
+    let _ = may(["docker", "network", "create", "--internal", "arrtery-test-net"])
+    for d in ["config", "media/films", "media/tv"] { mkdir("${folder()}/$d") }
+}
+fn start_the_image(flags: [str]) needs { Effects } {
+    let _ = may(["docker", "rm", "-f", BOX])
+    let words: Vec<str> = ["docker", "run", "-d", "--name", BOX, "--network", "arrtery-test-net", "-v", "${folder()}/config:/config", "-v", "${folder()}/media:/media"]
+    for w in flags { words.push(w.clone()) }
+    words.push(IMAGE.clone())
+    let _ = must(words)
+    it_answers()
+}
+fn it_answers() needs { Effects } {
+    let _ = eventually("an answer from the container", 60) { => in_the_box("GET", "/api/state", "").has("setup") }
+}
+fn container_address(name: str) -> str needs { Effects } { must(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name.clone()]).trim() }
+/// It has to answer 200.
+fn in_the_box(method: str, path: str, body: str) -> Json needs { Effects } {
+    let a = ask_by_curl("http://${container_address(BOX)}:4747", method, path, body, [])
+    if a.status != 200 { wrong("$method $path answered ${a.shortly()}"); return .Null }
+    a.json()
+}
+/// "1000:1000 600", asked on the machine itself, where only the numbers count.
+fn whose_file(path: str) -> str needs { Effects } { must(["sudo", "stat", "-c", "%u:%g %a", "${folder()}/$path"]).trim() }
+/// "Uid", "Gid" or "Groups" of the server, which is the first process in there. The first two come four times.
+fn runs_as(what: str) -> Vec<str> needs { Effects } {
+    let all = between(must(["docker", "exec", BOX, "cat", "/proc/1/status"]), "\n$what:", "\n").replace("\t", " ").split(" ").filter({ x => x != "" })
+    all.dedup()
+    all
+}
+fn stops_well() needs { Effects } {
+    let _ = must(["docker", "stop", "-t", "15", BOX])
+    let logs = must(["docker", "logs", BOX])
+    if must(["docker", "inspect", "-f", "{{.State.ExitCode}}", BOX]).trim() != "0" || !logs.contains("arrtery stopped") { wrong("it did not stop well:\n$logs") }
+}
+/// Some of it belongs to the users that it ran as.
+fn no_image_any_more() needs { Effects } {
+    let _ = must(["docker", "rm", "-f", BOX])
+    let _ = must(["sudo", "rm", "-rf", folder()])
+}
+
+test "the image from its first start to its second" { provide { TestEnv.Set } {
+    an_image()
+    start_the_image(["-e", "PUID=1234", "-e", "PGID=2345", "-e", "TZ=Asia/Tokyo", "-e", "UMASK=027"])
+    assert runs_as("Uid") == ["1234"]
+    assert runs_as("Gid") == ["2345"]
+    assert runs_as("Groups") == []
+    let _ = in_the_box("POST", "/api/setup/owner", OWNER)
+    let cookie = TestEnv.noted("cookie of http://${container_address(BOX)}:4747")
+    assert in_the_box("GET", "/api/browse", "").text("path") == "/media"
+    let updates = in_the_box("GET", "/api/updates", "")
+    assert updates.text("how").contains("docker compose pull") && !updates.is("can_update")
+    let no = ask_by_curl("http://${container_address(BOX)}:4747", "POST", "/api/updates", "{\"version\":\"99.0.0\"}", [])
+    assert no.status == 409 && no.json().text("error/code") == "not_here"
+    let _ = must(["sudo", "chown", "-R", "1234:2345", "${folder()}/media"])
+    assert in_the_box("PUT", "/api/folders", "{tv: '/media/tv', films: '/media/films'}").is("films/writable")
+    assert whose_file("config/arrtery.db").starts_with("1234:2345 600")
+    let _ = eventually("our file in the folder", 60) { => whose_file("media/films/.arrtery-folder").starts_with("1234:2345") }
+    // A command beside it is the same user, so nothing is left that the server cannot read.
+    assert must(["docker", "exec", BOX, "arrtery", "backup"]).contains("Backup written: ")
+    let backups = must(["sudo", "ls", "${folder()}/config/backups"]).lines().filter({ x => x != "" })
+    assert backups.len() > 0
+    for f in backups { assert whose_file("config/backups/$f").starts_with("1234:2345") }
+    assert must(["docker", "exec", BOX, "date", "+%Z"]).contains("JST")
+    let _ = eventually("Docker to call it healthy", 90) { => must(["docker", "inspect", "-f", "{{.State.Health.Status}}", BOX]).trim() == "healthy" }
+    stops_well()
+    let _ = must(["docker", "start", BOX])
+    let _ = eventually("an address", 60) { => container_address(BOX) }
+    // The same owner, still signed in, wherever it is now.
+    TestEnv.note("cookie of http://${container_address(BOX)}:4747", cookie)
+    let _ = eventually("the same owner", 60) { => in_the_box("GET", "/api/owner", "").text("name") == "rowan" }
+    assert in_the_box("GET", "/api/folders", "").text("films/path") == "/media/films"
+    stops_well()
+    no_image_any_more()
+} }
+
+test "told nothing, the image is nobody special" { provide { TestEnv.Set } {
+    an_image()
+    start_the_image([])
+    assert runs_as("Uid") == ["1000"]
+    assert runs_as("Gid") == ["1000"]
+    assert runs_as("Groups") == []
+    assert whose_file("config").starts_with("1000:1000 ")
+    no_image_any_more()
+} }
+
+test "groups that were added to the image stay, and root's does not" { provide { TestEnv.Set } {
+    an_image()
+    start_the_image(["--group-add", "4242"])
+    assert runs_as("Groups") == ["4242"]
+    no_image_any_more()
+} }
+
+test "the image as a user with nothing to write to but its folder" { provide { TestEnv.Set } {
+    an_image()
+    let _ = must(["sudo", "chown", "4321:4321", "${folder()}/config"])
+    start_the_image(["--user", "4321:4321", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"])
+    assert runs_as("Uid") == ["4321"]
+    let _ = in_the_box("POST", "/api/setup/owner", OWNER)
+    assert whose_file("config/arrtery.db").starts_with("4321:4321 600")
+    stops_well()
+    no_image_any_more()
+} }
+
+test "the image read-only, with only what the example gives it" { provide { TestEnv.Set } {
+    an_image()
+    start_the_image(["--read-only", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "SETGID", "--cap-add", "SETUID", "--security-opt", "no-new-privileges:true"])
+    assert runs_as("Uid") == ["1000"]
+    stops_well()
+    no_image_any_more()
+} }
+
+test "a password forgotten in a container" { provide { TestEnv.Set } {
+    an_image()
+    start_the_image([])
+    let _ = in_the_box("POST", "/api/setup/owner", OWNER)
+    let said = must(["docker", "exec", BOX, "arrtery", "owner", "reset"])
+    let password = between(said, "New password:", "\n").trim()
+    assert password != ""
+    TestEnv.note("cookie of http://${container_address(BOX)}:4747", "")
+    let _ = in_the_box("POST", "/api/session", "{name: rowan, password: ${quoted(password)}}")
+    no_image_any_more()
+} }
+
+test "the image is small and says what it is" { provide { TestEnv.Set } {
+    an_image()
+    let size = std.num.parse_u64(must(["docker", "image", "inspect", "-f", "{{.Size}}", IMAGE]).trim()) ?? 0
+    std.sys.Stdio.eprintln("the image is ${size / 1_000_000} MB")
+    assert size > 0 && size < 260_000_000
+    assert must(["docker", "run", "--rm", IMAGE, "version"]).starts_with("arrtery ${our_version()}\n")
+    let odd = may(["docker", "run", "--rm", "-e", "PUID=rowan", IMAGE, "version"])
+    assert odd.code == 1 && odd.said().contains("PUID and PGID are numbers")
+    no_image_any_more()
+} }
+
+test "the example is one that Docker understands" { provide { TestEnv.Set } {
+    on_a_machine_of_its_own()
+    // arrtery fetches by itself, unless somebody says otherwise.
+    assert services_of([]).names("services") == ["arrtery", "jellyfin"]
+    let all = services_of(["--profile", "sabnzbd"])
+    assert all.names("services") == ["arrtery", "jellyfin", "sabnzbd"]
+    for name in all.names("services") { assert all.at("services/$name/volumes").those("", "source=/srv/media").map({ v => v.text("target") }) == ["/media"] }
+} }
+fn services_of(more: [str]) -> Json needs { Effects } {
+    let words: Vec<str> = ["docker", "compose", "-f", "${root()}/docker/compose.yaml"]
+    for w in more { words.push(w.clone()) }
+    for w in ["config", "--format", "json"] { words.push(w.clone()) }
+    json(run_well(program(words, [])))
+}
+
+/// What its first lines say, on a machine that has none of the folders and whose own user is another one.
+test "the example starts when it is followed to the letter" { provide { TestEnv.Set } {
+    an_image()
+    let here = "${folder()}/example"
+    let media = "${folder()}/srv"
+    mkdir(here)
+    let compose: Vec<str> = ["docker", "compose", "-p", "arrtery-example", "-f", "$here/compose.yaml", "--profile", "sabnzbd"]
+    let commands: Vec<str> = []
+    let text: Vec<str> = []
+    let in_ports = false
+    for line in read_text("${root()}/docker/compose.yaml").lines() {
+        // And what it says to do for SABnzbd, which is further down.
+        if line.trim().starts_with("#   sudo ") { commands.push(line.trim()["#   ".len()..].clone()) }
+        // Nothing gets out, and so no port has to be free here either.
+        if line == "    ports:" { in_ports = true; continue }
+        if in_ports && line.starts_with("      - ") { continue }
+        in_ports = false
+        // Ours is the one that was just built.
+        text.push(line.replace("ghcr.io/codythatsme/arrtery:latest", IMAGE).replace("/srv/media", media))
+    }
+    assert commands.map({ c => c.split(" ").get_cloned(1) ?? "" }) == ["mkdir", "chown", "mkdir", "chown"]
+    write_text("$here/compose.yaml", "${std.text.join(text, "\n")}\nnetworks:\n  default:\n    internal: true\n")
+    for c in commands {
+        let sh = program(["sh", "-c", c.replace("/srv/media", media)], [])
+        sh.cwd = here.clone()
+        let _ = run_well(sh)
+    }
+    let _ = docker_compose(compose, ["down", "-v"])
+    // They come from two registries, and either has a bad minute now and then.
+    let pulled = false
+    for _ in 0..3 { if !pulled { pulled = docker_compose(compose, ["pull", "jellyfin", "sabnzbd"]).code == 0 } }
+    if !pulled { wrong("the images of the other two could not be fetched") }
+    let up = docker_compose(compose, ["up", "-d"])
+    if up.code != 0 { wrong(up.said()) }
+    for (name, address) in [("arrtery", ":4747/api/state"), ("jellyfin", ":8096/health"), ("sabnzbd", ":8080/")] {
+        let end = tick() + 180_000
+        while may(["curl", "-sSf", "-o", "/dev/null", "--max-time", "20", "http://${container_address(name)}$address"]).code != 0 {
+            if tick() > end { give_up("no answer from $name:\n${may(["docker", "logs", "--tail", "60", name.clone()]).said()}") }
+            rest(300)
+        }
+    }
+    assert ask_by_curl("http://${container_address("arrtery")}:4747", "GET", "/api/state", "", []).json().text("setup") == "owner"
+    // Whoever fetches, whoever files and whoever plays look at the same folder, and the first two may write there.
+    let _ = must(["docker", "exec", "-u", "1000:1000", "sabnzbd", "touch", "/media/downloads/copperwing.mkv"])
+    let _ = must(["docker", "exec", "-u", "1000:1000", "arrtery", "mv", "/media/downloads/copperwing.mkv", "/media/films/copperwing.mkv"])
+    assert must(["docker", "exec", "jellyfin", "ls", "/media/films"]).trim() == "copperwing.mkv"
+    // Jellyfin wrote something down.
+    assert must(["sudo", "ls", "$here/jellyfin/config"]).trim() != ""
+    let _ = docker_compose(compose, ["down", "-v"])
+    no_image_any_more()
+} }
+fn docker_compose(compose: Vec<str>, more: [str]) -> Ran needs { Effects } {
+    let words = compose.clone()
+    for w in more { words.push(w.clone()) }
+    run_for(900, program(words, []))
+}

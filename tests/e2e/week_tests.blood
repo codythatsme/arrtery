@@ -1,0 +1,270 @@
+/// A household lives with arrtery for a week, in half an hour. `./dev week` runs this; no other command does.
+///
+///     ./dev week [--days 7] [--pace 330] [--seed 7] [--own]
+///
+/// The mock server's clock hurries. They have torrents and Usenet (through SABnzbd, or by arrtery itself), and want subtitles
+/// in two languages. People watch, ask for things and are told yes or no, uploads turn out dead, services go away for some
+/// hours, somebody pauses the client, and arrtery is killed once a day. Every six hours of that time there is a line about how
+/// large it has become: its memory, its threads and files, its database, its log. It fails when something grew that should not,
+/// when a download is stuck, when a torrent was fetched twice, when something says it is wrong and is not, or the other way round.
+namespace tests
+
+fn week_setting(name: str, usual: f64) -> f64 needs { Effects } { std.num.parse_f64(std.sys.Env.var(name) ?? "") ?? usual }
+/// `./dev week` shows it from a file while it runs.
+fn week_says(line: str) needs { Effects } {
+    std.sys.Stdio.eprintln(line)
+    if std.sys.Env.var("ARRTERY_SAYS") is .Some(path) { add_text(path, "$line\n") }
+}
+
+/// How large arrtery is. `cpu_s`: seconds of a processor since it began.
+struct WeekSize { mb: f64, threads: u64, files: u64, db_mb: f64, log_lines: u64, cpu_s: f64, notes_kb: f64, work_mb: f64 }
+fn week_size() -> WeekSize needs { Effects } {
+    let said = week_program("ps", ["-o", "rss=,time=", "-p", "${Server.pid()}"]).split(" ").filter({ w => w != "" })
+    if said.len() != 2 { give_up("ps does not know how large arrtery is: $said") }
+    let cpu_s: f64 = 0.0
+    // "1-02:03:04" is a day and two hours and so on.
+    let each: f64 = 1.0
+    let parts = said[1].replace("-", ":").split(":")
+    parts.reverse()
+    for part in parts {
+        cpu_s += (std.num.parse_f64(part) ?? 0.0) * each
+        each = each * (if each >= 3600.0 { 24.0 } else { 60.0 })
+    }
+    // Linux says it in a folder, and a Mac has programs for it.
+    let proc = "/proc/${Server.pid()}"
+    let linux = exists(proc)
+    let threads = if linux { names_in("$proc/task").len() } else { week_program("ps", ["-M", "-p", "${Server.pid()}"]).lines().len() - 1 }
+    let files = if linux { names_in("$proc/fd").len() } else { week_program("lsof", ["-n", "-P", "-p", "${Server.pid()}"]).lines().len() - 1 }
+    let db: u64 = 0
+    for end in ["", "-wal"] { if exists("${home()}/arrtery.db$end") { db += size_of("${home()}/arrtery.db$end") } }
+    WeekSize {
+        mb: (std.num.parse_f64(said[0]) ?? 0.0) / 1024.0, threads, files, db_mb: db.to_f64() / 1_000_000.0, log_lines: read_text(Server.log()).lines().len(), cpu_s
+        notes_kb: kb_in_folder(engine_notes()), work_mb: kb_in_folder(Usenet.folder()) / 1000.0
+    }
+}
+fn week_program(program: str, args: [str]) -> str needs { Effects } {
+    let c = std.sys.command(program)
+    c.args = args.to_vec()
+    run_well(c).trim()
+}
+/// What the engine remembers of its downloads.
+fn engine_notes() -> str needs { Effects } { "${home()}/parts/usenet" }
+/// KB of the disk, whatever the files say they are. Some of them go while they are counted.
+fn kb_in_folder(folder: str) -> f64 needs { Effects } {
+    if !exists(folder) { return 0.0 }
+    let c = std.sys.command("du")
+    c.args = ["-sk", folder.clone()]
+    std.num.parse_f64(run(c).out.split("\t")[0].trim()) ?? 0.0
+}
+
+fn week_number(x: f64, places: u64) -> str {
+    let by: i64 = if places == 0 { 1 } else if places == 1 { 10 } else { 100 }
+    let n = (x * by.to_f64() + 0.5).to_i64()
+    if places == 0 { return "$n" }
+    let rest = "${n % by}"
+    "${n / by}.${std.text.repeat("0", places - rest.len())}$rest"
+}
+fn padded_to(text: str, width: u64) -> str { "${std.text.repeat(" ", std.u64.saturating_sub(width, text.len()))}$text" }
+const WEEK_COLUMNS: [u64; 8] = [7, 7, 5, 7, 6, 7, 9, 8]
+fn week_columns(first: str, all: Vec<str>) -> str {
+    let out = padded_to(first, 5)
+    for i in 0..all.len() { out.push(" ${padded_to(all[i], WEEK_COLUMNS[i])}") }
+    out
+}
+fn WeekSize.line(s: WeekSize, first: str) -> str { week_columns(first, [week_number(s.mb, 1), "${s.threads}", "${s.files}", week_number(s.db_mb, 1), "${s.log_lines}", week_number(s.cpu_s, 1), week_number(s.notes_kb, 0), week_number(s.work_mb, 1)]) }
+
+fn week_pick(mut rng: std.rand.Rng, all: [str]) -> str { all[rng.below(all.len())].clone() }
+
+/// Who says that something is wrong. A library of years wants more subtitles than a week allows. That goes on by itself every
+/// day.
+fn who_complains() -> Vec<str> needs { Effects } {
+    let h = get("/api/health")
+    let out: Vec<str> = []
+    for of in ["connections", "roots"] { for c in h.those(of, "problem") { if !c.text("problem/said").contains("no more today") { out.push("${c.text("name")}: ${c.text("problem/said")}") } } }
+    out
+}
+
+/// What people do in one hour, and what goes wrong. `trouble` is who is in trouble, and until which hour.
+struct WeekOfPeople { rng: std.rand.Rng, films: Vec<str>, all: Vec<str>, trouble: Vec<(str, u64)> = [] }
+fn WeekOfPeople.live(mut n: WeekOfPeople, hour: u64) needs { Effects } {
+    for (service, until) in n.trouble.clone() { if hour >= until { trouble(service, "how: fine") } }
+    n.trouble.retain { t => hour < t.1 }
+    if hour % 24 is 19 | 20 | 21 {
+        let who = week_pick(mut n.rng, ["imke", "teodor", "sunniva"])
+        let server = week_pick(mut n.rng, ["plex", "jellyfin"])
+        let there = mock("library").those("$server/files", "unit").map({ f => f.text("unit") })
+        let _ = mock_set("watching", "{who: $who, server: $server, unit: ${quoted(week_pick(mut n.rng, there))}, at: 0, player: 'Room ${n.rng.below(3)}'}")
+    }
+    if hour % 24 == 23 { let _ = mock_delete("watching") }
+    if n.rng.unit() < 0.25 && n.films.len() > 0 {
+        let who = week_pick(mut n.rng, ["imke", "teodor", "rowan"])
+        add_to_watchlist(who, n.next_film())
+    }
+    if n.rng.unit() < 0.15 { for w in requests("asked") { let _ = post("/api/requests/${w.text("id")}", if n.rng.unit() < 0.8 { "{do: approve}" } else { "{do: decline}" }) } }
+    if n.rng.unit() < 0.05 {
+        let title = week_pick(mut n.rng, n.all.clone())
+        let group = week_pick(mut n.rng, ["HARBR", "MOSSY", "KITE"])
+        posts_of(title, "{group: $group, trouble: ${week_pick(mut n.rng, ["dead", "damaged", "fake"])}}")
+    }
+    if n.rng.unit() < 0.05 {
+        let service = week_pick(mut n.rng, ["newznab", "newznab2", Usenet.service(), "plex", "jellyfin", "tmdb", "tvmaze", "plextv", "torznab", "qbittorrent", "opensubtitles"])
+        n.trouble.push((service.clone(), hour + n.rng.range_u64(1, 8)))
+        trouble(service, "how: ${week_pick(mut n.rng, ["away", "error", "busy"])}")
+    }
+    // Nobody can pause arrtery's own engine, so its lines break instead.
+    if n.rng.unit() < 0.04 {
+        if is_own() { let _ = mock_set("news", "{hang_up: 1}") } else { Usenet.paused(true) }
+    } else if n.rng.unit() < 0.5 && !is_own() { Usenet.paused(false) }
+    if n.rng.unit() < 0.1 {
+        for q in questions() { if q.is("could_be") { let _ = ask("POST", "/api/questions/${q.text("id")}", "{units: [${q.text("could_be/0/unit")}]}") } }
+    }
+}
+fn WeekOfPeople.next_film(mut n: WeekOfPeople) -> str { n.films.try_pop() ?? "" }
+
+@tag("week") test "a week in half an hour" { provide { TestEnv.Set } {
+    let days = week_setting("ARRTERY_DAYS", 7.0)
+    let pace = week_setting("ARRTERY_PACE", 330.0)
+    if days < 0.25 { give_up("The first look at how large it is comes after six hours: ARRTERY_DAYS is 0.25 at least.") }
+    may_ask(60_000)
+    let rng = std.rand.seeded(week_setting("ARRTERY_SEED", 7.0).to_u64())
+    library()
+    let all = mock("titles")
+    let some = all.those("", "kind=film").map({ t => t.text("key") })
+    rng.shuffle(mut some)
+    let n = WeekOfPeople { rng, films: move some, all: all.all("").map({ t => t.text("key") }) }
+    // Half of what there is they have, and some of it nobody can name.
+    let have: Vec<str> = []
+    for _ in 0..24 { have.push(n.next_film()) }
+    let _ = shelve(films(), listed(have), "film")
+    let _ = shelve(tv(), "[kettle-and-co, sable-junction, quillfeather, casa-del-reloj, orbital-janitors]", "show")
+    for f in ["final_v3_really.mp4", "Harbour Nine/Harbour Nine.mkv", "holiday/beach.avi"] { let _ = put_file(films(), f, 100_000) }
+    servers_look()
+    for who in ["imke", "teodor"] { let _ = mock_set("watched", "{who: $who, unit: all, at: '2026-10-01T20:00:00Z', every: 3h}") }
+    let _ = choose_folders()
+    let _ = put("/api/languages", "{subtitles: [en, nl], sound: null}")
+    for s in ["newznab", "newznab2", "sabnzbd", "plex", "jellyfin", "torznab", "qbittorrent"] { let _ = connect(s, "{}") }
+    let _ = subtitle_site()
+    let _ = lists()
+    let _ = settled_within(240)
+    week_says("the library is known: ${titles("").len()} titles")
+    Usenet.takes(900)
+    let _ = mock_set("qbittorrent", "{seconds: 3600, days: 1}")
+    // What has only torrents, so that there are always some.
+    for i in 0..n.films.len() { if i % 3 == 0 { posts_of(n.films[i], "{sites: [tide]}") } }
+    for key in ["tidewater-office", "late-with-odalys", "moth-department", "nowhere-street"] { let _ = ask_for_with(key, if key == "moth-department" { "{monitor: all}" } else { "{monitor: new}" }) }
+
+    let began = mock_now()
+    let _ = mock_set("clock", "{pace: $pace}")
+    let (hour, killed, slowest): (u64, u64, u64) = (0, 0, 0)
+    let sizes: Vec<WeekSize> = []
+    // How much ever lay there: that is seldom seen every six hours.
+    let (most_notes, most_work): (f64, f64) = (0.0, 0.0)
+    week_says("${week_columns("day", ["MB", "threads", "files", "db MB", "log", "cpu s", "notes KB", "work MB"])}  on its way, still looking, here")
+    loop {
+        let now = mock_now()
+        if (now - began).to_f64() >= days * 86_400.0 { break }
+        if now < began + (hour * 3600).to_i64() {
+            if is_own() {
+                most_notes = std.num.max(most_notes, kb_in_folder(engine_notes()))
+                most_work = std.num.max(most_work, kb_in_folder(Usenet.folder()) / 1000.0)
+            }
+            rest(200)
+            continue
+        }
+        hour += 1
+        n.live(hour)
+        if hour % 24 == 9 {
+            Server.restart()
+            killed += 1
+        }
+        for path in ["/api/overview", "/api/titles", "/api/downloads", "/api/plays", "/api/news"] {
+            let at = tick()
+            let _ = get(path)
+            slowest = std.num.max(slowest, tick() - at)
+        }
+        // Nothing waits without a reason.
+        let o = downloads()
+        for of in ["now", "next"] { for x in o.all(of) { if !x.is("said") { wrong("a download about which nothing is said: ${x.encode()}") } } }
+        if hour % 6 == 0 {
+            let s = week_size()
+            week_says("${s.line(week_number(hour.to_f64() / 24.0, 2))}  ${o.len("now")}, ${o.len("next")}, ${titles("?status=here").len()}")
+            sizes.push(move s)
+        }
+    }
+
+    // All is well again, and a day later nothing is left that should not be.
+    no_trouble()
+    let _ = mock_delete("watching")
+    Usenet.paused(false)
+    Usenet.takes(60)
+    let _ = mock_set("qbittorrent", "{seconds: 60}")
+    let ended = mock_now()
+    let _ = eventually_every(500, "a day to pass", (86_400.0 / pace).to_u64() + 60) { => mock_now() > ended + 86_400 }
+    let _ = mock_set("clock", "{pace: 1}")
+    rest(5000)
+    week_says("a day of peace later:")
+    let last = week_size()
+    week_says(last.line(""))
+    let stuck = downloads().all("now").filter({ x => x.num("since") < ended - 86_400 && x.is_null("question") }).map({ x => x.show("title/title | label | said | since") })
+    if stuck.len() > 0 { wrong("downloads that go nowhere:\n${std.text.join(stuck, "\n")}") }
+    if who_complains().len() > 0 { wrong("nobody is in trouble any more, and yet:\n${std.text.join(who_complains(), "\n")}") }
+    if playbacks().len() > 0 { wrong("nobody watches any more, and yet: ${get("/api/now").encode()}") }
+    let shared = mock("qbittorrent")
+    let texts = on_disk(films()).filter({ f => f.ends_with(".srt") }).len() + on_disk(tv()).filter({ f => f.ends_with(".srt") }).len()
+    week_says("${shared.len("given")} torrents came, ${shared.len("torrents")} are still shared, and there are $texts files of subtitles")
+    if shared.len("given") == 0 { wrong("no torrent ever came") }
+    let twice = shared.names("given").filter({ name => shared.at("given").num(name) > 1 })
+    if twice.len() > 0 { wrong("torrents that were asked for twice: $twice") }
+
+    let log = read_text(Server.log()).lines()
+    for l in log_lines_most_often(log, 12) { week_says(l) }
+    week_says("slowest answer: $slowest ms. Killed $killed times.")
+    let first = sizes[std.num.min(3, sizes.len() - 1)].clone()
+    if last.mb >= first.mb * 1.5 + 20.0 { wrong("memory grows: from ${week_number(first.mb, 1)} to ${week_number(last.mb, 1)} MB") }
+    if last.threads > first.threads + 4 { wrong("threads grow: from ${first.threads} to ${last.threads}") }
+    if last.files > first.files + 20 { wrong("open files grow: from ${first.files} to ${last.files}") }
+    if log.len().to_f64() >= 400.0 * days { wrong("the log is chatty: ${log.len()} lines in ${week_number(days, 2)} days") }
+    if is_own() { nothing_is_left_of_the_engine(most_notes, most_work) }
+    no_strangers()
+} }
+/// What an engine has fetched it fetched once, and what is over has left nothing behind, neither in its notes nor where it
+/// works.
+fn nothing_is_left_of_the_engine(most_notes: f64, most_work: f64) needs { Effects } {
+    let given = mock("news").at("given")
+    let (articles, again): (i64, i64) = (0, 0)
+    for g in given.all("") {
+        articles += g.num("articles")
+        again += g.num("again")
+    }
+    week_says("the engine fetched ${given.len("")} uploads, $articles articles, and $again of them twice")
+    week_says("its notes never took more than ${week_number(most_notes, 0)} KB, and where it works never lay more than ${week_number(most_work, 1)} MB")
+    let anew = given.names("").filter({ name => given.at(name).num("anew") > 0 })
+    if anew.len() > 0 { wrong("uploads that were fetched twice: $anew") }
+    let running = downloads().len("now")
+    let kept: Vec<str> = []
+    for c in names_in(engine_notes()) { if is_dir("${engine_notes()}/$c") { for d in names_in("${engine_notes()}/$c") { kept.push("$c/$d") } } }
+    if kept.len() > running { wrong("$running downloads are running, and it has notes of ${kept.len()}: $kept") }
+    let there = on_disk(Usenet.folder())
+    if running == 0 && there.len() > 0 { wrong("nothing is running, and this lies where it works: $there") }
+}
+/// The lines that are there most often, whatever numbers are in them.
+fn log_lines_most_often(log: Vec<str>, most: u64) -> Vec<str> {
+    let kinds: Vec<(str, u64)> = []
+    for l in log {
+        let words = l.split(" ")
+        let text = cut_at(week_without_numbers(std.text.join(words.slice(1, words.len()), " ")), 110)
+        if kinds.find_index({ k => k.0 == text }) is .Some(i) { kinds[i] = (text, kinds[i].1 + 1) } else { kinds.push((text, 1)) }
+    }
+    kinds.sort_by_key({ k => 1_000_000 - k.1 })
+    kinds.slice(0, std.num.min(most, kinds.len())).map({ k => "  ${padded_to("${k.1}", 4)} x ${k.0}" })
+}
+fn week_without_numbers(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let was = false
+    for b in std.bytes.of_str(text) {
+        let is = b >= '0' && b <= '9'
+        if !is { out.push_byte(b) } else if !was { out.push_byte('#') }
+        was = is
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
