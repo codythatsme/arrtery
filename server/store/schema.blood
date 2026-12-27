@@ -154,7 +154,7 @@ priv const SCHEMA: str = "
     CREATE TABLE title(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
-        lead TEXT NOT NULL,                     -- the catalogue whose facts are shown, and whose numbers name the files
+        lead TEXT NOT NULL,                     -- the catalogue whose facts are shown
         added INTEGER NOT NULL,
         home_root TEXT,                         -- the folder its files go in. Chosen once
         home_path TEXT,
@@ -168,7 +168,11 @@ priv const SCHEMA: str = "
         laid INTEGER NOT NULL DEFAULT 0,
         -- 1: a video was put to it by what is only the likeliest: how many people know a film, or which numbers a show has. What a
         -- media server says about it later is still listened to.
-        by_odds INTEGER NOT NULL DEFAULT 0
+        by_odds INTEGER NOT NULL DEFAULT 0,
+        -- The list of episodes that its videos go by, when that is not the one in charge: core.go_by_second. '': it is.
+        goes_by TEXT NOT NULL DEFAULT '',
+        -- So many of its videos say by their numbers which of the ways it is counted in is meant here.
+        telling INTEGER NOT NULL DEFAULT 0
     ) STRICT;
 
     CREATE TABLE facts(
@@ -233,7 +237,10 @@ priv const SCHEMA: str = "
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         let_go INTEGER,
         -- 1: made for a video that no list had. All that is known of it is what the disk says, and it goes with its video.
-        unlisted INTEGER NOT NULL DEFAULT 0
+        unlisted INTEGER NOT NULL DEFAULT 0,
+        -- The number it goes by here, which people see and files are named by: core.numbers_here. NULL for a film.
+        season INTEGER,
+        episode INTEGER
     ) STRICT;
     CREATE INDEX unit_title ON unit(title);
 
@@ -286,14 +293,18 @@ priv const SCHEMA: str = "
         due INTEGER NOT NULL,
         believed INTEGER NOT NULL
     ) STRICT;
-    -- Its numbers, apart from those of the list in charge, which name the files. There are none when all are the same.
+    -- All that it has of the show, apart from what the list in charge says. There is nothing when both say the same.
     CREATE TABLE second_number(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         catalogue TEXT NOT NULL,
         by TEXT NOT NULL CHECK (by IN ('aired', 'absolute')),
         season INTEGER NOT NULL,
         episode INTEGER NOT NULL,
-        unit INTEGER REFERENCES unit(id) ON DELETE CASCADE,     -- NULL: nobody can say which of ours it is, and it is not the one that has this number in ours
+        unit INTEGER REFERENCES unit(id) ON DELETE SET NULL,    -- NULL: nobody can say which of ours it is, or it is none of them
+        name TEXT NOT NULL,
+        airs TEXT NOT NULL,
+        minutes INTEGER NOT NULL,
+        apart INTEGER NOT NULL,                 -- 1: the list in charge does not have it, for certain
         PRIMARY KEY (title, catalogue, by, season, episode)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX second_number_unit ON second_number(unit) WHERE unit IS NOT NULL;

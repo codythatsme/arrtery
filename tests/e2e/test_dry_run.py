@@ -100,6 +100,23 @@ class Watched(Library):
 
 
 class DryRuning(Watched):
+    def test_saved_dry_run_protects_the_library_from_startup(self):
+        self.server.stop()
+        db = os.path.join(self.server.home, "arrtery.db")
+        # Seed the setting independently of the API. Renaming both reader and writer would pass a round trip.
+        with sqlite3.connect(db) as c:
+            c.execute("INSERT INTO setting(name, value) VALUES ('only look', 'yes')")
+        self.server.start()
+        self.assertIs(self.api("GET", "/api/state")["dry_run"], True)
+        self.choose()
+        self.settled()
+        self.assertEqual(self.server.changed(), [])
+        self.assertEqual(self.acted(), [])
+        self.only(False)
+        self.server.restart(gently=True)
+        self.assertIs(self.api("GET", "/api/state")["dry_run"], False)
+        self.eventually(lambda: os.path.exists(os.path.join(self.films, ".arrtery-folder")), what="writes to resume")
+
     def test_nothing_is_changed_anywhere_and_it_is_said_what_would_be(self):
         self.assertEqual(self.api("GET", "/api/dry-run"), NOTHING_BEGINS)
         self.assertEqual(self.only(True), {"only": True, "fixed": False, "begins": None, "subtitles": False, "shut": None})
@@ -270,9 +287,9 @@ class DryRuning(Watched):
 
 
 class StartedSo(Watched):
-    """With --dry-run, and with arrtery's own way to Usenet."""
+    """With --only-look, and with arrtery's own way to Usenet."""
     kind = Ourselves
-    env = {"ARRTERY_DRY_RUN": "true"}
+    env = {"ARRTERY_ONLY_LOOK": "true"}
 
     def test_no_page_can_change_it(self):
         self.assertEqual(self.api("GET", "/api/dry-run"), {"only": True, "fixed": True, "begins": None, "subtitles": False, "shut": None})
@@ -286,10 +303,10 @@ class StartedSo(Watched):
         time.sleep(3)
         self.assertEqual((self.acted(), self.server.changed()), ([], []))
         self.assertEqual(self.picture(), before)
-        self.assertIn("Dry run, set by --dry-run", self.server.tail(400))
+        self.assertIn("Dry run, set by --only-look", self.server.tail(400))
         # Started without it, it does what it was made for.
         self.server.stop()
-        del self.server.env["ARRTERY_DRY_RUN"]
+        del self.server.env["ARRTERY_ONLY_LOOK"]
         self.server.start()
         self.assertEqual(self.api("GET", "/api/dry-run"), NOTHING_BEGINS)
         self.ready(self.title("Copperwing")["id"])

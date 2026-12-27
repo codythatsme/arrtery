@@ -1,0 +1,50 @@
+/// Which of two lists of episodes the videos of a show go by.
+///
+/// Lists do not agree on what an episode is. One has the weekly look back and another leaves it out, and then every number behind the
+/// first of them means something else. Whoever named the videos went by one list, and that is the one to hold them against: nothing
+/// in "S12E30 - Episode 30" says that it is what another list has as the 26th.
+namespace core
+
+/// An episode as a list has it.
+pub struct Listed { season: u32, episode: u32, name: str, day: str }
+
+/// So many videos have to fit the second list and not the first, and twice as many as the other way round.
+const SO_MANY_SAY: u64 = 3
+
+/// Whether the videos go by the second list. `now`: they do so already. Then it takes more than a tie to change that.
+pub fn go_by_second(title: str, first: Vec<Listed>, second: Vec<Listed>, videos: Vec<str>, now: bool) -> bool {
+    if second.is_empty() { return false }
+    let (a, b) = (misfits(title, first, videos), misfits(title, second, videos))
+    // What fits neither says nothing about which it is.
+    let (gain, loss) = (0u64, 0u64)
+    for i in 0..videos.len() { if a[i] && !b[i] { gain += 1 } else if b[i] && !a[i] { loss += 1 } }
+    if now { gain >= loss } else { gain >= SO_MANY_SAY && gain >= loss * 2 }
+}
+/// Which of these cannot be what the list has under their number: it has no such number, it was another day, or their name is
+/// another one's there.
+fn misfits(title: str, list: Vec<Listed>, videos: Vec<str>) -> Vec<bool> {
+    let id = TitleId { n: 1 }
+    let v = TitleUnits { title: Title { id, name: arrtery.Name { kind: .Show, title: title.clone() } }, units: [] }
+    for i in 0..list.len() {
+        let x = list[i]
+        v.units.push(Unit { id: UnitId { n: i + 1 }, title: id, numbers: [Number { by: .Aired, season: x.season, episode: x.episode }], name: x.name.clone(), day: x.day.clone() })
+    }
+    let r = listing_of(v)
+    let out: Vec<bool> = []
+    for path in videos {
+        let clues: Vec<EpisodeHint> = []
+        r.clues_in(0, FolderVideo { path: path.clone() }, mut clues)
+        // Nobody gives specials the same numbers, whatever list they go by.
+        out.push(clues.any({ c => c.season != .Some(0) && c.from > 0 && r.is_misfit(c) }))
+    }
+    out
+}
+fn Listing.is_misfit(r: Listing, c: EpisodeHint) -> bool {
+    // The day in its name is that of another number.
+    if c.how == .Named { return true }
+    if c.numbered.is_empty() { return true }
+    let there = r.spots[c.numbered[0]].name
+    // "S12E07 - Episode 7" only says its number twice, and "S12E07 - Episode 6" says something.
+    if c.name.is_none() { return c.name.count > 0 && c.name.count != c.from && there.is_none() && there.count > 0 && there.count != c.name.count }
+    !c.name.is_like(there) && !r.called(c.name).is_empty()
+}

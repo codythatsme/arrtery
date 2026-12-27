@@ -42,6 +42,8 @@ fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<
             // When the disk is in trouble, that is what it was.
             if end is .Later { ours: false, .. } && disk_trouble() is .Some(t) { end = .Later { on: t, ours: true } }
             settle_end(own, board, key, end)
+            // Nobody needs what it came in any more. Nor what was made of it, when it was let go meanwhile.
+            board.with { mut b => { if !b.needs(key_for(k.id)) { b.leaves(key_for(k.id)) } } }
             ring(bell, 64)
         }
     }
@@ -109,7 +111,7 @@ fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs 
 
 fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End needs { arrtery.Workspace, Patience, Notebook, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Problem } {
     let top = coming(own, k.id)
-    if k.stage == "placing" { return put_in_place(own, k, top)? }
+    if k.stage == "placing" { return put_in_place(own, k, top, board)? }
     let now: Kept = k.clone()
     if !now.touched {
         // From here on nobody looks into the log any more, so all of it has to be on the disk for good first. Otherwise a
@@ -141,7 +143,7 @@ fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End ne
         now.stage = "placing"
         remember(own, board, key, now)?
     }
-    put_in_place(own, now, top)?
+    put_in_place(own, now, top, board)?
 }
 /// Written down first, and then done. Whatever the core changed about the download meanwhile stays as it is.
 fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { arrtery.Workspace } fails { arrtery.Problem } {
@@ -165,8 +167,11 @@ fn write_down(own: str, board: std.sync.Mutex<Board>, key: u64, by: str) needs {
         if b.find(key) is .Some(i) { b.jobs[i].unwritten = b.jobs[i].kept != k }
         b.by_id(k.id) is .None
     } }
-    // It was let go meanwhile, and must not come back at the next start.
-    if gone { arrtery.Workspace.remove(drawer(own, k.id))? }
+    // It was let go meanwhile, and must not come back at the next start. The drawer is for whoever still clears up after it.
+    if gone {
+        let last = board.with { mut b => !b.leftovers.any({ l => l.key == key_for(k.id) }) }
+        arrtery.Workspace.remove(if last { drawer(own, k.id) } else { drawer(own, k.id).below(DOWNLOAD) })?
+    }
 }
 
 /// Every file that lies there. Of those that came as they are, it is known which pieces are right. That goes by their names, so
@@ -388,11 +393,7 @@ fn no_room(more: u64) -> arrtery.Problem { arrtery.Problem { cause: .Storage, sa
 
 /// After this a power cut takes back nothing of what is in there.
 fn settle_all(at: arrtery.WorkPath) needs { arrtery.Workspace } fails { arrtery.Problem } {
-    for o in all_below(at, "", 0)? {
-        let s = arrtery.Workspace.find(at.below(o.path))? ?? continue
-        defer arrtery.Workspace.close(s)
-        arrtery.Workspace.settle(s)?
-    }
+    for o in all_below(at, "", 0)? { settle_there(at.below(o.path))? }
 }
 
 // ---- what is handed over
@@ -415,7 +416,7 @@ const STARTS: str = " exe com scr bat cmd msi ps1 vbs js jse wsf hta lnk url dll
 fn is_in(all: str, name: str) -> bool { all.contains(" ${nzb.ending(std.text.lower(name))} ") }
 
 /// Puts what came unpacked beside what was unpacked, and throws away what nobody wants.
-fn keep_what_counts(k: Kept, top: arrtery.WorkPath) -> End needs { arrtery.Workspace } fails { arrtery.Problem } {
+fn keep_what_counts(k: Kept, top: arrtery.WorkPath) -> End needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
     let (from, to) = (top.below(IN), top.below(UNPACKED))
     let packed = packed_in(unpack.Work.read(k.work) ?? unpack.Work {})
     let taken: std.BTreeMap<str, bool> = std.BTreeMap.new()
@@ -444,7 +445,7 @@ fn keep_what_counts(k: Kept, top: arrtery.WorkPath) -> End needs { arrtery.Works
     for o in all {
         let sample = is_sample(o.path) && !films.is_empty()
         if is_in(STARTS, o.path) { starts = true }
-        if sample || is_trifle(o.path) && !is_sample(o.path) || is_in(STARTS, o.path) { arrtery.Workspace.remove(to.below(o.path))? } else { rest.push(Out { path: o.path.clone(), bytes: o.bytes }) }
+        if sample || is_trifle(o.path) && !is_sample(o.path) || is_in(STARTS, o.path) { remove_closed(to.below(o.path))? } else { rest.push(Out { path: o.path.clone(), bytes: o.bytes }) }
     }
     if rest.is_empty() || (starts && films.is_empty()) { return .Bad { fault: arrtery.Fault { fault_kind: .Unfit, said: if starts { "Program, no video" } else { "Only text files" } } } }
     // One film with a riddle for a name is what was ordered.
@@ -518,7 +519,7 @@ fn clean_title(title: str) -> str {
 }
 
 /// The last step is one rename, so at any moment there is a whole folder in its place or none.
-fn put_in_place(own: str, k: Kept, top: arrtery.WorkPath) -> End needs { arrtery.Workspace } fails { arrtery.Problem } {
+fn put_in_place(own: str, k: Kept, top: arrtery.WorkPath, board: std.sync.Mutex<Board>) -> End needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
     let target = arrtery.WorkPath { shelf: .Work, path: k.folder.clone() }
     if arrtery.Workspace.list(top.below(UNPACKED))?.is_empty() {
         // That was done already, and nobody had time to write it down.
@@ -527,7 +528,9 @@ fn put_in_place(own: str, k: Kept, top: arrtery.WorkPath) -> End needs { arrtery
         arrtery.Workspace.remove(target)?
         arrtery.Workspace.rename(top.below(UNPACKED), target)?
     }
-    // What stays behind is cleared away sooner or later, and no reason to wait.
+    // It was let go meanwhile, and whoever did that may have looked for this folder before it was there.
+    if board.with({ mut b => b.by_id(k.id) is .None }) { remove_closed(target)? }
+    // What cannot go now goes later: `sweep_for_ever`.
     arrtery.Workspace.remove(top) ?? ()
     .Whole { folder: k.folder.clone(), size: k.size }
 }

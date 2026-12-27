@@ -1,0 +1,239 @@
+/// Which number each episode of a show goes by here.
+///
+/// People know an episode by the number that its file has, and so does whatever plays it. Lists of episodes often count
+/// otherwise: one leaves out the weekly look back, one has two halves as one, one is a season ahead. So what is here keeps the
+/// numbers it has, and what is not here yet goes on from those beside it. Where nothing is here the list has the word.
+namespace core
+
+/// An episode, as far as its number goes. Numbers are a season and an episode.
+pub struct Tagged {
+    list: Option<(u32, u32)> = .None      // where it stands in the list that the show goes by
+    other: Option<(u32, u32)> = .None     // and in another one, should that not have it
+    disk: Vec<(u32, u32)> = []            // the numbers its files have, or had. Several for a file that is counted as two
+    day: str = ""
+}
+
+struct Tally {
+    all: Vec<Tagged>
+    out: Vec<Option<(u32, u32)>>
+    last: Vec<u32>                        // of those with a number on the disk, the last one of a file that is counted as several
+    taken: Set<str>
+    row: Vec<Step>                        // all but the specials, one behind the other as they were shown
+    called: Map<u32, u32>                 // what a season of the list is on the disk
+    runs_on: bool = false                 // the disk goes on counting where the list begins a new season
+}
+/// `season`: by the list.
+@derive(Copy) struct Step { i: u64, season: u32 }
+
+/// The number of each. No two have the same. `.None`: nobody has one for it.
+pub fn numbers_here(all: Vec<Tagged>) -> Vec<Option<(u32, u32)>> {
+    let h = Tally { all: all.clone(), out: Vec.filled(all.len(), .None), last: Vec.filled(all.len(), 0), taken: Set.new(), row: row_of(all), called: Map.new() }
+    h.keep_own()
+    h.name_seasons()
+    // Each goes on from what is on the disk, and never from what was only worked out here.
+    let open: Vec<(u64, Vec<(u32, u32)>)> = []
+    for p in 0..h.row.len() { if h.out[h.row[p].i] is .None { open.push((h.row[p].i, h.beside(p))) } }
+    for i in 0..all.len() { if h.out[i] is .None && !h.row.any({ s => s.i == i }) { open.push((i, [])) } }
+    let left: Vec<u64> = []
+    for (i, some) in open {
+        let could = some.clone()
+        if all[i].list is .Some(n) { could.push(n) } else if all[i].other is .Some(n) { could.push(n) }
+        if could.find({ n => !h.taken.contains(tag(n)) }) is .Some(n) { h.give(i, n) } else if !could.is_empty() { left.push(i) }
+    }
+    // Others have every number it could have. One that nobody else has is better than one that two have.
+    for i in left {
+        let season = (all[i].list ?? all[i].other ?? (0, 0)).0
+        let n = 1u32
+        for x in h.out { if x is .Some(at) && at.0 == season && at.1 >= n { n = std.u32.saturating_add(at.1, 1) } }
+        h.give(i, (season, n))
+    }
+    h.out.clone()
+}
+fn by_place(a: (u32, u32), b: (u32, u32)) -> Ordering {
+    let o = a.0.cmp(b.0)
+    if o != .Equal { o } else { a.1.cmp(b.1) }
+}
+fn tag(n: (u32, u32)) -> str { "${n.0}x${n.1}" }
+fn Tally.give(mut h: Tally, i: u64, n: (u32, u32)) -> () {
+    h.out[i] = .Some(n)
+    let _ = h.taken.insert(tag(n))
+}
+
+/// Those that the list does not have stand where their day puts them.
+fn row_of(all: Vec<Tagged>) -> Vec<Step> {
+    let listed: Vec<u64> = []
+    for i in 0..all.len() { if all[i].list is .Some(n) && n.0 > 0 { listed.push(i) } }
+    listed.sort_by({ (a: u64, b: u64) -> Ordering => by_place(all[a].list ?? (0, 0), all[b].list ?? (0, 0)) })
+    let out = listed.map({ i => Step { i, season: (all[i].list ?? (0, 0)).0 } })
+    let more: Vec<u64> = []
+    for i in 0..all.len() { if all[i].list is .None && all[i].other is .Some(n) && n.0 > 0 && all[i].day != "" { more.push(i) } }
+    more.sort_by({ (a: u64, b: u64) -> Ordering => {
+        let o = all[a].day.cmp(all[b].day)
+        if o != .Equal { o } else { by_place(all[a].other ?? (0, 0), all[b].other ?? (0, 0)) }
+    } })
+    for i in more {
+        let at: Option<u64> = .None
+        for p in 0..out.len() { let day = all[out[p].i].day; if day != "" && day <= all[i].day { at = .Some(p) } }
+        let beside = at ?? 0
+        if out.get_cloned(beside) is .Some(s) { out.insert(if at is .Some(_) { beside + 1 } else { 0 }, Step { i, season: s.season }) ?? () }
+    }
+    // What no list has stands behind the one whose number it goes on from.
+    let alone: Vec<u64> = []
+    for i in 0..all.len() { if all[i].list is .None && all[i].other is .None && all[i].disk.len() > 0 && all[i].disk[0].0 > 0 { alone.push(i) } }
+    alone.sort_by({ (a: u64, b: u64) -> Ordering => by_place(all[a].disk[0], all[b].disk[0]) })
+    for i in alone {
+        let n = all[i].disk[0]
+        if n.1 < 2 || out.find_index({ s => all[s.i].disk.contains((n.0, n.1 - 1)) }) is .None { continue }
+        let p = out.find_index({ s => all[s.i].disk.contains((n.0, n.1 - 1)) }) ?? 0
+        out.insert(p + 1, Step { i, season: out[p].season }) ?? ()
+    }
+    out
+}
+/// What is on the disk keeps its number, also when the list has another one, as long as it goes with the number of one beside it: then
+/// that is how its season is counted there. One that goes with none is called something else than it is, and says nothing about others.
+/// A file that had several numbers over the years, or is counted as two, has the one that the list has, or that goes on from those before
+/// it, or its first.
+fn Tally.keep_own(mut h: Tally) -> () {
+    let said: Vec<Option<Span>> = []
+    let before: Option<Span> = .None
+    for s in h.row {
+        let r = span_of(h.all[s.i], before)
+        if r is .Some(x) && x.season > 0 { before = r }
+        said.push(r)
+    }
+    let swapped = h.in_another_order(said)
+    for p in 0..h.row.len() {
+        let .Some(r) = said[p] else { continue }
+        let i = h.row[p].i
+        let fits = h.all[i].list is .None || h.all[i].list == .Some((r.season, r.first)) || swapped.contains(h.row[p].season)
+        for behind in [false, true] {
+            if fits { break }
+            let q = p
+            while if behind { q + 1 < said.len() } else { q > 0 } {
+                if behind { q += 1 } else { q -= 1 }
+                let .Some(o) = said[q] else { continue }
+                fits = o.season == r.season && r.season > 0 && (if behind { r.last.to_u64() + (q - p) == o.first.to_u64() } else { o.last.to_u64() + (p - q) == r.first.to_u64() })
+                break
+            }
+        }
+        if (fits || r.season == 0) && !h.taken.contains(tag((r.season, r.first))) {
+            h.give(i, (r.season, r.first))
+            h.last[i] = r.last
+        }
+    }
+    for i in 0..h.all.len() {
+        if h.out[i].is_some() || h.row.any({ s => s.i == i }) { continue }
+        if span_of(h.all[i], .None) is .Some(r) && !h.taken.contains(tag((r.season, r.first))) { h.give(i, (r.season, r.first)) }
+    }
+}
+/// Seasons whose files have the very numbers that the list has for them, and only not each its own: shown in one order and sold in another.
+fn Tally.in_another_order(h: Tally, said: Vec<Option<Span>>) -> Vec<u32> {
+    let (here, there): (Map<u32, Vec<str>>, Map<u32, Vec<str>>) = (Map.new(), Map.new())
+    for p in 0..h.row.len() {
+        let .Some(r) = said[p] else { continue }
+        let .Some(n) = h.all[h.row[p].i].list else { continue }
+        file_under_season(mut here, n.0, tag((r.season, r.first)))
+        file_under_season(mut there, n.0, tag(n))
+    }
+    let out: Vec<u32> = []
+    for s in h.row { if !out.contains(s.season) && here.get_view(s.season) is .Some(a) && there.get_view(s.season) is .Some(b) && a.len() > 1 && a.all({ n => b.contains(n) }) && b.all({ n => a.contains(n) }) { out.push(s.season) } }
+    out
+}
+fn file_under_season(mut all: Map<u32, Vec<str>>, season: u32, n: str) -> () {
+    let some = all.get_cloned(season) ?? []
+    some.push(n.clone())
+    all.insert(season, some)
+}
+/// The numbers of one file: the first, and the last of those that go on from it.
+@derive(Copy) struct Span { season: u32, first: u32, last: u32 }
+fn span_of(x: Tagged, before: Option<Span>) -> Option<Span> {
+    if x.disk.is_empty() { return .None }
+    let disk = x.disk.clone()
+    disk.sort_by({ (a: (u32, u32), b: (u32, u32)) -> Ordering => by_place(a, b) })
+    let own = disk[0]
+    if before is .Some(b) && disk.contains((b.season, std.u32.saturating_add(b.last, 1))) { own = (b.season, b.last + 1) }
+    if x.list is .Some(n) && disk.contains(n) { own = n }
+    let r = Span { season: own.0, first: own.1, last: own.1 }
+    while disk.contains((r.season, std.u32.saturating_add(r.last, 1))) { r.last += 1 }
+    .Some(r)
+}
+/// The number on the disk of the one that stands here, unless it is a special there.
+fn Tally.own(h: Tally, p: u64) -> Option<(u32, u32)> {
+    let i = h.row[p].i
+    if h.last[i] > 0 && h.out[i] is .Some(n) && n.0 > 0 { .Some(n) } else { .None }
+}
+fn Tally.name_seasons(mut h: Tally) -> () {
+    let votes: Map<str, u64> = Map.new()
+    let seasons: Vec<u32> = []
+    let ends: Map<u32, (u32, u32)> = Map.new()      // the lowest and the highest number of each
+    for p in 0..h.row.len() {
+        let .Some(n) = h.own(p) else { continue }
+        let s = h.row[p].season
+        if !seasons.contains(s) { seasons.push(s) }
+        let e = ends.get_cloned(s) ?? (n.1, n.1)
+        ends.insert(s, (std.num.min(e.0, n.1), std.num.max(e.1, n.1)))
+        let key = tag((s, n.0))
+        let many = (votes.get_cloned(key) ?? 0) + 1
+        votes.insert(key, many)
+        if h.called.get_cloned(s) is .Some(c) && many <= (votes.get_cloned(tag((s, c))) ?? 0) { continue }
+        h.called.insert(s, n.0)
+    }
+    // Two seasons of the list are one on the disk when the numbers go on. One video that is in the wrong place does not make it so.
+    let (on, anew) = (0u64, 0u64)
+    for k in 1..seasons.len() {
+        let same = h.called.get_cloned(seasons[k]) == h.called.get_cloned(seasons[k - 1])
+        if same && (ends.get_cloned(seasons[k]) ?? (0, 0)).0 > (ends.get_cloned(seasons[k - 1]) ?? (0, 0)).1 { on += 1 } else { anew += 1 }
+    }
+    h.runs_on = on > anew
+}
+
+/// What the one that stands here would be called, going by those around it. The likeliest first.
+fn Tally.beside(h: Tally, p: u64) -> Vec<(u32, u32)> {
+    let season = h.row[p].season
+    let (before, behind) = (h.next_own(p, false), h.next_own(p, true))
+    let near = before.filter({ q => h.row[q].season == season })
+    let far = behind.filter({ q => h.row[q].season == season })
+    let on: Option<(u32, u32)> = if near is .Some(q) { h.counted_on(q, p) } else { .None }
+    let back: Option<(u32, u32)> = if far is .Some(q) { h.counted_back(q, p) } else { .None }
+    if on is .Some(a) && back is .Some(b) && a.0 == b.0 {
+        if a == b { return [a] }
+        // Something is missing or too much between the two. It lies between their numbers all the same.
+        let (first, last) = (h.own(near ?? p) ?? a, h.own(far ?? p) ?? b)
+        let both: Vec<(u32, u32)> = [a, b]
+        return both.filter({ n => n.1 > first.1 && n.1 < last.1 })
+    }
+    if on is .Some(a) { return if back is .Some(b) { [a, b] } else { [a] } }
+    if back is .Some(b) { return [b] }
+    // Nothing of its season is here. What comes after the seasons that are is called as those are. How it was before them nobody
+    // knows: shows were renumbered in the middle, and then the list is as good as any guess.
+    let .Some(n) = h.all[h.row[p].i].list else { return [] }
+    let .Some(q) = before else { return [] }
+    if h.runs_on { return if h.counted_on(q, p) is .Some(a) { [a] } else { [] } }
+    let theirs = h.row[q].season
+    let to = season.to_i64() + (h.called.get_cloned(theirs) ?? theirs).to_i64() - theirs.to_i64()
+    if to < 1 || to > std.u32.MAX.to_i64() { [] } else { [(to.to_u32(), n.1)] }
+}
+/// The nearest one, before or behind, that has a number on the disk.
+fn Tally.next_own(h: Tally, p: u64, behind: bool) -> Option<u64> {
+    if behind {
+        for q in p + 1..h.row.len() { if h.own(q).is_some() { return .Some(q) } }
+        return .None
+    }
+    let q = p
+    while q > 0 {
+        q -= 1
+        if h.own(q).is_some() { return .Some(q) }
+    }
+    .None
+}
+/// Goes on from the one at `q`.
+fn Tally.counted_on(h: Tally, q: u64, p: u64) -> Option<(u32, u32)> {
+    let n = h.own(q)?
+    .Some((n.0, in_u32(h.last[h.row[q].i].to_u64() + (p - q))))
+}
+fn Tally.counted_back(h: Tally, q: u64, p: u64) -> Option<(u32, u32)> {
+    let n = h.own(q)?
+    let far = q - p
+    if n.1.to_u64() > far { .Some((n.0, n.1 - far.to_u32())) } else { .None }
+}
+fn in_u32(n: u64) -> u32 { std.num.min(n, std.u32.MAX.to_u64()).to_u32() }

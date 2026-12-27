@@ -331,6 +331,7 @@ fn a_copy_can_be_chosen_by_hand_and_each_says_why() {
     press(&mut rt, "button", "Choose copy: Moth Season");
     see(&rt, "Moth Season · searched just now");
     see(&rt, "Cam recording");
+    see(&rt, "Slightly smaller");
     let at = |words: &str| rt.elements().iter().find(|e| e.text.as_deref() == Some(words)).unwrap().rect[1];
     assert!(at("Best") < at("Acceptable") && at("Acceptable") < at("Rejected"));
     stage.say("POST /api/downloads", no(409, "taken", "That upload is gone."));

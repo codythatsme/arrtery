@@ -66,6 +66,7 @@ pub fn keep_facts_with(title: core.TitleId, catalogue: str, f: arrtery.Facts, na
         for a in f.aliases { tx.run(sql"INSERT INTO alias(title, catalogue, name, season, country, words) VALUES ($id, $catalogue, ${a.title}, ${a.season}, ${a.country}, ${core.plain_words(a.title)})")? }
         if f.name.kind == .Film { keep_film(mut tx, id, catalogue, f)? } else { keep_episodes(mut tx, id, catalogue, f, lead[0] == catalogue, now)? }
         if second is .Some(s) { keep_second_in(mut tx, title, s, now)? }
+        number_units(mut tx, id)?
         // Read back, because when to ask again depends on what is on.
         let now_known = title_records_in(mut tx, .These { ids: [id] })?
         if now_known.get_view(0) is .Some(k) {
@@ -162,10 +163,12 @@ fn counted_units(mut tx: native.Tx, id: u64, catalogue: str) -> Vec<core.Counted
         at.insert(u, out.len())
         out.push(core.Counted { unit: core.UnitId { n: u } })
     }
+    // What only another list has is found by its name and its day. Its number here is that of something else in this one.
+    let elsewhere = tx.column<u64>(sql"SELECT DISTINCT c.unit FROM second_number c JOIN unit_facts f ON f.unit = c.unit AND f.catalogue = c.catalogue WHERE c.title = $id")?
     // Another catalogue's count first, and the disk's only where there is none.
     for r in tx.rows<CountedRow>(sql"SELECT unit, catalogue, season, episode FROM number WHERE title = $id AND by = 'aired' ORDER BY catalogue = '', catalogue")? {
         let i = at.get_cloned(r.unit) ?? continue
-        if r.catalogue == catalogue { out[i].mine = .Some((r.season, r.episode)) } else if out[i].other is .None { out[i].other = .Some((r.season, r.episode)) }
+        if r.catalogue == catalogue { out[i].mine = .Some((r.season, r.episode)) } else if out[i].other is .None && !elsewhere.contains(r.unit) { out[i].other = .Some((r.season, r.episode)) }
     }
     for r in tx.rows<UnitIdentRow>(sql"SELECT unit, key, value FROM unit_ident WHERE title = $id AND catalogue = $catalogue")? {
         let i = at.get_cloned(r.unit) ?? continue
@@ -194,7 +197,9 @@ pub fn forget_catalogue(catalogue: str) -> Vec<str> needs { native.Db } fails { 
     if catalogue == "" { return [] }
     native.write { mut tx =>
         let pictures = tx.column<str>(sql"SELECT file FROM poster WHERE catalogue = $catalogue AND file <> ''")?
-        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number", "second_listing", "second_number"] { tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE catalogue = $catalogue")? }
+        let shows = tx.column<u64>(sql"SELECT id FROM title WHERE kind = 'show' AND (lead = $catalogue OR goes_by = $catalogue)")?
+        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number", "second", "second_number"] { tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE catalogue = $catalogue")? }
+        for id in shows { if tx.value<bool>(sql"SELECT goes_by = $catalogue FROM title WHERE id = $id")? { follow_list(mut tx, id, "")? } else { number_units(mut tx, id)? } }
         // What a catalogue said about a folder it was asked about, too.
         tx.run(sql"UPDATE unmatched_folder SET guesses = '[]', asked = NULL, next = 0 WHERE left IS NULL AND asked IS NOT NULL AND title IS NULL")?
         pictures

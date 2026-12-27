@@ -337,7 +337,7 @@ class Backups(Commands):
         for f in (db, db + "-wal"):
             with open(f, "wb") as d:
                 d.write(b"nothing of this makes any sense" * 400)
-        self.assertIn("start arrtery with --dry-run", self.told("restore", good))
+        self.assertIn("start arrtery with --only-look", self.told("restore", good))
         self.server.start()
         self.sign_in()
         aside = next(f for f in os.listdir(self.server.home) if f.startswith("arrtery-replaced-") and f.endswith(".db"))
@@ -456,6 +456,18 @@ class Service(Commands):
     def setUp(self):
         super().setUp()
         self.root = os.path.join(self.folder, "root")
+
+    def test_service_keeps_dry_run_on_every_start(self):
+        for flags, env in ((["--only-look"], {}), ([], {"ARRTERY_ONLY_LOOK": "true"})):
+            with self.subTest(flags=flags):
+                self.told("service", "install", "--root", self.root, "--yes", *flags, **env)
+                with open(self.written(), "rb") as f:
+                    unit = f.read()
+                if sys.platform == "darwin":
+                    self.assertIn("--only-look", plistlib.loads(unit)["ProgramArguments"])
+                else:
+                    self.assertRegex(unit.decode(), r"(?m)^ExecStart=.* --only-look$")
+                self.told("service", "remove", "--root", self.root, "--yes")
 
     def test_it_shows_first_and_then_writes(self):
         said = self.told("service", "install", "--show", "--root", self.root)

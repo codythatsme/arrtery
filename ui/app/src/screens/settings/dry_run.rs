@@ -54,7 +54,7 @@ pub fn view(m: &Model, l: &Theme) -> Page {
     let body = match &m.dry_run.value {
         None => missing(l, m.dry_run.failed.as_ref()),
         Some(s) if s.fixed => {
-            let how = "Set by --dry-run";
+            let how = "Set by --only-look";
             let begins = s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then downloads"), begins));
             col().w_full().gap(20.0).child(notice(l, "fixed", None, how)).child_if(shut(l, s)).child_if(begins)
         }
