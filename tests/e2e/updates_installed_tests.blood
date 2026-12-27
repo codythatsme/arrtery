@@ -12,8 +12,11 @@ fn installed_copy(page: str = "page") needs { Effects } {
     let _ = choose_folders()
     for part in ["newznab", "sabnzbd"] { TestEnv.note("id $part", "${connect(part, "{}")}") }
 }
+fn check_link(v: str) needs { Effects } {
+    assert (std.sys.Fs.resolve(install_link()) ?? "") == "${release_dir(v)}/arrtery"
+}
 fn only_release(v: str) needs { Effects } {
-    assert std.sys.Fs.resolve(install_link()) == .Some("${release_dir(v)}/arrtery")
+    check_link(v)
     assert names_in(install_base()) == [name_of(release_dir(v))]
     assert !exists(update_record())
 }
@@ -91,7 +94,7 @@ test "an archive that cannot be checked is not installed" { provide { TestEnv.Se
     ] {
         publish_update(how)
         start_update()
-        failed_update([why])
+        failed_update([why.clone()])
     }
     publish_update()
     start_update()
@@ -150,7 +153,7 @@ test "an update that cannot make its backup leaves the program running" { provid
     assert trouble.text("said").contains("backups")
     assert Server.pid() == pid && running_version() == our_version()
     assert db_number(sql"PRAGMA user_version") == 1
-    assert std.sys.Fs.resolve(install_link()) == .Some("${release_dir(our_version())}/arrtery")
+    check_link(our_version())
     assert !news_with("Update to ${next_version()} failed").is_empty()
     remove(backups)
     start_update()
@@ -166,7 +169,7 @@ test "a failed update recovers when the new program keeps stopping unexpectedly"
     assert running_version() == our_version()
     assert update_status().text("failed/said").contains("stopped unexpectedly")
     assert db_number(sql"PRAGMA user_version") == 1
-    assert std.sys.Fs.resolve(install_link()) == .Some("${release_dir(our_version())}/arrtery")
+    check_link(our_version())
     assert get("/api/owner").text("name") == "rowan"
 } }
 test "an orderly stop is no fault of the new version" { provide { TestEnv.Set } {
@@ -224,7 +227,7 @@ fn consistent_version() -> str needs { Effects } {
     assert db_number(sql"PRAGMA user_version") == (if v == our_version() { 1 } else { 2 })
     assert db_texts(sql"PRAGMA quick_check") == ["ok"]
     assert get("/api/owner").text("name") == "rowan"
-    assert std.sys.Fs.resolve(install_link()) == .Some("${release_dir(v)}/arrtery")
+    check_link(v)
     let _ = eventually("the staging folder to go", 30) { => !exists("${install_base()}/.update") }
     v
 }
