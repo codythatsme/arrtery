@@ -27,13 +27,20 @@ pub fn to_tell(server: u64) -> Vec<ServerUpdate> needs { native.Db } fails { nat
     native.rows<ServerUpdate>(sql"SELECT p.id, p.root, p.path, p.gone, p.at, coalesce(t.times, 0) AS times, coalesce(t.looks, 0) AS looks, coalesce(t.next, 0) AS next FROM place_changed p JOIN server_state s ON s.connection = $server LEFT JOIN server_notice t ON t.place = p.id AND t.server = $server WHERE p.id > s.places AND coalesce(t.done, 0) = 0 ORDER BY p.id LIMIT 300")?
 }
 /// It was told of these. `next`: when to look whether it has noticed.
-pub fn was_told(server: u64, places: Vec<u64>, next: u64) needs { native.Db } fails { native.DbError } {
+pub fn was_told(server: u64, found: Map<str, str>, places: Vec<u64>, next: u64) needs { native.Db } fails { native.DbError } {
     if places.is_empty() { return }
-    native.write { mut tx => for p in places { tx.run(sql"INSERT INTO server_notice(server, place, times, looks, next) SELECT $server, id, 1, 0, $next FROM place_changed WHERE id = $p ON CONFLICT(server, place) DO UPDATE SET times = times + 1, looks = 0, next = excluded.next")? } }?
+    native.write { mut tx =>
+        // Learning a new folder name clears pending notices. A reply for the previous name must not put one back.
+        let saved = tx.column<str>(sql"SELECT ${names_found()} FROM connection WHERE id = $server")?.get_cloned(0) ?? return
+        if (std.json.decode<Map<str, str>>(saved) ?? Map.new()) != found { return }
+        for p in places {
+            tx.run(sql"INSERT INTO server_notice(server, place, times, looks, next) SELECT $server, id, 1, 0, $next FROM place_changed WHERE id = $p ON CONFLICT(server, place) DO UPDATE SET times = times + 1, looks = 0, next = excluded.next")?
+        }
+    }?
 }
 /// It was asked about one. `done`: nothing more is to be done about it.
 pub fn was_asked(server: u64, place: u64, done: bool, next: u64) needs { native.Db } fails { native.DbError } {
-    let _ = native.run(sql"INSERT INTO server_notice(server, place, times, looks, next, done) SELECT $server, id, 0, 1, $next, $done FROM place_changed WHERE id = $place ON CONFLICT(server, place) DO UPDATE SET looks = looks + 1, next = excluded.next, done = excluded.done")?
+    let _ = native.run(sql"UPDATE server_notice SET looks = looks + 1, next = $next, done = $done WHERE server = $server AND place = $place")?
 }
 
 /// What is remembered of a media server. `past`: up to when its own history was read. `.None`: it never was.
