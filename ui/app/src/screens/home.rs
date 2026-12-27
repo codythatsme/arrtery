@@ -18,21 +18,21 @@ struct Opening {
     order: Option<String>,
 }
 fn opening(m: &Model, now: i64) -> Opening {
-    let title = |t: &TitleRef, state| Opening { head: t.title.clone(), state: Some(state), about: Some(t.clone()), order: None };
+    let title = |t: &TitleRef, state| Opening { head: t.title.clone(), state, about: Some(t.clone()), order: None };
     let fresh = m.overview.value.as_ref().and_then(|o| o.fresh.first());
     if let Some(f) = fresh.filter(|f| now - f.at < 3 * 86_400 && !f.found) {
-        return title(&f.title, if f.label.is_some() && f.recent { "New episode" } else { "Ready to watch" });
+        return title(&f.title, (f.label.is_some() && f.recent).then_some("New episode"));
     }
     if fresh.is_none_or(|f| now - f.at >= 3 * 86_400) {
         if let Some(s) = m.now.value.as_ref().and_then(|n| n.sittings.first()) {
-            return title(&s.title, "Playing");
+            return title(&s.title, Some("Playing"));
         }
         if let Some(o) = m.moving().find(|o| m.question_about(o).is_none()) {
-            return Opening { state: None, order: Some(o.key()), ..title(&o.title, "") };
+            return Opening { order: Some(o.key()), ..title(&o.title, None) };
         }
     }
     let head = match &m.overview.value {
-        Some(o) if o.films.count + o.shows.count == 0 => "Library empty",
+        Some(o) if o.films.count + o.shows.count == 0 => "Nothing here yet.",
         Some(_) => "Library",
         None => "",
     };
@@ -72,10 +72,15 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 
     let words = col().key("opening").w_full().gap(8.0).child(l.voice(head)).child_if(state.map(|state| l.strong(state)));
     let coming = m.moving().find(|o| Some(o.key()) == order).map(|o| super::activity::state(l, o, false, false).max_w(460.0));
-    let empty = state.is_none() && order.is_none() && m.overview.value.as_ref().is_some_and(|o| o.films.count + o.shows.count == 0);
+    let empty = about.is_none() && order.is_none() && m.overview.value.as_ref().is_some_and(|o| o.films.count + o.shows.count == 0);
     let search = empty.then(|| {
         let search = Button::new("search", "Search", Loud::Main).small().label("Search for a film or show");
-        row().pt(12.0).child(search.go(l, |m: &mut Model, tx: &mut Tx| m.go_to_search(tx)))
+        col()
+            .w_full()
+            .max_w(460.0)
+            .gap(20.0)
+            .child(l.soft("Films and shows appear here as arrtery recognises them in your folders."))
+            .child(row().child(search.go(l, |m: &mut Model, tx: &mut Tx| m.go_to_search(tx))))
     });
     let words = words.child_if(coming).child_if(search);
     let trouble = any.then_some(trouble.key("notices"));
@@ -198,7 +203,7 @@ fn moving(m: &Model, l: &Look, above: Option<&str>) -> Option<El> {
         return None;
     }
     let most = 3;
-    let mut out = section(l, "On its way");
+    let mut out = section(l, "Downloads");
     for o in all.iter().take(most) {
         out = out.child(super::activity::passing(m, l, o));
     }
@@ -261,7 +266,7 @@ fn soon(m: &Model, l: &Look, now: i64) -> Option<El> {
     if soon.is_empty() {
         return None;
     }
-    let mut out = col().key("Coming up").w_full().gap(8.0).child(l.heading("Coming up"));
+    let mut out = col().key("Upcoming releases").w_full().gap(8.0).child(l.heading("Upcoming releases"));
     for (i, (day, s)) in soon.into_iter().enumerate() {
         let id = s.title.id;
         if i > 0 {
@@ -363,6 +368,6 @@ fn watched(m: &Model, l: &Look) -> Option<El> {
     let server = m.health.value.as_ref()?.connections.iter().any(|c| c.role == Role::MediaServer);
     let known = m.overview.value.as_ref().is_some_and(|o| o.films.count + o.shows.count > 0);
     let on = m.now.value.as_ref().is_some_and(|n| !n.sittings.is_empty());
-    let heading = if on { "Nothing else lately" } else { "Nothing watched lately" };
+    let heading = if on { "Nothing else in two weeks" } else { "Nothing watched in two weeks" };
     (server && known).then(|| col().key("weeks").w_full().gap(14.0).child(l.heading(heading)).child(row().child(more_watched(l))))
 }

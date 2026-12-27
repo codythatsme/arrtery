@@ -60,10 +60,11 @@ Use the standard term for a thing, in code, tests, docs and on screen: "download
 
 A screen shows facts and controls. It does not explain itself.
 
-- A heading is the name of the thing or its state in one to three words: "Folders", "Password needed". Never a sentence or a question.
+- Use short, specific headings such as "Folders" or "Upcoming releases".
 - Facts are labelled values. Each stands in one place.
 - A button is a verb, plus only what tells it from the button beside it.
-- A main screen in its normal state has no sentences. Warnings appear only when true, and say what happened and what to do.
+- Keep routine screens concise. An empty state can explain what will appear and how to get started.
+- Errors and warnings should say what happened, what is affected and how to recover. Say when arrtery will retry if it knows.
 - Keep what cannot be guessed: a format, a limit, where to find a key, a consequence that cannot be undone.
 
 ## What people run

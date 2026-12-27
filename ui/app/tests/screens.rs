@@ -95,7 +95,8 @@ fn signing_in_says_what_is_wrong_and_then_opens_the_app() {
     stage.say("POST /api/session", Says::File("session.json"));
     stage.say("GET /api/state", state(Step::Done, true));
     press(&mut rt, "button", "Sign in");
-    see(&rt, "Ready to watch");
+    see(&rt, "Salt and Satellites");
+    assert!(!sees(&rt, "Ready to watch"));
     assert!(rt.state.sign_in.password.text.is_empty(), "the password is not kept");
 }
 
@@ -329,7 +330,7 @@ fn a_failure_keeps_what_was_on_screen_and_says_so() {
     settle(&mut rt);
     see(&rt, "Paper Harbour");
     assert_eq!(rt.state.titles.failed, Some(Failure::Away));
-    see(&rt, "Some of this could not be loaded");
+    see(&rt, "Some information could not be updated");
     // What was found for other words is not what they looked for.
     rt.update(|m, _| {
         m.shelf.words = "zebra".into();
@@ -354,16 +355,17 @@ fn a_server_that_is_gone_is_said_on_every_screen_until_it_is_back() {
     let mut rt = open(&stage, Route::Home);
     rt.update(|m, _| m.heard(Some(Event::lost())));
     settle(&mut rt);
-    assert!(!sees(&rt, "is not responding"), "a restart takes a moment, and nobody has to hear of it");
+    assert!(!sees(&rt, "Lost connection"), "a restart takes a moment, and nobody has to hear of it");
     rt.update(|m, _| m.still_lost());
     settle(&mut rt);
-    see(&rt, "Not connected · as of 19:40");
-    see(&rt, "Ready to watch");
+    see(&rt, "Lost connection to arrtery at 19:40. Retrying…");
+    see(&rt, "Salt and Satellites");
+    assert!(!sees(&rt, "Ready to watch"));
     press(&mut rt, "link", "Settings");
-    see(&rt, "Not connected · as of 19:40");
+    see(&rt, "Lost connection to arrtery at 19:40. Retrying…");
     rt.update(|m, _| m.heard(None));
     settle(&mut rt);
-    assert!(!sees(&rt, "is not responding"));
+    assert!(!sees(&rt, "Lost connection"));
 }
 
 #[test]

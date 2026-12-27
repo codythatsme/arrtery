@@ -158,7 +158,9 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
     page = page.child(search(m, l, if film { "Search films" } else { "Search shows" }));
     if typed {
         page = match (&m.finds.value, &m.finds.failed) {
-            (Some(finds), _) if finds.found.is_empty() && !finds.looking => page.child(l.soft("No matches")),
+            (Some(finds), _) if finds.found.is_empty() && !finds.looking => {
+                page.child(l.soft("No matches. Check the spelling or try fewer words."))
+            }
             (Some(finds), _) => {
                 let (list, others): (Vec<&Found>, Vec<&Found>) = finds.found.iter().partition(|f| f.kind == it.kind);
                 let list: Vec<&Found> = list.into_iter().take(12).collect();
@@ -188,7 +190,7 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
                 .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, &Ruling::NeverTheFolder, tx)),
         )
     }));
-    Sheet { ask: "Not recognised".into(), what, body: vec![page], never: Some(never) }
+    Sheet { ask: "Unidentified title".into(), what, body: vec![page], never: Some(never) }
 }
 
 /// One answer, as the poster of it.

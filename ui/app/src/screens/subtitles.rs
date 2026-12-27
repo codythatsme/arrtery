@@ -308,7 +308,8 @@ fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
                 why.push(format!("searched {}", words::ago(at, m.clock, now)));
             }
             if s.found.is_empty() && !s.looking && s.snag.is_none() {
-                body = body.child(empty(l, "None available"));
+                let language = words::language(&s.language);
+                body = body.child(empty(l, &format!("No {language} subtitles found. Try another language.")));
             }
             for (title, is) in
                 [("In library", Verdict::Here), ("Best", Verdict::Best), ("Acceptable", Verdict::Fine), ("Rejected", Verdict::No)]
