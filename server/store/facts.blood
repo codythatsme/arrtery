@@ -223,10 +223,17 @@ pub fn due_titles(now: u64, most: u64) -> Vec<Due> needs { native.Db } fails { n
     }
     out
 }
+/// The reader looks up these titles before trying to identify more files.
+fn awaiting_details(of: Option<core.TitleId>, now: u64) -> sql.Query {
+    let which = if of is .Some(t) { sql"t.id = ${t.n}" } else { sql"NOT EXISTS (SELECT 1 FROM facts_retry l WHERE l.title = t.id AND l.at > $now)" }
+    sql"t.removed IS NULL AND t.lead <> '' AND $which AND NOT EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead AND f.due > 0)"
+}
+pub fn pending_titles(now: u64) -> u64 needs { native.Db } fails { native.DbError } {
+    native.value<u64>(sql"SELECT count(*) FROM title t WHERE ${awaiting_details(.None, now)}")?
+}
 /// Titles somebody has just asked for, of which only a number is known, or a name and a picture. `of`: one of them.
 pub fn beginnings(of: Option<core.TitleId>, now: u64) -> Vec<Due> needs { native.Db } fails { native.DbError } {
-    let which = if of is .Some(t) { sql"t.id = ${t.n}" } else { sql"NOT EXISTS (SELECT 1 FROM facts_retry l WHERE l.title = t.id AND l.at > $now)" }
-    let rows = native.rows<DueRow>(sql"SELECT t.id AS title, t.lead AS catalogue, 0 AS fetched FROM title t WHERE t.removed IS NULL AND t.lead <> '' AND $which AND NOT EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead AND f.due > 0) ORDER BY t.id LIMIT 20")?
+    let rows = native.rows<DueRow>(sql"SELECT t.id AS title, t.lead AS catalogue, 0 AS fetched FROM title t WHERE ${awaiting_details(of, now)} ORDER BY t.id LIMIT 20")?
     let out: Vec<Due> = []
     for r in rows { if title_record(core.TitleId { n: r.title })? is .Some(f) { out.push(Due { title: f.title.id, name: f.title.name.clone(), catalogue: r.catalogue.clone(), fetched: 0 }) } }
     out

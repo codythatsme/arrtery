@@ -59,6 +59,9 @@ pub fn first_day(m: &Model, l: &Theme, known: &Recognition, trouble: Option<El>,
             far.push(s.said.clone());
             far.extend(s.until.map(|at| format!("resumes {}", words::until(at, m.clock, now))));
         }
+        None if known.pending_titles > 0 => {
+            far.push(format!("Looking up details for {}", words::count(known.pending_titles as i64, "title")));
+        }
         None => far.extend(known.left_s.map(words::left)),
     }
     let resting = known.problem.as_ref().is_some_and(|s| s.cause == Cause::Paused);

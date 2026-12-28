@@ -43,13 +43,15 @@ test "what was just asked for is told from what is only due again" {
         let known = library()?
         let bare = ask_for(NewTitle { kind: .Film, lead: "tmdb", name: "", ids: pairs(["tmdb 5"]) }, .All, .None, NOW)?
         assert begun(NOW)? == [bare.n] && beginnings(.Some(known), NOW)?.is_empty()
+        assert pending_titles(NOW)? == 1
         // A name and a picture are only a beginning.
         let _ = keep_facts(bare, "tmdb", arrtery.Facts { name: arrtery.Name { kind: .Film, title: "Ember", year: .Some(2019) } }, false, NOW)?
-        assert begun(NOW)?.is_empty()
+        assert begun(NOW)?.is_empty() && pending_titles(NOW)? == 0
         ask_soon(bare)?
         assert begun(NOW)? == [bare.n]
         // Nobody answered. It is left in peace, but not by whoever has its video in hand.
         ask_later(bare, NOW + 60)?
+        assert pending_titles(NOW)? == 0 && pending_titles(NOW + 61)? == 1
         assert begun(NOW)?.is_empty() && beginnings(.Some(bare), NOW)?.len() == 1 && begun(NOW + 61)? == [bare.n]
     } }
 }
