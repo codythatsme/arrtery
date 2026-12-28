@@ -645,3 +645,124 @@ fn import_turns_on_dry_run_before_folders_and_applies_only_after_review() {
         })
     );
 }
+
+fn import_screen(name: &str) -> Runtime<Model> {
+    let scene = proof::scenes().into_iter().find(|s| s.name == name).unwrap();
+    let mut rt = scene.app().headless_runtime((PHONE.0, 2400.), Env::new(false, 1.));
+    scene.play(&mut rt);
+    rt
+}
+
+#[test]
+fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_folder_counts() {
+    let mut rt = import_screen("import-library");
+    see(&rt, "Tags on 1 show");
+    assert!(!sees(&rt, "downloader") && !sees(&rt, "blocklists"));
+    press_starting(&mut rt, "button", "Not imported");
+    see(&rt, "Also excluded if configured");
+    see(&rt, "blocklists");
+    press_starting(&mut rt, "button", "Not imported");
+    assert!(!sees(&rt, "blocklists"));
+    press(&mut rt, "radio", "Skip tracking");
+    see(&rt, "Tracking off");
+    assert!(!sees(&rt, "1 tracked"));
+    let mut rt = import_screen("import-exclusions");
+    see(&rt, "2 tracked · 1 untracked");
+    see(&rt, "1 film in other folders");
+    press(&mut rt, "radio", "/archive");
+    see(&rt, "1 film from Radarr");
+    see(&rt, "3 films in other folders");
+    see(&rt, "1 tracked · 0 untracked");
+}
+
+#[test]
+fn import_shows_each_quality_rule_and_changes_the_pause_only_for_the_selected_preference() {
+    let mut rt = import_screen("import-rules");
+    see(&rt, "WEB releases only · Custom format rules");
+    see(&rt, "Downloads paused for 1 show");
+    press_starting(&mut rt, "switch", "Use resolution only");
+    assert!(!sees(&rt, "Downloads paused for"));
+    see(&rt, "These rules won’t apply");
+    press_starting(&mut rt, "switch", "Use resolution only");
+    see(&rt, "Downloads paused for 1 show");
+    press_starting(&mut rt, "switch", "Use Sonarr preferences");
+    see(&rt, "Library defaults apply");
+    see(&rt, "Downloads won’t pause");
+    assert!(!sees(&rt, "Downloads paused for"));
+    let rt = import_screen("import-film-rules");
+    for resolution in ["SD only", "720p only", "1080p only", "4K only"] {
+        see(&rt, resolution);
+    }
+}
+
+#[test]
+fn import_keeps_disabled_sites_separate_from_unticked_sites_and_downloader_settings() {
+    let mut rt = import_screen("import-sites");
+    see(&rt, "1 site · Disabled");
+    see(&rt, "Prowlarr API key");
+    press_starting(&mut rt, "switch", "Northern Lights");
+    see(&rt, "No sites selected");
+    see(&rt, "1 site left off");
+    see(&rt, "1 site · Disabled");
+    assert!(!sees(&rt, "Prowlarr API key"));
+    let mut rt = import_screen("import-downloader");
+    see(&rt, "1 downloader in Sonarr · Disabled");
+    see(&rt, "saved API key");
+    assert!(!sees(&rt, "1 site"));
+    type_into(&mut rt, "host-link-Sonarr-0", "media.example");
+    see(&rt, "New address, new API key");
+    assert!(!sees(&rt, "saved API key"));
+}
+
+#[test]
+fn import_details_follow_tracking_choices_and_exclude_unconfirmed_connections() {
+    let mut rt = import_screen("import-tracking");
+    see(&rt, "New seasons for 1 show");
+    see(&rt, "1 episode exception");
+    press_starting(&mut rt, "switch", "Follow upcoming releases");
+    see(&rt, "Upcoming episodes off");
+    assert!(!sees(&rt, "New seasons for 1 show"));
+    rt.update(|m, _| m.setup_open(Step::Done));
+    settle(&mut rt);
+    press(&mut rt, "button", "Keep tracking choices");
+    press_starting(&mut rt, "button", "Import details");
+    see(&rt, "Upcoming episodes off");
+    see(&rt, "3 older releases left off");
+    assert!(!sees(&rt, "Prowlarr") && !sees(&rt, "SABnzbd"));
+    press(&mut rt, "button", "Back to review");
+    see(&rt, "Open in dry run");
+    let mut rt = import_screen("import-ready");
+    press_starting(&mut rt, "button", "Import details");
+    see(&rt, "Northern Lights");
+    see(&rt, "SABnzbd from Sonarr");
+    see(&rt, "1 show · 1080p only");
+    see(&rt, "Downloads paused for 1 show");
+}
+
+#[test]
+fn import_discards_a_hidden_replacement_when_the_downloader_returns_to_its_original_address() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Downloader, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("PUT /api/dry-run", Says::File("dry-run.on.json")),
+        ("POST /api/setup/import", Says::File("import.json")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Import from Sonarr");
+    type_into(&mut rt, "address", "media.example:8989");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    press_starting(&mut rt, "switch", "SABnzbd");
+    type_into(&mut rt, "host-link-Sonarr-0", "media.example");
+    type_into(&mut rt, "secret-link-Sonarr-0", "unused");
+    clear(&mut rt, "host-link-Sonarr-0");
+    see(&rt, "saved API key");
+    press(&mut rt, "button", "Use downloader");
+    rt.update(|m, _| m.setup_open(Step::Done));
+    settle(&mut rt);
+    press(&mut rt, "button", "Open in dry run");
+    let applies = sent(&stage, Method::Post).into_iter().filter(|a| a.path == "/api/setup/import").collect::<Vec<_>>();
+    assert_eq!(applies.len(), 2);
+    let link = &applies[1].body.as_ref().unwrap()["choices"][0]["links"][0];
+    assert!(link["address"] == "" && link["key"] == "");
+}
