@@ -67,7 +67,11 @@ fn fields(l: &Theme, app: App, i: usize, x: &ImportLink, edit: &Link, editing: b
             "Password".to_owned()
         };
         let field = Field::new(format!("secret-{id}"), label, &edit.key).secret(false);
-        let field = if site { field.help("Use the key from your account on this site, or turn the site off.") } else { field };
+        let field = if site {
+            field.help("Prowlarr didn’t share this key. Copy it from your site account or turn this site off.")
+        } else {
+            field
+        };
         body =
             body.child(field.build(l, move |m| m.setup.imports.books.get_mut(&app)?.links.get_mut(i).map(|x| &mut x.key), |_, _| {}, None));
     }

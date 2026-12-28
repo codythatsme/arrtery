@@ -532,9 +532,11 @@ pub fn connections(m: &Model, l: &Theme, role: Role) -> Option<El> {
         for app in [App::Sonarr, App::Radarr] {
             if let Some(b) = s.books.get(&app) {
                 if b.preview.links.is_empty() && b.preview.omissions.iter().any(|o| o.kind == "downloader") {
-                    choices.push(link(l, &format!("skipped-{app:?}"), &format!("Skipped downloaders in {}", app.name()), "", |m| {
-                        set_screen(m, Screen::Downloader)
-                    }));
+                    choices.push(
+                        setup::choice(l, &icons::EXCLUDED, &format!("Skipped downloaders in {}", app.name()), "")
+                            .key(format!("skipped-{app:?}"))
+                            .on_press(|m: &mut Model| set_screen(m, Screen::Downloader)),
+                    );
                 }
                 for (i, x) in b.preview.links.iter().enumerate() {
                     if !seen.insert((&x.part, &x.address, &x.user)) {
@@ -547,25 +549,23 @@ pub fn connections(m: &Model, l: &Theme, role: Role) -> Option<El> {
                         .map(|(a, _)| a.name())
                         .collect::<Vec<_>>()
                         .join(" and ");
-                    choices.push(link(
-                        l,
-                        &format!("client-{app:?}-{i}"),
-                        &format!("Use {}", x.name),
-                        &format!("From {who} · {}", x.address),
-                        move |m| {
-                            for b in m.setup.imports.books.values_mut() {
-                                for (j, l) in b.links.iter_mut().enumerate() {
-                                    if b.preview.links[j].part != "torznab" && b.preview.links[j].part != "newznab" {
-                                        l.selected = false;
+                    choices.push(
+                        setup::choice(l, &icons::FETCH, &format!("Use {}", x.name), &format!("From {who} · {}", x.address))
+                            .key(format!("client-{app:?}-{i}"))
+                            .on_press(move |m: &mut Model| {
+                                for b in m.setup.imports.books.values_mut() {
+                                    for (j, l) in b.links.iter_mut().enumerate() {
+                                        if b.preview.links[j].part != "torznab" && b.preview.links[j].part != "newznab" {
+                                            l.selected = false;
+                                        }
                                     }
                                 }
-                            }
-                            if let Some(b) = m.setup.imports.books.get_mut(&app) {
-                                b.links[i].selected = true;
-                            }
-                            set_screen(m, Screen::Downloader);
-                        },
-                    ));
+                                if let Some(b) = m.setup.imports.books.get_mut(&app) {
+                                    b.links[i].selected = true;
+                                }
+                                set_screen(m, Screen::Downloader);
+                            }),
+                    );
                 }
             } else {
                 choices.push(import_choice(l, app, &format!("Import from {}", app.name()), "Downloader settings"));
@@ -577,31 +577,24 @@ pub fn connections(m: &Model, l: &Theme, role: Role) -> Option<El> {
 }
 pub fn quality(m: &Model, l: &Theme) -> El {
     let s = &m.setup.imports;
-    let mut body = col().w_full().gap(6.);
+    let mut body = col().w_full().gap(10.);
     for app in [App::Sonarr, App::Radarr] {
         if m.folder(app.kind()).is_none() {
             continue;
         }
-        let mut detail = String::new();
-        if let Some(b) = s.books.get(&app).filter(|b| b.accepted && b.quality) {
-            detail = b.count(app);
-            let mut paused = 0;
-            let mut names = BTreeSet::new();
-            for t in b.titles().filter(|t| b.held(t)) {
-                names.insert(profile_name(t));
-                paused += 1;
-            }
-            if paused > 0 {
-                let extra = names.len().saturating_sub(3);
-                let shown = names.into_iter().take(3).collect::<Vec<_>>().join(", ");
-                detail.push_str(&format!(" · {paused} paused\nReview {shown}"));
-                if extra > 0 {
-                    detail.push_str(&format!(" and {extra} more"));
-                }
-            }
+        if let Some(b) = s.books.get(&app).filter(|b| b.accepted) {
+            let label = format!("{} preferences", app.name());
+            let detail = if !b.quality {
+                format!("Library defaults for {}", b.count(app))
+            } else if let Some(hold) = b.download_hold(app) {
+                format!("{hold}\nSome quality rules can’t be imported.")
+            } else {
+                b.count(app)
+            };
+            body = body.child(import_choice(l, app, &label, &detail));
+        } else {
+            body = body.child(import_choice(l, app, &format!("Import from {}", app.name()), "Quality profiles"));
         }
-        let label = if detail.is_empty() { format!("Import from {}", app.name()) } else { format!("{} preferences", app.name()) };
-        body = body.child(link(l, app.name(), &label, &detail, move |m| enter(m, app)));
     }
     body.child(l.small("Defaults apply to titles without individual preferences."))
 }
@@ -629,15 +622,10 @@ pub fn summary(m: &Model, l: &Theme) -> El {
             if !b.accepted {
                 continue;
             }
-            let held = b.titles().filter(|t| b.held(t)).count();
-            if held > 0 {
-                body = body.child(link(
-                    l,
-                    &format!("rules-{app:?}"),
-                    "Review quality rules",
-                    &format!("{} · {held} paused", app.name()),
-                    move |m| set_screen(m, Screen::Rules(app)),
-                ));
+            if let Some(hold) = b.download_hold(app) {
+                body = body.child(link(l, &format!("rules-{app:?}"), &format!("Review {} rules", app.name()), &hold, move |m| {
+                    set_screen(m, Screen::Rules(app))
+                }));
             }
         }
         if s.tracked() {
@@ -860,7 +848,7 @@ fn rules(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
         }
     }));
     body = body.child(review::quality(&m.setup.imports, l, app, b)).child(l.small("File size uses your chosen default."));
-    panel("Quality rules", body, action(l, "Keep choices", false, m.draft.busy, |m| set_screen(m, Screen::Closed)))
+    panel(&format!("{} quality", app.name()), body, action(l, "Keep choices", false, m.draft.busy, |m| set_screen(m, Screen::Closed)))
 }
 fn tracking(m: &Model, l: &Theme) -> Page {
     let mut body = stack();
@@ -1170,5 +1158,25 @@ pub fn example_edit(m: &mut Model, screen: Screen) {
         let b = s.books.get_mut(&App::Prowlarr).unwrap();
         b.preview.links[0].needs_key = true;
         b.links[2].selected = false;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn example_profiles(m: &mut Model) {
+    example(m, Screen::Rules(App::Sonarr));
+    let preview = &mut m.setup.imports.books.get_mut(&App::Sonarr).unwrap().preview;
+    for (id, name, warnings) in
+        [(4, "Cinema HD", vec!["Custom format rules"]), (5, "Standard", vec![]), (6, "Archive", vec!["No matching quality"])]
+    {
+        let mut show = preview.titles[0].clone();
+        show.id = id;
+        show.profile_id = id;
+        show.profile = name.into();
+        show.warnings = warnings.into_iter().map(String::from).collect();
+        if id == 6 {
+            show.allowed.clear();
+            show.resolution.clear();
+        }
+        preview.titles.push(show);
     }
 }

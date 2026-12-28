@@ -803,14 +803,14 @@ fn import_discovery_can_be_cancelled_without_entering_credentials() {
 }
 
 #[test]
-fn import_quality_names_the_affected_profile_on_the_quality_step() {
+fn import_quality_explains_which_downloads_are_paused() {
     let mut rt = import_screen("import-quality");
-    see(&rt, "Review Web HD");
+    see(&rt, "New downloads paused for 1 show");
     press_starting(&mut rt, "button", "Sonarr preferences");
-    see(&rt, "Unmatched rules");
-    press_starting(&mut rt, "switch", "Use resolution only");
+    see(&rt, "Web HD · 1 show");
+    press_starting(&mut rt, "switch", "Allow downloads");
     press(&mut rt, "button", "Keep choices");
-    assert!(!sees(&rt, "Review Web HD"));
+    assert!(!sees(&rt, "New downloads paused for 1 show"));
 }
 
 #[test]
@@ -949,10 +949,10 @@ fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_f
     see(&rt, "Harbour Lights");
     see(&rt, "Tags on 1 show");
     assert!(!sees(&rt, "downloader") && !sees(&rt, "blocklists"));
-    press(&mut rt, "button", "Other settings left in Sonarr");
+    press(&mut rt, "button", "Other settings not imported");
     see(&rt, "Excluded if configured");
     see(&rt, "blocklists");
-    press(&mut rt, "button", "Other settings left in Sonarr");
+    press(&mut rt, "button", "Other settings not imported");
     assert!(!sees(&rt, "blocklists"));
     press(&mut rt, "radio", "Skip tracking");
     see(&rt, "Tracking off");
@@ -970,25 +970,43 @@ fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_f
 fn import_shows_each_quality_rule_and_changes_the_pause_only_for_the_selected_preference() {
     let mut rt = import_screen("import-rules");
     see(&rt, "Web HD · 1 show");
+    see(&rt, "Ignore the WEB-only restriction and custom format scores.");
+    assert!(!sees(&rt, "Minimum score"));
+    press(&mut rt, "button", "Show skipped rules");
     see(&rt, "Minimum score · 50");
     see(&rt, "Dual audio · 100");
     see(&rt, "Hardcoded subtitles · -500");
     see(&rt, "WEB releases only");
     see(&rt, "Custom format rules");
-    see(&rt, "Downloads paused for 1 show");
-    press_starting(&mut rt, "switch", "Use resolution only");
-    assert!(!sees(&rt, "Downloads paused for"));
-    see(&rt, "These rules won’t apply");
-    press_starting(&mut rt, "switch", "Use resolution only");
-    see(&rt, "Downloads paused for 1 show");
+    see(&rt, "New downloads paused for 1 show");
+    press_starting(&mut rt, "switch", "Allow downloads");
+    assert!(!sees(&rt, "New downloads paused for"));
+    see(&rt, "Ignoring the WEB-only restriction and custom format scores.");
+    press_starting(&mut rt, "switch", "Allow downloads");
+    see(&rt, "New downloads paused for 1 show");
     press_starting(&mut rt, "switch", "Use Sonarr preferences");
     see(&rt, "Library defaults apply");
-    see(&rt, "Downloads won’t pause");
-    assert!(!sees(&rt, "Downloads paused for"));
+    see(&rt, "rules won’t block downloads");
+    assert!(!sees(&rt, "New downloads paused for"));
     let rt = import_screen("import-film-rules");
     for resolution in ["SD only", "720p only", "1080p only", "4K only"] {
         see(&rt, resolution);
     }
+}
+
+#[test]
+fn import_download_permission_applies_only_to_the_selected_group_with_a_known_resolution() {
+    let mut rt = import_screen("import-mixed-rules");
+    see(&rt, "New downloads paused for 3 of 4 shows");
+    see(&rt, "No matching resolution");
+    press_starting(&mut rt, "switch", "Allow downloads Ignore custom format scores");
+    see(&rt, "New downloads paused for 2 of 4 shows");
+    see(&rt, "Ignoring custom format scores.");
+    see(&rt, "Ignore the WEB-only restriction and custom format scores.");
+    press_starting(&mut rt, "switch", "Allow downloads Ignore the WEB-only restriction");
+    see(&rt, "New downloads paused for 1 of 4 shows");
+    press(&mut rt, "button", "Keep choices");
+    see(&rt, "New downloads paused for 1 of 4 shows");
 }
 
 #[test]
@@ -1047,7 +1065,7 @@ fn import_keeps_disabled_sites_separate_from_unticked_sites_and_downloader_setti
     see(&rt, "Disabled in Prowlarr");
     see(&rt, "Use 2 sites");
     assert!(!sees(&rt, "Cookies"));
-    press(&mut rt, "button", "Other settings left in Prowlarr");
+    press(&mut rt, "button", "Other settings not imported");
     see(&rt, "Cookies and proxy settings");
     let mut rt = import_screen("import-sites-edit");
     see(&rt, "Northern Lights API key");
@@ -1099,7 +1117,7 @@ fn import_details_follow_tracking_choices_and_exclude_unconfirmed_connections() 
     see(&rt, "Direct search sites");
     see(&rt, "SABnzbd from Sonarr");
     see(&rt, "1080p only");
-    see(&rt, "Downloads paused for 1 show");
+    see(&rt, "New downloads paused for 1 show");
 }
 
 #[test]
