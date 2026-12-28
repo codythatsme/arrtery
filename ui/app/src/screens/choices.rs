@@ -197,6 +197,7 @@ impl Model {
             m.draft.busy = false;
             match reply {
                 Ok(folders) => {
+                    m.setup.imports.folder_changed(&folders);
                     m.folders.value = Some(folders);
                     if let Some(known) = &mut m.recognition.value {
                         // What it asked about one of them was about the folder it was.
@@ -298,6 +299,7 @@ pub fn folders(m: &Model, l: &Theme) -> El {
         let action = if folder.is_some() { "Change" } else { "Choose" };
         let change = Button::new(format!("pick-{words}"), action, Loud::Soft)
             .small()
+            .off(matches!(m.setup.imports.screen, super::imports::Screen::Connect(_)))
             .label(format!("{action} the folder for {}", words.to_lowercase()))
             .go(l, move |m: &mut Model| m.pick(kind, None));
         let mut whole = col().key(words).w_full().gap(10.0).py(16.0).child(
@@ -310,7 +312,7 @@ pub fn folders(m: &Model, l: &Theme) -> El {
                 .child(change),
         );
         if m.setup.at == Some(Step::Folders) {
-            whole = whole.child(super::imports::folder_link(m, l, kind));
+            whole = whole.child(super::imports::folder_import(m, l, kind));
         }
         let field = if kind == Kind::Show { "tv" } else { "films" };
         if let Some(why) = m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)) {
