@@ -51,5 +51,5 @@
 | --- | --- | --- |
 | Show the address and key prompt in Folders after discovery | A separate connection page, or a success tick after a ping | Discovery cannot establish permission to read the library. Show a tick once the preview is accepted. |
 | Use the imported folder by default and offer Change | Always ask for the path or assume identical mounts | Common setups need no typing. A different mount and a rejected path remain recoverable. |
-| Show three affected profile names on Quality and all groups in preferences | Totals only, or every rule on the first screen | The owner can identify a profile quickly. Larger score lists expand on demand. |
+| Show how many titles have new downloads paused on Quality | List profile names or every rule on the first screen | The owner can see what is paused and why. Preferences show the resolutions each group keeps and the rules it would lose. |
 | Keep the subtitle form visible after connection | Replace it with a separate success page or advance automatically | An owner can check the account and edit it. A change requires a fresh connection check. |
