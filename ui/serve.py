@@ -71,6 +71,9 @@ class MockServer:
         self.suggestions = example("suggestions.json")["suggestions"]
         self.questions = [] if fresh else example("questions.json")["questions"]
         self.cards = example("titles.json")
+        self.tags = {t["id"]: t["name"] for t in example("tags.json")["tags"]}
+        self.next_tag = max(self.tags, default=0) + 1
+        self.assigned = {p["id"]: {t["id"] for t in p["tags"]} for p in (example("title.json"), example("title.film.json"))}
         self.unclear = [] if not fresh else example("recognition.first.json")["unclear"]
         self.day_one = None
         self.knocks = 0
@@ -82,6 +85,20 @@ class MockServer:
     def tell(self, *what):
         for ear in list(self.ears):
             ear.put(json.dumps({"what": what}))
+
+    def tag_named(self, name):
+        for number, label in self.tags.items():
+            if label.lower() == name.lower():
+                return number
+        return None
+
+    def add_tag(self, name):
+        number = self.tag_named(name)
+        if number is None:
+            number = self.next_tag
+            self.next_tag += 1
+            self.tags[number] = name
+        return number
 
     def begin_day_one(self):
         """Everything in the folders is recognised, a few more each second."""
@@ -357,6 +374,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if way == "PUT":
                 w.languages = ask
             return self.json(w.languages)
+        if bits[0] == "tags":
+            if way == "GET":
+                return self.json({"tags": [dict(id=i, name=w.tags[i], titles=sum(i in ids for ids in w.assigned.values()))
+                                           for i in sorted(w.tags, key=lambda i: w.tags[i].lower())]})
+            tag = int(bits[1]) if len(bits) > 1 else None
+            if tag is not None and tag not in w.tags:
+                return self.refuse(404, "nothing", "Tag no longer available. Refresh the list and try again.")
+            if way == "DELETE":
+                w.tags.pop(tag, None)
+                for ids in w.assigned.values():
+                    ids.discard(tag)
+            else:
+                name = ask["name"].strip()
+                if not name or len(name.encode()) > 160 or len(name.splitlines()) != 1:
+                    return self.refuse(400, "bad_input", "Enter a shorter name on one line.", "name")
+                existing = w.tag_named(name)
+                if existing is not None and existing != tag:
+                    return self.refuse(400, "bad_input", "That tag already exists. Choose another name.", "name")
+                if tag is None:
+                    w.add_tag(name)
+                else:
+                    w.tags[tag] = name
+            w.tell("tags")
+            return self.json({})
         if bits == ["titles"] and way == "POST":
             new = next(f for f in w.find("", None) if f["ids"] == ask["ids"])
             card = dict(w.cards["titles"][0], id=900 + len(w.cards["titles"]), status="wanted", said="Searching", here=0, **{k: new[k] for k in ("kind", "title", "year", "poster")})
@@ -367,20 +408,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             page = json.loads(json.dumps(w.cards))
             words = query.get("words", "").lower()
             page["titles"] = [t for t in page["titles"] if query.get("kind") in (None, t["kind"]) and words in t["title"].lower()]
+            if "tag" in query:
+                page["titles"] = [t for t in page["titles"] if int(query["tag"]) in w.assigned.get(t["id"], ())]
+                page.update(unknown=0, unnamed=[])
             if "after" in query:
                 page["titles"] = []
             if query.get("status") == "missing":
                 page["titles"] = [t for t in page["titles"] if t["status"] in ("wanted", "ordered", "fetching", "filing")]
             if "sort" in query:
                 page["titles"].sort(key=lambda t: -t[query["sort"]] if query["sort"] == "added" else t["year"])
-            if words or "kind" in query or "after" in query or "status" in query:
+            if words or "kind" in query or "after" in query or "status" in query or "tag" in query:
                 page.update(total=len(page["titles"]), here=sum(t["here"] > 0 for t in page["titles"]), next=None)
             return self.json(page)
         if bits[0] == "titles" and way == "DELETE":
+            w.assigned.pop(int(bits[1]), None)
             w.cards["titles"] = [c for c in w.cards["titles"] if str(c["id"]) != bits[1]]
             w.cards["total"] -= 1
+            w.tell("tags", "titles")
             return self.json({})
         if bits[0] == "titles" and way != "GET":
+            if bits[2] == "tags":
+                if any(i not in w.tags for i in ask["tags"]):
+                    return self.refuse(404, "nothing", "Tag no longer available. Refresh the list and try again.")
+                w.assigned[int(bits[1])] = set(ask["tags"]) | {w.add_tag(name) for name in ask["create"]}
+                w.tell("tags")
             if bits[2] == "match":
                 w.sure = w.sure or bits[1] != "24"
                 w.settled.update(a["name"] for a in ask.get("all", [ask]))
@@ -390,6 +441,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             new = card and card["id"] >= 900
             page = example("title.film.json" if bits[1] == "14" else "title.wanted.json" if bits[1] == "31" or new and card["kind"] == "film" else "title.unsure.json" if bits[1] == "24" else "title.json")
             page["unsure"] = w.still_unsure(page)
+            page["tags"] = [dict(id=i, name=w.tags[i]) for i in sorted(w.assigned.get(int(bits[1]), ()), key=lambda i: w.tags[i].lower())]
             if card:
                 page.update({k: card[k] for k in ("id", "title", "year", "poster")})
             if new:
