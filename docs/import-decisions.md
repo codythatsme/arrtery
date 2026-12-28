@@ -30,7 +30,12 @@
 | --- | --- | --- |
 | Show what transfers and the important omissions at each choice, with more detail on demand | A full settings checklist, a separate wizard or only a final warning | The consequence is visible while the choice can still be changed. |
 | Separate observed differences from a short list of settings to check | Guess which settings the owner changed or read every settings endpoint | The preview can establish what is present without knowing the original defaults. |
-| Count skipped items by kind and first blocking reason | One total across a source, or a row for every skipped item | Counts stay relevant to the current step and never include names or configuration values from rejected items. |
+| Group skipped items by their first blocking reason and list names beneath it | Counts alone, an explanation under each row, or a warning panel above the choices | People can identify each missing item without reading the same explanation repeatedly. |
+| Fall back to the source ID for unsafe names | Omit the item entirely or show the original name | The count remains accurate without displaying credentials or malformed text. |
+| Show six names in long groups, then pages of 25 | Render every title, or show only a count | A short preview leaves room for exclusions. Paging keeps the rest available even for very large libraries. |
+| Keep a missing site key visible in the review and put optional changes under Edit selection | Always show the switches and every field, or hide all fields in a separate editor | People can resolve a required field without opening the editor. |
+| Separate sites switched off during setup from disabled sites in Prowlarr | Merge both into a disabled group | Only the first group can be turned back on here. |
+| Offer manual setup when every connection is excluded | Leave a disabled confirmation button with a zero count | The reasons stay visible and the next action works. |
 | Show every detected restriction on a profile together | Show one warning at a time or repeat warnings per title | An owner can see all the rules that would be relaxed before accepting a simpler choice. |
 | Make Import details optional on Ready | Require a separate confirmation step or show every detail on Ready | A combined review is available without lengthening the normal setup flow. |
 | Use Skip tracking and Include tracking | Call the first choice Titles only or turn off all quality preferences with tracking | Quality remains an independent choice for each library. |
@@ -38,7 +43,7 @@
 | Keep a different local folder when the original folder changes | Always copy the new source path or clear the local field | The server can have a different mount point. Both paths appear together in the review. |
 | Name the downloader settings and say whether a fresh login is needed | Show the credential or label every connection as ready | The owner can check what will be saved without exposing a secret or implying the login was tested. |
 | Discard a hidden replacement login when confirming the original address | Keep the last typed value even after hiding its field | The submitted settings must agree with the review. A masked source login still requires a replacement. |
-| Group identical resolution choices in the final review | Show a toggle per resolution, list every title or give only a total | Up to four groups fit the common SD through 4K choices. Larger mixes get a count, with the full breakdown in Quality. |
+| Show resolutions under the profile name and identify unsupported rules separately | Label the whole profile as skipped or group only by resolution | The same profile can supply a usable resolution while its source or scoring rules need review. |
 
 ## Walkthrough revisions
 
