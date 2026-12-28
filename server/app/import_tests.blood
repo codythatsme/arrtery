@@ -1,5 +1,17 @@
 namespace app
 
+test "import tags resolve once per source and skip unsafe or ambiguous labels without changing quality" {
+    let entries = std.json.decode<Vec<std.json.Value>>(r#"[{"id":1,"label":" Weekend "},{"id":2,"label":"weekend"},{"id":3,"label":"Split\nline"},{"id":4,"label":"mock-source"},{"id":5,"label":"https://example.com/"},{"id":6,"label":"One"},{"id":6,"label":"Two"},{"id":7,"label":23}]"#)?
+    let labels = source_tags(entries, "mock-source")
+    let a = Imported { preview: ImportPreview { roots: ["/films"] } }
+    let v = std.json.decode<std.json.Value>(r#"{"id":1,"title":"Tide","tmdbId":4,"rootFolderPath":"/films","tags":[1,2,1,3,4,5,6,7,8,null,-1]}"#)?
+    a.add_title(v, [], [], .Film, 0, "", labels)?
+    assert a.shows[0].tags == ["Weekend"] && a.preview.titles[0].tagged && a.preview.titles[0].skipped_tags
+    assert a.preview.titles[0].warnings == ["Profile not found"] && !std.json.encode(a.preview).contains("Weekend")
+    a.add_title(v, [], [], .Film, 0, "", Map.new())?
+    assert !a.preview.titles[1].tagged && a.preview.titles[1].skipped_tags && a.shows[1].tags.is_empty()
+}
+
 test "import keeps individual film resolutions including SD and pauses unmatched rules" {
     let p = std.json.decode<std.json.Value>(r#"{"name":"Compact","items":[{"allowed":false,"quality":{"resolution":2160}},{"allowed":true,"items":[{"quality":{"resolution":480,"source":"webdl"}},{"quality":{"resolution":720,"source":"webrip"}}]}]}"#)?
     let row = ImportSummary { id: 1, name: "Tide", root: "/films", monitored: true, future: false }
@@ -28,7 +40,7 @@ test "import preserves every detected rule when release dates and quality differ
     let a = Imported { preview: ImportPreview { roots: ["/films"] } }
     let v = std.json.decode<std.json.Value>(r#"{"id":1,"title":"Tide","tmdbId":4,"rootFolderPath":"/films","monitored":true,"tags":[9],"qualityProfileId":1,"minimumAvailability":"announced"}"#)?
     let p = std.json.decode<std.json.Value>(r#"{"id":1,"items":[{"allowed":true,"quality":{"resolution":720,"source":"webdl"}},{"allowed":true,"quality":{"resolution":999}},{"allowed":true,"quality":{"resolution":999}}],"upgradeAllowed":true,"cutoff":1,"formatItems":[{"score":-5}],"language":{"name":"French"}}"#)?
-    a.add_title(v, [], [p], .Film, 0, "mock-source")?
+    a.add_title(v, [], [p], .Film, 0, "mock-source", source_tags(std.json.decode<Vec<std.json.Value>>(r#"[{"id":9,"label":"Beach"}]"#)?, ""))?
     let .Some(row) = a.preview.titles.get_view(0) else {
         assert false
         return
@@ -45,7 +57,7 @@ test "import identifies unmatched custom formats and cutoff once for a shared pr
     let p = std.json.decode<std.json.Value>(r#"{"id":7,"name":"Festival HD","items":[{"allowed":true,"quality":{"id":3,"name":"HD disc","resolution":1080,"source":"bluray"}}],"upgradeAllowed":true,"cutoff":3,"minFormatScore":50,"formatItems":[{"name":"Dual audio","score":100},{"name":"Unused","score":0},{"format":8,"score":-500}]}"#)?
     for id in [1u64, 2] {
         let v = std.json.decode<std.json.Value>("{\"id\":$id,\"title\":\"Wave $id\",\"tmdbId\":$id,\"rootFolderPath\":\"/films\",\"qualityProfileId\":7}")?
-        a.add_title(v, [], [p.clone()], .Film, 0, "mock-source")?
+        a.add_title(v, [], [p.clone()], .Film, 0, "mock-source", Map.new())?
     }
     assert a.preview.titles.len() == 2 && a.preview.profiles.len() == 1
     assert a.preview.titles.all({ t => t.profile == "Festival HD" && t.profile_id == 7 && t.warnings.contains("Custom format rules") })
@@ -57,7 +69,7 @@ test "import groups excluded names by the first reason without revealing rejecte
     let entries = std.json.decode<Vec<std.json.Value>>(r#"[{"name":"Shore","enable":false,"tags":[3],"fields":[{"name":"password","value":"private-value"}]},{"id":6,"name":"copy private-value","fields":[{"name":"password","value":"private-value"}]},{"name":"Inlet","enable":true,"tags":[2]},{"enable":true,"implementation":"Unknown"}]"#)?
     a.clients(entries, "mock-source")
     let title = std.json.decode<std.json.Value>(r#"{"id":5,"title":"Still Water","rootFolderPath":"/films"}"#)?
-    a.add_title(title, [], [], .Film, 0, "mock-source")?
+    a.add_title(title, [], [], .Film, 0, "mock-source", Map.new())?
     assert a.preview.omissions.len() == 4
     assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Disabled" && x.names == ["Shore", "Downloader #6"] })
     assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Restricted by tags" && x.names == ["Inlet"] })

@@ -33,6 +33,7 @@ namespace app
     allowed: Vec<str> = []
     warnings: Vec<str> = []
     tagged: bool = false
+    skipped_tags: bool = false
 }
 @derive(std.Json) struct ImportSeason { number: u32, monitored: bool, episodes: u64 = 0, exceptions: u64 = 0 }
 @derive(std.Json) struct ImportLink { part: str, address: str, name: str, user: str = "", needs_key: bool = false, category: str = "" }
@@ -195,7 +196,21 @@ fn past(day: str, now: u64) -> bool {
     n < (now / 86_400).to_i64()
 }
 
-fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std.json.Value>, profiles: Vec<std.json.Value>, kind: arrtery.Kind, now: u64, source_key: str) -> () fails { ApiError } {
+/// IDs belong to one source only. An ambiguous ID cannot identify a tag.
+fn source_tags(entries: Vec<std.json.Value>, key: str) -> Map<u64, str> {
+    let names: Map<u64, str> = Map.new()
+    for entry in entries {
+        let id = field_n(entry, "id")
+        if id == 0 { continue }
+        let name = if entry.get_view("label") is .Some(label) { tag_name(label.as_str() ?? "") ?? "" } else { "" }
+        if names.contains(id) || name.contains("://") || name.contains("@") || name.contains("=") || (!key.is_empty() && name.contains(key)) {
+            names.insert(id, "")
+        } else { names.insert(id, name) }
+    }
+    names
+}
+
+fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std.json.Value>, profiles: Vec<std.json.Value>, kind: arrtery.Kind, now: u64, source_key: str, labels: Map<u64, str>) -> () fails { ApiError } {
     let id = field_n(v, "id")
     let name = field_text(v, "title")
     let path = field_text(v, "path")
@@ -216,7 +231,21 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
     }
     let monitored = field_on(v, "monitored")
     let future = kind == .Show && monitored && field_text(v, "monitorNewItems") == "all"
-    let row = ImportSummary { id, name: name.clone(), root, monitored, future, tagged: !field_list(v, "tags").is_empty() }
+    let row = ImportSummary { id, name: name.clone(), root, monitored, future }
+    let tags: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    if v.get_view("tags") is .Some(ids) {
+        row.skipped_tags = !ids.is_array()
+        if ids.is_array() { for i in 0..ids.len() {
+            let tag = ids.at_view(i) ?? continue
+            let label = labels.get_cloned(tag.as_u64() ?? 0) ?? ""
+            if label.is_empty() { row.skipped_tags = true; continue }
+            if !seen.insert(std.text.lower(label)) { continue }
+            if tags.len() == TAGS_PER_TITLE { row.skipped_tags = true; break }
+            tags.push(label)
+        } }
+    }
+    row.tagged = !tags.is_empty()
     let profile = field_n(v, "qualityProfileId")
     row.profile_id = profile
     if profile > 0 && profiles.find({ p => field_n(p, "id") == profile }) is .Some(p) {
@@ -283,7 +312,7 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
     let year = field_n(v, "year")
     let title = store.NewTitle { kind, lead: catalogue_of(kind), name, ids, year: if year >= 1800 && year < 10000 { .Some(year.to_u32()) } else { .None } }
     let choice: Option<core.Choice> = if core.Resolution.from_text(row.resolution) is .Some(resolution) { .Some(core.Choice { resolution, size: .Standard }) } else { .None }
-    result.shows.push(store.ImportTitle { name: title, selection: .Some(s), choice, allowed: row.allowed.clone(), hold: std.text.join(row.warnings, " · ") })
+    result.shows.push(store.ImportTitle { name: title, tags, selection: .Some(s), choice, allowed: row.allowed.clone(), hold: std.text.join(row.warnings, " · ") })
     result.preview.titles.push(row)
 }
 
@@ -452,6 +481,9 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
     let profiles = s.read("qualityprofile")?
     let titles = s.read(if kind == .Show { "series" } else { "movie" })?
     if titles.len() > 20_000 { fail bad("address", "This library is too large to import in one pass.") }
+    // A failed tag lookup leaves the titles available and their missing labels visible in the review.
+    let tagged = titles.any({ t => t.get_view("tags") is .Some(ids) && ids.is_array() && ids.len() > 0 })
+    let labels = source_tags(if tagged { s.read("tag") ?? [] } else { [] }, s.key)
     let now = Now.seconds()
     let count = 0u64
     let total = 0u64
@@ -464,7 +496,7 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         let episodes = if kind == .Show { s.read("episode?seriesId=$id")? } else { [] }
         total += episodes.len()
         if total > 250_000 { fail bad("address", "Too many episodes to import in one pass.") }
-        out.add_title(v, episodes, profiles, kind, now, s.key)?
+        out.add_title(v, episodes, profiles, kind, now, s.key, labels)?
         count += 1
     }
     out.clients(s.read("downloadclient")?, s.key)
