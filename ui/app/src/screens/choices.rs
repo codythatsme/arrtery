@@ -4,7 +4,7 @@ use super::page::{Page, missing};
 use crate::api::Failure;
 use crate::api::asks::{self, Answer, Word};
 use crate::api::types::*;
-use crate::form::Maybe;
+use crate::form::{Maybe, switch};
 use crate::model::{Corner, Model, Route, Slot, to_field};
 use crate::theme::parts::{Button, Field, Loud, chip, chips, hair, leads, notice, sign};
 use crate::theme::{Theme, icons, type_};
@@ -21,6 +21,8 @@ pub struct Draft {
     /// What a new folder in there is to be called, while they type it.
     pub new_folder: Option<TextEdit>,
     pub quality: Option<(Choice, Choice)>,
+    pub exclude: Option<Exclusions>,
+    pub resume_scores: u64,
     pub languages: Option<Vec<String>>,
     /// The other things about subtitles: whom they are for, and which files.
     pub sdh: Option<Sdh>,
@@ -218,17 +220,30 @@ impl Model {
         self.draft.quality.or_else(|| self.quality.value.as_ref().map(|q| (q.tv, q.films)))
     }
 
+    pub fn quality_changed(&self) -> bool {
+        self.draft.resume_scores > 0
+            || self.draft.quality.is_some_and(|q| self.quality.value.as_ref().is_none_or(|saved| (saved.tv, saved.films) != q))
+            || self.draft.exclude.is_some_and(|e| self.quality.value.as_ref().is_none_or(|saved| saved.exclude != e))
+    }
+
     pub fn keep_quality(&mut self, then: Then) {
-        let Some((tv, films)) = self.chosen_quality() else { return };
+        if self.draft.busy {
+            return;
+        }
+        let (Some((tv, films)), Some(q)) = (self.chosen_quality(), self.quality.value.as_ref()) else { return };
+        let exclude = self.draft.exclude.unwrap_or(q.exclude);
         self.draft.busy = true;
         self.draft.wrong = None;
         let from = self.route.clone();
-        self.api.send(asks::set_quality(tv, films), move |m, reply, tx| {
+        self.api.send(asks::set_quality(tv, films, exclude, self.draft.resume_scores), move |m, reply, tx| {
             m.draft.busy = false;
             match reply {
                 Ok(quality) => {
                     m.quality.value = Some(quality);
                     if m.route == from {
+                        m.draft.quality = None;
+                        m.draft.exclude = None;
+                        m.draft.resume_scores = 0;
                         then(m, tx);
                     }
                 }
@@ -477,11 +492,69 @@ fn hours_in(free: u64, gb: f64) -> String {
 }
 
 /// Look and size for shows and for films, as what they cost.
+fn exclusions(m: &Model, l: &Theme, q: &Quality) -> El {
+    let e = m.draft.exclude.unwrap_or(q.exclude);
+    col()
+        .w_full()
+        .gap(6.)
+        .child(l.heading("Exclude releases"))
+        .child(l.small("Skip matching release names for all shows and films, including imports."))
+        .child(switch(l, "exclude-disc", "Full discs", "ISO, BDMV and complete Blu-ray copies", e.full_disc, move |m| {
+            m.draft.exclude.get_or_insert(e).full_disc = !e.full_disc;
+        }))
+        .child(switch(l, "exclude-remux", "Remuxes", "Original disc video repackaged into a file", e.remux, move |m| {
+            m.draft.exclude.get_or_insert(e).remux = !e.remux;
+        }))
+        .child(switch(l, "exclude-3d", "3D releases", "", e.three_d, move |m| {
+            m.draft.exclude.get_or_insert(e).three_d = !e.three_d;
+        }))
+}
+
+fn score_pauses(m: &Model, l: &Theme, h: QualityHolds) -> El {
+    let count = h.shows + h.films;
+    let titles = [(h.shows, "show"), (h.films, "film")]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, kind)| words::count(n as i64, kind))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let mut body = col()
+        .w_full()
+        .gap(8.)
+        .child(notice(
+            l,
+            "scores",
+            Some("Custom format scores aren’t supported"),
+            &format!("Download decisions are paused for {titles}, even in dry run."),
+        ))
+        .child(switch(
+            l,
+            "resume-scores",
+            &format!("Resume {}", words::count(count as i64, "title")),
+            "Keep imported resolutions and ignore scores. Saving permanently lifts these pauses.",
+            m.draft.resume_scores > 0,
+            move |m| {
+                m.draft.resume_scores = if m.draft.resume_scores == 0 { count } else { 0 };
+            },
+        ));
+    if h.other > 0 {
+        body = body.child(l.small(format!(
+            "Other rules still pause downloads for {}. Review each title’s quality separately.",
+            words::count(h.other as i64, "title")
+        )));
+    }
+    body
+}
+
 pub fn quality(m: &Model, l: &Theme) -> El {
     let mut body = col().w_full().gap(if l.setup { 18. } else { 32. });
     let (Some((tv, films)), Some(q)) = (m.chosen_quality(), m.quality.value.as_ref()) else {
         return body.child(missing(l, m.quality.failed.as_ref()));
     };
+    if !l.setup && (q.holds.shows > 0 || q.holds.films > 0) {
+        body = body.child(score_pauses(m, l, q.holds));
+    }
+    body = body.child(exclusions(m, l, q)).child(hair(l));
     let free = |kind| m.folder(kind).and_then(|f| f.free_bytes);
     let (for_tv, for_films) = (free(Kind::Show), free(Kind::Film));
     // The same number twice is one disk, and it can be filled only once.

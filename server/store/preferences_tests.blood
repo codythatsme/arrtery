@@ -7,7 +7,7 @@ test "what the owner likes is kept, and there is an answer before they said anyt
         assert advanced()? == core.Advanced {}
         assert languages()?.is_empty()
         let q = core.Quality { shows: core.Choice { resolution: .P720, size: .Small }, films: core.Choice { resolution: .K4, size: .Best } }
-        set_quality(q)?
+        assert set_quality(q, .None, 0)?
         assert quality()? == q
         set_advanced(core.Advanced { avoid: ["cam"], prefer: ["repack"], most_mb_per_hour: .Some(4_500), replace_by_itself: true })?
         set_reading(SubtitlePreferences { reads: core.SubtitleSettings { languages: ["en", "nl"] } }, "en")?
@@ -23,5 +23,24 @@ test "what cannot be read is said, and not taken for what was chosen" {
         assert (try quality()) is .Err(native.DbError { why: .Damaged, .. })
         set("quality", "{\"shows\": {\"look\": \"8K\", \"size\": \"best\"}, \"films\": {\"look\": \"720p\", \"size\": \"best\"}}")?
         assert (try quality()) is .Err(native.DbError { why: .Damaged, .. })
+    } }
+}
+
+test "release exclusions save separately from lifting score-only pauses" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let one = add_title(new_show(), NOW)?
+        let two = add_title(NewTitle { kind: .Film, name: "Three Orchards", lead: "tmdb", ids: pairs(["tmdb 721"]) }, NOW)?
+        let _ = native.run(sql"UPDATE title SET hold = $SCORE_RULES, allowed = '720p', resolution = '720p', size = 'standard' WHERE id = ${one.n}")?
+        let _ = native.run(sql"UPDATE title SET hold = 'Upgrade cutoff · Custom format rules', allowed = '720p', resolution = '720p', size = 'standard' WHERE id = ${two.n}")?
+        let filter = Exclusions { full_disc: true, remux: false, three_d: true }
+        assert !exclusions()?.full_disc && quality_holds()? == QualityHolds { shows: 1, films: 0, other: 1 }
+        assert !set_quality(core.Quality.default(), .Some(filter.clone()), 2)? && !exclusions()?.full_disc
+        assert set_quality(core.Quality.default(), .Some(filter.clone()), 0)? && exclusions()? == filter
+        assert quality_holds()?.shows == 1
+        assert set_quality(core.Quality.default(), .None, 1)?
+        assert quality_holds()? == QualityHolds { shows: 0, films: 0, other: 1 } && exclusions()? == filter
+        let .Some(f) = title_record(one)? else { return assert false }
+        assert f.title.hold.is_empty() && f.title.allowed == ["720p"] && f.title.choice is .Some(c) && c.resolution == .P720
     } }
 }

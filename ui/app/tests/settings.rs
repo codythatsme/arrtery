@@ -297,6 +297,33 @@ fn which_site_goes_first_can_be_changed_and_changes_back_when_refused() {
 }
 
 #[test]
+fn quality_exclusions_are_independent_of_resuming_score_pauses() {
+    let mut quality = example("quality.json");
+    quality["holds"] = json!({"shows":42, "films":989, "other":7});
+    for resume in [false, true] {
+        let stage = Stage::new(&[("GET /api/quality", Says::Body(200, quality.to_string()))]);
+        let mut rt = open(&stage, Route::Settings);
+        press_starting(&mut rt, "link", "Release exclusions. Unsupported scores");
+        see(&rt, "Custom format scores aren’t supported");
+        see(&rt, "42 shows and 989 films");
+        see(&rt, "7 titles");
+        assert!(disabled(&rt, "Save"));
+        press_starting(&mut rt, "switch", "Full discs");
+        press_starting(&mut rt, "switch", "3D releases");
+        press_starting(&mut rt, "switch", "Remuxes");
+        press_starting(&mut rt, "switch", "Remuxes");
+        if resume {
+            press_starting(&mut rt, "switch", "Resume 1,031 titles");
+        }
+        assert!(sent(&stage, Method::Put).is_empty());
+        press(&mut rt, "button", "Save");
+        let body = sent(&stage, Method::Put).pop().unwrap().body.unwrap();
+        assert_eq!(body["exclude"], json!({"full_disc":true, "three_d":true, "remux":false}));
+        assert_eq!(body["resume_scores"], if resume { 1031 } else { 0 });
+    }
+}
+
+#[test]
 fn folders_quality_and_languages_are_changed_with_the_questions_of_setup() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Settings);

@@ -100,7 +100,7 @@ impl Model {
             Stop::Tracking => Step::ALL.len(),
         };
         if to > Step::Quality.place()
-            && self.draft.quality.is_some_and(|q| self.quality.value.as_ref().is_none_or(|saved| (saved.tv, saved.films) != q))
+            && (self.quality_changed() || self.setup.at == Some(Step::Quality) && self.setup.imports.pending_rules().is_some())
             || to > Step::Subtitles.place()
                 && self
                     .draft

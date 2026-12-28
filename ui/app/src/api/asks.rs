@@ -205,8 +205,8 @@ pub fn through_door(ticket: &str) -> Ask<Passed> {
 pub fn quality() -> Ask<Quality> {
     get("/api/quality")
 }
-pub fn set_quality(tv: Choice, films: Choice) -> Ask<Quality> {
-    put("/api/quality", json!({"tv": tv, "films": films}))
+pub fn set_quality(tv: Choice, films: Choice, exclude: Exclusions, resume_scores: u64) -> Ask<Quality> {
+    put("/api/quality", json!({"tv": tv, "films": films, "exclude": exclude, "resume_scores": resume_scores}))
 }
 pub fn languages() -> Ask<Languages> {
     get("/api/languages")
