@@ -13,7 +13,7 @@ pub fn view(m: &Model, l: &Theme) -> El {
         .gap(22.0)
         .role("form")
         .label("Sign in")
-        .child(Field::new("name", "Name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
+        .child(Field::new("name", "Username", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
             l,
             |m| Some(&mut m.sign_in.name),
             |_, tx| to_field("password", tx),

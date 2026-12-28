@@ -80,8 +80,8 @@ fn signing_in_says_what_is_wrong_and_then_opens_the_app() {
     ]);
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "button", "Sign in");
-    see(&rt, "Enter your name.");
-    assert_eq!(focus(&rt), "Name", "the keyboard is where something is missing");
+    see(&rt, "Enter your username.");
+    assert_eq!(focus(&rt), "Username", "the keyboard is where something is missing");
     assert!(sent(&stage, Method::Post).is_empty(), "nothing is sent while something is missing");
 
     rt.update(|m, _| {
@@ -89,7 +89,7 @@ fn signing_in_says_what_is_wrong_and_then_opens_the_app() {
         m.sign_in.password = TextEdit::new("nope");
     });
     press(&mut rt, "button", "Sign in");
-    see(&rt, "Wrong name or password");
+    see(&rt, "Wrong username or password");
     assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap()["name"], "Robin");
 
     stage.say("POST /api/session", Says::File("session.json"));

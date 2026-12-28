@@ -387,7 +387,7 @@ fn the_password_is_changed_and_a_wrong_one_is_said_under_its_field() {
     assert!(sent(&stage, Method::Put).is_empty());
     type_into(&mut rt, "new", " but long enough");
     press(&mut rt, "button", "Change");
-    see(&rt, "Wrong name or password");
+    see(&rt, "Wrong username or password");
     stage.say("PUT /api/owner", Says::File("owner.changed.json"));
     press(&mut rt, "button", "Change");
     see(&rt, "Password changed · 2 API keys still valid");

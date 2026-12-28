@@ -211,6 +211,6 @@ mod tests {
         assert!(matches!(read::<Session>(reply(500, "oh no")), Err(Failure::Garbled(_))));
         let wrong = read::<Session>(reply(401, include_str!("../../../../contract/error.json"))).unwrap_err();
         assert_eq!(wrong.field(), Some("password"));
-        assert_eq!(wrong.said(), "Wrong name or password");
+        assert_eq!(wrong.said(), "Wrong username or password");
     }
 }
