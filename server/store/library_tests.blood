@@ -116,6 +116,27 @@ fn wanted_units(t: core.TitleId) -> str needs { native.Db } fails { native.DbErr
     let .Some(f) = title_record(t)? else { return "" }
     std.text.join(f.units.map({ u => if core.wanted_since(f.title, u, f.around.requests).is_some() { "1" } else { "0" } }), "")
 }
+test "asking for one season and part of another leaves earlier seasons alone when the list grows" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let t = add_title(new_show(), NOW)?
+        let episodes = a_list([
+            "1x1 Pilot 2000-01-01", "1x2 High Water 2000-01-08", "0x1 Special 2001-01-01",
+            "22x1 North 2021-01-01", "22x2 South 2021-01-08", "23x1 East 2022-01-01", "23x2 West 2022-01-08",
+        ])?
+        let _ = keep_facts(t, "tvmaze", a_show([], episodes), false, NOW)?
+        let _ = put(t, 1, "S01E01.mkv")?
+        let _ = put(t, 4, "S22E01.mkv")?
+        assert sought_ids()?.is_empty()
+        assert monitor_title(t, .Season { season: 22 }, NOW)?
+        assert monitor_title(t, .One { unit: core.UnitId { n: 7 } }, NOW)?
+        episodes.append_move(a_list(["1x3 Low Water 2000-01-15", "22x3 Storm 2021-01-15", "23x3 Fog 2022-01-15", "24x1 Land 2023-01-01"])?)
+        let _ = keep_facts(t, "tvmaze", a_show([], episodes), false, NOW + 1)?
+        let .Some(f) = title_record(t)? else { return assert false }
+        let needed = core.needed(f.title, f.units, f.around, NOW + 1)
+        assert f.units.filter({ e => needed.contains(e.id) }).map({ e => e.label() }) == ["S22E02", "S22E03", "S23E02"]
+    } }
+}
 test "a title that is taken out leaves its videos alone, and goes when its downloads are over" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         let t = library()?

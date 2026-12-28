@@ -240,6 +240,8 @@ impl Form {
         if let Some(key) = why.field().filter(|key| self.fields().iter().any(|(k, ..)| k == key)) {
             self.open = which(key);
             show_field(key, tx);
+        } else {
+            tx.scroll_into_view("failed");
         }
         self.failed = Some(why);
     }
@@ -337,6 +339,8 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
                 if let Some(key) = &tried.field {
                     form.open = which(key);
                     show_field(key, tx);
+                } else {
+                    tx.scroll_into_view("failed");
                 }
                 form.tried = Some(tried);
             }
@@ -805,6 +809,9 @@ pub fn credit(l: &Theme, credit: &Credit) -> El {
 
 /// It works, and what is worth knowing all the same.
 fn good(l: &Theme, form: &Form) -> Option<El> {
+    if form.part.role == Role::Subtitles && (form.busy || (form.done.is_some() && form.changed())) {
+        return None;
+    }
     if form.done.is_some() || form.tried.as_ref().is_some_and(|t| t.ok) {
         let tried = form.tried.as_ref();
         let said = tried.map_or("Connected", |t| t.said.as_str());

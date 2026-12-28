@@ -6,6 +6,7 @@ pub mod choices;
 mod connecting;
 pub mod hand;
 mod home;
+pub mod imports;
 mod keeping;
 mod library;
 pub mod naming;
@@ -29,13 +30,13 @@ use crate::theme::{Theme, icons};
 use rune::{Cx, El, Transition, col, row};
 
 pub fn view(m: &Model, cx: &mut Cx<Model>) -> El {
-    let l = Theme::of(cx);
+    let mut l = Theme::of(cx);
+    l.setup = m.server.value.as_ref().is_some_and(|s| s.setup == Step::Owner || s.signed_in && s.setup != Step::Done);
     let now = m.clock.now(cx.unix_ms());
     let whole = match &m.server.value {
         None => waiting(m, &l),
-        Some(s) if s.setup == Step::Owner => setup::view(m, &l),
+        Some(_) if l.setup => setup::view(m, &l),
         Some(s) if !s.signed_in => sign_in::view(m, &l),
-        Some(s) if s.setup != Step::Done => setup::view(m, &l),
         // Half a front page says less than none. It is there with the first answer about it.
         Some(_) if m.route == Route::Home && m.overview.value.is_none() && m.overview.failed.is_none() => waiting(m, &l),
         Some(_) => shell::view(m, &l, now),

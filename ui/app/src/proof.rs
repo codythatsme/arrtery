@@ -577,6 +577,10 @@ fn search_for(m: &mut Model, words: &str) {
 }
 
 pub fn scenes() -> Vec<Scene> {
+    use crate::screens::imports::{
+        App::{Radarr, Sonarr},
+        Screen as Import, example as import_example, example_edit,
+    };
     let choose = |id: &'static str| -> fn(&mut Model, &mut Tx) {
         match id {
             "plex" => |m, _| m.choose_part("plex"),
@@ -603,6 +607,28 @@ pub fn scenes() -> Vec<Scene> {
             m.sign_in(tx);
         }),
         setup("setup-1-owner", Step::Owner),
+        setup("import-connect", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")).act(|m, _| import_example(m, Import::Connect(Sonarr))),
+        setup("import-manual", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")).act(|m, _| import_example(m, Import::Connect(Radarr))).tall(1050., 950.),
+        setup("import-accepted", Step::Folders).act(|m, _| import_example(m, Import::Closed)),
+        setup("import-quality", Step::Quality).act(|m, _| import_example(m, Import::Closed)),
+        setup("import-library", Step::Folders).act(|m, _| import_example(m, Import::Library(Sonarr))),
+        setup("import-exclusions", Step::Folders).act(|m, _| import_example(m, Import::Library(Radarr))).tall(1280., 1160.),
+        setup("import-sites", Step::Source).act(|m, _| import_example(m, Import::Sites)),
+        setup("import-sites-edit", Step::Source).act(|m, _| example_edit(m, Import::Sites)).tall(1150., 1040.),
+        setup("import-downloader-edit", Step::Downloader).act(|m, _| example_edit(m, Import::Downloader)).tall(1070., 980.),
+        setup("import-downloader", Step::Downloader).act(|m, _| import_example(m, Import::Downloader)),
+        setup("import-film-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Radarr))),
+        setup("import-films", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Radarr, 0))),
+        setup("import-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Sonarr))).tall(1100., 1000.),
+        setup("import-tracking", Step::Subtitles).act(|m, _| import_example(m, Import::Tracking)),
+        setup("import-titles", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Sonarr, 0))),
+        setup("import-detail", Step::Subtitles).act(|m, _| import_example(m, Import::Detail(Sonarr, 0, 0))),
+        setup("import-overview", Step::Subtitles).act(|m, _| import_example(m, Import::Review)).tall(2740., 2570.),
+        setup("import-ready", Step::Subtitles).act(|m, _| {
+            import_example(m, Import::Closed);
+            m.setup_open(Step::Done);
+            m.setup.imports.screen = Import::Closed;
+        }),
         setup("setup-2-folders-none", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")),
         setup("setup-2-folders", Step::Folders),
         setup("setup-2-folders-looking", Step::Folders).act(|m, _| m.server.value.as_mut().unwrap().dry_run = Some(true)),
@@ -623,6 +649,10 @@ pub fn scenes() -> Vec<Scene> {
             .with("GET /api/parts", Says::Body(200, keyless_parts()))
             .with("GET /api/connections", Says::Body(200, only_tmdb()))
             .act(|m, _| m.setup_onward()),
+        setup("setup-steps", Step::Downloader).act(|m, _| {
+            m.folders.value.as_mut().unwrap().tv.as_mut().unwrap().there = false;
+            m.setup.show_steps = true;
+        }),
         setup("setup-3-media-server", Step::MediaServer),
         setup("setup-3-plex", Step::MediaServer).act(choose("plex")),
         setup("setup-3-plex-waiting", Step::MediaServer).act(choose("plex")).act(form::knock),
@@ -648,6 +678,7 @@ pub fn scenes() -> Vec<Scene> {
             .act(|m, _| typed(m, "address", "http://sab.example:8080"))
             .act(|m, _| typed(m, "key", "example-key"))
             .act(form::connect),
+        setup("setup-4-sources", Step::Source),
         setup("setup-4-source", Step::Source).act(choose("newznab")),
         setup("setup-4-source-torrents", Step::Source).act(choose("torznab")),
         setup("setup-4-source-more", Step::Source).act(choose("torznab")).act(|m, _| m.form.as_mut().unwrap().more = true),
@@ -690,8 +721,13 @@ pub fn scenes() -> Vec<Scene> {
             .act(form::connect),
         setup("setup-5-downloader-done", Step::Downloader).act(choose("sabnzbd")).act(sab).act(form::connect),
         setup("setup-6-quality", Step::Quality),
-        setup("setup-7-languages", Step::Subtitles),
+        setup("setup-7-languages", Step::Subtitles).act(|m, _| m.draft.languages = Some(vec!["en".into()])),
+        setup("setup-7-languages-more", Step::Subtitles).act(|m, _| m.setup.show_languages = true),
+        setup("setup-7-languages-chosen", Step::Subtitles),
         setup("setup-7-subtitles", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(choose("opensubtitles")),
+        setup("setup-7-connected", Step::Subtitles)
+            .with("GET /api/connections", Says::File("connections.json"))
+            .act(|m, _| m.setup_keep_languages()),
         setup("setup-8-done", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(|m, _| m.setup_onward()),
         setup("setup-8-done-all", Step::Subtitles)
             .with("GET /api/connections", Says::File("connections.json"))
@@ -809,6 +845,13 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("title-film-whole", Route::Title(14)).tall(1700.0, 1300.0),
         Scene::new("title-film-unread", Route::Title(14)).with("GET /api/titles/14", Says::Body(200, many_tongues())).with("GET /api/health", Says::Body(200, no_subtitle_site())).tall(1700.0, 1300.0),
         Scene::new("title-quality", Route::TitleQuality(31)),
+        Scene::new("title-import-hold", Route::TitleQuality(31)).with("GET /api/titles/31", {
+            let mut title = example("title.wanted.json");
+            title["quality"]["allowed"]=serde_json::json!(["1080p"]);
+            title["quality"]["hold"]=serde_json::json!("WEB releases only");
+            title["quality"]["own"]=serde_json::json!(true);
+            Says::Body(200,title.to_string())
+        }),
         Scene::new("title-languages", Route::TitleLanguages(14)).act(|m, _| m.asking.own = Some(true)),
         Scene::new("subtitles", Route::Subtitles(14, 1400)).tall(1500.0, 1200.0),
         Scene::new("subtitles-looking", Route::Subtitles(12, 1213)).with("GET /api/units/1213/subtitles", Says::File("subtitles.looking.json")),

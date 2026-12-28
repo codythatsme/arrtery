@@ -383,7 +383,7 @@ typedef struct {
     uint8_t *body;
     size_t lines_len, size;
     int64_t until;
-    int with_body, stranger, ask_who, hop;
+    int with_body, stranger, ask_who, hop, redirects;
     origin at;
     /* What runs now, or 0. */
     handles on;
@@ -495,7 +495,7 @@ static void end_hop(request *r, CURLcode rc) {
     if (!c->why) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &c->status);
         long s = c->status;
-        if (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &to);
+        if (r->redirects && (s == 301 || s == 302 || s == 303 || s == 307 || s == 308)) curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &to);
         if (to) to = strdup(to);
         const char *ip = 0;
         long port = 0;
@@ -545,11 +545,12 @@ void nwb_free(uint64_t h) {
 /* Begins a request, to go on with until it is over, then to ask about and to free. 0 when memory ran out. */
 uint64_t nwb_begin(const char *method, const char *url, const uint8_t *lines, size_t lines_len, const uint8_t *body,
                    size_t size, int64_t wait_ms, uint64_t most, int32_t here_only, const char *trust, const char *pin,
-                   int32_t ask_who) {
+                   int32_t ask_who, int32_t redirects) {
     nwb_start_once();
     request *r = calloc(1, sizeof *r);
     if (!r) return 0;
     call *c = &r->of;
+    r->redirects = redirects;
     c->here_only = here_only;
     c->head.most = HEAD_MOST;
     c->body.most = most;

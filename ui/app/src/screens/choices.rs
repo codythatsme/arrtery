@@ -63,7 +63,7 @@ pub fn odd(m: &Model, l: &Theme) -> Option<El> {
     };
     let said = format!("{why} Check your folders in Settings to resume scanning.");
     let warning = if m.setup.at == Some(Step::Done) {
-        notice(l, "odd", Some("Scan paused"), &said)
+        notice(l, "odd", Some("Scan paused"), &format!("{why} Check Folders to resume scanning."))
     } else {
         leads(l, "odd", "Scan paused", &said, Route::Setting(Corner::Folders))
     };
@@ -197,6 +197,7 @@ impl Model {
             m.draft.busy = false;
             match reply {
                 Ok(folders) => {
+                    m.setup.imports.folder_changed(&folders);
                     m.folders.value = Some(folders);
                     if let Some(known) = &mut m.recognition.value {
                         // What it asked about one of them was about the folder it was.
@@ -231,7 +232,10 @@ impl Model {
                         then(m, tx);
                     }
                 }
-                Err(why) if m.route == from => m.draft.wrong = Some(why),
+                Err(why) if m.route == from => {
+                    tx.scroll_into_view("wrong");
+                    m.draft.wrong = Some(why);
+                }
                 Err(why) => m.say(why.said(), tx),
             }
         });
@@ -267,7 +271,10 @@ impl Model {
                         then(m, tx);
                     }
                 }
-                Err(why) if m.route == from => m.draft.wrong = Some(why),
+                Err(why) if m.route == from => {
+                    tx.scroll_into_view("wrong");
+                    m.draft.wrong = Some(why);
+                }
                 Err(why) => m.say(why.said(), tx),
             }
         });
@@ -279,9 +286,12 @@ pub fn folders(m: &Model, l: &Theme) -> El {
     if m.folders.value.is_none() && m.folders.failed.is_some() {
         return missing(l, m.folders.failed.as_ref());
     }
+    let setup = m.setup.at == Some(Step::Folders);
     let line = |kind: Kind, words: &'static str| {
         let folder = m.folder(kind);
-        let mut about = col().grow(1.0).shrink().gap(2.0).child(l.strong(words));
+        let action = if folder.is_some() { "Change" } else { "Choose" };
+        let mut label = format!("{action} the folder for {}", words.to_lowercase());
+        let mut about = col().grow(1.0).shrink().min_w(0.).gap(2.0).child(l.strong(words));
         about = match folder {
             None => about,
             Some(f) => {
@@ -292,23 +302,33 @@ pub fn folders(m: &Model, l: &Theme) -> El {
                     (false, _) => found,
                 }];
                 facts.extend(f.free_bytes.map(|b| format!("{} free", words::space(b))));
-                about.child(text(f.path.clone()).font(type_::BODY).color(l.c.ink).wrap_anywhere()).child(l.small(facts.join(" · ")))
+                let path = if setup { l.small(&f.path) } else { l.body(&f.path) };
+                let facts = facts.join(" · ");
+                if setup {
+                    label = format!("{label}, {}, {facts}", f.path);
+                }
+                about.child(path).child(l.small(facts))
             }
         };
-        let action = if folder.is_some() { "Change" } else { "Choose" };
-        let change = Button::new(format!("pick-{words}"), action, Loud::Soft)
-            .small()
-            .label(format!("{action} the folder for {}", words.to_lowercase()))
-            .go(l, move |m: &mut Model| m.pick(kind, None));
-        let mut whole = col().key(words).w_full().gap(10.0).py(16.0).child(
+        let pick = move |m: &mut Model| m.pick(kind, None);
+        let item = if setup && m.setup.importing {
+            super::imports::folder_import(m, l, kind)
+        } else if setup {
+            if folder.is_none() {
+                about = about.child(l.small("Choose folder"));
+            }
+            super::setup::folder_row(l, kind, about, folder.map(|_| action), label, pick)
+        } else {
+            let change = Button::new(format!("pick-{words}"), action, Loud::Soft).small().label(label).go(l, pick);
             row()
                 .w_full()
-                .gap(14.0)
+                .gap(14.)
                 .items_center()
-                .child(sign(&icons::FOLDER, 28.0, if folder.is_some() { l.c.ink } else { l.c.soft }))
+                .child(sign(&icons::FOLDER, 28., if folder.is_some() { l.c.ink } else { l.c.soft }))
                 .child(about)
-                .child(change),
-        );
+                .child(change)
+        };
+        let mut whole = col().key(words).w_full().gap(10.).py(if setup { 0. } else { 16. }).child(item);
         let field = if kind == Kind::Show { "tv" } else { "films" };
         if let Some(why) = m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)) {
             whole = whole.child(notice(l, "said", None, &why.said()));
@@ -338,7 +358,11 @@ pub fn folders(m: &Model, l: &Theme) -> El {
         }
         whole
     };
-    col().w_full().child(hair(l)).child(line(Kind::Show, "Shows")).child(hair(l)).child(line(Kind::Film, "Films")).child(hair(l))
+    if setup {
+        col().w_full().gap(10.).child(line(Kind::Film, "Films")).child(line(Kind::Show, "Shows"))
+    } else {
+        col().w_full().child(hair(l)).child(line(Kind::Show, "Shows")).child(hair(l)).child(line(Kind::Film, "Films")).child(hair(l))
+    }
 }
 
 /// Looking through the server's folders for one of the two.
@@ -451,7 +475,7 @@ fn hours_in(free: u64, gb: f64) -> String {
 
 /// Look and size for shows and for films, as what they cost.
 pub fn quality(m: &Model, l: &Theme) -> El {
-    let mut body = col().w_full().gap(32.0);
+    let mut body = col().w_full().gap(if l.setup { 18. } else { 32. });
     let (Some((tv, films)), Some(q)) = (m.chosen_quality(), m.quality.value.as_ref()) else {
         return body.child(missing(l, m.quality.failed.as_ref()));
     };
@@ -510,7 +534,7 @@ pub fn weigh(
     let out = col()
         .key(words.to_owned())
         .w_full()
-        .gap(14.0)
+        .gap(if l.setup { 9. } else { 14. })
         .child(head)
         .child(l.small_strong("Resolution").a11y_hidden())
         .child(chips(
@@ -545,21 +569,62 @@ pub fn languages(m: &Model, l: &Theme) -> El {
     if m.languages.value.is_none() && m.languages.failed.is_some() {
         return missing(l, m.languages.failed.as_ref());
     }
-    any_languages(l, &m.chosen_languages(), |m, now| {
+    let chosen = m.chosen_languages();
+    let set = |m: &mut Model, now| {
         m.draft.languages = Some(now);
         m.look_out_for_languages();
-    })
+    };
+    if !l.setup {
+        return any_languages(l, &chosen, set);
+    }
+
+    let open = m.setup.show_languages;
+    let mut first = vec!["en", "es", "fr"];
+    let mut others = Vec::new();
+    if open {
+        others.extend(words::LANGUAGES.iter().map(|&(code, _)| code).filter(|code| !first.contains(code)));
+    }
+    // Keep the grid still while choosing. Bring extra selections into the short list when it closes.
+    for code in chosen.iter().map(String::as_str) {
+        if !first.contains(&code) && !others.contains(&code) {
+            first.push(code);
+        }
+    }
+    let toggle = Button::new("more-languages", if open { "Fewer languages" } else { "More languages" }, Loud::Plain)
+        .glyph(if open { &icons::COLLAPSE } else { &icons::EXPAND })
+        .small()
+        .full(true)
+        .go(l, move |m: &mut Model| m.setup.show_languages = !open)
+        .expanded(open);
+    col()
+        .role("group")
+        .label("Subtitle languages")
+        .w_full()
+        .gap(8.)
+        .child(language_options(l, first, &chosen, set).key("short-list"))
+        .child(toggle)
+        .child_if(open.then(|| language_options(l, others, &chosen, set).key("others")))
 }
+
 /// Every language, and any number of them chosen.
 pub fn any_languages(l: &Theme, chosen: &[String], set: impl Fn(&mut Model, Vec<String>) + Copy + 'static) -> El {
-    let answers = words::LANGUAGES.iter().map(|(code, name)| {
-        let on = chosen.iter().any(|c| c == code);
+    language_options(l, words::LANGUAGES.iter().map(|&(code, _)| code), chosen, set).role("group").label("Subtitle languages")
+}
+
+fn language_options<'a>(
+    l: &Theme,
+    codes: impl IntoIterator<Item = &'a str>,
+    chosen: &[String],
+    set: impl Fn(&mut Model, Vec<String>) + Copy + 'static,
+) -> El {
+    let answers = codes.into_iter().map(|code| {
+        let at = chosen.iter().position(|c| c == code);
         let mut next = chosen.to_vec();
-        match next.iter().position(|c| c == code) {
+        match at {
             Some(at) => drop(next.remove(at)),
-            None => next.push((*code).to_owned()),
+            None => next.push(code.to_owned()),
         }
-        chip(l, *code, *name, on, move |m: &mut Model| set(m, next.clone())).role("checkbox")
+        chip(l, code, words::language(code), at.is_some(), move |m: &mut Model| set(m, next.clone())).role("checkbox")
     });
-    row().role("group").label("Subtitle languages").w_full().flex_wrap().gap(8.0).children(answers.collect::<Vec<_>>())
+    row().w_full().flex_wrap().gap(8.0).children(answers.collect::<Vec<_>>())
 }

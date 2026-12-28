@@ -18,11 +18,24 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 |---|---|---|
 | `GET` | `/api/state` | `{version, setup, signed_in, dry_run, build}`. `dry_run` says whether dry run is on (see `/api/dry-run`), and is null for strangers. Open to anyone, but for `build`: what this arrtery was made from (`commit`, `made`), what it runs on and which libraries it uses, for a report when something is wrong. It is null for strangers and for read-only keys, and its `commit` and `made` are when somebody built it by hand. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"downloader"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
 | `POST` | `/api/setup/owner` | `{name, password}`. Only before there is an owner, and only in the first hour after a start: later it is a 403 `too_late` that says to restart arrtery. Signs in. |
+| `POST` | `/api/setup/import` | Signed-in owner during setup. See [Import during setup](#import-during-setup). |
 | `POST` | `/api/setup/step` | `{at}`. Remembers how far setup got. `"done"` ends it, and nothing begins it again. |
 | `POST` | `/api/session` | `{name, password}`. After a few wrong tries it is a 429 `slow_down`, for a minute at most. |
 | `DELETE` | `/api/session` | Signs out. |
 | `GET PUT` | `/api/owner` | Who the owner is: `{name}`. `PUT {password, new}` changes the password and signs out everywhere but here; its answer is `{name, keys}`, because API keys stay. With `end_keys: true` they end too. |
 | `GET POST` | `/api/keys` | API keys. `POST {name, read_only?}` makes one, and its answer is the only time the key itself is said. `DELETE …/{id}` ends one. One that is `read_only` opens the addresses under [Looking from outside](#looking-from-outside); everything else is a 403 `read_only`. |
+
+## Import during setup
+
+`POST /api/setup/import` accepts one action. The [response example](../contract/import.json) shows a preview with an opaque ticket. A ticket belongs to this signed-in session for one hour. No credentials are returned.
+
+- `find` accepts `app` (sonarr, radarr or prowlarr) and optionally a host in `address`. `read` accepts `app`, an `address` including any base path, and `key`. Both return `state: reading`.
+- `poll` accepts `ticket`. Wait for `ready` or `failed`. `discard` forgets a ticket, or all of this session’s previews when no ticket is provided.
+- `apply` requires dry run and a `choices` array with one entry per selected app. Each entry contains `ticket`, `root` (empty to omit the library), `local`, booleans `tracking`, `quality` and `upcoming`, title ID arrays `missing`, `paused`, `stop_future` and `relaxed`, and `links` with zero-based `index`, `address`, `key` and `folder` (empty strings for unchanged settings). It returns `state: applied` and `conflicts`, the number of items skipped because of conflicting identities or local choices. Applying consumes the session’s previews.
+
+A ready preview groups `omissions` by `kind` (`title`, `site` or `downloader`) and the first blocking `reason`, with a `names` array of display labels for each group. The number of labels is the group count. A missing or unsafe label falls back to a source ID or an unnamed item. Each title reports `tagged`, its assigned `profile_id` and `profile`, and all detected `warnings`. The `profiles` list carries unmatched rule details once per assigned profile ID. Search site links have direct API addresses in priority order. A selected link with `needs_key` requires the site’s own key at apply time. Tag values and rejected connection settings stay out of the response. The app groups titles outside the selected root as the folder choice changes.
+
+Title details show `monitor: selected` for a show following imported choices, including between seasons. Quality includes an `allowed` list of resolution labels and a `hold` reason, both empty without restrictions. Saving a new quality replaces those rules. The resolution inputs for quality are `sd`, `720p`, `1080p` and `4k`.
 
 ## Settings
 

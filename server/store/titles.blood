@@ -22,7 +22,7 @@ pub struct TitleRecord {
     poster: str = ""                      // the name of its picture's file, if there is one
 }
 
-@derive(sql.Row) struct TitleRow { id: u64, kind: str, lead: str, added: u64, home_root: Option<str>, home_path: Option<str>, resolution: Option<str>, size: Option<str>, removed: Option<u64>, changed: u64, poster: Option<str>, goes_by: str, telling: u64 }
+@derive(sql.Row) struct TitleRow { id: u64, kind: str, lead: str, added: u64, home_root: Option<str>, home_path: Option<str>, resolution: Option<str>, size: Option<str>, allowed: str, hold: str, selected: bool, removed: Option<u64>, changed: u64, poster: Option<str>, goes_by: str, telling: u64 }
 @derive(sql.Row) struct FactsRow { title: u64, catalogue: str, name: str, year: Option<u32>, about: str, poster: str, language: str, country: str, minutes: u32, out: str, ended: bool, drawn: bool, namesake: bool }
 @derive(sql.Row) struct IdentRow { title: u64, catalogue: str, key: str, value: str }
 @derive(sql.Row) struct AliasRow { title: u64, name: str, season: Option<u32>, country: str }
@@ -51,13 +51,13 @@ fn title_records_in(mut tx: native.Tx, which: Which) -> Vec<TitleRecord> needs {
     let out: Vec<TitleRecord> = []
     let leads: Vec<str> = []
     let at: Map<u64, u64> = Map.new()
-    for r in tx.rows<TitleRow>(sql"SELECT t.id, t.kind, t.lead, t.added, t.home_root, t.home_path, t.resolution, t.size, t.removed, t.changed, nullif(p.file, '') AS poster, t.goes_by, t.telling FROM title t LEFT JOIN poster p ON p.title = t.id WHERE ${among(sql"t.id", which)} ORDER BY t.id")? {
+    for r in tx.rows<TitleRow>(sql"SELECT t.id, t.kind, t.lead, t.added, t.home_root, t.home_path, t.resolution, t.size, t.allowed, t.hold, t.selection IS NOT NULL AS selected, t.removed, t.changed, nullif(p.file, '') AS poster, t.goes_by, t.telling FROM title t LEFT JOIN poster p ON p.title = t.id WHERE ${among(sql"t.id", which)} ORDER BY t.id")? {
         at.insert(r.id, out.len())
         leads.push(r.lead.clone())
         let home: Option<arrtery.Place> = if r.home_root is .Some(root) && r.home_path is .Some(path) { .Some(arrtery.Place { root: root.clone(), path: path.clone() }) } else { .None }
         let choice: Option<core.Choice> = if resolution_of(r.resolution) is .Some(resolution) && core.Size.from_text(r.size ?? "") is .Some(size) { .Some(core.Choice { resolution, size }) } else { .None }
         out.push(TitleRecord {
-            title: core.Title { id: core.TitleId { n: r.id }, name: arrtery.Name { kind: kind_of(r.kind), title: "" }, home, choice, added: r.added, goes_by: r.goes_by.clone(), telling: r.telling }
+            title: core.Title { id: core.TitleId { n: r.id }, name: arrtery.Name { kind: kind_of(r.kind), title: "" }, home, choice, allowed: if r.allowed.is_empty() { [] } else { r.allowed.split(",") }, hold: r.hold.clone(), selected: r.selected, added: r.added, goes_by: r.goes_by.clone(), telling: r.telling }
             units: [], around: core.TitleState {}, removed: r.removed.is_some(), changed: r.changed, poster: text_or_none(r.poster)
         })
     }
@@ -66,6 +66,22 @@ fn title_records_in(mut tx: native.Tx, which: Which) -> Vec<TitleRecord> needs {
     read_units(mut tx, which, at, leads, mut out)?
     read_files(mut tx, which, at, mut out)?
     read_around(mut tx, which, at, mut out)?
+    let owner = if out.any({ f => f.title.selected }) { tx.value<u64>(sql"SELECT id FROM requester WHERE owner = 1")? } else { 0 }
+    for f in mut out {
+        if f.title.selected {
+            let permitted: Map<u64, bool> = Map.new()
+            let chosen: Vec<u32> = []
+            for w in f.around.requests.clone() {
+                if w.who.n != owner || w.answer != .Approved { continue }
+                if w.of is .One { unit } { permitted.insert(unit.n, w.key.is_empty()) }
+                if w.of is .Season { season } { chosen.push(season) }
+            }
+            for u in mut f.units {
+                let explicit = u.season() is .Some(n) && chosen.contains(n)
+                u.excluded = !explicit && !(permitted.get_cloned(u.id.n) is .Some(manual) && (manual || u.out != .Unknown))
+            }
+        }
+    }
     out
 }
 
@@ -336,8 +352,11 @@ fn request_in(mut tx: native.Tx, title: core.TitleId, ask: MonitorChange, now: u
     let owner = tx.value<u64>(sql"SELECT id FROM requester WHERE owner = 1")?
     // Given up and asked for again in the same second is asked for.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${title.n}")? + 1)
+    if ask is .One { unit } && tx.value<u64>(sql"SELECT count(*) FROM unit WHERE id = ${unit.n} AND title = ${title.n}")? == 0 { return false }
     match ask {
         .All | .New | .Nothing => {
+            // Adding a single episode or season must leave other imported choices in force.
+            tx.run(sql"UPDATE title SET selection = NULL, changed = changed + 1 WHERE id = ${title.n} AND selection IS NOT NULL")?
             // Their own list has it as well. From now on it goes by what they say here, and nobody took anything out.
             if ask != .Nothing { tx.run(sql"UPDATE watchlist_item SET standing = 'at_hand', request = NULL WHERE request IN (SELECT id FROM request WHERE title = ${title.n} AND who = $owner)")? }
             tx.run(sql"DELETE FROM request WHERE title = ${title.n} AND who = $owner")?
@@ -370,7 +389,7 @@ pub fn ask_for(n: NewTitle, ask: MonitorChange, own: Option<core.Choice>, now: u
     native.write { mut tx =>
         let t = add_title_in(mut tx, n, now)?
         let _ = request_in(mut tx, t, ask, now)?
-        if own is .Some(c) { tx.run(sql"UPDATE title SET resolution = ${c.resolution.text()}, size = ${c.size.text()} WHERE id = ${t.n}")? }
+        if own is .Some(c) { tx.run(sql"UPDATE title SET resolution = ${c.resolution.text()}, size = ${c.size.text()}, allowed = '', hold = '' WHERE id = ${t.n}")? }
         t
     }?
 }
@@ -378,7 +397,7 @@ pub fn ask_for(n: NewTitle, ask: MonitorChange, own: Option<core.Choice>, now: u
 pub fn choose_for(title: core.TitleId, own: Option<core.Choice>) -> bool needs { native.Db } fails { native.DbError } {
     let resolution: Option<str> = if own is .Some(c) { .Some(c.resolution.text()) } else { .None }
     let size: Option<str> = if own is .Some(c) { .Some(c.size.text()) } else { .None }
-    native.run(sql"UPDATE title SET resolution = $resolution, size = $size, changed = changed + 1 WHERE id = ${title.n} AND removed IS NULL")?.changed > 0
+    native.run(sql"UPDATE title SET resolution = $resolution, size = $size, allowed = '', hold = '', changed = changed + 1 WHERE id = ${title.n} AND removed IS NULL")?.changed > 0
 }
 /// Folders in a root in which something was left alone.
 pub fn left_folders(root: str) -> Vec<str> needs { native.Db } fails { native.DbError } {

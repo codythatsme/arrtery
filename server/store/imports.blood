@@ -1,0 +1,127 @@
+/// A one-time selection. The regular catalogue reader supplies local unit ids, sometimes after setup has finished.
+namespace store
+
+@derive(std.Json, Eq, Show) pub struct ImportedEpisode {
+    season: u32
+    episode: u32
+    day: str
+    monitored: bool
+    present: bool
+}
+@derive(std.Json, Eq, Show) pub struct Selection {
+    since: u64
+    follow: bool
+    future: bool
+    missing: bool
+    seasons: Vec<u32>
+    known: Vec<u32>
+    episodes: Vec<ImportedEpisode>
+}
+
+pub struct ImportTitle {
+    name: NewTitle
+    selection: Option<Selection>
+    choice: Option<core.Choice>
+    allowed: Vec<str>
+    hold: str
+}
+pub struct ImportConnection { part: str, name: str, settings: Map<str, str> }
+
+/// Only an actual release date can make an imported request. Estimates, unknown dates and renumbered episodes wait.
+fn episode_key(season: u32, episode: u32) -> u64 { season.to_u64() * 4_294_967_296 + episode.to_u64() }
+fn Selection.includes(s: Selection, t: core.Title, u: core.Unit, index: Map<u64, u64>) -> bool {
+    if u.unlisted || u.out == .Unknown { return false }
+    let at = core.out_at(t, u) ?? { return false }
+    if t.name.kind == .Film { return if at > s.since { s.follow } else { s.missing } }
+    let n = u.number(.Aired) ?? { return false }
+    if index.get_cloned(episode_key(n.season, n.episode)) is .Some(i) {
+        let .Some(e) = s.episodes.get_view(i) else { return false }
+        if !e.monitored || e.present || e.day.is_empty() || e.day != u.day { return false }
+        return if at > s.since { s.follow } else { s.missing }
+    }
+    // A historical correction is never a new episode. A skipped season stays skipped when the list grows.
+    s.follow && at > s.since && n.season != 0 && (s.seasons.contains(n.season) || (s.future && !s.known.is_empty() && s.known.all({ k => k < n.season })))
+}
+
+fn refresh_selection(mut tx: native.Tx, f: TitleRecord) needs { native.Db } fails { native.DbError } {
+    let id = f.title.id.n
+    let s = doc_of<Selection>(tx.value<str>(sql"SELECT selection FROM title WHERE id = $id")?, "imported tracking")?
+    let owner = tx.value<u64>(sql"SELECT id FROM requester WHERE owner = 1")?
+    let index: Map<u64, u64> = Map.new()
+    for i in 0..s.episodes.len() {
+        let e = s.episodes.get_view(i) ?? continue
+        let key = episode_key(e.season, e.episode)
+        // A duplicate number is ambiguous. Point beyond the list so it can never match.
+        let pos = if index.contains(key) { s.episodes.len() } else { i }
+        index.insert(key, pos)
+    }
+    for u in f.units {
+        let key = "import/$id/${u.id.n}"
+        if !s.includes(f.title, u, index) {
+            if f.around.requests.any({ w => w.key == key }) { tx.run(sql"DELETE FROM request WHERE key = $key")? }
+            continue
+        }
+        if f.around.files.any({ file => file.units.contains(u.id) }) { continue }
+        if f.around.requests.any({ w => w.who.n == owner && w.of == .One { unit: u.id } }) { continue }
+        tx.run(sql"INSERT INTO request(title, who, part, unit, answer, at, key, back) VALUES ($id, $owner, 'one', ${u.id.n}, 'approved', ${s.since}, $key, 0)")?
+    }
+}
+
+pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { native.DbError } {
+    let rows = native.column<str>(sql"SELECT selection FROM title WHERE id = ${t.n} AND selection IS NOT NULL")?
+    if rows.get_view(0) is .Some(row) { doc_of<Selection>(row, "imported tracking")?.follow } else { false }
+}
+
+/// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
+pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'setup' AND value = 'done'")? > 0 { return .None }
+        for r in roots {
+            if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${r.key} AND path = ${r.value}")? == 0 { return .None }
+        }
+        set_within(mut tx, "only look", "yes")?
+        let skipped = 0u64
+        let ids: Vec<u64> = []
+        for row in titles {
+            let n = row.name
+            if n.ids.is_empty() {
+                skipped += 1
+                continue
+            }
+            let found = titled_by(mut tx, n.kind, n.ids)?
+            if found is .Some(t) {
+                let conflict = false
+                for p in n.ids {
+                    if tx.value<u64>(sql"SELECT count(*) FROM ident i JOIN title t ON t.id = i.title WHERE t.kind = ${kind_word(n.kind)} AND i.key = ${p.key} AND ((i.title = ${t.n} AND i.value <> ${p.value}) OR (i.title <> ${t.n} AND i.value = ${p.value}))")? > 0 { conflict = true }
+                }
+                if conflict || tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${t.n} AND (removed IS NOT NULL OR selection IS NOT NULL OR resolution IS NOT NULL OR EXISTS (SELECT 1 FROM request WHERE title = ${t.n}) OR EXISTS (SELECT 1 FROM pick WHERE title = ${t.n}))")? > 0 {
+                    skipped += 1
+                    continue
+                }
+            }
+            let t = add_title_in(mut tx, n, now)?
+            let selection: Option<str> = if row.selection is .Some(s) { .Some(std.json.encode(s)) } else { .None }
+            let resolution: Option<str> = if row.choice is .Some(c) { .Some(c.resolution.text()) } else { .None }
+            let size: Option<str> = if row.choice is .Some(c) { .Some(c.size.text()) } else { .None }
+            tx.run(sql"UPDATE title SET selection = $selection, resolution = $resolution, size = $size, allowed = ${std.text.join(row.allowed, ",")}, hold = ${row.hold}, changed = changed + 1 WHERE id = ${t.n}")?
+            if selection.is_some() { ids.push(t.n) }
+        }
+        if !ids.is_empty() {
+            for f in title_records_in(mut tx, .These { ids })? { refresh_selection(mut tx, f)? }
+        }
+        for link in links {
+            let exists = false
+            for text in tx.column<str>(sql"SELECT settings FROM connection WHERE part = ${link.part}")? {
+                let kept = doc_of<Map<str, str>>(text, "connection")?
+                if kept.lookup("address") == link.settings.lookup("address") {
+                    if kept != link.settings { skipped += 1 }
+                    exists = true
+                }
+            }
+            if exists { continue }
+            let settings = std.json.encode(link.settings)
+            tx.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT ${link.part}, ${link.name}, $settings, coalesce(max(place), 0) + 1, $now FROM connection")?
+        }
+        .Some(skipped)
+    }?
+}

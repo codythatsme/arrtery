@@ -95,15 +95,21 @@ fn covers(strict: bool, categories: Vec<str>, ours: str) -> bool {
 const SAY_WHERE: str = "Set it under SABnzbd."
 
 /// The category to give a download. It is made the first time it is needed, in a folder of its own beside the others.
-/// "*", which is SABnzbd's word for none, when it cannot be: then only the overview there is poorer.
+/// A chosen category must stay separate from other applications.
 fn category_for(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> str needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let wanted = memory.with { mut m => m.category.clone() }
     if has(setup_of(c, config, memory)?, wanted) is .Some(name) { return name.clone() }
+    let required = !config.setting("category").trim().is_empty()
     try { let _ = c.ask("set_config", [say("section", "categories"), say("name", wanted), say("dir", wanted)])? } catch {
-        arrtery.Problem { cause: .Setup | .Login, .. } => { return "*" }
+        arrtery.Problem { cause: .Setup | .Login, .. } => {
+            if required { fail arrtery.Problem { cause: .Setup, said: "Create the category “$wanted” in SABnzbd before downloading." } }
+            return "*"
+        }
         _ => ?
     }
     memory.with { mut m => m.setup = .None }
-    has(setup_of(c, config, memory)?, wanted) ?? "*"
+    if has(setup_of(c, config, memory)?, wanted) is .Some(name) { return name.clone() }
+    if required { fail arrtery.Problem { cause: .Setup, said: "Create the category “$wanted” in SABnzbd before downloading." } }
+    "*"
 }
 fn has(s: Setup, name: str) -> Option<str> { s.categories.find({ x => std.text.eq_ignore_ascii_case(x, name) }) }

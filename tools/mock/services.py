@@ -10,6 +10,7 @@ from .catalogue import PEOPLE, Catalogue
 from .clock import Clock, iso
 from .github import Github
 from .hook import Hook
+from .imports import SetupSource
 from .jellyfin import Jellyfin
 from .newznab import Indexer
 from .opensubtitles import OpenSubtitles
@@ -57,7 +58,7 @@ class MockServer:
         self.news = news.make(self)
         self.newsroom = news.Room(self, list(self.news.values()))
         self.sharers = {"qbittorrent": Qbittorrent(self), "transmission": Transmission(self)}
-        self.services = {"newznab": Indexer(self, "newznab"), "newznab2": Indexer(self, "newznab2"), "sabnzbd": self.sabnzbd, "plex": self.plex, "plextv": self.plextv,
+        self.services = {"setup-source": SetupSource(self), "newznab": Indexer(self, "newznab"), "newznab2": Indexer(self, "newznab2"), "sabnzbd": self.sabnzbd, "plex": self.plex, "plextv": self.plextv,
                          "jellyfin": self.jellyfin, "tmdb": Tmdb(self), "tvmaze": Tvmaze(self), "opensubtitles": self.opensubtitles, "hook": Hook(), "github": Github(self), "torznab": Torznab(self), **self.sharers, **self.news}
         self.closed = threading.Event()
         threading.Thread(target=self._live, daemon=True).start()

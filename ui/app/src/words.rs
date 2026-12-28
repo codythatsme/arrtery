@@ -351,6 +351,7 @@ pub fn length(minutes: u32) -> String {
 
 pub fn resolution(resolution: Resolution) -> &'static str {
     match resolution {
+        Resolution::Sd => "SD",
         Resolution::P720 => "720p",
         Resolution::P1080 => "1080p",
         Resolution::K4 => "4K",

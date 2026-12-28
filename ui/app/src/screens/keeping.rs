@@ -49,6 +49,18 @@ fn quality(m: &Model, l: &Theme, t: &TitleDetail) -> Page {
         }
         _ => missing(l, m.quality.failed.as_ref()),
     };
+    let imported = !t.quality.allowed.is_empty() || !t.quality.hold.is_empty();
+    let mut body = body;
+    if imported {
+        let mut rules = col().w_full().gap(10.);
+        if !t.quality.allowed.is_empty() {
+            rules = rules.child(l.strong(format!("Allowed · {}", t.quality.allowed.join(", "))));
+        }
+        if !t.quality.hold.is_empty() {
+            rules = rules.child(notice(l, "hold", Some("Downloads paused"), &t.quality.hold));
+        }
+        body = rules.child(l.soft("Saving replaces the imported rules and lifts any quality pause.")).child(body);
+    }
     let keep = move |m: &mut Model| {
         if m.asking.busy {
             return;
@@ -67,7 +79,14 @@ fn quality(m: &Model, l: &Theme, t: &TitleDetail) -> Page {
         ask: "Quality".into(),
         why: format!("{} · new downloads only", t.title.title),
         body,
-        main: Some(Button::new("main", "Save", Loud::Main).full(true).busy(m.asking.busy).off(new == was).go(l, keep).default_button()),
+        main: Some(
+            Button::new("main", if imported { "Replace rules" } else { "Save" }, Loud::Main)
+                .full(true)
+                .busy(m.asking.busy)
+                .off(new == was && !imported)
+                .go(l, keep)
+                .default_button(),
+        ),
         skip: None,
     }
 }
