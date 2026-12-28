@@ -126,7 +126,10 @@ impl Model {
 
     /// Another one for every question that is asked.
     pub fn setup_place(&self) -> String {
-        let form = self.form.as_ref().map_or(String::new(), |f| format!("{} {} {}", f.part.id, f.done.is_some(), f.asks_door()));
+        let form = self
+            .form
+            .as_ref()
+            .map_or(String::new(), |f| format!("{} {} {}", f.part.id, f.done.is_some() && f.part.role != Role::Subtitles, f.asks_door()));
         let Setup { at, from_where, naming, another, .. } = &self.setup;
         format!("{at:?} {from_where} {naming} {another} {} {form} {:?}", self.draft.deep(), self.setup.imports.screen)
     }
@@ -544,6 +547,24 @@ fn naming(m: &Model, l: &Theme) -> Page {
 
 fn connection(m: &Model, l: &Theme, role: Role, ask: &str) -> Page {
     match &m.form {
+        Some(form) if role == Role::Subtitles && !form.asks_door() => {
+            let done = form.done.is_some() && !form.changed();
+            let main = if done {
+                onward(l, m, "Continue")
+            } else {
+                let label = if form.busy { "Connecting" } else { "Connect" };
+                let button = Button::new("main", label, Loud::Main).full(true).busy(form.busy).go(l, form::connect).default_button();
+                connecting::with_trouble(l, form, button)
+            };
+            Page {
+                key: format!("{role:?}-{}", form.part.id),
+                ask: form.part.name.clone(),
+                why: String::new(),
+                body: form::fields(l, form),
+                main: Some(main),
+                skip: (!done && !form.busy).then(|| skip(l)),
+            }
+        }
         Some(form) => {
             let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l)));
             // Usenet and torrents go together, and nobody would guess that there is room for both.

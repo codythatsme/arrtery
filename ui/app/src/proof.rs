@@ -714,6 +714,9 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-6-quality", Step::Quality),
         setup("setup-7-languages", Step::Subtitles),
         setup("setup-7-subtitles", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(choose("opensubtitles")),
+        setup("setup-7-connected", Step::Subtitles)
+            .with("GET /api/connections", Says::File("connections.json"))
+            .act(|m, _| m.setup_keep_languages()),
         setup("setup-8-done", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(|m, _| m.setup_onward()),
         setup("setup-8-done-all", Step::Subtitles)
             .with("GET /api/connections", Says::File("connections.json"))

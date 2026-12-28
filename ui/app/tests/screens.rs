@@ -568,6 +568,38 @@ fn a_season_can_be_chosen_and_the_busy_one_comes_first() {
 }
 
 #[test]
+fn subtitles_connects_on_the_same_form_and_editing_requires_another_check() {
+    let mut tried = example("try.json");
+    tried["hints"] = serde_json::json!([]);
+    let connection =
+        example("connections.json")["connections"].as_array().unwrap().iter().find(|c| c["part"] == "opensubtitles").unwrap().clone();
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Subtitles, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/connections/try", Says::Body(200, tried.to_string())),
+        ("POST /api/connections", Says::Body(200, connection.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    rt.update(|m, _| m.setup_keep_languages());
+    settle(&mut rt);
+    press_starting(&mut rt, "button", "OpenSubtitles");
+    let place = rt.state.setup_place();
+    press(&mut rt, "button", "Connect");
+    see(&rt, "Enter name");
+    type_into(&mut rt, "name", "robin");
+    type_into(&mut rt, "password", "example");
+    press(&mut rt, "button", "Connect");
+    assert_eq!(rt.state.setup_place(), place);
+    see(&rt, "Connected");
+    see(&rt, "Password");
+    see(&rt, "Continue");
+    assert!(rt.state.form.as_ref().unwrap().text["password"].text.is_empty());
+    type_into(&mut rt, "name", "2");
+    assert!(!sees(&rt, "Connected") && !sees(&rt, "Continue"));
+    see(&rt, "Connect");
+}
+
+#[test]
 fn import_preview_and_back_do_not_accept_a_library_or_site() {
     let stage = Stage::new(&[
         ("GET /api/state", state(Step::Folders, true)),

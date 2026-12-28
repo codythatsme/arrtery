@@ -805,6 +805,9 @@ pub fn credit(l: &Theme, credit: &Credit) -> El {
 
 /// It works, and what is worth knowing all the same.
 fn good(l: &Theme, form: &Form) -> Option<El> {
+    if form.part.role == Role::Subtitles && (form.busy || (form.done.is_some() && form.changed())) {
+        return None;
+    }
     if form.done.is_some() || form.tried.as_ref().is_some_and(|t| t.ok) {
         let tried = form.tried.as_ref();
         let said = tried.map_or("Connected", |t| t.said.as_str());
