@@ -1,0 +1,22 @@
+namespace store
+
+test "library tags keep their identity and an invalid selection changes nothing" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let title = add_title(new_show(), NOW)?
+        assert name_tag(.None, "Weekend")? == .Saved && name_tag(.None, "weekend")? == .Taken
+        let week = tags()?[0].id
+        assert set_tags(title, [week], ["River", "river", "Weekend"])? == .Saved
+        let river = tags()?[0].id
+        assert tags_of(title)?.map({ t => t.name.clone() }) == ["River", "Weekend"]
+        assert name_tag(.Some(river), "WEEKEND")? == .Taken
+        assert name_tag(.Some(river), "Valley")? == .Saved
+        assert tags_of(title)?[0].name == "Valley" && tags()?.all({ t => t.titles == 1 })
+        assert cards(.Some(.Show), "", .Name, .Some(river))?.len() == 1 && cards(.Some(.Film), "", .Name, .Some(river))?.is_empty()
+        assert delete_tag(river)? == .Saved
+        assert set_tags(title, [river], ["Lake"])? == .NoTag && tags()?.len() == 1
+        assert tags_of(title)? == [Tag { id: week, name: "Weekend" }]
+        let _ = remove_title(title, true, NOW)?
+        assert tags()?[0].titles == 0 && set_tags(title, [week], [])? == .NoTitle
+    } }
+}

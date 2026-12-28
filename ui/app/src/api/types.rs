@@ -174,11 +174,14 @@ answers! {
     /// `unknown`: videos that have no name yet. `unnamed`: what those of them are called that the words fit.
     Titles { titles: Vec<Card>, total: u64, here: u64, next: Option<String>, unknown: u64, unnamed: Vec<String> }
     Card { #[serde(flatten)] title: TitleRef, status: Status, said: Option<String>, here: u32, of: u32, added: i64 }
+    Tags { tags: Vec<TagUse> }
+    TagUse { id: u64, name: String, titles: u64 }
+    Tag { id: u64, name: String }
     TitleDetail {
         #[serde(flatten)] title: TitleRef,
         about: String, minutes: u32, ended: bool, ids: Vec<Pair>, status: Status, said: Option<String>, here: u32, of: u32,
         bytes: u64, monitor: String, asked_by: Vec<String>, quality: OwnQuality, languages: OwnLanguages, unsure: Vec<Doubts>,
-        folders: Vec<OwnFolder>, unit: Option<Unit>, seasons: Vec<Season>,
+        tags: Vec<Tag>, folders: Vec<OwnFolder>, unit: Option<Unit>, seasons: Vec<Season>,
     }
     /// Where its videos lie that arrtery took for it, and did not fetch as this.
     OwnFolder { path: String, videos: u64 }
