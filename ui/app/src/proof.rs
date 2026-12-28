@@ -609,6 +609,7 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-1-owner", Step::Owner),
         setup("import-connect", Step::Folders).act(|m, _| import_example(m, Import::Connect(Sonarr))),
         setup("import-library", Step::Folders).act(|m, _| import_example(m, Import::Library(Sonarr))),
+        setup("import-exclusions", Step::Folders).act(|m, _| import_example(m, Import::Library(Radarr))).tall(1020., 920.),
         setup("import-sites", Step::Source).act(|m, _| import_example(m, Import::Sites)),
         setup("import-downloader", Step::Downloader).act(|m, _| import_example(m, Import::Downloader)),
         setup("import-film-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Radarr))),
@@ -617,6 +618,7 @@ pub fn scenes() -> Vec<Scene> {
         setup("import-tracking", Step::Subtitles).act(|m, _| import_example(m, Import::Tracking)),
         setup("import-titles", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Sonarr, 0))),
         setup("import-detail", Step::Subtitles).act(|m, _| import_example(m, Import::Detail(Sonarr, 0, 0))),
+        setup("import-overview", Step::Subtitles).act(|m, _| import_example(m, Import::Review)).tall(1490., 1350.),
         setup("import-ready", Step::Subtitles).act(|m, _| {
             import_example(m, Import::Closed);
             m.setup_open(Step::Done);
