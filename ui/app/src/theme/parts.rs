@@ -192,7 +192,8 @@ pub fn chip<M>(l: &Theme, key: impl Into<String>, words: impl Into<String>, on: 
     } else {
         (l.c.raised.alpha(0.0), l.c.ink, l.c.edge)
     };
-    row()
+    let button = if l.setup { row().px(11.).radius(10.).grow(1.) } else { row().px(16.).radius(20.) };
+    button
         .key(key.into())
         .role("radio")
         .label(words.clone())
@@ -200,9 +201,6 @@ pub fn chip<M>(l: &Theme, key: impl Into<String>, words: impl Into<String>, on: 
         // Tab enters a group at the answer that is chosen, and not at the first one.
         .focus_selected(on)
         .h(40.0)
-        .px(if l.setup { 11. } else { 16. })
-        .radius(if l.setup { 10. } else { 20. })
-        .grow(if l.setup { 1. } else { 0. })
         .center()
         .fill(fill)
         .border(1.0, edge)
