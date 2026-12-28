@@ -172,7 +172,7 @@ Each test is a process with its own mock server, server and folder. When one fai
 
 Some tests are for some occasions only, and say so with a `@tag`: `program` needs a downloader that somebody else can use as well, so it does not run with arrtery's own (`./dev e2e --own`); `app` needs the app and a browser; `release` what people download (`./dev release`); `week` half an hour (`./dev week`). What needs a Linux machine of its own is in [`tests/machine/`](../tests/machine/).
 
-`play(["first-half"])` has somebody with a browser do something: the plays are in [`ui/browser.mjs`](../ui/browser.mjs), and their pictures in `out/ui/browser-*.png`. The whole first run, from the welcome to an evening on the sofa, is `out/ui/browser-first-run-*.png`. When a play waits in vain, `browser-failed.png` shows what was on the screen.
+`play(["first-half"])` has somebody with a browser do something: the scenarios are in [`ui/scenarios.mjs`](../ui/scenarios.mjs), and their pictures in `out/ui/browser-*.png`. The whole first run, from the welcome to an evening on the sofa, is `out/ui/browser-first-run-*.png`. When a play waits in vain, `browser-failed.png` shows what was on the screen.
 
 An extension's own tests, in Blood, start a mock server for themselves with [`server/trial/mock`](../server/trial/mock/mock.blood), and it can play the stage for the rules in [`server/trial`](../server/trial/stage.blood).
 
