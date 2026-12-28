@@ -719,7 +719,9 @@ pub fn scenes() -> Vec<Scene> {
             .act(form::connect),
         setup("setup-5-downloader-done", Step::Downloader).act(choose("sabnzbd")).act(sab).act(form::connect),
         setup("setup-6-quality", Step::Quality),
-        setup("setup-7-languages", Step::Subtitles),
+        setup("setup-7-languages", Step::Subtitles).act(|m, _| m.draft.languages = Some(vec!["en".into()])),
+        setup("setup-7-languages-more", Step::Subtitles).act(|m, _| m.setup.show_languages = true),
+        setup("setup-7-languages-chosen", Step::Subtitles),
         setup("setup-7-subtitles", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(choose("opensubtitles")),
         setup("setup-7-connected", Step::Subtitles)
             .with("GET /api/connections", Says::File("connections.json"))

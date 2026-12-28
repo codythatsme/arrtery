@@ -357,6 +357,38 @@ fn look_and_size_are_shown_in_gigabytes_and_kept() {
 }
 
 #[test]
+fn setup_shows_three_languages_and_keeps_extra_choices_visible() {
+    let mut languages = example("languages.json");
+    languages["subtitles"] = serde_json::json!(["en"]);
+    let stage =
+        Stage::new(&[("GET /api/state", state(Step::Subtitles, true)), ("GET /api/languages", Says::Body(200, languages.to_string()))]);
+    let mut rt = open(&stage, Route::Home);
+    let count = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| !e.exiting && e.role == "checkbox").count();
+    assert_eq!(count(&rt), 3);
+    for name in ["English", "Spanish", "French"] {
+        see(&rt, name);
+    }
+    press(&mut rt, "checkbox", "Spanish");
+    press(&mut rt, "button", "More languages");
+    assert_eq!(count(&rt), arrtery_app::words::LANGUAGES.len());
+    press(&mut rt, "checkbox", "Dutch");
+    press(&mut rt, "checkbox", "Japanese");
+    press(&mut rt, "button", "Fewer languages");
+    see(&rt, "Japanese");
+    assert!(!sees(&rt, "German"));
+    press(&mut rt, "checkbox", "Dutch");
+    assert!(!sees(&rt, "Dutch"));
+    assert_eq!(rt.state.chosen_languages(), ["en", "es", "ja"]);
+    press(&mut rt, "button", "More languages");
+    press(&mut rt, "button", "Continue");
+    let put = sent(&stage, Method::Put).remove(0).body.unwrap();
+    assert_eq!(put["subtitles"], serde_json::json!(["en", "es", "ja"]));
+    press(&mut rt, "button", "Back");
+    see(&rt, "More languages");
+    see(&rt, "Japanese");
+}
+
+#[test]
 fn no_subtitles_at_all_skips_where_they_come_from() {
     let stage = Stage::new(&[
         ("GET /api/state", state(Step::Subtitles, true)),
