@@ -3,7 +3,7 @@
 | Decision | Alternatives considered | Reason |
 | --- | --- | --- |
 | Keep the seven setup steps and open details within them | Add a migration wizard or a single import page | People can mix imported and manual settings, or skip a service. |
-| Show discovery results only after Find apps | Scan a subnet automatically or require manual entry | Checking the local machine and an owner-selected host avoids guessing across the network. |
+| Start discovery when Import is pressed | Separate Find button, scan a subnet or always require manual entry | Checking the local machine and last connected host keeps discovery quick. The owner sees the destination before entering a key. |
 | Keep the preview in the signed-in session | Upload database files or save source credentials in settings | A one-time import needs no enduring access to library managers. |
 | Offer titles alone and tracking separately | Import all monitored gaps or only files on disk | A missing file says nothing about whether someone wants it downloaded. |
 | Preserve each assigned resolution set | Toggle individual resolutions or infer intent from the file | A strict limit must survive a change to the library default. |
@@ -11,7 +11,7 @@
 | Use read-only API previews with a one-hour lifetime | Direct database import, a saved export, or continuous sync | A snapshot can be discarded, keeps source credentials temporary and leaves the running apps alone. |
 | Turn on dry run when confirming the first import | Wait until the end or rely on a warning | A library scan can begin as soon as a folder is chosen. Dry run also remains on when the owner discards the plan. |
 | Confirm one folder per media kind | Combine roots, move files, or guess a path mapping | arrtery has one active root per kind. The review counts titles that would be left out. |
-| Keep search sites behind Prowlarr | Copy tracker credentials, cookies and proxies or point every site at one aggregated feed | Individual feeds stay selectable, and Prowlarr continues handling site access. |
+| Import direct site addresses and site keys in priority order | Use manager feeds or require manual recreation | Searches and downloads must still work with the source app offline. Ask only for unavailable keys. Sites needing adapters stay out of the import. |
 | Skip restricted connections | Enable all tagged or manual-only sites or invent equivalent routing | A broader connection could search a service the owner had restricted. |
 | Show matching downloaders once and use a separate category where supported | Reuse another app’s queue or create a client per library | Matching endpoint and account identify a shared client. Uncategorized fallback can mix jobs. |
 | Group quality exceptions by rule, with an explicit override for that group | Ask once for all profiles or prompt for every title | Review effort follows the number of distinct rules. One group cannot relax another group’s limits. |
@@ -39,3 +39,12 @@
 | Name the downloader settings and say whether a fresh login is needed | Show the credential or label every connection as ready | The owner can check what will be saved without exposing a secret or implying the login was tested. |
 | Discard a hidden replacement login when confirming the original address | Keep the last typed value even after hiding its field | The submitted settings must agree with the review. A masked source login still requires a replacement. |
 | Group identical resolution choices in the final review | Show a toggle per resolution, list every title or give only a total | Up to four groups fit the common SD through 4K choices. Larger mixes get a count, with the full breakdown in Quality. |
+
+## Walkthrough revisions
+
+| Decision | Alternatives considered | Reason |
+| --- | --- | --- |
+| Show the address and key prompt in Folders after discovery | A separate connection page, or a success tick after a ping | Discovery cannot establish permission to read the library. Show a tick once the preview is accepted. |
+| Use the imported folder by default and offer Change | Always ask for the path or assume identical mounts | Common setups need no typing. A different mount and a rejected path remain recoverable. |
+| Show three affected profile names on Quality and all groups in preferences | Totals only, or every rule on the first screen | The owner can identify a profile quickly. Larger score lists expand on demand. |
+| Keep the subtitle form visible after connection | Replace it with a separate success page or advance automatically | An owner can check the account and edit it. A change requires a fresh connection check. |
