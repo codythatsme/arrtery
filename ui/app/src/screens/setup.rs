@@ -2,8 +2,8 @@
 
 mod layout;
 mod steps;
-pub(super) use layout::folder_row;
 pub use layout::view;
+pub(super) use layout::{choice, connection_page, either, folder_row};
 
 use super::choices::{self, Draft};
 use super::connecting;
@@ -530,7 +530,7 @@ fn connection(m: &Model, l: &Theme, role: Role, ask: &str) -> Page {
                 _ => "",
             }
             .into(),
-            body: col().w_full().gap(10.).child(imports::connections(m, l, role)).child(connecting::list(m, l, role)),
+            body: col().w_full().gap(10.).child_if(imports::connections(m, l, role)).child(connecting::list(m, l, role)),
             main: imports::staged(m, role).map(|_| onward(l, m, "Continue")),
             skip: imports::staged(m, role).is_none().then(|| skip(l)),
         },
