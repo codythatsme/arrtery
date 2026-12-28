@@ -316,7 +316,18 @@ fn card(m: &Model, l: &Theme, mut page: Page, width: f32, available: f32) -> El 
     if !page.why.is_empty() {
         title = title.child(l.small(page.why));
     }
-    let mut inside = col().w_full().px(pad).py(pad).gap(18.).child(title.key("question")).child(page.body.key("fields"));
+    let review = matches!(
+        m.setup.imports.screen,
+        Screen::Library(_) | Screen::Rules(_) | Screen::Sites | Screen::Downloader | Screen::Tracking | Screen::Review
+    );
+    let mut inside = col()
+        .w_full()
+        .px(pad)
+        .pt(if review { 16. } else { pad })
+        .pb(pad)
+        .gap(if review { 12. } else { 18. })
+        .child(title.key("question"))
+        .child(page.body.key("fields"));
     if page.main.is_none() {
         page.main = page.skip.take();
     }
