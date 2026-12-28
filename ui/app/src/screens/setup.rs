@@ -42,6 +42,7 @@ pub struct Setup {
     pub imports: imports::Imports,
     pub importing: bool,
     pub show_steps: bool,
+    pub show_languages: bool,
     reached_review: bool,
     editing: Option<Step>,
     /// Switching steps leaves unfinished connections in memory until setup ends.
@@ -120,6 +121,7 @@ impl Model {
         self.setup.at = Some(step);
         self.setup.editing = self.setup.editing.filter(|&s| s == step);
         self.setup.show_steps = false;
+        self.setup.show_languages = false;
         self.setup.reached_review |= step == Step::Done;
         self.setup.imports.screen = if step == Step::Done && self.setup.imports.review() { Screen::Tracking } else { Screen::Closed };
         self.draft.busy = false;

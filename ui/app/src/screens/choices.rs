@@ -569,21 +569,62 @@ pub fn languages(m: &Model, l: &Theme) -> El {
     if m.languages.value.is_none() && m.languages.failed.is_some() {
         return missing(l, m.languages.failed.as_ref());
     }
-    any_languages(l, &m.chosen_languages(), |m, now| {
+    let chosen = m.chosen_languages();
+    let set = |m: &mut Model, now| {
         m.draft.languages = Some(now);
         m.look_out_for_languages();
-    })
+    };
+    if !l.setup {
+        return any_languages(l, &chosen, set);
+    }
+
+    let open = m.setup.show_languages;
+    let mut first = vec!["en", "es", "fr"];
+    let mut others = Vec::new();
+    if open {
+        others.extend(words::LANGUAGES.iter().map(|&(code, _)| code).filter(|code| !first.contains(code)));
+    }
+    // Keep the grid still while choosing. Bring extra selections into the short list when it closes.
+    for code in chosen.iter().map(String::as_str) {
+        if !first.contains(&code) && !others.contains(&code) {
+            first.push(code);
+        }
+    }
+    let toggle = Button::new("more-languages", if open { "Fewer languages" } else { "More languages" }, Loud::Plain)
+        .glyph(if open { &icons::COLLAPSE } else { &icons::EXPAND })
+        .small()
+        .full(true)
+        .go(l, move |m: &mut Model| m.setup.show_languages = !open)
+        .expanded(open);
+    col()
+        .role("group")
+        .label("Subtitle languages")
+        .w_full()
+        .gap(8.)
+        .child(language_options(l, first, &chosen, set).key("short-list"))
+        .child(toggle)
+        .child_if(open.then(|| language_options(l, others, &chosen, set).key("others")))
 }
+
 /// Every language, and any number of them chosen.
 pub fn any_languages(l: &Theme, chosen: &[String], set: impl Fn(&mut Model, Vec<String>) + Copy + 'static) -> El {
-    let answers = words::LANGUAGES.iter().map(|(code, name)| {
-        let on = chosen.iter().any(|c| c == code);
+    language_options(l, words::LANGUAGES.iter().map(|&(code, _)| code), chosen, set).role("group").label("Subtitle languages")
+}
+
+fn language_options<'a>(
+    l: &Theme,
+    codes: impl IntoIterator<Item = &'a str>,
+    chosen: &[String],
+    set: impl Fn(&mut Model, Vec<String>) + Copy + 'static,
+) -> El {
+    let answers = codes.into_iter().map(|code| {
+        let at = chosen.iter().position(|c| c == code);
         let mut next = chosen.to_vec();
-        match next.iter().position(|c| c == code) {
+        match at {
             Some(at) => drop(next.remove(at)),
-            None => next.push((*code).to_owned()),
+            None => next.push(code.to_owned()),
         }
-        chip(l, *code, *name, on, move |m: &mut Model| set(m, next.clone())).role("checkbox")
+        chip(l, code, words::language(code), at.is_some(), move |m: &mut Model| set(m, next.clone())).role("checkbox")
     });
-    row().role("group").label("Subtitle languages").w_full().flex_wrap().gap(8.0).children(answers.collect::<Vec<_>>())
+    row().w_full().flex_wrap().gap(8.0).children(answers.collect::<Vec<_>>())
 }
