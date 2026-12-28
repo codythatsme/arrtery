@@ -323,8 +323,13 @@ fn signing_in_elsewhere_keeps_the_ticket_and_never_sees_the_secret() {
     let mut rt = open(&stage, Route::Home);
     rt.click("plex");
     settle(&mut rt);
-    press(&mut rt, "button", "Sign in with Plex");
+    let place = rt.state.setup_place();
+    see(&rt, "Enter server details");
+    assert!(disabled(&rt, "Continue"));
+    press_starting(&mut rt, "button", "Sign in with Plex");
     see(&rt, "Waiting for Plex");
+    assert!(disabled(&rt, "Continue"));
+    assert_eq!(rt.state.setup_place(), place);
     rt.update(|m, _| arrtery_app::form::look_through(m, "t-5d0c2f".into()));
     settle(&mut rt);
     see(&rt, "Waiting for Plex");
@@ -332,9 +337,45 @@ fn signing_in_elsewhere_keeps_the_ticket_and_never_sees_the_secret() {
     rt.update(|m, _| arrtery_app::form::look_through(m, "t-5d0c2f".into()));
     settle(&mut rt);
     see(&rt, "Connected");
+    assert!(!disabled(&rt, "Continue"));
+    assert_eq!(rt.state.setup_place(), place);
     let kept = sent(&stage, Method::Post).into_iter().find(|p| p.path == "/api/connections").unwrap().body.unwrap();
     assert_eq!(kept["ticket"], "t-5d0c2f");
     assert!(kept["settings"].get("token").is_none(), "{kept}");
+}
+
+#[test]
+fn plex_manual_details_and_server_selection_stay_on_the_same_step() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::MediaServer, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/connections/door/t-5d0c2f", Says::File("door.several.json")),
+        ("POST /api/connections", Says::Body(200, example("connections.json")["connections"][0].to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Plex");
+    let place = rt.state.setup_place();
+    press_starting(&mut rt, "button", "Sign in with Plex");
+    rt.update(|m, _| arrtery_app::form::look_through(m, "t-5d0c2f".into()));
+    settle(&mut rt);
+    see(&rt, "Choose server");
+    assert!(disabled(&rt, "Continue"));
+    press(&mut rt, "button", "Change sign-in method");
+    press_starting(&mut rt, "button", "Enter server details");
+    assert!(disabled(&rt, "Connect"));
+    type_into(&mut rt, "address", "http://media.example:32400");
+    assert!(disabled(&rt, "Connect"));
+    type_into(&mut rt, "token", "example");
+    assert!(!disabled(&rt, "Connect"));
+    press(&mut rt, "button", "Connect");
+    see(&rt, "Connected");
+    assert_eq!(rt.state.setup_place(), place);
+    assert!(!disabled(&rt, "Continue"));
+    let kept = sent(&stage, Method::Post).into_iter().find(|p| p.path == "/api/connections").unwrap().body.unwrap();
+    assert!(kept["ticket"].is_null());
+    press(&mut rt, "button", "Change connection");
+    see(&rt, "Sign in with Plex");
+    assert!(disabled(&rt, "Continue"));
 }
 
 #[test]
@@ -825,7 +866,7 @@ fn import_preview_and_back_do_not_accept_a_library_or_site() {
     assert!(sent(&stage, Method::Put).is_empty());
     rt.update(|m, _| m.setup_open(Step::Source));
     settle(&mut rt);
-    press(&mut rt, "button", "Import from Prowlarr");
+    press_starting(&mut rt, "button", "Import from Prowlarr");
     type_into(&mut rt, "address", "media.example:9696");
     type_into(&mut rt, "key", "example");
     press(&mut rt, "button", "Connect");
@@ -964,7 +1005,7 @@ fn import_sites_sends_only_the_missing_site_key_with_its_preview_index() {
         ("POST /api/setup/import", Says::Body(200, preview.to_string())),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Import from Prowlarr");
+    press_starting(&mut rt, "button", "Import from Prowlarr");
     see(&rt, "Couldn’t find Prowlarr");
     type_into(&mut rt, "address", "media.example:9696");
     type_into(&mut rt, "key", "mock-manager");
@@ -1145,7 +1186,7 @@ fn import_explains_every_skipped_site_even_when_none_can_transfer() {
         ("POST /api/setup/import", Says::Body(200, preview.to_string())),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Import from Prowlarr");
+    press_starting(&mut rt, "button", "Import from Prowlarr");
     type_into(&mut rt, "address", "media.example:9696");
     type_into(&mut rt, "key", "example");
     press(&mut rt, "button", "Connect");

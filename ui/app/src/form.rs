@@ -227,7 +227,7 @@ impl Form {
     }
 
     /// The first thing still missing: its key, and what it is called.
-    fn missing(&self) -> Option<(String, String)> {
+    pub(crate) fn missing(&self) -> Option<(String, String)> {
         let empty = |key: &str| self.text.get(key).is_some_and(|e| e.text.trim().is_empty());
         self.fields()
             .into_iter()
@@ -452,7 +452,7 @@ pub fn knock(m: &mut Model, _: &mut Tx) {
     form.failed = None;
     let part = form.part.id.clone();
     m.api.send(asks::open_door(&part), move |m, reply, tx| {
-        let Some(form) = m.form.as_mut().filter(|f| f.part.id == part) else { return };
+        let Some(form) = m.form.as_mut().filter(|f| f.part.id == part && f.door == Doorway::Opening) else { return };
         match reply {
             Ok(door) => {
                 // A browser may refuse to open it by itself. The button on the screen does it then.
