@@ -7,6 +7,7 @@ namespace core
 /// What a post's name was understood to mean. `parse` makes these; this is all that deciding needs from it.
 @derive(Eq, Show) pub struct Match {
     sure: Sure
+    formats: Formats = Formats {}
     pack: bool = false
     units: Vec<UnitId> = []               // every unit it holds, wanted or not
     resolution: Option<Resolution> = .None            // `.None`: the name does not say
@@ -50,6 +51,7 @@ pub struct SearchContext {
     have: Vec<File> = []                  // its files
     choice: Choice
     advanced: Advanced = Advanced {}
+    exclude: Formats = Formats {}
     tried: Vec<Tried> = []
     downloader_statuses: Vec<DownloaderStatus>
     sources: Vec<ConnectionId> = []       // in the owner's order of liking
@@ -74,6 +76,7 @@ pub struct SearchContext {
     TooBig { bytes: u64, most: u64 }
     Rough
     Avoided { word: str }
+    Excluded { format: str }
     WrongSound { languages: Vec<str> }
     NobodyHasIt
     NoDownloader
@@ -162,7 +165,7 @@ fn Verdict.far(v: Verdict) -> Vec<u64> {
             .TooSmall { bytes, least } => { over = std.num.max(over, parts_of(least, bytes)); 3 }
             .NobodyHasIt | .MostlyHere { .. } => 4
             .WrongResolution { .. } | .Softer { .. } | .Here | .NotBetter => 5
-            .WrongSound { .. } | .Avoided { .. } | .NoDownloader => 6
+            .WrongSound { .. } | .Avoided { .. } | .Excluded { .. } | .NoDownloader => 6
             .Rough => 7
             .TooEarly => 8
             .Other { .. } => 9
@@ -498,6 +501,9 @@ fn SearchContext.is_trade(b: SearchContext, c: Candidate, v: Verdict) -> bool {
 
 fn SearchContext.weigh_words(b: SearchContext, c: Candidate, mut v: Verdict) -> () {
     if c.read.rough { v.no.push(.Rough) }
+    if b.exclude.full_disc && c.read.formats.full_disc { v.no.push(.Excluded { format: "Full disc" }) }
+    if b.exclude.remux && c.read.formats.remux { v.no.push(.Excluded { format: "Remux" }) }
+    if b.exclude.three_d && c.read.formats.three_d { v.no.push(.Excluded { format: "3D" }) }
     for w in b.advanced.avoid {
         if has_word(c.offer.title, w) { v.no.push(.Avoided { word: w.clone() }) }
     }
@@ -613,6 +619,7 @@ pub fn No.said(n: No) -> str {
         .TooBig { bytes, .. } => "Too large, ${said_bytes(bytes)}"
         .Rough => "Cam recording"
         .Avoided { word } => "Avoided word: $word"
+        .Excluded { format } => "Excluded format: $format"
         .WrongSound { languages } => if languages.is_empty() { "Other audio language" } else { "Audio: ${std.text.join(languages, ", ")}" }
         .NobodyHasIt => "None available"
         .NoDownloader => "No downloader for this kind"
