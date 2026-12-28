@@ -279,10 +279,6 @@ def pins(root):
     said = re.search(r'toolchain\s*:\s*"([^"]+)"', uncomment((root / "workspace.blood").read_text()))
     if not said or said.group(1) != here["BLOOD"]:
         yield "workspace.blood asks for Blood {}, tools/pins.py has {}".format(said and said.group(1), here["BLOOD"])
-    if (root / "ui" / "Cargo.toml").is_file():
-        revs = set(re.findall(r'github\.com/anomalyco/rune"?[^\n]*?rev\s*=\s*"([^"]+)"', (root / "ui" / "Cargo.toml").read_text()))
-        if len(revs) != 1 or not re.fullmatch(r"[0-9a-f]{40}", next(iter(revs), "")):
-            yield "ui/Cargo.toml: Rune must be pinned to one whole revision. It says {}".format(", ".join(sorted(revs)) or "none")
 
 
 # schemas -----------------------------------------------------------------------------------------------------------------

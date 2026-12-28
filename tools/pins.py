@@ -1,6 +1,4 @@
 """What `./dev setup` downloads, by exact version and checksum. CI's cache key is a hash of this file.
-
-Rust and Rune are pinned where Cargo reads them: ui/rust-toolchain.toml and ui/Cargo.toml.
 """
 
 BLOOD = "0.0.19"
@@ -25,11 +23,5 @@ CHROME_SHA256 = {
     "linux-arm64": "c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00",
 }
 
-# The tool that writes the glue between wasm and JavaScript. It has to be the very version ui/Cargo.lock names.
-# To move: change Cargo.lock, then take the new checksums from the release page and check them.
-BINDGEN = "0.2.129"
-BINDGEN_SHA256 = {
-    "macos-arm64": "81d4a23d56b3c3eb8187658329116d50e0b228a93b343825fb71f70179051cd1",
-    "linux-x86_64": "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e",
-    "linux-arm64": "2ed4351c35dd9440308bbb02767d47ea278efe851a52465300f3c94f5b6c2a87",
-}
+NPM = "11.6.2"
+NPM_SHA256 = "585f95094ee5cb2788ee11d90f2a518a7c9ef6e083fa141d0b63ca3383675a20"

@@ -1,0 +1,141 @@
+import { useState, type ReactNode } from 'react'
+import {
+  BookOpen,
+  LayoutDashboard,
+  Inbox,
+  MonitorPlay,
+  Settings,
+  Activity,
+  HeartPulse,
+  ScanSearch,
+  MessageCircleQuestion,
+  LogOut,
+} from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  Data,
+  DesignProvider,
+  ErrorNote,
+  Field,
+  Form,
+  Notice,
+  Panel,
+  Section,
+  Stack,
+  Button,
+} from '../design'
+import { Frame, Welcome } from '../design/layout'
+import { useRead, useWrite, useEvents } from '../api/client'
+import type { ServerState } from '../api/schema'
+import { SearchTitles } from './media'
+import { Setup } from './setup'
+
+function Login({ create }: { create: boolean }) {
+  const login = useWrite(create ? 'POST setup/owner' : 'POST session')
+  const [name, setName] = useState(''),
+    [password, setPassword] = useState('')
+  return (
+    <Welcome>
+      <Panel>
+        <Section title={create ? 'Create owner account' : 'Sign in'}>
+          <Form
+            submit={() => login.mutate({ name, password })}
+            action={create ? 'Create account' : 'Sign in'}
+            error={login.error}
+            pending={login.isPending}
+          >
+            <Field label="Username" autoComplete="username" required onValue={setName} />
+            <Field
+              label="Password"
+              type="password"
+              required
+              minLength={create ? 8 : undefined}
+              autoComplete={create ? 'new-password' : 'current-password'}
+              hint={create ? 'Use at least 8 characters.' : undefined}
+              onValue={setPassword}
+            />
+          </Form>
+        </Section>
+      </Panel>
+    </Welcome>
+  )
+}
+function Shell({ state, children, logout }: { state: ServerState; children: ReactNode; logout: () => void }) {
+  const owner = useRead('owner'),
+    requests = useRead('requests', { state: 'asked' }),
+    questions = useRead('questions'),
+    downloads = useRead('downloads'),
+    scan = useRead('recognition')
+  return (
+    <Frame
+      owner={owner.data?.name ?? 'Account'}
+      version={state.version}
+      logout={logout}
+      search={<SearchTitles />}
+      groups={{
+        Browse: [
+          { to: '/', label: 'Overview', icon: LayoutDashboard },
+          { to: '/library', label: 'Library', icon: BookOpen },
+          { to: '/watching', label: 'Watch history', icon: MonitorPlay },
+        ],
+        Manage: [
+          { to: '/activity', label: 'Activity', icon: Activity, count: downloads.data?.now.length },
+          { to: '/requests', label: 'Requests', icon: Inbox, count: requests.data?.requests.length },
+          {
+            to: '/questions',
+            label: 'Questions',
+            icon: MessageCircleQuestion,
+            count: questions.data?.questions.length,
+          },
+          { to: '/recognition', label: 'Recognition', icon: ScanSearch, count: scan.data?.titles },
+        ],
+        System: [
+          { to: '/health', label: 'Health', icon: HeartPulse },
+          { to: '/settings', label: 'Settings', icon: Settings },
+        ],
+      }}
+    >
+      {children}
+    </Frame>
+  )
+}
+export function Gate({ children }: { children: ReactNode }) {
+  const query = useRead('state')
+  const offline = useEvents(!!query.data?.signed_in)
+  const client = useQueryClient()
+  const logout = useWrite('DELETE session', {}, () => {
+    client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'state' })
+  })
+  return (
+    <DesignProvider>
+      <Data query={query}>
+        {(state) => {
+          if (!state.signed_in) return <Login create={state.setup === 'owner'} />
+          const content = (
+            <>
+              <ErrorNote error={logout.error} />
+              {offline && <Notice>Live updates paused. Reconnecting…</Notice>}
+              {state.dry_run && <Notice>Dry run is on. Files and downloads will stay unchanged.</Notice>}
+              {children}
+            </>
+          )
+          return state.setup === 'done' ? (
+            <Shell state={state} logout={() => logout.mutate(undefined)}>
+              {content}
+            </Shell>
+          ) : (
+            <Welcome wide>
+              <Stack>
+                <Setup state={state} />
+                <Button variant="ghost" onClick={() => logout.mutate(undefined)}>
+                  <LogOut />
+                  Sign out
+                </Button>
+              </Stack>
+            </Welcome>
+          )
+        }}
+      </Data>
+    </DesignProvider>
+  )
+}

@@ -56,9 +56,9 @@ def git(*words):
 def details():
     """What `arrtery version` and the page about it say."""
     changed = "+" if git("status", "--porcelain", "--untracked-files=no") else ""
-    rune = re.search(r'anomalyco/rune", rev = "(\w+)"', (ROOT / "ui" / "Cargo.toml").read_text()).group(1)
+    # The server requires this field in its build report.
     return {"version": version(), "commit": git("rev-parse", "HEAD") + changed, "made": int(git("log", "-1", "--format=%ct")), "target": fetch.MACHINE,
-            "processor": PROCESSORS[fetch.MACHINE], "blood": pins.BLOOD, "rune": rune}
+            "processor": PROCESSORS[fetch.MACHINE], "blood": pins.BLOOD, "rune": "unused"}
 
 
 # What `build_release` in ./dev asks of the compiler, in words for somebody who wonders whether it runs on theirs.
