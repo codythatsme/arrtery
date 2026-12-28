@@ -544,17 +544,24 @@ fn connection(m: &Model, l: &Theme, role: Role, ask: &str) -> Page {
 }
 
 fn quality(m: &Model, l: &Theme) -> Page {
+    let review = m.setup.imports.pending_rules();
     Page {
         key: "quality".into(),
         ask: "Quality".into(),
         why: String::new(),
         body: col().w_full().gap(16.).child(imports::quality(m, l)).child(choices::quality(m, l)),
         main: Some(
-            Button::new("main", "Continue", Loud::Main)
+            Button::new("main", if review.is_some() { "Review rules" } else { "Continue" }, Loud::Main)
                 .full(true)
                 .busy(m.draft.busy)
                 .off(m.quality.value.is_none())
-                .go(l, |m: &mut Model| m.keep_quality(|m, _| m.setup_onward()))
+                .go(l, move |m: &mut Model| {
+                    if let Some(app) = review {
+                        imports::set_screen(m, Screen::Rules(app));
+                    } else {
+                        m.keep_quality(|m, _| m.setup_onward());
+                    }
+                })
                 .default_button(),
         ),
         skip: None,

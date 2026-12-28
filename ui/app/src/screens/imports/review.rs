@@ -243,7 +243,7 @@ pub(super) fn resolutions(allowed: &[String], preferred: &str) -> String {
 
 pub(super) fn quality(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
     let topic = Topic::Quality(app);
-    let held = b.titles().filter(|t| b.held(t)).count();
+    let held = b.held_count();
     let mut matched = BTreeMap::new();
     let mut skipped = BTreeMap::new();
     for t in b.titles() {
@@ -271,7 +271,16 @@ pub(super) fn quality(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
         }
         yes = yes.child(item(l, true, name, &words::count(n, app.noun()))).child(l.small(resolutions(allowed, resolution)).pl(27.).pb(5.));
     }
-    let mut body = col().w_full().gap(10.).child(yes);
+    let mut body = col().w_full().gap(10.);
+    if b.quality && b.scored() {
+        body = body.child(notice(
+            l,
+            &format!("scores-{app:?}"),
+            Some("Custom format scores aren’t supported"),
+            "Scores won’t block or rank releases. “Use resolution only” ignores all unmatched rules for that group.",
+        ));
+    }
+    body = body.child(yes);
     if !skipped.is_empty() {
         let mut no = card(l, "Not importing", None, None);
         let mut i = 0;
@@ -333,6 +342,7 @@ pub(super) fn quality(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
                         relaxed,
                         move |m| {
                             if let Some(b) = m.setup.imports.books.get_mut(&app) {
+                                b.holds_reviewed = false;
                                 for id in &ids {
                                     if relaxed {
                                         b.relaxed.remove(id);

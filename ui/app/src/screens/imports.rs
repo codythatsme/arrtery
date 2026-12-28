@@ -85,6 +85,7 @@ struct Book {
     root: String,
     local: TextEdit,
     accepted: bool,
+    holds_reviewed: bool,
     saved: Option<(String, String, bool)>,
     links_accepted: bool,
     tracking: bool,
@@ -106,6 +107,7 @@ impl Book {
             local: TextEdit::new(root.clone()),
             root,
             accepted: false,
+            holds_reviewed: false,
             saved: None,
             links_accepted: false,
             tracking: true,
@@ -119,6 +121,12 @@ impl Book {
     }
     fn titles(&self) -> impl Iterator<Item = &ImportSummary> {
         self.preview.titles.iter().filter(|t| t.root == self.root)
+    }
+    fn scored(&self) -> bool {
+        self.titles().any(|t| t.warnings.iter().any(|w| w == "Custom format rules"))
+    }
+    fn held_count(&self) -> usize {
+        self.titles().filter(|t| self.held(t)).count()
     }
     fn active(&self) -> bool {
         self.accepted || self.links.iter().any(|l| l.confirmed.is_some())
@@ -192,6 +200,9 @@ impl Imports {
     }
     pub fn review(&self) -> bool {
         !self.reviewed && self.tracked()
+    }
+    pub(super) fn pending_rules(&self) -> Option<App> {
+        self.books.iter().find_map(|(&app, b)| (b.accepted && !b.holds_reviewed && b.held_count() > 0).then_some(app))
     }
     pub(super) fn tracking_step(&self) -> bool {
         matches!(self.screen, Screen::Tracking | Screen::Titles(..) | Screen::Detail(..))
@@ -447,6 +458,7 @@ fn use_library(m: &mut Model, app: App) {
                         return;
                     };
                     b.accepted = true;
+                    b.holds_reviewed = false;
                     b.saved = Some((b.root.clone(), folder.clone(), b.tracking));
                     b.local = TextEdit::new(folder);
                     m.setup.imports.reviewed = false;
@@ -467,6 +479,10 @@ pub fn finish(m: &mut Model) {
     }
     if s.review() {
         set_screen(m, Screen::Tracking);
+        return;
+    }
+    if let Some(app) = s.pending_rules() {
+        set_screen(m, Screen::Rules(app));
         return;
     }
     start_dry(m, |m| {
@@ -611,6 +627,10 @@ pub fn connections(m: &Model, l: &Theme, role: Role) -> El {
 pub fn quality(m: &Model, l: &Theme) -> El {
     let s = &m.setup.imports;
     let mut body = col().w_full().gap(6.);
+    if s.books.values().any(|b| b.accepted && b.scored()) {
+        body = body.child(notice(l, "scores", Some("Custom format scores aren’t supported"),
+            "Review each affected profile. Keep downloads paused or use its resolutions without the unmatched rules. Set exclusions below to skip specific formats."));
+    }
     for app in [App::Sonarr, App::Radarr] {
         if m.folder(app.kind()).is_none() {
             continue;
@@ -662,7 +682,7 @@ pub fn summary(m: &Model, l: &Theme) -> El {
             if !b.accepted {
                 continue;
             }
-            let held = b.titles().filter(|t| b.held(t)).count();
+            let held = b.held_count();
             if held > 0 {
                 body = body.child(link(
                     l,
@@ -925,11 +945,24 @@ fn rules(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     let mut body = stack().child(switch(l, "profiles", &format!("Use {} preferences", app.name()), "", b.quality, move |m| {
         if let Some(b) = m.setup.imports.books.get_mut(&app) {
             b.quality = !b.quality;
+            b.holds_reviewed = false;
             m.setup.imports.remember();
         }
     }));
     body = body.child(review::quality(&m.setup.imports, l, app, b)).child(l.small("File size uses your chosen default."));
-    panel("Quality rules", body, action(l, "Keep choices", false, m.draft.busy, |m| set_screen(m, Screen::Closed)))
+    let held = b.held_count();
+    let label = if held > 0 { format!("Keep {} paused", words::thousands(held as i64)) } else { "Keep choices".into() };
+    panel(
+        "Quality rules",
+        body,
+        action(l, &label, false, m.draft.busy, move |m| {
+            if let Some(b) = m.setup.imports.books.get_mut(&app) {
+                b.holds_reviewed = true;
+                m.setup.imports.remember();
+            }
+            set_screen(m, Screen::Closed);
+        }),
+    )
 }
 fn tracking(m: &Model, l: &Theme) -> Page {
     let mut body = stack();

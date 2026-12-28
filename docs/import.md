@@ -32,7 +32,13 @@ On **Ready**, **Import details** brings the confirmed choices together. It inclu
 - **Quality** uses the allowed items of each assigned profile. The last recognized enabled resolution is preferred, and candidates outside the allowed set are rejected. SD, 720p, 1080p and 4K work the same way. Existing files stay in place. Size comes from the library default at import. A detected unsupported rule, such as a WEB-only profile, custom format scores, language restrictions or an upgrade cutoff, pauses downloads for affected titles. Quality names the affected profiles. Open the app’s preferences to check the affected counts, restrictions, cutoff and nonzero custom format scores when available. Review the group during setup or replace an individual title’s rules from Quality later. Source rankings, cutoffs, editions, custom scores and per-source size ranges are not reproduced.
 - **Other settings** such as notifications, accounts, playback history, subscriptions, blocklists, renaming, deletion, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
 
-A pause for unsupported quality rules also applies in dry run. Arrtery skips download decisions for those titles until you resolve the rules.
+## Custom format scores
+
+Arrtery can’t use scores to block or rank releases. On **Quality**, choose **Review rules** to see the affected profiles and scores. Keep the titles paused to skip download decisions, even in dry run. Choose **Use resolution only** to ignore all unmatched rules for that group and keep its allowed resolutions.
+
+Under **Exclude releases**, choose **Full discs**, **Remuxes** or **3D releases**. These filters check release names for every show and film. For example, **Full discs** skips names marked ISO or BDMV. Unlabelled copies can slip through.
+
+After setup, open **Settings → Release exclusions**. Saving exclusions alone keeps all pauses. To resume titles paused only for scores, turn on **Resume** and save. This permanently lifts those pauses and preserves imported resolutions. Review titles with other restrictions individually.
 
 ## Tracking
 

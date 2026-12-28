@@ -15,6 +15,7 @@ struct Selection {
     root: Option<usize>,
     tracking: bool,
     quality: bool,
+    holds_reviewed: bool,
     upcoming: bool,
     missing: BTreeSet<u64>,
     paused: BTreeSet<u64>,
@@ -42,6 +43,7 @@ impl Selection {
             root: b.saved.as_ref().and_then(|(root, _, _)| b.preview.roots.iter().position(|r| r == root)),
             tracking: b.saved.as_ref().is_some_and(|(_, _, tracking)| *tracking),
             quality: b.quality,
+            holds_reviewed: b.holds_reviewed,
             upcoming: b.upcoming,
             missing: b.missing.clone(),
             paused: b.paused.clone(),
@@ -66,6 +68,7 @@ impl Selection {
             b.tracking = self.tracking;
         }
         b.quality = self.quality;
+        b.holds_reviewed = self.holds_reviewed;
         b.upcoming = self.upcoming;
         b.missing = self.missing;
         b.paused = self.paused;
@@ -186,6 +189,7 @@ mod tests {
         let mut b = Book::new(preview(), App::Sonarr);
         b.saved = Some((b.root.clone(), "/mapped".into(), true));
         b.accepted = true;
+        b.holds_reviewed = true;
         b.upcoming = false;
         b.missing.insert(3);
         b.links[0].confirmed = Some(("override".into(), "entered".into(), "folder".into()));
@@ -202,7 +206,7 @@ mod tests {
         let selection = pending.books.remove(&App::Sonarr).unwrap();
         assert!(selection.reenter);
         let b = selection.restore(App::Sonarr, preview(), Some("/mapped".into())).unwrap();
-        assert!(b.accepted && b.tracking && !b.upcoming);
+        assert!(b.accepted && b.tracking && !b.upcoming && b.holds_reviewed);
         assert_eq!(b.picked(), 3);
         assert_eq!(b.local.text, "/mapped");
         assert!(b.links[0].confirmed.is_none());
