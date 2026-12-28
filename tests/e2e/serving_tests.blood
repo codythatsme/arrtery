@@ -22,7 +22,7 @@ test "the page says what may run in it" { provide { TestEnv.Set } {
 
 test "a browser gets the smallest copy it takes, and nothing twice" { provide { TestEnv.Set } {
     serves_an_app([])
-    for (path, kind) in [(APP_WASM, "application/wasm"), (APP_CODE, "text/javascript; charset=utf-8")] {
+    for (path, kind) in [(APP_STYLE, "text/css; charset=utf-8"), (APP_CODE, "text/javascript; charset=utf-8")] {
         let tags: Vec<str> = []
         for (takes, coding, end) in [("gzip, deflate, br, zstd", "br", ".br"), ("gzip", "gzip", ".gz"), ("identity", "", "")] {
             let a = fetch(path, [("Accept-Encoding", takes.clone())])
@@ -35,7 +35,7 @@ test "a browser gets the smallest copy it takes, and nothing twice" { provide { 
         }
         assert tags[0] != tags[1] && tags[1] != tags[2] && tags[0] != tags[2]
     }
-    for path in ["/", APP_WASM] {
+    for path in ["/", APP_STYLE] {
         let tag = fetch(path, [("Accept-Encoding", "br")]).header("ETag")
         let again = fetch(path, [("Accept-Encoding", "br"), ("If-None-Match", tag.clone())])
         assert again.status == 304
@@ -44,7 +44,7 @@ test "a browser gets the smallest copy it takes, and nothing twice" { provide { 
         assert fetch(path, [("Accept-Encoding", "gzip"), ("If-None-Match", tag)]).status == 200
     }
     let head = TestEnv.dial(Server.port())
-    say(head, request(Server.port(), Ask { method: "HEAD", path: APP_WASM, headers: [("Connection", "close")] }), std.sys.Clock.now() + 5_000_000_000)
+    say(head, request(Server.port(), Ask { method: "HEAD", path: APP_STYLE, headers: [("Connection", "close")] }), std.sys.Clock.now() + 5_000_000_000)
     let said = all_that_comes(head)
     assert said.starts_with("HTTP/1.1 200") && std.text.lower(said).contains("content-length: 5004\r\n")
     // Nothing behind it, whatever it says about the length.
