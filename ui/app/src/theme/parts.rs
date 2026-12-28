@@ -91,20 +91,29 @@ impl Button {
     }
 
     pub fn go<M>(self, l: &Theme, press: impl IntoPressHandler<M>) -> El {
+        let advance = l.setup && self.loud == Loud::Main;
         let ink = match self.loud {
+            Loud::Main if advance && !l.dark => l.c.raised,
             Loud::Main => l.c.bg,
             Loud::Soft | Loud::Plain => l.c.ink,
         };
-        let height = if self.small { 40.0 } else { 52.0 };
+        let height = if advance {
+            44.0
+        } else if self.small {
+            40.0
+        } else {
+            52.0
+        };
         let mut face = row()
             .key(self.key)
             .role("button")
             .label(self.label.unwrap_or_else(|| self.words.clone()))
             .h(height)
-            .radius(height / 2.0)
+            .radius(if l.setup { 10.0 } else { height / 2.0 })
             .gap(8.0)
             .center();
         face = match self.loud {
+            Loud::Main if advance => face.fill(l.c.pulse).hover_fill(l.c.pulse.mix(l.c.ink, 0.1)).px(15.0),
             Loud::Main => face.fill(l.c.ink).hover_fill(l.c.ink.mix(l.c.bg, 0.12)).px(if self.small { 18.0 } else { 26.0 }),
             Loud::Soft => face.border(1.0, l.c.edge).fill(l.c.raised.alpha(0.0)).hover_fill(l.c.line.alpha(0.6)).px(if self.small {
                 17.0
@@ -121,9 +130,18 @@ impl Button {
         } else if let Some(glyph) = self.glyph {
             face = face.child(sign(glyph, if self.small { 18.0 } else { 20.0 }, ink));
         }
-        let font = if self.small { type_::SMALL_STRONG } else { type_::STRONG };
+        let font = if advance {
+            rune::TextStyle::new(15., 610.).lh(20.)
+        } else if self.small {
+            type_::SMALL_STRONG
+        } else {
+            type_::STRONG
+        };
         let words = text(self.words).font(font).color(ink);
         face = face.child(if self.middle { words.truncate_middle() } else { words.truncate() });
+        if advance && !self.busy && self.glyph.is_none() && !self.middle {
+            face = face.child(sign(&icons::NEXT, 17., ink));
+        }
         if self.off || self.busy {
             return face.disabled(true).layer_opacity(if self.busy { 1.0 } else { 0.4 });
         }
@@ -167,7 +185,13 @@ pub fn back<M>(l: &Theme, label: &str, press: impl IntoPressHandler<M>) -> El {
 /// One of a few answers that exclude each other.
 pub fn chip<M>(l: &Theme, key: impl Into<String>, words: impl Into<String>, on: bool, press: impl IntoPressHandler<M>) -> El {
     let words = words.into();
-    let (fill, ink, edge) = if on { (l.c.ink, l.c.bg, l.c.ink) } else { (l.c.raised.alpha(0.0), l.c.ink, l.c.edge) };
+    let (fill, ink, edge) = if on && l.setup {
+        (l.c.raised.mix(l.c.pulse, 0.07), l.c.pulse.mix(l.c.ink, 0.17), l.c.pulse)
+    } else if on {
+        (l.c.ink, l.c.bg, l.c.ink)
+    } else {
+        (l.c.raised.alpha(0.0), l.c.ink, l.c.edge)
+    };
     row()
         .key(key.into())
         .role("radio")
@@ -176,8 +200,9 @@ pub fn chip<M>(l: &Theme, key: impl Into<String>, words: impl Into<String>, on: 
         // Tab enters a group at the answer that is chosen, and not at the first one.
         .focus_selected(on)
         .h(40.0)
-        .px(16.0)
-        .radius(20.0)
+        .px(if l.setup { 11. } else { 16. })
+        .radius(if l.setup { 10. } else { 20. })
+        .grow(if l.setup { 1. } else { 0. })
         .center()
         .fill(fill)
         .border(1.0, edge)

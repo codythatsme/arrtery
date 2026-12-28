@@ -98,6 +98,7 @@ pub mod motion {
 #[derive(Clone)]
 pub struct Theme {
     pub dark: bool,
+    pub setup: bool,
     pub width: f32,
     pub height: f32,
     pub wide: bool,
@@ -116,7 +117,7 @@ impl Theme {
         cx.foreground(c.ink);
         cx.focus_ring(2.0, 3.0, c.ink);
         cx.web_focus();
-        Theme { dark, width, height, wide: width >= WIDE, safe: cx.safe_area(), scale: cx.env().scale, c, kit: kit(dark, &c) }
+        Theme { dark, setup: false, width, height, wide: width >= WIDE, safe: cx.safe_area(), scale: cx.env().scale, c, kit: kit(dark, &c) }
     }
 
     /// Space between the content and the sides of the window.

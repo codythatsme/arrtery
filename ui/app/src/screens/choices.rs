@@ -63,7 +63,7 @@ pub fn odd(m: &Model, l: &Theme) -> Option<El> {
     };
     let said = format!("{why} Check your folders in Settings to resume scanning.");
     let warning = if m.setup.at == Some(Step::Done) {
-        notice(l, "odd", Some("Scan paused"), &said)
+        notice(l, "odd", Some("Scan paused"), &format!("{why} Check Folders to resume scanning."))
     } else {
         leads(l, "odd", "Scan paused", &said, Route::Setting(Corner::Folders))
     };
@@ -232,7 +232,10 @@ impl Model {
                         then(m, tx);
                     }
                 }
-                Err(why) if m.route == from => m.draft.wrong = Some(why),
+                Err(why) if m.route == from => {
+                    tx.scroll_into_view("wrong");
+                    m.draft.wrong = Some(why);
+                }
                 Err(why) => m.say(why.said(), tx),
             }
         });
@@ -268,7 +271,10 @@ impl Model {
                         then(m, tx);
                     }
                 }
-                Err(why) if m.route == from => m.draft.wrong = Some(why),
+                Err(why) if m.route == from => {
+                    tx.scroll_into_view("wrong");
+                    m.draft.wrong = Some(why);
+                }
                 Err(why) => m.say(why.said(), tx),
             }
         });
@@ -280,9 +286,12 @@ pub fn folders(m: &Model, l: &Theme) -> El {
     if m.folders.value.is_none() && m.folders.failed.is_some() {
         return missing(l, m.folders.failed.as_ref());
     }
+    let setup = m.setup.at == Some(Step::Folders);
     let line = |kind: Kind, words: &'static str| {
         let folder = m.folder(kind);
-        let mut about = col().grow(1.0).shrink().gap(2.0).child(l.strong(words));
+        let action = if folder.is_some() { "Change" } else { "Choose" };
+        let mut label = format!("{action} the folder for {}", words.to_lowercase());
+        let mut about = col().grow(1.0).shrink().min_w(0.).gap(2.0).child(l.strong(words));
         about = match folder {
             None => about,
             Some(f) => {
@@ -293,27 +302,33 @@ pub fn folders(m: &Model, l: &Theme) -> El {
                     (false, _) => found,
                 }];
                 facts.extend(f.free_bytes.map(|b| format!("{} free", words::space(b))));
-                about.child(text(f.path.clone()).font(type_::BODY).color(l.c.ink).wrap_anywhere()).child(l.small(facts.join(" · ")))
+                let path = if setup { l.small(&f.path) } else { l.body(&f.path) };
+                let facts = facts.join(" · ");
+                if setup {
+                    label = format!("{label}, {}, {facts}", f.path);
+                }
+                about.child(path).child(l.small(facts))
             }
         };
-        let action = if folder.is_some() { "Change" } else { "Choose" };
-        let change = Button::new(format!("pick-{words}"), action, Loud::Soft)
-            .small()
-            .off(matches!(m.setup.imports.screen, super::imports::Screen::Connect(_)))
-            .label(format!("{action} the folder for {}", words.to_lowercase()))
-            .go(l, move |m: &mut Model| m.pick(kind, None));
-        let mut whole = col().key(words).w_full().gap(10.0).py(16.0).child(
+        let pick = move |m: &mut Model| m.pick(kind, None);
+        let item = if setup && m.setup.importing {
+            super::imports::folder_import(m, l, kind)
+        } else if setup {
+            if folder.is_none() {
+                about = about.child(l.small("Choose folder"));
+            }
+            super::setup::folder_row(l, kind, about, folder.map(|_| action), label, pick)
+        } else {
+            let change = Button::new(format!("pick-{words}"), action, Loud::Soft).small().label(label).go(l, pick);
             row()
                 .w_full()
-                .gap(14.0)
+                .gap(14.)
                 .items_center()
-                .child(sign(&icons::FOLDER, 28.0, if folder.is_some() { l.c.ink } else { l.c.soft }))
+                .child(sign(&icons::FOLDER, 28., if folder.is_some() { l.c.ink } else { l.c.soft }))
                 .child(about)
-                .child(change),
-        );
-        if m.setup.at == Some(Step::Folders) {
-            whole = whole.child(super::imports::folder_import(m, l, kind));
-        }
+                .child(change)
+        };
+        let mut whole = col().key(words).w_full().gap(10.).py(if setup { 0. } else { 16. }).child(item);
         let field = if kind == Kind::Show { "tv" } else { "films" };
         if let Some(why) = m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)) {
             whole = whole.child(notice(l, "said", None, &why.said()));
@@ -343,7 +358,11 @@ pub fn folders(m: &Model, l: &Theme) -> El {
         }
         whole
     };
-    col().w_full().child(hair(l)).child(line(Kind::Show, "Shows")).child(hair(l)).child(line(Kind::Film, "Films")).child(hair(l))
+    if setup {
+        col().w_full().gap(10.).child(line(Kind::Film, "Films")).child(line(Kind::Show, "Shows"))
+    } else {
+        col().w_full().child(hair(l)).child(line(Kind::Show, "Shows")).child(hair(l)).child(line(Kind::Film, "Films")).child(hair(l))
+    }
 }
 
 /// Looking through the server's folders for one of the two.
@@ -456,7 +475,7 @@ fn hours_in(free: u64, gb: f64) -> String {
 
 /// Look and size for shows and for films, as what they cost.
 pub fn quality(m: &Model, l: &Theme) -> El {
-    let mut body = col().w_full().gap(32.0);
+    let mut body = col().w_full().gap(if l.setup { 18. } else { 32. });
     let (Some((tv, films)), Some(q)) = (m.chosen_quality(), m.quality.value.as_ref()) else {
         return body.child(missing(l, m.quality.failed.as_ref()));
     };
@@ -515,7 +534,7 @@ pub fn weigh(
     let out = col()
         .key(words.to_owned())
         .w_full()
-        .gap(14.0)
+        .gap(if l.setup { 9. } else { 14. })
         .child(head)
         .child(l.small_strong("Resolution").a11y_hidden())
         .child(chips(

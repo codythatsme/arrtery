@@ -647,6 +647,10 @@ pub fn scenes() -> Vec<Scene> {
             .with("GET /api/parts", Says::Body(200, keyless_parts()))
             .with("GET /api/connections", Says::Body(200, only_tmdb()))
             .act(|m, _| m.setup_onward()),
+        setup("setup-steps", Step::Downloader).act(|m, _| {
+            m.folders.value.as_mut().unwrap().tv.as_mut().unwrap().there = false;
+            m.setup.show_steps = true;
+        }),
         setup("setup-3-media-server", Step::MediaServer),
         setup("setup-3-plex", Step::MediaServer).act(choose("plex")),
         setup("setup-3-plex-waiting", Step::MediaServer).act(choose("plex")).act(form::knock),

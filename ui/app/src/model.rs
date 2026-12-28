@@ -465,8 +465,7 @@ impl Model {
         let Some(server) = &self.server.value else { return Default::default() };
         let named = |words: &str| format!("{words} · arrtery");
         if server.setup == Step::Owner || server.signed_in && server.setup != Step::Done {
-            let at = self.setup.at.unwrap_or(Step::Owner);
-            let words = if at == Step::Done { "Set up".to_owned() } else { format!("Setting up, {} of 7", at.place() + 1) };
+            let words = format!("Setting up, {}", self.setup.progress());
             return (format!("{SETUP}{}", self.setup_place()), named(&words));
         }
         if !server.signed_in {

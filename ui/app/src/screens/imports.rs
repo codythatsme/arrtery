@@ -161,7 +161,13 @@ impl Imports {
     pub fn review(&self) -> bool {
         !self.reviewed && self.tracked()
     }
-    fn tracked(&self) -> bool {
+    pub(super) fn tracking_step(&self) -> bool {
+        matches!(self.screen, Screen::Tracking | Screen::Titles(..) | Screen::Detail(..))
+    }
+    pub(super) fn problem(&self) -> bool {
+        !self.message.is_empty() && self.progress.is_none() && !self.finding
+    }
+    pub(super) fn tracked(&self) -> bool {
         self.books.values().any(|b| b.accepted && b.tracking)
     }
     fn open(&mut self, screen: Screen) {
@@ -213,7 +219,7 @@ fn toggle<T: Ord>(set: &mut BTreeSet<T>, x: T) {
         set.insert(x);
     }
 }
-fn set_screen(m: &mut Model, screen: Screen) {
+pub(super) fn set_screen(m: &mut Model, screen: Screen) {
     m.draft.back = false;
     m.setup.imports.open(screen);
 }
@@ -424,7 +430,7 @@ pub fn finish(m: &mut Model) {
     start_dry(m, |m| {
         let choices: Vec<_> = m.setup.imports.books.values().filter(|b| b.active()).map(Book::choices).collect();
         m.draft.busy = true;
-        m.api.send(asks::setup_import(json!({"action":"apply","choices":choices})), |m, reply, _| {
+        m.api.send(asks::setup_import(json!({"action":"apply","choices":choices})), |m, reply, tx| {
             m.draft.busy = false;
             match reply {
                 Err(e) => m.setup.imports.message = e.said(),
@@ -444,6 +450,9 @@ pub fn finish(m: &mut Model) {
                         m.setup_finish();
                     }
                 }
+            }
+            if !m.setup.imports.message.is_empty() {
+                tx.scroll_into_view("problem");
             }
         });
     });
@@ -478,38 +487,22 @@ fn remove(l: &Theme, app: App) -> El {
 fn stack() -> El {
     col().w_full().gap(15.)
 }
-pub fn folder_import(m: &Model, l: &Theme, kind: Kind) -> El {
+pub(super) fn folder_import(m: &Model, l: &Theme, kind: Kind) -> El {
     let app = if kind == Kind::Show { App::Sonarr } else { App::Radarr };
-    let s = &m.setup.imports;
-    if s.screen == Screen::Connect(app) {
-        return credentials(l, app, s);
-    }
-    let busy = s.screen != Screen::Closed || m.draft.busy;
-    if let Some(b) = s.books.get(&app).filter(|b| b.accepted) {
-        return row()
-            .w_full()
-            .gap(8.)
-            .items_center()
-            .child(sign(&icons::CHECK, 20., l.c.ink))
-            .child(l.small_strong(format!("{} from {}", b.count(app), app.name())).grow(1.).shrink())
-            .child(
-                Button::new("review", "Review", Loud::Plain)
-                    .small()
-                    .off(busy)
-                    .label(format!("Review {} import", app.name()))
-                    .go(l, move |m: &mut Model| enter(m, app)),
-            );
-    }
-    let label = if s.books.contains_key(&app) { format!("Review {} import", app.name()) } else { format!("Import from {}", app.name()) };
-    row().child(Button::new("import", label, Loud::Soft).small().off(busy).go(l, move |m: &mut Model| enter(m, app)))
-}
-
-pub fn folder_actions(m: &Model, l: &Theme, next: El) -> (Option<El>, Option<El>) {
-    let s = &m.setup.imports;
-    if let Screen::Connect(app) = s.screen {
-        return (s.progress.is_none().then(|| connect_button(l, app, s)), Some(cancel(l)));
-    }
-    (Some(next), None)
+    let book = m.setup.imports.books.get(&app);
+    let name = app.name();
+    let title = if kind == Kind::Show { "Shows" } else { "Films" };
+    let mut detail = col().grow(1.).shrink().min_w(0.).gap(2.).child(l.strong(title));
+    let label = if let Some(b) = book.filter(|b| b.accepted) {
+        let count = format!("{} from {name}", b.count(app));
+        detail = detail.child(l.small(&count)).child(l.small(&b.local.text));
+        format!("Review {name} import, {title}, {count}, {}", b.local.text)
+    } else {
+        let action = if book.is_some() { format!("Review {name} import") } else { format!("Import from {name}") };
+        detail = detail.child(l.small(&action));
+        format!("{action}, {title}")
+    };
+    super::setup::folder_row(l, kind, detail, None, label, move |m| enter(m, app))
 }
 
 pub fn connections(m: &Model, l: &Theme, role: Role) -> El {
@@ -760,14 +753,15 @@ fn connect_button(l: &Theme, app: App, s: &Imports) -> El {
 fn connect(m: &Model, l: &Theme, app: App) -> Page {
     let s = &m.setup.imports;
     let (key, title) = match m.setup.at {
+        Some(Step::Folders) => ("folders", "Folders"),
         Some(Step::Source) => ("Source", "Search sites"),
         Some(Step::Downloader) => ("Downloader", "Downloader"),
         _ => ("quality", "Quality"),
     };
     Page {
-        key: key.into(),
+        key: format!("connect-{key}-{app:?}"),
         ask: title.into(),
-        why: String::new(),
+        why: format!("Import from {}", app.name()),
         body: credentials(l, app, s),
         main: s.progress.is_none().then(|| connect_button(l, app, s)),
         skip: Some(cancel(l)),
@@ -1265,7 +1259,6 @@ pub fn page(m: &Model, l: &Theme) -> Option<Page> {
     let book = |app| s.books.get(&app);
     let mut p = match s.screen {
         Screen::Closed => return None,
-        Screen::Connect(_) if m.setup.at == Some(Step::Folders) => return None,
         Screen::Connect(app) => return Some(connect(m, l, app)),
         Screen::Library(app) => library(m, l, app, book(app)?),
         Screen::Sites => links(m, l, true),
@@ -1285,6 +1278,7 @@ pub fn page(m: &Model, l: &Theme) -> Option<Page> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn example(m: &mut Model, screen: Screen) {
+    m.setup.importing = m.setup.at == Some(Step::Folders);
     if let Screen::Connect(app) = screen {
         let s = &mut m.setup.imports;
         s.enter(app, m.setup.at);

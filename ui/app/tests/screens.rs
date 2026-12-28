@@ -126,6 +126,94 @@ fn yes_and_no_go_to_the_server_and_come_back_when_it_refuses() {
 }
 
 #[test]
+fn setup_cards_reverse_direction_on_back() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Downloader, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+    ]);
+    let mut rt = stage.app(Route::Home).headless_runtime(PHONE, Env::new(false, 1.));
+    settle(&mut rt);
+    for back in [false, true] {
+        let top = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(arrtery_app::theme::VOICE)).unwrap().rect[1];
+        rt.click_by_role("button", if back { "Back" } else { "Skip" });
+        // Midway through the animation, the two titles straddle their resting place.
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let heading = |exiting| {
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some(arrtery_app::theme::VOICE) && e.exiting == exiting).unwrap().rect[1]
+        };
+        let (leaving, entering) = (heading(true), heading(false));
+        assert!(
+            if back { leaving > top && entering < top } else { leaving < top && entering > top },
+            "Back {back}, leaving at {leaving}, entering at {entering}, resting at {top}"
+        );
+        settle(&mut rt);
+    }
+}
+
+#[test]
+fn the_step_list_reopens_a_failed_connection_without_advancing_setup() {
+    for size in [PHONE, DESK] {
+        let stage = Stage::new(&[
+            ("GET /api/state", state(Step::Downloader, true)),
+            ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ]);
+        let mut rt = stage.app(Route::Home).headless_runtime(size, Env::new(false, 1.));
+        settle(&mut rt);
+        rt.click("sabnzbd");
+        settle(&mut rt);
+        type_into(&mut rt, "address", "http://media.example:8080");
+        press(&mut rt, "button", "Connect");
+        assert!(rt.state.form.as_ref().unwrap().failed.is_some());
+        if size == PHONE {
+            press(&mut rt, "button", "Step 5 of 7, 1 error");
+            press(&mut rt, "button", "Close");
+            assert!(!rt.state.setup.show_steps);
+            press(&mut rt, "button", "Step 5 of 7, 1 error");
+        }
+        for name in ["Sign-in", "Quality", "Review"] {
+            let button = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.role == "button" && e.accessible_name.as_deref().is_some_and(|n| n.starts_with(name)))
+                .unwrap();
+            assert!(!button.focusable, "{name} must stay locked");
+        }
+        press_starting(&mut rt, "button", "Folders");
+        see(&rt, "Choose folders");
+        if size == PHONE {
+            press(&mut rt, "button", "Step 2 of 7, 1 error");
+        }
+        press(&mut rt, "button", "Downloader, needs attention");
+        let form = rt.state.form.as_ref().unwrap();
+        assert!(form.failed.is_some());
+        assert_eq!(form.text["address"].text, "http://media.example:8080");
+        assert!(!rt.state.setup.show_steps);
+        assert!(sent(&stage, Method::Post).is_empty());
+    }
+}
+
+#[test]
+fn review_returns_to_the_summary_after_editing_one_answer() {
+    let scene = proof::scenes().into_iter().find(|s| s.name == "setup-8-done").unwrap();
+    let mut rt = scene.app().headless_runtime(PHONE, Env::new(false, 1.));
+    scene.play(&mut rt);
+    press_starting(&mut rt, "button", "Folders");
+    see(&rt, "Choose folders");
+    press(&mut rt, "button", "Review");
+    see(&rt, "Ready");
+    press_starting(&mut rt, "button", "Quality");
+    press_in(&mut rt, "Shows", "radio", "720p");
+    press(&mut rt, "button", "Step 6 of 7, All steps");
+    let review = rt.elements().into_iter().find(|e| e.accessible_name.as_deref() == Some("Review") && e.role == "button").unwrap();
+    assert!(!review.focusable, "save the new quality before returning to Review");
+    press(&mut rt, "button", "Close");
+    press(&mut rt, "button", "Continue");
+    see(&rt, "Ready");
+}
+
+#[test]
 fn setup_carries_on_where_it_stopped() {
     let stage = Stage::new(&[
         ("GET /api/state", state(Step::Downloader, true)),
@@ -443,7 +531,7 @@ fn in_setup_each_question_has_the_keyboard_when_it_comes() {
     let stage =
         Stage::new(&[("GET /api/state", state(Step::Folders, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Change the folder for shows");
+    press_starting(&mut rt, "button", "Change the folder for shows");
     assert_eq!(focus(&rt), "Shows folder");
     key(&mut rt, Key::Tab);
     settle(&mut rt);
@@ -586,7 +674,8 @@ fn import_discovers_the_address_inline_and_only_reads_after_the_key_is_entered()
         ("PUT /api/dry-run", Says::File("dry-run.on.json")),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Import from Sonarr");
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Sonarr");
     see(&rt, "Folders");
     see(&rt, "http://media.example:8989");
     assert!(!sees(&rt, "Find apps") && !sees(&rt, "Connect Sonarr"));
@@ -612,7 +701,7 @@ fn import_discovers_the_address_inline_and_only_reads_after_the_key_is_entered()
     see(&rt, "1 show from Sonarr");
     see(&rt, "/mnt/shows");
     assert_eq!(sent(&stage, Method::Put)[2].body.as_ref().unwrap()["tv"], "/mnt/shows");
-    press(&mut rt, "button", "Import from Radarr");
+    press_starting(&mut rt, "button", "Import from Radarr");
     let post = sent(&stage, Method::Post);
     let find = post[3].body.as_ref().unwrap();
     assert_eq!(find["app"], "radarr");
@@ -629,7 +718,8 @@ fn import_discovery_can_be_cancelled_without_entering_credentials() {
     let stage =
         Stage::new(&[("GET /api/state", state(Step::Folders, true)), ("POST /api/setup/import", Says::Body(200, reading.to_string()))]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Import from Radarr");
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Radarr");
     see(&rt, "Looking for Radarr");
     assert!(!sees(&rt, "API key") && !sees(&rt, "Radarr address"));
     press(&mut rt, "button", "Cancel");
@@ -689,7 +779,8 @@ fn import_preview_and_back_do_not_accept_a_library_or_site() {
         ("POST /api/setup/import", Says::File("import.json")),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Import from Sonarr");
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Sonarr");
     see(&rt, "Couldn’t find Sonarr");
     type_into(&mut rt, "address", "media.example:8989");
     type_into(&mut rt, "key", "example");
@@ -734,7 +825,8 @@ fn import_turns_on_dry_run_before_folders_and_applies_only_after_review() {
         ("POST /api/setup/import", Says::File("import.json")),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Import from Sonarr");
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Sonarr");
     see(&rt, "Couldn’t find Sonarr");
     type_into(&mut rt, "address", "media.example:8989");
     type_into(&mut rt, "key", "example");
@@ -743,8 +835,14 @@ fn import_turns_on_dry_run_before_folders_and_applies_only_after_review() {
     let puts = sent(&stage, Method::Put);
     assert_eq!(puts.iter().map(|a| a.path.as_str()).collect::<Vec<_>>(), ["/api/dry-run", "/api/folders"]);
     assert!(rt.state.setup.imports.any());
+    see(&rt, "Step 2 of 8");
     rt.update(|m, _| m.setup_open(Step::Done));
     settle(&mut rt);
+    see(&rt, "Step 8 of 8");
+    see(&rt, "0 of 3 selected");
+    press(&mut rt, "button", "Keep tracking choices");
+    press(&mut rt, "button", "Review, All steps");
+    press(&mut rt, "button", "Tracking");
     see(&rt, "0 of 3 selected");
     press(&mut rt, "button", "Keep tracking choices");
     assert_eq!(import_actions(&stage), ["find", "discard", "read"]);
@@ -912,7 +1010,7 @@ fn import_discards_a_hidden_replacement_when_the_downloader_returns_to_its_origi
         ("POST /api/setup/import", Says::File("import.json")),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Import from Sonarr");
+    press_starting(&mut rt, "button", "Import from Sonarr");
     see(&rt, "Couldn’t find Sonarr");
     type_into(&mut rt, "address", "media.example:8989");
     type_into(&mut rt, "key", "example");

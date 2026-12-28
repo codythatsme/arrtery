@@ -47,7 +47,27 @@ fn turn_with_care(m: &mut Model) {
 
 /// In setup, before the folders: afterwards would be too late for whoever wants nothing in them.
 pub fn first(m: &Model, l: &Theme) -> El {
-    switch(l, "only-look", WHAT, MEANS, m.dry_run_on(), turn)
+    let on = m.dry_run_on();
+    row()
+        .key("only-look")
+        .h(44.)
+        .gap(6.)
+        .px(4.)
+        .radius(8.)
+        .items_center()
+        .role("switch")
+        .label(WHAT)
+        .description(MEANS)
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .on_press(turn)
+        .hover_fill(l.c.line)
+        .child(sign(&icons::EYE, 16., l.c.soft))
+        .child(l.small(WHAT))
+        .child(rune::el().size(30., 18.).radius(9.).fill(if on { l.c.ink } else { l.c.edge }).child(
+            rune::el().key("knob").size(14., 14.).radius(7.).fill(l.c.bg).absolute(if on { 14. } else { 2. }, 2.).motion(motion::TOUCH),
+        ))
 }
 
 pub fn view(m: &Model, l: &Theme) -> Page {
