@@ -127,6 +127,16 @@ test "the saved switch protects the library from startup" { provide { TestEnv.Se
     let _ = eventually("writes to resume", 30) { => exists("${films()}/.arrtery-folder") }
 } }
 
+fn decisions(action: str) -> Vec<Json> needs { Effects } {
+    let out: Vec<Json> = []
+    for line in read_text("${home()}/dry-run.jsonl").lines() {
+        let row = json(line)
+        if !row.text("at").ends_with("Z") { wrong("A dry run decision has no UTC timestamp") }
+        if row.text("action") == action { out.push(row.at("details")) }
+    }
+    out
+}
+
 test "a dry run changes nothing anywhere and says what it would do" { provide { TestEnv.Set } {
     watched_household("sabnzbd")
     assert get("/api/dry-run").whole() == json(NOTHING_BEGINS).whole()
@@ -164,6 +174,13 @@ test "a dry run changes nothing anywhere and says what it would do" { provide { 
         let code = refused(409, method, path, body).text("code")
         if code != "dry_run" { wrong("$method $path is refused with $code") }
     }
+    let plans = decisions("would_download")
+    if !plans.any({ d => d.text("title") == "Copperwing" && d.text("downloader") == "SABnzbd" && d.num("bytes") > 0 && d.text("release").starts_with("Copperwing.") }) { wrong("The dry run log is missing the selected film release") }
+    if !plans.any({ d => d.text("title") == "Sable Junction" && d.rows("episodes", "").contains("S01E01") }) { wrong("The dry run log is missing the first episode") }
+    if !decisions("feed_checked").any({ d => !d.is_null("offers") }) { wrong("No completed feed check in the dry run log") }
+    if decisions("blocked").len() < 5 { wrong("Refused changes were missing from the dry run log") }
+    if decisions("would_search_subtitles").is_empty() { wrong("The dry run log is missing the subtitle search plan") }
+    let saved = read_text("${home()}/dry-run.jsonl")
     // What it knows is still its own to copy, and it does so where it lives.
     assert post("/api/backups", "").len("backups") > 0
     // A restart does not make it forget.
@@ -171,6 +188,7 @@ test "a dry run changes nothing anywhere and says what it would do" { provide { 
     assert get("/api/dry-run").text("only") == "true"
     advance_clock("26h")
     does_nothing(4, 0, 0)
+    if !read_text("${home()}/dry-run.jsonl").starts_with(saved) || decisions("started").len() != 2 { wrong("Restarting did not append to the dry run log") }
     nothing_differs(before, picture())
     for c in get("/api/health").those("connections", "problem") { wrong("a connection is in trouble: ${c.encode()}") }
     // The switch says what begins when it is turned, and then that begins.
@@ -339,6 +357,15 @@ test "a dry run stops it in the middle of everything" { provide { TestEnv.Set } 
     let _ = ready(other, "1x01")
 } }
 
+test "a locked dry run refuses to start without its log" { provide { TestEnv.Set } {
+    start_mock([])
+    Server.env("ARRTERY_ONLY_LOOK", "true")
+    mkdir("${home()}/dry-run.jsonl")
+    Server.begin()
+    let _ = eventually("the server to refuse the unusable log", 20) { => !Server.alive() }
+    if Server.ended_with() != 1 || !Server.tail(40).contains("Cannot start the locked dry run") { wrong("The server did not report the unusable log") }
+} }
+
 /// With --only-look, and with arrtery's own way to Usenet.
 test "started with --only-look no page can change it" { provide { TestEnv.Set } {
     Usenet.is("own")
@@ -355,13 +382,16 @@ test "started with --only-look no page can change it" { provide { TestEnv.Set } 
     does_nothing(3, 0, 0)
     nothing_differs(before, picture())
     assert Server.tail(400).contains("Dry run, set by --only-look")
+    if !decisions("started").any({ r => r.is("fixed") }) || !decisions("would_download").any({ d => d.text("title") == "Copperwing" && d.text("downloader") == "Usenet" }) { wrong("The locked dry run did not record its download decision") }
     // Started without it, it does what it was made for.
     let _ = Server.stop()
+    let saved = read_text("${home()}/dry-run.jsonl")
     Server.no_env("ARRTERY_ONLY_LOOK")
     Server.start()
     assert get("/api/dry-run").whole() == json(NOTHING_BEGINS).whole()
     let _ = ready(title("Copperwing").num("id"), "")
     assert acted(0).any({ x => x.starts_with("news | BODY") })
+    if read_text("${home()}/dry-run.jsonl") != saved { wrong("A live download was recorded as a dry run decision") }
 } }
 
 /// Its own way to Usenet is taken away while it is in dry run, in the middle of a film.

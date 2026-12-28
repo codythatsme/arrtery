@@ -214,8 +214,10 @@ fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, al
         if fresh { improve(f, ab, all, now)? }
         store.keep_search_records(turns_after(f, mine.units(), o.placed.left))?
         if !o.would.is_empty() {
+            for d in o.would { log_download(f, d, ab.names)? }
             store.keep_search_records(would_search_records(f, o.would, ab.names, now))?
             tell_would(f.title.id, ab)?
+            mine = mine.among(mine.units().filter({ u => !o.would.any({ d => d.units.contains(u) }) }))
         }
         // The book has changed, so everything is worked out anew.
         if !o.placed.downloads.is_empty() { return DueSearches { next: now } }
@@ -510,19 +512,27 @@ fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnecti
         if has_enough(f, ab, all, q)? { break }
     }
     // Silence says nothing about what there is. The source has a problem now, and when that is over it is asked again.
-    if !answered { return false }
+    if !answered {
+        if DryRun.only() && store.title_record(q.title)? is .Some(f) { log_search(f, q, q.units, 0, true) }
+        return false
+    }
     let now = Now.seconds()
     let .Some(f) = store.title_record(q.title)? else { return true }
     listen_to(f)?
     let a = ab.around(f.title.name.kind, f.around)
     let p = purpose(f, a, now).among(q.units)
+    // A feed can settle this search while the sites are answering.
+    if DryRun.only() {
+        p = p.among(p.units().filter({ u => !found_in_dry_run(f, u) }))
+        if p.is_empty() { return true }
+    }
     let b = context_of(f, a, all, p, now)?
     b.downloader_statuses = lines_for(b.downloader_statuses, q.title, q.urgency == .Now)?
     let o = download_from(b, OfferCache.of(id, now), f)?
     let search_records: Vec<core.SearchRecord> = []
     let open: Vec<core.UnitId> = []
     for u in f.units {
-        if !q.units.contains(u.id) { continue }
+        if !q.units.contains(u.id) || (DryRun.only() && found_in_dry_run(f, u.id)) { continue }
         let was = f.around.search_records.find({ h => h.unit == u.id }) ?? core.SearchRecord { unit: u.id }
         let since = core.hunted_since(f.title, u, f.around.requests) ?? was.looked
         let x = core.finding(b, o.candidates, o.verdicts, u.id)
@@ -537,6 +547,8 @@ fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnecti
         }
         search_records.push(h)
     }
+    for d in o.would { log_download(f, d, ab.names)? }
+    if DryRun.only() { log_search(f, q, open, o.candidates.len(), silent) }
     store.keep_search_records(search_records)?
     if !o.would.is_empty() { tell_would(q.title, ab)? }
     ask_about(f, o, open, now)?
@@ -620,7 +632,8 @@ fn improve(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedC
     if f.around.files.is_empty() || f.removed { return }
     let a = ab.around(f.title.name.kind, f.around)
     let b = context_of(f, a, all, Purpose { all: [] }, now)?
-    let by_itself = b.advanced.replace_by_itself && !DryRun.only()
+    let automatic = b.advanced.replace_by_itself
+    let by_itself = automatic && !DryRun.only()
     if by_itself && a.nowhere != "" { return }
     b.advanced.replace_by_itself = true
     let candidates = candidates_in(OfferCache.of(f.title.id.n, now).filter({ o => b.sources.contains(o.source) }), matcher_of(f)?)
@@ -633,11 +646,21 @@ fn improve(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedC
         if !placed.downloads.is_empty() { ChangeFeed.changed(["downloads", "title:${f.title.id.n}", "news"]) }
         return
     }
+    let upgrades: Vec<core.Download> = []
+    if automatic && a.nowhere.is_empty() {
+        b.downloader_statuses = lines_for(b.downloader_statuses, f.title.id, false)?
+        upgrades = would_download(b, candidates, good)?.downloads
+    }
     let new = false
     for v in core.choose(good, []) {
         let c = candidates[v.at]
         let instead = b.instead_of(v.units)
-        if store.suggest(store.Suggested { id: 0, title: f.title.id, units: v.units.clone(), source: c.source, offer: c.offer.clone(), resolution: c.read.resolution, why: why_better(instead, c), made: now, instead })? { new = true }
+        if store.suggest(store.Suggested { id: 0, title: f.title.id, units: v.units.clone(), source: c.source, offer: c.offer.clone(), resolution: c.read.resolution, why: why_better(instead, c), made: now, instead })? {
+            new = true
+            if upgrades.find({ d => d.source == c.source && d.post == c.offer.title && d.units == v.units }) is .Some(d) {
+                log_download(f, d, ab.names)?
+            }
+        }
     }
     if new { ChangeFeed.changed(["suggestions"]) }
 }
