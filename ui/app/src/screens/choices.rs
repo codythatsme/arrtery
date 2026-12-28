@@ -301,6 +301,9 @@ pub fn folders(m: &Model, l: &Theme) -> El {
                     (false, 0) => "empty".to_owned(),
                     (false, _) => found,
                 }];
+                if setup {
+                    facts.extend(m.setup.imports.tracking_for(kind));
+                }
                 facts.extend(f.free_bytes.map(|b| format!("{} free", words::space(b))));
                 let path = if setup { l.small(&f.path) } else { l.body(&f.path) };
                 let facts = facts.join(" · ");

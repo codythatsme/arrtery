@@ -731,6 +731,7 @@ fn import_discovers_the_address_inline_and_only_reads_after_the_key_is_entered()
     stage.say("PUT /api/folders", Says::Body(200, mapped.to_string()));
     press(&mut rt, "button", "Use 1 show");
     see(&rt, "1 show from Sonarr");
+    see(&rt, "1 tracked · 12 episodes on file");
     see(&rt, "/mnt/shows");
     assert_eq!(sent(&stage, Method::Put)[2].body.as_ref().unwrap()["tv"], "/mnt/shows");
     press_starting(&mut rt, "button", "Import from Radarr");
@@ -917,11 +918,14 @@ fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_f
     assert!(!sees(&rt, "1 tracked"));
     let mut rt = import_screen("import-exclusions");
     see(&rt, "2 tracked · 1 untracked");
+    see(&rt, "2 films on file · 1 without a file");
     see(&rt, "1 film in other folders");
     press(&mut rt, "radio", "/archive");
     see(&rt, "1 film from Radarr");
     see(&rt, "3 films in other folders");
     see(&rt, "1 tracked · 0 untracked");
+    see(&rt, "1 film on file");
+    assert!(!sees(&rt, "without a file"));
 }
 
 #[test]

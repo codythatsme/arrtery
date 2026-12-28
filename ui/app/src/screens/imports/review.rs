@@ -175,7 +175,7 @@ pub(super) fn library(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
     let tracked = b.titles().filter(|t| b.tracked(t)).count();
     let count = b.titles().count();
     let summary = if b.tracking {
-        format!("{tracked} tracked · {} untracked", count - tracked)
+        format!("{} · {} untracked", b.tracking_count(), words::thousands((count - tracked) as i64))
     } else {
         "Title names and IDs · Tracking off".into()
     };
@@ -192,7 +192,17 @@ pub(super) fn library(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
             (t.name.as_str(), detail)
         })
         .collect();
-    let mut yes = card(l, "Importing", Some(count), None).child(l.small(summary).pb(3.)).child(names(s, l, topic, 0, included));
+    let mut files = b.on_file(app);
+    if app == App::Radarr {
+        let absent = b.titles().filter(|t| t.present == 0).count();
+        if absent > 0 {
+            files.push_str(&format!(" · {} without a file", words::thousands(absent as i64)));
+        }
+    }
+    let mut yes = card(l, "Importing", Some(count), None)
+        .child(l.small(summary))
+        .child(l.small(files).pb(3.))
+        .child(names(s, l, topic, 0, included));
     if b.tracking && app == App::Sonarr {
         yes = yes.child(l.small("Includes season and episode choices").pt(3.));
     }

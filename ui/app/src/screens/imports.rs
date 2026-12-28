@@ -121,6 +121,18 @@ impl Book {
     fn count(&self, app: App) -> String {
         words::count(self.titles().count() as i64, app.noun())
     }
+    fn tracking_count(&self) -> String {
+        if !self.tracking {
+            return "Tracking off".into();
+        }
+        let tracked = self.titles().filter(|t| self.tracked(t)).count();
+        format!("{} tracked", words::thousands(tracked as i64))
+    }
+    fn on_file(&self, app: App) -> String {
+        let n = self.titles().fold(0u64, |n, t| n.saturating_add(t.present));
+        let unit = if app == App::Sonarr { "episode" } else { "film" };
+        format!("{} on file", words::count(n as i64, unit))
+    }
     fn choices(&self) -> Value {
         let links: Vec<_> = self
             .links
@@ -158,6 +170,10 @@ pub struct Imports {
     pub applied: bool,
 }
 impl Imports {
+    pub(super) fn tracking_for(&self, kind: Kind) -> Option<String> {
+        let app = if kind == Kind::Show { App::Sonarr } else { App::Radarr };
+        self.books.get(&app).filter(|b| b.accepted).map(Book::tracking_count)
+    }
     pub fn any(&self) -> bool {
         self.applied || self.books.values().any(Book::active)
     }
@@ -500,8 +516,9 @@ pub(super) fn folder_import(m: &Model, l: &Theme, kind: Kind) -> El {
     let mut detail = col().grow(1.).shrink().min_w(0.).gap(2.).child(l.strong(title));
     let label = if let Some(b) = book.filter(|b| b.accepted) {
         let count = format!("{} from {name}", b.count(app));
-        detail = detail.child(l.small(&count)).child(l.small(&b.local.text));
-        format!("Review {name} import, {title}, {count}, {}", b.local.text)
+        let counts = format!("{} · {}", b.tracking_count(), b.on_file(app));
+        detail = detail.child(l.small(&count)).child(l.small(&counts)).child(l.small(&b.local.text));
+        format!("Review {name} import, {title}, {count}, {counts}, {}", b.local.text)
     } else {
         let action = if book.is_some() { format!("Review {name} import") } else { format!("Import from {name}") };
         detail = detail.child(l.small(&action));
@@ -607,7 +624,7 @@ pub fn summary(m: &Model, l: &Theme) -> El {
         for (&app, b) in &s.books {
             let mut parts = Vec::new();
             if b.accepted {
-                parts.push(b.count(app));
+                parts.push(format!("{} ({})", b.count(app), b.tracking_count()));
             }
             let count = b.links.iter().filter(|link| link.confirmed.is_some()).count();
             if count > 0 {
@@ -848,7 +865,7 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     let mut p = panel(
         &format!("Import {}s", app.noun()),
         body,
-        action(l, &format!("Use {count}"), b.titles().count() == 0 || b.local.text.trim().is_empty(), m.draft.busy, move |m| {
+        action(l, &format!("Use {count}"), b.titles().next().is_none() || b.local.text.trim().is_empty(), false, move |m| {
             use_library(m, app)
         }),
     );
@@ -875,8 +892,6 @@ fn tracking(m: &Model, l: &Theme) -> Page {
             continue;
         }
         let active = |t: &&ImportSummary| b.tracked(t);
-        let n = b.titles().filter(active).count();
-        let here: u64 = b.titles().map(|t| t.present).sum();
         let missing: u64 = b.titles().filter(active).map(|t| t.missing).sum();
         let picked = b.picked();
         let upcoming = if app == App::Sonarr {
@@ -888,8 +903,7 @@ fn tracking(m: &Model, l: &Theme) -> Page {
         let partial =
             b.titles().filter(active).filter(|t| t.seasons.iter().any(|s| (!s.monitored && s.number > 0) || s.exceptions > 0)).count();
         let kind = if app == App::Sonarr { "episodes" } else { "films" };
-        let on_file = words::count(here as i64, if app == App::Sonarr { "episode" } else { "film" });
-        let mut detail = format!("{n} of {} tracked · {on_file} on file", b.titles().count());
+        let mut detail = format!("{} · {} · {}", b.count(app), b.tracking_count(), b.on_file(app));
         if partial > 0 {
             detail.push_str(&format!("\n{} with partial tracking", words::count(partial as i64, "show")));
         }
@@ -1066,6 +1080,13 @@ pub fn page(m: &Model, l: &Theme) -> Option<Page> {
     let mut p = match s.screen {
         Screen::Closed => return None,
         Screen::Connect(app) => return Some(connect(m, l, app)),
+        Screen::Library(app) if m.draft.busy => {
+            let body = stack()
+                .role("status")
+                .child(l.strong(&book(app)?.local.text))
+                .child(l.soft("Check the computer running arrtery for a folder access prompt. On macOS, choose Allow to continue."));
+            return Some(panel("Checking folder access", body, action(l, "Checking folder", true, true, |_| {})));
+        }
         Screen::Library(app) => library(m, l, app, book(app)?),
         Screen::Sites => connections::page(m, l, true),
         Screen::Downloader => connections::page(m, l, false),
@@ -1111,8 +1132,8 @@ pub fn example(m: &mut Model, screen: Screen) {
                 t.seasons.clear();
                 t.monitored = i != 1;
                 t.future = false;
-                t.present = 1;
-                t.upcoming = 0;
+                t.present = u64::from(i != 2);
+                t.upcoming = u64::from(i == 2);
                 t.missing = 0;
                 t.bytes = 0;
                 t.resolution = r.into();
