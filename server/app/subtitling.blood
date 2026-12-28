@@ -7,6 +7,7 @@ namespace app
 pub bundle Captioning = { native.Db, native.Disk, DryRun, DownloadFolders, Roots, core.Disk, SubtitleOffers, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
 
 struct Round {
+    previewed: Map<(u64, str, bool), bool> = Map.new()
     queue: Vec<core.MissingSubtitle> = []           // the last of them comes first
     stamp: str = ""                       // what the books were like when it was made
     asked_at: u64 = 0                     // when the books were last asked whether it still holds, by the clock that only runs, in ms
@@ -44,7 +45,10 @@ fn keep_subtitles(v: ConnectionConfig) needs { arrtery.Subtitles, Captioning } f
         if (ms >= r.count_at || !CrashGuard.knows(v.id)) && v.may_ask()? { count(v, mut r, ms)? }
         if ms < r.look_at && !hurry { continue }
         // What a page asks is answered above. The rest is there to put files beside films.
-        if DryRun.only() { continue }
+        if DryRun.only() {
+            if hurry || ms >= r.asked_at + v.pace(30_000, 300) { line_up(v, mut r, ms, hurry)? }
+            continue
+        }
         if hurry || r.picks {
             let one = picked_for(v.id)?
             r.picks = one.is_some()
@@ -129,7 +133,7 @@ fn line_up(v: ConnectionConfig, mut r: Round, ms: u64, hurry: bool) needs { Capt
     r.queue = []
     let wants = store.reading()?
     let all = store.lacking(wants.reads, roots_there()?, now)?
-    if all.is_empty() { return }
+    if all.is_empty() { r.previewed = Map.new(); return }
     let before = goes_first(v.id)?
     let done: Map<(u64, str, bool), Vec<store.SubtitleSearch>> = Map.new()
     for q in store.subtitle_searches()? {
@@ -166,6 +170,11 @@ fn line_up(v: ConnectionConfig, mut r: Round, ms: u64, hurry: bool) needs { Capt
         }
         line.push(core.MissingSubtitle { file: l.file, title: l.title, needs, turn })
     }
+    if DryRun.only() {
+        log_subtitles(v.id, line, mut r.previewed)
+        return
+    }
+    r.previewed = Map.new()
     r.queue = core.in_turn(line)
     if r.queue.len() > QUEUE { r.queue.truncate(QUEUE); r.more = true }
     r.queue.reverse()

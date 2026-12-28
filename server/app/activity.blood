@@ -212,7 +212,7 @@ fn fair_share<T: std.Clone>(titles: Vec<Vec<(u64, T)>>, most: u64) -> Vec<(u64, 
 }
 
 fn drop_download(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
-    may_act()?
+    may_act("cancel_download")?
     let text = req.param(0) ?? ""
     let nobody = ApiError { status: 404, code: "nothing", said: "No longer downloading" }
     let id = core.DownloadId { n: if text.starts_with("o") { number_from(text[1..]) ?? { fail nobody } } else { fail nobody } }
@@ -295,7 +295,7 @@ fn reasons(v: core.Verdict) -> str {
 
 @derive(std.Json) struct PickAsked { unit: u64, offer: str }
 fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.DbError, ApiError } {
-    may_act()?
+    may_act("download")?
     let p = body_of<PickAsked>(req)?
     let unit = core.UnitId { n: p.unit }
     let t = store.title_of(unit)? ?? { fail ApiError { status: 404, code: "nothing", said: "Not in library", field: "unit" } }
@@ -325,7 +325,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
 /// Not this copy. What is on its way for it is stopped, and the post of what is here is not fetched again. The file stays
 /// until another has come.
 fn another(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
-    may_act()?
+    may_act("replace_copy")?
     let (unit, f) = unit_in(req)?
     if f.units.any({ u => u.id == unit && u.unlisted }) { fail ApiError { status: 409, code: "unlisted", said: "Unlisted episodes cannot be searched" } }
     if !not_this_copy(f, unit)? { fail ApiError { status: 409, code: "nothing_yet", said: "No copy yet" } }
@@ -406,7 +406,7 @@ fn answer_untracked_download(req: http.Request) -> http.Response needs { Asking,
     let j = t.untracked_downloads.find({ j => j.id == job }) ?? { fail nobody }
     let a = body_of<UntrackedDownloadAsked>(req)?
     let now = Now.seconds()
-    if a.what == "file" { may_act()?; file_untracked_download(core.ConnectionId { n: downloader_status }, j, a.units ?? [], now)? } else if a.what != "forget" { fail bad("do", "Expected \"file\" or \"forget\"") }
+    if a.what == "file" { may_act("file_download")?; file_untracked_download(core.ConnectionId { n: downloader_status }, j, a.units ?? [], now)? } else if a.what != "forget" { fail bad("do", "Expected \"file\" or \"forget\"") }
     store.settle_untracked_download(downloader_status, job, now)?
     t.untracked_downloads.retain({ x => x.id != job })
     DownloaderStates.put(t)
@@ -641,7 +641,7 @@ fn answer_suggestion(req: http.Request) -> http.Response needs { Asking } fails 
     let id = number_from(req.param(0) ?? "") ?? 0
     let a = body_of<SuggestionAnswer>(req)?
     if a.what != "yes" && a.what != "no" { fail bad("do", "Expected \"yes\" or \"no\"") }
-    if a.what == "yes" { may_act()? }
+    if a.what == "yes" { may_act("accept_upgrade")? }
     let t = store.answer_suggestion(id, a.what == "yes", Now.seconds())? ?? { fail ApiError { status: 404, code: "nothing", said: "Already settled" } }
     TaskSignals.wake(SEEK_NOW)
     ChangeFeed.changed(["suggestions", "downloads", "title:${t.n}"])
