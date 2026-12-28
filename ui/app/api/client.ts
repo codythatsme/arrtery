@@ -1,0 +1,169 @@
+import { useEffect, useState } from 'react'
+import { QueryClient, useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import type { z } from 'zod'
+import {
+  reads,
+  writes,
+  url,
+  type Body,
+  type Read,
+  type Write,
+  type ResponseOf,
+  type Result,
+} from './contract'
+import { Changed, Now, Wrong } from './schema'
+
+export function makeClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { staleTime: 15000, retry: false }, mutations: { retry: false, gcTime: 0 } },
+  })
+}
+type Params = NonNullable<Parameters<typeof url>[1]>
+export class ApiFailure extends Error {
+  code: string
+  constructor(message: string, code = 'network') {
+    super(message)
+    this.code = code
+  }
+}
+async function request<T>(
+  schema: z.ZodType<T>,
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const timeout = AbortSignal.timeout(30000)
+  let response
+  try {
+    response = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+      headers:
+        method === 'GET'
+          ? {}
+          : { 'X-Arrtery': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiFailure('Cannot reach arrtery. Check your connection and try again.')
+  }
+  const value: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    const problem = Wrong.safeParse(value)
+    if (problem.success) {
+      const { code, said } = problem.data.error
+      if (code === 'signed_out') window.dispatchEvent(new Event('signed-out'))
+      throw new ApiFailure(said, code)
+    }
+    throw new ApiFailure('The server could not complete the request. Try again.', 'http')
+  }
+  const result = schema.safeParse(value)
+  if (!result.success)
+    throw new ApiFailure('Unexpected response. Reload the app and check the server version.', 'shape')
+  return result.data
+}
+export function get<K extends Read>(key: K, params?: Params, signal?: AbortSignal) {
+  return request<ResponseOf<K>>(reads[key], url(key, params), 'GET', undefined, signal)
+}
+export function send<K extends Write>(key: K, body: Body<K>, params?: Params) {
+  const [method, path] = key.split(' ')
+  const spec = writes[key]
+  return request<Result<K>>(spec.result, url(path!, params), method, spec.body.parse(body))
+}
+export function useRead<K extends Read>(key: K, params: Params = {}, enabled = true) {
+  return useQuery({ queryKey: [key, params], queryFn: ({ signal }) => get(key, params, signal), enabled })
+}
+export function usePages<K extends 'titles' | 'news' | 'plays'>(key: K, params: Params = {}) {
+  return useInfiniteQuery({
+    queryKey: [key, params, 'pages'],
+    queryFn: ({ signal, pageParam }) => get(key, { ...params, after: pageParam }, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next,
+  })
+}
+export function useAction<T, V = void>(
+  work: (value: V) => Promise<T>,
+  success?: (result: T) => void,
+  refresh = true,
+) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: work,
+    onSuccess: (result) => {
+      success?.(result)
+      if (refresh) void client.invalidateQueries()
+    },
+  })
+}
+export function useWrite<K extends Write>(
+  key: K,
+  params?: Params,
+  success?: (result: Result<K>) => void,
+  refresh = true,
+) {
+  return useAction((body: Body<K>) => send(key, body, params), success, refresh)
+}
+export function useDebounced(value: string) {
+  const [current, set] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => set(value), 230)
+    return () => clearTimeout(timer)
+  }, [value])
+  return current.trim()
+}
+export function useEvents(signedIn: boolean) {
+  const client = useQueryClient()
+  const [offline, setOffline] = useState(false)
+  useEffect(() => {
+    const end = () => {
+      client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'state' })
+      void client.invalidateQueries({ queryKey: ['state'] })
+    }
+    window.addEventListener('signed-out', end)
+    if (!signedIn) return () => window.removeEventListener('signed-out', end)
+    const source = new EventSource('/api/events')
+    let dropped = false
+    source.onopen = () => {
+      setOffline(false)
+      if (dropped) void client.invalidateQueries()
+      dropped = false
+    }
+    source.onerror = () => {
+      dropped = true
+      setOffline(true)
+      void client.invalidateQueries({ queryKey: ['state'] })
+    }
+    function listen<T>(name: string, schema: z.ZodType<T>, run: (data: T) => void) {
+      source.addEventListener(name, (event: MessageEvent<string>) => {
+        try {
+          run(schema.parse(JSON.parse(event.data)))
+        } catch {
+          void client.invalidateQueries()
+        }
+      })
+    }
+    listen('playing', Now, (data) => client.setQueryData(['now', {}], data))
+    listen('changed', Changed, ({ what }) => {
+      for (const topic of what) {
+        const [resource, id] = topic.split(':')
+        const keys: Record<string, Read[]> = {
+          title: ['titles/:id'],
+          subtitles: ['units/:id/subtitles'],
+          offers: ['units/:id/offers'],
+          plays: ['plays', 'plays/totals', 'people'],
+          find: ['find', 'find/:kind/:key'],
+          untracked_downloads: ['untracked-downloads'],
+        }
+        for (const key of keys[resource!] ?? [resource])
+          void client.invalidateQueries({ queryKey: id ? [key, { id: Number(id) }] : [key] })
+      }
+    })
+    return () => {
+      source.close()
+      window.removeEventListener('signed-out', end)
+    }
+  }, [client, signedIn])
+  return signedIn && offline
+}
