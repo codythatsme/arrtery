@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { QueryClient, useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { z } from 'zod'
+import { z } from 'zod'
 import {
   reads,
   writes,
@@ -8,8 +8,8 @@ import {
   type Body,
   type Read,
   type Write,
-  type ResponseOf,
   type Result,
+  type ResponseOf,
 } from './contract'
 import { Changed, Now, Wrong } from './schema'
 
@@ -26,13 +26,13 @@ export class ApiFailure extends Error {
     this.code = code
   }
 }
-async function request<T>(
-  schema: z.ZodType<T>,
+async function request(
+  schema: z.ZodType,
   path: string,
   method = 'GET',
   body?: unknown,
   signal?: AbortSignal,
-): Promise<T> {
+): Promise<unknown> {
   const timeout = AbortSignal.timeout(30000)
   let response
   try {
@@ -59,18 +59,18 @@ async function request<T>(
     }
     throw new ApiFailure('The server could not complete the request. Try again.', 'http')
   }
-  const result = schema.safeParse(value)
+  const result = z.safeParse(schema, value)
   if (!result.success)
     throw new ApiFailure('Unexpected response. Reload the app and check the server version.', 'shape')
   return result.data
 }
 export function get<K extends Read>(key: K, params?: Params, signal?: AbortSignal) {
-  return request<ResponseOf<K>>(reads[key], url(key, params), 'GET', undefined, signal)
+  return request(reads[key], url(key, params), 'GET', undefined, signal) as Promise<ResponseOf<K>>
 }
 export function send<K extends Write>(key: K, body: Body<K>, params?: Params) {
   const [method, path] = key.split(' ')
   const spec = writes[key]
-  return request<Result<K>>(spec.result, url(path!, params), method, spec.body.parse(body))
+  return request(spec.result, url(path!, params), method, spec.body.parse(body)) as Promise<Result<K>>
 }
 export function useRead<K extends Read>(key: K, params: Params = {}, enabled = true) {
   return useQuery({ queryKey: [key, params], queryFn: ({ signal }) => get(key, params, signal), enabled })

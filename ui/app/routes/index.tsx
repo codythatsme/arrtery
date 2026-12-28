@@ -1,0 +1,269 @@
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { Film, Tv, HardDrive, Clock3, ChevronRight, Pause, Play } from 'lucide-react'
+import { useRead } from '../api/client'
+import {
+  Page,
+  Section,
+  Panel,
+  Grid,
+  Row,
+  Stack,
+  Text,
+  Muted,
+  Data,
+  Empty,
+  Badge,
+  Metric,
+  Meter,
+  Grow,
+  Poster,
+  Button,
+  Avatar,
+  List,
+  Chart,
+  Modal,
+  Notice,
+} from '../design'
+import { Shelf } from '../design/layout'
+import { Cover, TitleLink, bytes, duration } from '../features/media'
+import type { Playback } from '../api/schema'
+
+export const Route = createFileRoute('/')({ component: Home })
+function Playing({ p }: { p: Playback }) {
+  return (
+    <Panel>
+      <Row nowrap>
+        <Poster item={p.title} size="md" />
+        <Grow>
+          <Stack gap="sm">
+            <Row spread>
+              <Row nowrap>
+                <Avatar name={p.who.name} />
+                <Text strong small>
+                  {p.who.name}
+                </Text>
+              </Row>
+              <Badge tone={p.paused ? 'muted' : 'success'}>
+                {p.paused ? <Pause /> : <Play />}
+                {p.paused ? 'Paused' : 'Playing'}
+              </Badge>
+            </Row>
+            <Stack gap="none">
+              <TitleLink item={p.title} />
+              <Muted>{p.label ?? p.player}</Muted>
+            </Stack>
+            <Meter label={p.title.title} value={p.at_ms} max={p.length_ms} />
+            <Row spread>
+              <Muted>
+                {duration(p.at_ms / 60000)} / {duration(p.length_ms / 60000)}
+              </Muted>
+              <Modal title={p.title.title} trigger={<Button variant="link">Details</Button>}>
+                <Stack>
+                  <Text>{p.unit_title}</Text>
+                  <Text>
+                    {p.player} · {p.address} · {p.away ? 'Remote' : 'Local'}
+                  </Text>
+                  <Text>
+                    Video {p.video} · Audio {p.sound} · {p.kbps} kbps
+                  </Text>
+                  <Muted>{p.why}</Muted>
+                  {p.captions && <Text>Subtitles · {p.captions}</Text>}
+                </Stack>
+              </Modal>
+            </Row>
+          </Stack>
+        </Grow>
+      </Row>
+    </Panel>
+  )
+}
+function Home() {
+  const overview = useRead('overview'),
+    now = useRead('now'),
+    scan = useRead('recognition'),
+    downloads = useRead('downloads')
+  return (
+    <Page
+      title="Overview"
+      actions={
+        <Muted>
+          {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+        </Muted>
+      }
+    >
+      {scan.data?.first && (
+        <Notice>
+          <Link to="/recognition">
+            Scanning your library · {scan.data.known} of {scan.data.of} videos identified
+          </Link>
+        </Notice>
+      )}
+      <Data query={overview}>
+        {(d) => (
+          <>
+            <Panel flush>
+              <Grid kind="summary">
+                <Metric
+                  icon={Film}
+                  label="Films"
+                  value={d.films.count.toLocaleString()}
+                  detail={bytes(d.films.bytes)}
+                />
+                <Metric
+                  icon={Tv}
+                  label="TV shows"
+                  value={d.shows.count.toLocaleString()}
+                  detail={d.shows.episodes.toLocaleString() + ' episodes'}
+                  tone="blue"
+                />
+                <Metric
+                  icon={HardDrive}
+                  label="Free space"
+                  value={d.free_bytes === null ? '—' : bytes(d.free_bytes)}
+                  detail={bytes(d.films.bytes + d.shows.bytes) + ' used'}
+                  tone="success"
+                />
+                <Metric
+                  icon={Clock3}
+                  label="Watch time"
+                  value={duration(d.days.reduce((v, day) => v + day.minutes, 0))}
+                  detail={'Last ' + d.days.length + ' days'}
+                  tone="warning"
+                />
+              </Grid>
+            </Panel>
+            <Section
+              title="Recently added"
+              actions={
+                <Button asChild variant="link">
+                  <Link to="/library">
+                    View library <ChevronRight />
+                  </Link>
+                </Button>
+              }
+            >
+              {d.fresh.length ? (
+                <Shelf>
+                  {d.fresh.map((f) => (
+                    <Cover key={f.title.id + '-' + f.at + '-' + f.label} item={f.title} />
+                  ))}
+                </Shelf>
+              ) : (
+                <Empty title="Your library is empty">
+                  <Button asChild>
+                    <Link to="/add">Add a title</Link>
+                  </Button>
+                </Empty>
+              )}
+            </Section>
+            <Data query={now}>
+              {(n) => (
+                <Section
+                  title={
+                    <>
+                      Now playing <Badge>{n.playbacks.length}</Badge>
+                    </>
+                  }
+                  actions={
+                    <Button asChild variant="link">
+                      <Link to="/watching">
+                        Watch history <ChevronRight />
+                      </Link>
+                    </Button>
+                  }
+                >
+                  {n.playbacks.length ? (
+                    <Grid>
+                      {n.playbacks.map((p) => (
+                        <Playing p={p} key={p.id} />
+                      ))}
+                    </Grid>
+                  ) : (
+                    <Empty title="Nobody is watching right now" />
+                  )}
+                </Section>
+              )}
+            </Data>
+            <Grid kind="split">
+              <Section
+                title="Downloads"
+                actions={
+                  <Button asChild variant="link">
+                    <Link to="/activity">
+                      View activity <ChevronRight />
+                    </Link>
+                  </Button>
+                }
+              >
+                <Panel>
+                  <Data query={downloads}>
+                    {(dl) =>
+                      dl.now.length ? (
+                        <List>
+                          {dl.now.slice(0, 4).map((x) => (
+                            <Row nowrap key={x.id}>
+                              <Poster item={x.title} size="sm" />
+                              <Grow>
+                                <Stack gap="sm">
+                                  <TitleLink item={x.title} />
+                                  <Muted>
+                                    {x.said} · {bytes(x.got)} of {bytes(x.bytes)}
+                                  </Muted>
+                                  <Meter label={x.title.title} value={x.got} max={x.bytes} />
+                                </Stack>
+                              </Grow>
+                            </Row>
+                          ))}
+                        </List>
+                      ) : (
+                        <Muted>No active downloads</Muted>
+                      )
+                    }
+                  </Data>
+                </Panel>
+              </Section>
+              <Section title="Coming soon">
+                <Panel>
+                  {d.soon.length ? (
+                    <List>
+                      {d.soon.map((t) => (
+                        <Row nowrap key={t.title.id + '-' + t.day + t.label}>
+                          <Poster item={t.title} size="sm" />
+                          <Grow>
+                            <Stack gap="xs">
+                              <TitleLink item={t.title} />
+                              <Muted>{t.label}</Muted>
+                            </Stack>
+                          </Grow>
+                          <Muted>
+                            {new Date(t.day + 'T12:00').toLocaleDateString(undefined, {
+                              day: 'numeric',
+                              month: 'short',
+                            })}
+                          </Muted>
+                        </Row>
+                      ))}
+                    </List>
+                  ) : (
+                    <Muted>No upcoming releases</Muted>
+                  )}
+                </Panel>
+              </Section>
+            </Grid>
+            {!!d.days.length && (
+              <Section title="Daily watch time">
+                <Panel>
+                  <Chart days={d.days} />
+                  <Row spread>
+                    <Muted>{d.days[0]?.day}</Muted>
+                    <Muted>{d.days.at(-1)?.day}</Muted>
+                  </Row>
+                </Panel>
+              </Section>
+            )}
+          </>
+        )}
+      </Data>
+    </Page>
+  )
+}

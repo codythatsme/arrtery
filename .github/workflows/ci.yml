@@ -31,7 +31,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90       # the first run builds Rune from nothing
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,22 +44,17 @@ jobs:
         with:
           path: &tools-path |
             ~/.blood
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
             ~/.cache/arrtery/tools
             ~/.cache/blood
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood', 'ui/rust-toolchain.toml') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood') }}
       - &built
-        name: Rust dependencies, by Cargo.lock
+        name: Browser dependencies, by package-lock.json
         id: built
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: &built-path |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cache/arrtery/target
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml', 'ui/app/Cargo.toml', 'ui/rust-toolchain.toml') }}
-          restore-keys: rust-${{ runner.os }}-${{ runner.arch }}-
+          path: &built-path ~/.npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-${{ runner.arch }}-
       # The list is in tools/pins.py, where `./dev setup` on somebody's own Linux finds it too.
       - name: System libraries
         run: |
@@ -97,7 +92,7 @@ jobs:
           path: *tools-path
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - &save-built
-        name: Save the Rust dependencies
+        name: Save the npm cache
         if: ${{ !cancelled() && steps.built.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

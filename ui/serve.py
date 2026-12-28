@@ -197,12 +197,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             headers["Cache_Control"] = "no-cache"
             allowed = " ".join(f"'{s}'" for s in self.scripts)
             headers["Content_Security_Policy"] = (
-                f"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' {allowed}; style-src 'self' 'unsafe-inline'; "
+                f"default-src 'self'; script-src 'self' {allowed}; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
             )
         else:
             headers["Cache_Control"] = "public, max-age=31536000, immutable"
-        if self.cut and name.endswith(".wasm"):
+        if self.cut and name.endswith(".js"):
             type(self).cut = False
             body = place.read_bytes()
             self.send_response(200)
@@ -482,7 +482,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits[:1] == ["door"]:
             w.knocks += 1
             return self.json(example("door.passed.json" if w.knocks > 1 else "door.waiting.json"))
-        if bits == ["download"]:
+        if bits == ["order"]:
             first = sorted((c for c in w.connected if c["id"] in ask["ids"]), key=lambda c: ask["ids"].index(c["id"]))
             w.connected = [first.pop(0) if c["id"] in ask["ids"] else c for c in w.connected]
             return self.json({})
@@ -522,7 +522,7 @@ def main():
     args.add_argument("--cut", action="store_true")
     want = args.parse_args()
     Handler.web = want.web.resolve()
-    made = Handler.web / "files.json"  # without it only the API answers, which is all the Mac app needs
+    made = Handler.web / "files.json"
     Handler.scripts = json.loads(made.read_text())["scripts"] if made.exists() else []
     Handler.mock = MockServer(want.fresh)
     Handler.cut = want.cut
