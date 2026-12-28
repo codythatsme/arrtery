@@ -515,8 +515,21 @@ pub fn quality(m: &Model, l: &Theme) -> El {
         }
         let mut detail = String::new();
         if let Some(b) = s.books.get(&app).filter(|b| b.accepted && b.quality) {
-            let paused = b.titles().filter(|t| b.held(t)).count();
-            detail = format!("{} · {paused} need review", b.count(app));
+            detail = b.count(app);
+            let mut paused = 0;
+            let mut names = BTreeSet::new();
+            for t in b.titles().filter(|t| b.held(t)) {
+                names.insert(profile_name(t));
+                paused += 1;
+            }
+            if paused > 0 {
+                let extra = names.len().saturating_sub(3);
+                let shown = names.into_iter().take(3).collect::<Vec<_>>().join(", ");
+                detail.push_str(&format!(" · {paused} paused\nReview {shown}"));
+                if extra > 0 {
+                    detail.push_str(&format!(" and {extra} more"));
+                }
+            }
         }
         let label = if detail.is_empty() { format!("Import from {}", app.name()) } else { format!("{} preferences", app.name()) };
         body = body.child(link(l, app.name(), &label, &detail, move |m| enter(m, app)));
@@ -800,6 +813,9 @@ fn links(m: &Model, l: &Theme, sites: bool) -> Page {
     }
     p
 }
+fn profile_name(t: &ImportSummary) -> &str {
+    if t.profile.is_empty() { "Unknown profile" } else { &t.profile }
+}
 fn rules(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     let mut body = stack().child(switch(l, "profiles", &format!("Use {} preferences", app.name()), "", b.quality, move |m| {
         if let Some(b) = m.setup.imports.books.get_mut(&app) {
@@ -810,15 +826,36 @@ fn rules(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     if b.quality {
         let mut groups = BTreeMap::new();
         for t in b.titles() {
-            groups.entry((&t.profile, &t.warnings, &t.allowed, &t.resolution)).or_insert_with(Vec::new).push(t.id);
+            groups
+                .entry((t.warnings.is_empty(), profile_name(t), t.profile_id, &t.warnings, &t.allowed, &t.resolution))
+                .or_insert_with(Vec::new)
+                .push(t.id);
         }
-        for (i, ((profile, warning, allowed, resolution), ids)) in groups.into_iter().enumerate() {
-            let name = if profile.is_empty() { "Unknown profile" } else { profile.as_str() };
+        for (i, ((_, name, profile_id, warning, allowed, resolution), ids)) in groups.into_iter().enumerate() {
             body = body.child(hair(l)).child(l.strong(format!("{name} · {}", words::count(ids.len() as i64, app.noun()))));
             if !allowed.is_empty() {
                 body = body.child(l.body(review::resolutions(allowed, resolution)));
             }
             if !warning.is_empty() {
+                if let Some(profile) = b.preview.profiles.iter().find(|p| p.id == profile_id && !p.details.is_empty()) {
+                    let more = profile.details.len() > 4;
+                    let topic = review::Topic::Profile(app, i);
+                    let open = m.setup.imports.expanded == Some(topic);
+                    if more {
+                        let label = if open { "Hide rules".to_owned() } else { format!("Show {} unmatched rules", profile.details.len()) };
+                        body = body.child(row().child(Button::new(format!("details-{i}"), label, Loud::Soft).small().go(
+                            l,
+                            move |m: &mut Model| {
+                                m.setup.imports.expanded = (!open).then_some(topic);
+                            },
+                        )));
+                    }
+                    if !more || open {
+                        body = body.child(
+                            col().w_full().gap(4.).child(l.small_strong("Unmatched rules")).child(l.small(profile.details.join("\n"))),
+                        );
+                    }
+                }
                 let warning = warning.join(" · ");
                 if allowed.is_empty() {
                     body = body.child(notice(
@@ -1101,6 +1138,7 @@ pub fn example(m: &mut Model, screen: Screen) {
                 t.bytes = 0;
                 t.resolution = r.into();
                 t.allowed = vec![r.into()];
+                t.profile_id = i as u64 + 1;
                 t.profile = ["Archive", "Compact", "HD", "Cinema"][i].into();
                 t.warnings.clear();
                 t.tagged = false;
