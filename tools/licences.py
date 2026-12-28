@@ -19,7 +19,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 UNPACK = ROOT / "server" / "shared" / "unpack"
 # What may be passed on in a program under MIT, with its text beside it.
 FINE = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "Unlicense", "Unicode-3.0", "OFL-1.1", "ISC", "0BSD", "CC0-1.0"}
-TEXTS = re.compile(r"(?i)^(licen[cs]e|copying|notice|unlicense|copyright|third.party)")
 
 
 class Unclear(Exception):
