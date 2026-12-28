@@ -903,9 +903,10 @@ fn import_screen(name: &str) -> Runtime<Model> {
 fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_folder_counts() {
     let mut rt = import_screen("import-library");
     see(&rt, "Importing");
-    see(&rt, "Not importing");
+    assert!(!sees(&rt, "Not importing"));
     see(&rt, "Harbour Lights");
     see(&rt, "Tags on 1 show");
+    see(&rt, "For filtering the library only");
     assert!(!sees(&rt, "downloader") && !sees(&rt, "blocklists"));
     press(&mut rt, "button", "Other settings left in Sonarr");
     see(&rt, "Excluded if configured");
@@ -913,12 +914,18 @@ fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_f
     press(&mut rt, "button", "Other settings left in Sonarr");
     assert!(!sees(&rt, "blocklists"));
     press(&mut rt, "radio", "Skip tracking");
+    see(&rt, "Tags on 1 show");
+    see(&rt, "Not importing");
     see(&rt, "Tracking off");
     assert!(!sees(&rt, "1 tracked"));
     let mut rt = import_screen("import-exclusions");
+    see(&rt, "Tags on 2 films");
+    assert!(!sees(&rt, "Unavailable tags"));
     see(&rt, "2 tracked · 1 untracked");
     see(&rt, "1 film in other folders");
     press(&mut rt, "radio", "/archive");
+    see(&rt, "Unavailable tags on 1 film");
+    assert!(!sees(&rt, "Tags on 2 films"));
     see(&rt, "1 film from Radarr");
     see(&rt, "3 films in other folders");
     see(&rt, "1 tracked · 0 untracked");
