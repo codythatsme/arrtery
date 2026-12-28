@@ -20,7 +20,7 @@ A preview uses read-only API calls. It cannot test a downloader, search a site, 
 
 Choose **Edit selection** to see the direct site addresses, change sites or adjust a downloader. Choose **Done** to review the changes. Sites you switch off appear under **Not selected**. A missing key has its own field and blocks confirmation while that site is selected.
 
-Open **Other settings** for a short list of settings that stay behind if configured. A preview can identify a tag or an assigned quality rule. It cannot establish which settings you changed from the original defaults.
+Open **Other settings not imported** to see which settings stay behind if configured. The list describes the limits of the import. It does not mean you use every setting listed.
 
 On **Ready**, **Import details** brings the confirmed choices together. It includes folder mappings, tracking and quality decisions, selected sites and downloader settings. Arrtery checks for conflicts with existing choices when you apply.
 
@@ -29,8 +29,33 @@ On **Ready**, **Import details** brings the confirmed choices together. It inclu
 - **Library** uses TVDB or IMDb identifiers for shows and TMDB or IMDb identifiers for films. Titles without usable identifiers and titles outside the selected folder are skipped. Existing local requests and quality choices take precedence. The ordinary library scan recognizes local files. An existing folder choice on this server takes precedence. If arrtery cannot use a path, enter the path as mounted here. The import leaves names and paths alone.
 - **Search sites** connect to each site’s own API in Prowlarr priority order. The Prowlarr key reads the preview only. For each selected site, arrtery keeps the site’s own address and key. If the key is hidden, copy it from your account at the site or turn that site off. The connections work independently of Prowlarr. Disabled, tagged, search-restricted and duplicate sites are skipped. Sites that rely on a specific adapter, custom search parameters, downloader routing or an unsupported API path are also skipped. Proxy, cookie and quota settings do not transfer. Check the selected sites in dry run before retiring Prowlarr, especially if other apps still use it.
 - **Downloaders** support SABnzbd, qBittorrent and Transmission. Matching endpoints and accounts appear once. Masked credentials must be entered again. When the downloader address changes, enter its credential again for that address. SABnzbd and qBittorrent use a separate `arrtery` category. Check the finished folder and permissions when the two machines use different paths. No queue or download history is transferred.
-- **Quality** uses the allowed items of each assigned profile. The last recognized enabled resolution is preferred, and candidates outside the allowed set are rejected. SD, 720p, 1080p and 4K work the same way. Existing files stay in place. Size comes from the library default at import. A detected unsupported rule, such as a WEB-only profile, custom format scores, language restrictions or an upgrade cutoff, pauses downloads for affected titles. Quality names the affected profiles. Open the app’s preferences to check the affected counts, restrictions, cutoff and nonzero custom format scores when available. Review the group during setup or replace an individual title’s rules from Quality later. Source rankings, cutoffs, editions, custom scores and per-source size ranges are not reproduced.
-- **Other settings** such as notifications, accounts, playback history, subscriptions, blocklists, renaming, deletion, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
+- **Quality** keeps the allowed resolutions from each assigned profile. The last recognized enabled resolution is preferred. File size comes from the library default. Source rankings, cutoffs, editions, custom scores and per-source size ranges do not transfer.
+
+## When new downloads are paused
+
+If arrtery cannot apply a quality rule, it still imports the affected titles. It waits before downloading new copies for them. Existing files, playback and the other app’s queue are unaffected.
+
+On **Quality**, open **Sonarr preferences** or **Radarr preferences**. Each group shows its title count and the resolutions arrtery can keep. **Show skipped rules** lists the restrictions and scores that would be lost.
+
+Leave **Allow downloads** off to review a title later. Turn it on to keep the displayed resolutions and ignore the listed rules for that group. For example, a 1080p WEB-only profile could then accept a 1080p Blu-ray release. Dry run and your choices about missing releases still apply. If no resolution matches, choose a quality for the title after setup.
+
+## Other settings not imported
+
+These settings stay in Sonarr and Radarr when you import a folder.
+
+| Setting | What it does | In arrtery |
+| --- | --- | --- |
+| File naming | Sets file and folder names when media is filed. | Existing paths stay as they are. New files use arrtery’s naming rules. |
+| Deletion rules | Control where removed or replaced files go and how long they are kept. | Check file handling before enabling automation. |
+| Import lists | Add titles from watchlists or feeds on a schedule. | Set up Plex separately for watchlist requests. |
+| Blocklists | Prevent another attempt at a particular failed or rejected release. | A previously rejected release may appear again. |
+| Search sites | Find available releases. | Import compatible sites from Prowlarr or add them in **Search sites**. |
+| Notifications | Send alerts when events occur. | Set up **Messages** and check its destination. |
+| Scripts | Run a local program when an event occurs. | No script is copied or run. |
+| Accounts | Control sign-in and access to connected services. | Create an arrtery username and reconnect services. |
+| History | Records downloads, failures, imports and removals. | arrtery starts its own activity record. |
+| Subtitles | Control which subtitle files are handled alongside a video. | Choose languages and a subtitle source separately. |
+| Media server settings | Tell a server when the library changes. | Connect Plex or Jellyfin in **Media server**. |
 
 ## Tracking
 
