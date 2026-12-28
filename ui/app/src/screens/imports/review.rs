@@ -159,7 +159,7 @@ pub(super) fn connections(s: &Imports, sites: bool) -> Review {
     let mut selected = Vec::new();
     let mut others = 0;
     let mut r = if sites {
-        Review::new(Topic::Sites, "", "Site logins, cookies and proxy settings stay in Prowlarr. App sync and tag rules stay there too.")
+        Review::new(Topic::Sites, "", "Cookies, proxy settings, site-specific filters, limits and app sync rules.")
     } else {
         Review::new(Topic::Downloader, "", "Remote path mappings, priorities, seeding limits and completed download handling.")
     };
@@ -186,12 +186,12 @@ pub(super) fn connections(s: &Imports, sites: bool) -> Review {
             } else {
                 words::count(selected.len() as i64, "site")
             };
-            format!("{names} · Feed addresses and Prowlarr API key")
+            format!("{names} · Direct addresses and site API keys")
         };
         if others > 0 {
             r.omitted.push(format!("{} left off", words::count(others, "site")));
         }
-        r.omitted.push("Site credentials and routing".into());
+        r.omitted.push("Prowlarr login and routing".into());
     } else {
         r.included = if let Some((app, x, edit)) = selected.first() {
             let (changed, folder) = if confirmed {
@@ -301,7 +301,7 @@ pub(super) fn overview(s: &Imports, l: &Theme) -> Page {
             .child(quality(app, b, s.screen).show(s, l))
             .child(hair(l));
     }
-    for (sites, label) in [(true, "Search sites through Prowlarr"), (false, "Downloader")] {
+    for (sites, label) in [(true, "Direct search sites"), (false, "Downloader")] {
         if s.books.iter().any(|(app, b)| (*app == App::Prowlarr) == sites && b.links.iter().any(|l| l.confirmed.is_some())) {
             body = body.child(l.strong(label)).child(connections(s, sites).show(s, l)).child(hair(l));
         }

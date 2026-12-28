@@ -296,8 +296,28 @@ fn Imported.link(mut a: Imported, l: ImportLink, secret: str) -> () {
     a.links.push(store.ImportConnection { part: l.part.clone(), name: l.name.clone(), settings })
     a.preview.links.push(ImportLink { needs_key: missing, ..l.clone() })
 }
+/// The site's own API must work after the manager is gone. A torrent or Usenet
+/// protocol label alone says nothing about whether it needs a site-specific adapter.
+fn direct_site(v: std.json.Value, manager: str) -> Option<str> {
+    let base = import_field(v, "baseUrl").trim()
+    if !base.starts_with("https://") && !base.starts_with("http://") { return .None }
+    let path = import_field(v, "apiPath").trim()
+    let address = source_address(base)?
+    if !(path is "" | "api" | "/api" | "/api/") {
+        if !path.starts_with("/") || !path.ends_with("/api") || path.contains("//") || path.contains("..") { return .None }
+        address = source_address("$address$path")?
+    }
+    if address.ends_with("/api") { address = arrtery.cut(address, 0, address.len() - 4) }
+    let site = std.text.ascii_lower_str(address)
+    let source = std.text.ascii_lower_str(manager)
+    if site == source || site.starts_with("$source/") { return .None }
+    source_address(address)
+}
+
 fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, profiles: Vec<std.json.Value>) -> () {
-    for v in sites {
+    let ordered = sites.clone()
+    ordered.sort_by({ (x: std.json.Value, y: std.json.Value) -> Ordering => field_n(x, "priority").cmp(field_n(y, "priority")) })
+    for v in ordered {
         if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
             a.skip("site", if !field_on(v, "enable") { "Disabled" } else { "Tagged" })
             continue
@@ -308,15 +328,34 @@ fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, pro
             a.skip("site", if id == 0 { "Missing identifier" } else { "Restricted or unknown search profile" })
             continue
         }
-        let part = match field_text(v, "protocol") {
-            "usenet" => "newznab"
-            "torrent" => "torznab"
+        let part = match (field_text(v, "protocol"), std.text.ascii_lower_str(field_text(v, "implementation"))) {
+            ("usenet", "newznab") => "newznab"
+            ("torrent", "torznab") => "torznab"
             _ => {
-                a.skip("site", "Unsupported protocol")
+                a.skip("site", "Needs a site-specific adapter")
                 continue
             }
         }
-        a.link(ImportLink { name: field_text(v, "name"), part, address: "${s.address}/$id" }, s.key)
+        if !import_field(v, "additionalParameters").trim().is_empty() || field_n(v, "downloadClientId") > 0 {
+            a.skip("site", "Custom search parameters or downloader routing")
+            continue
+        }
+        let .Some(address) = direct_site(v, s.address) else {
+            a.skip("site", "No supported direct API address")
+            continue
+        }
+        let name = field_text(v, "name")
+        let key = import_field(v, "apiKey").trim()
+        if (!key.is_empty() && (address.contains(key) || name.contains(key))) || address.contains(s.key) || name.contains(s.key) {
+            a.skip("site", "Credential in the address or name")
+            continue
+        }
+        if a.preview.links.any({ l => l.part == part && l.address == address }) {
+            a.skip("site", "Duplicate API address")
+            continue
+        }
+        let secret = if key == s.key || !one_line(key) || key.len() > LONGEST_SETTING || key == "…" { "" } else { key }
+        a.link(ImportLink { name, part, address }, secret)
     }
 }
 fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>) -> () {
@@ -365,7 +404,7 @@ fn discover(app: str, host: str, mock: str) -> Imported needs { arrtery.Web } {
     let port = match app { "sonarr" => "8989", "radarr" => "7878", _ => "9696" }
     let out = Imported {}
     if !mock.is_empty() {
-        out.preview.addresses.push("$mock/setup-source")
+        out.preview.addresses.push("$mock/setup-source/$app")
         return out
     }
     let hosts: Vec<str> = ["127.0.0.1"]

@@ -59,18 +59,3 @@ fn end_of() -> str needs { arrtery.Source } {
         arrtery.Problem { cause, .. } => "problem $cause"
     }
 }
-
-test "imported proxy links can fetch a download without putting the signed URL on the offer" {
-    let nzb = list("p", parts_of(2), "")
-    let link = "https://indexer.example/download?link=private&apikey=example"
-    let listed = feed(1, [item("a1", "Harbour.Lights.S02", at(1), "").replace("api?t=get&amp;id=a1&amp;apikey=s3cret", "download?link=private&amp;apikey=example")])
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([
-        told("t=caps", CAPS), told("t=search&cat=5000,5070,2000,2040&extended=1&limit=3", listed)
-        arrtery.Exchange { url: link, answer: std.bytes.of_str(nzb) }
-    ]) } { provide { Newznab(config()) } {
-        let page = arrtery.Source.find(arrtery.Query { want: .Newest }, "")?
-        assert page.offers[0].key == "a1"
-        let p = arrtery.Source.fetch("a1")?
-        assert p.body == std.bytes.of_str(nzb) && arrtery.Canned.unmet().is_empty()
-    } }
-}

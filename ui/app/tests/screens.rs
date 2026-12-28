@@ -816,15 +816,58 @@ fn import_shows_each_quality_rule_and_changes_the_pause_only_for_the_selected_pr
 }
 
 #[test]
+fn import_sites_sends_only_the_missing_site_key_with_its_preview_index() {
+    let mut preview = example("import.json");
+    preview["links"] = serde_json::json!([
+        {"name":"North","address":"https://north.example","part":"newznab","user":"","category":"","needs_key":false},
+        {"name":"South","address":"https://south.example","part":"newznab","user":"","category":"","needs_key":true},
+    ]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Source, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("PUT /api/dry-run", Says::File("dry-run.on.json")),
+        ("POST /api/setup/import", Says::Body(200, preview.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Import from Prowlarr");
+    see(&rt, "Couldn’t find Prowlarr");
+    type_into(&mut rt, "address", "media.example:9696");
+    type_into(&mut rt, "key", "mock-manager");
+    press(&mut rt, "button", "Connect");
+    assert!(disabled(&rt, "Use 2 sites"));
+    assert!(!sees(&rt, "North API key"));
+    see(&rt, "South API key");
+    type_into(&mut rt, "secret-link-Prowlarr-1", "mock-site");
+    press(&mut rt, "button", "Use 2 sites");
+    rt.update(|m, _| m.setup_open(Step::Done));
+    settle(&mut rt);
+    press(&mut rt, "button", "Open in dry run");
+    let posts = sent(&stage, Method::Post);
+    let apply = posts.iter().find_map(|a| a.body.as_ref().filter(|b| b["action"] == "apply")).unwrap();
+    assert!(!apply.to_string().contains("mock-manager"));
+    assert_eq!(
+        apply["choices"][0]["links"],
+        serde_json::json!([
+            {"index":0,"key":"","address":"","folder":""},
+            {"index":1,"key":"mock-site","address":"","folder":""}
+        ])
+    );
+}
+
+#[test]
 fn import_keeps_disabled_sites_separate_from_unticked_sites_and_downloader_settings() {
     let mut rt = import_screen("import-sites");
     see(&rt, "1 site · Disabled");
-    see(&rt, "Prowlarr API key");
+    see(&rt, "Direct addresses and site API keys");
+    see(&rt, "Northern Lights API key");
+    assert!(disabled(&rt, "Use 1 site"));
+    type_into(&mut rt, "secret-link-Prowlarr-0", "example");
+    assert!(!disabled(&rt, "Use 1 site"));
     press_starting(&mut rt, "switch", "Northern Lights");
     see(&rt, "No sites selected");
     see(&rt, "1 site left off");
     see(&rt, "1 site · Disabled");
-    assert!(!sees(&rt, "Prowlarr API key"));
+    assert!(!sees(&rt, "Northern Lights API key"));
     let mut rt = import_screen("import-downloader");
     see(&rt, "1 downloader in Sonarr · Disabled");
     see(&rt, "saved API key");
@@ -854,6 +897,7 @@ fn import_details_follow_tracking_choices_and_exclude_unconfirmed_connections() 
     let mut rt = import_screen("import-ready");
     press_starting(&mut rt, "button", "Import details");
     see(&rt, "Northern Lights");
+    see(&rt, "Direct search sites");
     see(&rt, "SABnzbd from Sonarr");
     see(&rt, "1 show · 1080p only");
     see(&rt, "Downloads paused for 1 show");
