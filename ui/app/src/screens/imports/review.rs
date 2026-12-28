@@ -9,11 +9,12 @@ pub(super) enum Topic {
     Sites,
     Downloader,
     Tracking,
+    Missing(App),
 }
 
 fn source(topic: Topic) -> &'static str {
     match topic {
-        Topic::Library(a) | Topic::Quality(a) | Topic::Profile(a, _) => a.name(),
+        Topic::Library(a) | Topic::Missing(a) | Topic::Quality(a) | Topic::Profile(a, _) => a.name(),
         Topic::Sites => "Prowlarr",
         Topic::Downloader | Topic::Tracking => "the source apps",
     }
@@ -87,7 +88,11 @@ fn names(s: &Imports, l: &Theme, topic: Topic, group: usize, entries: Vec<(&str,
         if i > 0 && group == 0 {
             list = list.child(hair(l));
         }
-        list = list.child(item(l, group == 0, name, detail));
+        list = list.child(if matches!(topic, Topic::Missing(_)) {
+            row().w_full().py(5.).gap(9.).items_center().child(l.strong(name).grow(1.).shrink()).child(l.small(detail).shrink())
+        } else {
+            item(l, group == 0, name, detail)
+        });
     }
     if total > 6 {
         let control = |label: &str, target: Option<usize>| {
@@ -144,7 +149,8 @@ impl<'a> Skipped<'a> {
         if self.groups.is_empty() {
             return None;
         }
-        let mut card = card(l, "Not importing", count.then(|| self.count()), None);
+        let heading = if topic == Topic::Tracking { "Tracking off" } else { "Not importing" };
+        let mut card = card(l, heading, count.then(|| self.count()), None);
         for (i, (reason, entries)) in self.groups.into_iter().enumerate() {
             if i > 0 {
                 card = card.child(hair(l));
@@ -345,8 +351,8 @@ pub(super) fn quality(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
             no = no.child(notice(
                 l,
                 &format!("paused-{app:?}"),
-                None,
-                &format!("Downloads paused for {}", words::count(held as i64, app.noun())),
+                Some(&format!("Downloads paused for {}", words::count(held as i64, app.noun()))),
+                "Dry run skips download decisions for these titles.",
             ));
         } else if !b.quality && b.titles().any(|t| !t.warnings.is_empty()) {
             no = no.child(notice(
@@ -373,6 +379,7 @@ pub(super) fn quality(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
 
 pub(super) fn tracking(s: &Imports, l: &Theme) -> El {
     let mut yes = card(l, "Importing", None, None);
+    let mut backlog = Vec::new();
     let mut no = Skipped::default();
     for (&app, b) in &s.books {
         if !b.accepted || !b.tracking {
@@ -417,20 +424,40 @@ pub(super) fn tracking(s: &Imports, l: &Theme) -> El {
         }
         let picked = b.picked();
         if picked > 0 {
-            yes = yes.child(item(l, true, &format!("{} selected", words::count(picked as i64, &format!("older {kind}"))), ""));
+            yes = yes.child(item(l, true, &format!("{} selected", words::count(picked as i64, &format!("missing {kind}"))), app.name()));
         }
-        let missing = tracked.iter().map(|t| t.missing).sum::<u64>() - picked;
-        no.add(
-            format!("{} left off", words::count(missing as i64, "older release")),
-            tracked.iter().filter(|t| t.missing > 0 && !b.missing.contains(&t.id)).map(|t| (t.name.as_str(), app.name())).collect(),
-        );
+        let off: Vec<_> = tracked.iter().filter(|t| t.missing > 0 && !b.missing.contains(&t.id)).collect();
+        if !off.is_empty() {
+            let count: u64 = off.iter().map(|t| t.missing).sum();
+            let total = words::count(count as i64, &format!("missing {kind}"));
+            let label = if app == App::Sonarr { format!("{total} across {}", words::count(off.len() as i64, "show")) } else { total };
+            let details: Vec<_> = off.iter().map(|t| words::count(t.missing as i64, "episode")).collect();
+            let rows = off.iter().zip(&details).map(|(t, n)| (t.name.as_str(), if app == App::Sonarr { n.as_str() } else { "" })).collect();
+            let why = match (app, off.len()) {
+                (App::Sonarr, 1) => "The show is included. Arrtery won’t request the missing episodes.",
+                (App::Sonarr, _) => "The shows are included. Arrtery won’t request these missing episodes.",
+                (_, 1) => "The film is included. Arrtery won’t request its missing file.",
+                _ => "The films are included. Arrtery won’t request their missing files.",
+            };
+            backlog.push(card(l, "Requests off", None, None).child(l.small(label).pt(6.)).child(l.small(why).py(6.)).child(names(
+                s,
+                l,
+                Topic::Missing(app),
+                0,
+                rows,
+            )));
+        }
         let unknown = tracked.iter().map(|t| t.unknown).sum::<u64>();
         no.add(
             format!("{} without a date", words::count(unknown as i64, "release")),
             tracked.iter().filter(|t| t.unknown > 0).map(|t| (t.name.as_str(), app.name())).collect(),
         );
     }
-    col().w_full().gap(10.).child(yes).child_if(no.show(s, l, Topic::Tracking, false)).child(other(
+    let mut body = col().w_full().gap(10.).child(yes);
+    for card in backlog {
+        body = body.child(card);
+    }
+    body.child_if(no.show(s, l, Topic::Tracking, false)).child(other(
         s,
         l,
         Topic::Tracking,

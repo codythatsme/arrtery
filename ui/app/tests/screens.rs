@@ -840,6 +840,8 @@ fn import_review_starts_without_a_backlog_and_preserves_an_explicit_choice() {
     let mut rt = scene.app().headless_runtime((PHONE.0, 2000.), Env::new(false, 1.));
     scene.play(&mut rt);
     see(&rt, "0 of 3 selected");
+    see(&rt, "Quality rules pause downloads for 1 tracked show, even in dry run.");
+    see(&rt, "3 missing episodes across 1 show");
     press_starting(&mut rt, "button", "Review shows");
     press_starting(&mut rt, "button", "Harbour Lights");
     see(&rt, "Season 5");
@@ -847,6 +849,8 @@ fn import_review_starts_without_a_backlog_and_preserves_an_explicit_choice() {
     press(&mut rt, "button", "Keep selection");
     press(&mut rt, "button", "Back to tracking");
     see(&rt, "3 of 3 selected");
+    see(&rt, "3 missing episodes selected");
+    assert!(!sees(&rt, "Requests off"));
 }
 
 #[test]
@@ -938,8 +942,10 @@ fn import_shows_each_quality_rule_and_changes_the_pause_only_for_the_selected_pr
     see(&rt, "WEB releases only");
     see(&rt, "Custom format rules");
     see(&rt, "Downloads paused for 1 show");
+    see(&rt, "Dry run skips download decisions");
     press_starting(&mut rt, "switch", "Use resolution only");
     assert!(!sees(&rt, "Downloads paused for"));
+    assert!(!sees(&rt, "Dry run skips download decisions"));
     see(&rt, "These rules won’t apply");
     press_starting(&mut rt, "switch", "Use resolution only");
     see(&rt, "Downloads paused for 1 show");
@@ -1047,7 +1053,9 @@ fn import_details_follow_tracking_choices_and_exclude_unconfirmed_connections() 
     press(&mut rt, "button", "Keep tracking choices");
     press_starting(&mut rt, "button", "Import details");
     see(&rt, "Upcoming episodes off");
-    see(&rt, "3 older releases left off");
+    see(&rt, "Requests off");
+    see(&rt, "3 missing episodes across 1 show");
+    see(&rt, "The show is included");
     assert!(!sees(&rt, "Prowlarr") && !sees(&rt, "SABnzbd"));
     press(&mut rt, "button", "Back to review");
     see(&rt, "Open in dry run");

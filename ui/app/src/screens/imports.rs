@@ -627,7 +627,7 @@ pub fn quality(m: &Model, l: &Theme) -> El {
             if paused > 0 {
                 let extra = names.len().saturating_sub(3);
                 let shown = names.into_iter().take(3).collect::<Vec<_>>().join(", ");
-                detail.push_str(&format!(" · {paused} paused\nReview {shown}"));
+                detail.push_str(&format!(" · {} paused\nReview {shown}", words::thousands(paused)));
                 if extra > 0 {
                     detail.push_str(&format!(" and {extra} more"));
                 }
@@ -668,17 +668,27 @@ pub fn summary(m: &Model, l: &Theme) -> El {
                     l,
                     &format!("rules-{app:?}"),
                     "Review quality rules",
-                    &format!("{} · {held} paused", app.name()),
+                    &format!(
+                        "{} · {} paused. Dry run skips download decisions for these titles.",
+                        app.name(),
+                        words::count(held as i64, app.noun())
+                    ),
                     move |m| set_screen(m, Screen::Rules(app)),
                 ));
             }
         }
         if s.tracked() {
-            let n: u64 = s.books.values().filter(|b| b.accepted).map(Book::picked).sum();
-            body =
-                body.child(link(l, "tracking", "Review tracking", &format!("{} selected", words::count(n as i64, "older release")), |m| {
-                    set_screen(m, Screen::Tracking)
-                }));
+            let selected = s
+                .books
+                .iter()
+                .filter(|(_, b)| b.accepted && b.tracking)
+                .map(|(app, b)| {
+                    let unit = if *app == App::Sonarr { "missing episode" } else { "missing film" };
+                    words::count(b.picked() as i64, unit)
+                })
+                .collect::<Vec<_>>();
+            let detail = format!("{} selected", words::listed(&selected));
+            body = body.child(link(l, "tracking", "Review tracking", &detail, |m| set_screen(m, Screen::Tracking)));
         }
     }
     body = body.child(l.strong("Dry run")).child(
@@ -943,7 +953,13 @@ fn tracking(m: &Model, l: &Theme) -> Page {
         if partial > 0 {
             detail.push_str(&format!("\n{} with partial tracking", words::count(partial as i64, "show")));
         }
+        let held = b.titles().filter(active).filter(|t| b.held(t)).count();
+        if held > 0 {
+            let paused = words::count(held as i64, &format!("tracked {}", app.noun()));
+            detail.push_str(&format!("\nQuality rules pause downloads for {paused}, even in dry run."));
+        }
         let size = if bytes > 0 { format!(" · about {} for all", words::space(bytes)) } else { String::new() };
+        let selection = format!("{} of {} selected{size}", words::thousands(picked as i64), words::thousands(missing as i64));
         body = body
             .child(link(l, app.name(), if app == App::Sonarr { "Review shows" } else { "Review films" }, &detail, move |m| {
                 open_titles(m, app, false)
@@ -954,16 +970,14 @@ fn tracking(m: &Model, l: &Theme) -> Page {
                     m.setup.imports.remember();
                 }
             }))
-            .child(link(
-                l,
-                &format!("past-{app:?}"),
-                &format!("Missing {kind}"),
-                &format!("{picked} of {missing} selected{size}"),
-                move |m| open_titles(m, app, true),
-            ))
+            .child(link(l, &format!("past-{app:?}"), &format!("Missing {kind}"), &selection, move |m| open_titles(m, app, true)))
+            .child_if(
+                (missing > 0 && picked == 0)
+                    .then(|| l.small(format!("To avoid searching the entire backlog, arrtery only requests missing {kind} you select."))),
+            )
             .child(hair(l));
     }
-    body = body.child(review::tracking(&m.setup.imports, l)).child(l.soft("Only selected gaps with matching dates can be requested."));
+    body = body.child(review::tracking(&m.setup.imports, l)).child(l.small("Only selected releases with matching dates can be requested."));
     panel(
         "Review tracking",
         body,
