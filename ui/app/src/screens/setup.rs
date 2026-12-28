@@ -308,7 +308,7 @@ impl Model {
         }
         let name = self.setup.name.text.trim().to_owned();
         let wrong = if name.is_empty() {
-            Some(("name", "Enter your name".to_owned()))
+            Some(("name", "Enter your username".to_owned()))
         } else {
             too_short(&self.setup.password.text).map(|said| ("password", said))
         };
@@ -427,7 +427,7 @@ fn owner(m: &Model, l: &Theme) -> Page {
         .gap(22.0)
         .role("form")
         .label("Create sign-in")
-        .child(Field::new("name", "Name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
+        .child(Field::new("name", "Username", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
             l,
             |m| Some(&mut m.setup.name),
             |_, tx| to_field("password", tx),

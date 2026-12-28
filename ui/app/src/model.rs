@@ -1311,8 +1311,8 @@ impl Model {
             return;
         }
         if form.name.text.trim().is_empty() || form.password.text.is_empty() {
-            let field = if form.name.text.trim().is_empty() { "name" } else { "password" };
-            form.wrong = Some(Failure::No { code: "empty".into(), said: format!("Enter your {field}."), field: Some(field.into()) });
+            let (field, label) = if form.name.text.trim().is_empty() { ("name", "username") } else { ("password", "password") };
+            form.wrong = Some(Failure::No { code: "empty".into(), said: format!("Enter your {label}."), field: Some(field.into()) });
             to_field(field, tx);
             return;
         }

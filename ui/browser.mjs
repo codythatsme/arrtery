@@ -316,8 +316,8 @@ const plays = {
   setup: () => visit({ fresh: true, size: [390, 844], touch: true, dark: true }, async (p) => {
     await p.see('Create sign-in');
     await p.press('Continue', 'button');
-    await p.see('Enter your name');
-    await p.type('Name', 'Robin');
+    await p.see('Enter your username');
+    await p.type('Username', 'Robin');
     await p.type('Password', 'short');
     await p.press('Continue', 'button');
     await p.see('At least 8 characters');
@@ -707,7 +707,7 @@ if (real) {
   /** Signs in as the owner the tests make. */
   const signIn = async (p) => {
     await p.see('Sign in');
-    await p.type('Name', 'rowan');
+    await p.type('Username', 'rowan');
     await p.type('Password', 'correct horse battery');
     await p.press('Sign in', 'button');
   };
@@ -927,7 +927,7 @@ if (real) {
     const { home, services } = await told('');
     await p.see('Create sign-in');
     await album(p, 'welcome');
-    await p.type('Name', 'Robin');
+    await p.type('Username', 'Robin');
     await p.type('Password', PASSWORD);
     await p.press('Continue', 'button');
     await p.see('2 of 7');
@@ -980,7 +980,7 @@ if (real) {
     const { services } = await told('');
     await p.see('Sign in');
     await album(p, 'signed-out');
-    await p.type('Name', 'Robin');
+    await p.type('Username', 'Robin');
     await p.type('Password', PASSWORD);
     await p.press('Sign in', 'button');
     await p.see('5 of 7');
@@ -1029,7 +1029,7 @@ if (real) {
   plays['third-part'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     page_no = 40;
     await p.see('Sign in');
-    await p.type('Name', 'Robin');
+    await p.type('Username', 'Robin');
     await p.type('Password', PASSWORD);
     await p.press('Sign in', 'button');
     await p.see('unidentified titles');
@@ -1083,7 +1083,7 @@ if (real) {
     // Out, and in again.
     await p.press('Sign out', 'button');
     await p.see('Sign in');
-    await p.type('Name', 'Robin');
+    await p.type('Username', 'Robin');
     await p.type('Password', PASSWORD);
     await p.press('Sign in', 'button');
     await p.press('Home', 'link');
