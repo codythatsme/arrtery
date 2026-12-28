@@ -18,6 +18,7 @@ pub mod setup;
 mod shell;
 mod sign_in;
 mod subtitles;
+mod tags;
 mod title;
 mod unclear;
 pub mod videos;

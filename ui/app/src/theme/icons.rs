@@ -11,6 +11,7 @@ macro_rules! icons {
 }
 
 icons! {
+    TAG = "tag", r#"<path d="M4 4h8l8 8a1.5 1.5 0 0 1 0 2l-6 6a1.5 1.5 0 0 1-2 0l-8-8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" fill="none"/><circle cx="8.3" cy="8.3" r="1.35" fill="currentColor"/>"#;
     HOME = "home", r#"<path d="M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
     LIBRARY = "library", r#"<path d="M4 5.5h5.5v13H4zM12.2 5.5h3.6v13h-3.6zM18.4 6l2.6 12.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
     ASKED = "asked", r#"<path d="M4.5 5.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H12L7.5 20v-3.5h-3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM12 8.2v5.6M9.2 11h5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;

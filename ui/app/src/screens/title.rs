@@ -136,7 +136,7 @@ pub fn view(m: &Model, l: &Theme, now: i64, id: u64) -> El {
     if !t.asked_by.is_empty() {
         facts.push(format!("requested by {}", words::listed(&t.asked_by)));
     }
-    let lead = col().w_full().gap(10.0).child(l.voice(t.title.title.clone())).child(l.soft(facts.join(" · ")));
+    let lead = col().w_full().gap(10.0).child(l.voice(t.title.title.clone())).child(l.soft(facts.join(" · "))).child(tags(l, t));
     let about = l.body(t.about.clone()).max_w(TEXT);
     let body = match &t.unit {
         Some(unit) => film(m, l, t, unit, now),
@@ -189,6 +189,33 @@ pub fn view(m: &Model, l: &Theme, now: i64, id: u64) -> El {
 
 /// The text, the question and the episodes end at the same line.
 pub const TEXT: f32 = 720.0;
+
+fn tags(l: &Theme, t: &TitleDetail) -> El {
+    let id = t.title.id;
+    let names = t.tags.iter().map(|tag| tag.name.as_str()).collect::<Vec<_>>().join(" · ");
+    let (label, shown) = if names.is_empty() { ("Add tags".into(), "Add tags".to_owned()) } else { (format!("Edit tags. {names}"), names) };
+    row()
+        .key("tags")
+        .role("link")
+        .label(label)
+        .items_center()
+        .gap(8.)
+        .min_h(40.)
+        .px(13.)
+        .py(6.)
+        .max_w_full()
+        .w_fit()
+        .radius(16.)
+        .fill(l.c.raised)
+        .border(1., l.c.line)
+        .hover_fill(l.c.line)
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::TitleTags(id), tx))
+        .child(sign(&icons::TAG, 17., l.c.ink))
+        .child(l.small_strong(shown).shrink().max_lines(2))
+        .child(sign(&icons::ONWARD, 14., l.c.soft))
+}
 
 /// The poster a page is about.
 pub fn art(m: &Model, l: &Theme, title: &TitleRef, w: f32) -> El {

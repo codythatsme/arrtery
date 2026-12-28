@@ -2,8 +2,8 @@ use super::shell::{TOP, tell_the_bar};
 use crate::api::asks::View;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::model::{Model, Route};
-use crate::theme::parts::{chip, chips, leads, notice, poster, sign};
+use crate::model::{Corner, Model, Route};
+use crate::theme::parts::{Button, Loud, chip, chips, leads, notice, poster, sign};
 use crate::theme::{Theme, icons, type_};
 use crate::words;
 use rune::{El, ScrollSpec, Tx, col, row, text};
@@ -48,6 +48,7 @@ pub fn view(m: &Model, l: &Theme) -> El {
     let beginning = m.recognition.value.as_ref().is_some_and(|r| r.first);
     let may_be_it = unknown > 0 && (beginning || m.titles.value.as_ref().is_some_and(|t| !t.unnamed.is_empty()));
     let voice = count.unwrap_or_else(|| match (nothing, named.is_empty()) {
+        (true, _) if m.shelf.tag.is_some() => "No matching titles".into(),
         (true, true) if missing => "Nothing missing".into(),
         (true, true) if m.shelf.kind == Some(Kind::Film) => "No films yet".into(),
         (true, true) if m.shelf.kind == Some(Kind::Show) => "No shows yet".into(),
@@ -104,15 +105,40 @@ pub fn view(m: &Model, l: &Theme) -> El {
                 .map(|(words, view)| chip(l, words, words, m.shelf.view == view, move |m: &mut Model| m.sort_by(view))),
         )
     });
+    let mut filters = row().w_full().items_center().flex_wrap().gap(10.).child(kinds.w_fit());
+    let open = m.hand.is_open("tags");
+    if m.tags.value.as_ref().is_some_and(|t| !t.tags.is_empty()) || m.shelf.tag.is_some() {
+        let button = Button::new("tags", "Tags", if open { Loud::Main } else { Loud::Soft })
+            .small()
+            .glyph(&icons::TAG)
+            .go(l, |m: &mut Model| m.hand.turn("tags"))
+            .expanded(open);
+        filters = filters.child(button);
+        if let Some(id) = m.shelf.tag {
+            let name = m.tags.value.iter().flat_map(|all| &all.tags).find(|t| t.id == id).map_or("Tag", |t| t.name.as_str());
+            filters = filters.child(
+                Button::new("clear-tag", name, Loud::Main)
+                    .small()
+                    .glyph(&icons::CLOSE)
+                    .label(format!("Clear tag filter. {name}"))
+                    .go(l, |m: &mut Model| m.filter_tag(None))
+                    .max_w_full(),
+            );
+        }
+    }
+    let picker = open.then(|| tag_picker(m, l));
     let head = if l.wide {
         col()
             .w_full()
             .gap(22.0)
             .child(voice)
-            .child(row().w_full().items_center().gap(24.0).child(col().w(320.0).child(search)).child(kinds.w_fit()))
+            .child(
+                row().w_full().items_center().gap(24.0).child(col().w(320.0).child(search)).child(filters.grow(1.).flex_basis(0.).shrink()),
+            )
+            .child_if(picker)
             .child_if(sorts)
     } else {
-        col().w_full().gap(16.0).child(voice).child(search).child(kinds).child_if(sorts)
+        col().w_full().gap(16.0).child(voice).child(search).child(filters).child_if(picker).child_if(sorts)
     };
 
     let mut page = col().w_full().px(l.margin()).pt(if l.wide { TOP + 40.0 } else { l.safe[0] + 28.0 }).pb(48.0).gap(28.0).child(head);
@@ -127,7 +153,7 @@ pub fn view(m: &Model, l: &Theme) -> El {
     }
     match &m.titles.value {
         Some(t) if t.titles.is_empty() => {
-            if nothing && named.is_empty() && !missing && m.shelf.kind.is_none() {
+            if nothing && named.is_empty() && !missing && m.shelf.kind.is_none() && m.shelf.tag.is_none() {
                 page = page.child(l.soft("Search for a film or show to add, or choose your media folders in Settings.").max_w(460.0));
             }
         }
@@ -170,6 +196,25 @@ pub fn view(m: &Model, l: &Theme) -> El {
             }
         })
         .child(page)
+}
+
+fn tag_picker(m: &Model, l: &Theme) -> El {
+    let mut panel = row().key("tag-list").role("group").label("Filter by tag").w_full().items_center().flex_wrap().gap(8.);
+    for tag in m.tags.value.iter().flat_map(|list| &list.tags) {
+        let id = tag.id;
+        let on = Some(id) == m.shelf.tag;
+        panel = panel.child(
+            Button::new(format!("tag-{id}"), &tag.name, if on { Loud::Main } else { Loud::Soft })
+                .small()
+                .go(l, move |m: &mut Model| m.filter_tag((!on).then_some(id)))
+                .max_w_full(),
+        );
+    }
+    panel.child(
+        Button::new("manage-tags", "Manage tags", Loud::Plain)
+            .small()
+            .go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Tags), tx)),
+    )
 }
 
 /// What lies in the folders under these words, and has no name yet: where that can be mended, or how far it is.
