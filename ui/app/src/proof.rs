@@ -578,8 +578,8 @@ fn search_for(m: &mut Model, words: &str) {
 
 pub fn scenes() -> Vec<Scene> {
     use crate::screens::imports::{
-        App::{Radarr, Sonarr},
-        Screen as Import, example as import_example, example_edit,
+        App::{Prowlarr, Radarr, Sonarr},
+        Screen as Import, example as import_example, example_edit, example_profiles,
     };
     let choose = |id: &'static str| -> fn(&mut Model, &mut Tx) {
         match id {
@@ -620,6 +620,7 @@ pub fn scenes() -> Vec<Scene> {
         setup("import-film-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Radarr))),
         setup("import-films", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Radarr, 0))),
         setup("import-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Sonarr))).tall(1100., 1000.),
+        setup("import-mixed-rules", Step::Quality).act(|m, _| example_profiles(m)).tall(1160., 1040.),
         setup("import-tracking", Step::Subtitles).act(|m, _| import_example(m, Import::Tracking)),
         setup("import-titles", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Sonarr, 0))),
         setup("import-detail", Step::Subtitles).act(|m, _| import_example(m, Import::Detail(Sonarr, 0, 0))),
@@ -682,7 +683,7 @@ pub fn scenes() -> Vec<Scene> {
             .act(|m, _| typed(m, "key", "example-key"))
             .act(form::connect),
         setup("setup-4-sources", Step::Source),
-        setup("import-prowlarr", Step::Source).act(|m, _| import_example(m, Import::Connect(crate::screens::imports::App::Prowlarr))),
+        setup("import-prowlarr", Step::Source).act(|m, _| import_example(m, Import::Connect(Prowlarr))),
         setup("setup-4-source", Step::Source).act(choose("newznab")),
         setup("setup-4-source-torrents", Step::Source).act(choose("torznab")),
         setup("setup-4-source-more", Step::Source).act(choose("torznab")).act(|m, _| m.form.as_mut().unwrap().more = true),

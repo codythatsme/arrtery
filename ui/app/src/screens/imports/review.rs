@@ -11,14 +11,6 @@ pub(super) enum Topic {
     Tracking,
 }
 
-fn source(topic: Topic) -> &'static str {
-    match topic {
-        Topic::Library(a) | Topic::Quality(a) | Topic::Profile(a, _) => a.name(),
-        Topic::Sites => "Prowlarr",
-        Topic::Downloader | Topic::Tracking => "the source apps",
-    }
-}
-
 pub(super) fn card(l: &Theme, title: &str, count: Option<usize>, action: Option<El>) -> El {
     let head = row()
         .w_full()
@@ -43,14 +35,13 @@ pub(super) fn item(l: &Theme, included: bool, name: &str, detail: &str) -> El {
         .child_if((!detail.is_empty()).then(|| l.small(detail).shrink()))
 }
 
-pub(super) fn other(s: &Imports, l: &Theme, topic: Topic, settings: &[&str]) -> El {
+fn disclosure(s: &Imports, l: &Theme, topic: Topic, label: &str) -> El {
     let open = s.expanded == Some(topic);
-    let label = format!("Other settings left in {}", source(topic));
-    let more = row()
-        .key(format!("other-{topic:?}"))
+    row()
+        .key(format!("details-{topic:?}"))
         .role("button")
         .expanded(open)
-        .label(label.clone())
+        .label(label.to_owned())
         .w_full()
         .gap(8.)
         .py(10.)
@@ -61,7 +52,12 @@ pub(super) fn other(s: &Imports, l: &Theme, topic: Topic, settings: &[&str]) -> 
         .press_on_return()
         .on_press(move |m: &mut Model| m.setup.imports.expanded = (!open).then_some(topic))
         .child(l.small(label).grow(1.).shrink())
-        .child(sign(&icons::ONWARD, 16., l.c.soft).icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0. }));
+        .child(sign(&icons::ONWARD, 16., l.c.soft).icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0. }))
+}
+
+pub(super) fn other(s: &Imports, l: &Theme, topic: Topic, settings: &[&str]) -> El {
+    let open = s.expanded == Some(topic);
+    let more = disclosure(s, l, topic, "Other settings not imported");
     let mut body = col().w_full().child(more);
     if open {
         body = body.child(l.small_strong("Excluded if configured"));
@@ -165,6 +161,15 @@ impl Book {
     pub(super) fn held(&self, t: &ImportSummary) -> bool {
         self.quality && !t.warnings.is_empty() && !self.relaxed.contains(&t.id)
     }
+    pub(super) fn download_hold(&self, app: App) -> Option<String> {
+        let (total, held) = self.titles().fold((0, 0), |(n, held), t| (n + 1, held + i64::from(self.held(t))));
+        if held == 0 {
+            return None;
+        }
+        let count = words::count(total, app.noun());
+        let affected = if held == total { count } else { format!("{} of {count}", words::thousands(held)) };
+        Some(format!("New downloads paused for {affected}"))
+    }
     pub(super) fn picked(&self) -> u64 {
         self.titles().filter(|t| self.tracked(t) && self.missing.contains(&t.id)).map(|t| t.missing).sum()
     }
@@ -227,127 +232,87 @@ pub(super) fn resolutions(allowed: &[String], preferred: &str) -> String {
     if allowed.len() == 1 { format!("{preferred} only") } else { format!("{} · prefer {preferred}", allowed.join(", ")) }
 }
 
+fn skipped_rules(warnings: &[String]) -> String {
+    let names = warnings
+        .iter()
+        .map(|w| match w.as_str() {
+            "WEB releases only" => "the WEB-only restriction".into(),
+            "Custom format rules" => "custom format scores".into(),
+            "Upgrade cutoff" => "the upgrade cutoff".into(),
+            "Restricted release source" => "source restrictions".into(),
+            "Language requirement" => "the language requirement".into(),
+            "Unknown release date rule" | "Different release date rule" => "the release date rule".into(),
+            _ => words::lower(w),
+        })
+        .collect::<Vec<_>>();
+    words::listed(&names)
+}
+
 pub(super) fn quality(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
     let topic = Topic::Quality(app);
-    let held = b.titles().filter(|t| b.held(t)).count();
-    let mut matched = BTreeMap::new();
-    let mut skipped = BTreeMap::new();
+    let mut body = col().w_full().gap(10.);
+    if !b.quality {
+        let note = format!("Library defaults apply to {}. {} rules won’t block downloads.", b.count(app), app.name());
+        return body.child(l.soft(note));
+    }
+    if let Some(hold) = b.download_hold(app) {
+        body = body.child(notice(l, &format!("paused-{app:?}"), None, &hold));
+    }
+    // A profile can have different restrictions per film. Only lift the hold for the group shown.
+    let mut groups = BTreeMap::new();
     for t in b.titles() {
-        let profile = (profile_name(t), t.profile_id, &t.allowed, &t.resolution);
-        if b.quality && !t.allowed.is_empty() {
-            *matched.entry(profile).or_insert(0) += 1;
-        }
-        if !b.quality || !t.warnings.is_empty() {
-            let reason = if b.quality { t.warnings.as_slice() } else { &[] };
-            skipped.entry(reason).or_insert_with(BTreeMap::new).entry(profile).or_insert_with(Vec::new).push(t.id);
-        }
+        let group = (t.warnings.is_empty(), profile_name(t), t.profile_id, &t.allowed, &t.resolution, &t.warnings);
+        groups.entry(group).or_insert_with(Vec::new).push(t.id);
     }
-    let mut yes = card(l, "Importing", Some(matched.len()), None);
-    let note = if !b.quality {
-        "Library defaults apply"
-    } else if matched.is_empty() {
-        "No matching resolutions"
-    } else {
-        "Allowed and preferred resolutions"
-    };
-    yes = yes.child(l.small(note).pb(3.));
-    for (i, ((name, _, allowed, resolution), n)) in matched.into_iter().enumerate() {
-        if i > 0 {
-            yes = yes.child(hair(l));
-        }
-        yes = yes.child(item(l, true, name, &words::count(n, app.noun()))).child(l.small(resolutions(allowed, resolution)).pl(27.).pb(5.));
-    }
-    let mut body = col().w_full().gap(10.).child(yes);
-    if !skipped.is_empty() {
-        let mut no = card(l, "Not importing", None, None);
-        let mut i = 0;
-        for (reason, profiles) in skipped {
-            if i > 0 {
-                no = no.child(hair(l));
-            }
-            if b.quality {
-                for warning in reason {
-                    no = no.child(item(l, false, warning, ""));
-                }
-            } else {
-                no = no.child(l.small(format!("{} preferences turned off", app.name())).pt(8.));
-            }
-            for ((name, id, allowed, _), ids) in profiles {
-                let label = format!("{name} · {}", words::count(ids.len() as i64, app.noun()));
-                i += 1;
-                if !b.quality {
-                    no = no.child(item(l, false, &label, ""));
-                    continue;
-                }
-                no = no.child(l.small_strong(label).pl(27.).py(4.));
-                if let Some(profile) = b.preview.profiles.iter().find(|p| p.id == id && !p.details.is_empty()) {
-                    let topic = Topic::Profile(app, i);
-                    let open = s.expanded == Some(topic);
-                    let more = profile.details.len() > 4;
-                    if more {
-                        let label = if open { "Hide rules".to_owned() } else { format!("Show {} unmatched rules", profile.details.len()) };
-                        no = no.child(row().child(Button::new(format!("details-{app:?}-{i}"), label, Loud::Soft).small().go(
-                            l,
-                            move |m: &mut Model| {
-                                m.setup.imports.expanded = (!open).then_some(topic);
-                            },
-                        )));
-                    }
-                    if !more || open {
-                        let mut details = col().w_full().pl(27.).gap(3.).pb(6.).child(l.small_strong("Unmatched rules"));
-                        for detail in &profile.details {
-                            details = details.child(l.small(detail));
-                        }
-                        no = no.child(details);
-                    }
-                }
-                if allowed.is_empty() {
-                    no = no.child(l.small("Downloads stay paused until you choose a quality for this title.").pb(6.));
-                    continue;
-                }
+    for (i, ((_, name, id, allowed, resolution, warnings), ids)) in groups.into_iter().enumerate() {
+        let label = format!("{name} · {}", words::count(ids.len() as i64, app.noun()));
+        let mut profile = card(l, &label, None, None).key(format!("profile-{app:?}-{i}"));
+        if allowed.is_empty() {
+            profile = profile.child(l.small("No matching resolution. Choose a quality after setup to allow downloads.").py(5.));
+        } else {
+            profile = profile.child(l.small(resolutions(allowed, resolution)).py(4.));
+            if !warnings.is_empty() {
                 let relaxed = ids.iter().all(|id| b.relaxed.contains(id));
+                let rules = skipped_rules(warnings);
                 if s.screen == Screen::Review {
-                    if relaxed {
-                        no = no.child(l.small("Using resolution only").pl(27.).pb(6.));
-                    }
+                    let status = if relaxed {
+                        format!("Downloads allowed without {rules}.")
+                    } else {
+                        format!("Downloads paused. Can’t apply {rules}.")
+                    };
+                    profile = profile.child(l.small(status).py(4.));
                 } else {
-                    no = no.child(switch(
-                        l,
-                        &format!("relax-{i}"),
-                        "Use resolution only",
-                        if relaxed { "These rules won’t apply." } else { "Turn on to ignore these rules and allow downloads." },
-                        relaxed,
-                        move |m| {
-                            if let Some(b) = m.setup.imports.books.get_mut(&app) {
-                                for id in &ids {
-                                    if relaxed {
-                                        b.relaxed.remove(id);
-                                    } else {
-                                        b.relaxed.insert(*id);
-                                    }
+                    let help = if relaxed { format!("Ignoring {rules}.") } else { format!("Ignore {rules}.") };
+                    profile = profile.child(switch(l, &format!("relax-{app:?}-{i}"), "Allow downloads", &help, relaxed, move |m| {
+                        if let Some(b) = m.setup.imports.books.get_mut(&app) {
+                            for id in &ids {
+                                if relaxed {
+                                    b.relaxed.remove(id);
+                                } else {
+                                    b.relaxed.insert(*id);
                                 }
                             }
-                        },
-                    ));
+                        }
+                    }));
                 }
             }
         }
-        if held > 0 {
-            no = no.child(notice(
-                l,
-                &format!("paused-{app:?}"),
-                None,
-                &format!("Downloads paused for {}", words::count(held as i64, app.noun())),
-            ));
-        } else if !b.quality && b.titles().any(|t| !t.warnings.is_empty()) {
-            no = no.child(notice(
-                l,
-                &format!("defaults-{app:?}"),
-                None,
-                "Downloads won’t pause for these rules when you use library defaults.",
-            ));
+        if !warnings.is_empty() {
+            let details = Topic::Profile(app, i);
+            let open = s.expanded == Some(details);
+            profile = profile.child(disclosure(s, l, details, if open { "Hide skipped rules" } else { "Show skipped rules" }));
+            if open {
+                for warning in warnings {
+                    profile = profile.child(l.small_strong(warning).pb(3.));
+                }
+                if let Some(scores) = b.preview.profiles.iter().find(|p| p.id == id) {
+                    for detail in &scores.details {
+                        profile = profile.child(l.small(detail).pb(3.));
+                    }
+                }
+            }
         }
-        body = body.child(no);
+        body = body.child(profile);
     }
     body.child(other(
         s,
