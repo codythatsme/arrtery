@@ -237,9 +237,8 @@ priv fn technical_end(words: [Word], from: u64, mut r: Read) {
             // "REAL.PROPER" is a proper of a proper.
             r.repack = std.num.max(r.repack, if i > 0 && word(words, i - 1) == "real" { n + 1 } else { n })
         }
-        r.remux = r.remux || text is "remux" | "bdremux"
-        r.whole_disc = r.whole_disc || text is "bdmv" | "bdiso" | "iso" | "bd25" | "bd50" | "bd66" | "bd100" | "dvd5" | "dvd9"
-            || text == "complete" && (origin_at(words, i + 1) is .Some(_) || word(words, i + 1) == "uhd" && origin_at(words, i + 2) is .Some(_)) && r.says is .Nothing
+        r.remux = r.remux || text is "remux" | "bdremux" | "dvdremux" | "uhdremux"
+        r.whole_disc = r.whole_disc || whole_disc_at(words, i)
         r.three_d = r.three_d || text is "3d" | "hsbs" | "bd3d" | "hou"
         r.sample = r.sample || text == "sample"
         r.extras = r.extras || (r.says is .Nothing && extra(text) && !gap(words, i).contains("+"))
@@ -274,6 +273,18 @@ priv fn technical_end(words: [Word], from: u64, mut r: Read) {
             r.origin = .Some(.Disc)
         }
     }
+}
+
+/// A complete season or WEB release is not necessarily a copy of a disc.
+priv fn whole_disc_at(words: [Word], i: u64) -> bool {
+    let w = word(words, i)
+    if w is "bdmv" | "bdiso" | "iso" | "bd25" | "bd50" | "bd66" | "bd100" | "bd3d" | "dvd5" | "dvd9" | "brdisk" | "brdisc" { return true }
+    let next = word(words, i + 1)
+    if w is "br" | "bd" && next is "disk" | "disc" { return true }
+    if w is "bd" | "uhd" && next is "25" | "50" | "66" | "100" { return true }
+    if !(w is "complete" | "full") { return false }
+    let j = if next == "uhd" { i + 2 } else { i + 1 }
+    word(words, j) is "bluray" | "uhdbluray" | "dvd" | "bd" || word(words, j) == "blu" && word(words, j + 1) == "ray"
 }
 
 priv fn hear(words: [Word], i: u64, heard: SoundWord, mut r: Read) {

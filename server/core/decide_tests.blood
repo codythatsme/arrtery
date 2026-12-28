@@ -748,3 +748,26 @@ test "imported limits reject a sharper fallback, unknown resolution and packs co
     c.read.pack = true
     assert !decide(b, [c.clone()])[0].good()
 }
+
+test "release exclusions distinguish full discs from encodes remuxes and 3D" {
+    let b = a_context(1)
+    let l = a_matcher(TitleUnits { title: b.title.clone(), units: b.units.clone() }, [], [])
+    let post = a_post("Harbour.Lights.S01E01.1080p", [u(101)])
+    let c = post.clone()
+    c.read = l.read("${post.offer.title}.BluRay.ISO", 0)
+    assert decide(b, [c.clone()])[0].good()
+    b.exclude.full_disc = true
+    for label in ["BluRay.ISO", "BDMV", "BD50", "BD3D", "BR-DISK", "Complete.UHD.Blu-ray", "FULL.BLURAY", "BD.100", "DVD9"] {
+        c.read = l.read("${post.offer.title}.$label", 0)
+        assert only_no(b, c) == .Excluded { format: "Full disc" }
+    }
+    for label in ["BluRay.x264", "COMPLETE.WEB-DL", "BDRip", "BluRay.REMUX", "isotope", "3D.HSBS"] {
+        c.read = l.read("${post.offer.title}.$label", 0)
+        assert decide(b, [c.clone()])[0].good()
+    }
+    b.exclude = Formats { remux: true, three_d: true }
+    c.read = l.read("${post.offer.title}.BluRay.REMUX", 0)
+    assert only_no(b, c) == .Excluded { format: "Remux" }
+    c.read = l.read("${post.offer.title}.3D.HSBS", 0)
+    assert only_no(b, c) == .Excluded { format: "3D" }
+}
