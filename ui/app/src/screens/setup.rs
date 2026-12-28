@@ -371,11 +371,21 @@ pub fn view(m: &Model, l: &Theme) -> El {
     }
     // One for each question, so that the next one begins at its first words and not as far down as the last one was read.
     let scroller = format!("setup-scroll-{}", page.key);
+    let review = matches!(
+        m.setup.imports.screen,
+        Screen::Library(_) | Screen::Rules(_) | Screen::Sites | Screen::Downloader | Screen::Tracking | Screen::Review
+    );
     let sheet = col()
         .key(page.key)
         .w(width)
-        .gap(28.0)
-        .pt(if l.wide { 44.0 } else { 20.0 })
+        .gap(if review { 12.0 } else { 28.0 })
+        .pt(if review {
+            16.0
+        } else if l.wide {
+            44.0
+        } else {
+            20.0
+        })
         .pb(32.0)
         .child(words)
         .child(page.body)
