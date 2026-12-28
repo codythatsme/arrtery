@@ -90,7 +90,11 @@ impl Model {
     /// Whether the step's connection exists already is known when both the parts and the connections are here, and
     /// either may come last. Whatever somebody has begun meanwhile stays.
     fn setup_known(&mut self, at: Step) {
-        let begun = self.form.is_some() || self.draft.picking.is_some() || self.setup.from_where || self.draft.busy;
+        let begun = self.setup.imports.screen != Screen::Closed
+            || self.form.is_some()
+            || self.draft.picking.is_some()
+            || self.setup.from_where
+            || self.draft.busy;
         if !begun && self.parts.value.is_some() && self.connections.value.is_some() {
             let here = self.setup_place();
             self.setup_open(self.setup.at.unwrap_or(at));
@@ -504,6 +508,13 @@ fn owner(m: &Model, l: &Theme) -> Page {
 fn folders(m: &Model, l: &Theme) -> Page {
     let found = m.folders.value.as_ref();
     let (tv, films) = (found.is_some_and(|f| f.tv.is_some()), found.is_some_and(|f| f.films.is_some()));
+    let next = Button::new("main", "Continue", Loud::Main)
+        .full(true)
+        .busy(m.draft.busy)
+        .off(!tv && !films)
+        .go(l, |m: &mut Model| m.setup_onward())
+        .default_button();
+    let (main, skip) = imports::folder_actions(m, l, next);
     Page {
         key: "folders".into(),
         ask: "Folders".into(),
@@ -514,15 +525,8 @@ fn folders(m: &Model, l: &Theme) -> Page {
             .gap(20.0)
             .child(if m.setup.imports.any() { l.strong("Dry run · On for import") } else { dry_run::first(m, l) })
             .child(choices::folders(m, l)),
-        main: Some(
-            Button::new("main", "Continue", Loud::Main)
-                .full(true)
-                .busy(m.draft.busy)
-                .off(!tv && !films)
-                .go(l, |m: &mut Model| m.setup_onward())
-                .default_button(),
-        ),
-        skip: None,
+        main,
+        skip,
     }
 }
 

@@ -6,7 +6,7 @@ use crate::form::{Maybe, switch};
 use crate::model::Model;
 use crate::theme::{
     Theme, icons,
-    parts::{Button, Field, Loud, chip, chips, hair, notice, sign},
+    parts::{Button, Field, Loud, chip, chips, dots, hair, notice, sign},
 };
 use crate::words;
 use rune::{El, TextEdit, col, row};
@@ -143,6 +143,8 @@ pub struct Imports {
     shown: bool,
     message: String,
     progress: Option<String>,
+    finding: bool,
+    edit_path: bool,
     hint: String,
     candidates: Vec<String>,
     search: TextEdit,
@@ -169,6 +171,8 @@ impl Imports {
         self.key = TextEdit::default();
         self.shown = false;
         self.progress = None;
+        self.finding = false;
+        self.edit_path = false;
         self.generation += 1;
     }
     fn book_screen(&self, app: App, at: Option<Step>) -> Screen {
@@ -183,6 +187,21 @@ impl Imports {
         self.candidates.clear();
         self.address = TextEdit::default();
         self.open(if self.books.contains_key(&app) { self.book_screen(app, at) } else { Screen::Connect(app) });
+    }
+    pub fn folder_changed(&mut self, folders: &Folders) {
+        for (app, folder) in [(App::Sonarr, &folders.tv), (App::Radarr, &folders.films)] {
+            let Some(b) = self.books.get_mut(&app) else { continue };
+            if let Some(folder) = folder {
+                b.local = TextEdit::new(folder.path.clone());
+                if let Some((_, local, _)) = &mut b.saved {
+                    local.clone_from(&folder.path);
+                }
+            } else if b.accepted {
+                b.accepted = false;
+                b.saved = None;
+                self.reviewed = false;
+            }
+        }
     }
     fn selected(&self, site: bool) -> usize {
         self.books.iter().filter(|(a, _)| (**a == App::Prowlarr) == site).flat_map(|(_, b)| &b.links).filter(|l| l.selected).count()
@@ -201,6 +220,9 @@ fn set_screen(m: &mut Model, screen: Screen) {
 fn enter(m: &mut Model, app: App) {
     m.draft.back = false;
     m.setup.imports.enter(app, m.setup.at);
+    if m.setup.imports.screen == Screen::Connect(app) {
+        begin(m, app, true);
+    }
 }
 pub fn back(m: &mut Model) -> bool {
     let s = &mut m.setup.imports;
@@ -258,19 +280,19 @@ fn host(address: &str) -> String {
 }
 fn begin(m: &mut Model, app: App, find: bool) {
     let s = &mut m.setup.imports;
-    if s.progress.is_some() {
+    if s.screen != Screen::Connect(app)
+        || s.progress.is_some()
+        || (!find && (s.address.text.trim().is_empty() || s.key.text.trim().is_empty()))
+    {
         return;
     }
-    let address = if find {
-        if s.address.text.trim().is_empty() { s.hint.clone() } else { host(&s.address.text) }
-    } else {
-        s.address.text.trim().to_owned()
-    };
+    let address = if find { s.hint.clone() } else { s.address.text.trim().to_owned() };
     let key = if find { String::new() } else { std::mem::take(&mut s.key.text) };
     s.key = TextEdit::default();
     s.shown = false;
     s.message.clear();
     s.progress = Some(String::new());
+    s.finding = find;
     let job = s.generation;
     let input = json!({"action":if find {"find"} else {"read"},"app":app.name().to_lowercase(),"address":address,"key":key});
     poll(m, app, find, job, input);
@@ -282,26 +304,29 @@ fn poll(m: &mut Model, app: App, find: bool, job: u64, input: Value) {
     m.api.send(asks::setup_import(input), move |m, answer, _| {
         let s = &mut m.setup.imports;
         if s.generation != job || s.screen != Screen::Connect(app) {
-            if let Ok(p) = answer {
+            if let Ok(p) = answer
+                && !p.ticket.is_empty()
+            {
                 discard(m, &p.ticket);
             }
             return;
         }
         s.progress = None;
         match answer {
+            Err(_) if find => s.message = manual_address(app),
             Err(e) => s.message = e.said(),
             Ok(p) if p.state == "reading" => {
                 s.progress = Some(p.ticket.clone());
                 s.message = p.message;
                 m.api.later(0.75, move |m, _| poll(m, app, find, job, json!({"action":"poll","ticket":p.ticket})));
             }
-            Ok(p) if p.state != "ready" => s.message = p.message,
+            Ok(p) if p.state != "ready" => s.message = if find { manual_address(app) } else { p.message },
             Ok(p) if find => {
                 if let Some(address) = p.addresses.first() {
                     s.address = TextEdit::new(address.clone());
-                    s.message = "Found a possible match. Confirm the address before connecting.".into();
+                    s.message.clear();
                 } else {
-                    s.message = "No app found. Enter its address and port below.".into();
+                    s.message = manual_address(app);
                 }
                 s.candidates = p.addresses;
                 discard(m, &p.ticket);
@@ -309,9 +334,14 @@ fn poll(m: &mut Model, app: App, find: bool, job: u64, input: Value) {
             Ok(p) => {
                 s.hint = host(&s.address.text);
                 let mut book = Book::new(p, app);
-                if let Some(folder) =
-                    m.folders.value.as_ref().and_then(|f| if app == App::Sonarr { f.tv.as_ref() } else { f.films.as_ref() })
-                {
+                if let Some(folder) = m.folders.value.as_ref().and_then(|f| match app {
+                    App::Sonarr => f.tv.as_ref(),
+                    App::Radarr => f.films.as_ref(),
+                    App::Prowlarr => None,
+                }) {
+                    if book.preview.roots.contains(&folder.path) {
+                        book.root.clone_from(&folder.path);
+                    }
                     book.local = TextEdit::new(folder.path.clone());
                 }
                 s.books.insert(app, book);
@@ -358,7 +388,10 @@ fn use_library(m: &mut Model, app: App) {
         m.api.send(ask, move |m, reply, _| {
             m.draft.busy = false;
             match reply {
-                Err(e) => m.setup.imports.message = e.said(),
+                Err(e) => {
+                    m.setup.imports.edit_path = true;
+                    m.setup.imports.message = e.said();
+                }
                 Ok(f) => {
                     m.folders.value = Some(f);
                     let folder = m.folder(app.kind()).map(|x| x.path.clone()).unwrap_or_default();
@@ -445,19 +478,51 @@ fn remove(l: &Theme, app: App) -> El {
 fn stack() -> El {
     col().w_full().gap(15.)
 }
-pub fn folder_link(m: &Model, l: &Theme, kind: Kind) -> El {
+pub fn folder_import(m: &Model, l: &Theme, kind: Kind) -> El {
     let app = if kind == Kind::Show { App::Sonarr } else { App::Radarr };
-    let b = m.setup.imports.books.get(&app).filter(|b| b.accepted);
-    let label = if let Some(b) = b { format!("{} from {}", b.count(app), app.name()) } else { format!("Import from {}", app.name()) };
-    link(l, "import", &label, "", move |m| enter(m, app))
+    let s = &m.setup.imports;
+    if s.screen == Screen::Connect(app) {
+        return credentials(l, app, s);
+    }
+    let busy = s.screen != Screen::Closed || m.draft.busy;
+    if let Some(b) = s.books.get(&app).filter(|b| b.accepted) {
+        return row()
+            .w_full()
+            .gap(8.)
+            .items_center()
+            .child(sign(&icons::CHECK, 20., l.c.ink))
+            .child(l.small_strong(format!("{} from {}", b.count(app), app.name())).grow(1.).shrink())
+            .child(
+                Button::new("review", "Review", Loud::Plain)
+                    .small()
+                    .off(busy)
+                    .label(format!("Review {} import", app.name()))
+                    .go(l, move |m: &mut Model| enter(m, app)),
+            );
+    }
+    let label = if s.books.contains_key(&app) { format!("Review {} import", app.name()) } else { format!("Import from {}", app.name()) };
+    row().child(Button::new("import", label, Loud::Soft).small().off(busy).go(l, move |m: &mut Model| enter(m, app)))
 }
+
+pub fn folder_actions(m: &Model, l: &Theme, next: El) -> (Option<El>, Option<El>) {
+    let s = &m.setup.imports;
+    if let Screen::Connect(app) = s.screen {
+        return (s.progress.is_none().then(|| connect_button(l, app, s)), Some(cancel(l)));
+    }
+    (Some(next), None)
+}
+
 pub fn connections(m: &Model, l: &Theme, role: Role) -> El {
     let s = &m.setup.imports;
     let mut body = col().w_full().gap(6.);
     if role == Role::Source {
         let selected = s.books.get(&App::Prowlarr).map_or(0, |b| b.links.iter().filter(|l| l.confirmed.is_some()).count());
-        let detail = if selected == 0 { String::new() } else { format!("{selected} selected") };
-        body = body.child(link(l, "prowlarr", "Import from Prowlarr", &detail, |m| enter(m, App::Prowlarr))).child(hair(l));
+        let label = if selected == 0 {
+            "Import from Prowlarr".to_owned()
+        } else {
+            format!("Review {} from Prowlarr", words::count(selected as i64, "site"))
+        };
+        body = body.child(row().child(Button::new("prowlarr", label, Loud::Soft).small().go(l, |m: &mut Model| enter(m, App::Prowlarr))));
     }
     if role == Role::Downloader {
         let mut seen = BTreeSet::new();
@@ -611,39 +676,102 @@ pub fn staged(m: &Model, role: Role) -> Option<String> {
     (!names.is_empty()).then(|| words::listed(&names))
 }
 
+fn manual_address(app: App) -> String {
+    format!("Couldn’t find {}. Enter the address manually.", app.name())
+}
+
+fn credentials(l: &Theme, app: App, s: &Imports) -> El {
+    let name = app.name();
+    if s.progress.is_some() {
+        let label = if s.finding {
+            format!("Looking for {name}…")
+        } else if s.message.is_empty() {
+            format!("Connecting to {name}…")
+        } else {
+            s.message.clone()
+        };
+        return row()
+            .role("status")
+            .w_full()
+            .items_center()
+            .gap(10.)
+            .py(10.)
+            .child(dots(l.c.ink))
+            .child(l.strong(label).shrink().live_region(rune::LiveRegion::Polite));
+    }
+    let mut body = stack();
+    if !s.message.is_empty() {
+        body = body.child(l.soft(&s.message).live_region(rune::LiveRegion::Polite));
+    }
+    if s.candidates.is_empty() {
+        body = body.child(
+            Field::new("address", format!("{name} address"), &s.address)
+                .address()
+                .help("Host and port or full address, including any base path")
+                .build(l, |m| Some(&mut m.setup.imports.address), |_, tx| crate::model::to_field("key", tx), None),
+        );
+    } else {
+        body = body.child(
+            row()
+                .w_full()
+                .gap(8.)
+                .items_center()
+                .child(col().grow(1.).shrink().gap(3.).child(l.small(format!("{name} address"))).child(l.strong(&s.address.text)))
+                .child(Button::new("manual", "Change", Loud::Plain).small().label(format!("Change {name} address")).go(
+                    l,
+                    |m: &mut Model| {
+                        let s = &mut m.setup.imports;
+                        s.candidates.clear();
+                        s.key = TextEdit::default();
+                        s.shown = false;
+                        s.message.clear();
+                    },
+                )),
+        );
+        for (i, c) in s.candidates.iter().enumerate().filter(|(_, c)| **c != s.address.text) {
+            let address = c.clone();
+            body = body.child(link(l, &format!("found-{i}"), c, "", move |m| {
+                let s = &mut m.setup.imports;
+                s.key = TextEdit::default();
+                s.shown = false;
+                s.message.clear();
+                s.address = TextEdit::new(address.clone());
+            }));
+        }
+    }
+    body.child(Field::new("key", "API key", &s.key).secret(s.shown).help(format!("{name} → Settings → General")).build(
+        l,
+        |m| Some(&mut m.setup.imports.key),
+        move |m, _| begin(m, app, false),
+        Some(|m| m.setup.imports.shown = !m.setup.imports.shown),
+    ))
+}
+
+fn cancel(l: &Theme) -> El {
+    Button::new("cancel", "Cancel", Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_back())
+}
+
+fn connect_button(l: &Theme, app: App, s: &Imports) -> El {
+    action(l, "Connect", s.address.text.trim().is_empty() || s.key.text.trim().is_empty(), s.progress.is_some(), move |m| {
+        begin(m, app, false)
+    })
+}
+
 fn connect(m: &Model, l: &Theme, app: App) -> Page {
     let s = &m.setup.imports;
-    let name = app.name();
-    let busy = s.progress.is_some();
-    let mut body = stack()
-        .child(row().child(Button::new("find", "Find apps", Loud::Soft).small().off(busy).go(l, move |m: &mut Model| begin(m, app, true))));
-    for (i, c) in s.candidates.iter().enumerate() {
-        let address = c.clone();
-        body = body.child(link(l, &format!("found-{i}"), c, "", move |m| {
-            m.setup.imports.key = TextEdit::default();
-            m.setup.imports.address = TextEdit::new(address.clone());
-        }));
+    let (key, title) = match m.setup.at {
+        Some(Step::Source) => ("Source", "Search sites"),
+        Some(Step::Downloader) => ("Downloader", "Downloader"),
+        _ => ("quality", "Quality"),
+    };
+    Page {
+        key: key.into(),
+        ask: title.into(),
+        why: String::new(),
+        body: credentials(l, app, s),
+        main: s.progress.is_none().then(|| connect_button(l, app, s)),
+        skip: Some(cancel(l)),
     }
-    body = body
-        .child(Field::new("address", "App address", &s.address).help("Host and port or full address, including any base path").build(
-            l,
-            |m| Some(&mut m.setup.imports.address),
-            |_, tx| crate::model::to_field("key", tx),
-            None,
-        ))
-        .child(Field::new("key", "API key", &s.key).secret(s.shown).help(format!("{name} → Settings → General")).build(
-            l,
-            |m| Some(&mut m.setup.imports.key),
-            move |m, _| begin(m, app, false),
-            Some(|m| m.setup.imports.shown = !m.setup.imports.shown),
-        ));
-    let mut p = panel(
-        &format!("Connect {name}"),
-        body,
-        action(l, "Connect", s.address.text.trim().is_empty() || s.key.text.trim().is_empty(), busy, move |m| begin(m, app, false)),
-    );
-    p.skip = Some(Button::new("cancel", "Cancel", Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_back()));
-    p
 }
 fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     let mut body = stack();
@@ -665,14 +793,38 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
         body = body.child(l.soft("No library folders found. Add a folder in the source app or set one up manually."));
     }
     let count = b.count(app);
+    body = body.child(l.strong(format!("{count} from {}", app.name())));
+    if !b.root.is_empty() {
+        let editing = m.setup.imports.edit_path;
+        if b.preview.roots.len() == 1 && (editing || b.local.text != b.root) {
+            body = body.child(l.small(format!("{} folder · {}", app.name(), b.root)));
+        }
+        if editing {
+            body = body.child(
+                Field::new("local", "Folder on this server", &b.local)
+                    .address()
+                    .help("Use the path to the same files as seen by arrtery.")
+                    .build(l, move |m| m.setup.imports.books.get_mut(&app).map(|b| &mut b.local), |_, _| {}, None),
+            );
+        } else {
+            let label = if b.local.text == b.root { "Folder" } else { "Folder on this server" };
+            body = body.child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(10.)
+                    .child(col().grow(1.).shrink().gap(3.).child(l.small(label)).child(l.body(&b.local.text)))
+                    .child(
+                        Button::new("edit-path", "Change", Loud::Soft)
+                            .small()
+                            .off(m.draft.busy)
+                            .label("Change folder on this server")
+                            .go(l, |m: &mut Model| m.setup.imports.edit_path = true),
+                    ),
+            );
+        }
+    }
     body = body
-        .child(l.strong(format!("{count} from {}", app.name())))
-        .child(Field::new("local", "Folder on the arrtery server", &b.local).build(
-            l,
-            move |m| m.setup.imports.books.get_mut(&app).map(|b| &mut b.local),
-            |_, _| {},
-            None,
-        ))
         .child(hair(l))
         .child(l.strong("What to import"))
         .child(chips(
@@ -920,7 +1072,8 @@ fn tracking(m: &Model, l: &Theme) -> Page {
         let partial =
             b.titles().filter(active).filter(|t| t.seasons.iter().any(|s| (!s.monitored && s.number > 0) || s.exceptions > 0)).count();
         let kind = if app == App::Sonarr { "episodes" } else { "films" };
-        let mut detail = format!("{n} of {} tracked · {here} {kind} on file", b.titles().count());
+        let on_file = words::count(here as i64, if app == App::Sonarr { "episode" } else { "film" });
+        let mut detail = format!("{n} of {} tracked · {on_file} on file", b.titles().count());
         if partial > 0 {
             detail.push_str(&format!("\n{} with partial tracking", words::count(partial as i64, "show")));
         }
@@ -1098,7 +1251,8 @@ pub fn page(m: &Model, l: &Theme) -> Option<Page> {
     let book = |app| s.books.get(&app);
     let mut p = match s.screen {
         Screen::Closed => return None,
-        Screen::Connect(app) => connect(m, l, app),
+        Screen::Connect(_) if m.setup.at == Some(Step::Folders) => return None,
+        Screen::Connect(app) => return Some(connect(m, l, app)),
         Screen::Library(app) => library(m, l, app, book(app)?),
         Screen::Sites => links(m, l, true),
         Screen::Downloader => links(m, l, false),
@@ -1117,6 +1271,17 @@ pub fn page(m: &Model, l: &Theme) -> Option<Page> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn example(m: &mut Model, screen: Screen) {
+    if let Screen::Connect(app) = screen {
+        let s = &mut m.setup.imports;
+        s.enter(app, m.setup.at);
+        if app == App::Sonarr {
+            s.address = TextEdit::new("http://media.example:8989");
+            s.candidates.push(s.address.text.clone());
+        } else {
+            s.message = manual_address(app);
+        }
+        return;
+    }
     let mut p: ImportPreview = serde_json::from_str(include_str!("../../../../contract/import.json")).unwrap();
     if matches!(screen, Screen::Library(App::Radarr) | Screen::Rules(App::Radarr) | Screen::Titles(App::Radarr, _)) {
         let mut films = p.clone();
