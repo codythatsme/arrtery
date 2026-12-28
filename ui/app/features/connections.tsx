@@ -1,0 +1,371 @@
+import { useState, useEffect } from 'react'
+import { useRead, useWrite, useAction, send } from '../api/client'
+import type { Part, Connection, Role, Settings, Passed } from '../api/schema'
+import type { Body } from '../api/contract'
+import {
+  Panel,
+  Section,
+  Stack,
+  Row,
+  Grow,
+  Text,
+  Muted,
+  Modal,
+  Field,
+  Select,
+  Button,
+  Data,
+  ErrorNote,
+  Notice,
+  Toggle,
+  Confirm,
+  Form,
+  Badge,
+} from '../design'
+import { External } from '../design/layout'
+import { bytes } from './media'
+export const roles: Record<Role, string> = {
+  media_server: 'Media server',
+  source: 'Search sites',
+  downloader: 'Downloaders',
+  subtitles: 'Subtitle providers',
+  requests: 'Watchlists',
+  notifier: 'Notifications',
+  catalogue: 'Catalogues',
+}
+export function Connections({ role }: { role?: Role }) {
+  const parts = useRead('parts'),
+    current = useRead('connections'),
+    order = useWrite('POST connections/order')
+  const [editing, set] = useState<{ part: Part; connection?: Connection }>()
+  return (
+    <Data query={parts}>
+      {(catalogue) => (
+        <Data query={current}>
+          {(d) => (
+            <Stack gap="lg">
+              <ErrorNote error={order.error} />
+              {Object.entries(roles)
+                .filter(([key]) => !role || role === key)
+                .map(([key, label]) => {
+                  const list = d.connections.filter((c) => c.role === key)
+                  const available = catalogue.parts.filter((p) => p.role === key)
+                  return (
+                    <Panel key={key}>
+                      <Section title={label}>
+                        {list.map((c, index) => {
+                          const part = available.find((p) => p.id === c.part)
+                          return (
+                            <Stack gap="sm" key={c.id}>
+                              <Row>
+                                <Grow>
+                                  <Stack gap="xs">
+                                    <Text strong>{c.name}</Text>
+                                    <Muted>
+                                      {part?.name}{' '}
+                                      {typeof c.settings.address === 'string' && c.settings.address}
+                                    </Muted>
+                                  </Stack>
+                                </Grow>
+                                {index > 0 && (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      const ids = list.map((i) => i.id)
+                                      ids.splice(index, 1)
+                                      ids.splice(index - 1, 0, c.id)
+                                      order.mutate({ ids })
+                                    }}
+                                  >
+                                    Move up
+                                  </Button>
+                                )}
+                                {part && (
+                                  <Button size="sm" onClick={() => set({ part, connection: c })}>
+                                    Edit
+                                  </Button>
+                                )}
+                              </Row>
+                              {c.problem && <Notice>{c.problem.said}</Notice>}
+                              {c.hints.map((h) => (
+                                <Muted key={h}>{h}</Muted>
+                              ))}
+                              {c.list && <Muted>{c.list.passed} existing items skipped</Muted>}
+                            </Stack>
+                          )
+                        })}
+                        <Row>
+                          {available
+                            .filter((p) => key !== 'catalogue' || !list.some((c) => c.part === p.id))
+                            .map((part) => (
+                              <Button key={part.id} disabled={!!part.not_yet} onClick={() => set({ part })}>
+                                Add {part.name}
+                              </Button>
+                            ))}
+                        </Row>
+                        {available.map((p) =>
+                          p.not_yet ? (
+                            <Muted key={p.id}>{p.not_yet}</Muted>
+                          ) : p.credit ? (
+                            <External key={p.id} href={p.credit.link}>
+                              {p.credit.said}
+                            </External>
+                          ) : null,
+                        )}
+                      </Section>
+                    </Panel>
+                  )
+                })}
+              {editing && (
+                <Modal
+                  title={(editing.connection ? 'Edit ' : 'Add ') + editing.part.name}
+                  open
+                  onOpenChange={() => set(undefined)}
+                >
+                  <ConnectionForm {...editing} done={() => set(undefined)} />
+                </Modal>
+              )}
+            </Stack>
+          )}
+        </Data>
+      )}
+    </Data>
+  )
+}
+function values(settings: Settings = {}) {
+  return Object.fromEntries(
+    Object.entries(settings).flatMap(([k, v]) => (typeof v === 'string' ? [[k, v]] : [])),
+  ) as Record<string, string>
+}
+function ConnectionForm({
+  part,
+  connection: c,
+  done,
+}: {
+  part: Part
+  connection?: Connection
+  done: () => void
+}) {
+  const [fields, setFields] = useState(() => values(c?.settings)),
+    [name, setName] = useState(c?.name ?? '')
+  const [count, resize] = useState(() =>
+    Math.max(1, ...Object.keys(c?.settings ?? {}).map((k) => Number(k.split('.')[1]) || 1)),
+  )
+  const [begin, setBegin] = useState<Body<'POST connections'>['begin']>()
+  const [ticket, setTicket] = useState<string>(),
+    [passed, setPassed] = useState<Passed>()
+  const start = useWrite('POST connections/door', {}, (d) => setTicket(d.ticket), false)
+  const [error, fail] = useState<Error | null>(null)
+  const test = useWrite(
+    'POST connections/try',
+    {},
+    (r) => {
+      if (r.name && !name) setName(r.name)
+    },
+    false,
+  )
+  const save = useAction(
+    (input: Body<'POST connections'>) =>
+      c ? send('PUT connections/:id', input, { id: c.id }) : send('POST connections', input),
+    done,
+  )
+  const remove = useWrite('DELETE connections/:id', { id: c?.id }, done)
+  useEffect(() => {
+    if (!ticket || passed) return
+    let stop = false,
+      timer: number
+    async function check() {
+      try {
+        const result = await send('POST connections/door/:ticket', undefined, { ticket })
+        if (stop) return
+        if (result.passed) {
+          setPassed(result)
+          setFields((f) => ({ ...f, ...values(result.settings ?? {}) }))
+          return
+        }
+        timer = window.setTimeout(check, 2000)
+      } catch (e) {
+        if (!stop && e instanceof Error) fail(e)
+      }
+    }
+    void check()
+    return () => {
+      stop = true
+      clearTimeout(timer)
+    }
+  }, [ticket, passed])
+  function change(k: string, v: string) {
+    test.reset()
+    setFields({ ...fields, [k]: v })
+  }
+  const settings = Object.fromEntries(
+    Object.entries(fields).filter(
+      ([k, v]) => v !== '' && (!k.includes('.') || Number(k.split('.')[1]) <= count),
+    ),
+  )
+  const body = {
+    part: part.id,
+    name: name || undefined,
+    settings,
+    ticket: passed ? ticket : undefined,
+    begin,
+  }
+  return (
+    <Stack>
+      <Muted>{part.about}</Muted>
+      {part.sign_in && (
+        <Stack>
+          {!start.data ? (
+            <Button busy={start.isPending} onClick={() => start.mutate({ part: part.id })}>
+              Start sign-in
+            </Button>
+          ) : passed ? (
+            <Badge tone="success">Signed in</Badge>
+          ) : (
+            <External href={start.data.url}>Continue sign-in with {part.name}</External>
+          )}
+          <ErrorNote error={start.error ?? error} />
+          {passed && passed.choices.length > 1 && (
+            <Row>
+              {passed.choices.map((server) => (
+                <Button
+                  key={server.name}
+                  onClick={() => {
+                    test.reset()
+                    setFields({ ...fields, ...values(server.settings) })
+                  }}
+                >
+                  {server.name}
+                </Button>
+              ))}
+            </Row>
+          )}
+        </Stack>
+      )}
+      <Form
+        error={save.error}
+        pending={save.isPending}
+        action={c ? 'Save connection' : 'Connect'}
+        disabled={!test.data?.ok || (!!test.data.list?.ask && !begin)}
+        submit={() => save.mutate(body)}
+      >
+        <Field label="Display name" value={name} onValue={setName} placeholder={part.name} />
+        {Array.from({ length: count }, (_, i) => (
+          <Stack key={i}>
+            {part.several && (
+              <Text strong>
+                {part.several} {i + 1}
+              </Text>
+            )}
+            {part.settings
+              .filter((f) => !i || f.each)
+              .map((f) => {
+                const k = f.key + (i ? '.' + (i + 1) : ''),
+                  v = fields[k] ?? ''
+                const stored = typeof c?.settings[k] === 'object' || typeof passed?.settings?.[k] === 'object'
+                if (f.input === 'switch')
+                  return (
+                    <Toggle
+                      key={k}
+                      label={f.label}
+                      checked={v === 'true'}
+                      onChange={(on) => change(k, String(on))}
+                    />
+                  )
+                if (f.input === 'choice')
+                  return (
+                    <Select
+                      key={k}
+                      label={f.label}
+                      value={v}
+                      onValue={(v) => change(k, v)}
+                      options={[['', 'Default'], ...f.options.map((o) => [o.id, o.label] as const)]}
+                    />
+                  )
+                return (
+                  <Field
+                    key={k}
+                    label={f.label}
+                    hint={f.help}
+                    required={f.needed && !stored}
+                    placeholder={stored ? 'Saved · leave blank to keep' : c?.found[k]}
+                    type={f.input === 'secret' ? 'password' : f.input === 'number' ? 'number' : 'text'}
+                    autoComplete={f.input === 'secret' ? 'new-password' : 'off'}
+                    value={v}
+                    onValue={(v) => change(k, v)}
+                  />
+                )
+              })}
+          </Stack>
+        ))}
+        {part.several && (
+          <Row>
+            <Button
+              disabled={count === 9}
+              onClick={() => {
+                resize(count + 1)
+                test.reset()
+              }}
+            >
+              Add {part.several}
+            </Button>
+            {count > 1 && (
+              <Button
+                onClick={() => {
+                  resize(count - 1)
+                  test.reset()
+                }}
+              >
+                Remove last server
+              </Button>
+            )}
+          </Row>
+        )}
+        {part.role === 'requests' && (
+          <Select
+            label="Existing watchlist items"
+            value={begin ?? ''}
+            onValue={(v) => setBegin(v || undefined)}
+            options={[
+              ['', 'Choose…'],
+              ['new', 'New items only'],
+              ['all', 'Include existing items'],
+              ['none', 'Ignore my own items'],
+              ['usual', 'Automatic'],
+            ]}
+          />
+        )}
+        <Row>
+          <Button busy={test.isPending} onClick={() => test.mutate({ ...body, id: c?.id })}>
+            Test connection
+          </Button>
+        </Row>
+        <ErrorNote error={test.error} />
+        {test.data && (
+          <Stack gap="sm">
+            <Notice tone={test.data.ok ? 'success' : 'danger'}>{test.data.said}</Notice>
+            {test.data.hints.map((h) => (
+              <Muted key={h}>{h}</Muted>
+            ))}
+            {test.data.waits && <Notice>{test.data.waits}</Notice>}
+            {test.data.list && (
+              <Notice>
+                {test.data.list.count} watchlist items · {bytes(test.data.list.about_bytes)}. Choose how to
+                handle existing items.
+              </Notice>
+            )}
+          </Stack>
+        )}
+      </Form>
+      {c && (
+        <Row>
+          <Confirm
+            label={part.role === 'catalogue' ? 'Reset catalogue' : 'Disconnect'}
+            detail="Remove saved connection settings and credentials. This cannot be undone."
+            run={() => remove.mutateAsync(undefined)}
+          />
+        </Row>
+      )}
+    </Stack>
+  )
+}

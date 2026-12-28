@@ -10,8 +10,16 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AddRouteImport } from './routes/add'
+import { Route as HealthRouteImport } from './routes/health'
 import { Route as LibraryRouteImport } from './routes/library'
+import { Route as QuestionsRouteImport } from './routes/questions'
+import { Route as RecognitionRouteImport } from './routes/recognition'
+import { Route as RequestsRouteImport } from './routes/requests'
+import { Route as WatchingRouteImport } from './routes/watching'
+import { Route as SettingsIndexRouteImport } from './routes/settings.index'
+import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
 import { Route as TitleIdRouteImport } from './routes/title.$id'
 import { Route as FindKindKeyRouteImport } from './routes/find.$kind.$key'
 
@@ -20,14 +28,54 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ActivityRoute = ActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AddRoute = AddRouteImport.update({
   id: '/add',
   path: '/add',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HealthRoute = HealthRouteImport.update({
+  id: '/health',
+  path: '/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LibraryRoute = LibraryRouteImport.update({
   id: '/library',
   path: '/library',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const QuestionsRoute = QuestionsRouteImport.update({
+  id: '/questions',
+  path: '/questions',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RecognitionRoute = RecognitionRouteImport.update({
+  id: '/recognition',
+  path: '/recognition',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RequestsRoute = RequestsRouteImport.update({
+  id: '/requests',
+  path: '/requests',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WatchingRoute = WatchingRouteImport.update({
+  id: '/watching',
+  path: '/watching',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsIndexRoute = SettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsSectionRoute = SettingsSectionRouteImport.update({
+  id: '/settings/$section',
+  path: '/settings/$section',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TitleIdRoute = TitleIdRouteImport.update({
@@ -43,39 +91,111 @@ const FindKindKeyRoute = FindKindKeyRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/add': typeof AddRoute
+  '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
+  '/questions': typeof QuestionsRoute
+  '/recognition': typeof RecognitionRoute
+  '/requests': typeof RequestsRoute
+  '/watching': typeof WatchingRoute
+  '/settings/$section': typeof SettingsSectionRoute
   '/title/$id': typeof TitleIdRoute
+  '/settings/': typeof SettingsIndexRoute
   '/find/$kind/$key': typeof FindKindKeyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/add': typeof AddRoute
+  '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
+  '/questions': typeof QuestionsRoute
+  '/recognition': typeof RecognitionRoute
+  '/requests': typeof RequestsRoute
+  '/watching': typeof WatchingRoute
+  '/settings/$section': typeof SettingsSectionRoute
   '/title/$id': typeof TitleIdRoute
+  '/settings': typeof SettingsIndexRoute
   '/find/$kind/$key': typeof FindKindKeyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/add': typeof AddRoute
+  '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
+  '/questions': typeof QuestionsRoute
+  '/recognition': typeof RecognitionRoute
+  '/requests': typeof RequestsRoute
+  '/watching': typeof WatchingRoute
+  '/settings/$section': typeof SettingsSectionRoute
   '/title/$id': typeof TitleIdRoute
+  '/settings/': typeof SettingsIndexRoute
   '/find/$kind/$key': typeof FindKindKeyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/add' | '/library' | '/title/$id' | '/find/$kind/$key'
+  fullPaths:
+    | '/'
+    | '/activity'
+    | '/add'
+    | '/health'
+    | '/library'
+    | '/questions'
+    | '/recognition'
+    | '/requests'
+    | '/watching'
+    | '/settings/$section'
+    | '/title/$id'
+    | '/settings/'
+    | '/find/$kind/$key'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/add' | '/library' | '/title/$id' | '/find/$kind/$key'
-  id: '__root__' | '/' | '/add' | '/library' | '/title/$id' | '/find/$kind/$key'
+  to:
+    | '/'
+    | '/activity'
+    | '/add'
+    | '/health'
+    | '/library'
+    | '/questions'
+    | '/recognition'
+    | '/requests'
+    | '/watching'
+    | '/settings/$section'
+    | '/title/$id'
+    | '/settings'
+    | '/find/$kind/$key'
+  id:
+    | '__root__'
+    | '/'
+    | '/activity'
+    | '/add'
+    | '/health'
+    | '/library'
+    | '/questions'
+    | '/recognition'
+    | '/requests'
+    | '/watching'
+    | '/settings/$section'
+    | '/title/$id'
+    | '/settings/'
+    | '/find/$kind/$key'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ActivityRoute: typeof ActivityRoute
   AddRoute: typeof AddRoute
+  HealthRoute: typeof HealthRoute
   LibraryRoute: typeof LibraryRoute
+  QuestionsRoute: typeof QuestionsRoute
+  RecognitionRoute: typeof RecognitionRoute
+  RequestsRoute: typeof RequestsRoute
+  WatchingRoute: typeof WatchingRoute
+  SettingsSectionRoute: typeof SettingsSectionRoute
   TitleIdRoute: typeof TitleIdRoute
+  SettingsIndexRoute: typeof SettingsIndexRoute
   FindKindKeyRoute: typeof FindKindKeyRoute
 }
 
@@ -88,6 +208,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/activity': {
+      id: '/activity'
+      path: '/activity'
+      fullPath: '/activity'
+      preLoaderRoute: typeof ActivityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/add': {
       id: '/add'
       path: '/add'
@@ -95,11 +222,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AddRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/health': {
+      id: '/health'
+      path: '/health'
+      fullPath: '/health'
+      preLoaderRoute: typeof HealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/library': {
       id: '/library'
       path: '/library'
       fullPath: '/library'
       preLoaderRoute: typeof LibraryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/questions': {
+      id: '/questions'
+      path: '/questions'
+      fullPath: '/questions'
+      preLoaderRoute: typeof QuestionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/recognition': {
+      id: '/recognition'
+      path: '/recognition'
+      fullPath: '/recognition'
+      preLoaderRoute: typeof RecognitionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/requests': {
+      id: '/requests'
+      path: '/requests'
+      fullPath: '/requests'
+      preLoaderRoute: typeof RequestsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/watching': {
+      id: '/watching'
+      path: '/watching'
+      fullPath: '/watching'
+      preLoaderRoute: typeof WatchingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/': {
+      id: '/settings/'
+      path: '/settings'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof SettingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/$section': {
+      id: '/settings/$section'
+      path: '/settings/$section'
+      fullPath: '/settings/$section'
+      preLoaderRoute: typeof SettingsSectionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/title/$id': {
@@ -121,9 +297,17 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ActivityRoute: ActivityRoute,
   AddRoute: AddRoute,
+  HealthRoute: HealthRoute,
   LibraryRoute: LibraryRoute,
+  QuestionsRoute: QuestionsRoute,
+  RecognitionRoute: RecognitionRoute,
+  RequestsRoute: RequestsRoute,
+  WatchingRoute: WatchingRoute,
+  SettingsSectionRoute: SettingsSectionRoute,
   TitleIdRoute: TitleIdRoute,
+  SettingsIndexRoute: SettingsIndexRoute,
   FindKindKeyRoute: FindKindKeyRoute,
 }
 export const routeTree = rootRouteImport

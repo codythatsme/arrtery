@@ -73,6 +73,9 @@ class MockServer:
         self.cards = example("titles.json")
         self.unclear = [] if not fresh else example("recognition.first.json")["unclear"]
         self.day_one = None
+        self.dry = example("dry-run.json")
+        self.address = example("address.json")
+        self.imports = {}
         self.knocks = 0
         self.sure = False
         self.settled = set()                    # the videos of which somebody said what they are
@@ -245,7 +248,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def api(self, bits, query, ask):
         w, way = self.mock, self.command
         if bits == ["state"]:
-            return self.json(dict(example("state.json" if w.signed_in else "state.signed_out.json"), setup=w.setup))
+            return self.json(dict(example("state.json" if w.signed_in else "state.signed_out.json"), setup=w.setup, dry_run=w.dry["only"] if w.signed_in else None))
         if bits == ["setup", "owner"]:
             if w.setup != "owner":
                 return self.refuse(409, "owned", "Already set up")
@@ -261,6 +264,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({"name": ask["name"]})
         if not w.signed_in:
             return self.refuse(401, "signed_out", "Not signed in")
+        if bits == ["dry-run"]:
+            if way == "PUT":
+                w.dry = example("dry-run.on.json" if ask["only"] else "dry-run.json")
+            return self.json(w.dry)
+        if bits == ["address"]:
+            if way == "PUT":
+                w.address.update(ask)
+            return self.json(w.address)
+        if bits == ["setup", "import"]:
+            action = ask["action"]
+            page = example("import.json")
+            if action in ("find", "read"):
+                ticket = ask["app"]
+                if action == "find":
+                    page.update(addresses=["http://media.example"])
+                w.imports[ticket] = dict(page, ticket=ticket)
+                return self.json(dict(page, ticket=ticket, state="reading"))
+            if action == "poll":
+                if ask["ticket"] not in w.imports:
+                    return self.refuse(400, "expired", "Reconnect the app and try again.")
+                return self.json(w.imports[ask["ticket"]])
+            if action == "discard":
+                w.imports.pop(ask.get("ticket"), None)
+                return self.json(dict(page, state="discarded"))
+            w.imports.clear()
+            return self.json(dict(page, state="applied"))
         if bits == ["setup", "step"]:
             w.setup = ask["at"]
             if w.setup == "done":
@@ -301,7 +330,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(w.updates)
         if bits[0] == "requesters":
             if way == "PUT":
-                next(p for p in w.people if str(p["id"]) == bits[1])["approve"] = ask["approve"]
+                if "same_as" in ask:
+                    w.people = [p for p in w.people if str(p["id"]) != bits[1]]
+                else:
+                    next(p for p in w.people if str(p["id"]) == bits[1])["approve"] = ask["approve"]
                 return self.json({})
             return self.json({"requesters": w.people})
         if bits == ["health"]:
@@ -376,8 +408,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 page["titles"] = []
             if query.get("status") == "missing":
                 page["titles"] = [t for t in page["titles"] if t["status"] in ("wanted", "ordered", "fetching", "filing")]
-            if "sort" in query:
-                page["titles"].sort(key=lambda t: -t[query["sort"]] if query["sort"] == "added" else t["year"])
+            elif query.get("status"):
+                page["titles"] = [t for t in page["titles"] if t["status"] == query["status"]]
+            if query.get("sort") in ("added", "year"):
+                page["titles"].sort(key=lambda t: -(t[query["sort"]] or 0))
             if words or "kind" in query or "after" in query or "status" in query:
                 page.update(total=len(page["titles"]), here=sum(t["here"] > 0 for t in page["titles"]), next=None)
             return self.json(page)
@@ -426,9 +460,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.refuse(404, "no_poster", "No poster")
             return self.send(200, picture.read_bytes(), "image/webp", Cache_Control="private, max-age=86400")
         if bits == ["requests"]:
-            return self.json({"requests": w.requests})
+            return self.json({"requests": [x for x in w.requests if not query.get("state") or x["state"] == query["state"]]})
         if bits[0] == "requests":
-            w.requests = [x for x in w.requests if str(x["id"]) != bits[1]]
+            for x in w.requests:
+                if str(x["id"]) == bits[1]:
+                    x["state"] = "approved" if ask["do"] == "approve" else "declined"
             return self.json({})
         if bits == ["downloads"]:
             return self.json(w.downloads)
