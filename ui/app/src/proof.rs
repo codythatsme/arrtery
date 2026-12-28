@@ -579,7 +579,7 @@ fn search_for(m: &mut Model, words: &str) {
 pub fn scenes() -> Vec<Scene> {
     use crate::screens::imports::{
         App::{Radarr, Sonarr},
-        Screen as Import, example as import_example,
+        Screen as Import, example as import_example, example_edit,
     };
     let choose = |id: &'static str| -> fn(&mut Model, &mut Tx) {
         match id {
@@ -612,8 +612,10 @@ pub fn scenes() -> Vec<Scene> {
         setup("import-accepted", Step::Folders).act(|m, _| import_example(m, Import::Closed)),
         setup("import-quality", Step::Quality).act(|m, _| import_example(m, Import::Closed)),
         setup("import-library", Step::Folders).act(|m, _| import_example(m, Import::Library(Sonarr))),
-        setup("import-exclusions", Step::Folders).act(|m, _| import_example(m, Import::Library(Radarr))).tall(1020., 920.),
+        setup("import-exclusions", Step::Folders).act(|m, _| import_example(m, Import::Library(Radarr))).tall(1280., 1160.),
         setup("import-sites", Step::Source).act(|m, _| import_example(m, Import::Sites)),
+        setup("import-sites-edit", Step::Source).act(|m, _| example_edit(m, Import::Sites)).tall(1150., 1040.),
+        setup("import-downloader-edit", Step::Downloader).act(|m, _| example_edit(m, Import::Downloader)).tall(1070., 980.),
         setup("import-downloader", Step::Downloader).act(|m, _| import_example(m, Import::Downloader)),
         setup("import-film-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Radarr))),
         setup("import-films", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Radarr, 0))),
@@ -621,7 +623,7 @@ pub fn scenes() -> Vec<Scene> {
         setup("import-tracking", Step::Subtitles).act(|m, _| import_example(m, Import::Tracking)),
         setup("import-titles", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Sonarr, 0))),
         setup("import-detail", Step::Subtitles).act(|m, _| import_example(m, Import::Detail(Sonarr, 0, 0))),
-        setup("import-overview", Step::Subtitles).act(|m, _| import_example(m, Import::Review)).tall(1490., 1350.),
+        setup("import-overview", Step::Subtitles).act(|m, _| import_example(m, Import::Review)).tall(2740., 2570.),
         setup("import-ready", Step::Subtitles).act(|m, _| {
             import_example(m, Import::Closed);
             m.setup_open(Step::Done);

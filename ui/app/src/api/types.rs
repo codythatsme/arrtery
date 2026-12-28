@@ -345,7 +345,7 @@ answers! {
     ImportPreview { ticket: String, state: String, message: String, addresses: Vec<String>, roots: Vec<String>,
         titles: Vec<ImportSummary>, profiles: Vec<ImportProfile>, links: Vec<ImportLink>, omissions: Vec<ImportOmission>, conflicts: u64 }
     ImportProfile { id: u64, details: Vec<String> }
-    ImportOmission { kind: String, reason: String, count: u64 }
+    ImportOmission { kind: String, reason: String, names: Vec<String> }
     ImportSummary { id: u64, name: String, root: String, monitored: bool, future: bool, seasons: Vec<ImportSeason>,
         present: u64, missing: u64, upcoming: u64, unknown: u64, bytes: u64, profile_id: u64, profile: String, resolution: String, allowed: Vec<String>, warnings: Vec<String>, tagged: bool }
     ImportSeason { number: u32, monitored: bool, episodes: u64, exceptions: u64 }

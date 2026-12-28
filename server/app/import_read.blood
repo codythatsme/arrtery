@@ -14,7 +14,7 @@ namespace app
     conflicts: u64 = 0
 }
 @derive(std.Json) struct ImportProfile { id: u64, details: Vec<str> = [] }
-@derive(std.Json) struct ImportOmission { kind: str, reason: str, count: u64 }
+@derive(std.Json) struct ImportOmission { kind: str, reason: str, names: Vec<str> }
 @derive(std.Json) struct ImportSummary {
     id: u64
     name: str
@@ -43,15 +43,29 @@ struct Imported {
     links: Vec<store.ImportConnection> = []
 }
 
-/// Count the first reason an item cannot be offered. Never include fields from a rejected item.
-fn Imported.skip(mut a: Imported, kind: str, reason: str) -> () {
+/// Rejected connections can have credentials even when disabled. Only show a
+/// display name, falling back to the source ID when the name is unsafe.
+fn import_label(v: std.json.Value, kind: str, key: str) -> str {
+    let name = field_text(v, if kind == "Title" { "title" } else { "name" }).trim()
+    let id = field_n(v, "id")
+    let fallback = if id == 0 { "$kind (unnamed)" } else { "$kind #$id" }
+    if name.is_empty() || !one_line(name) || name.len() > 160 || name.contains("://") || name.contains("@") || name.contains("=") || (!key.is_empty() && name.contains(key)) { return fallback }
+    for f in field_list(v, "fields") {
+        let field = std.text.lower(field_text(f, "name"))
+        if !(field is "apikey" | "password" | "passkey" | "cookie" | "token" | "secret") && (field_text(f, "privacy") is "" | "normal") { continue }
+        let value = field_text(f, "value").trim()
+        if !value.is_empty() && name.contains(value) { return fallback }
+    }
+    name
+}
+fn Imported.skip(mut a: Imported, kind: str, reason: str, name: str) -> () {
     for item in mut a.preview.omissions {
         if item.kind == kind && item.reason == reason {
-            item.count += 1
+            item.names.push(name.clone())
             return
         }
     }
-    a.preview.omissions.push(ImportOmission { kind: kind.clone(), reason: reason.clone(), count: 1 })
+    a.preview.omissions.push(ImportOmission { kind: kind.clone(), reason: reason.clone(), names: [name.clone()] })
 }
 
 fn ImportSummary.warn(mut row: ImportSummary, reason: str) -> () {
@@ -181,7 +195,7 @@ fn past(day: str, now: u64) -> bool {
     n < (now / 86_400).to_i64()
 }
 
-fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std.json.Value>, profiles: Vec<std.json.Value>, kind: arrtery.Kind, now: u64) -> () fails { ApiError } {
+fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std.json.Value>, profiles: Vec<std.json.Value>, kind: arrtery.Kind, now: u64, source_key: str) -> () fails { ApiError } {
     let id = field_n(v, "id")
     let name = field_text(v, "title")
     let path = field_text(v, "path")
@@ -197,7 +211,7 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
         let why = if ids.is_empty() { "Missing identifier" }
             else if root.is_empty() || !result.preview.roots.contains(root) { "Unknown folder" }
             else { "Invalid title" }
-        result.skip("title", why)
+        result.skip("title", why, import_label(v, "Title", source_key))
         return
     }
     let monitored = field_on(v, "monitored")
@@ -282,9 +296,9 @@ fn import_field(v: std.json.Value, name: str) -> str {
     }
     ""
 }
-fn Imported.link(mut a: Imported, l: ImportLink, secret: str) -> () {
+fn Imported.link(mut a: Imported, l: ImportLink, secret: str, label: str) -> () {
     if l.name.trim().is_empty() || !one_line(l.name) || l.name.len() > 160 || !one_line(l.user) || l.user.len() > 128 {
-        a.skip(if l.part is "newznab" | "torznab" { "site" } else { "downloader" }, "Invalid name or account")
+        a.skip(if l.part is "newznab" | "torznab" { "site" } else { "downloader" }, "Invalid name or account", label)
         return
     }
     let settings: Map<str, str> = Map.new()
@@ -318,50 +332,52 @@ fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, pro
     let ordered = sites.clone()
     ordered.sort_by({ (x: std.json.Value, y: std.json.Value) -> Ordering => field_n(x, "priority").cmp(field_n(y, "priority")) })
     for v in ordered {
+        let label = import_label(v, "Site", s.key)
         if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
-            a.skip("site", if !field_on(v, "enable") { "Disabled" } else { "Tagged" })
+            a.skip("site", if !field_on(v, "enable") { "Disabled" } else { "Restricted by tags" }, label)
             continue
         }
         let id = field_n(v, "id")
         let profile = field_n(v, "appProfileId")
         if id == 0 || !profiles.any({ p => field_n(p, "id") == profile && field_on(p, "enableRss") && field_on(p, "enableAutomaticSearch") && field_on(p, "enableInteractiveSearch") }) {
-            a.skip("site", if id == 0 { "Missing identifier" } else { "Restricted or unknown search profile" })
+            a.skip("site", if id == 0 { "Missing identifier" } else { "Restricted or unknown search profile" }, label)
             continue
         }
         let part = match (field_text(v, "protocol"), std.text.ascii_lower_str(field_text(v, "implementation"))) {
             ("usenet", "newznab") => "newznab"
             ("torrent", "torznab") => "torznab"
             _ => {
-                a.skip("site", "Needs a site-specific adapter")
+                a.skip("site", "Arrtery can’t search these sites directly", label)
                 continue
             }
         }
         if !import_field(v, "additionalParameters").trim().is_empty() || field_n(v, "downloadClientId") > 0 {
-            a.skip("site", "Custom search parameters or downloader routing")
+            a.skip("site", "Custom search parameters or downloader routing", label)
             continue
         }
         let .Some(address) = direct_site(v, s.address) else {
-            a.skip("site", "No supported direct API address")
+            a.skip("site", "No supported direct API address", label)
             continue
         }
         let name = field_text(v, "name")
         let key = import_field(v, "apiKey").trim()
         if (!key.is_empty() && (address.contains(key) || name.contains(key))) || address.contains(s.key) || name.contains(s.key) {
-            a.skip("site", "Credential in the address or name")
+            a.skip("site", "Credential in the address or name", label)
             continue
         }
         if a.preview.links.any({ l => l.part == part && l.address == address }) {
-            a.skip("site", "Duplicate API address")
+            a.skip("site", "Duplicate API address", label)
             continue
         }
         let secret = if key == s.key || !one_line(key) || key.len() > LONGEST_SETTING || key == "…" { "" } else { key }
-        a.link(ImportLink { name, part, address }, secret)
+        a.link(ImportLink { name, part, address }, secret, label)
     }
 }
-fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>) -> () {
+fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>, key: str) -> () {
     for v in clients {
+        let label = import_label(v, "Downloader", key)
         if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
-            a.skip("downloader", if !field_on(v, "enable") { "Disabled" } else { "Tagged" })
+            a.skip("downloader", if !field_on(v, "enable") { "Disabled" } else { "Restricted by tags" }, label)
             continue
         }
         let part = match std.text.lower(field_text(v, "implementation")) {
@@ -369,7 +385,7 @@ fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>) -> () {
             "qbittorrent" => "qbittorrent"
             "transmission" => "transmission"
             _ => {
-                a.skip("downloader", "Unsupported downloader")
+                a.skip("downloader", "Unsupported downloader", label)
                 continue
             }
         }
@@ -378,25 +394,30 @@ fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>) -> () {
         let base = import_field(v, "urlBase")
         let scheme = if import_field(v, "useSsl") is "true" | "1" { "https" } else { "http" }
         if host.is_empty() || host.contains("/") || port < 1 || port > 65535 || (!base.is_empty() && !base.starts_with("/")) {
-            a.skip("downloader", "Invalid address")
+            a.skip("downloader", "Invalid address", label)
             continue
         }
         let .Some(address) = source_address("$scheme://$host:$port$base") else {
-            a.skip("downloader", "Invalid address")
+            a.skip("downloader", "Invalid address", label)
             continue
         }
         let user = if part == "sabnzbd" { "" } else { import_field(v, "username") }
         if part == "qbittorrent" && user.is_empty() {
-            a.skip("downloader", "Missing username")
+            a.skip("downloader", "Missing username", label)
             continue
         }
         let secret = import_field(v, if part == "sabnzbd" { "apiKey" } else { "password" })
-        let category = if part == "transmission" { "" } else { "arrtery" }
-        if import_field(v, "tvCategory") == "arrtery" || import_field(v, "movieCategory") == "arrtery" {
-            a.skip("downloader", "Already uses the arrtery category")
+        let name = field_text(v, "name")
+        if (!secret.is_empty() && (address.contains(secret) || name.contains(secret))) || (!key.is_empty() && (address.contains(key) || name.contains(key))) {
+            a.skip("downloader", "Credential in the address or name", label)
             continue
         }
-        a.link(ImportLink { part, name: field_text(v, "name"), address, user, category }, secret)
+        let category = if part == "transmission" { "" } else { "arrtery" }
+        if import_field(v, "tvCategory") == "arrtery" || import_field(v, "movieCategory") == "arrtery" {
+            a.skip("downloader", "Already uses the arrtery category", label)
+            continue
+        }
+        a.link(ImportLink { part, name, address, user, category }, secret, label)
     }
 }
 
@@ -443,9 +464,9 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         let episodes = if kind == .Show { s.read("episode?seriesId=$id")? } else { [] }
         total += episodes.len()
         if total > 250_000 { fail bad("address", "Too many episodes to import in one pass.") }
-        out.add_title(v, episodes, profiles, kind, now)?
+        out.add_title(v, episodes, profiles, kind, now, s.key)?
         count += 1
     }
-    out.clients(s.read("downloadclient")?)
+    out.clients(s.read("downloadclient")?, s.key)
     out
 }

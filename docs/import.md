@@ -16,9 +16,13 @@ A preview uses read-only API calls. It cannot test a downloader, search a site, 
 
 ## Reviewing the import
 
-**Importing** follows your selections. **Not imported** shows the main exclusions for that step. Expand it for a short checklist of other settings that would stay behind if configured. A preview can see a tag or an assigned quality rule. It cannot establish which settings you changed from the original defaults.
+**Importing** lists what will come over. **Not importing** groups skipped items by reason. For example, two unsupported sites share one explanation, while disabled sites have their own group. Each skipped item appears under its first blocking reason. If the display name is unsafe, look for the source ID. Longer groups show six names first. Choose **View all** to page through the rest.
 
-Skipped titles, sites and downloaders are counted separately. Each skipped item contributes its first blocking reason. A disabled site and a site you switch off appear separately. On **Ready**, **Import details** brings the confirmed choices together. It includes the folder mapping, tracking and quality decisions, selected feeds and downloader settings. Any conflicts with existing choices are checked again when you apply.
+Choose **Edit selection** to see the direct site addresses, change sites or adjust a downloader. Choose **Done** to review the changes. Sites you switch off appear under **Not selected**. A missing key has its own field and blocks confirmation while that site is selected.
+
+Open **Other settings** for a short list of settings that stay behind if configured. A preview can identify a tag or an assigned quality rule. It cannot establish which settings you changed from the original defaults.
+
+On **Ready**, **Import details** brings the confirmed choices together. It includes folder mappings, tracking and quality decisions, selected sites and downloader settings. Arrtery checks for conflicts with existing choices when you apply.
 
 ## What carries over
 

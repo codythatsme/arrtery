@@ -1,4 +1,5 @@
 //! An import is a preview until the owner accepts it on Ready.
+mod connections;
 mod review;
 use super::page::Page;
 use crate::api::{asks, types::*};
@@ -145,6 +146,8 @@ pub struct Imports {
     progress: Option<String>,
     finding: bool,
     edit_path: bool,
+    edit_links: bool,
+    list: Option<(review::Topic, usize, usize)>,
     hint: String,
     candidates: Vec<String>,
     search: TextEdit,
@@ -179,6 +182,8 @@ impl Imports {
         self.progress = None;
         self.finding = false;
         self.edit_path = false;
+        self.edit_links = screen == Screen::Downloader && self.selected(false) == 0;
+        self.list = None;
         self.generation += 1;
     }
     fn book_screen(&self, app: App, at: Option<Step>) -> Screen {
@@ -779,6 +784,7 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
                         b.local = TextEdit::new(path.clone());
                     }
                     b.root = path.clone();
+                    m.setup.imports.list = None;
                 }
             }));
         }
@@ -837,7 +843,7 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
                 )
             }),
         ))
-        .child(review::library(app, b).show(&m.setup.imports, l))
+        .child(review::library(&m.setup.imports, l, app, b))
         .child(l.small("Using this folder turns on dry run. Existing files stay in place."));
     let mut p = panel(
         &format!("Import {}s", app.noun()),
@@ -850,129 +856,6 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     p
 }
 
-fn links(m: &Model, l: &Theme, sites: bool) -> Page {
-    let s = &m.setup.imports;
-    let mut body = stack();
-    let mut incomplete = false;
-    let mut seen = BTreeSet::new();
-    for (&app, b) in &s.books {
-        if sites != (app == App::Prowlarr) {
-            continue;
-        }
-        for (i, (x, edit)) in b.preview.links.iter().zip(&b.links).enumerate() {
-            if !seen.insert((&x.part, &x.address, &x.user)) {
-                continue;
-            }
-            let id = format!("link-{app:?}-{i}");
-            let desc = match x.part.as_str() {
-                "newznab" => "Usenet",
-                "torznab" => "Torrents",
-                _ => &x.user,
-            };
-            body = body.child(switch(l, &id, &x.name, &format!("{desc}  {}", x.address), edit.selected, move |m| {
-                let s = &mut m.setup.imports;
-                if !sites {
-                    for (a, b) in &mut s.books {
-                        if *a != App::Prowlarr {
-                            for (j, item) in b.links.iter_mut().enumerate() {
-                                if *a != app || i != j {
-                                    item.selected = false;
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(b) = s.books.get_mut(&app) {
-                    b.links[i].selected = !b.links[i].selected;
-                }
-            }));
-            if !edit.selected {
-                continue;
-            }
-            if !x.category.is_empty() {
-                body = body.child(l.small(format!("Category · {}", x.category)));
-            }
-            if !sites {
-                body = body.child(
-                    Field::new(format!("host-{id}"), "Different address", &edit.address)
-                        .help("Leave empty to use the address above. Changing it requires the password or API key again.")
-                        .build(l, move |m| m.setup.imports.books.get_mut(&app)?.links.get_mut(i).map(|x| &mut x.address), |_, _| {}, None),
-                );
-            }
-            if edit.needs_key(x) {
-                incomplete |= edit.key.text.trim().is_empty();
-                let label = if sites {
-                    format!("{} API key", x.name)
-                } else if x.part == "sabnzbd" {
-                    "API key".to_owned()
-                } else {
-                    "Password".to_owned()
-                };
-                let field = Field::new(format!("secret-{id}"), label, &edit.key).secret(false);
-                let field = if sites {
-                    field.help("Prowlarr didn’t provide a usable key. Copy it from your account at this site.")
-                } else {
-                    field
-                };
-                body = body.child(field.build(
-                    l,
-                    move |m| m.setup.imports.books.get_mut(&app)?.links.get_mut(i).map(|x| &mut x.key),
-                    |_, _| {},
-                    None,
-                ));
-            }
-            if !sites {
-                body = body.child(
-                    Field::new(format!("folder-{id}"), "Finished folder", &edit.folder)
-                        .help("Leave empty if the downloader uses the same paths.")
-                        .build(l, move |m| m.setup.imports.books.get_mut(&app)?.links.get_mut(i).map(|x| &mut x.folder), |_, _| {}, None),
-                );
-            }
-        }
-    }
-    if seen.is_empty() {
-        body = body.child(l.soft("No compatible connections found. Go back to set one up manually."));
-    }
-    body = body.child(hair(l)).child(review::connections(s, sites).show(s, l));
-    if !sites {
-        body = body.child(l.soft("Existing downloads stay separate."));
-    }
-    let n = s.selected(sites);
-    let label = if sites { format!("Use {}", words::count(n as i64, "site")) } else { "Use downloader".to_string() };
-    let mut p = panel(
-        if sites { "Search sites" } else { "Downloader" },
-        body,
-        action(l, &label, incomplete || n == 0, m.draft.busy, move |m| {
-            start_dry(m, move |m| {
-                for (app, b) in &mut m.setup.imports.books {
-                    if (*app == App::Prowlarr) == sites {
-                        b.links_accepted = true;
-                        for (source, item) in b.preview.links.iter().zip(&mut b.links) {
-                            item.confirm(source);
-                        }
-                    }
-                }
-                set_screen(m, Screen::Closed);
-                m.setup_onward();
-            })
-        }),
-    );
-    if sites {
-        p.skip = Some(remove(l, App::Prowlarr));
-    } else if staged(m, Role::Downloader).is_some() {
-        p.skip = Some(Button::new("forget-client", "Remove downloader", Loud::Plain).go(l, |m: &mut Model| {
-            for (a, b) in &mut m.setup.imports.books {
-                if *a != App::Prowlarr {
-                    for link in &mut b.links {
-                        *link = Link::default();
-                    }
-                }
-            }
-            set_screen(m, Screen::Closed);
-        }));
-    }
-    p
-}
 fn profile_name(t: &ImportSummary) -> &str {
     if t.profile.is_empty() { "Unknown profile" } else { &t.profile }
 }
@@ -982,82 +865,7 @@ fn rules(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
             b.quality = !b.quality;
         }
     }));
-    body = body.child(review::quality(app, b, m.setup.imports.screen).show(&m.setup.imports, l));
-    if b.quality {
-        let mut groups = BTreeMap::new();
-        for t in b.titles() {
-            groups
-                .entry((t.warnings.is_empty(), profile_name(t), t.profile_id, &t.warnings, &t.allowed, &t.resolution))
-                .or_insert_with(Vec::new)
-                .push(t.id);
-        }
-        for (i, ((_, name, profile_id, warning, allowed, resolution), ids)) in groups.into_iter().enumerate() {
-            body = body.child(hair(l)).child(l.strong(format!("{name} · {}", words::count(ids.len() as i64, app.noun()))));
-            if !allowed.is_empty() {
-                body = body.child(l.body(review::resolutions(allowed, resolution)));
-            }
-            if !warning.is_empty() {
-                if let Some(profile) = b.preview.profiles.iter().find(|p| p.id == profile_id && !p.details.is_empty()) {
-                    let more = profile.details.len() > 4;
-                    let topic = review::Topic::Profile(app, i);
-                    let open = m.setup.imports.expanded == Some(topic);
-                    if more {
-                        let label = if open { "Hide rules".to_owned() } else { format!("Show {} unmatched rules", profile.details.len()) };
-                        body = body.child(row().child(Button::new(format!("details-{i}"), label, Loud::Soft).small().go(
-                            l,
-                            move |m: &mut Model| {
-                                m.setup.imports.expanded = (!open).then_some(topic);
-                            },
-                        )));
-                    }
-                    if !more || open {
-                        body = body.child(
-                            col().w_full().gap(4.).child(l.small_strong("Unmatched rules")).child(l.small(profile.details.join("\n"))),
-                        );
-                    }
-                }
-                let warning = warning.join(" · ");
-                if allowed.is_empty() {
-                    body = body.child(notice(
-                        l,
-                        &format!("rule-{i}"),
-                        Some(&warning),
-                        "Downloads stay paused until you choose a quality for this title.",
-                    ));
-                    continue;
-                }
-                let relaxed = ids.iter().all(|id| b.relaxed.contains(id));
-                body = body
-                    .child(notice(
-                        l,
-                        &format!("rule-{i}"),
-                        Some(&warning),
-                        if relaxed { "These rules won’t apply." } else { "Downloads stay paused unless you accept a simpler rule." },
-                    ))
-                    .child(switch(
-                        l,
-                        &format!("relax-{i}"),
-                        "Use resolution only",
-                        "Other release rules will be ignored.",
-                        relaxed,
-                        move |m| {
-                            if let Some(b) = m.setup.imports.books.get_mut(&app) {
-                                for id in &ids {
-                                    if relaxed {
-                                        b.relaxed.remove(id);
-                                    } else {
-                                        b.relaxed.insert(*id);
-                                    }
-                                }
-                            }
-                        },
-                    ));
-            }
-        }
-        body = body.child(l.small("File size uses your chosen default."));
-    } else if b.titles().any(|t| !t.warnings.is_empty()) {
-        body = body.child(notice(l, "defaults", None, "Downloads won’t pause for these rules when you use library defaults."));
-    }
+    body = body.child(review::quality(&m.setup.imports, l, app, b)).child(l.small("File size uses your chosen default."));
     panel("Quality rules", body, action(l, "Keep choices", false, m.draft.busy, |m| set_screen(m, Screen::Closed)))
 }
 fn tracking(m: &Model, l: &Theme) -> Page {
@@ -1104,9 +912,7 @@ fn tracking(m: &Model, l: &Theme) -> Page {
             ))
             .child(hair(l));
     }
-    body = body
-        .child(review::tracking(&m.setup.imports).show(&m.setup.imports, l))
-        .child(l.soft("Only selected gaps with matching dates can be requested."));
+    body = body.child(review::tracking(&m.setup.imports, l)).child(l.soft("Only selected gaps with matching dates can be requested."));
     panel(
         "Review tracking",
         body,
@@ -1261,8 +1067,8 @@ pub fn page(m: &Model, l: &Theme) -> Option<Page> {
         Screen::Closed => return None,
         Screen::Connect(app) => return Some(connect(m, l, app)),
         Screen::Library(app) => library(m, l, app, book(app)?),
-        Screen::Sites => links(m, l, true),
-        Screen::Downloader => links(m, l, false),
+        Screen::Sites => connections::page(m, l, true),
+        Screen::Downloader => connections::page(m, l, false),
         Screen::Rules(app) => rules(m, l, app, book(app)?),
         Screen::Tracking => tracking(m, l),
         Screen::Review => review::overview(s, l),
@@ -1329,19 +1135,46 @@ pub fn example(m: &mut Model, screen: Screen) {
         tv.links[0].confirmed = Some(Default::default());
     }
     m.setup.imports.books.insert(App::Sonarr, tv);
-    p.omissions[0].kind = "site".into();
-    p.links[0].part = "newznab".into();
-    p.links[0].name = "Northern Lights".into();
-    p.links[0].category.clear();
-    p.links[0].address = "https://index.example".into();
-    p.links[0].needs_key = screen == Screen::Sites;
+    p.omissions = vec![
+        ImportOmission {
+            kind: "site".into(),
+            reason: "Arrtery can’t search these sites directly".into(),
+            names: vec!["Ember Bay".into(), "Reel Garden".into()],
+        },
+        ImportOmission { kind: "site".into(), reason: "Disabled".into(), names: vec!["Cedar NZB".into()] },
+    ];
+    p.links = [("Northern Lights", "north", "newznab"), ("Paper Kite", "kite", "newznab"), ("Tidepool", "tide", "torznab")]
+        .into_iter()
+        .map(|(name, host, part)| ImportLink {
+            name: name.into(),
+            address: format!("https://{host}.example"),
+            part: part.into(),
+            user: String::new(),
+            category: String::new(),
+            needs_key: false,
+        })
+        .collect();
     let mut sites = Book::new(p, App::Prowlarr);
     if matches!(screen, Screen::Closed | Screen::Review) {
-        sites.links[0].confirmed = Some(Default::default());
+        for link in &mut sites.links {
+            link.confirmed = Some(Default::default());
+        }
     }
     m.setup.imports.books.insert(App::Prowlarr, sites);
     m.setup.imports.open(screen);
     if screen == Screen::Library(App::Radarr) {
         m.setup.imports.expanded = Some(review::Topic::Library(App::Radarr));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn example_edit(m: &mut Model, screen: Screen) {
+    example(m, screen);
+    let s = &mut m.setup.imports;
+    s.edit_links = true;
+    if screen == Screen::Sites {
+        let b = s.books.get_mut(&App::Prowlarr).unwrap();
+        b.preview.links[0].needs_key = true;
+        b.links[2].selected = false;
     }
 }

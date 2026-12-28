@@ -28,7 +28,7 @@ test "import preserves every detected rule when release dates and quality differ
     let a = Imported { preview: ImportPreview { roots: ["/films"] } }
     let v = std.json.decode<std.json.Value>(r#"{"id":1,"title":"Tide","tmdbId":4,"rootFolderPath":"/films","monitored":true,"tags":[9],"qualityProfileId":1,"minimumAvailability":"announced"}"#)?
     let p = std.json.decode<std.json.Value>(r#"{"id":1,"items":[{"allowed":true,"quality":{"resolution":720,"source":"webdl"}},{"allowed":true,"quality":{"resolution":999}},{"allowed":true,"quality":{"resolution":999}}],"upgradeAllowed":true,"cutoff":1,"formatItems":[{"score":-5}],"language":{"name":"French"}}"#)?
-    a.add_title(v, [], [p], .Film, 0)?
+    a.add_title(v, [], [p], .Film, 0, "mock-source")?
     let .Some(row) = a.preview.titles.get_view(0) else {
         assert false
         return
@@ -45,22 +45,32 @@ test "import identifies unmatched custom formats and cutoff once for a shared pr
     let p = std.json.decode<std.json.Value>(r#"{"id":7,"name":"Festival HD","items":[{"allowed":true,"quality":{"id":3,"name":"HD disc","resolution":1080,"source":"bluray"}}],"upgradeAllowed":true,"cutoff":3,"minFormatScore":50,"formatItems":[{"name":"Dual audio","score":100},{"name":"Unused","score":0},{"format":8,"score":-500}]}"#)?
     for id in [1u64, 2] {
         let v = std.json.decode<std.json.Value>("{\"id\":$id,\"title\":\"Wave $id\",\"tmdbId\":$id,\"rootFolderPath\":\"/films\",\"qualityProfileId\":7}")?
-        a.add_title(v, [], [p.clone()], .Film, 0)?
+        a.add_title(v, [], [p.clone()], .Film, 0, "mock-source")?
     }
     assert a.preview.titles.len() == 2 && a.preview.profiles.len() == 1
     assert a.preview.titles.all({ t => t.profile == "Festival HD" && t.profile_id == 7 && t.warnings.contains("Custom format rules") })
     assert a.preview.profiles.any({ d => d.id == 7 && d.details == ["Upgrade until HD disc", "Minimum score · 50", "Dual audio · 100", "Format #8 · -500"] })
 }
 
-test "import counts one reason per excluded item without returning the rejected settings" {
+test "import groups excluded names by the first reason without revealing rejected settings" {
     let a = Imported {}
-    let entries = std.json.decode<Vec<std.json.Value>>(r#"[{"name":"Omitted","enable":false,"tags":[3]},{"enable":false},{"enable":true,"tags":[2]},{"enable":true,"implementation":"Unknown"}]"#)?
-    a.clients(entries)
-    a.skip("title", "Unknown folder")
+    let entries = std.json.decode<Vec<std.json.Value>>(r#"[{"name":"Shore","enable":false,"tags":[3],"fields":[{"name":"password","value":"private-value"}]},{"id":6,"name":"copy private-value","fields":[{"name":"password","value":"private-value"}]},{"name":"Inlet","enable":true,"tags":[2]},{"enable":true,"implementation":"Unknown"}]"#)?
+    a.clients(entries, "mock-source")
+    let title = std.json.decode<std.json.Value>(r#"{"id":5,"title":"Still Water","rootFolderPath":"/films"}"#)?
+    a.add_title(title, [], [], .Film, 0, "mock-source")?
     assert a.preview.omissions.len() == 4
-    assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Disabled" && x.count == 2 })
-    assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Tagged" && x.count == 1 })
-    assert !std.json.encode(a.preview).contains("Omitted")
+    assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Disabled" && x.names == ["Shore", "Downloader #6"] })
+    assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Restricted by tags" && x.names == ["Inlet"] })
+    assert a.preview.omissions.any({ x => x.kind == "title" && x.reason == "Missing identifier" && x.names == ["Still Water"] })
+    assert !std.json.encode(a.preview).contains("private-value")
+}
+
+test "import hides credentials and invalid names before even checking site support" {
+    let source = SourceApp { app: "prowlarr", address: "http://media.example:9696", key: "mock-manager" }
+    let a = Imported {}
+    let entries = std.json.decode<Vec<std.json.Value>>(r#"[{"id":1,"name":"mock-manager"},{"id":2,"name":"Site mock-site","fields":[{"name":"apiKey","value":"mock-site"}]},{"id":3,"name":"one\ntwo"},{"id":4,"name":"https://private.example/"},{"id":5,"name":"Orchard"}]"#)?
+    a.sites(source, entries, [])
+    assert a.preview.omissions.any({ x => x.names == ["Site #1", "Site #2", "Site #3", "Site #4", "Orchard"] })
 }
 
 test "import accepts only direct sites and never substitutes the manager key" {
