@@ -1,4 +1,5 @@
 //! An import is a preview until the owner accepts it on Ready.
+mod review;
 use super::page::Page;
 use crate::api::{asks, types::*};
 use crate::form::{Maybe, switch};
@@ -43,6 +44,7 @@ pub enum Screen {
     Sites,
     Downloader,
     Rules(App),
+    Review,
     Tracking,
     Titles(App, usize),
     Detail(App, usize, usize),
@@ -56,6 +58,21 @@ struct Link {
     key: TextEdit,
     folder: TextEdit,
 }
+impl Link {
+    fn needs_key(&self, source: &ImportLink) -> bool {
+        source.needs_key || !self.address.text.trim().is_empty()
+    }
+
+    fn confirm(&mut self, source: &ImportLink) {
+        if !self.selected || !self.needs_key(source) {
+            self.key = TextEdit::default();
+        }
+        self.confirmed = self
+            .selected
+            .then(|| (self.address.text.trim().to_owned(), self.key.text.trim().to_owned(), self.folder.text.trim().to_owned()));
+    }
+}
+
 struct Book {
     preview: ImportPreview,
     links: Vec<Link>,
@@ -132,11 +149,12 @@ pub struct Imports {
     gaps_only: bool,
     generation: u64,
     reviewed: bool,
+    expanded: Option<review::Topic>,
     pub applied: bool,
 }
 impl Imports {
     pub fn any(&self) -> bool {
-        self.books.values().any(Book::active)
+        self.applied || self.books.values().any(Book::active)
     }
     pub fn review(&self) -> bool {
         !self.reviewed && self.tracked()
@@ -146,6 +164,7 @@ impl Imports {
     }
     fn open(&mut self, screen: Screen) {
         self.screen = screen;
+        self.expanded = None;
         self.message.clear();
         self.key = TextEdit::default();
         self.shown = false;
@@ -384,8 +403,10 @@ pub fn finish(m: &mut Model) {
                             l.confirmed = None;
                         }
                     }
-                    if p.skipped > 0 {
-                        m.setup.imports.message = format!("{} items kept their local settings. Review them in your library.", p.skipped);
+                    if p.conflicts > 0 {
+                        let skipped = words::count(p.conflicts as i64, "item");
+                        m.setup.imports.message =
+                            format!("Skipped {skipped} due to conflicting IDs or local settings. Check your library and connections.");
                     } else {
                         m.setup_finish();
                     }
@@ -442,6 +463,11 @@ pub fn connections(m: &Model, l: &Theme, role: Role) -> El {
         let mut seen = BTreeSet::new();
         for app in [App::Sonarr, App::Radarr] {
             if let Some(b) = s.books.get(&app) {
+                if b.preview.links.is_empty() && b.preview.omissions.iter().any(|o| o.kind == "downloader") {
+                    body = body.child(link(l, &format!("skipped-{app:?}"), &format!("Skipped downloaders in {}", app.name()), "", |m| {
+                        set_screen(m, Screen::Downloader)
+                    }));
+                }
                 for (i, x) in b.preview.links.iter().enumerate() {
                     if !seen.insert((&x.part, &x.address, &x.user)) {
                         continue;
@@ -489,7 +515,7 @@ pub fn quality(m: &Model, l: &Theme) -> El {
         }
         let mut detail = String::new();
         if let Some(b) = s.books.get(&app).filter(|b| b.accepted && b.quality) {
-            let paused = b.titles().filter(|t| !t.warning.is_empty() && !b.relaxed.contains(&t.id)).count();
+            let paused = b.titles().filter(|t| b.held(t)).count();
             detail = format!("{} · {paused} need review", b.count(app));
         }
         let label = if detail.is_empty() { format!("Import from {}", app.name()) } else { format!("{} preferences", app.name()) };
@@ -499,30 +525,46 @@ pub fn quality(m: &Model, l: &Theme) -> El {
 }
 pub fn summary(m: &Model, l: &Theme) -> El {
     let s = &m.setup.imports;
-    let mut body = stack().child(hair(l)).child(l.strong("Import"));
-    for (app, b) in &s.books {
-        if !b.accepted {
-            continue;
+    let mut body = stack().child(hair(l));
+    if !s.applied {
+        let mut chosen = Vec::new();
+        for (&app, b) in &s.books {
+            let mut parts = Vec::new();
+            if b.accepted {
+                parts.push(b.count(app));
+            }
+            let count = b.links.iter().filter(|link| link.confirmed.is_some()).count();
+            if count > 0 {
+                let noun = if app == App::Prowlarr { "site" } else { "downloader" };
+                parts.push(words::count(count as i64, noun));
+            }
+            if !parts.is_empty() {
+                chosen.push(format!("{} from {}", words::listed(&parts), app.name()));
+            }
         }
-        body = body.child(l.body(format!("{} from {}", b.count(*app), app.name())));
-        let held = b.titles().filter(|t| !t.warning.is_empty() && !b.relaxed.contains(&t.id)).count();
-        if b.quality && held > 0 && !s.applied {
-            let app = *app;
-            body = body.child(link(l, &format!("rules-{app:?}"), "Review quality rules", &format!("{held} paused"), move |m| {
-                set_screen(m, Screen::Rules(app))
-            }));
+        body = body.child(link(l, "overview", "Import details", &chosen.join(" · "), |m| set_screen(m, Screen::Review)));
+        for (&app, b) in &s.books {
+            if !b.accepted {
+                continue;
+            }
+            let held = b.titles().filter(|t| b.held(t)).count();
+            if held > 0 {
+                body = body.child(link(
+                    l,
+                    &format!("rules-{app:?}"),
+                    "Review quality rules",
+                    &format!("{} · {held} paused", app.name()),
+                    move |m| set_screen(m, Screen::Rules(app)),
+                ));
+            }
         }
-    }
-    if s.tracked() && !s.applied {
-        let n: u64 = s
-            .books
-            .values()
-            .filter(|b| b.tracking && b.accepted)
-            .flat_map(|b| b.titles().filter(|t| b.missing.contains(&t.id) && !b.paused.contains(&t.id)))
-            .map(|t| t.missing)
-            .sum();
-        body = body
-            .child(link(l, "tracking", "Review tracking", &format!("{n} older releases selected"), |m| set_screen(m, Screen::Tracking)));
+        if s.tracked() {
+            let n: u64 = s.books.values().filter(|b| b.accepted).map(Book::picked).sum();
+            body =
+                body.child(link(l, "tracking", "Review tracking", &format!("{} selected", words::count(n as i64, "older release")), |m| {
+                    set_screen(m, Screen::Tracking)
+                }));
+        }
     }
     body = body.child(l.strong("Dry run")).child(
         l.soft("No downloads or file changes. Searches can use your site limits. Stop overlapping automation before turning off dry run."),
@@ -598,8 +640,10 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
             let path = r.clone();
             body = body.child(chip(l, format!("root-{i}"), r, b.root == *r, move |m: &mut Model| {
                 if let Some(b) = m.setup.imports.books.get_mut(&app) {
+                    if b.local.text == b.root {
+                        b.local = TextEdit::new(path.clone());
+                    }
                     b.root = path.clone();
-                    b.local = TextEdit::new(path.clone());
                 }
             }));
         }
@@ -607,7 +651,6 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     if b.preview.roots.is_empty() {
         body = body.child(l.soft("No library folders found. Add a folder in the source app or set one up manually."));
     }
-    let n = b.titles().filter(|t| t.monitored).count();
     let count = b.count(app);
     body = body
         .child(l.strong(format!("{count} from {}", app.name())))
@@ -625,7 +668,7 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
                 chip(
                     l,
                     format!("track-{on}"),
-                    if on { "Include tracking" } else { "Titles only" },
+                    if on { "Include tracking" } else { "Skip tracking" },
                     b.tracking == on,
                     move |m: &mut Model| {
                         if let Some(b) = m.setup.imports.books.get_mut(&app) {
@@ -635,18 +678,8 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
                 )
             }),
         ))
-        .child(l.soft(format!("{n} tracked · {} untracked", b.titles().count() - n)))
+        .child(review::library(app, b).show(&m.setup.imports, l))
         .child(l.small("Using this folder turns on dry run. Existing files stay in place."));
-    if b.tracking {
-        body = body.child(l.small("Review missing releases before setup ends."));
-    }
-    let outside = b.preview.titles.len() - b.titles().count();
-    if outside > 0 {
-        body = body.child(l.small(format!("{outside} titles in other folders will be skipped.")));
-    }
-    if b.preview.skipped > 0 {
-        body = body.child(l.small(format!("{} unsupported or restricted items skipped.", b.preview.skipped)));
-    }
     let mut p = panel(
         &format!("Import {}s", app.noun()),
         body,
@@ -707,7 +740,7 @@ fn links(m: &Model, l: &Theme, sites: bool) -> Page {
                         .build(l, move |m| m.setup.imports.books.get_mut(&app)?.links.get_mut(i).map(|x| &mut x.address), |_, _| {}, None),
                 );
             }
-            if x.needs_key || !edit.address.text.trim().is_empty() {
+            if edit.needs_key(x) {
                 incomplete |= edit.key.text.trim().is_empty();
                 let label = if x.part == "sabnzbd" { "API key" } else { "Password" };
                 body = body.child(Field::new(format!("secret-{id}"), label, &edit.key).secret(false).build(
@@ -725,13 +758,11 @@ fn links(m: &Model, l: &Theme, sites: bool) -> Page {
                 );
             }
         }
-        if sites && b.preview.skipped > 0 {
-            body = body.child(l.small(format!("{} restricted or unsupported items skipped.", b.preview.skipped)));
-        }
     }
     if seen.is_empty() {
         body = body.child(l.soft("No compatible connections found. Go back to set one up manually."));
     }
+    body = body.child(hair(l)).child(review::connections(s, sites).show(s, l));
     body = body.child(l.soft(if sites { "Searches use Prowlarr. Keep it running." } else { "Existing downloads stay separate." }));
     let n = s.selected(sites);
     let label = if sites { format!("Use {}", words::count(n as i64, "site")) } else { "Use downloader".to_string() };
@@ -743,10 +774,8 @@ fn links(m: &Model, l: &Theme, sites: bool) -> Page {
                 for (app, b) in &mut m.setup.imports.books {
                     if (*app == App::Prowlarr) == sites {
                         b.links_accepted = true;
-                        for item in &mut b.links {
-                            item.confirmed = item.selected.then(|| {
-                                (item.address.text.trim().to_owned(), item.key.text.trim().to_owned(), item.folder.text.trim().to_owned())
-                            });
+                        for (source, item) in b.preview.links.iter().zip(&mut b.links) {
+                            item.confirm(source);
                         }
                     }
                 }
@@ -772,46 +801,42 @@ fn links(m: &Model, l: &Theme, sites: bool) -> Page {
     p
 }
 fn rules(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
-    let mut body = stack().child(switch(
-        l,
-        "profiles",
-        &format!("Use {} preferences", app.name()),
-        "Keep each title’s allowed resolutions.",
-        b.quality,
-        move |m| {
-            if let Some(b) = m.setup.imports.books.get_mut(&app) {
-                b.quality = !b.quality;
-            }
-        },
-    ));
+    let mut body = stack().child(switch(l, "profiles", &format!("Use {} preferences", app.name()), "", b.quality, move |m| {
+        if let Some(b) = m.setup.imports.books.get_mut(&app) {
+            b.quality = !b.quality;
+        }
+    }));
+    body = body.child(review::quality(app, b, m.setup.imports.screen).show(&m.setup.imports, l));
     if b.quality {
         let mut groups = BTreeMap::new();
         for t in b.titles() {
-            groups.entry((&t.profile, &t.warning, &t.allowed, &t.resolution)).or_insert_with(Vec::new).push(t.id);
+            groups.entry((&t.profile, &t.warnings, &t.allowed, &t.resolution)).or_insert_with(Vec::new).push(t.id);
         }
         for (i, ((profile, warning, allowed, resolution), ids)) in groups.into_iter().enumerate() {
             let name = if profile.is_empty() { "Unknown profile" } else { profile.as_str() };
             body = body.child(hair(l)).child(l.strong(format!("{name} · {}", words::count(ids.len() as i64, app.noun()))));
             if !allowed.is_empty() {
-                body = body.child(l.body(if allowed.len() == 1 {
-                    format!("{resolution} only")
-                } else {
-                    format!("{} · prefer {resolution}", allowed.join(", "))
-                }));
+                body = body.child(l.body(review::resolutions(allowed, resolution)));
             }
             if !warning.is_empty() {
+                let warning = warning.join(" · ");
                 if allowed.is_empty() {
                     body = body.child(notice(
                         l,
                         &format!("rule-{i}"),
-                        Some(warning),
+                        Some(&warning),
                         "Downloads stay paused until you choose a quality for this title.",
                     ));
                     continue;
                 }
                 let relaxed = ids.iter().all(|id| b.relaxed.contains(id));
                 body = body
-                    .child(notice(l, &format!("rule-{i}"), Some(warning), "Downloads stay paused unless you accept a simpler rule."))
+                    .child(notice(
+                        l,
+                        &format!("rule-{i}"),
+                        Some(&warning),
+                        if relaxed { "These rules won’t apply." } else { "Downloads stay paused unless you accept a simpler rule." },
+                    ))
                     .child(switch(
                         l,
                         &format!("relax-{i}"),
@@ -832,9 +857,9 @@ fn rules(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
                     ));
             }
         }
-        body = body.child(l.small("File size uses your chosen default. Automatic upgrades stay off."));
-    } else {
-        body = body.child(l.soft("These titles will use your defaults, including any fallback resolutions."));
+        body = body.child(l.small("File size uses your chosen default."));
+    } else if b.titles().any(|t| !t.warnings.is_empty()) {
+        body = body.child(notice(l, "defaults", None, "Downloads won’t pause for these rules when you use library defaults."));
     }
     panel("Quality rules", body, action(l, "Keep choices", false, m.draft.busy, |m| set_screen(m, Screen::Closed)))
 }
@@ -844,37 +869,34 @@ fn tracking(m: &Model, l: &Theme) -> Page {
         if !b.accepted || !b.tracking {
             continue;
         }
-        let active = |t: &&ImportSummary| t.monitored && !b.paused.contains(&t.id);
+        let active = |t: &&ImportSummary| b.tracked(t);
         let n = b.titles().filter(active).count();
         let here: u64 = b.titles().map(|t| t.present).sum();
         let missing: u64 = b.titles().filter(active).map(|t| t.missing).sum();
-        let picked: u64 = b.titles().filter(active).filter(|t| b.missing.contains(&t.id)).map(|t| t.missing).sum();
-        let coming: u64 = b.titles().filter(active).map(|t| t.upcoming).sum();
+        let picked = b.picked();
+        let upcoming = if app == App::Sonarr {
+            "New episodes in tracked seasons and any new seasons you follow"
+        } else {
+            "Films with a known digital or disc release date"
+        };
         let bytes = b.titles().filter(active).fold(0u64, |a, t| a.saturating_add(t.bytes));
         let partial =
             b.titles().filter(active).filter(|t| t.seasons.iter().any(|s| (!s.monitored && s.number > 0) || s.exceptions > 0)).count();
         let kind = if app == App::Sonarr { "episodes" } else { "films" };
         let mut detail = format!("{n} of {} tracked · {here} {kind} on file", b.titles().count());
         if partial > 0 {
-            detail.push_str(&format!("\n{} with selected seasons", words::count(partial as i64, "show")));
+            detail.push_str(&format!("\n{} with partial tracking", words::count(partial as i64, "show")));
         }
         let size = if bytes > 0 { format!(" · about {} for all", words::space(bytes)) } else { String::new() };
         body = body
             .child(link(l, app.name(), if app == App::Sonarr { "Review shows" } else { "Review films" }, &detail, move |m| {
                 open_titles(m, app, false)
             }))
-            .child(switch(
-                l,
-                &format!("future-{app:?}"),
-                "Follow upcoming releases",
-                &format!("{coming} upcoming {kind}"),
-                b.upcoming,
-                move |m| {
-                    if let Some(b) = m.setup.imports.books.get_mut(&app) {
-                        b.upcoming = !b.upcoming;
-                    }
-                },
-            ))
+            .child(switch(l, &format!("future-{app:?}"), "Follow upcoming releases", upcoming, b.upcoming, move |m| {
+                if let Some(b) = m.setup.imports.books.get_mut(&app) {
+                    b.upcoming = !b.upcoming;
+                }
+            }))
             .child(link(
                 l,
                 &format!("past-{app:?}"),
@@ -884,7 +906,9 @@ fn tracking(m: &Model, l: &Theme) -> Page {
             ))
             .child(hair(l));
     }
-    body = body.child(l.soft("Older releases stay off unless you select them. Unconfirmed matches and dates wait."));
+    body = body
+        .child(review::tracking(&m.setup.imports).show(&m.setup.imports, l))
+        .child(l.soft("Only selected gaps with matching dates can be requested."));
     panel(
         "Review tracking",
         body,
@@ -929,12 +953,8 @@ fn titles(l: &Theme, app: App, b: &Book, page: usize, s: &Imports) -> Page {
     }
     for &(index, t) in rows.iter().skip(page * PAGE).take(PAGE) {
         let mut label = if app == App::Radarr {
-            let mut status = film_status(t).to_owned();
-            if !t.monitored || b.paused.contains(&t.id) {
-                status.push_str(" · untracked");
-            }
-            status
-        } else if !t.monitored || b.paused.contains(&t.id) {
+            film_status(t, b.tracked(t)).to_owned()
+        } else if !b.tracked(t) {
             "Off".to_owned()
         } else {
             format!("{} missing · {} upcoming", t.missing, t.upcoming)
@@ -959,9 +979,11 @@ fn titles(l: &Theme, app: App, b: &Book, page: usize, s: &Imports) -> Page {
     };
     panel(&heading, body, action(l, "Back to tracking", false, false, |m| set_screen(m, Screen::Tracking)))
 }
-fn film_status(t: &ImportSummary) -> &'static str {
+fn film_status(t: &ImportSummary, tracked: bool) -> &'static str {
     if t.present > 0 {
-        "On file"
+        if tracked { "On file" } else { "On file · untracked" }
+    } else if !tracked {
+        "Untracked"
     } else if t.upcoming > 0 {
         "Upcoming"
     } else if t.unknown > 0 {
@@ -973,7 +995,7 @@ fn film_status(t: &ImportSummary) -> &'static str {
 fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page {
     let id = t.id;
     let status = if app == App::Radarr {
-        film_status(t).to_owned()
+        film_status(t, b.tracked(t)).to_owned()
     } else {
         format!("{} on file · {} upcoming · {} undated", t.present, t.upcoming, t.unknown)
     };
@@ -982,7 +1004,9 @@ fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page
         body = body.child(l.small(format!("Allowed · {}", t.allowed.join(", "))));
     }
     if !t.monitored {
-        body = body.child(l.strong("Untracked"));
+        if app == App::Sonarr {
+            body = body.child(l.strong("Untracked"));
+        }
     } else {
         body = body.child(switch(l, "tracking", "Keep tracking", "", !b.paused.contains(&id), move |m| {
             if let Some(b) = m.setup.imports.books.get_mut(&app) {
@@ -1002,8 +1026,11 @@ fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page
                 .child(l.small(format!("{status}{exceptions}"))),
         );
     }
+    if t.seasons.iter().any(|season| season.exceptions > 0) {
+        body = body.child(l.small("Exceptions are episodes with a different tracking choice from their season."));
+    }
     if t.monitored && !b.paused.contains(&id) {
-        if t.future && b.upcoming {
+        if t.future && !t.seasons.is_empty() && b.upcoming {
             body = body.child(switch(l, "follow", "Follow new seasons", "", !b.stop_future.contains(&id), move |m| {
                 if let Some(b) = m.setup.imports.books.get_mut(&app) {
                     toggle(&mut b.stop_future, id);
@@ -1011,7 +1038,11 @@ fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page
             }));
         }
         if t.missing > 0 {
-            let label = if app == App::Sonarr { format!("Get {} missing episodes", t.missing) } else { "Get this film".into() };
+            let label = if app == App::Sonarr {
+                format!("Get {}", words::count(t.missing as i64, "missing episode"))
+            } else {
+                "Get this film".into()
+            };
             let space = if t.bytes > 0 { format!("About {}", words::space(t.bytes)) } else { "Already released".into() };
             body = body.child(switch(l, "missing", &label, &space, b.missing.contains(&id), move |m| {
                 if let Some(b) = m.setup.imports.books.get_mut(&app) {
@@ -1020,8 +1051,8 @@ fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page
             }));
         }
     }
-    if b.quality && !t.warning.is_empty() && !b.relaxed.contains(&t.id) {
-        body = body.child(notice(l, "hold", Some("Downloads paused"), &t.warning));
+    if b.held(t) {
+        body = body.child(notice(l, "hold", Some("Downloads paused"), &t.warnings.join(" · ")));
     }
     panel(&t.name, body, action(l, "Keep selection", false, false, move |m| set_screen(m, Screen::Titles(app, page))))
 }
@@ -1036,6 +1067,7 @@ pub fn page(m: &Model, l: &Theme) -> Option<Page> {
         Screen::Downloader => links(m, l, false),
         Screen::Rules(app) => rules(m, l, app, book(app)?),
         Screen::Tracking => tracking(m, l),
+        Screen::Review => review::overview(s, l),
         Screen::Titles(app, n) => titles(l, app, book(app)?, n, s),
         Screen::Detail(app, i, n) => detail(l, app, book(app)?, book(app)?.preview.titles.get(i)?, n),
     };
@@ -1049,8 +1081,9 @@ pub fn page(m: &Model, l: &Theme) -> Option<Page> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn example(m: &mut Model, screen: Screen) {
     let mut p: ImportPreview = serde_json::from_str(include_str!("../../../../contract/import.json")).unwrap();
-    if matches!(screen, Screen::Rules(App::Radarr) | Screen::Titles(App::Radarr, _)) {
+    if matches!(screen, Screen::Library(App::Radarr) | Screen::Rules(App::Radarr) | Screen::Titles(App::Radarr, _)) {
         let mut films = p.clone();
+        films.roots = vec!["/media/films".into(), "/archive".into()];
         films.titles = ["SD", "720p", "1080p", "4K"]
             .into_iter()
             .enumerate()
@@ -1058,7 +1091,9 @@ pub fn example(m: &mut Model, screen: Screen) {
                 let mut t = p.titles[0].clone();
                 t.id = i as u64 + 1;
                 t.name = ["Marrow & Tin", "The Quiet Engine", "Children of the Ice Factory", "Last Light"][i].into();
+                t.root = films.roots[usize::from(i == 3 && screen == Screen::Library(App::Radarr))].clone();
                 t.seasons.clear();
+                t.monitored = i != 1;
                 t.future = false;
                 t.present = 1;
                 t.upcoming = 0;
@@ -1067,7 +1102,8 @@ pub fn example(m: &mut Model, screen: Screen) {
                 t.resolution = r.into();
                 t.allowed = vec![r.into()];
                 t.profile = ["Archive", "Compact", "HD", "Cinema"][i].into();
-                t.warning.clear();
+                t.warnings.clear();
+                t.tagged = false;
                 t
             })
             .collect();
@@ -1078,12 +1114,22 @@ pub fn example(m: &mut Model, screen: Screen) {
     let mut tv = Book::new(p.clone(), App::Sonarr);
     tv.accepted = true;
     tv.links[0].selected = true;
+    if matches!(screen, Screen::Closed | Screen::Review) {
+        tv.links[0].confirmed = Some(Default::default());
+    }
     m.setup.imports.books.insert(App::Sonarr, tv);
+    p.omissions[0].kind = "site".into();
     p.links[0].part = "newznab".into();
     p.links[0].name = "Northern Lights".into();
     p.links[0].category.clear();
     p.links[0].address = "http://media.example:9696/1".into();
-    let sites = Book::new(p, App::Prowlarr);
+    let mut sites = Book::new(p, App::Prowlarr);
+    if matches!(screen, Screen::Closed | Screen::Review) {
+        sites.links[0].confirmed = Some(Default::default());
+    }
     m.setup.imports.books.insert(App::Prowlarr, sites);
     m.setup.imports.open(screen);
+    if screen == Screen::Library(App::Radarr) {
+        m.setup.imports.expanded = Some(review::Topic::Library(App::Radarr));
+    }
 }

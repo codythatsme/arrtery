@@ -31,7 +31,9 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 - `find` accepts `app` (sonarr, radarr or prowlarr) and optionally a host in `address`. `read` accepts `app`, an `address` including any base path, and `key`. Both return `state: reading`.
 - `poll` accepts `ticket`. Wait for `ready` or `failed`. `discard` forgets a ticket, or all of this session’s previews when no ticket is provided.
-- `apply` requires dry run and a `choices` array with one entry per selected app. Each entry contains `ticket`, `root` (empty to omit the library), `local`, booleans `tracking`, `quality` and `upcoming`, title ID arrays `missing`, `paused`, `stop_future` and `relaxed`, and `links` with zero-based `index`, `address`, `key` and `folder` (empty strings for unchanged settings). It returns `state: applied` and the number skipped. Applying consumes the session’s previews.
+- `apply` requires dry run and a `choices` array with one entry per selected app. Each entry contains `ticket`, `root` (empty to omit the library), `local`, booleans `tracking`, `quality` and `upcoming`, title ID arrays `missing`, `paused`, `stop_future` and `relaxed`, and `links` with zero-based `index`, `address`, `key` and `folder` (empty strings for unchanged settings). It returns `state: applied` and `conflicts`, the number of items skipped because of conflicting identities or local choices. Applying consumes the session’s previews.
+
+A ready preview groups `omissions` by `kind` (`title`, `site` or `downloader`) and the first blocking `reason`, with a `count` for each group. Each title reports `tagged` and all detected `warnings`. Tag values and rejected records stay out of the response. A title outside the selected root is counted by the app when that choice changes.
 
 Title details show `monitor: selected` for a show following imported choices, including between seasons. Quality includes an `allowed` list of resolution labels and a `hold` reason, both empty without restrictions. Saving a new quality replaces those rules. The resolution inputs for quality are `sd`, `720p`, `1080p` and `4k`.
 

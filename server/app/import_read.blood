@@ -9,8 +9,10 @@ namespace app
     roots: Vec<str> = []
     titles: Vec<ImportSummary> = []
     links: Vec<ImportLink> = []
-    skipped: u64 = 0
+    omissions: Vec<ImportOmission> = []
+    conflicts: u64 = 0
 }
+@derive(std.Json) struct ImportOmission { kind: str, reason: str, count: u64 }
 @derive(std.Json) struct ImportSummary {
     id: u64
     name: str
@@ -26,7 +28,8 @@ namespace app
     profile: str = ""
     resolution: str = ""
     allowed: Vec<str> = []
-    warning: str = ""
+    warnings: Vec<str> = []
+    tagged: bool = false
 }
 @derive(std.Json) struct ImportSeason { number: u32, monitored: bool, episodes: u64 = 0, exceptions: u64 = 0 }
 @derive(std.Json) struct ImportLink { part: str, address: str, name: str, user: str = "", needs_key: bool = false, category: str = "" }
@@ -35,6 +38,21 @@ struct Imported {
     preview: ImportPreview = ImportPreview {}
     shows: Vec<store.ImportTitle> = []
     links: Vec<store.ImportConnection> = []
+}
+
+/// Count the first reason an item cannot be offered. Never include fields from a rejected item.
+fn Imported.skip(mut a: Imported, kind: str, reason: str) -> () {
+    for item in mut a.preview.omissions {
+        if item.kind == kind && item.reason == reason {
+            item.count += 1
+            return
+        }
+    }
+    a.preview.omissions.push(ImportOmission { kind: kind.clone(), reason: reason.clone(), count: 1 })
+}
+
+fn ImportSummary.warn(mut row: ImportSummary, reason: str) -> () {
+    if !row.warnings.contains(reason) { row.warnings.push(reason.clone()) }
 }
 
 struct SourceApp { app: str, address: str, key: str }
@@ -92,11 +110,11 @@ fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
         if items.is_empty() { items.push(group.clone()) }
         for item in items {
             let .Some(q) = item.get_view("quality") else {
-                row.warning = "Unknown quality"
+                row.warn("Unknown quality")
                 continue
             }
             let .Some(resolution) = import_resolution(field_n(q, "resolution")) else {
-                row.warning = "Unknown resolution"
+                row.warn("Unknown resolution")
                 continue
             }
             let source = std.text.lower(field_text(q, "source"))
@@ -106,14 +124,14 @@ fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
             if !row.allowed.contains(resolution.text()) { row.allowed.push(resolution.text()) }
         }
     }
-    if field_on(p, "upgradeAllowed") && field_n(p, "cutoff") != 0 { row.warning = "Upgrade cutoff" }
-    if row.allowed.is_empty() { row.warning = "No matching quality" }
-    else if web { row.warning = "WEB releases only" }
-    else if sources.len() == 1 && !sources.contains("") { row.warning = "Restricted release source" }
+    if field_on(p, "upgradeAllowed") && field_n(p, "cutoff") != 0 { row.warn("Upgrade cutoff") }
+    if row.allowed.is_empty() { row.warn("No matching quality") }
+    else if web { row.warn("WEB releases only") }
+    else if sources.len() == 1 && !sources.contains("") { row.warn("Restricted release source") }
     if field_n(p, "minFormatScore") > 0 || field_list(p, "formatItems").any({ i => !((field_text(i, "score")) is "" | "0") }) {
-        row.warning = if web && !row.allowed.is_empty() { "WEB only and custom format rules" } else { "Custom format rules" }
+        row.warn("Custom format rules")
     }
-    if p.get_view("language") is .Some(l) && !(field_text(l, "name") is "" | "Original" | "Any") { row.warning = "Language requirement" }
+    if p.get_view("language") is .Some(l) && !(field_text(l, "name") is "" | "Original" | "Any") { row.warn("Language requirement") }
 }
 
 fn past(day: str, now: u64) -> bool {
@@ -135,15 +153,18 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
     let imdb = field_text(v, "imdbId")
     if imdb.starts_with("tt") && imdb.len() < 24 && imdb.len() > 2 && std.text.skip_bytes(imdb, 2, { c => std.text.is_ascii_digit(c) }) == imdb.len() { ids.push(arrtery.Pair { key: "imdb", value: imdb }) }
     if id == 0 || ids.is_empty() || name.trim().is_empty() || !one_line(name) || name.len() > 500 || root.is_empty() || !result.preview.roots.contains(root) {
-        result.preview.skipped += 1
+        let why = if ids.is_empty() { "Missing identifier" }
+            else if root.is_empty() || !result.preview.roots.contains(root) { "Unknown folder" }
+            else { "Invalid title" }
+        result.skip("title", why)
         return
     }
     let monitored = field_on(v, "monitored")
     let future = kind == .Show && monitored && field_text(v, "monitorNewItems") == "all"
-    let row = ImportSummary { id, name: name.clone(), root, monitored, future }
+    let row = ImportSummary { id, name: name.clone(), root, monitored, future, tagged: !field_list(v, "tags").is_empty() }
     let profile = field_n(v, "qualityProfileId")
     if profiles.find({ p => field_n(p, "id") == profile }) is .Some(p) { import_profile(p, mut row) }
-    else { row.warning = "Profile not found" }
+    else { row.warn("Profile not found") }
     let s = store.Selection { since: now, follow: monitored, future, missing: false, known: [], seasons: [], episodes: [] }
     if kind == .Film {
         let present = field_on(v, "hasFile") || field_n(v, "movieFileId") > 0
@@ -157,7 +178,11 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
             else { row.upcoming = 1 }
         }
         s.follow = row.upcoming == 1 && v.get_view("hasFile") is .Some(_)
-        if monitored && !present && field_text(v, "minimumAvailability") != "released" { row.warning = "Different release date rule" }
+        if monitored && !present {
+            let rule = field_text(v, "minimumAvailability")
+            if rule.is_empty() { row.warn("Unknown release date rule") }
+            else if rule != "released" { row.warn("Different release date rule") }
+        }
     } else {
         for season in field_list(v, "seasons") {
             let n = field_n(season, "seasonNumber")
@@ -195,7 +220,7 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
     let year = field_n(v, "year")
     let title = store.NewTitle { kind, lead: catalogue_of(kind), name, ids, year: if year >= 1800 && year < 10000 { .Some(year.to_u32()) } else { .None } }
     let choice: Option<core.Choice> = if core.Resolution.from_text(row.resolution) is .Some(resolution) { .Some(core.Choice { resolution, size: .Standard }) } else { .None }
-    result.shows.push(store.ImportTitle { name: title, selection: .Some(s), choice, allowed: row.allowed.clone(), hold: row.warning.clone() })
+    result.shows.push(store.ImportTitle { name: title, selection: .Some(s), choice, allowed: row.allowed.clone(), hold: std.text.join(row.warnings, " · ") })
     result.preview.titles.push(row)
 }
 
@@ -209,8 +234,8 @@ fn import_field(v: std.json.Value, name: str) -> str {
     ""
 }
 fn Imported.link(mut a: Imported, l: ImportLink, secret: str) -> () {
-    if !one_line(l.name) || l.name.len() > 160 || !one_line(l.user) || l.user.len() > 128 {
-        a.preview.skipped += 1
+    if l.name.trim().is_empty() || !one_line(l.name) || l.name.len() > 160 || !one_line(l.user) || l.user.len() > 128 {
+        a.skip(if l.part is "newznab" | "torznab" { "site" } else { "downloader" }, "Invalid name or account")
         return
     }
     let settings: Map<str, str> = Map.new()
@@ -225,20 +250,20 @@ fn Imported.link(mut a: Imported, l: ImportLink, secret: str) -> () {
 fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, profiles: Vec<std.json.Value>) -> () {
     for v in sites {
         if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
-            a.preview.skipped += 1
+            a.skip("site", if !field_on(v, "enable") { "Disabled" } else { "Tagged" })
             continue
         }
         let id = field_n(v, "id")
         let profile = field_n(v, "appProfileId")
         if id == 0 || !profiles.any({ p => field_n(p, "id") == profile && field_on(p, "enableRss") && field_on(p, "enableAutomaticSearch") && field_on(p, "enableInteractiveSearch") }) {
-            a.preview.skipped += 1
+            a.skip("site", if id == 0 { "Missing identifier" } else { "Restricted or unknown search profile" })
             continue
         }
         let part = match field_text(v, "protocol") {
             "usenet" => "newznab"
             "torrent" => "torznab"
             _ => {
-                a.preview.skipped += 1
+                a.skip("site", "Unsupported protocol")
                 continue
             }
         }
@@ -248,7 +273,7 @@ fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, pro
 fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>) -> () {
     for v in clients {
         if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
-            a.preview.skipped += 1
+            a.skip("downloader", if !field_on(v, "enable") { "Disabled" } else { "Tagged" })
             continue
         }
         let part = match std.text.lower(field_text(v, "implementation")) {
@@ -256,7 +281,7 @@ fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>) -> () {
             "qbittorrent" => "qbittorrent"
             "transmission" => "transmission"
             _ => {
-                a.preview.skipped += 1
+                a.skip("downloader", "Unsupported downloader")
                 continue
             }
         }
@@ -265,22 +290,22 @@ fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>) -> () {
         let base = import_field(v, "urlBase")
         let scheme = if import_field(v, "useSsl") is "true" | "1" { "https" } else { "http" }
         if host.is_empty() || host.contains("/") || port < 1 || port > 65535 || (!base.is_empty() && !base.starts_with("/")) {
-            a.preview.skipped += 1
+            a.skip("downloader", "Invalid address")
             continue
         }
         let .Some(address) = source_address("$scheme://$host:$port$base") else {
-            a.preview.skipped += 1
+            a.skip("downloader", "Invalid address")
             continue
         }
         let user = if part == "sabnzbd" { "" } else { import_field(v, "username") }
         if part == "qbittorrent" && user.is_empty() {
-            a.preview.skipped += 1
+            a.skip("downloader", "Missing username")
             continue
         }
         let secret = import_field(v, if part == "sabnzbd" { "apiKey" } else { "password" })
         let category = if part == "transmission" { "" } else { "arrtery" }
         if import_field(v, "tvCategory") == "arrtery" || import_field(v, "movieCategory") == "arrtery" {
-            a.preview.skipped += 1
+            a.skip("downloader", "Already uses the arrtery category")
             continue
         }
         a.link(ImportLink { part, name: field_text(v, "name"), address, user, category }, secret)
