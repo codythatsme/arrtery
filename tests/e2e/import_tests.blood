@@ -62,6 +62,20 @@ test "import previews are private, dry run is required and individual quality su
     no_strangers()
 } }
 
+test "import tags reuse local names when tracking and quality are off" { provide { TestEnv.Set } {
+    library()
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = choose_folders()
+    let _ = post("/api/tags", "{name: FAMILY}")
+    let p = read_setup_preview("sonarr")
+    let choose = import_choice(p, tv(), "[]").replace("tracking: true", "tracking: false").replace("quality: true", "quality: false")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$choose]}")
+    let show = title("The Moth Department")
+    if show.rows("tags", "name") != ["FAMILY", "Rainy days"] { wrong("The show lost tags or replaced a local name") }
+    if show.text("monitor") != "none" || show.is("quality/own") { wrong("Importing tags also imported tracking or quality") }
+    no_strangers()
+} }
+
 fn gaps_wanted() -> Vec<str> needs { Effects } {
     let wanted: Vec<str> = []
     for (name, u) in units_in(title("The Moth Department")) {
