@@ -351,7 +351,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.connections(bits[1:], ask)
         if bits == ["quality"]:
             if way == "PUT":
-                w.quality.update(tv=ask["tv"], films=ask["films"])
+                held = w.quality["holds"]
+                if ask.get("resume_scores"):
+                    if ask["resume_scores"] != held["shows"] + held["films"]:
+                        return self.refuse(409, "changed", "Reload Quality and review the new counts.")
+                    held.update(shows=0, films=0)
+                w.quality.update(tv=ask["tv"], films=ask["films"], exclude=ask.get("exclude", w.quality["exclude"]))
             return self.json(w.quality)
         if bits == ["languages"]:
             if way == "PUT":

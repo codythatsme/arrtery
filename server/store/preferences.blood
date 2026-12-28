@@ -37,8 +37,32 @@ pub fn quality() -> core.Quality needs { native.Db } fails { native.DbError } {
     let .Some(k) = kept<QualityText>("quality")? else { return core.Quality.default() }
     core.Quality { shows: k.shows.read()?, films: k.films.read()? }
 }
-pub fn set_quality(q: core.Quality) needs { native.Db } fails { native.DbError } {
-    set("quality", std.json.encode(QualityText { shows: ChoiceText.of(q.shows), films: ChoiceText.of(q.films) }))?
+@derive(std.Json, Eq, Show) pub struct Exclusions { full_disc: bool, remux: bool, three_d: bool }
+pub fn exclusions() -> Exclusions needs { native.Db } fails { native.DbError } {
+    kept<Exclusions>("excluded formats")? ?? Exclusions { full_disc: false, remux: false, three_d: false }
+}
+pub fn Exclusions.formats(e: Exclusions) -> core.Formats { core.Formats { full_disc: e.full_disc, remux: e.remux, three_d: e.three_d } }
+
+pub const SCORE_RULES: str = "Custom format rules"
+fn scores_only() -> sql.Query { sql"removed IS NULL AND hold = $SCORE_RULES AND resolution IS NOT NULL AND allowed <> ''" }
+@derive(std.Json, sql.Row, Eq, Show) pub struct QualityHolds { shows: u64, films: u64, other: u64 }
+pub fn quality_holds() -> QualityHolds needs { native.Db } fails { native.DbError } {
+    native.one<QualityHolds>(sql"SELECT count(CASE WHEN kind = 'show' AND (${scores_only()}) THEN 1 END) AS shows,
+        count(CASE WHEN kind = 'film' AND (${scores_only()}) THEN 1 END) AS films,
+        count(CASE WHEN NOT (${scores_only()}) THEN 1 END) AS other FROM title WHERE removed IS NULL AND hold <> ''")?
+}
+
+/// Save the filters and the owner's explicit decision together. Never lift a pause for another rule.
+pub fn set_quality(q: core.Quality, exclude: Option<Exclusions>, resume_scores: u64) -> bool needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if resume_scores > 0 {
+            if tx.value<u64>(sql"SELECT count(*) FROM title WHERE ${scores_only()}")? != resume_scores { return false }
+            tx.run(sql"UPDATE title SET hold = '', changed = changed + 1 WHERE ${scores_only()}")?
+        }
+        set_within(mut tx, "quality", std.json.encode(QualityText { shows: ChoiceText.of(q.shows), films: ChoiceText.of(q.films) }))?
+        if exclude is .Some(e) { set_within(mut tx, "excluded formats", std.json.encode(e))? }
+        true
+    }?
 }
 priv fn ChoiceText.of(c: core.Choice) -> ChoiceText { ChoiceText { resolution: c.resolution.text(), size: c.size.text() } }
 priv fn ChoiceText.read(c: ChoiceText) -> core.Choice fails { native.DbError } {

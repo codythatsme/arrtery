@@ -133,7 +133,11 @@ answers! {
     Passed { passed: bool, settings: Option<Settings>, choices: Vec<Earned> }
     Earned { name: String, settings: Settings }
 
-    Quality { tv: Choice, films: Choice, choices: Vec<Weighed> }
+    Quality { tv: Choice, films: Choice, choices: Vec<Weighed>, exclude: Exclusions, holds: QualityHolds }
+    #[derive(Copy, Default)]
+    Exclusions { full_disc: bool, remux: bool, three_d: bool }
+    #[derive(Copy)]
+    QualityHolds { shows: u64, films: u64, other: u64 }
     #[derive(Copy)]
     Choice { resolution: Resolution, size: Size }
     #[derive(Copy)]

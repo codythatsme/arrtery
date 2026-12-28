@@ -1,8 +1,8 @@
 /// What the owner likes: how sharp and how large, which languages, and the few things off to one side.
 namespace app
 
-@derive(std.Json, Eq, Show) struct QualitySaid { tv: ChoiceOf, films: ChoiceOf, choices: Vec<Weighed> }
-@derive(std.Json, Eq, Show) struct QualityTyped { tv: ChoiceOf, films: ChoiceOf }
+@derive(std.Json, Eq, Show) struct QualitySaid { tv: ChoiceOf, films: ChoiceOf, choices: Vec<Weighed>, exclude: store.Exclusions, holds: store.QualityHolds }
+@derive(std.Json, Eq, Show) struct QualityTyped { tv: ChoiceOf, films: ChoiceOf, exclude: Option<store.Exclusions>, resume_scores: Option<u64> }
 @derive(std.Json, Eq, Show) struct ChoiceOf { resolution: str, size: str }
 @derive(std.Json, Eq, Show) struct Weighed { resolution: str, size: str, gb_per_hour: std.json.Number }
 
@@ -26,14 +26,17 @@ pub fn quality() -> http.Response needs { native.Db } fails { native.DbError } {
     for (word, resolution) in RESOLUTIONS {
         for size in [core.Size.Small, .Standard, .Best] { choices.push(Weighed { resolution: word.clone(), size: size.text(), gb_per_hour: in_gb(core.mb_per_hour(resolution, size)) }) }
     }
-    answer(QualitySaid { tv: ChoiceOf.of(q.shows), films: ChoiceOf.of(q.films), choices })
+    answer(QualitySaid { tv: ChoiceOf.of(q.shows), films: ChoiceOf.of(q.films), choices, exclude: store.exclusions()?, holds: store.quality_holds()? })
 }
 pub fn set_quality(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
     let b = body_of<QualityTyped>(req)?
-    store.set_quality(core.Quality { shows: b.tv.read("tv")?, films: b.films.read("films")? })?
+    let resume = b.resume_scores ?? 0
+    if !store.set_quality(core.Quality { shows: b.tv.read("tv")?, films: b.films.read("films")? }, b.exclude, resume)? {
+        fail ApiError { status: 409, code: "changed", said: "The paused titles changed. Reload Quality and review the new counts." }
+    }
     // What would not do before may do now. The same goes for everything else that decides between copies.
     store.look_again_since(0)?
-    ChangeFeed.changed(["quality"])
+    if resume > 0 { ChangeFeed.changed(["quality", "titles", "overview", "requests", "downloads"]) } else { ChangeFeed.changed(["quality"]) }
     quality()?
 }
 

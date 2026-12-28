@@ -238,14 +238,9 @@ pub fn corner(m: &Model, l: &Theme, now: i64, corner: Corner) -> El {
             ask: "Quality".into(),
             why: "New downloads only".into(),
             body: choices::quality(m, l),
-            main: Some(save(
-                l,
-                m,
-                m.draft.quality.is_some_and(|new| m.quality.value.as_ref().is_some_and(|q| new != (q.tv, q.films))),
-                |m, _| {
-                    m.keep_quality(saved);
-                },
-            )),
+            main: Some(save(l, m, m.quality_changed(), |m, _| {
+                m.keep_quality(saved);
+            })),
             skip: None,
         },
         Corner::Languages => taste::languages(m, l),
@@ -342,6 +337,17 @@ fn steps<'a>(m: &'a Model, all: &[Piece<'a>]) -> Vec<Step<'a>> {
             let gb = gb_of(q, c).map(|gb| format!(" · {}", words::an_hour(gb))).unwrap_or_default();
             choose.push(Line { to: Corner::Quality, name: kind.into(), second: format!("{}{gb}", look_and_size(c)), problem: None });
         }
+        let paused = q.holds.shows + q.holds.films;
+        let second = if paused > 0 {
+            format!("Unsupported scores · {} paused", words::thousands(paused as i64))
+        } else {
+            [(q.exclude.full_disc, "Full discs"), (q.exclude.remux, "Remuxes"), (q.exclude.three_d, "3D releases")]
+                .into_iter()
+                .filter_map(|(on, label)| on.then_some(label))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        choose.push(Line { to: Corner::Quality, name: "Release exclusions".into(), second, problem: None });
         let second = m.advanced.value.as_ref().map_or_else(String::new, taste::in_short);
         choose.push(Line { to: Corner::Advanced, name: "More rules".into(), second, problem: None });
     }

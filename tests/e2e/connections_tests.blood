@@ -549,13 +549,19 @@ test "a site is not asked again and again" { provide { TestEnv.Set } {
 
 // ---- what somebody likes
 
-test "quality" { provide { TestEnv.Set } {
+test "quality saves release exclusions across restarts" { provide { TestEnv.Set } {
     nothing_connected()
     let q = get("/api/quality")
     assert q.show("tv/resolution | tv/size | films/resolution | films/size") == "1080p | standard | 1080p | standard"
     assert q.at("choices") == example("quality.json", []).at("choices")
     let tv = "tv: {resolution: '720p', size: small}"
-    let got = put("/api/quality", "{$tv, films: {resolution: '4k', size: best}}")
+    assert q.at("exclude") == example("quality.json", []).at("exclude")
+    assert q.at("holds") == example("quality.json", []).at("holds")
+    let body = "$tv, films: {resolution: '4k', size: best}, exclude: {full_disc: true, remux: false, three_d: true}"
+    let _ = refused(409, "PUT", "/api/quality", "{$body, resume_scores: 1}")
+    assert get("/api/quality") == q
+    let got = put("/api/quality", "{$body, resume_scores: 0}")
+    assert got.show("exclude/full_disc | exclude/remux | exclude/three_d") == "true | false | true"
     assert got.show("tv/resolution | tv/size | films/resolution | films/size") == "720p | small | 4k | best"
     for bad in ["{resolution: '8k', size: best}", "{resolution: '4k', size: huge}", "{resolution: SD, size: best}"] { assert refused(400, "PUT", "/api/quality", "{$tv, films: $bad}").text("field") == "films" }
     let _ = refused(400, "PUT", "/api/quality", "{$tv}")

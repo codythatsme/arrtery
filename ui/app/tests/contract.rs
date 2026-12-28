@@ -225,7 +225,7 @@ fn every_question_is_asked_as_agreed() {
         asks::set_address("https://arrtery.example", true).raw,
         asks::set_address("", false).raw,
         asks::quality().raw,
-        asks::set_quality(tv, films).raw,
+        asks::set_quality(tv, films, Exclusions { full_disc: true, ..Exclusions::default() }, 0).raw,
         asks::languages().raw,
         asks::set_languages(&languages).raw,
         asks::outlook(&languages.subtitles, languages.foreign).raw,
