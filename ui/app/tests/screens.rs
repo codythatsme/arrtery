@@ -772,12 +772,15 @@ fn import_screen(name: &str) -> Runtime<Model> {
 #[test]
 fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_folder_counts() {
     let mut rt = import_screen("import-library");
+    see(&rt, "Importing");
+    see(&rt, "Not importing");
+    see(&rt, "Harbour Lights");
     see(&rt, "Tags on 1 show");
     assert!(!sees(&rt, "downloader") && !sees(&rt, "blocklists"));
-    press_starting(&mut rt, "button", "Not imported");
-    see(&rt, "Also excluded if configured");
+    press(&mut rt, "button", "Other settings left in Sonarr");
+    see(&rt, "Excluded if configured");
     see(&rt, "blocklists");
-    press_starting(&mut rt, "button", "Not imported");
+    press(&mut rt, "button", "Other settings left in Sonarr");
     assert!(!sees(&rt, "blocklists"));
     press(&mut rt, "radio", "Skip tracking");
     see(&rt, "Tracking off");
@@ -798,7 +801,8 @@ fn import_shows_each_quality_rule_and_changes_the_pause_only_for_the_selected_pr
     see(&rt, "Minimum score · 50");
     see(&rt, "Dual audio · 100");
     see(&rt, "Hardcoded subtitles · -500");
-    see(&rt, "WEB releases only · Custom format rules");
+    see(&rt, "WEB releases only");
+    see(&rt, "Custom format rules");
     see(&rt, "Downloads paused for 1 show");
     press_starting(&mut rt, "switch", "Use resolution only");
     assert!(!sees(&rt, "Downloads paused for"));
@@ -857,21 +861,40 @@ fn import_sites_sends_only_the_missing_site_key_with_its_preview_index() {
 #[test]
 fn import_keeps_disabled_sites_separate_from_unticked_sites_and_downloader_settings() {
     let mut rt = import_screen("import-sites");
-    see(&rt, "1 site · Disabled");
-    see(&rt, "Direct addresses and site API keys");
-    see(&rt, "Northern Lights API key");
-    assert!(disabled(&rt, "Use 1 site"));
-    type_into(&mut rt, "secret-link-Prowlarr-0", "example");
-    assert!(!disabled(&rt, "Use 1 site"));
+    see(&rt, "6 sites from Prowlarr");
+    see(&rt, "Direct site addresses and API keys");
+    for label in ["Northern Lights", "Paper Kite", "Tidepool", "Ember Bay", "Reel Garden", "Cedar NZB", "Disabled in Prowlarr"] {
+        see(&rt, label);
+    }
+    assert_eq!(rt.elements().iter().filter(|e| e.text.as_deref() == Some("Arrtery can’t search these sites directly")).count(), 1);
+    assert!(!sees(&rt, "Not selected"));
+    press(&mut rt, "button", "Edit selection");
     press_starting(&mut rt, "switch", "Northern Lights");
+    press(&mut rt, "button", "Done");
+    see(&rt, "Not selected");
+    see(&rt, "Disabled in Prowlarr");
+    see(&rt, "Use 2 sites");
+    assert!(!sees(&rt, "Cookies"));
+    press(&mut rt, "button", "Other settings left in Prowlarr");
+    see(&rt, "Cookies and proxy settings");
+    let mut rt = import_screen("import-sites-edit");
+    see(&rt, "Northern Lights API key");
+    assert!(disabled(&rt, "Use 2 sites"));
+    type_into(&mut rt, "secret-link-Prowlarr-0", "example");
+    assert!(!disabled(&rt, "Use 2 sites"));
+    press_starting(&mut rt, "switch", "Northern Lights");
+    press_starting(&mut rt, "switch", "Paper Kite");
+    press(&mut rt, "button", "Done");
     see(&rt, "No sites selected");
-    see(&rt, "1 site left off");
-    see(&rt, "1 site · Disabled");
+    see(&rt, "Not selected");
+    assert!(disabled(&rt, "Use 0 sites"));
     assert!(!sees(&rt, "Northern Lights API key"));
     let mut rt = import_screen("import-downloader");
-    see(&rt, "1 downloader in Sonarr · Disabled");
+    see(&rt, "Disabled in Sonarr");
+    see(&rt, "Harbour Queue");
     see(&rt, "saved API key");
-    assert!(!sees(&rt, "1 site"));
+    assert!(!sees(&rt, "Cedar NZB"));
+    press(&mut rt, "button", "Edit selection");
     type_into(&mut rt, "host-link-Sonarr-0", "media.example");
     see(&rt, "New address, new API key");
     assert!(!sees(&rt, "saved API key"));
@@ -897,9 +920,13 @@ fn import_details_follow_tracking_choices_and_exclude_unconfirmed_connections() 
     let mut rt = import_screen("import-ready");
     press_starting(&mut rt, "button", "Import details");
     see(&rt, "Northern Lights");
+    see(&rt, "Ember Bay");
+    see(&rt, "Disabled in Prowlarr");
+    see(&rt, "Harbour Queue");
+    assert!(!sees(&rt, "Edit selection"));
     see(&rt, "Direct search sites");
     see(&rt, "SABnzbd from Sonarr");
-    see(&rt, "1 show · 1080p only");
+    see(&rt, "1080p only");
     see(&rt, "Downloads paused for 1 show");
 }
 
@@ -930,4 +957,74 @@ fn import_discards_a_hidden_replacement_when_the_downloader_returns_to_its_origi
     assert_eq!(import_actions(&stage), ["find", "discard", "read", "apply"]);
     let link = &applies.last().unwrap().body.as_ref().unwrap()["choices"][0]["links"][0];
     assert!(link["address"] == "" && link["key"] == "");
+}
+
+#[test]
+fn import_pages_large_libraries_and_skipped_names_without_changing_the_selection() {
+    let mut preview = example("import.json");
+    preview["titles"] = (1..=28)
+        .map(|id| {
+            let mut title = preview["titles"][0].clone();
+            title["name"] = format!("Voyage {id}").into();
+            title["id"] = id.into();
+            title
+        })
+        .collect();
+    preview["omissions"] = serde_json::json!([{"kind":"title","reason":"Missing identifier",
+        "names":["Garden","Mountain","Wind","Twilight","Breeze","Short","Long"]}]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/setup/import", Says::Body(200, preview.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Import from Sonarr");
+    type_into(&mut rt, "address", "media.example:8989");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    see(&rt, "Voyage 6");
+    assert!(!sees(&rt, "Voyage 7"));
+    press(&mut rt, "button", "View all 28");
+    see(&rt, "Voyage 25");
+    press(&mut rt, "button", "Next");
+    see(&rt, "Voyage 28");
+    see(&rt, "26–28 of 28");
+    press(&mut rt, "button", "Previous");
+    see(&rt, "Voyage 25");
+    press(&mut rt, "button", "Show fewer");
+    see(&rt, "Missing identifier");
+    assert!(!sees(&rt, "Long"));
+    press(&mut rt, "button", "View all 7");
+    see(&rt, "Long");
+    see(&rt, "Use 28 shows");
+}
+
+#[test]
+fn import_explains_every_skipped_site_even_when_none_can_transfer() {
+    let mut preview = example("import.json");
+    preview["links"] = serde_json::json!([]);
+    preview["omissions"] = serde_json::json!([
+        {"kind":"site","reason":"Arrtery can’t search these sites directly","names":["Tide"]},
+        {"kind":"site","reason":"Disabled","names":["Cedar NZB"]},
+    ]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Source, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/setup/import", Says::Body(200, preview.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Import from Prowlarr");
+    type_into(&mut rt, "address", "media.example:9696");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    see(&rt, "2 sites from Prowlarr");
+    see(&rt, "Arrtery can’t search this site directly");
+    see(&rt, "Tide");
+    see(&rt, "Disabled in Prowlarr");
+    see(&rt, "Cedar NZB");
+    assert!(!sees(&rt, "Edit selection") && !sees(&rt, "Use 0 sites"));
+    press(&mut rt, "button", "Set up manually");
+    assert_eq!(import_actions(&stage).last().unwrap(), "discard");
+    see(&rt, "Import from Prowlarr");
+    assert!(!rt.state.setup.imports.any());
 }

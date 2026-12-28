@@ -1,4 +1,4 @@
-//! Describe the current choices using only the preview. A missing setting need not be a default.
+//! Keep what the source actually reported apart from settings it might have.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -11,54 +11,150 @@ pub(super) enum Topic {
     Tracking,
 }
 
-pub(super) struct Review {
-    topic: Topic,
-    included: String,
-    omitted: Vec<String>,
-    extra: &'static str,
+fn source(topic: Topic) -> &'static str {
+    match topic {
+        Topic::Library(a) | Topic::Quality(a) | Topic::Profile(a, _) => a.name(),
+        Topic::Sites => "Prowlarr",
+        Topic::Downloader | Topic::Tracking => "the source apps",
+    }
 }
 
-impl Review {
-    fn new(topic: Topic, included: impl Into<String>, extra: &'static str) -> Self {
-        Self { topic, included: included.into(), omitted: Vec::new(), extra }
-    }
+pub(super) fn card(l: &Theme, title: &str, count: Option<usize>, action: Option<El>) -> El {
+    let head = row()
+        .w_full()
+        .items_center()
+        .gap(8.)
+        .child(row().items_center().gap(8.).grow(1.).shrink().child(l.heading(title).shrink()).child_if(
+            count.map(|n| row().radius(12.).fill(l.c.ink.alpha(0.08)).px(7.).py(2.).child(l.small_strong(words::thousands(n as i64)))),
+        ))
+        .child_if(action);
+    col().w_full().px(15.).pt(12.).pb(9.).radius(14.).fill(l.c.raised).border(1., l.c.line).child(head)
+}
 
-    fn skipped(&mut self, b: &Book, kind: &str, source: Option<App>) {
-        for item in b.preview.omissions.iter().filter(|item| item.kind == kind) {
-            let count = words::count(item.count as i64, kind);
-            let origin = source.map_or(String::new(), |app| format!(" in {}", app.name()));
-            self.omitted.push(format!("{count}{origin} · {}", item.reason));
+pub(super) fn item(l: &Theme, included: bool, name: &str, detail: &str) -> El {
+    let icon = if included { sign(&icons::CHECK, 18., l.c.ink) } else { sign(&icons::EXCLUDED, 18., l.c.soft) };
+    row()
+        .w_full()
+        .py(if included { 5. } else { 4. })
+        .gap(9.)
+        .items_center()
+        .child(icon)
+        .child(l.strong(name).grow(1.).shrink())
+        .child_if((!detail.is_empty()).then(|| l.small(detail).shrink()))
+}
+
+pub(super) fn other(s: &Imports, l: &Theme, topic: Topic, settings: &[&str]) -> El {
+    let open = s.expanded == Some(topic);
+    let label = format!("Other settings left in {}", source(topic));
+    let more = row()
+        .key(format!("other-{topic:?}"))
+        .role("button")
+        .expanded(open)
+        .label(label.clone())
+        .w_full()
+        .gap(8.)
+        .py(10.)
+        .items_center()
+        .radius(8.)
+        .hover_fill(l.c.line.alpha(0.6))
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |m: &mut Model| m.setup.imports.expanded = (!open).then_some(topic))
+        .child(l.small(label).grow(1.).shrink())
+        .child(sign(&icons::ONWARD, 16., l.c.soft).icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0. }));
+    let mut body = col().w_full().child(more);
+    if open {
+        body = body.child(l.small_strong("Excluded if configured"));
+        for setting in settings {
+            body = body.child(item(l, false, setting, ""));
+        }
+    }
+    body
+}
+
+/// Show a short list first, even when an entire library belongs to one folder.
+fn names(s: &Imports, l: &Theme, topic: Topic, group: usize, entries: Vec<(&str, &str)>) -> El {
+    let mut list = col().w_full();
+    let total = entries.len();
+    let expanded = s.list.as_ref().filter(|&&(t, g, _)| t == topic && g == group);
+    let page = expanded.map_or(0, |&(_, _, p)| p.min(total.saturating_sub(1) / PAGE));
+    let start = page * PAGE;
+    let limit = if expanded.is_some() { PAGE } else { 6 };
+    if expanded.is_some() && total > PAGE {
+        list = list.child(l.small(format!("{}–{} of {}", start + 1, (start + PAGE).min(total), words::thousands(total as i64))));
+    }
+    for (i, (name, detail)) in entries.into_iter().skip(start).take(limit).enumerate() {
+        if i > 0 && group == 0 {
+            list = list.child(hair(l));
+        }
+        list = list.child(item(l, group == 0, name, detail));
+    }
+    if total > 6 {
+        let control = |label: &str, target: Option<usize>| {
+            Button::new(format!("list-{topic:?}-{group}-{label}"), label, Loud::Plain)
+                .small()
+                .go(l, move |m: &mut Model| m.setup.imports.list = target.map(|n| (topic, group, n)))
+        };
+        if expanded.is_none() {
+            list = list.child(row().child(control(&format!("View all {}", words::thousands(total as i64)), Some(0))));
+        } else {
+            let mut nav = row().items_center().child(control("Show fewer", None));
+            if page > 0 {
+                nav = nav.child(control("Previous", Some(page - 1)));
+            }
+            if start + PAGE < total {
+                nav = nav.child(control("Next", Some(page + 1)));
+            }
+            list = list.child(nav);
+        }
+    }
+    list
+}
+
+#[derive(Default)]
+pub(super) struct Skipped<'a> {
+    groups: Vec<(String, Vec<(&'a str, &'a str)>)>,
+}
+
+impl<'a> Skipped<'a> {
+    pub(super) fn add(&mut self, reason: impl Into<String>, entries: Vec<(&'a str, &'a str)>) {
+        if !entries.is_empty() {
+            self.groups.push((reason.into(), entries));
         }
     }
 
-    pub(super) fn show(self, s: &Imports, l: &Theme) -> El {
-        let topic = self.topic;
-        let open = s.expanded == Some(topic);
-        let omitted = self.omitted.join("\n");
-        let label = "Not imported";
-        let more = row()
-            .key(format!("omissions-{topic:?}"))
-            .role("button")
-            .expanded(open)
-            .label(format!("{label} {omitted}"))
-            .w_full()
-            .gap(8.)
-            .py(7.)
-            .items_center()
-            .radius(8.)
-            .hover_fill(l.c.line.alpha(0.6))
-            .focusable(true)
-            .press_on_return()
-            .on_press(move |m: &mut Model| m.setup.imports.expanded = (!open).then_some(topic))
-            .child(col().grow(1.).shrink().gap(3.).child(l.small_strong(label)).child(l.small(omitted)))
-            .child(sign(&icons::ONWARD, 16., l.c.soft).icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0. }));
-        col()
-            .w_full()
-            .gap(5.)
-            .child(l.small_strong("Importing"))
-            .child(l.small(self.included))
-            .child(more)
-            .child_if(open.then(|| col().w_full().gap(3.).child(l.small_strong("Also excluded if configured")).child(l.small(self.extra))))
+    pub(super) fn add_preview(&mut self, b: &'a Book, kind: &str, app: App) {
+        for group in b.preview.omissions.iter().filter(|g| g.kind == kind) {
+            let reason = if group.names.len() == 1 && group.reason == "Arrtery can’t search these sites directly" {
+                "Arrtery can’t search this site directly".to_owned()
+            } else if kind == "downloader" || group.reason == "Disabled" {
+                format!("{} in {}", group.reason, app.name())
+            } else {
+                group.reason.clone()
+            };
+            self.add(reason, group.names.iter().map(|name| (name.as_str(), "")).collect());
+        }
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.groups.iter().map(|(_, entries)| entries.len()).sum()
+    }
+
+    pub(super) fn show(self, s: &Imports, l: &Theme, topic: Topic, count: bool) -> Option<El> {
+        if self.groups.is_empty() {
+            return None;
+        }
+        let mut card = card(l, "Not importing", count.then(|| self.count()), None);
+        for (i, (reason, entries)) in self.groups.into_iter().enumerate() {
+            if i > 0 {
+                card = card.child(hair(l));
+            }
+            if !reason.is_empty() {
+                card = card.child(l.small(reason).pt(8.).pb(2.));
+            }
+            card = card.child(names(s, l, topic, i + 1, entries));
+        }
+        Some(card)
     }
 }
 
@@ -74,215 +170,263 @@ impl Book {
     }
 }
 
-pub(super) fn library(app: App, b: &Book) -> Review {
+pub(super) fn library(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
+    let topic = Topic::Library(app);
     let tracked = b.titles().filter(|t| b.tracked(t)).count();
     let count = b.titles().count();
-    let included = if !b.tracking {
-        "Title names and IDs · Tracking off".into()
+    let summary = if b.tracking {
+        format!("{tracked} tracked · {} untracked", count - tracked)
     } else {
-        let scope = if app == App::Sonarr { "Titles, season and episode choices" } else { "Titles and film tracking choices" };
-        format!("{tracked} tracked · {} untracked\n{scope}", count - tracked)
+        "Title names and IDs · Tracking off".into()
     };
-    let mut r = Review::new(
-        Topic::Library(app),
-        included,
-        "Import lists, blocklists and search sites. Notifications, scripts, accounts, history, subtitles and media server settings.",
-    );
-    let other = b.preview.titles.len() - count;
-    if other > 0 {
-        r.omitted.push(format!("{} in other folders", words::count(other as i64, app.noun())));
+    let included = b
+        .titles()
+        .map(|t| {
+            let detail = if !b.tracking {
+                ""
+            } else if b.tracked(t) {
+                "Tracked"
+            } else {
+                "Untracked"
+            };
+            (t.name.as_str(), detail)
+        })
+        .collect();
+    let mut yes = card(l, "Importing", Some(count), None).child(l.small(summary).pb(3.)).child(names(s, l, topic, 0, included));
+    if b.tracking && app == App::Sonarr {
+        yes = yes.child(l.small("Includes season and episode choices").pt(3.));
     }
-    r.skipped(b, "title", None);
+    let mut no = Skipped::default();
+    let outside: Vec<_> = b.preview.titles.iter().filter(|t| t.root != b.root).map(|t| (t.name.as_str(), "")).collect();
+    no.add(format!("{} in other folders", words::count(outside.len() as i64, app.noun())), outside);
+    no.add_preview(b, "title", app);
     let tagged = b.titles().filter(|t| t.tagged).count();
+    let mut settings = Vec::new();
+    let tags = format!("Tags on {}", words::count(tagged as i64, app.noun()));
     if tagged > 0 {
-        r.omitted.push(format!("Tags on {}", words::count(tagged as i64, app.noun())));
+        settings.push((tags.as_str(), ""));
     }
-    r.omitted.push("File naming and deletion rules".into());
-    r
+    if !b.tracking {
+        settings.push(("Tracking choices", ""));
+    }
+    no.add("Settings", settings);
+    col().w_full().gap(10.).child(yes).child_if(no.show(s, l, topic, tagged == 0 && b.tracking)).child(other(
+        s,
+        l,
+        topic,
+        &[
+            "File naming and deletion rules",
+            "Import lists, blocklists and search sites",
+            "Notifications, scripts and accounts",
+            "History, subtitles and media server settings",
+        ],
+    ))
 }
 
 pub(super) fn resolutions(allowed: &[String], preferred: &str) -> String {
     if allowed.len() == 1 { format!("{preferred} only") } else { format!("{} · prefer {preferred}", allowed.join(", ")) }
 }
 
-fn limits(b: &Book, app: App, assigned: usize, screen: Screen) -> String {
-    if screen == Screen::Review {
-        let mut groups = BTreeMap::new();
-        for t in b.titles().filter(|t| !t.allowed.is_empty()) {
-            *groups.entry((&t.allowed, &t.resolution)).or_insert(0) += 1;
-        }
-        if groups.len() <= 4 {
-            return groups
-                .into_iter()
-                .map(|((allowed, preferred), n)| format!("{} · {}", words::count(n, app.noun()), resolutions(allowed, preferred)))
-                .collect::<Vec<_>>()
-                .join("\n");
-        }
-    }
-    format!("Allowed and preferred resolutions for {}", words::count(assigned as i64, app.noun()))
-}
-
-pub(super) fn quality(app: App, b: &Book, screen: Screen) -> Review {
-    let assigned = b.titles().filter(|t| !t.allowed.is_empty()).count();
+pub(super) fn quality(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
+    let topic = Topic::Quality(app);
     let held = b.titles().filter(|t| b.held(t)).count();
-    let included = if !b.quality {
-        "No profiles · Library defaults apply".into()
-    } else if assigned == 0 {
-        "No matching resolutions. Downloads stay paused.".into()
+    let mut matched = BTreeMap::new();
+    let mut skipped = BTreeMap::new();
+    for t in b.titles() {
+        let profile = (profile_name(t), t.profile_id, &t.allowed, &t.resolution);
+        if b.quality && !t.allowed.is_empty() {
+            *matched.entry(profile).or_insert(0) += 1;
+        }
+        if !b.quality || !t.warnings.is_empty() {
+            let reason = if b.quality { t.warnings.as_slice() } else { &[] };
+            skipped.entry(reason).or_insert_with(BTreeMap::new).entry(profile).or_insert_with(Vec::new).push(t.id);
+        }
+    }
+    let mut yes = card(l, "Importing", Some(matched.len()), None);
+    let note = if !b.quality {
+        "Library defaults apply"
+    } else if matched.is_empty() {
+        "No matching resolutions"
     } else {
-        let mut text = limits(b, app, assigned, screen);
+        "Allowed and preferred resolutions"
+    };
+    yes = yes.child(l.small(note).pb(3.));
+    for (i, ((name, _, allowed, resolution), n)) in matched.into_iter().enumerate() {
+        if i > 0 {
+            yes = yes.child(hair(l));
+        }
+        yes = yes.child(item(l, true, name, &words::count(n, app.noun()))).child(l.small(resolutions(allowed, resolution)).pl(27.).pb(5.));
+    }
+    let mut body = col().w_full().gap(10.).child(yes);
+    if !skipped.is_empty() {
+        let mut no = card(l, "Not importing", None, None);
+        let mut i = 0;
+        for (reason, profiles) in skipped {
+            if i > 0 {
+                no = no.child(hair(l));
+            }
+            if b.quality {
+                for warning in reason {
+                    no = no.child(item(l, false, warning, ""));
+                }
+            } else {
+                no = no.child(l.small(format!("{} preferences turned off", app.name())).pt(8.));
+            }
+            for ((name, id, allowed, _), ids) in profiles {
+                let label = format!("{name} · {}", words::count(ids.len() as i64, app.noun()));
+                i += 1;
+                if !b.quality {
+                    no = no.child(item(l, false, &label, ""));
+                    continue;
+                }
+                no = no.child(l.small_strong(label).pl(27.).py(4.));
+                if let Some(profile) = b.preview.profiles.iter().find(|p| p.id == id && !p.details.is_empty()) {
+                    let topic = Topic::Profile(app, i);
+                    let open = s.expanded == Some(topic);
+                    let more = profile.details.len() > 4;
+                    if more {
+                        let label = if open { "Hide rules".to_owned() } else { format!("Show {} unmatched rules", profile.details.len()) };
+                        no = no.child(row().child(Button::new(format!("details-{app:?}-{i}"), label, Loud::Soft).small().go(
+                            l,
+                            move |m: &mut Model| {
+                                m.setup.imports.expanded = (!open).then_some(topic);
+                            },
+                        )));
+                    }
+                    if !more || open {
+                        let mut details = col().w_full().pl(27.).gap(3.).pb(6.).child(l.small_strong("Unmatched rules"));
+                        for detail in &profile.details {
+                            details = details.child(l.small(detail));
+                        }
+                        no = no.child(details);
+                    }
+                }
+                if allowed.is_empty() {
+                    no = no.child(l.small("Downloads stay paused until you choose a quality for this title.").pb(6.));
+                    continue;
+                }
+                let relaxed = ids.iter().all(|id| b.relaxed.contains(id));
+                if s.screen == Screen::Review {
+                    if relaxed {
+                        no = no.child(l.small("Using resolution only").pl(27.).pb(6.));
+                    }
+                } else {
+                    no = no.child(switch(
+                        l,
+                        &format!("relax-{i}"),
+                        "Use resolution only",
+                        if relaxed { "These rules won’t apply." } else { "Turn on to ignore these rules and allow downloads." },
+                        relaxed,
+                        move |m| {
+                            if let Some(b) = m.setup.imports.books.get_mut(&app) {
+                                for id in &ids {
+                                    if relaxed {
+                                        b.relaxed.remove(id);
+                                    } else {
+                                        b.relaxed.insert(*id);
+                                    }
+                                }
+                            }
+                        },
+                    ));
+                }
+            }
+        }
         if held > 0 {
-            text.push_str(&format!("\nDownloads paused for {}", words::count(held as i64, app.noun())));
+            no = no.child(notice(
+                l,
+                &format!("paused-{app:?}"),
+                None,
+                &format!("Downloads paused for {}", words::count(held as i64, app.noun())),
+            ));
+        } else if !b.quality && b.titles().any(|t| !t.warnings.is_empty()) {
+            no = no.child(notice(
+                l,
+                &format!("defaults-{app:?}"),
+                None,
+                "Downloads won’t pause for these rules when you use library defaults.",
+            ));
         }
-        text
-    };
-    let mut r = Review::new(
-        Topic::Quality(app),
-        included,
-        "Source rankings, editions, delay profiles, release filters, custom scores, language rules and upgrade cutoffs.",
-    );
-    if !b.quality {
-        r.omitted.push(format!("{} resolution limits", app.name()));
+        body = body.child(no);
     }
-    if !b.quality || screen == Screen::Review {
-        let warnings: BTreeSet<_> = b.titles().flat_map(|t| t.warnings.iter().map(String::as_str)).collect();
-        if !warnings.is_empty() {
-            r.omitted.push(warnings.into_iter().collect::<Vec<_>>().join(" · "));
-        }
-    }
-    r.omitted.push("Size limits and automatic upgrades".into());
-    r
+    body.child(other(
+        s,
+        l,
+        topic,
+        &[
+            "Size limits and automatic upgrades",
+            "Source rankings, editions and release filters",
+            "Custom scores, language rules and upgrade cutoffs",
+            "Delay profiles",
+        ],
+    ))
 }
 
-pub(super) fn connections(s: &Imports, sites: bool) -> Review {
-    let confirmed = s.screen == Screen::Review;
-    let mut selected = Vec::new();
-    let mut others = 0;
-    let mut r = if sites {
-        Review::new(Topic::Sites, "", "Cookies, proxy settings, site-specific filters, limits and app sync rules.")
-    } else {
-        Review::new(Topic::Downloader, "", "Remote path mappings, priorities, seeding limits and completed download handling.")
-    };
-    for (app, b) in &s.books {
-        if sites != (*app == App::Prowlarr) {
-            continue;
-        }
-        for (x, edit) in b.preview.links.iter().zip(&b.links) {
-            let on = if confirmed { edit.confirmed.is_some() } else { edit.selected };
-            if on {
-                selected.push((app, x, edit));
-            } else if sites {
-                others += 1;
-            }
-        }
-        r.skipped(b, if sites { "site" } else { "downloader" }, (!sites).then_some(*app));
-    }
-    if sites {
-        r.included = if selected.is_empty() {
-            "No sites selected".into()
-        } else {
-            let names = if confirmed {
-                words::listed(&selected.iter().map(|(_, x, _)| x.name.clone()).collect::<Vec<_>>())
-            } else {
-                words::count(selected.len() as i64, "site")
-            };
-            format!("{names} · Direct addresses and site API keys")
-        };
-        if others > 0 {
-            r.omitted.push(format!("{} left off", words::count(others, "site")));
-        }
-        r.omitted.push("Prowlarr login and routing".into());
-    } else {
-        r.included = if let Some((app, x, edit)) = selected.first() {
-            let (changed, folder) = if confirmed {
-                edit.confirmed.as_ref().map(|(address, _, folder)| (!address.is_empty(), !folder.is_empty())).unwrap_or_default()
-            } else {
-                (!edit.address.text.trim().is_empty(), !edit.folder.text.trim().is_empty())
-            };
-            let mut settings = vec![if changed { "New address" } else { "Address" }];
-            if !x.user.is_empty() {
-                settings.push("username");
-            }
-            if changed || x.needs_key {
-                settings.push(if x.part == "sabnzbd" { "new API key" } else { "new password" });
-            } else if x.part == "sabnzbd" {
-                settings.push("saved API key");
-            } else if !x.user.is_empty() {
-                settings.push("saved password");
-            }
-            if folder {
-                settings.push("finished folder");
-            }
-            if confirmed && !x.category.is_empty() {
-                settings.push("arrtery category");
-            }
-            format!("{} from {} · {}", x.name, app.name(), settings.join(", "))
-        } else {
-            "No downloader selected".into()
-        };
-        r.omitted.push("Queue, history and original categories".into());
-    }
-    r
-}
-
-pub(super) fn tracking(s: &Imports) -> Review {
-    let mut picked = 0;
-    let mut missing = 0;
-    let mut future = 0;
-    let mut exceptions = 0;
-    let mut unknown = 0;
-    let mut upcoming = Vec::new();
-    for (app, b) in &s.books {
+pub(super) fn tracking(s: &Imports, l: &Theme) -> El {
+    let mut yes = card(l, "Importing", None, None);
+    let mut no = Skipped::default();
+    for (&app, b) in &s.books {
         if !b.accepted || !b.tracking {
             continue;
         }
-        let mut coming = 0;
-        let mut tracked = false;
-        picked += b.picked();
-        for t in b.titles().filter(|t| b.tracked(t)) {
-            tracked = true;
-            coming += t.upcoming;
-            missing += t.missing;
-            unknown += t.unknown;
-            exceptions += t.seasons.iter().map(|season| season.exceptions).sum::<u64>();
-            if b.upcoming && t.future && !t.seasons.is_empty() && !b.stop_future.contains(&t.id) {
-                future += 1;
-            }
-        }
-        let kind = if *app == App::Sonarr { "episode" } else { "film" };
-        let line = if !tracked {
-            format!("No tracked {}s", app.noun())
-        } else if b.upcoming && coming > 0 {
-            words::count(coming as i64, &format!("upcoming {kind}"))
+        let tracked: Vec<_> = b.titles().filter(|t| b.tracked(t)).collect();
+        let kind = if app == App::Sonarr { "episode" } else { "film" };
+        let coming = tracked.iter().map(|t| t.upcoming).sum::<u64>();
+        if tracked.is_empty() {
+            yes = yes.child(l.small(format!("No tracked {}s in {}", app.noun(), app.name())));
         } else if b.upcoming {
-            format!("Upcoming {kind}s on")
+            let label = if coming == 0 { format!("Upcoming {kind}s on") } else { words::count(coming as i64, &format!("upcoming {kind}")) };
+            yes = yes.child(item(l, true, &label, app.name()));
         } else {
-            format!("Upcoming {kind}s off")
-        };
-        upcoming.push(line);
-        if *app == App::Sonarr {
+            yes = yes.child(item(l, true, &format!("Tracking choices for {}", words::count(tracked.len() as i64, app.noun())), app.name()));
+            no.add(format!("Upcoming {kind}s off"), tracked.iter().map(|t| (t.name.as_str(), app.name())).collect());
+        }
+        no.add(
+            format!("Tracking turned off for {}s", app.noun()),
+            b.titles().filter(|t| t.monitored && b.paused.contains(&t.id)).map(|t| (t.name.as_str(), app.name())).collect(),
+        );
+        if app == App::Sonarr {
+            let future =
+                tracked.iter().filter(|t| b.upcoming && t.future && !t.seasons.is_empty() && !b.stop_future.contains(&t.id)).count();
+            let exceptions = tracked.iter().flat_map(|t| &t.seasons).map(|season| season.exceptions).sum::<u64>();
+            if b.upcoming {
+                no.add(
+                    "New seasons turned off",
+                    tracked
+                        .iter()
+                        .filter(|t| t.future && !t.seasons.is_empty() && b.stop_future.contains(&t.id))
+                        .map(|t| (t.name.as_str(), app.name()))
+                        .collect(),
+                );
+            }
             if future > 0 {
-                upcoming.push(format!("New seasons for {}", words::count(future, "show")));
+                yes = yes.child(item(l, true, &format!("New seasons for {}", words::count(future as i64, "show")), ""));
             }
             if exceptions > 0 {
-                upcoming.push(words::count(exceptions as i64, "episode exception"));
+                yes = yes.child(item(l, true, &words::count(exceptions as i64, "episode exception"), ""));
             }
         }
+        let picked = b.picked();
+        if picked > 0 {
+            yes = yes.child(item(l, true, &format!("{} selected", words::count(picked as i64, &format!("older {kind}"))), ""));
+        }
+        let missing = tracked.iter().map(|t| t.missing).sum::<u64>() - picked;
+        no.add(
+            format!("{} left off", words::count(missing as i64, "older release")),
+            tracked.iter().filter(|t| t.missing > 0 && !b.missing.contains(&t.id)).map(|t| (t.name.as_str(), app.name())).collect(),
+        );
+        let unknown = tracked.iter().map(|t| t.unknown).sum::<u64>();
+        no.add(
+            format!("{} without a date", words::count(unknown as i64, "release")),
+            tracked.iter().filter(|t| t.unknown > 0).map(|t| (t.name.as_str(), app.name())).collect(),
+        );
     }
-    if picked > 0 {
-        upcoming.push(format!("{} selected", words::count(picked as i64, "older release")));
-    }
-    let included = upcoming.join(" · ");
-    let mut r =
-        Review::new(Topic::Tracking, included, "List subscriptions, collection monitoring and automatic searches for missing releases.");
-    if missing > picked {
-        r.omitted.push(format!("{} left off", words::count((missing - picked) as i64, "older release")));
-    }
-    if unknown > 0 {
-        r.omitted.push(format!("{} without a date", words::count(unknown as i64, "release")));
-    }
-    r.omitted.push("Later changes in the source apps".into());
-    r
+    col().w_full().gap(10.).child(yes).child_if(no.show(s, l, Topic::Tracking, false)).child(other(
+        s,
+        l,
+        Topic::Tracking,
+        &["List subscriptions and collection monitoring", "Automatic searches for missing releases", "Later changes in the source apps"],
+    ))
 }
 
 pub(super) fn overview(s: &Imports, l: &Theme) -> Page {
@@ -295,19 +439,19 @@ pub(super) fn overview(s: &Imports, l: &Theme) -> Page {
         let folder = if b.root == path { path.to_string() } else { format!("{} → {path}", b.root) };
         body = body
             .child(col().w_full().gap(4.).child(l.strong(format!("{} from {}", b.count(app), app.name()))).child(l.small(folder)))
-            .child(library(app, b).show(s, l))
+            .child(library(s, l, app, b))
             .child(hair(l))
             .child(l.strong(format!("{} quality", app.name())))
-            .child(quality(app, b, s.screen).show(s, l))
+            .child(quality(s, l, app, b))
             .child(hair(l));
     }
     for (sites, label) in [(true, "Direct search sites"), (false, "Downloader")] {
         if s.books.iter().any(|(app, b)| (*app == App::Prowlarr) == sites && b.links.iter().any(|l| l.confirmed.is_some())) {
-            body = body.child(l.strong(label)).child(connections(s, sites).show(s, l)).child(hair(l));
+            body = body.child(l.strong(label)).child(connections::review(s, l, sites)).child(hair(l));
         }
     }
     if s.tracked() {
-        body = body.child(l.strong("Tracking")).child(tracking(s).show(s, l)).child(hair(l));
+        body = body.child(l.strong("Tracking")).child(tracking(s, l)).child(hair(l));
     }
     body = body.child(l.soft("Existing local choices take priority. Files stay in place. No changes are sent to the other apps."));
     panel("Import details", body, action(l, "Back to review", false, false, |m| set_screen(m, Screen::Closed)))
