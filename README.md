@@ -6,13 +6,13 @@
 
 arrtery runs on a computer at home, next to the folder with your films. You open it in a browser, on a phone or a desk. Ask for something, and arrtery finds it, downloads it, looks whether it is any good, gives it its proper name, finds subtitles in your languages and tells your media server. When the next episode comes out, that arrives too. Friends can ask as well, from their Plex watchlists, and you say yes or no.
 
-![The front page: a new film is ready, two friends would like something, and somebody is watching in the living room](assets/screens/home.webp)
+![Overview with recently added titles and two people watching](assets/screens/home.png)
 
 > **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a mock server with everything that can go wrong in it. No real news server, SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. The real OpenSubtitles accepts arrtery's key, but no subtitles were fetched from it yet. Do not let it look after the only copy of anything yet.
 
 ## What it is good at
 
-<img align="right" width="240" src="assets/screens/ask.webp" alt="Asking for a show on a phone: all of it, only new episodes, or one season, and how much room that takes">
+<img align="right" width="240" src="assets/screens/ask.png" alt="Choosing which episodes to monitor on a phone">
 
 **It understands what you have.** Folders that grew over ten years, with names of every kind: arrtery works out what each video is, and asks you about the few that nobody could know. Nothing is moved or renamed for that.
 
@@ -52,10 +52,10 @@ or with Docker, from [an example](docker/compose.yaml) that has a media server i
 
 ## Try it without connecting anything
 
-You need Python 3.11 or newer, [rustup](https://rustup.rs) and Node 22 or newer. `./dev setup` says what else is missing.
+You need Python 3.11 or newer and Node 22.18 or newer. `./dev setup` says what else is missing.
 
 ```sh
-./dev setup     # fetches the compilers
+./dev setup     # installs the build tools and UI dependencies
 ./dev look      # the app with example data, on http://localhost:4749
 ./dev run       # the real thing on http://localhost:4747, in a mock server
 ```
@@ -70,4 +70,4 @@ You need Python 3.11 or newer, [rustup](https://rustup.rs) and Node 22 or newer.
 | [Security](SECURITY.md) | [HTTP API](docs/api.md), for a screen on the wall or a home that dims the lights |
 | | [Writing an extension](docs/extensions.md) |
 
-Subtitles provided by [OpenSubtitles.com](https://opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB. The server is written in [Blood](https://github.com/anomalyco/blood) and the app in [Rune](https://github.com/anomalyco/rune). arrtery is free, under the [MIT licence](LICENSE); [everything inside it](tools/licences.py) has its own, which comes along.
+Subtitles provided by [OpenSubtitles.com](https://opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB. The server is written in [Blood](https://github.com/anomalyco/blood) and the app in TypeScript with [TanStack Start](https://tanstack.com/start) and React. arrtery is free, under the [MIT licence](LICENSE); [everything inside it](tools/licences.py) has its own, which comes along.
