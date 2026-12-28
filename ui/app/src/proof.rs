@@ -610,6 +610,10 @@ pub fn scenes() -> Vec<Scene> {
         setup("import-connect", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")).act(|m, _| import_example(m, Import::Connect(Sonarr))),
         setup("import-manual", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")).act(|m, _| import_example(m, Import::Connect(Radarr))).tall(1050., 950.),
         setup("import-accepted", Step::Folders).act(|m, _| import_example(m, Import::Closed)),
+        setup("import-access", Step::Folders).act(|m, _| {
+            import_example(m, Import::Library(Radarr));
+            m.draft.busy = true;
+        }),
         setup("import-quality", Step::Quality).act(|m, _| import_example(m, Import::Closed)),
         setup("import-library", Step::Folders).act(|m, _| import_example(m, Import::Library(Sonarr))),
         setup("import-exclusions", Step::Folders).act(|m, _| import_example(m, Import::Library(Radarr))).tall(1280., 1160.),
@@ -620,7 +624,7 @@ pub fn scenes() -> Vec<Scene> {
         setup("import-film-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Radarr))),
         setup("import-films", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Radarr, 0))),
         setup("import-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Sonarr))).tall(1100., 1000.),
-        setup("import-tracking", Step::Subtitles).act(|m, _| import_example(m, Import::Tracking)),
+        setup("import-tracking", Step::Subtitles).act(|m, _| import_example(m, Import::Tracking)).tall(1420., 1340.),
         setup("import-titles", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Sonarr, 0))),
         setup("import-detail", Step::Subtitles).act(|m, _| import_example(m, Import::Detail(Sonarr, 0, 0))),
         setup("import-overview", Step::Subtitles).act(|m, _| import_example(m, Import::Review)).tall(2740., 2570.),
