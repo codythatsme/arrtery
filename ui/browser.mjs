@@ -380,7 +380,10 @@ const plays = {
     const next = (await p.resting('Subtitles')).y;
     if (next < top - 40) throw new Error(`the next question begins at ${next}, and this one began at ${top}`);
     await p.resize(390, 844);
+    await p.press('More languages', 'button');
     await p.press('Dutch', 'checkbox');
+    await p.press('Fewer languages', 'button');
+    await p.see('Dutch');
     await p.press('Continue', 'button');
     await p.see('OpenSubtitles');
     await p.press('Skip', 'button');
@@ -996,7 +999,9 @@ if (real) {
     await p.press('Continue', 'button');
     await p.see('7 of 7');
     await p.press('English', 'checkbox');
+    await p.press('More languages', 'button');
     await p.press('Dutch', 'checkbox');
+    await p.press('Fewer languages', 'button');
     await album(p, 'languages');
     await p.press('Continue', 'button');
     await p.see('OpenSubtitles');

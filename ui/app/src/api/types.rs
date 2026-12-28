@@ -45,6 +45,8 @@ words! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Resolution {
+    #[serde(rename = "sd")]
+    Sd,
     #[serde(rename = "720p")]
     P720,
     #[serde(rename = "1080p")]
@@ -181,7 +183,7 @@ answers! {
     /// Where its videos lie that arrtery took for it, and did not fetch as this.
     OwnFolder { path: String, videos: u64 }
     Pair { key: String, value: String }
-    OwnQuality { resolution: Resolution, size: Size, own: bool }
+    OwnQuality { resolution: Resolution, size: Size, own: bool, allowed: Vec<String>, hold: String }
     OwnLanguages { subtitles: Vec<String>, own: bool }
     /// What hangs together: the videos of one season, or one upload. `alike`: what is said of one of them is true of all.
     Doubts { season: Option<u32>, said: String, alike: bool, videos: Vec<Unsure> }
@@ -337,4 +339,15 @@ impl Found {
             self.id.unwrap_or_else(|| self.key().bytes().fold(7, |sum: u64, b| sum.wrapping_mul(31).wrapping_add(u64::from(b)) % 1009));
         TitleRef { id, kind: self.kind, title: self.title.clone(), year: self.year, poster: self.poster.clone() }
     }
+}
+
+answers! {
+    ImportPreview { ticket: String, state: String, message: String, addresses: Vec<String>, roots: Vec<String>,
+        titles: Vec<ImportSummary>, profiles: Vec<ImportProfile>, links: Vec<ImportLink>, omissions: Vec<ImportOmission>, conflicts: u64 }
+    ImportProfile { id: u64, details: Vec<String> }
+    ImportOmission { kind: String, reason: String, names: Vec<String> }
+    ImportSummary { id: u64, name: String, root: String, monitored: bool, future: bool, seasons: Vec<ImportSeason>,
+        present: u64, missing: u64, upcoming: u64, unknown: u64, bytes: u64, profile_id: u64, profile: String, resolution: String, allowed: Vec<String>, warnings: Vec<String>, tagged: bool }
+    ImportSeason { number: u32, monitored: bool, episodes: u64, exceptions: u64 }
+    ImportLink { part: String, address: String, name: String, user: String, needs_key: bool, category: String }
 }

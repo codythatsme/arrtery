@@ -729,3 +729,22 @@ test "one that is only near and has no room on the disk gives way to one that ha
         assert done.downloads.len() == 1 && p.downloads[0].post == "small" && p.notes.is_empty()
     }
 }
+
+test "imported limits reject a sharper fallback, unknown resolution and packs covering a skipped episode" {
+    let b = a_context(2)
+    let c = a_post("one", [u(101)])
+    assert decide(b, [c.clone()])[0].good()
+    b.title.allowed = ["720p"]
+    b.choice.resolution = .P720
+    assert !decide(b, [c.clone()])[0].good()
+    assert !decide(b, [with_resolution(c, .None)])[0].good()
+    b.choice.resolution = .P1080
+    b.title.allowed = ["1080p"]
+    b.title.selected = true
+    b.units[1].excluded = true
+    assert decide(b, [c.clone()])[0].good()
+    assert !decide(b, [a_post("pack", [u(101), u(102)])])[0].good()
+    assert !decide(b, [a_post("skipped", [u(102)])])[0].good()
+    c.read.pack = true
+    assert !decide(b, [c.clone()])[0].good()
+}

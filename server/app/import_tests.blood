@@ -1,0 +1,103 @@
+namespace app
+
+test "import keeps individual film resolutions including SD and pauses unmatched rules" {
+    let p = std.json.decode<std.json.Value>(r#"{"name":"Compact","items":[{"allowed":false,"quality":{"resolution":2160}},{"allowed":true,"items":[{"quality":{"resolution":480,"source":"webdl"}},{"quality":{"resolution":720,"source":"webrip"}}]}]}"#)?
+    let row = ImportSummary { id: 1, name: "Tide", root: "/films", monitored: true, future: false }
+    import_profile(p, mut row)
+    assert row.allowed == ["SD", "720p"] && row.resolution == "720p" && row.warnings == ["WEB releases only"]
+    for (n, r) in [(576u64, "SD"), (720, "720p"), (1080, "1080p"), (2160, "4K")] {
+        let q = std.json.decode<std.json.Value>("{\"items\":[{\"allowed\":true,\"quality\":{\"resolution\":$n}}]}")?
+        let fresh = ImportSummary { id: 2, name: "Dusk", root: "/films", monitored: true, future: false }
+        import_profile(q, mut fresh)
+        assert fresh.allowed == [r.clone()] && fresh.resolution == r
+    }
+}
+
+test "import preview tickets belong to the signed in session and expire" {
+    provide { Imports.Kept } {
+        Imports.begin("example", 1, "radarr", 100)
+        assert Imports.read("example", 1, 101).is_some()
+        assert Imports.read("example", 2, 101).is_none()
+        assert Imports.read("example", 1, 3700).is_none()
+        Imports.discard("", 1)
+        assert Imports.read("example", 1, 102).is_none()
+    }
+}
+
+test "import preserves every detected rule when release dates and quality differ" {
+    let a = Imported { preview: ImportPreview { roots: ["/films"] } }
+    let v = std.json.decode<std.json.Value>(r#"{"id":1,"title":"Tide","tmdbId":4,"rootFolderPath":"/films","monitored":true,"tags":[9],"qualityProfileId":1,"minimumAvailability":"announced"}"#)?
+    let p = std.json.decode<std.json.Value>(r#"{"id":1,"items":[{"allowed":true,"quality":{"resolution":720,"source":"webdl"}},{"allowed":true,"quality":{"resolution":999}},{"allowed":true,"quality":{"resolution":999}}],"upgradeAllowed":true,"cutoff":1,"formatItems":[{"score":-5}],"language":{"name":"French"}}"#)?
+    a.add_title(v, [], [p], .Film, 0, "mock-source")?
+    let .Some(row) = a.preview.titles.get_view(0) else {
+        assert false
+        return
+    }
+    assert row.tagged && row.allowed == ["720p"]
+    assert row.warnings == ["Unknown resolution", "Upgrade cutoff", "WEB releases only", "Custom format rules", "Language requirement", "Different release date rule"]
+    assert a.shows.any({ show => show.hold == std.text.join(row.warnings, " · ") })
+    assert row.profile == "Profile #1" && row.profile_id == 1
+    assert a.preview.profiles.any({ d => d.id == 1 && d.details == ["Upgrade until quality #1", "Language · French", "Unnamed format · -5"] })
+}
+
+test "import identifies unmatched custom formats and cutoff once for a shared profile" {
+    let a = Imported { preview: ImportPreview { roots: ["/films"] } }
+    let p = std.json.decode<std.json.Value>(r#"{"id":7,"name":"Festival HD","items":[{"allowed":true,"quality":{"id":3,"name":"HD disc","resolution":1080,"source":"bluray"}}],"upgradeAllowed":true,"cutoff":3,"minFormatScore":50,"formatItems":[{"name":"Dual audio","score":100},{"name":"Unused","score":0},{"format":8,"score":-500}]}"#)?
+    for id in [1u64, 2] {
+        let v = std.json.decode<std.json.Value>("{\"id\":$id,\"title\":\"Wave $id\",\"tmdbId\":$id,\"rootFolderPath\":\"/films\",\"qualityProfileId\":7}")?
+        a.add_title(v, [], [p.clone()], .Film, 0, "mock-source")?
+    }
+    assert a.preview.titles.len() == 2 && a.preview.profiles.len() == 1
+    assert a.preview.titles.all({ t => t.profile == "Festival HD" && t.profile_id == 7 && t.warnings.contains("Custom format rules") })
+    assert a.preview.profiles.any({ d => d.id == 7 && d.details == ["Upgrade until HD disc", "Minimum score · 50", "Dual audio · 100", "Format #8 · -500"] })
+}
+
+test "import groups excluded names by the first reason without revealing rejected settings" {
+    let a = Imported {}
+    let entries = std.json.decode<Vec<std.json.Value>>(r#"[{"name":"Shore","enable":false,"tags":[3],"fields":[{"name":"password","value":"private-value"}]},{"id":6,"name":"copy private-value","fields":[{"name":"password","value":"private-value"}]},{"name":"Inlet","enable":true,"tags":[2]},{"enable":true,"implementation":"Unknown"}]"#)?
+    a.clients(entries, "mock-source")
+    let title = std.json.decode<std.json.Value>(r#"{"id":5,"title":"Still Water","rootFolderPath":"/films"}"#)?
+    a.add_title(title, [], [], .Film, 0, "mock-source")?
+    assert a.preview.omissions.len() == 4
+    assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Disabled" && x.names == ["Shore", "Downloader #6"] })
+    assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Restricted by tags" && x.names == ["Inlet"] })
+    assert a.preview.omissions.any({ x => x.kind == "title" && x.reason == "Missing identifier" && x.names == ["Still Water"] })
+    assert !std.json.encode(a.preview).contains("private-value")
+}
+
+test "import hides credentials and invalid names before even checking site support" {
+    let source = SourceApp { app: "prowlarr", address: "http://media.example:9696", key: "mock-manager" }
+    let a = Imported {}
+    let entries = std.json.decode<Vec<std.json.Value>>(r#"[{"id":1,"name":"mock-manager"},{"id":2,"name":"Site mock-site","fields":[{"name":"apiKey","value":"mock-site"}]},{"id":3,"name":"one\ntwo"},{"id":4,"name":"https://private.example/"},{"id":5,"name":"Orchard"}]"#)?
+    a.sites(source, entries, [])
+    assert a.preview.omissions.any({ x => x.names == ["Site #1", "Site #2", "Site #3", "Site #4", "Orchard"] })
+}
+
+test "import accepts only direct sites and never substitutes the manager key" {
+    let source = SourceApp { app: "prowlarr", address: "http://media.example:9696", key: "mock-manager" }
+    let profile = std.json.decode<std.json.Value>(r#"{"id":1,"enableRss":true,"enableAutomaticSearch":true,"enableInteractiveSearch":true}"#)?
+    let direct = r#"{"id":1,"enable":true,"name":"Tide","appProfileId":1,"protocol":"torrent","implementation":"Torznab","fields":[{"name":"baseUrl","value":"https://tide.example/"},{"name":"apiPath","value":"/feed/api"},{"name":"apiKey","value":"mock-site"}]}"#
+    let a = Imported {}
+    let site = std.json.decode<std.json.Value>(direct)?
+    a.sites(source, [site.clone(), site.clone()], [profile.clone()])
+    assert a.preview.links.len() == 1 && a.preview.links.any({ l => l.address == "https://tide.example/feed" && l.part == "torznab" && !l.needs_key })
+    assert a.links.any({ l => l.settings.lookup("key") == .Some("mock-site") })
+    assert !std.json.encode(a.preview).contains("mock-site")
+    for hidden in ["mock-manager", "********", ""] {
+        let b = Imported {}
+        let masked = std.json.decode<std.json.Value>(direct.replace("mock-site", hidden))?
+        b.sites(source, [masked], [profile.clone()])
+        assert b.preview.links.any({ l => l.needs_key }) && !b.links.any({ l => l.settings.contains("key") })
+    }
+    for invalid in [
+        direct.replace("Torznab", "Cardigann")
+        direct.replace("https://tide.example/", "http://media.example:9696/1/")
+        direct.replace("https://tide.example/", "https://tide.example/?key=mock-site")
+        direct.replace("/feed/api", "/other")
+        direct.replace("baseUrl", "unknown")
+    ] {
+        let b = Imported {}
+        b.sites(source, [std.json.decode<std.json.Value>(invalid)?], [profile.clone()])
+        assert b.preview.links.is_empty() && b.links.is_empty() && b.preview.omissions.len() == 1
+    }
+}

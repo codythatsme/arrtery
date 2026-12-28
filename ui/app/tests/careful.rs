@@ -183,7 +183,7 @@ fn a_folder_is_made_where_somebody_looks_and_they_are_in_it_then() {
         ("POST /api/browse", Says::Body(200, r#"{"path":"/media","up":"/","folders":[{"name":"series","path":"/media/series"}]}"#.into())),
     ]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Change the folder for shows");
+    press_starting(&mut rt, "button", "Change the folder for shows");
     // They have folders already, so nobody offers to make both.
     assert!(!sees(&rt, "Create \u{201c}films\u{201d} and \u{201c}tv\u{201d}"));
     press(&mut rt, "button", "New folder");

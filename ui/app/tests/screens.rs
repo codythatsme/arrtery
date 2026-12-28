@@ -126,6 +126,94 @@ fn yes_and_no_go_to_the_server_and_come_back_when_it_refuses() {
 }
 
 #[test]
+fn setup_cards_reverse_direction_on_back() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Downloader, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+    ]);
+    let mut rt = stage.app(Route::Home).headless_runtime(PHONE, Env::new(false, 1.));
+    settle(&mut rt);
+    for back in [false, true] {
+        let top = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(arrtery_app::theme::VOICE)).unwrap().rect[1];
+        rt.click_by_role("button", if back { "Back" } else { "Skip" });
+        // Midway through the animation, the two titles straddle their resting place.
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let heading = |exiting| {
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some(arrtery_app::theme::VOICE) && e.exiting == exiting).unwrap().rect[1]
+        };
+        let (leaving, entering) = (heading(true), heading(false));
+        assert!(
+            if back { leaving > top && entering < top } else { leaving < top && entering > top },
+            "Back {back}, leaving at {leaving}, entering at {entering}, resting at {top}"
+        );
+        settle(&mut rt);
+    }
+}
+
+#[test]
+fn the_step_list_reopens_a_failed_connection_without_advancing_setup() {
+    for size in [PHONE, DESK] {
+        let stage = Stage::new(&[
+            ("GET /api/state", state(Step::Downloader, true)),
+            ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ]);
+        let mut rt = stage.app(Route::Home).headless_runtime(size, Env::new(false, 1.));
+        settle(&mut rt);
+        rt.click("sabnzbd");
+        settle(&mut rt);
+        type_into(&mut rt, "address", "http://media.example:8080");
+        press(&mut rt, "button", "Connect");
+        assert!(rt.state.form.as_ref().unwrap().failed.is_some());
+        if size == PHONE {
+            press(&mut rt, "button", "Step 5 of 7, 1 error");
+            press(&mut rt, "button", "Close");
+            assert!(!rt.state.setup.show_steps);
+            press(&mut rt, "button", "Step 5 of 7, 1 error");
+        }
+        for name in ["Sign-in", "Quality", "Review"] {
+            let button = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.role == "button" && e.accessible_name.as_deref().is_some_and(|n| n.starts_with(name)))
+                .unwrap();
+            assert!(!button.focusable, "{name} must stay locked");
+        }
+        press_starting(&mut rt, "button", "Folders");
+        see(&rt, "Choose folders");
+        if size == PHONE {
+            press(&mut rt, "button", "Step 2 of 7, 1 error");
+        }
+        press(&mut rt, "button", "Downloader, needs attention");
+        let form = rt.state.form.as_ref().unwrap();
+        assert!(form.failed.is_some());
+        assert_eq!(form.text["address"].text, "http://media.example:8080");
+        assert!(!rt.state.setup.show_steps);
+        assert!(sent(&stage, Method::Post).is_empty());
+    }
+}
+
+#[test]
+fn review_returns_to_the_summary_after_editing_one_answer() {
+    let scene = proof::scenes().into_iter().find(|s| s.name == "setup-8-done").unwrap();
+    let mut rt = scene.app().headless_runtime(PHONE, Env::new(false, 1.));
+    scene.play(&mut rt);
+    press_starting(&mut rt, "button", "Folders");
+    see(&rt, "Choose folders");
+    press(&mut rt, "button", "Review");
+    see(&rt, "Ready");
+    press_starting(&mut rt, "button", "Quality");
+    press_in(&mut rt, "Shows", "radio", "720p");
+    press(&mut rt, "button", "Step 6 of 7, All steps");
+    let review = rt.elements().into_iter().find(|e| e.accessible_name.as_deref() == Some("Review") && e.role == "button").unwrap();
+    assert!(!review.focusable, "save the new quality before returning to Review");
+    press(&mut rt, "button", "Close");
+    press(&mut rt, "button", "Continue");
+    see(&rt, "Ready");
+}
+
+#[test]
 fn setup_carries_on_where_it_stopped() {
     let stage = Stage::new(&[
         ("GET /api/state", state(Step::Downloader, true)),
@@ -266,6 +354,38 @@ fn look_and_size_are_shown_in_gigabytes_and_kept() {
     let put = sent(&stage, Method::Put).remove(0).body.unwrap();
     assert_eq!(put, serde_json::json!({"tv": {"resolution": "4k", "size": "standard"}, "films": {"resolution": "1080p", "size": "best"}}));
     see(&rt, "Subtitles");
+}
+
+#[test]
+fn setup_shows_three_languages_and_keeps_extra_choices_visible() {
+    let mut languages = example("languages.json");
+    languages["subtitles"] = serde_json::json!(["en"]);
+    let stage =
+        Stage::new(&[("GET /api/state", state(Step::Subtitles, true)), ("GET /api/languages", Says::Body(200, languages.to_string()))]);
+    let mut rt = open(&stage, Route::Home);
+    let count = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| !e.exiting && e.role == "checkbox").count();
+    assert_eq!(count(&rt), 3);
+    for name in ["English", "Spanish", "French"] {
+        see(&rt, name);
+    }
+    press(&mut rt, "checkbox", "Spanish");
+    press(&mut rt, "button", "More languages");
+    assert_eq!(count(&rt), arrtery_app::words::LANGUAGES.len());
+    press(&mut rt, "checkbox", "Dutch");
+    press(&mut rt, "checkbox", "Japanese");
+    press(&mut rt, "button", "Fewer languages");
+    see(&rt, "Japanese");
+    assert!(!sees(&rt, "German"));
+    press(&mut rt, "checkbox", "Dutch");
+    assert!(!sees(&rt, "Dutch"));
+    assert_eq!(rt.state.chosen_languages(), ["en", "es", "ja"]);
+    press(&mut rt, "button", "More languages");
+    press(&mut rt, "button", "Continue");
+    let put = sent(&stage, Method::Put).remove(0).body.unwrap();
+    assert_eq!(put["subtitles"], serde_json::json!(["en", "es", "ja"]));
+    press(&mut rt, "button", "Back");
+    see(&rt, "More languages");
+    see(&rt, "Japanese");
 }
 
 #[test]
@@ -443,7 +563,7 @@ fn in_setup_each_question_has_the_keyboard_when_it_comes() {
     let stage =
         Stage::new(&[("GET /api/state", state(Step::Folders, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "button", "Change the folder for shows");
+    press_starting(&mut rt, "button", "Change the folder for shows");
     assert_eq!(focus(&rt), "Shows folder");
     key(&mut rt, Key::Tab);
     settle(&mut rt);
@@ -565,4 +685,477 @@ fn a_season_can_be_chosen_and_the_busy_one_comes_first() {
     press(&mut rt, "radio", "Season 1");
     see(&rt, "9 of 9 here");
     see(&rt, "Fog Signal");
+}
+
+fn import_actions(stage: &Stage) -> Vec<String> {
+    sent(stage, Method::Post)
+        .into_iter()
+        .filter(|a| a.path == "/api/setup/import")
+        .map(|a| a.body.unwrap()["action"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn import_discovers_the_address_inline_and_only_reads_after_the_key_is_entered() {
+    let mut result = example("import.json");
+    result["addresses"] = serde_json::json!(["http://media.example:8989"]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("GET /api/folders", Says::File("folders.empty.json")),
+        ("POST /api/setup/import", Says::Body(200, result.to_string())),
+        ("PUT /api/dry-run", Says::File("dry-run.on.json")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Sonarr");
+    see(&rt, "Folders");
+    see(&rt, "http://media.example:8989");
+    assert!(!sees(&rt, "Find apps") && !sees(&rt, "Connect Sonarr"));
+    assert!(disabled(&rt, "Connect"));
+    assert_eq!(import_actions(&stage), ["find", "discard"]);
+    assert!(sent(&stage, Method::Put).is_empty());
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    assert_eq!(sent(&stage, Method::Post)[2].body.as_ref().unwrap()["address"], "http://media.example:8989");
+    see(&rt, "/media/tv");
+    assert!(!sees(&rt, "Folder on this server"));
+    stage.say("PUT /api/folders", no(422, "not_there", "Folder missing"));
+    press(&mut rt, "button", "Use 1 show");
+    assert_eq!(sent(&stage, Method::Put)[1].body.as_ref().unwrap()["tv"], "/media/tv");
+    see(&rt, "Folder missing");
+    see(&rt, "Folder on this server");
+    clear(&mut rt, "local");
+    type_into(&mut rt, "local", "/mnt/shows");
+    let mut mapped = example("folders.json");
+    mapped["tv"]["path"] = "/mnt/shows".into();
+    stage.say("PUT /api/folders", Says::Body(200, mapped.to_string()));
+    press(&mut rt, "button", "Use 1 show");
+    see(&rt, "1 show from Sonarr");
+    see(&rt, "/mnt/shows");
+    assert_eq!(sent(&stage, Method::Put)[2].body.as_ref().unwrap()["tv"], "/mnt/shows");
+    press_starting(&mut rt, "button", "Import from Radarr");
+    let post = sent(&stage, Method::Post);
+    let find = post[3].body.as_ref().unwrap();
+    assert_eq!(find["app"], "radarr");
+    assert_eq!(find["address"], "media.example");
+    assert_eq!(find["key"], "");
+    press(&mut rt, "button", "Cancel");
+    see(&rt, "1 show from Sonarr");
+}
+
+#[test]
+fn import_discovery_can_be_cancelled_without_entering_credentials() {
+    let mut reading = example("import.json");
+    reading["state"] = "reading".into();
+    let stage =
+        Stage::new(&[("GET /api/state", state(Step::Folders, true)), ("POST /api/setup/import", Says::Body(200, reading.to_string()))]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Radarr");
+    see(&rt, "Looking for Radarr");
+    assert!(!sees(&rt, "API key") && !sees(&rt, "Radarr address"));
+    press(&mut rt, "button", "Cancel");
+    see(&rt, "Import from Radarr");
+    assert_eq!(import_actions(&stage).last().unwrap(), "discard");
+    assert!(!rt.state.setup.imports.any());
+}
+
+#[test]
+fn import_quality_names_the_affected_profile_on_the_quality_step() {
+    let mut rt = import_screen("import-quality");
+    see(&rt, "Review Web HD");
+    press_starting(&mut rt, "button", "Sonarr preferences");
+    see(&rt, "Unmatched rules");
+    press_starting(&mut rt, "switch", "Use resolution only");
+    press(&mut rt, "button", "Keep choices");
+    assert!(!sees(&rt, "Review Web HD"));
+}
+
+#[test]
+fn subtitles_connects_on_the_same_form_and_editing_requires_another_check() {
+    let mut tried = example("try.json");
+    tried["hints"] = serde_json::json!([]);
+    let connection =
+        example("connections.json")["connections"].as_array().unwrap().iter().find(|c| c["part"] == "opensubtitles").unwrap().clone();
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Subtitles, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/connections/try", Says::Body(200, tried.to_string())),
+        ("POST /api/connections", Says::Body(200, connection.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    rt.update(|m, _| m.setup_keep_languages());
+    settle(&mut rt);
+    press_starting(&mut rt, "button", "OpenSubtitles");
+    let place = rt.state.setup_place();
+    press(&mut rt, "button", "Connect");
+    see(&rt, "Enter name");
+    type_into(&mut rt, "name", "robin");
+    type_into(&mut rt, "password", "example");
+    press(&mut rt, "button", "Connect");
+    assert_eq!(rt.state.setup_place(), place);
+    see(&rt, "Connected");
+    see(&rt, "Password");
+    see(&rt, "Continue");
+    assert!(rt.state.form.as_ref().unwrap().text["password"].text.is_empty());
+    type_into(&mut rt, "name", "2");
+    assert!(!sees(&rt, "Connected") && !sees(&rt, "Continue"));
+    see(&rt, "Connect");
+}
+
+#[test]
+fn import_preview_and_back_do_not_accept_a_library_or_site() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/setup/import", Says::File("import.json")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Sonarr");
+    see(&rt, "Couldn’t find Sonarr");
+    type_into(&mut rt, "address", "media.example:8989");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    see(&rt, "1 show from Sonarr");
+    press(&mut rt, "button", "Back");
+    assert!(!rt.state.setup.imports.any());
+    assert_eq!(import_actions(&stage), ["find", "discard", "read"]);
+    assert!(sent(&stage, Method::Put).is_empty());
+    rt.update(|m, _| m.setup_open(Step::Source));
+    settle(&mut rt);
+    press(&mut rt, "button", "Import from Prowlarr");
+    type_into(&mut rt, "address", "media.example:9696");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    press(&mut rt, "button", "Back");
+    assert!(!rt.state.setup.imports.any());
+    assert!(sent(&stage, Method::Put).is_empty());
+}
+
+#[test]
+fn import_review_starts_without_a_backlog_and_preserves_an_explicit_choice() {
+    let scene = proof::scenes().into_iter().find(|s| s.name == "import-tracking").unwrap();
+    let mut rt = scene.app().headless_runtime((PHONE.0, 2000.), Env::new(false, 1.));
+    scene.play(&mut rt);
+    see(&rt, "0 of 3 selected");
+    press_starting(&mut rt, "button", "Review shows");
+    press_starting(&mut rt, "button", "Harbour Lights");
+    see(&rt, "Season 5");
+    press_starting(&mut rt, "switch", "Get 3 missing episodes");
+    press(&mut rt, "button", "Keep selection");
+    press(&mut rt, "button", "Back to tracking");
+    see(&rt, "3 of 3 selected");
+}
+
+#[test]
+fn import_turns_on_dry_run_before_folders_and_applies_only_after_review() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("PUT /api/dry-run", Says::File("dry-run.on.json")),
+        ("POST /api/setup/import", Says::File("import.json")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Sonarr");
+    see(&rt, "Couldn’t find Sonarr");
+    type_into(&mut rt, "address", "media.example:8989");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    press(&mut rt, "button", "Use 1 show");
+    let puts = sent(&stage, Method::Put);
+    assert_eq!(puts.iter().map(|a| a.path.as_str()).collect::<Vec<_>>(), ["/api/dry-run", "/api/folders"]);
+    assert!(rt.state.setup.imports.any());
+    see(&rt, "Step 2 of 8");
+    rt.update(|m, _| m.setup_open(Step::Done));
+    settle(&mut rt);
+    see(&rt, "Step 8 of 8");
+    see(&rt, "0 of 3 selected");
+    press(&mut rt, "button", "Keep tracking choices");
+    press(&mut rt, "button", "Review, All steps");
+    press(&mut rt, "button", "Tracking");
+    see(&rt, "0 of 3 selected");
+    press(&mut rt, "button", "Keep tracking choices");
+    assert_eq!(import_actions(&stage), ["find", "discard", "read"]);
+    press(&mut rt, "button", "Open in dry run");
+    let applies = sent(&stage, Method::Post).into_iter().filter(|a| a.path == "/api/setup/import").collect::<Vec<_>>();
+    assert_eq!(import_actions(&stage), ["find", "discard", "read", "apply"]);
+    let body = applies.last().unwrap().body.as_ref().unwrap();
+    assert_eq!(body["action"], "apply");
+    assert_eq!(
+        body["choices"][0],
+        serde_json::json!({
+            "ticket":"example","root":"/media/tv","local":"/media/tv","quality":true,"tracking":true,"upcoming":true,
+            "missing":[],"paused":[],"stop_future":[],"relaxed":[],"links":[]
+        })
+    );
+}
+
+fn import_screen(name: &str) -> Runtime<Model> {
+    let scene = proof::scenes().into_iter().find(|s| s.name == name).unwrap();
+    let mut rt = scene.app().headless_runtime((PHONE.0, 2400.), Env::new(false, 1.));
+    scene.play(&mut rt);
+    rt
+}
+
+#[test]
+fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_folder_counts() {
+    let mut rt = import_screen("import-library");
+    see(&rt, "Importing");
+    see(&rt, "Not importing");
+    see(&rt, "Harbour Lights");
+    see(&rt, "Tags on 1 show");
+    assert!(!sees(&rt, "downloader") && !sees(&rt, "blocklists"));
+    press(&mut rt, "button", "Other settings left in Sonarr");
+    see(&rt, "Excluded if configured");
+    see(&rt, "blocklists");
+    press(&mut rt, "button", "Other settings left in Sonarr");
+    assert!(!sees(&rt, "blocklists"));
+    press(&mut rt, "radio", "Skip tracking");
+    see(&rt, "Tracking off");
+    assert!(!sees(&rt, "1 tracked"));
+    let mut rt = import_screen("import-exclusions");
+    see(&rt, "2 tracked · 1 untracked");
+    see(&rt, "1 film in other folders");
+    press(&mut rt, "radio", "/archive");
+    see(&rt, "1 film from Radarr");
+    see(&rt, "3 films in other folders");
+    see(&rt, "1 tracked · 0 untracked");
+}
+
+#[test]
+fn import_shows_each_quality_rule_and_changes_the_pause_only_for_the_selected_preference() {
+    let mut rt = import_screen("import-rules");
+    see(&rt, "Web HD · 1 show");
+    see(&rt, "Minimum score · 50");
+    see(&rt, "Dual audio · 100");
+    see(&rt, "Hardcoded subtitles · -500");
+    see(&rt, "WEB releases only");
+    see(&rt, "Custom format rules");
+    see(&rt, "Downloads paused for 1 show");
+    press_starting(&mut rt, "switch", "Use resolution only");
+    assert!(!sees(&rt, "Downloads paused for"));
+    see(&rt, "These rules won’t apply");
+    press_starting(&mut rt, "switch", "Use resolution only");
+    see(&rt, "Downloads paused for 1 show");
+    press_starting(&mut rt, "switch", "Use Sonarr preferences");
+    see(&rt, "Library defaults apply");
+    see(&rt, "Downloads won’t pause");
+    assert!(!sees(&rt, "Downloads paused for"));
+    let rt = import_screen("import-film-rules");
+    for resolution in ["SD only", "720p only", "1080p only", "4K only"] {
+        see(&rt, resolution);
+    }
+}
+
+#[test]
+fn import_sites_sends_only_the_missing_site_key_with_its_preview_index() {
+    let mut preview = example("import.json");
+    preview["links"] = serde_json::json!([
+        {"name":"North","address":"https://north.example","part":"newznab","user":"","category":"","needs_key":false},
+        {"name":"South","address":"https://south.example","part":"newznab","user":"","category":"","needs_key":true},
+    ]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Source, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("PUT /api/dry-run", Says::File("dry-run.on.json")),
+        ("POST /api/setup/import", Says::Body(200, preview.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Import from Prowlarr");
+    see(&rt, "Couldn’t find Prowlarr");
+    type_into(&mut rt, "address", "media.example:9696");
+    type_into(&mut rt, "key", "mock-manager");
+    press(&mut rt, "button", "Connect");
+    assert!(disabled(&rt, "Use 2 sites"));
+    assert!(!sees(&rt, "North API key"));
+    see(&rt, "South API key");
+    type_into(&mut rt, "secret-link-Prowlarr-1", "mock-site");
+    press(&mut rt, "button", "Use 2 sites");
+    rt.update(|m, _| m.setup_open(Step::Done));
+    settle(&mut rt);
+    press(&mut rt, "button", "Open in dry run");
+    let posts = sent(&stage, Method::Post);
+    let apply = posts.iter().find_map(|a| a.body.as_ref().filter(|b| b["action"] == "apply")).unwrap();
+    assert!(!apply.to_string().contains("mock-manager"));
+    assert_eq!(
+        apply["choices"][0]["links"],
+        serde_json::json!([
+            {"index":0,"key":"","address":"","folder":""},
+            {"index":1,"key":"mock-site","address":"","folder":""}
+        ])
+    );
+}
+
+#[test]
+fn import_keeps_disabled_sites_separate_from_unticked_sites_and_downloader_settings() {
+    let mut rt = import_screen("import-sites");
+    see(&rt, "6 sites from Prowlarr");
+    see(&rt, "Direct site addresses and API keys");
+    for label in ["Northern Lights", "Paper Kite", "Tidepool", "Ember Bay", "Reel Garden", "Cedar NZB", "Disabled in Prowlarr"] {
+        see(&rt, label);
+    }
+    assert_eq!(rt.elements().iter().filter(|e| e.text.as_deref() == Some("Arrtery can’t search these sites directly")).count(), 1);
+    assert!(!sees(&rt, "Not selected"));
+    press(&mut rt, "button", "Edit selection");
+    press_starting(&mut rt, "switch", "Northern Lights");
+    press(&mut rt, "button", "Done");
+    see(&rt, "Not selected");
+    see(&rt, "Disabled in Prowlarr");
+    see(&rt, "Use 2 sites");
+    assert!(!sees(&rt, "Cookies"));
+    press(&mut rt, "button", "Other settings left in Prowlarr");
+    see(&rt, "Cookies and proxy settings");
+    let mut rt = import_screen("import-sites-edit");
+    see(&rt, "Northern Lights API key");
+    assert!(disabled(&rt, "Use 2 sites"));
+    type_into(&mut rt, "secret-link-Prowlarr-0", "example");
+    assert!(!disabled(&rt, "Use 2 sites"));
+    press_starting(&mut rt, "switch", "Northern Lights");
+    press_starting(&mut rt, "switch", "Paper Kite");
+    press(&mut rt, "button", "Done");
+    see(&rt, "No sites selected");
+    see(&rt, "Not selected");
+    assert!(disabled(&rt, "Use 0 sites"));
+    assert!(!sees(&rt, "Northern Lights API key"));
+    let mut rt = import_screen("import-downloader");
+    see(&rt, "Disabled in Sonarr");
+    see(&rt, "Harbour Queue");
+    see(&rt, "saved API key");
+    assert!(!sees(&rt, "Cedar NZB"));
+    press(&mut rt, "button", "Edit selection");
+    type_into(&mut rt, "host-link-Sonarr-0", "media.example");
+    see(&rt, "New address, new API key");
+    assert!(!sees(&rt, "saved API key"));
+}
+
+#[test]
+fn import_details_follow_tracking_choices_and_exclude_unconfirmed_connections() {
+    let mut rt = import_screen("import-tracking");
+    see(&rt, "New seasons for 1 show");
+    see(&rt, "1 episode exception");
+    press_starting(&mut rt, "switch", "Follow upcoming releases");
+    see(&rt, "Upcoming episodes off");
+    assert!(!sees(&rt, "New seasons for 1 show"));
+    rt.update(|m, _| m.setup_open(Step::Done));
+    settle(&mut rt);
+    press(&mut rt, "button", "Keep tracking choices");
+    press_starting(&mut rt, "button", "Import details");
+    see(&rt, "Upcoming episodes off");
+    see(&rt, "3 older releases left off");
+    assert!(!sees(&rt, "Prowlarr") && !sees(&rt, "SABnzbd"));
+    press(&mut rt, "button", "Back to review");
+    see(&rt, "Open in dry run");
+    let mut rt = import_screen("import-ready");
+    press_starting(&mut rt, "button", "Import details");
+    see(&rt, "Northern Lights");
+    see(&rt, "Ember Bay");
+    see(&rt, "Disabled in Prowlarr");
+    see(&rt, "Harbour Queue");
+    assert!(!sees(&rt, "Edit selection"));
+    see(&rt, "Direct search sites");
+    see(&rt, "SABnzbd from Sonarr");
+    see(&rt, "1080p only");
+    see(&rt, "Downloads paused for 1 show");
+}
+
+#[test]
+fn import_discards_a_hidden_replacement_when_the_downloader_returns_to_its_original_address() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Downloader, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("PUT /api/dry-run", Says::File("dry-run.on.json")),
+        ("POST /api/setup/import", Says::File("import.json")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press_starting(&mut rt, "button", "Import from Sonarr");
+    see(&rt, "Couldn’t find Sonarr");
+    type_into(&mut rt, "address", "media.example:8989");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    press_starting(&mut rt, "switch", "SABnzbd");
+    type_into(&mut rt, "host-link-Sonarr-0", "media.example");
+    type_into(&mut rt, "secret-link-Sonarr-0", "unused");
+    clear(&mut rt, "host-link-Sonarr-0");
+    see(&rt, "saved API key");
+    press(&mut rt, "button", "Use downloader");
+    rt.update(|m, _| m.setup_open(Step::Done));
+    settle(&mut rt);
+    press(&mut rt, "button", "Open in dry run");
+    let applies = sent(&stage, Method::Post).into_iter().filter(|a| a.path == "/api/setup/import").collect::<Vec<_>>();
+    assert_eq!(import_actions(&stage), ["find", "discard", "read", "apply"]);
+    let link = &applies.last().unwrap().body.as_ref().unwrap()["choices"][0]["links"][0];
+    assert!(link["address"] == "" && link["key"] == "");
+}
+
+#[test]
+fn import_pages_large_libraries_and_skipped_names_without_changing_the_selection() {
+    let mut preview = example("import.json");
+    preview["titles"] = (1..=28)
+        .map(|id| {
+            let mut title = preview["titles"][0].clone();
+            title["name"] = format!("Voyage {id}").into();
+            title["id"] = id.into();
+            title
+        })
+        .collect();
+    preview["omissions"] = serde_json::json!([{"kind":"title","reason":"Missing identifier",
+        "names":["Garden","Mountain","Wind","Twilight","Breeze","Short","Long"]}]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/setup/import", Says::Body(200, preview.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "radio", "Import");
+    press_starting(&mut rt, "button", "Import from Sonarr");
+    type_into(&mut rt, "address", "media.example:8989");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    see(&rt, "Voyage 6");
+    assert!(!sees(&rt, "Voyage 7"));
+    press(&mut rt, "button", "View all 28");
+    see(&rt, "Voyage 25");
+    press(&mut rt, "button", "Next");
+    see(&rt, "Voyage 28");
+    see(&rt, "26–28 of 28");
+    press(&mut rt, "button", "Previous");
+    see(&rt, "Voyage 25");
+    press(&mut rt, "button", "Show fewer");
+    see(&rt, "Missing identifier");
+    assert!(!sees(&rt, "Long"));
+    press(&mut rt, "button", "View all 7");
+    see(&rt, "Long");
+    see(&rt, "Use 28 shows");
+}
+
+#[test]
+fn import_explains_every_skipped_site_even_when_none_can_transfer() {
+    let mut preview = example("import.json");
+    preview["links"] = serde_json::json!([]);
+    preview["omissions"] = serde_json::json!([
+        {"kind":"site","reason":"Arrtery can’t search these sites directly","names":["Tide"]},
+        {"kind":"site","reason":"Disabled","names":["Cedar NZB"]},
+    ]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Source, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ("POST /api/setup/import", Says::Body(200, preview.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Import from Prowlarr");
+    type_into(&mut rt, "address", "media.example:9696");
+    type_into(&mut rt, "key", "example");
+    press(&mut rt, "button", "Connect");
+    see(&rt, "2 sites from Prowlarr");
+    see(&rt, "Arrtery can’t search this site directly");
+    see(&rt, "Tide");
+    see(&rt, "Disabled in Prowlarr");
+    see(&rt, "Cedar NZB");
+    assert!(!sees(&rt, "Edit selection") && !sees(&rt, "Use 0 sites"));
+    press(&mut rt, "button", "Set up manually");
+    assert_eq!(import_actions(&stage).last().unwrap(), "discard");
+    see(&rt, "Import from Prowlarr");
+    assert!(!rt.state.setup.imports.any());
 }

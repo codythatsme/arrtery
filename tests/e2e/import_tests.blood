@@ -1,0 +1,129 @@
+namespace tests
+
+const IMPORT_PATH: str = "/api/setup/import"
+
+fn read_setup_preview(app: str) -> Json needs { Effects } {
+    let scan = post(IMPORT_PATH, "{action: find, app: $app}").text("ticket")
+    let find = "{action: poll, ticket: '$scan'}"
+    let _ = eventually("discover $app", 30) { => post(IMPORT_PATH, find).text("state") != "reading" }
+    let address = post(IMPORT_PATH, find).text("addresses/0")
+    if address != "${mock_address()}/setup-source/$app" { wrong("Discovery did not find the mock app") }
+    let ticket = post(IMPORT_PATH, "{action: read, app: $app, address: '$address', key: mock-preview}").text("ticket")
+    let ask = "{action: poll, ticket: '$ticket'}"
+    let _ = eventually("$app preview", 30) { => post(IMPORT_PATH, ask).text("state") != "reading" }
+    let p = post(IMPORT_PATH, ask)
+    if p.text("state") != "ready" || p.encode().contains("mock-preview") { wrong("Could not safely read $app. ${p.text("message")}") }
+    p
+}
+fn import_choice(p: Json, local: str, links: str) -> str needs { Effects } {
+    let root = if local == "" { "" } else { p.text("roots/0") }
+    "{ticket: '${p.text("ticket")}', root: '$root', local: '$local', tracking: true, quality: true, upcoming: true, missing: [], paused: [], stop_future: [], relaxed: [], links: $links}"
+}
+
+test "import previews are private, dry run is required and individual quality survives a restart" { provide { TestEnv.Set } {
+    library()
+    let shows = read_setup_preview("sonarr")
+    let movies = read_setup_preview("radarr")
+    let sites = read_setup_preview("prowlarr")
+    if shows.text("roots/0") != tv() || movies.text("roots/0") != films() { wrong("The preview lost the library folders") }
+    if !shows.is("links/0/needs_key") || shows.num("titles/0/seasons/1/exceptions") != 1 { wrong("Episode exceptions or hidden credentials missing") }
+    if movies.rows("titles", "resolution") != ["SD", "720p", "1080p", "4K"] { wrong("Film profiles were combined") }
+    if !shows.is("titles/0/tagged") || shows.text("omissions/0/kind") != "downloader" || shows.text("omissions/0/names/0") != "Omitted" { wrong("The preview confused a skipped downloader with the library or exposed its settings") }
+    if sites.text("omissions/0/kind") != "site" || sites.text("omissions/0/reason") != "Disabled" || sites.text("omissions/0/names/0") != "Inactive" { wrong("The preview did not explain the disabled site") }
+    if sites.text("omissions/1/names/0") != "Web only" || sites.text("omissions/1/reason") != "Arrtery can’t search these sites directly" { wrong("The preview did not identify the unsupported site") }
+    if sites.all("links").len() != 2 || !connected().is_empty() || !titles("").is_empty() { wrong("Preview changed setup") }
+    if sites.is("links/0/needs_key") || !sites.is("links/1/needs_key") { wrong("Only the site with a masked key should ask for one") }
+    if sites.encode().contains(key_of("newznab").text("key")) { wrong("The preview exposed a site key") }
+    let source = import_choice(sites, "", "[{index: 0, address: '', key: '', folder: ''}, {index: 1, address: '', key: ${quoted(key_of("newznab2").text("key"))}, folder: ''}]")
+    let a = import_choice(shows, tv(), "[]")
+    let b = import_choice(movies, films(), "[]")
+    let body = "{action: apply, choices: [$a, $b, $source]}"
+    let _ = refused(400, "POST", IMPORT_PATH, body)
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = refused(400, "POST", IMPORT_PATH, body)
+    let _ = choose_folders()
+    if post(IMPORT_PATH, body).text("state") != "applied" { wrong("Cannot save a reviewed import") }
+    let _ = refused(400, "POST", IMPORT_PATH, body)
+    Server.restart()
+    if !get("/api/dry-run").is("only") || connected().len() != 2 || titles("").len() != 5 { wrong("Import did not survive restart") }
+    for item in movies.all("titles") {
+        let movie = title(item.text("name"))
+        if movie.text("quality/allowed/0") != item.text("resolution") || movie.text("monitor") != "none" { wrong("Changed resolution or requested an old film") }
+    }
+    let _ = eventually("the imported show's seasons", 30) { => title("The Moth Department").is("seasons") }
+    let show = title("The Moth Department")
+    if show.text("monitor") != "selected" || !same(seasons_are(show), ["2: unwanted", "1: unwanted"]) { wrong("Old episodes were requested without consent") }
+    no_strangers()
+} }
+
+fn gaps_wanted() -> Vec<str> needs { Effects } {
+    let wanted: Vec<str> = []
+    for (name, u) in units_in(title("The Moth Department")) {
+        if u.text("status") == "wanted" { wanted.push(name.clone()) }
+    }
+    wanted
+}
+
+test "import only requests approved gaps after dry run and never writes to the source" { provide { TestEnv.Set } {
+    arrtery()
+    let _ = refused(401, "POST", IMPORT_PATH, "{action: find, app: sonarr}")
+    owner()
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = choose_folders()
+    let p = read_setup_preview("sonarr")
+    if p.num("titles/0/missing") != 6 { wrong("The preview included skipped episodes or files already owned") }
+    let choose = import_choice(p, tv(), "[]").replace("missing: []", "missing: [9]")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$choose]}")
+    let _ = eventually("the six selected episodes", 30) { =>
+        gaps_wanted().len() == 6
+    }
+    let _ = put("/api/dry-run", "{only: false}")
+    Server.restart()
+    let wanted = gaps_wanted()
+    if !same(wanted, ["2x03", "2x04", "2x05", "2x06", "2x07", "2x08"]) { wrong("Unexpected requests after dry run: ${std.text.show(wanted)}") }
+    for a in asked("setup-source", "") { if a.text("method") != "GET" { wrong("Import tried to change the source") } }
+    no_strangers()
+} }
+
+test "import cancellation prevents applying a discarded preview and clients need a replacement for a masked key" { provide { TestEnv.Set } {
+    owned()
+    let _ = put("/api/dry-run", "{only: true}")
+    let p = read_setup_preview("radarr")
+    let empty = import_choice(p, "", "[{index: 0, address: '', key: '', folder: ''}]")
+    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [$empty]}")
+    let _ = post(IMPORT_PATH, "{action: discard, ticket: '${p.text("ticket")}'}")
+    let _ = refused(400, "POST", IMPORT_PATH, "{action: poll, ticket: '${p.text("ticket")}'}")
+    if !connected().is_empty() || !titles("").is_empty() { wrong("Discarding a preview left an active connection or title") }
+    let p2 = read_setup_preview("sonarr")
+    let client = import_choice(p2, "", "[{index: 0, address: '', key: ${quoted(key_of("sabnzbd").text("key"))}, folder: ''}]")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$client]}")
+    if connected().len() != 1 || !titles("").is_empty() { wrong("Accepting a downloader also imported titles") }
+    no_strangers()
+} }
+
+test "import searches and downloads directly with the indexer manager offline" { provide { TestEnv.Set } {
+    fetching_with(Household { sites: "" })
+    let _ = put("/api/dry-run", "{only: true}")
+    let sites = read_setup_preview("prowlarr")
+    let first = key_of("newznab")
+    let second = key_of("newznab2")
+    if sites.rows("links", "address") != [first.text("address"), second.text("address")] { wrong("Expected direct site addresses in priority order") }
+    if !asked("newznab", "").is_empty() { wrong("Preview contacted a search site") }
+    let since = last_asked()
+    trouble("setup-source", "how: away")
+    let both = "[{index: 0, address: '', key: '', folder: ''}, {index: 1, address: '', key: '', folder: ''}]"
+    let missing = import_choice(sites, "", both)
+    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [$missing]}")
+    let complete = import_choice(sites, "", both.replace("index: 1, address: '', key: ''", "index: 1, address: '', key: ${quoted(second.text("key"))}"))
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$complete]}")
+    Server.restart()
+    let saved = get("/api/connections")
+    if saved.encode().contains("setup-source") || saved.encode().contains("mock-preview") { wrong("A connection still points at the manager") }
+    let _ = put("/api/dry-run", "{only: false}")
+    posts_of("copperwing", "{sites: [newznab]}")
+    posts_of("slow-thunder", "{sites: [newznab2]}")
+    let _ = ready(ask_for("copperwing"), "")
+    let _ = ready(ask_for("slow-thunder"), "")
+    if !asked_since("setup-source", "", since).is_empty() { wrong("Import used the manager after preview") }
+    no_strangers()
+} }
