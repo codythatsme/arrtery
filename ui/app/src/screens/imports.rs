@@ -1,6 +1,11 @@
 //! An import is a preview until the owner accepts it on Ready.
 mod connections;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod resume;
 mod review;
+#[cfg(target_arch = "wasm32")]
+pub(super) use resume::resume;
+
 use super::page::Page;
 use crate::api::{asks, types::*};
 use crate::form::{Maybe, switch};
@@ -14,7 +19,7 @@ use rune::{El, TextEdit, col, row};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Deserialize, serde::Serialize)]
 pub enum App {
     Sonarr,
     Radarr,
@@ -168,8 +173,16 @@ pub struct Imports {
     reviewed: bool,
     expanded: Option<review::Topic>,
     pub applied: bool,
+    restoring: bool,
+    pub(super) recovery: Vec<String>,
 }
 impl Imports {
+    fn remember(&self) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.restoring {
+            resume::save(self);
+        }
+    }
     pub(super) fn tracking_for(&self, kind: Kind) -> Option<String> {
         let app = if kind == Kind::Show { App::Sonarr } else { App::Radarr };
         self.books.get(&app).filter(|b| b.accepted).map(Book::tracking_count)
@@ -201,6 +214,7 @@ impl Imports {
         self.edit_links = screen == Screen::Downloader && self.selected(false) == 0;
         self.list = None;
         self.generation += 1;
+        self.remember();
     }
     fn book_screen(&self, app: App, at: Option<Step>) -> Screen {
         match at {
@@ -229,6 +243,7 @@ impl Imports {
                 self.reviewed = false;
             }
         }
+        self.remember();
     }
     fn selected(&self, site: bool) -> usize {
         self.books.iter().filter(|(a, _)| (**a == App::Prowlarr) == site).flat_map(|(_, b)| &b.links).filter(|l| l.selected).count()
@@ -314,12 +329,13 @@ fn begin(m: &mut Model, app: App, find: bool) {
         return;
     }
     let address = if find { s.hint.clone() } else { s.address.text.trim().to_owned() };
-    let key = if find { String::new() } else { std::mem::take(&mut s.key.text) };
-    s.key = TextEdit::default();
+    let mut edit = std::mem::take(&mut s.key);
+    let key = if find { String::new() } else { std::mem::take(&mut edit.text) };
     s.shown = false;
     s.message.clear();
     s.progress = Some(String::new());
     s.finding = find;
+    s.generation += 1;
     let job = s.generation;
     let input = json!({"action":if find {"find"} else {"read"},"app":app.name().to_lowercase(),"address":address,"key":key});
     poll(m, app, find, job, input);
@@ -338,7 +354,7 @@ fn poll(m: &mut Model, app: App, find: bool, job: u64, input: Value) {
             }
             return;
         }
-        s.progress = None;
+        let previous = s.progress.take();
         match answer {
             Err(_) if find => s.message = manual_address(app),
             Err(e) => s.message = e.said(),
@@ -374,7 +390,12 @@ fn poll(m: &mut Model, app: App, find: bool, job: u64, input: Value) {
                 s.books.insert(app, book);
                 s.reviewed = false;
                 s.open(s.book_screen(app, m.setup.at));
+                return;
             }
+        }
+        let s = &m.setup.imports;
+        if !find && s.progress != previous {
+            s.remember();
         }
     });
 }
@@ -457,6 +478,7 @@ pub fn finish(m: &mut Model) {
                 Err(e) => m.setup.imports.message = e.said(),
                 Ok(p) => {
                     m.setup.imports.applied = true;
+                    m.setup.imports.remember();
                     for b in m.setup.imports.books.values_mut() {
                         for l in &mut b.links {
                             l.key = TextEdit::default();
@@ -669,6 +691,7 @@ pub fn summary(m: &Model, l: &Theme) -> El {
         body = body.child(Button::new("discard", "Discard imports", Loud::Plain).go(l, |m: &mut Model| {
             discard(m, "");
             m.setup.imports = Imports::default();
+            m.setup.imports.remember();
         }));
     }
     body
@@ -714,6 +737,9 @@ fn credentials(l: &Theme, app: App, s: &Imports) -> El {
             .child(dots(l.c.ink))
             .child(l.strong(label).shrink().live_region(rune::LiveRegion::Polite));
     }
+    // A blur or paste can arrive after Connect has replaced the form.
+    let generation = s.generation;
+    let editing = move |s: &Imports| s.generation == generation && s.progress.is_none() && s.screen == Screen::Connect(app);
     let mut body = stack();
     if !s.message.is_empty() {
         body = body.child(l.soft(&s.message).live_region(rune::LiveRegion::Polite));
@@ -723,7 +749,12 @@ fn credentials(l: &Theme, app: App, s: &Imports) -> El {
             Field::new("address", format!("{name} address"), &s.address)
                 .address()
                 .help("Host and port or full address, including any base path")
-                .build(l, |m| Some(&mut m.setup.imports.address), |_, tx| crate::model::to_field("key", tx), None),
+                .build(
+                    l,
+                    move |m| editing(&m.setup.imports).then_some(&mut m.setup.imports.address),
+                    |_, tx| crate::model::to_field("key", tx),
+                    None,
+                ),
         );
     } else {
         body = body.child(
@@ -756,8 +787,12 @@ fn credentials(l: &Theme, app: App, s: &Imports) -> El {
     }
     body.child(Field::new("key", "API key", &s.key).secret(s.shown).help(format!("{name} → Settings → General")).build(
         l,
-        |m| Some(&mut m.setup.imports.key),
-        move |m, _| begin(m, app, false),
+        move |m| editing(&m.setup.imports).then_some(&mut m.setup.imports.key),
+        move |m, _| {
+            if editing(&m.setup.imports) {
+                begin(m, app, false);
+            }
+        },
         Some(|m| m.setup.imports.shown = !m.setup.imports.shown),
     ))
 }
@@ -781,7 +816,7 @@ fn connect(m: &Model, l: &Theme, app: App) -> Page {
         _ => ("quality", "Quality"),
     };
     Page {
-        key: format!("connect-{key}-{app:?}"),
+        key: format!("connect-{key}-{app:?}-{}", if s.progress.is_some() { "progress" } else { "form" }),
         ask: title.into(),
         why: format!("Import from {}", app.name()),
         body: credentials(l, app, s),
@@ -880,6 +915,7 @@ fn rules(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     let mut body = stack().child(switch(l, "profiles", &format!("Use {} preferences", app.name()), "", b.quality, move |m| {
         if let Some(b) = m.setup.imports.books.get_mut(&app) {
             b.quality = !b.quality;
+            m.setup.imports.remember();
         }
     }));
     body = body.child(review::quality(&m.setup.imports, l, app, b)).child(l.small("File size uses your chosen default."));
@@ -915,6 +951,7 @@ fn tracking(m: &Model, l: &Theme) -> Page {
             .child(switch(l, &format!("future-{app:?}"), "Follow upcoming releases", upcoming, b.upcoming, move |m| {
                 if let Some(b) = m.setup.imports.books.get_mut(&app) {
                     b.upcoming = !b.upcoming;
+                    m.setup.imports.remember();
                 }
             }))
             .child(link(
@@ -1029,6 +1066,7 @@ fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page
         body = body.child(switch(l, "tracking", "Keep tracking", "", !b.paused.contains(&id), move |m| {
             if let Some(b) = m.setup.imports.books.get_mut(&app) {
                 toggle(&mut b.paused, id);
+                m.setup.imports.remember();
             }
         }));
     }
@@ -1052,6 +1090,7 @@ fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page
             body = body.child(switch(l, "follow", "Follow new seasons", "", !b.stop_future.contains(&id), move |m| {
                 if let Some(b) = m.setup.imports.books.get_mut(&app) {
                     toggle(&mut b.stop_future, id);
+                    m.setup.imports.remember();
                 }
             }));
         }
@@ -1065,6 +1104,7 @@ fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page
             body = body.child(switch(l, "missing", &label, &space, b.missing.contains(&id), move |m| {
                 if let Some(b) = m.setup.imports.books.get_mut(&app) {
                     toggle(&mut b.missing, id);
+                    m.setup.imports.remember();
                 }
             }));
         }
@@ -1076,6 +1116,16 @@ fn detail(l: &Theme, app: App, b: &Book, t: &ImportSummary, page: usize) -> Page
 }
 pub fn page(m: &Model, l: &Theme) -> Option<Page> {
     let s = &m.setup.imports;
+    if s.restoring {
+        return Some(Page {
+            key: "restoring".into(),
+            ask: "Restoring imports".into(),
+            why: String::new(),
+            body: row().role("status").child(dots(l.c.ink)),
+            main: None,
+            skip: None,
+        });
+    }
     let book = |app| s.books.get(&app);
     let mut p = match s.screen {
         Screen::Closed => return None,

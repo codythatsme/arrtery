@@ -199,10 +199,8 @@ pub(super) fn library(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
             files.push_str(&format!(" · {} without a file", words::thousands(absent as i64)));
         }
     }
-    let mut yes = card(l, "Importing", Some(count), None)
-        .child(l.small(summary))
-        .child(l.small(files).pb(3.))
-        .child(names(s, l, topic, 0, included));
+    let mut yes =
+        card(l, "Importing", Some(count), None).child(l.small(summary)).child(l.small(files).pb(3.)).child(names(s, l, topic, 0, included));
     if b.tracking && app == App::Sonarr {
         yes = yes.child(l.small("Includes season and episode choices").pt(3.));
     }
@@ -336,6 +334,7 @@ pub(super) fn quality(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
                                         b.relaxed.insert(*id);
                                     }
                                 }
+                                m.setup.imports.remember();
                             }
                         },
                     ));

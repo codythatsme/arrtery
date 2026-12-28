@@ -1434,6 +1434,63 @@ if (real) {
   });
 }
 
+// Only the mock page gets these previews. A reload must resume the same tickets without posting keys again.
+if (!real) plays.imports = () => visit({ fresh: true, size: [1220, 850], dark: true, first: async (p) => {
+  const preview = JSON.parse(fs.readFileSync(path.join(ui, '../contract/import.json')));
+  const prepare = (sample) => {
+    const request = window.fetch.bind(window);
+    const reply = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+    window.fetch = async (resource, init) => {
+      const path = new URL(resource, location.href).pathname;
+      if (path === '/api/dry-run') return reply({ only: true, fixed: true, subtitles: false, begins: null, shut: null });
+      if (path === '/api/folders' && init?.method === 'PUT') await new Promise((done) => { window.allowFolder = done; });
+      if (path !== '/api/setup/import') return request(resource, init);
+      const { action, app, ticket } = JSON.parse(init.body);
+      if (action === 'find') return reply({ ...sample, addresses: ['http://media.example'] });
+      if (action === 'discard') return reply({ ...sample, state: 'discarded' });
+      if (action === 'read') return reply({ ...sample, state: 'reading', ticket: app, message: 'Reading ' + app, titles: [] });
+      if (action !== 'poll') throw new Error('Unexpected import action');
+      if (ticket === 'sonarr') return reply({ ...sample, ticket });
+      const root = '/media/films';
+      return reply({ ...sample, ticket, roots: [root], titles: Array.from({ length: 1109 }, (_, i) => ({
+        ...sample.titles[0], id: i + 1, root, name: 'Lantern Avenue ' + i, monitored: i < 1020, present: Number(i < 1094), seasons: [],
+      })) });
+    };
+  };
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + prepare.toString() + ')(' + JSON.stringify(preview) + ')' });
+} }, async (p) => {
+  await p.see('Create sign-in');
+  await p.type('Name', 'Robin');
+  await p.type('Password', 'only in this mock');
+  await p.press('Continue', 'button');
+  await p.press('Import', 'radio');
+  for (const [app, kind, count] of [['Radarr', 'Films', '1,109 films'], ['Sonarr', 'Shows', '1 show']]) {
+    await p.press('Import from ' + app + ', ' + kind, 'button');
+    await p.type('API key', 'only in this mock');
+    await p.press('Connect', 'button');
+    if (app === 'Sonarr') {
+      await p.see('Reading sonarr');
+      await p.dev('changed', ['folders']);
+      await p.run(`dispatchEvent(new CustomEvent('runepanic', { detail: { location: '/private/example.rs:12:3', message: 'private' } }))`);
+      const alert = await p.run("document.getElementById('wait').innerText");
+      if (alert.includes('Create sign-in') || alert.includes('private') || !alert.includes('example.rs:12:3')) throw new Error(alert);
+      await p.send('Page.reload');
+    } else {
+      await p.see('1,020 tracked');
+      await p.see('1,094 films on file');
+      await p.see('15 without a file');
+    }
+    await p.press('Use ' + count, 'button');
+    await p.see('Checking folder access');
+    await p.run('window.allowFolder()');
+    await named(p, 'Review ' + app + ' import', 'button');
+  }
+  equal(await p.run(`/only in this mock|media.example|Lantern Avenue/.test(JSON.stringify(sessionStorage))`), false, 'private data in storage');
+  await p.send('Page.reload');
+  await p.see('1,020 tracked');
+  await p.see('1 tracked · 12 episodes on file');
+});
+
 /** What is measured is what is on the screen, also just after a line came in above it. Drawn in the very moment between the
     two looks, one of the three may differ. */
 if (!real) plays.measured = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {

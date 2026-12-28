@@ -327,6 +327,13 @@ fn card(m: &Model, l: &Theme, mut page: Page, width: f32, available: f32) -> El 
         .pb(pad)
         .gap(if review { 12. } else { 18. })
         .child(title.key("question"))
+        .child_if((!m.setup.imports.recovery.is_empty()).then(|| {
+            notice(l, "recovery", Some("Check imports"), &m.setup.imports.recovery.join(" ")).child(
+                super::Button::new("dismiss", "Dismiss", super::Loud::Plain)
+                    .small()
+                    .go(l, |m: &mut Model| m.setup.imports.recovery.clear()),
+            )
+        }))
         .child(page.body.key("fields"));
     if page.main.is_none() {
         page.main = page.skip.take();

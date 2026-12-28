@@ -95,16 +95,18 @@ function stop(words) {
   const again = document.createElement('button');
   again.textContent = 'Reload';
   again.onclick = () => location.reload();
-  bar.remove();
-  why.remove();
   // Whatever keeps the app from starting does not keep the server from saying how it is.
   const plain = Object.assign(document.createElement('a'), { href: 'plain', textContent: 'Plain page' });
-  wait.append(say, again, plain);
+  wait.replaceChildren(say, again, plain);
   wait.style.background = 'var(--bg)';
   wait.style.zIndex = 9;
   document.body.append(wait);
 }
-addEventListener('runepanic', (e) => { console.error(e.detail); stop('App crashed'); });
+addEventListener('runepanic', ({ detail }) => {
+  // Keep file paths and the contents of the form out of the error screen.
+  const at = String(detail?.location).match(/(?:^|[/\\])([\w.-]+\.rs:\d+(?::\d+)?)$/)?.[1];
+  stop('App crashed. Reload to continue.' + (at ? ' (' + at + ')' : ''));
+});
 
 // The wasm is nearly all there is to fetch, and how large it is unpacked is known.
 async function wasm(again) {
