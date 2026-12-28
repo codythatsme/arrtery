@@ -287,7 +287,7 @@ answers! {
     /// How far working out what is in the folders is. `first` until all of them were gone through once. `odd` are folders
     /// that look as if they held the other kind. `titles` is how many need a word, whatever that word is about.
     Recognition {
-        first: bool, busy: bool, known: u64, of: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<Unclear>, more: u64,
+        first: bool, busy: bool, known: u64, of: u64, pending_titles: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<Unclear>, more: u64,
         episodes: Vec<Episodes>, titles: u64, odd: Vec<String>, problem: Option<Problem>,
     }
     /// A folder or file whose title only the owner can name.

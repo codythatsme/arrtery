@@ -638,8 +638,10 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.TitleSummari
     episodes.sort_by({ (a: EpisodesSaid, b: EpisodesSaid) -> Ordering => b.videos.cmp(a.videos) })
     let fresh = if first || busy { store.newest_known(FRESH_AT_ONCE)?.map({ c => ref_of(c) }) } else { [] }
     let of = known + waiting + asked
+    let pending_titles = if first && busy && problem is .None { store.pending_titles(Now.seconds())? } else { 0 }
     answer(RecognitionSaid {
-        first: first && !roots.is_empty(), busy, known, of: std.num.max(of, d.met), left_s: if busy && !new && d.walking == 0 && d.each_ms > 0 { .Some(folders * d.each_ms / 1_000 + 1) } else { .None }
+        first: first && !roots.is_empty(), busy, known, of: std.num.max(of, d.met), pending_titles
+        left_s: if busy && pending_titles == 0 && !new && d.walking == 0 && d.each_ms > 0 { .Some(folders * d.each_ms / 1_000 + 1) } else { .None }
         fresh, more: store.count_asked()? - std.num.min(store.count_asked()?, unclear.len()), unclear, episodes, titles: store.asked_titles()?, odd, problem: problem_out(problem)
     })
 }

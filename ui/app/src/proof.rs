@@ -743,6 +743,11 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("home-gone", Route::Home).act(|m, _| m.heard(Some(Event::lost()))).act(|m, _| m.still_lost()),
         Scene::new("home-trouble", Route::Home).with("GET /api/health", Says::File("health.trouble.json")),
         Scene::new("home-first-day", Route::Home).with("GET /api/recognition", Says::File("recognition.first.json")).with("GET /api/health", Says::File("health.json")),
+        Scene::new("home-title-lookups", Route::Home).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
+            let known = m.recognition.value.as_mut().unwrap();
+            known.pending_titles = 32;
+            known.left_s = None;
+        }),
         Scene::new("home-quiet", Route::Home)
             .with("GET /api/overview", Says::Body(200, quiet()))
             .with("GET /api/downloads", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))

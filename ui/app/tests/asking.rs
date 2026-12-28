@@ -28,6 +28,14 @@ fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
     let mut rt = open(&stage, Route::Home);
     see(&rt, "412 of 1,596 videos recognised");
     see(&rt, "14 minutes left");
+    let mut pending = example("recognition.first.json");
+    pending["pending_titles"] = 32.into();
+    pending["left_s"] = json!(null);
+    stage.say("GET /api/recognition", Says::Body(200, pending.to_string()));
+    rt.update(|m, _| m.heard(changed(r#""recognition""#)));
+    settle(&mut rt);
+    see(&rt, "Looking up details for 32 titles");
+    assert!(!sees(&rt, "minutes left"));
     press(&mut rt, "button", "Pause");
     assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap(), &json!({"do": "stop"}));
     let posters = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.path.contains("/wall/") && e.role == "listitem").count();
@@ -44,6 +52,8 @@ fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
     rt.update(|m, _| m.heard(changed(r#""recognition""#)));
     settle(&mut rt);
     see(&rt, "640 of 1,596 videos recognised");
+    see(&rt, "14 minutes left");
+    assert!(!sees(&rt, "Looking up details"));
     assert_eq!(posters(&rt), before + 1);
 
     stage.say("GET /api/recognition", Says::File("recognition.json"));
