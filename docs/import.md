@@ -4,15 +4,21 @@ Each step still works without connecting an app. An import takes a snapshot. Lat
 
 | Step | Choices |
 | --- | --- |
-| Folders | Import shows from Sonarr, films from Radarr, or both. Select one source folder per kind and confirm the corresponding path on this server. Choose titles alone or include tracking. |
+| Folders | Import shows from Sonarr, films from Radarr, or both. Select one source folder per kind and confirm the corresponding path on this server. Choose whether to include tracking. Quality is a separate choice. |
 | Search sites | Select individual Usenet or torrent sites through Prowlarr. Leave Prowlarr running while using those sites. |
 | Downloader | Review a compatible downloader from Sonarr or Radarr. Confirm the account, credentials and finished folder. |
 | Quality | Keep each title’s assigned resolutions or use the library defaults. Review groups with rules that cannot be transferred. |
-| Ready | Review upcoming releases and older gaps. Open a title to see its seasons, exceptions and quality. Select any older gaps you actually want. Open arrtery in dry run. |
+| Ready | Review upcoming releases and older gaps. Open a title to see its seasons, episode exceptions and quality. Choose missing releases per title. Check **Import details** and open arrtery in dry run. |
 
 **Find apps** checks standard ports on the arrtery machine and a host you enter or have connected to. An answer to `/ping` is only a suggestion. Confirm the address, including the port and any reverse proxy path, and enter that app’s API key from Settings → General. An address works even when discovery finds nothing.
 
 A preview uses read-only API calls. It cannot test a downloader, search a site, run a sync, edit a source or enqueue a download. The browser session owns the preview for one hour. Restarting the server loses the preview. Removing an import discards the corresponding plan. Confirming a folder saves that local folder setting and turns on dry run straight away. Discarding a plan leaves the folder and dry run in place.
+
+## Reviewing the import
+
+**Importing** follows your selections. **Not imported** shows the main exclusions for that step. Expand it for a short checklist of other settings that would stay behind if configured. A preview can see a tag or an assigned quality rule. It cannot establish which settings you changed from the original defaults.
+
+Skipped titles, sites and downloaders are counted separately. Each skipped item contributes its first blocking reason. A disabled site and a site you switch off appear separately. On **Ready**, **Import details** brings the confirmed choices together. It includes the folder mapping, tracking and quality decisions, selected feeds and downloader settings. Any conflicts with existing choices are checked again when you apply.
 
 ## What carries over
 
@@ -24,7 +30,7 @@ A preview uses read-only API calls. It cannot test a downloader, search a site, 
 
 ## Tracking
 
-A tracked title is not permission to fill its backlog. Older gaps start off. Selecting a show’s missing episodes enables only its individually monitored gaps. Untracked titles, skipped episodes and files the source reports present do not create requests. The space estimate for a show uses the average size of its files where available.
+A tracked title is not permission to fill its backlog. Older gaps start off. Selecting a show’s missing episodes opts into all of its dated, monitored gaps, including episode exceptions in an otherwise untracked season. Untracked titles, skipped episodes and files the source reports present do not create requests. The space estimate for a show uses the average size of its files where available.
 
 Known episodes need a matching aired season, episode number and date. Unknown, ambiguous and mismatched entries wait. A season flag controls new episodes in that season. Following new seasons is a separate source setting and can be turned off per show. A correction to an old episode cannot trigger an order as a new episode. The catalogue reader applies these rules again on refresh. Imported selections exclude packs, so one missing episode cannot order an entire season.
 
