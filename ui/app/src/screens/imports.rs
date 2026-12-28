@@ -907,8 +907,20 @@ fn links(m: &Model, l: &Theme, sites: bool) -> Page {
             }
             if edit.needs_key(x) {
                 incomplete |= edit.key.text.trim().is_empty();
-                let label = if x.part == "sabnzbd" { "API key" } else { "Password" };
-                body = body.child(Field::new(format!("secret-{id}"), label, &edit.key).secret(false).build(
+                let label = if sites {
+                    format!("{} API key", x.name)
+                } else if x.part == "sabnzbd" {
+                    "API key".to_owned()
+                } else {
+                    "Password".to_owned()
+                };
+                let field = Field::new(format!("secret-{id}"), label, &edit.key).secret(false);
+                let field = if sites {
+                    field.help("Prowlarr didn’t provide a usable key. Copy it from your account at this site.")
+                } else {
+                    field
+                };
+                body = body.child(field.build(
                     l,
                     move |m| m.setup.imports.books.get_mut(&app)?.links.get_mut(i).map(|x| &mut x.key),
                     |_, _| {},
@@ -928,7 +940,9 @@ fn links(m: &Model, l: &Theme, sites: bool) -> Page {
         body = body.child(l.soft("No compatible connections found. Go back to set one up manually."));
     }
     body = body.child(hair(l)).child(review::connections(s, sites).show(s, l));
-    body = body.child(l.soft(if sites { "Searches use Prowlarr. Keep it running." } else { "Existing downloads stay separate." }));
+    if !sites {
+        body = body.child(l.soft("Existing downloads stay separate."));
+    }
     let n = s.selected(sites);
     let label = if sites { format!("Use {}", words::count(n as i64, "site")) } else { "Use downloader".to_string() };
     let mut p = panel(
@@ -1325,7 +1339,8 @@ pub fn example(m: &mut Model, screen: Screen) {
     p.links[0].part = "newznab".into();
     p.links[0].name = "Northern Lights".into();
     p.links[0].category.clear();
-    p.links[0].address = "http://media.example:9696/1".into();
+    p.links[0].address = "https://index.example".into();
+    p.links[0].needs_key = screen == Screen::Sites;
     let mut sites = Book::new(p, App::Prowlarr);
     if matches!(screen, Screen::Closed | Screen::Review) {
         sites.links[0].confirmed = Some(Default::default());

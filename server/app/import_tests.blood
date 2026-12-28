@@ -62,3 +62,32 @@ test "import counts one reason per excluded item without returning the rejected 
     assert a.preview.omissions.any({ x => x.kind == "downloader" && x.reason == "Tagged" && x.count == 1 })
     assert !std.json.encode(a.preview).contains("Omitted")
 }
+
+test "import accepts only direct sites and never substitutes the manager key" {
+    let source = SourceApp { app: "prowlarr", address: "http://media.example:9696", key: "mock-manager" }
+    let profile = std.json.decode<std.json.Value>(r#"{"id":1,"enableRss":true,"enableAutomaticSearch":true,"enableInteractiveSearch":true}"#)?
+    let direct = r#"{"id":1,"enable":true,"name":"Tide","appProfileId":1,"protocol":"torrent","implementation":"Torznab","fields":[{"name":"baseUrl","value":"https://tide.example/"},{"name":"apiPath","value":"/feed/api"},{"name":"apiKey","value":"mock-site"}]}"#
+    let a = Imported {}
+    let site = std.json.decode<std.json.Value>(direct)?
+    a.sites(source, [site.clone(), site.clone()], [profile.clone()])
+    assert a.preview.links.len() == 1 && a.preview.links.any({ l => l.address == "https://tide.example/feed" && l.part == "torznab" && !l.needs_key })
+    assert a.links.any({ l => l.settings.lookup("key") == .Some("mock-site") })
+    assert !std.json.encode(a.preview).contains("mock-site")
+    for hidden in ["mock-manager", "********", ""] {
+        let b = Imported {}
+        let masked = std.json.decode<std.json.Value>(direct.replace("mock-site", hidden))?
+        b.sites(source, [masked], [profile.clone()])
+        assert b.preview.links.any({ l => l.needs_key }) && !b.links.any({ l => l.settings.contains("key") })
+    }
+    for invalid in [
+        direct.replace("Torznab", "Cardigann")
+        direct.replace("https://tide.example/", "http://media.example:9696/1/")
+        direct.replace("https://tide.example/", "https://tide.example/?key=mock-site")
+        direct.replace("/feed/api", "/other")
+        direct.replace("baseUrl", "unknown")
+    ] {
+        let b = Imported {}
+        b.sites(source, [std.json.decode<std.json.Value>(invalid)?], [profile.clone()])
+        assert b.preview.links.is_empty() && b.links.is_empty() && b.preview.omissions.len() == 1
+    }
+}
