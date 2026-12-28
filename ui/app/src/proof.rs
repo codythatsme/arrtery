@@ -655,6 +655,8 @@ pub fn scenes() -> Vec<Scene> {
         }),
         setup("setup-3-media-server", Step::MediaServer),
         setup("setup-3-plex", Step::MediaServer).act(choose("plex")),
+        setup("setup-3-plex-manual", Step::MediaServer).act(choose("plex")).act(|m, _| m.form.as_mut().unwrap().by_hand = true),
+        setup("setup-3-plex-connecting", Step::MediaServer).act(choose("plex")).act(|m, _| m.form.as_mut().unwrap().busy = true),
         setup("setup-3-plex-waiting", Step::MediaServer).act(choose("plex")).act(form::knock),
         setup("setup-3-plex-several", Step::MediaServer)
             .with("POST /api/connections/door/t-5d0c2f", Says::File("door.several.json"))
@@ -662,6 +664,7 @@ pub fn scenes() -> Vec<Scene> {
             .act(form::knock)
             .act(|m, _| form::look_through(m, "t-5d0c2f".into())),
         setup("setup-3-plex-done", Step::MediaServer)
+            .with("POST /api/connections", Says::Body(200, example("connections.json")["connections"][0].to_string()))
             .with("POST /api/connections/door/t-5d0c2f", Says::Body(200, plex_there.into()))
             .with("POST /api/connections/try", Says::Body(200, plex_works.into()))
             .act(choose("plex"))
@@ -679,6 +682,7 @@ pub fn scenes() -> Vec<Scene> {
             .act(|m, _| typed(m, "key", "example-key"))
             .act(form::connect),
         setup("setup-4-sources", Step::Source),
+        setup("import-prowlarr", Step::Source).act(|m, _| import_example(m, Import::Connect(crate::screens::imports::App::Prowlarr))),
         setup("setup-4-source", Step::Source).act(choose("newznab")),
         setup("setup-4-source-torrents", Step::Source).act(choose("torznab")),
         setup("setup-4-source-more", Step::Source).act(choose("torznab")).act(|m, _| m.form.as_mut().unwrap().more = true),

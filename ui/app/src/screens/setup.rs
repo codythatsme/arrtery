@@ -1,6 +1,7 @@
 //! The first run: seven steps, one decision each. The server remembers how far it got.
 
 mod layout;
+mod media;
 mod steps;
 pub use layout::view;
 pub(super) use layout::{choice, connection_page, either, folder_row};
@@ -152,10 +153,13 @@ impl Model {
 
     /// Another one for every question that is asked.
     pub fn setup_place(&self) -> String {
-        let form = self
-            .form
-            .as_ref()
-            .map_or(String::new(), |f| format!("{} {} {}", f.part.id, f.done.is_some() && f.part.role != Role::Subtitles, f.asks_door()));
+        let form = self.form.as_ref().map_or(String::new(), |f| {
+            // The sign-in window, server picker and connection result are part of one question.
+            if f.part.role == Role::MediaServer && f.part.sign_in {
+                return f.part.id.clone();
+            }
+            format!("{} {} {}", f.part.id, f.done.is_some() && f.part.role != Role::Subtitles, f.asks_door())
+        });
         let Setup { at, from_where, naming, another, .. } = &self.setup;
         format!("{at:?} {from_where} {naming} {another} {} {form} {:?}", self.draft.deep(), self.setup.imports.screen)
     }
@@ -489,6 +493,7 @@ fn naming(m: &Model, l: &Theme) -> Page {
 
 fn connection(m: &Model, l: &Theme, role: Role, ask: &str) -> Page {
     match &m.form {
+        Some(form) if role == Role::MediaServer && form.part.sign_in => media::page(m, l, form),
         Some(form) if role == Role::Subtitles && !form.asks_door() => {
             let done = form.done.is_some() && !form.changed();
             let main = if done {

@@ -344,7 +344,9 @@ const plays = {
     await p.send('Page.reload');
     await p.see('3 of 7');
     await p.press('Plex', 'button');
-    await p.press('Sign in with Plex', 'button');
+    await p.see('Enter server details');
+    await p.picture('plex-options');
+    await p.press(await named(p, 'Sign in with Plex', 'button'), 'button');
     await p.see('Connected');
     await p.press('Continue', 'button');
     await p.see('4 of 7');
@@ -953,7 +955,7 @@ if (real) {
     await album(p, 'watch-with');
     const plex = await part(p, 'plex');
     await choose(p, plex);
-    await p.press(`Sign in with ${plex.name}`, 'button');
+    await p.press(await named(p, `Sign in with ${plex.name}`, 'button'), 'button');
     await p.see(`Waiting for ${plex.name}`);
     await album(p, 'waiting-for-plex');
     // Another page has opened, which is Plex's. Somebody says yes there.

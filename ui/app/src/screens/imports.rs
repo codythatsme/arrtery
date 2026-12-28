@@ -512,10 +512,7 @@ pub(super) fn folder_import(m: &Model, l: &Theme, kind: Kind) -> El {
 }
 
 fn import_choice(l: &Theme, app: App, title: &str, about: &str) -> El {
-    setup::choice(l, &icons::FETCH, title, about)
-        .key(format!("import-{app:?}"))
-        .label(title.to_owned())
-        .on_press(move |m: &mut Model| enter(m, app))
+    setup::choice(l, &icons::FETCH, title, about).key(format!("import-{app:?}")).on_press(move |m: &mut Model| enter(m, app))
 }
 
 pub fn connections(m: &Model, l: &Theme, role: Role) -> Option<El> {
