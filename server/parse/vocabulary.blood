@@ -156,13 +156,25 @@ pub fn bits_at(words: [Word], i: u64) -> Option<u32> {
     }
 }
 
+/// A complete season or WEB release is not necessarily a copy of a disc.
+fn whole_disc_at(words: [Word], i: u64) -> bool {
+    let w = word(words, i)
+    if w is "bdmv" | "bdiso" | "iso" | "bd25" | "bd50" | "bd66" | "bd100" | "bd3d" | "dvd5" | "dvd9" | "brdisk" | "brdisc" | "fulldisc" | "fulldisk" { return true }
+    let next = word(words, i + 1)
+    if w is "br" | "bd" | "full" | "complete" && next is "disk" | "disc" { return true }
+    if w is "bd" | "uhd" && next is "25" | "50" | "66" | "100" { return true }
+    if !(w is "complete" | "full") { return false }
+    let j = if next == "uhd" { i + 2 } else { i + 1 }
+    word(words, j) is "bluray" | "uhdbluray" | "dvd" | "bd" || word(words, j) == "blu" && word(words, j + 1) == "ray"
+}
+
 /// A word that nobody puts in a title, so the title and the episode's name are over.
 pub fn technical(words: [Word], i: u64) -> bool {
     let text = word(words, i)
     if resolution_of(text) is .Some(_) || video_at(words, i) is .Some(_) || bits_at(words, i) is .Some(_) {
         return true
     }
-    if text is "remux" | "flac" | "aac" | "ac3" | "eac3" | "truehd" | "dtshd" | "hdr10" | "hdr10plus" | "uhd" | "4k" {
+    if whole_disc_at(words, i) || text is "remux" | "uhdremux" | "flac" | "aac" | "ac3" | "eac3" | "truehd" | "dtshd" | "hdr10" | "hdr10plus" | "uhd" | "4k" {
         return true
     }
     let .Some(made) = origin_at(words, i) else { return false }
