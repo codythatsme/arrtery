@@ -1,0 +1,52 @@
+/// A label belongs to the library. Removing it from the last title leaves it available for another.
+namespace store
+
+@derive(sql.Row, std.Json, Eq, Show) pub struct Tag { id: u64, name: str }
+@derive(sql.Row, std.Json, Eq, Show) pub struct TagUse { id: u64, name: str, titles: u64 }
+
+pub fn tags() -> Vec<TagUse> needs { native.Db } fails { native.DbError } {
+    native.rows<TagUse>(sql"SELECT g.id, g.name, (SELECT count(*) FROM title_tag WHERE tag = g.id) AS titles FROM tag g ORDER BY g.folded")?
+}
+
+pub fn tags_of(title: core.TitleId) -> Vec<Tag> needs { native.Db } fails { native.DbError } {
+    native.rows<Tag>(sql"SELECT g.id, g.name FROM title_tag x JOIN tag g ON x.tag = g.id WHERE x.title = ${title.n} ORDER BY g.folded")?
+}
+
+@derive(Eq, Show) pub enum TagChange { Saved, Taken, NoTag, NoTitle }
+
+pub fn name_tag(id: Option<u64>, name: str) -> TagChange needs { native.Db } fails { native.DbError } {
+    let folded = std.text.lower(name)
+    native.write { mut tx =>
+        if id is .Some(n) {
+            if tx.value<u64>(sql"SELECT count(*) FROM tag WHERE id = $n")? == 0 { return .NoTag }
+            if tx.run(sql"UPDATE OR IGNORE tag SET name = $name, folded = $folded WHERE id = $n")?.changed == 0 { return .Taken }
+        } else if tx.run(sql"INSERT INTO tag(name, folded) VALUES ($name, $folded) ON CONFLICT(folded) DO NOTHING")?.changed == 0 { return .Taken }
+        .Saved
+    }?
+}
+
+pub fn delete_tag(id: u64) -> TagChange needs { native.Db } fails { native.DbError } {
+    if native.run(sql"DELETE FROM tag WHERE id = $id")?.changed > 0 { .Saved } else { .NoTag }
+}
+
+/// Imported names and ones just typed share the first spelling chosen here.
+fn attach_tags(mut tx: native.Tx, title: u64, names: Vec<str>) needs { native.Db } fails { native.DbError } {
+    for name in names {
+        let folded = std.text.lower(name)
+        tx.run(sql"INSERT INTO tag(name, folded) VALUES ($name, $folded) ON CONFLICT(folded) DO NOTHING")?
+        tx.run(sql"INSERT OR IGNORE INTO title_tag(title, tag) SELECT $title, id FROM tag WHERE folded = $folded")?
+    }
+}
+
+pub fn set_tags(title: core.TitleId, ids: Vec<u64>, names: Vec<str>) -> TagChange needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        let n = title.n
+        if tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = $n AND removed IS NULL")? == 0 { return .NoTitle }
+        // Check the entire selection before changing anything. A deleted tag cannot be recreated by a stale form.
+        if !ids.is_empty() && tx.value<u64>(sql"SELECT count(*) FROM tag WHERE id IN ${sql.list(ids)}")? != ids.len() { return .NoTag }
+        tx.run(sql"DELETE FROM title_tag WHERE title = $n")?
+        if !ids.is_empty() { tx.run(sql"INSERT INTO title_tag(title, tag) SELECT $n, id FROM tag WHERE id IN ${sql.list(ids)}")? }
+        attach_tags(mut tx, n, names)?
+        .Saved
+    }?
+}
