@@ -93,12 +93,18 @@ impl Model {
         });
         self.load(asks::quality(), |m| &mut m.quality);
         self.load(asks::languages(), |m| &mut m.languages);
-        self.load(asks::folders(), |m| &mut m.folders);
         self.api.send(asks::connections(), move |m, reply, _| {
             m.connections.value = reply.ok();
             m.setup_known(at);
         });
+        #[cfg(target_arch = "wasm32")]
+        let first = self.setup.at.is_none();
         self.setup_open(at);
+        #[cfg(target_arch = "wasm32")]
+        if first && imports::resume(self) {
+            return;
+        }
+        self.load(asks::folders(), |m| &mut m.folders);
     }
 
     /// Whether the step's connection exists already is known when both the parts and the connections are here, and
