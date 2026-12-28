@@ -35,7 +35,13 @@ fn keep_told(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, Ac
                 let mine = all.filter({ n => hears.hears(n.worth) && n.at + STALE > now })
                 let was = store.notified_upto(v.id)?
                 // Whoever only looks sends nothing, and later on it is no news any more.
-                if mine.is_empty() || DryRun.only() { store.notified(v.id, upto)? } else if v.may_ask()? {
+                if mine.is_empty() || DryRun.only() {
+                    if !mine.is_empty() {
+                        let notice = TrialNotice { connection: v.id, notices: mine.map({ n => n.id }) }
+                        let _ = DryRun.record("would_notify", std.json.encode(notice))
+                    }
+                    store.notified(v.id, upto)?
+                } else if v.may_ask()? {
                     // First written down and then sent. Should arrtery end in between, one message is lost, and none comes twice.
                     store.notified(v.id, upto)?
                     store.asking(v.id, VERSION, now)?

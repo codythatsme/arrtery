@@ -15,6 +15,7 @@ struct PlaybackPolling {
     kept: Map<u64, u64> = Map.new()       // when each of them was last written down
     said_at: u64 = 0                      // when it was last written down that it answers
     tell_at: u64 = 0
+    previewed: u64 = 0
     blind: Option<arrtery.Problem> = .None   // it does not look into a folder of ours
     unseen: Vec<arrtery.Place> = []       // what was in that folder
     ask_at: u64 = 0                       // when to find out whether it does by now
@@ -38,7 +39,7 @@ fn watch_server(v: ConnectionConfig) needs { arrtery.MediaServer, DryRun, Deadli
         let ms = std.sys.Clock.now() / 1_000_000
         if (ms >= m.look_at || !CrashGuard.knows(v.id)) && v.may_ask()? { look(v, mut m, ms)? }
         remember(v, mut m, ms)?
-        if m.looked && m.fails == 0 && ms >= m.tell_at && !DryRun.only() { tell(v, mut m, ms)? }
+        if m.looked && m.fails == 0 && ms >= m.tell_at { tell(v, mut m, ms)? }
         if !ActiveStreams.rest(1_000) { break }
     }
     // When it is not connected any more, nobody is watching there as far as anybody can say.
@@ -155,15 +156,27 @@ fn ask_the_blind(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { a
         .Err(s) => if s.cause == .Setup { m.blind = .Some(s) }
     }
 }
-fn tell(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { arrtery.MediaServer, Deadline, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+fn tell(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { arrtery.MediaServer, DryRun, Deadline, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    let only = DryRun.only()
     let all = store.to_tell(v.id)?
-    if all.is_empty() { return ask_the_blind(v, mut m, ms)? }
+    if all.is_empty() {
+        if only { m.tell_at = ms + v.pace(15_000, 1_000); return }
+        return ask_the_blind(v, mut m, ms)?
+    }
     let now = Now.seconds()
     let new = all.filter({ t => t.times == 0 })
     let (first, last) = (std.u64.MAX, 0u64)
     for t in new { first = std.num.min(first, t.at); last = std.num.max(last, t.at) }
     let ready = !new.is_empty() && (now >= last + GATHER || now >= first + GATHER_MOST || now < first)
     let again = all.filter({ t => t.times > 0 && t.looks >= TELL_AGAIN && t.times < TOLD_ENOUGH && t.next <= now })
+    if only {
+        m.tell_at = ms + v.pace(15_000, 1_000)
+        let ids = (if ready { new } else { again }).filter({ t => t.id > m.previewed }).map({ t => t.id })
+        if !ids.is_empty() && DryRun.record("would_refresh", std.json.encode(TrialNotice { connection: v.id, notices: ids.clone() })) {
+            for id in ids { m.previewed = std.num.max(m.previewed, id) }
+        }
+        return
+    }
     if ready || !again.is_empty() {
         let some = if ready { new } else { again }
         store.asking(v.id, VERSION, now)?

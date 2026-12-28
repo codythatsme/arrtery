@@ -121,6 +121,19 @@ When you like what you see, turn it off in Settings, under *Dry run*. That page 
 
 To lock Dry run on, start arrtery with `--only-look`. In Docker, set `ARRTERY_ONLY_LOOK: "true"` and mount the library as `:ro`. Settings cannot turn it off while that option is set.
 
+### Comparing a dry run
+
+On a Mac, `~/.local/bin/arrtery service install --address 127.0.0.1 --only-look` keeps the trial local and locks Dry run on at every start. Keep your other apps running. During setup, choose which titles to track and connect a search site and a downloader. [Imports](import.md) are snapshots. New requests made in another app after setup won’t automatically reach arrtery.
+
+Arrtery appends one JSON object per line to `dry-run.jsonl` in its data folder. To follow the default file, run `tail -f ~/.arrtery/dry-run.jsonl`. It contains private viewing and release choices. Restarts keep previous entries. A locked run stops at startup if it cannot append to the log. Later write errors appear in the server log.
+
+- `started`, `setup_complete` and `stopped` mark the trial. Each `at` timestamp is in UTC. Use the time after setup for comparison.
+- `feed_checked` records the site and number of offers returned. A null count means the check failed. `no_selection` records searches without a match and whether any site failed to answer.
+- `would_download` and `would_upgrade` record each chosen release, including the title, episode numbers, quality, bytes, site and downloader. One pack can cover several episodes. A change of quality can produce a new choice.
+- `would_search_subtitles` records the file and language that would be searched. Dry run skips the automatic subtitle search itself. `would_notify` and `would_refresh` record pending messages and media server updates. `blocked` marks a rejected manual action.
+
+Compare the same time window with grab history in Sonarr and Radarr, matching title identifiers and episode numbers before comparing release names. Check missed and extra grabs separately. A file can arrive from another app before arrtery gets to search. Dry run uses the real selection rules with simulated download capacity. It cannot predict whether a download, unpack, import or subtitle match would succeed. Searches use site quota. Arrtery still saves its settings, catalogue, activity and backups in its own data folder.
+
 ## Downloading
 
 **From Usenet arrtery needs no other program.** Choose *arrtery, from Usenet*, and fill in what the news server's mail to you says: its address, your name there, and the password. arrtery tries it before it keeps it. Everything else is behind *More choices*, and can stay as it is:

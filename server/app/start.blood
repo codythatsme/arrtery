@@ -59,7 +59,7 @@ fn serve_until_told(s: Settings, signals: std.sys.SignalWatcher, after: AfterUpd
         provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate), native.Disk.Real, http.SseHub.Memory(.{}), LoginLimits.Remembered } {
             // The inner ones stand before everything else: whatever is to be changed anywhere comes by them. (Blood 0.0.19 loses its
             // way when there are more than so many in one list.)
-            provide { SmallBuffers, FaultInjection.In(s.faults), MockServerDisk(s.room), DryRun.Said(s.dry_run), ProgramFiles.Real, FileMoves.Counted, UpdateJob.Kept } {
+            provide { SmallBuffers, FaultInjection.In(s.faults), MockServerDisk(s.room), DryRun.Said(s.dry_run, s.home), ProgramFiles.Real, FileMoves.Counted, UpdateJob.Kept } {
                 provide { ReadOnlyFs(s.home), ReadOnlyDisk(s.home), ReadOnlyWeb, ReadOnlyTcp } {
                     serve(s, site, signals, after)?
                     UpdateJob.next_program()
@@ -155,7 +155,13 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher, after: AfterUp
     }
     defer handle.release()
     log_info("arrtery $VERSION${if s.development { " (development)" } else { "" }} listening at ${whereabouts(s.address, handle.port(), native.my_address())}, data in ${s.home}")
-    if DryRun.only() { log_info("$DRY_RUN_TEXT${if DryRun.fixed() { ", set by --only-look" } else { "" }}") }
+    if DryRun.only() {
+        log_info("$DRY_RUN_TEXT${if DryRun.fixed() { ", set by --only-look" } else { "" }}")
+        if !DryRun.record("started", "{\"fixed\":${DryRun.fixed()}}") && DryRun.fixed() {
+            server.close()
+            fail StartupError { said: "Cannot start the locked dry run. Check permissions and free space for ${s.home}/$DRY_LOG." }
+        }
+    }
     if ownerless { log_info("No owner yet. Open that address in a browser within an hour. After that, restart arrtery first.") }
     let keys = keys_for(s.mock, s.keyless)
     let env = std.sys.Env.snapshot()
@@ -221,6 +227,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher, after: AfterUp
             if !trouble.is_empty() { fail StartupError { said: "Web server stopped: $trouble" } }
         }
     } }
+    if DryRun.only() { let _ = DryRun.record("stopped", "null") }
     log_info("arrtery stopped")
 }
 

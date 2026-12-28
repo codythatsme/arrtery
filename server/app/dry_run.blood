@@ -12,13 +12,22 @@ pub shareable service DryRun {
     /// Whoever started arrtery said so, and no page takes it back.
     fn fixed() -> bool
     fn set(on: bool)
+    fn record(action: str, details: str) -> bool
 }
 /// Until somebody has read what the owner said, it only looks.
-pub layer DryRun.Said(fixed: bool): DryRun {
+pub layer DryRun.Said(fixed: bool, home: str): DryRun needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let on: std.sync.Atomic<bool> = std.sync.Atomic.new(true)
     fn only() -> bool { fixed || on.load(.SeqCst) }
     fn fixed() -> bool { fixed }
     fn set(only: bool) { on.store(only, .SeqCst) }
+    fn record(action: str, details: str) -> bool {
+        if !fixed && !on.load(.SeqCst) { return false }
+        append_decision("$home/$DRY_LOG", dry_line(std.sys.Clock.wall(), action, details)) catch { std.sys.IoError { kind, .. } => {
+            log_error("Cannot append to $home/$DRY_LOG: $kind")
+            return false
+        } }
+        true
+    }
 }
 /// Where the owner's word is kept.
 const DRY_RUN: str = "only look"
@@ -37,8 +46,9 @@ fn looked_before() needs { native.Db, DryRun } fails { native.DbError } {
 }
 
 /// For requests that ask for something to be done which arrtery does not do while it only looks.
-fn may_act() needs { DryRun } fails { ApiError } {
+fn may_act(operation: str) needs { DryRun } fails { ApiError } {
     if !DryRun.only() { return }
+    let _ = DryRun.record("blocked", std.json.encode(operation))
     fail ApiError { status: 409, code: "dry_run", said: if DryRun.fixed() { "Dry run, started with --only-look" } else { "Dry run. Turn it off in Settings." } }
 }
 
@@ -104,7 +114,9 @@ fn set_looking(req: http.Request) -> http.Response needs { native.Db, DryRun, Ta
     }
     // First written down: after a power cut it is what the owner said last.
     if only { store.set(DRY_RUN, "yes")? } else { store.unset(DRY_RUN)? }
+    if !only { let _ = DryRun.record("stopped", "null") }
     DryRun.set(only)
+    if only { let _ = DryRun.record("started", "{\"fixed\":false}") }
     log_info(if only { "Dry run on" } else { "Dry run off" })
     looked_before()?
     TaskSignals.wake_all()

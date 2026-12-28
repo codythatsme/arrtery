@@ -30,7 +30,7 @@ fn sign_in_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
 /// `.None`: that address is not one of ours.
-fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: HashCost) -> Option<http.Response> needs { native.Db, Now, ChangeFeed, Pages, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } {
+fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: HashCost) -> Option<http.Response> needs { native.Db, DryRun, Now, ChangeFeed, Pages, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } {
     match route {
         MAKE_OWNER => return .Some(make_owner(req, cost)?)
         SIGN_IN => return .Some(sign_in(req, cost)?)
@@ -210,7 +210,7 @@ const STEPS: [str; 7] = ["folders", "media_server", "source", "downloader", "qua
 @derive(std.Json) struct AtStep { at: str }
 
 /// Remembers how far setup got, and nothing else hangs on it: every address asks who you are, wherever setup is.
-pub fn setup_step(req: http.Request) -> http.Response needs { native.Db } fails { native.DbError, ApiError } {
+pub fn setup_step(req: http.Request) -> http.Response needs { native.Db, DryRun } fails { native.DbError, ApiError } {
     let at = body_of<AtStep>(req)?.at
     let known = false
     for s in STEPS { if s == at { known = true } }
@@ -218,6 +218,7 @@ pub fn setup_step(req: http.Request) -> http.Response needs { native.Db } fails 
     // A page that was left open in the middle of setup must not begin it again for everybody.
     if at != "done" && store.setup()? == "done" { fail ApiError { status: 409, code: "done", said: "Setup is finished" } }
     store.set("setup", at)?
+    if at == "done" && DryRun.only() { let _ = DryRun.record("setup_complete", "null") }
     answer(Nothing {})
 }
 
