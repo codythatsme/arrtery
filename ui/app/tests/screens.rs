@@ -708,7 +708,7 @@ fn import_discovers_the_address_inline_and_only_reads_after_the_key_is_entered()
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "radio", "Import");
     press_starting(&mut rt, "button", "Import from Sonarr");
-    see(&rt, "Folders");
+    see(&rt, "Import from Sonarr");
     see(&rt, "http://media.example:8989");
     assert!(!sees(&rt, "Find apps") && !sees(&rt, "Connect Sonarr"));
     assert!(disabled(&rt, "Connect"));
@@ -739,7 +739,7 @@ fn import_discovers_the_address_inline_and_only_reads_after_the_key_is_entered()
     assert_eq!(find["app"], "radarr");
     assert_eq!(find["address"], "media.example");
     assert_eq!(find["key"], "");
-    press(&mut rt, "button", "Cancel");
+    press(&mut rt, "button", "Back");
     see(&rt, "1 show from Sonarr");
 }
 
@@ -754,7 +754,8 @@ fn import_discovery_can_be_cancelled_without_entering_credentials() {
     press_starting(&mut rt, "button", "Import from Radarr");
     see(&rt, "Looking for Radarr");
     assert!(!sees(&rt, "API key") && !sees(&rt, "Radarr address"));
-    press(&mut rt, "button", "Cancel");
+    assert!(disabled(&rt, "Connect"));
+    press(&mut rt, "button", "Back");
     see(&rt, "Import from Radarr");
     assert_eq!(import_actions(&stage).last().unwrap(), "discard");
     assert!(!rt.state.setup.imports.any());

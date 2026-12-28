@@ -417,6 +417,38 @@ pub(super) fn folder_mode(m: &Model, l: &Theme) -> El {
     modes
 }
 
+pub(in super::super) fn either(l: &Theme) -> El {
+    let line = || el().grow(1.).h(1.).fill(l.c.line);
+    row().w_full().gap(12.).items_center().child(line()).child(l.small("or")).child(line())
+}
+
+fn option(l: &Theme, art: El, detail: El, action: Option<&str>) -> El {
+    row()
+        .w_full()
+        .min_h(68.)
+        .px(12.)
+        .py(10.)
+        .gap(10.)
+        .items_center()
+        .radius(12.)
+        .border(1., l.c.line)
+        .hover_fill(l.c.line.alpha(0.6))
+        .role("button")
+        .focusable(true)
+        .press_on_return()
+        .press_scale(0.98)
+        .child(art)
+        .child(detail)
+        .child_if(action.filter(|_| l.wide).map(|a| l.small(a)))
+        .child(sign(&icons::ONWARD, 16., l.c.soft))
+}
+
+pub(in super::super) fn choice(l: &Theme, glyph: &'static rune::Icon, title: &str, about: &str) -> El {
+    let art = el().size(36., 36.).radius(10.).fill(l.c.bg).center().child(sign(glyph, 19., l.c.ink));
+    let detail = col().grow(1.).shrink().min_w(0.).gap(2.).child(l.strong(title)).child_if((!about.is_empty()).then(|| l.small(about)));
+    option(l, art, detail, None)
+}
+
 pub(in super::super) fn folder_row(
     l: &Theme,
     kind: Kind,
@@ -426,24 +458,15 @@ pub(in super::super) fn folder_row(
     go: impl Fn(&mut Model) + 'static,
 ) -> El {
     let art = if kind == Kind::Film { &icons::FILMS } else { &icons::SHOWS };
-    row()
+    option(l, rune::icon(art, if l.wide { 62. } else { 50. }).a11y_hidden(), detail, action).label(label).on_press(go)
+}
+
+/// Discovery, credentials and connection status share a heading and a stationary footer.
+pub(in super::super) fn connection_page(id: &str, title: String, phase: &str, content: El, main: El) -> Page {
+    let body = col()
         .w_full()
-        .min_h(80.)
-        .px(12.)
-        .py(10.)
-        .gap(10.)
-        .items_center()
-        .radius(12.)
-        .border(1., l.c.line)
-        .hover_fill(l.c.bg)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .press_on_return()
-        .press_scale(0.98)
-        .on_press(go)
-        .child(sign(art, if l.wide { 62. } else { 50. }, l.c.ink))
-        .child(detail)
-        .child_if(action.filter(|_| l.wide).map(|a| l.small(a)))
-        .child(sign(&icons::ONWARD, 16., l.c.soft))
+        .min_h(180.)
+        .justify_center()
+        .child(content.key(phase.to_owned()).transition(Transition::opacity()).motion(motion::TOUCH));
+    Page { key: format!("connect-{id}"), ask: title, why: String::new(), body, main: Some(main), skip: None }
 }

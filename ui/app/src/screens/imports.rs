@@ -2,6 +2,7 @@
 mod connections;
 mod review;
 use super::page::Page;
+use super::setup;
 use crate::api::{asks, types::*};
 use crate::form::{Maybe, switch};
 use crate::model::Model;
@@ -497,22 +498,29 @@ pub(super) fn folder_import(m: &Model, l: &Theme, kind: Kind) -> El {
     let book = m.setup.imports.books.get(&app);
     let name = app.name();
     let title = if kind == Kind::Show { "Shows" } else { "Films" };
-    let mut detail = col().grow(1.).shrink().min_w(0.).gap(2.).child(l.strong(title));
+    let action = if book.is_some() { format!("Review {name} import") } else { format!("Import from {name}") };
+    let mut detail = col().grow(1.).shrink().min_w(0.).gap(2.).child(l.strong(&action));
     let label = if let Some(b) = book.filter(|b| b.accepted) {
         let count = format!("{} from {name}", b.count(app));
         detail = detail.child(l.small(&count)).child(l.small(&b.local.text));
-        format!("Review {name} import, {title}, {count}, {}", b.local.text)
+        format!("{action}, {count}, {}", b.local.text)
     } else {
-        let action = if book.is_some() { format!("Review {name} import") } else { format!("Import from {name}") };
-        detail = detail.child(l.small(&action));
+        detail = detail.child(l.small(title));
         format!("{action}, {title}")
     };
-    super::setup::folder_row(l, kind, detail, None, label, move |m| enter(m, app))
+    setup::folder_row(l, kind, detail, None, label, move |m| enter(m, app))
 }
 
-pub fn connections(m: &Model, l: &Theme, role: Role) -> El {
+fn import_choice(l: &Theme, app: App, title: &str, about: &str) -> El {
+    setup::choice(l, &icons::FETCH, title, about)
+        .key(format!("import-{app:?}"))
+        .label(title.to_owned())
+        .on_press(move |m: &mut Model| enter(m, app))
+}
+
+pub fn connections(m: &Model, l: &Theme, role: Role) -> Option<El> {
     let s = &m.setup.imports;
-    let mut body = col().w_full().gap(6.);
+    let mut choices = Vec::new();
     if role == Role::Source {
         let selected = s.books.get(&App::Prowlarr).map_or(0, |b| b.links.iter().filter(|l| l.confirmed.is_some()).count());
         let label = if selected == 0 {
@@ -520,14 +528,14 @@ pub fn connections(m: &Model, l: &Theme, role: Role) -> El {
         } else {
             format!("Review {} from Prowlarr", words::count(selected as i64, "site"))
         };
-        body = body.child(row().child(Button::new("prowlarr", label, Loud::Soft).small().go(l, |m: &mut Model| enter(m, App::Prowlarr))));
+        choices.push(import_choice(l, App::Prowlarr, &label, "Usenet and torrent search sites"));
     }
     if role == Role::Downloader {
         let mut seen = BTreeSet::new();
         for app in [App::Sonarr, App::Radarr] {
             if let Some(b) = s.books.get(&app) {
                 if b.preview.links.is_empty() && b.preview.omissions.iter().any(|o| o.kind == "downloader") {
-                    body = body.child(link(l, &format!("skipped-{app:?}"), &format!("Skipped downloaders in {}", app.name()), "", |m| {
+                    choices.push(link(l, &format!("skipped-{app:?}"), &format!("Skipped downloaders in {}", app.name()), "", |m| {
                         set_screen(m, Screen::Downloader)
                     }));
                 }
@@ -542,7 +550,7 @@ pub fn connections(m: &Model, l: &Theme, role: Role) -> El {
                         .map(|(a, _)| a.name())
                         .collect::<Vec<_>>()
                         .join(" and ");
-                    body = body.child(link(
+                    choices.push(link(
                         l,
                         &format!("client-{app:?}-{i}"),
                         &format!("Use {}", x.name),
@@ -563,11 +571,12 @@ pub fn connections(m: &Model, l: &Theme, role: Role) -> El {
                     ));
                 }
             } else {
-                body = body.child(link(l, &format!("client-{app:?}"), &format!("Import from {}", app.name()), "", move |m| enter(m, app)));
+                choices.push(import_choice(l, app, &format!("Import from {}", app.name()), "Downloader settings"));
             }
         }
     }
-    body
+    (!choices.is_empty())
+        .then(|| col().w_full().gap(10.).children(choices).child_if((!m.parts_for(role).is_empty()).then(|| setup::either(l))))
 }
 pub fn quality(m: &Model, l: &Theme) -> El {
     let s = &m.setup.imports;
@@ -693,7 +702,6 @@ fn credentials(l: &Theme, app: App, s: &Imports) -> El {
             .w_full()
             .items_center()
             .gap(10.)
-            .py(10.)
             .child(dots(l.c.ink))
             .child(l.strong(label).shrink().live_region(rune::LiveRegion::Polite));
     }
@@ -745,32 +753,17 @@ fn credentials(l: &Theme, app: App, s: &Imports) -> El {
     ))
 }
 
-fn cancel(l: &Theme) -> El {
-    Button::new("cancel", "Cancel", Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_back())
-}
-
-fn connect_button(l: &Theme, app: App, s: &Imports) -> El {
-    action(l, "Connect", s.address.text.trim().is_empty() || s.key.text.trim().is_empty(), s.progress.is_some(), move |m| {
-        begin(m, app, false)
-    })
-}
-
 fn connect(m: &Model, l: &Theme, app: App) -> Page {
     let s = &m.setup.imports;
-    let (key, title) = match m.setup.at {
-        Some(Step::Folders) => ("folders", "Folders"),
-        Some(Step::Source) => ("Source", "Search sites"),
-        Some(Step::Downloader) => ("Downloader", "Downloader"),
-        _ => ("quality", "Quality"),
-    };
-    Page {
-        key: format!("connect-{key}-{app:?}"),
-        ask: title.into(),
-        why: format!("Import from {}", app.name()),
-        body: credentials(l, app, s),
-        main: s.progress.is_none().then(|| connect_button(l, app, s)),
-        skip: Some(cancel(l)),
-    }
+    let off = s.progress.is_some() || s.address.text.trim().is_empty() || s.key.text.trim().is_empty();
+    let phase = if s.progress.is_some() { "checking" } else { "address" };
+    setup::connection_page(
+        app.name(),
+        format!("Import from {}", app.name()),
+        phase,
+        credentials(l, app, s),
+        action(l, "Connect", off, false, move |m| begin(m, app, false)),
+    )
 }
 fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     let mut body = stack();
@@ -848,9 +841,13 @@ fn library(m: &Model, l: &Theme, app: App, b: &Book) -> Page {
     let mut p = panel(
         &format!("Import {}s", app.noun()),
         body,
-        action(l, &format!("Use {count}"), b.titles().count() == 0 || b.local.text.trim().is_empty(), m.draft.busy, move |m| {
-            use_library(m, app)
-        }),
+        action(
+            l,
+            &if m.draft.busy { "Saving folder".into() } else { format!("Use {count}") },
+            b.titles().count() == 0 || b.local.text.trim().is_empty(),
+            m.draft.busy,
+            move |m| use_library(m, app),
+        ),
     );
     p.skip = Some(remove(l, app));
     p

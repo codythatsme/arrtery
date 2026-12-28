@@ -92,7 +92,9 @@ impl Button {
 
     pub fn go<M>(self, l: &Theme, press: impl IntoPressHandler<M>) -> El {
         let advance = l.setup && self.loud == Loud::Main;
+        let inactive = advance && self.off && !self.busy;
         let ink = match self.loud {
+            Loud::Main if inactive => l.c.soft,
             Loud::Main if advance && !l.dark => l.c.raised,
             Loud::Main => l.c.bg,
             Loud::Soft | Loud::Plain => l.c.ink,
@@ -113,6 +115,7 @@ impl Button {
             .gap(8.0)
             .center();
         face = match self.loud {
+            Loud::Main if inactive => face.fill(l.c.line).px(15.0),
             Loud::Main if advance => face.fill(l.c.pulse).hover_fill(l.c.pulse.mix(l.c.ink, 0.1)).px(15.0),
             Loud::Main => face.fill(l.c.ink).hover_fill(l.c.ink.mix(l.c.bg, 0.12)).px(if self.small { 18.0 } else { 26.0 }),
             Loud::Soft => face.border(1.0, l.c.edge).fill(l.c.raised.alpha(0.0)).hover_fill(l.c.line.alpha(0.6)).px(if self.small {
@@ -143,7 +146,7 @@ impl Button {
             face = face.child(sign(&icons::NEXT, 17., ink));
         }
         if self.off || self.busy {
-            return face.disabled(true).layer_opacity(if self.busy { 1.0 } else { 0.4 });
+            return face.disabled(true).layer_opacity(if self.busy || inactive { 1.0 } else { 0.4 });
         }
         face.focusable(true).press_on_return().press_scale(0.97).motion(motion::TOUCH).on_press(press)
     }

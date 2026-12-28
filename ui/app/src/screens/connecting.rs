@@ -7,7 +7,7 @@ use crate::model::Model;
 use crate::theme::parts::{Button, Loud, hair, sign};
 use crate::theme::{Theme, icons, type_};
 use crate::words;
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 
 /// The one that is no way to talk to another program: arrtery fetches by itself.
 pub const OWN: &str = "usenet";
@@ -42,41 +42,30 @@ pub fn list(m: &Model, l: &Theme, role: Role) -> El {
                 Role::Subtitles => &icons::WORDS,
                 _ => &icons::FETCH,
             };
-            row()
-                .border(1., l.c.line)
-                .px(14.)
-                .py(12.)
-                .child(el().size(36., 36.).radius(10.).fill(l.c.bg).center().child(sign(glyph, 19., l.c.ink)))
+            super::setup::choice(l, glyph, &name, &part.about)
         } else {
-            row().py(18.)
+            row()
+                .py(18.)
+                .role("button")
+                .w_full()
+                .gap(14.)
+                .items_center()
+                .radius(12.)
+                .hover_fill(l.c.line.alpha(0.6))
+                .focusable(true)
+                .press_on_return()
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .gap(2.)
+                        .child(text(name).font(type_::HEADING).color(l.c.ink))
+                        .child_if((!part.about.is_empty()).then(|| l.soft(part.about.clone()))),
+                )
+                .child(sign(&icons::ONWARD, 22., l.c.soft))
         };
-        list = list
-            .child(
-                button
-                    .key(part.id.clone())
-                    .role("button")
-                    .w_full()
-                    .gap(14.0)
-                    .items_center()
-                    .radius(12.0)
-                    .hover_fill(l.c.line.alpha(0.6))
-                    .focusable(true)
-                    .press_on_return()
-                    .on_press(move |m: &mut Model| m.choose_part(&id))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .shrink()
-                            .gap(2.0)
-                            .child(text(name).font(if l.setup { type_::STRONG } else { type_::HEADING }).color(l.c.ink))
-                            .child_if(
-                                (!part.about.is_empty())
-                                    .then(|| if l.setup { l.small(part.about.clone()) } else { l.soft(part.about.clone()) }),
-                            ),
-                    )
-                    .child(sign(&icons::ONWARD, 22.0, l.c.soft)),
-            )
-            .child_if((!l.setup).then(|| hair(l)));
+        list =
+            list.child(button.key(part.id.clone()).on_press(move |m: &mut Model| m.choose_part(&id))).child_if((!l.setup).then(|| hair(l)));
     }
     list
 }
@@ -144,7 +133,7 @@ pub fn page(l: &Theme, form: &Form, onward: El, later: Option<El>) -> Page {
             }
         }))
     } else if form.asks_door() {
-        Some(Button::new("by-hand", "Enter by hand", Loud::Plain).full(true).go(l, |m: &mut Model| {
+        Some(Button::new("by-hand", "Enter details manually", Loud::Plain).full(true).go(l, |m: &mut Model| {
             if let Some(form) = &mut m.form {
                 form.by_hand = true;
                 form.door = Doorway::Shut;
