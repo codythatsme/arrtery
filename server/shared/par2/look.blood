@@ -215,7 +215,11 @@ fn Search.sum_up(mut s: Search, source: u64, from: u64, n: u64, zeros: u64) -> S
     while !held.is_empty() {
         at += held.len()
         let more = std.num.min(n - at, s.gulp / 4)
-        let (next, counted) = all { if more > 0 { x.piece(from + at, more)? } else { [] }, added(h, crc, held) }
+        let (next, counted) = scope {
+            let reading = fork { if more > 0 { x.piece(from + at, more)? } else { [] } }
+            let sum = added(h, crc, held)
+            match reading.join() { .Ok(bytes) => (bytes, sum), .Err(e) => fail e }
+        }
         h = counted.0
         crc = counted.1
         s.went(.Checking, held.len())?
@@ -255,7 +259,11 @@ fn Search.read_through(mut s: Search, source: u64, file: Option<u64>) -> () need
         let held = x.piece(0, std.num.min(by, n) * s.block)?
         while k < n {
             let next = std.num.min(k + by, n)
-            let (more, sums) = all { if next < n { x.piece(next * s.block, std.num.min(by, n - next) * s.block)? } else { [] }, sums_in(held, s.block, s.hands) }
+            let (more, sums) = scope {
+                let reading = fork { if next < n { x.piece(next * s.block, std.num.min(by, n - next) * s.block)? } else { [] } }
+                let sums = sums_in(held, s.block, s.hands)
+                match reading.join() { .Ok(bytes) => (bytes, sums), .Err(e) => fail e }
+            }
             for i in 0..sums.len() { s.found(source, (k + i) * s.block, k + i, sums[i], file) }
             s.went(.Checking, held.len())?
             held = move more

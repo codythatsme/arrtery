@@ -1,0 +1,96 @@
+/// Activity combines copies of a show and can replace an earlier choice. Keep each decision separately for comparison.
+namespace app
+
+const DRY_LOG: str = "dry-run.jsonl"
+
+/// Only purpose-built fields go into the log. An offer key can be a signed download link.
+fn dry_line(at: std.time.Timestamp, action: str, details: str) -> str {
+    "{\"at\":${std.json.encode(std.time.format_rfc3339(at))},\"action\":${std.json.encode(action)},\"details\":$details}\n"
+}
+
+fn append_decision(path: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? && std.sys.Fs.stat(path)?.kind != .File { fail std.sys.io(.Denied, path) }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let file = std.sys.Fs.stat_fd(fd)?
+    let entry = std.sys.Fs.stat(path)?
+    if entry.kind != .File || entry.dev != file.dev || entry.file_id() != file.file_id() { fail std.sys.io(.Denied, path) }
+    // The two search tasks and other connections can write at the same time, including across a short write.
+    std.sys.Fs.lock(fd, .Exclusive)?
+    std.sys.Fs.write_all(fd, std.bytes.of_str(line))?
+}
+
+@derive(std.Json) struct TrialDownload {
+    title_id: u64
+    kind: str
+    title: str
+    year: Option<u32>
+    ids: Vec<PairSaid>
+    episodes: Vec<str>
+    release: str
+    resolution: str
+    bytes: u64
+    source: str
+    downloader: str
+}
+
+fn log_label(name: str) -> str {
+    if name.contains("://") || name.contains("=") || name.contains("@") || name.contains("?") || !one_line(name) { return "[redacted]" }
+    name.clone()
+}
+
+fn log_download(f: store.TitleRecord, o: core.Download, names: Vec<arrtery.Pair>) needs { DryRun } fails { arrtery.Problem } {
+    let n = f.title.name
+    let ids = n.ids.filter({ p => (p.key is "tvdb" | "tmdb" | "imdb" | "tvmaze") && log_label(p.value) == p.value })
+    let episodes = f.units.filter({ u => o.units.contains(u.id) && !u.label().is_empty() }).map({ u => u.label() })
+    let row = TrialDownload {
+        title_id: f.title.id.n, kind: kind_said(n.kind), title: log_label(n.title), year: n.year, ids: pairs_said(ids), episodes
+        release: log_label(o.post), resolution: resolution_said(o.resolution), bytes: o.bytes
+        source: log_label(name_in(names, o.source)), downloader: log_label(name_in(names, o.downloader))
+    }
+    if !DryRun.record(if o.replaces { "would_upgrade" } else { "would_download" }, std.json.encode(row)) {
+        // Do not mark this search as finished without its entry. The seeker will retry.
+        fail arrtery.Problem { cause: .Storage, said: "Could not write $DRY_LOG. Check permissions and free space." }
+    }
+}
+
+@derive(std.Json) struct TrialFeed { source: u64, name: str, offers: Option<u64> }
+
+@derive(std.Json) struct TrialSearch {
+    title_id: u64
+    title: str
+    episodes: Vec<str>
+    sources: Vec<u64>
+    offers: u64
+    incomplete: bool
+}
+
+fn log_search(f: store.TitleRecord, q: core.Search, units: Vec<core.UnitId>, offers: u64, incomplete: bool) needs { DryRun } {
+    if units.is_empty() { return }
+    let row = TrialSearch {
+        title_id: f.title.id.n, title: log_label(core.with_year(f.title.name))
+        episodes: f.units.filter({ u => units.contains(u.id) && !u.label().is_empty() }).map({ u => u.label() })
+        sources: q.sources.map({ c => c.n }), offers, incomplete
+    }
+    let _ = DryRun.record("no_selection", std.json.encode(row))
+}
+
+@derive(std.Json) struct TrialSubtitle { title_id: u64, file_id: u64, language: str, foreign_only: bool, site: u64 }
+
+/// Keep only the outstanding needs, so a changed library does not repeat thousands of unchanged entries.
+fn log_subtitles(site: u64, line: Vec<core.MissingSubtitle>, mut previous: Map<(u64, str, bool), bool>) needs { DryRun } {
+    let current: Map<(u64, str, bool), bool> = Map.new()
+    for s in line {
+        for n in s.needs {
+            let key = (s.file.n, n.language.clone(), n.foreign_only)
+            if !previous.contains(key) {
+                let row = TrialSubtitle { title_id: s.title.n, file_id: s.file.n, language: n.language.clone(), foreign_only: n.foreign_only, site }
+                if !DryRun.record("would_search_subtitles", std.json.encode(row)) { continue }
+            }
+            current.insert(key, true)
+        }
+    }
+    previous = current
+}
+
+@derive(std.Json) struct TrialNotice { connection: u64, notices: Vec<u64> }

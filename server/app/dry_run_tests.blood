@@ -5,17 +5,18 @@ layer DryRun.No: DryRun {
     fn only() -> bool { false }
     fn fixed() -> bool { false }
     fn set(on: bool) {}
+    fn record(action: str, details: str) -> bool { assert false; false }
 }
 
 test "it only looks until somebody has read what the owner said, and for good when it was started so" {
-    provide { DryRun.Said(false) } {
+    provide { std.sys.Host, DryRun.Said(false, "") } {
         assert DryRun.only() && !DryRun.fixed()
         DryRun.set(false)
         assert !DryRun.only()
         DryRun.set(true)
         assert DryRun.only()
     }
-    provide { DryRun.Said(true) } {
+    provide { std.sys.Host, DryRun.Said(true, "") } {
         DryRun.set(false)
         assert DryRun.only() && DryRun.fixed()
     }
@@ -49,7 +50,7 @@ test "while it only looks no call changes a file outside its folder, and every o
         for d in ["$films/a", "$home/parts/a"] { std.sys.Fs.make_dir_all(d)? }
         for d in ["$home/parts", films.clone()] { std.sys.Fs.write("$d/a/one", b"1".to_vec())?; std.sys.Fs.write("$d/two", b"2".to_vec())? }
         let before = picture_of(films)?
-        provide { native.Disk.Real, DryRun.Said(false), ReadOnlyFs(home), ReadOnlyDisk(home) } {
+        provide { native.Disk.Real, DryRun.Said(false, home) } { provide { ReadOnlyFs(home), ReadOnlyDisk(home) } {
             for (at, may) in [(films.clone(), false), ("$home/parts", true)] {
                 let worked: Vec<bool> = [
                     (try std.sys.Fs.write("$at/new", b"x".to_vec())).is_ok()
@@ -84,38 +85,86 @@ test "while it only looks no call changes a file outside its folder, and every o
             DryRun.set(false)
             std.sys.Fs.write("$films/new", b"x".to_vec())?
             assert native.Disk.remove("$films/new")? && picture_of(films)? == before
-        }
+        } }
         assert picture_of(films)? == before
     }
 }
 
 test "while it only looks nothing leaves that does not say it only asks" {
-    provide { arrtery.Web.Canned([arrtery.Exchange { url: "http://a.example/x", answer: b"yes" }]), DryRun.Said(false), ReadOnlyWeb } {
+    provide { std.sys.Host, arrtery.Web.Canned([arrtery.Exchange { url: "http://a.example/x", answer: b"yes" }]), DryRun.Said(false, ""), ReadOnlyWeb } {
         assert (try arrtery.Web.send(arrtery.WebRequest { url: "http://a.example/x" })) is .Err(arrtery.Problem { cause: .Paused, .. })
         assert arrtery.Web.send(arrtery.WebRequest { url: "http://a.example/x", changes: false })?.status == 200
     }
 }
 
-test "what would be downloaded is worked out by the rules that download, said once, and written into no book" {
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.Said(true), Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Counted } { provide { SourceQueues.Kept } {
-        let b = set_out()?
-        assert store.monitor_title(b.film, .All, TODAY - A_DAY)?
-        OfferCache.add(b.film.n, [an_upload(b.site, "Paper.Lanterns.2020.720p.WEB-OLD", false), an_upload(b.site, "Paper.Lanterns.2020.1080p.WEB-NEW", false)])
-        let unit = units_of(b.film)?[0]
-        for _ in 0..3 {
+test "a cached release is logged once in dry run and never sent to the downloader" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-decisions-")?
+        defer t.close()?
+        provide { native.Db.Memory, ChangeFeed.Silent, DryRun.Said(true, t.path()), Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Counted } { provide { SourceQueues.Kept } {
+            let b = set_out()?
+            assert store.monitor_title(b.film, .All, TODAY - A_DAY)?
+            OfferCache.add(b.film.n, [an_upload(b.site, "Paper.Lanterns.2020.720p.WEB-OLD", false), an_upload(b.site, "Paper.Lanterns.2020.1080p.WEB-NEW", false)])
+            let unit = units_of(b.film)?[0]
+            for _ in 0..3 {
+                let .Some(f) = store.title_record(b.film)? else { return assert false }
+                let ab = summary_context()?
+                let _ = (Seeker { tonight: true }).consider(f, ab, store.connections()?, true, TODAY)?
+            }
+            let said = "Would download with First: “Paper.Lanterns.2020.1080p.WEB-NEW”, 5 GB"
+            assert store.news(0, 100)?.filter({ n => n.said == said }).len() == 1
             let .Some(f) = store.title_record(b.film)? else { return assert false }
-            let ab = summary_context()?
-            let _ = (Seeker { tonight: true }).consider(f, ab, store.connections()?, true, TODAY)?
-        }
-        let said = "Would download with First: “Paper.Lanterns.2020.1080p.WEB-NEW”, 5 GB"
-        assert store.news(0, 100)?.filter({ n => n.said == said }).len() == 1
-        let .Some(f) = store.title_record(b.film)? else { return assert false }
-        assert f.around.search_records.find({ h => h.unit == unit }) is .Some(h) && h.said == said && !h.turn
-        assert core.DownloadStore.running(.None)?.is_empty()
-    } } }
+            assert f.around.search_records.find({ h => h.unit == unit }) is .Some(h) && h.said == said && !h.turn
+            assert core.DownloadStore.running(.None)?.is_empty()
+            let log = std.sys.Fs.read_text("${t.path()}/$DRY_LOG")?
+            assert log.lines().len() == 1 && log.contains("would_download") && log.contains("Paper.Lanterns.2020.1080p.WEB-NEW")
+            assert log.contains("\"source\":\"Site\"") && log.contains("\"downloader\":\"First\"")
+        } }
+    }
 }
 /// Whoever asks it to hand something over has done what must not be done.
 layer Sources.Counted: core.Sources {
     fn find(source: core.ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page { arrtery.Page { offers: [] } }
     fn fetch(source: core.ConnectionId, key: str) -> arrtery.Payload { assert false; arrtery.Payload { kind: "", body: [], prints: [] } }
+}
+
+test "the dry run log is private, appends valid JSON, and cannot write through a symlink" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-log-")?
+        defer t.close()?
+        let path = "${t.path()}/$DRY_LOG"
+        let at = std.time.Timestamp { ns: 0 }
+        let line = dry_line(at, "blocked", std.json.encode("two\nlines"))
+        assert line.lines().len() == 1
+        assert (try std.json.decode<std.json.Value>(line)).is_ok()
+        append_decision(path, line)?
+        append_decision(path, line)?
+        assert std.sys.Fs.read_text(path)? == "$line$line"
+        assert std.sys.Fs.stat(path)?.mode.to_u64() % 64 == 0
+        let link = "${t.path()}/link"
+        std.sys.Fs.symlink(path, link)?
+        assert (try append_decision(link, line)) is .Err(_)
+        assert std.sys.Fs.read_text(path)? == "$line$line"
+        assert log_label("https://site.example/file?value=ignored") == "[redacted]"
+        assert log_label("a\nsecond line") == "[redacted]"
+    }
+}
+
+test "automatic upgrades in dry run log a selected release without fetching it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-upgrades-")?
+        defer t.close()?
+        provide { native.Db.Memory, ChangeFeed.Silent, DryRun.Said(true, t.path()), Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Counted } { provide { SourceQueues.Kept } {
+            let b = set_out()?
+            store.set_advanced(core.Advanced { replace_by_itself: true })?
+            a_copy(b.film, "a.mkv", .P720, "Paper.Lanterns.2020.720p.WEB-OLD", .None)?
+            let offer = an_upload(b.site, "Paper.Lanterns.2020.1080p.WEB-NEW", false)
+            offer.offer.key = "private offer key"
+            OfferCache.add(b.film.n, [offer])
+            for _ in 0..2 { improved(b.film)? }
+            let log = std.sys.Fs.read_text("${t.path()}/$DRY_LOG")?
+            assert log.lines().len() == 1 && log.contains("would_upgrade") && !log.contains("private offer key")
+            assert core.DownloadStore.running(.None)?.is_empty()
+        } }
+    }
 }

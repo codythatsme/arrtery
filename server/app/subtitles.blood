@@ -197,7 +197,7 @@ fn texts_of(req: http.Request) -> http.Response needs { native.Db, DryRun, Subti
 @derive(std.Json) struct TextsAsked { @std.Json(rename: "do") what: str, language: Option<str>, foreign_only: Option<bool>, id: Option<str> }
 /// Look now, or take this one. It is written down, and the loop of the site hears of it.
 fn say_of_texts(req: http.Request) -> http.Response needs { native.Db, DryRun, SubtitleOffers, ChangeFeed, Now } fails { native.DbError, ApiError } {
-    may_act()?
+    may_act("request_subtitles")?
     let s = shown_in(req)?
     let a = body_of<TextsAsked>(req)?
     let now = Now.seconds()
@@ -226,7 +226,7 @@ fn say_of_texts(req: http.Request) -> http.Response needs { native.Db, DryRun, S
 @derive(std.Json) struct TrackAsked { @std.Json(rename: "do") what: str }
 /// They are wrong: gone, remembered, and the next ones are tried at once.
 fn say_of_track(req: http.Request) -> http.Response needs { native.Db, native.Disk, DryRun, SubtitleOffers, Roots, ChangeFeed, Now, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
-    may_act()?
+    may_act("remove_subtitles")?
     if body_of<TrackAsked>(req)?.what != "wrong" { fail bad("do", "Unknown action") }
     let id = number_from(req.param(0) ?? "") ?? 0
     let p = store.placed_track(id)? ?? { fail if store.is_track(id)? { ApiError { status: 422, code: "not_ours", said: "Not added by arrtery. Remove the file yourself." } } else { ApiError { status: 404, code: "nothing", said: "Already gone" } } }
