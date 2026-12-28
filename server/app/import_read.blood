@@ -8,10 +8,12 @@ namespace app
     addresses: Vec<str> = []
     roots: Vec<str> = []
     titles: Vec<ImportSummary> = []
+    profiles: Vec<ImportProfile> = []
     links: Vec<ImportLink> = []
     omissions: Vec<ImportOmission> = []
     conflicts: u64 = 0
 }
+@derive(std.Json) struct ImportProfile { id: u64, details: Vec<str> = [] }
 @derive(std.Json) struct ImportOmission { kind: str, reason: str, count: u64 }
 @derive(std.Json) struct ImportSummary {
     id: u64
@@ -25,6 +27,7 @@ namespace app
     upcoming: u64 = 0
     unknown: u64 = 0
     bytes: u64 = 0
+    profile_id: u64 = 0
     profile: str = ""
     resolution: str = ""
     allowed: Vec<str> = []
@@ -98,9 +101,47 @@ fn import_resolution(n: u64) -> Option<core.Resolution> {
         _ => .None
     }
 }
+fn profile_label(v: std.json.Value, fallback: str) -> str {
+    let name = field_text(v, "name").trim()
+    if name.is_empty() || !one_line(name) || name.len() > 160 { fallback.clone() } else { name }
+}
+
+fn scored(v: std.json.Value, key: str) -> bool {
+    !(field_text(v, key) is "" | "0")
+}
+
+/// A large library can share one profile with hundreds of scores. Send its details just once.
+fn profile_details(p: std.json.Value) -> ImportProfile {
+    let out = ImportProfile { id: field_n(p, "id") }
+    let cutoff = field_n(p, "cutoff")
+    if field_on(p, "upgradeAllowed") && cutoff != 0 {
+        let label = "quality #$cutoff"
+        for group in field_list(p, "items") {
+            if field_n(group, "id") == cutoff { label = profile_label(group, label) }
+            if group.get_view("quality") is .Some(q) && field_n(q, "id") == cutoff { label = profile_label(q, label) }
+        }
+        out.details.push("Upgrade until $label")
+    }
+    if p.get_view("language") is .Some(l) && !(field_text(l, "name") is "" | "Original" | "Any") {
+        out.details.push("Language · ${profile_label(l, "Unknown")}")
+    }
+    if scored(p, "minFormatScore") {
+        let n = std.num.parse_i64(field_text(p, "minFormatScore")) ?? 0
+        if n != 0 { out.details.push("Minimum score · $n") }
+    }
+    for f in field_list(p, "formatItems") {
+        if !scored(f, "score") { continue }
+        let score = std.num.parse_i64(field_text(f, "score")) ?? continue
+        let id = field_n(f, "format")
+        let name = profile_label(f, if id == 0 { "Unnamed format" } else { "Format #$id" })
+        out.details.push("$name · $score")
+    }
+    out
+}
+
 /// Items are ordered from least to most preferred. A disabled group rules out all its children.
 fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
-    row.profile = field_text(p, "name")
+    row.profile = profile_label(p, if row.profile_id > 0 { "Profile #${row.profile_id}" } else { "" })
     let web = true
     let sources: Vec<str> = []
     let groups = field_list(p, "items")
@@ -128,7 +169,7 @@ fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
     if row.allowed.is_empty() { row.warn("No matching quality") }
     else if web { row.warn("WEB releases only") }
     else if sources.len() == 1 && !sources.contains("") { row.warn("Restricted release source") }
-    if field_n(p, "minFormatScore") > 0 || field_list(p, "formatItems").any({ i => !((field_text(i, "score")) is "" | "0") }) {
+    if scored(p, "minFormatScore") || field_list(p, "formatItems").any({ i => scored(i, "score") }) {
         row.warn("Custom format rules")
     }
     if p.get_view("language") is .Some(l) && !(field_text(l, "name") is "" | "Original" | "Any") { row.warn("Language requirement") }
@@ -163,8 +204,16 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
     let future = kind == .Show && monitored && field_text(v, "monitorNewItems") == "all"
     let row = ImportSummary { id, name: name.clone(), root, monitored, future, tagged: !field_list(v, "tags").is_empty() }
     let profile = field_n(v, "qualityProfileId")
-    if profiles.find({ p => field_n(p, "id") == profile }) is .Some(p) { import_profile(p, mut row) }
-    else { row.warn("Profile not found") }
+    row.profile_id = profile
+    if profile > 0 && profiles.find({ p => field_n(p, "id") == profile }) is .Some(p) {
+        import_profile(p, mut row)
+        if !row.warnings.is_empty() && !result.preview.profiles.any({ d => d.id == profile }) {
+            result.preview.profiles.push(profile_details(p))
+        }
+    } else {
+        if profile > 0 { row.profile = "Profile #$profile" }
+        row.warn("Profile not found")
+    }
     let s = store.Selection { since: now, follow: monitored, future, missing: false, known: [], seasons: [], episodes: [] }
     if kind == .Film {
         let present = field_on(v, "hasFile") || field_n(v, "movieFileId") > 0

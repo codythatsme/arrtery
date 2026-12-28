@@ -5,6 +5,7 @@ use super::*;
 pub(super) enum Topic {
     Library(App),
     Quality(App),
+    Profile(App, usize),
     Sites,
     Downloader,
     Tracking,

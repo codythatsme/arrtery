@@ -710,6 +710,10 @@ fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_f
 #[test]
 fn import_shows_each_quality_rule_and_changes_the_pause_only_for_the_selected_preference() {
     let mut rt = import_screen("import-rules");
+    see(&rt, "Web HD · 1 show");
+    see(&rt, "Minimum score · 50");
+    see(&rt, "Dual audio · 100");
+    see(&rt, "Hardcoded subtitles · -500");
     see(&rt, "WEB releases only · Custom format rules");
     see(&rt, "Downloads paused for 1 show");
     press_starting(&mut rt, "switch", "Use resolution only");

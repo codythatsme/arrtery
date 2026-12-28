@@ -36,6 +36,20 @@ test "import preserves every detected rule when release dates and quality differ
     assert row.tagged && row.allowed == ["720p"]
     assert row.warnings == ["Unknown resolution", "Upgrade cutoff", "WEB releases only", "Custom format rules", "Language requirement", "Different release date rule"]
     assert a.shows.any({ show => show.hold == std.text.join(row.warnings, " · ") })
+    assert row.profile == "Profile #1" && row.profile_id == 1
+    assert a.preview.profiles.any({ d => d.id == 1 && d.details == ["Upgrade until quality #1", "Language · French", "Unnamed format · -5"] })
+}
+
+test "import identifies unmatched custom formats and cutoff once for a shared profile" {
+    let a = Imported { preview: ImportPreview { roots: ["/films"] } }
+    let p = std.json.decode<std.json.Value>(r#"{"id":7,"name":"Festival HD","items":[{"allowed":true,"quality":{"id":3,"name":"HD disc","resolution":1080,"source":"bluray"}}],"upgradeAllowed":true,"cutoff":3,"minFormatScore":50,"formatItems":[{"name":"Dual audio","score":100},{"name":"Unused","score":0},{"format":8,"score":-500}]}"#)?
+    for id in [1u64, 2] {
+        let v = std.json.decode<std.json.Value>("{\"id\":$id,\"title\":\"Wave $id\",\"tmdbId\":$id,\"rootFolderPath\":\"/films\",\"qualityProfileId\":7}")?
+        a.add_title(v, [], [p.clone()], .Film, 0)?
+    }
+    assert a.preview.titles.len() == 2 && a.preview.profiles.len() == 1
+    assert a.preview.titles.all({ t => t.profile == "Festival HD" && t.profile_id == 7 && t.warnings.contains("Custom format rules") })
+    assert a.preview.profiles.any({ d => d.id == 7 && d.details == ["Upgrade until HD disc", "Minimum score · 50", "Dual audio · 100", "Format #8 · -500"] })
 }
 
 test "import counts one reason per excluded item without returning the rejected settings" {
