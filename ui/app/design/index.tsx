@@ -532,3 +532,24 @@ export function Chart({ days }: { days: { day: string; minutes: number; plays: n
     </div>
   )
 }
+export function Disclosure({ title, children, open }: Content & { title: ReactNode; open?: boolean }) {
+  return (
+    <details open={open}>
+      <summary>{title}</summary>
+      <Stack>{children}</Stack>
+    </details>
+  )
+}
+export function More({
+  query,
+}: {
+  query: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown }
+}) {
+  return query.hasNextPage ? (
+    <Row>
+      <Button onClick={() => query.fetchNextPage()} busy={query.isFetchingNextPage}>
+        Load more
+      </Button>
+    </Row>
+  ) : null
+}

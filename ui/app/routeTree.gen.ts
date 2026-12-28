@@ -11,6 +11,9 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AddRouteImport } from './routes/add'
+import { Route as LibraryRouteImport } from './routes/library'
+import { Route as TitleIdRouteImport } from './routes/title.$id'
+import { Route as FindKindKeyRouteImport } from './routes/find.$kind.$key'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +25,58 @@ const AddRoute = AddRouteImport.update({
   path: '/add',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LibraryRoute = LibraryRouteImport.update({
+  id: '/library',
+  path: '/library',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TitleIdRoute = TitleIdRouteImport.update({
+  id: '/title/$id',
+  path: '/title/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FindKindKeyRoute = FindKindKeyRouteImport.update({
+  id: '/find/$kind/$key',
+  path: '/find/$kind/$key',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/add': typeof AddRoute
+  '/library': typeof LibraryRoute
+  '/title/$id': typeof TitleIdRoute
+  '/find/$kind/$key': typeof FindKindKeyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/add': typeof AddRoute
+  '/library': typeof LibraryRoute
+  '/title/$id': typeof TitleIdRoute
+  '/find/$kind/$key': typeof FindKindKeyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/add': typeof AddRoute
+  '/library': typeof LibraryRoute
+  '/title/$id': typeof TitleIdRoute
+  '/find/$kind/$key': typeof FindKindKeyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/add'
+  fullPaths: '/' | '/add' | '/library' | '/title/$id' | '/find/$kind/$key'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/add'
-  id: '__root__' | '/' | '/add'
+  to: '/' | '/add' | '/library' | '/title/$id' | '/find/$kind/$key'
+  id: '__root__' | '/' | '/add' | '/library' | '/title/$id' | '/find/$kind/$key'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AddRoute: typeof AddRoute
+  LibraryRoute: typeof LibraryRoute
+  TitleIdRoute: typeof TitleIdRoute
+  FindKindKeyRoute: typeof FindKindKeyRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +95,36 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AddRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/library': {
+      id: '/library'
+      path: '/library'
+      fullPath: '/library'
+      preLoaderRoute: typeof LibraryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/title/$id': {
+      id: '/title/$id'
+      path: '/title/$id'
+      fullPath: '/title/$id'
+      preLoaderRoute: typeof TitleIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/find/$kind/$key': {
+      id: '/find/$kind/$key'
+      path: '/find/$kind/$key'
+      fullPath: '/find/$kind/$key'
+      preLoaderRoute: typeof FindKindKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AddRoute: AddRoute,
+  LibraryRoute: LibraryRoute,
+  TitleIdRoute: TitleIdRoute,
+  FindKindKeyRoute: FindKindKeyRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
