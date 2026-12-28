@@ -357,12 +357,17 @@ fn direct_site(v: std.json.Value, manager: str) -> Option<str> {
     source_address(address)
 }
 
+/// A malformed restriction cannot safely be treated as permission to use the connection for every title.
+fn restricted_by_tags(v: std.json.Value) -> bool {
+    v.get_view("tags") is .Some(tags) && (!tags.is_array() || tags.len() > 0)
+}
+
 fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, profiles: Vec<std.json.Value>) -> () {
     let ordered = sites.clone()
     ordered.sort_by({ (x: std.json.Value, y: std.json.Value) -> Ordering => field_n(x, "priority").cmp(field_n(y, "priority")) })
     for v in ordered {
         let label = import_label(v, "Site", s.key)
-        if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
+        if !field_on(v, "enable") || restricted_by_tags(v) {
             a.skip("site", if !field_on(v, "enable") { "Disabled" } else { "Restricted by tags" }, label)
             continue
         }
@@ -405,7 +410,7 @@ fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, pro
 fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>, key: str) -> () {
     for v in clients {
         let label = import_label(v, "Downloader", key)
-        if !field_on(v, "enable") || !field_list(v, "tags").is_empty() {
+        if !field_on(v, "enable") || restricted_by_tags(v) {
             a.skip("downloader", if !field_on(v, "enable") { "Disabled" } else { "Restricted by tags" }, label)
             continue
         }

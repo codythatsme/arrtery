@@ -77,6 +77,16 @@ test "import groups excluded names by the first reason without revealing rejecte
     assert !std.json.encode(a.preview).contains("private-value")
 }
 
+test "import never broadens a tagged connection to the whole library" {
+    let source = SourceApp { app: "prowlarr", address: "http://media.example:9696", key: "mock-manager" }
+    let a = Imported {}
+    let entries = std.json.decode<Vec<std.json.Value>>(r#"[{"name":"Cove","enable":true,"tags":[3]},{"name":"Cliff","enable":true,"tags":"bad"}]"#)?
+    a.sites(source, entries, [])
+    a.clients(entries, "")
+    assert a.links.is_empty() && a.preview.omissions.len() == 2
+    assert a.preview.omissions.all({ x => x.reason == "Restricted by tags" && x.names == ["Cove", "Cliff"] })
+}
+
 test "import hides credentials and invalid names before even checking site support" {
     let source = SourceApp { app: "prowlarr", address: "http://media.example:9696", key: "mock-manager" }
     let a = Imported {}
