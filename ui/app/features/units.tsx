@@ -85,7 +85,30 @@ function Subtitles({ id }: { id: number }) {
               label="Language"
               value={language || d.language}
               onValue={set}
-              options={Array.from(new Set([...d.languages, d.language])).map((l) => [l, languageName(l)])}
+              options={Array.from(
+                new Set([
+                  ...d.languages,
+                  d.language,
+                  'en',
+                  'fr',
+                  'de',
+                  'es',
+                  'it',
+                  'nl',
+                  'pt',
+                  'sv',
+                  'da',
+                  'no',
+                  'fi',
+                  'pl',
+                  'ja',
+                  'ko',
+                  'zh',
+                  'ar',
+                  'hi',
+                  'ru',
+                ]),
+              ).map((l) => [l, languageName(l)])}
             />
             <Button busy={take.isPending} onClick={() => take.mutate({ do: 'search' })}>
               Search again

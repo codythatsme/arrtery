@@ -1,4 +1,99 @@
-import type { ServerState } from '../api/schema'
+import { Step, type ServerState } from '../api/schema'
+import { useWrite } from '../api/client'
+import {
+  Stack,
+  Section,
+  Meter,
+  Text,
+  Button,
+  Row,
+  Panel,
+  ErrorNote,
+  Notice,
+  Disclosure,
+  Modal,
+  Confirm,
+} from '../design'
+import { Connections, roles } from './connections'
+import { FoldersForm, LanguageForm, QualityForm } from './preferences'
+import { DryRun } from './settings'
+import { Imports } from './imports'
+
 export function Setup({ state }: { state: ServerState }) {
-  return state.setup
+  const step = state.setup,
+    steps = Step.options,
+    index = steps.indexOf(step)
+  const advance = useWrite('POST setup/step')
+  const go = (at: Step) => advance.mutate({ at })
+  const next = () => go(steps[index + 1] ?? 'done')
+  const back = steps[index - 1]
+  const connect = step === 'media_server' || step === 'source' || step === 'downloader'
+  const title = connect
+    ? roles[step]
+    : step === 'folders'
+      ? 'Library folders'
+      : step === 'quality'
+        ? 'Video quality'
+        : 'Subtitles'
+  return (
+    <Stack key={step}>
+      <Row spread>
+        <Text>Step {index + 1} of 7</Text>
+        <Modal title="Dry run" trigger={<Button size="sm">Dry run</Button>}>
+          <DryRun />
+        </Modal>
+      </Row>
+      <Meter label="Setup progress" value={index + 1} max={7} />
+      {state.dry_run && <Notice>Dry run is on. Files and downloads will stay unchanged.</Notice>}
+      <Section title={title}>
+        {step === 'folders' && (
+          <>
+            <Panel>
+              <Disclosure title="Import from Sonarr, Radarr or Prowlarr">
+                <Imports />
+              </Disclosure>
+            </Panel>
+            <Panel>
+              <FoldersForm next={next} />
+            </Panel>
+            <Disclosure title="Film and TV catalogues">
+              <Connections role="catalogue" />
+            </Disclosure>
+          </>
+        )}
+        {connect && <Connections role={step} />}
+        {step === 'quality' && (
+          <Panel>
+            <QualityForm next={next} />
+          </Panel>
+        )}
+        {step === 'subtitles' && (
+          <>
+            <Connections role="subtitles" />
+            <Panel>
+              <LanguageForm next={next} />
+            </Panel>
+          </>
+        )}
+      </Section>
+      <ErrorNote error={advance.error} />
+      <Row spread>
+        {back && back !== 'owner' && <Button onClick={() => go(back)}>Back</Button>}
+        {connect ? (
+          <Button variant="primary" busy={advance.isPending} onClick={next}>
+            Continue
+          </Button>
+        ) : step === 'subtitles' ? (
+          <Confirm
+            danger={false}
+            label="Finish without changes"
+            detail="This ends setup. Imports are only available during setup."
+            run={() => advance.mutateAsync({ at: 'done' })}
+          />
+        ) : (
+          <Button onClick={next}>Skip for now</Button>
+        )}
+      </Row>
+    </Stack>
+  )
 }
