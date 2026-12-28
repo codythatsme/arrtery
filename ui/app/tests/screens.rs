@@ -765,11 +765,15 @@ fn import_discovery_can_be_cancelled_without_entering_credentials() {
 fn import_quality_names_the_affected_profile_on_the_quality_step() {
     let mut rt = import_screen("import-quality");
     see(&rt, "Review Web HD");
-    press_starting(&mut rt, "button", "Sonarr preferences");
+    see(&rt, "Custom format scores aren’t supported");
+    press_starting(&mut rt, "switch", "Full discs");
+    press(&mut rt, "button", "Review rules");
     see(&rt, "Unmatched rules");
+    see(&rt, "Keep 1 paused");
     press_starting(&mut rt, "switch", "Use resolution only");
     press(&mut rt, "button", "Keep choices");
     assert!(!sees(&rt, "Review Web HD"));
+    assert!(rt.state.draft.exclude.unwrap().full_disc);
 }
 
 #[test]
@@ -883,6 +887,9 @@ fn import_turns_on_dry_run_before_folders_and_applies_only_after_review() {
     see(&rt, "0 of 3 selected");
     press(&mut rt, "button", "Keep tracking choices");
     assert_eq!(import_actions(&stage), ["find", "discard", "read"]);
+    press(&mut rt, "button", "Open in dry run");
+    assert_eq!(import_actions(&stage), ["find", "discard", "read"]);
+    press(&mut rt, "button", "Keep 1 paused");
     press(&mut rt, "button", "Open in dry run");
     let applies = sent(&stage, Method::Post).into_iter().filter(|a| a.path == "/api/setup/import").collect::<Vec<_>>();
     assert_eq!(import_actions(&stage), ["find", "discard", "read", "apply"]);

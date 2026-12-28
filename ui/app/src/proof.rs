@@ -614,7 +614,7 @@ pub fn scenes() -> Vec<Scene> {
             import_example(m, Import::Library(Radarr));
             m.draft.busy = true;
         }),
-        setup("import-quality", Step::Quality).act(|m, _| import_example(m, Import::Closed)),
+        setup("import-quality", Step::Quality).act(|m, _| import_example(m, Import::Closed)).tall(1500., 1300.),
         setup("import-library", Step::Folders).act(|m, _| import_example(m, Import::Library(Sonarr))),
         setup("import-exclusions", Step::Folders).act(|m, _| import_example(m, Import::Library(Radarr))).tall(1280., 1160.),
         setup("import-sites", Step::Source).act(|m, _| import_example(m, Import::Sites)),
@@ -623,7 +623,7 @@ pub fn scenes() -> Vec<Scene> {
         setup("import-downloader", Step::Downloader).act(|m, _| import_example(m, Import::Downloader)),
         setup("import-film-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Radarr))),
         setup("import-films", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Radarr, 0))),
-        setup("import-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Sonarr))).tall(1100., 1000.),
+        setup("import-rules", Step::Quality).act(|m, _| import_example(m, Import::Rules(Sonarr))).tall(1400., 1200.),
         setup("import-tracking", Step::Subtitles).act(|m, _| import_example(m, Import::Tracking)).tall(1420., 1340.),
         setup("import-titles", Step::Subtitles).act(|m, _| import_example(m, Import::Titles(Sonarr, 0))),
         setup("import-detail", Step::Subtitles).act(|m, _| import_example(m, Import::Detail(Sonarr, 0, 0))),
@@ -985,6 +985,13 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-folders-away", Route::Setting(Corner::Folders)).with("GET /api/health", Says::File("health.trouble.json")).act(|m, _| m.desk.sure = Some("anew-shows".into())),
         Scene::new("settings-folders-unread", Route::Setting(Corner::Folders)).with("GET /api/folders", Says::File("folders.unread.json")),
         Scene::new("settings-folders-pick", Route::Setting(Corner::Folders)).act(|m, _| m.pick(Kind::Film, None)),
+        Scene::new("settings-score-holds", Route::Setting(Corner::Quality)).act(|m, _| {
+            let q = m.quality.value.as_mut().unwrap();
+            q.holds.shows = 42;
+            q.holds.films = 989;
+            q.holds.other = 7;
+            q.exclude.full_disc = true;
+        }).tall(1450., 1250.),
         Scene::new("settings-quality", Route::Setting(Corner::Quality)).act(|m, _| {
             if let Some((tv, films)) = m.chosen_quality() {
                 m.draft.quality = Some((Choice { size: Size::Best, ..tv }, films));
