@@ -1,5 +1,10 @@
 //! The first run: seven steps, one decision each. The server remembers how far it got.
 
+mod layout;
+mod steps;
+pub(super) use layout::folder_row;
+pub use layout::view;
+
 use super::choices::{self, Draft};
 use super::connecting;
 use super::imports::{self, Screen};
@@ -10,10 +15,12 @@ use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{self, Doorway, Form, Maybe};
 use crate::model::{Model, to_field};
-use crate::theme::parts::{Button, Field, Loud, back, notice, sign};
-use crate::theme::{Theme, icons, motion, type_};
+use crate::theme::parts::{Button, Field, Loud, sign};
+use crate::theme::{Theme, icons};
 use crate::words;
-use rune::{Autofill, El, Icon, ScrollSpec, TextEdit, Transition, Tx, col, el, row, text};
+use rune::{Autofill, El, TextEdit, Tx, col, row};
+use std::collections::HashMap;
+use steps::Stop;
 
 pub const LEAST_PASSWORD: usize = 8;
 
@@ -33,15 +40,21 @@ pub struct Setup {
     pub another: bool,
     pub past: Past,
     pub imports: imports::Imports,
+    pub importing: bool,
+    pub show_steps: bool,
+    reached_review: bool,
+    editing: Option<Step>,
+    /// Switching steps leaves unfinished connections in memory until setup ends.
+    edits: HashMap<Step, (Form, bool)>,
 }
 
 /// What the browser's Back has to go back through. Each question somebody goes on to is an entry of its own in its
-/// history, `#/setup/3`, so that Back does what the arrow at the top does, and does not leave with a form half filled.
+/// history, `#/setup/3`, so that Back does what the Back button does, and does not leave with a form half filled.
 #[derive(Debug, Default, PartialEq)]
 pub struct Past {
     /// The number in the address.
     pub entry: u32,
-    /// How many entries there are of questions that the arrow went back from. The next ones take their place.
+    /// How many entries there are of questions that the Back button went back from. The next ones take their place.
     spare: u32,
     /// It was the browser that went back, so there is one entry less already.
     popped: bool,
@@ -105,6 +118,9 @@ impl Model {
     /// Shows a step, with its form filled in when it was done before.
     pub fn setup_open(&mut self, step: Step) {
         self.setup.at = Some(step);
+        self.setup.editing = self.setup.editing.filter(|&s| s == step);
+        self.setup.show_steps = false;
+        self.setup.reached_review |= step == Step::Done;
         self.setup.imports.screen = if step == Step::Done && self.setup.imports.review() { Screen::Tracking } else { Screen::Closed };
         self.draft.busy = false;
         self.draft.wrong = None;
@@ -119,7 +135,11 @@ impl Model {
             // Whether the folders are the right way round can be told by now, more often than not.
             self.load(asks::recognition(), |m| &mut m.recognition);
         }
-        if let Some(was) = role_of(step).and_then(|role| self.connected(role)).cloned()
+        if let Some((form, another)) = self.setup.edits.remove(&step) {
+            self.setup.another = another;
+            self.setup.from_where = step == Step::Subtitles;
+            self.form = Some(form);
+        } else if let Some(was) = role_of(step).and_then(|role| self.connected(role)).cloned()
             && let Some(part) = self.part(&was.part).cloned()
         {
             let mut form = Form::new(part, Some(&was));
@@ -189,13 +209,16 @@ impl Model {
     }
 
     pub fn setup_back(&mut self) {
-        if self.draft.busy || self.setup.imports.applied {
+        if std::mem::take(&mut self.setup.show_steps) {
             return;
         }
-        if imports::back(self) {
+        if self.draft.busy || self.form.as_ref().is_some_and(|f| f.busy) || self.setup.imports.applied {
             return;
         }
         self.draft.back = true;
+        if imports::back(self) {
+            return;
+        }
         let Some(at) = self.setup.at else { return };
         if self.draft.picking.take().is_some() {
             return;
@@ -253,6 +276,10 @@ impl Model {
         {
             self.setup.naming = true;
             self.form = Some(Form::new(part, Some(&was)));
+            return;
+        }
+        if self.setup.editing == Some(at) {
+            self.setup_open(Step::Done);
             return;
         }
         let next = at.next();
@@ -347,7 +374,10 @@ impl Model {
                     let _ = tx.replace_url(&crate::model::Route::Home.url());
                     m.go(crate::model::Route::Home, tx);
                 }
-                Err(why) => m.draft.wrong = Some(why),
+                Err(why) => {
+                    tx.scroll_into_view("wrong");
+                    m.draft.wrong = Some(why);
+                }
             }
         });
     }
@@ -356,92 +386,6 @@ impl Model {
 /// What is wrong with a new password, if anything.
 pub fn too_short(password: &str) -> Option<String> {
     (password.chars().count() < LEAST_PASSWORD).then(|| format!("At least {LEAST_PASSWORD} characters"))
-}
-
-pub fn view(m: &Model, l: &Theme) -> El {
-    let at = m.setup.at.unwrap_or(Step::Owner);
-    let page = page(m, l, at);
-    let shift = if m.draft.back { -28.0 } else { 28.0 };
-    let turn = Transition::asymmetric(Transition::offset(shift, 0.0).combined(Transition::opacity()), Transition::opacity());
-    let width = if l.wide { 460.0 } else { l.width - 40.0 };
-
-    let mut words = col().w_full().gap(12.0).child(l.voice(page.ask));
-    if !page.why.is_empty() {
-        words = words.child(l.soft(page.why));
-    }
-    // One for each question, so that the next one begins at its first words and not as far down as the last one was read.
-    let scroller = format!("setup-scroll-{}", page.key);
-    let sheet = col()
-        .key(page.key)
-        .w(width)
-        .gap(28.0)
-        .pt(if l.wide { 44.0 } else { 20.0 })
-        .pb(32.0)
-        .child(words)
-        .child(page.body)
-        .transition(turn)
-        .motion(motion::MOVE);
-    let scroll =
-        col().key(scroller).w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec::default()).scroll_edge_fade(28.0).child(sheet);
-
-    let mut foot = col().w(width).gap(4.0).pt(12.0).pb(if l.wide { 40.0 } else { 12.0 + l.safe[2] });
-    if let Some(wrong) = m.draft.wrong.as_ref().filter(|w| w.field().is_none()) {
-        foot = foot.child(notice(l, "wrong", None, &wrong.said())).child(el().h(8.0));
-    }
-    foot = foot.child_if(page.main).child_if(page.skip);
-
-    let pane = col()
-        .h_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .items_center()
-        .child(head(m, l, at, width))
-        .child(scroll)
-        .child(col().w_full().items_center().child(foot));
-    let page = row().w_full().h_full().fill(l.c.bg).pt(l.safe[0]).role("main").child(pane);
-    if l.wide { page.child(picture(m, l, at)) } else { page }
-}
-
-/// Back, and how far along we are.
-fn head(m: &Model, l: &Theme, at: Step, width: f32) -> El {
-    let deep = m.setup.imports.screen != Screen::Closed
-        || m.draft.picking.is_some()
-        || m.setup.from_where
-        || m.setup.naming
-        || m.form.as_ref().is_some_and(|f| f.done.is_none());
-    let can_go_back = at != Step::Owner && (deep || at != Step::Folders);
-    let place = at.place().min(Step::ALL.len());
-    let mut bar = row()
-        .key("steps")
-        .role("progressbar")
-        .label(format!("Step {} of {}", (place + 1).min(7), 7))
-        .range_value(place as f64, 0.0, 7.0)
-        .grow(1.0)
-        .gap(5.0)
-        .items_center();
-    for i in 0..Step::ALL.len() {
-        let colour = if i < place {
-            l.c.ink
-        } else if i == place {
-            l.c.pulse
-        } else {
-            l.c.line
-        };
-        bar = bar.child(el().key(format!("s{i}")).grow(1.0).h(4.0).radius(2.0).fill(colour).motion(motion::MOVE));
-    }
-    let way: El = if can_go_back {
-        back(l, "Back", |m: &mut Model| m.setup_back())
-    } else {
-        el().size(48.0, 48.0).items_center().child(sign(&icons::MARK, 32.0, l.c.ink))
-    };
-    row()
-        .w(width)
-        .h(64.0)
-        .gap(12.0)
-        .items_center()
-        .child(way)
-        .child(bar)
-        .child(l.small(if at == Step::Done { "Done".to_owned() } else { format!("{} of 7", place + 1) }).w_fit().nowrap())
 }
 
 fn onward(l: &Theme, m: &Model, words: &str) -> El {
@@ -508,26 +452,18 @@ fn owner(m: &Model, l: &Theme) -> Page {
 fn folders(m: &Model, l: &Theme) -> Page {
     let found = m.folders.value.as_ref();
     let (tv, films) = (found.is_some_and(|f| f.tv.is_some()), found.is_some_and(|f| f.films.is_some()));
-    let next = Button::new("main", "Continue", Loud::Main)
+    let label = if m.setup.editing.is_some() { "Review" } else { "Continue" };
+    let next = Button::new("main", label, Loud::Main)
         .full(true)
         .busy(m.draft.busy)
         .off(!tv && !films)
         .go(l, |m: &mut Model| m.setup_onward())
         .default_button();
-    let (main, skip) = imports::folder_actions(m, l, next);
-    Page {
-        key: "folders".into(),
-        ask: "Folders".into(),
-        why: String::new(),
-        // It comes first, because it has to be said before anything is chosen.
-        body: col()
-            .w_full()
-            .gap(20.0)
-            .child(if m.setup.imports.any() { l.strong("Dry run · On for import") } else { dry_run::first(m, l) })
-            .child(choices::folders(m, l)),
-        main,
-        skip,
+    let mut body = col().w_full().gap(18.).child(layout::folder_mode(m, l)).child(choices::folders(m, l));
+    if m.setup.importing {
+        body = body.child(l.small("Imports are one-time copies. Dry run keeps files and downloads unchanged.").key("import-help"));
     }
+    Page { key: "folders".into(), ask: "Folders".into(), why: String::new(), body, main: Some(next), skip: None }
 }
 
 /// What films are called. Nobody would guess that this needs a key, or miss it before the library stays without names.
@@ -585,7 +521,13 @@ fn connection(m: &Model, l: &Theme, role: Role, ask: &str) -> Page {
         None => Page {
             key: format!("{role:?}"),
             ask: ask.into(),
-            why: String::new(),
+            why: match role {
+                Role::MediaServer => "Where do you watch your films and shows?",
+                Role::Source => "Where should arrtery search for releases?",
+                Role::Downloader => "Which app handles downloads?",
+                _ => "",
+            }
+            .into(),
             body: col().w_full().gap(10.).child(imports::connections(m, l, role)).child(connecting::list(m, l, role)),
             main: imports::staged(m, role).map(|_| onward(l, m, "Continue")),
             skip: imports::staged(m, role).is_none().then(|| skip(l)),
@@ -639,32 +581,56 @@ fn done(m: &Model, l: &Theme) -> Page {
             all.map(|c| if c.part == connecting::OWN { "arrtery".into() } else { connecting::called(&c.part, &c.name) }).collect();
         (!names.is_empty()).then(|| words::listed(&names))
     };
-    let mut list = col().role("list").label("Set up").w_full().gap(14.0);
+    let mut list = col().role("list").label("Set up").w_full();
     // What is there, or in soft letters what is not.
-    let mut line = |what: &'static str, there: Result<String, String>| {
-        let (glyph, colour) = if there.is_ok() { (&icons::CHECK, l.c.ink) } else { (&icons::CLOCK, l.c.soft) };
-        let words = match there {
-            Ok(words) => l.body(words),
-            Err(words) => l.soft(words),
+    let mut line = |step: Step, what: &'static str, there: Result<String, String>| {
+        let stop = Stop::Page(step);
+        let bad = m.setup_problem(stop);
+        let glyph = if bad {
+            &icons::NOTICE
+        } else if there.is_ok() {
+            &icons::CHECK
+        } else {
+            &icons::CLOCK
         };
-        list = std::mem::replace(&mut list, col()).child(
-            row()
-                .key(what)
-                .role("listitem")
-                .w_full()
-                .gap(12.0)
-                .child(sign(glyph, 24.0, colour))
-                .child(l.soft(what).w(112.0).nowrap())
-                .child(words.grow(1.0).shrink()),
-        );
+        let words = match there {
+            Ok(words) => l.small_strong(words),
+            Err(words) => l.small(words),
+        };
+        let mut item = row()
+            .key(what)
+            .w_full()
+            .min_h(46.)
+            .py(9.)
+            .gap(8.)
+            .items_center()
+            .child(sign(glyph, 18., if bad { l.c.amber } else { l.c.soft }))
+            .child(l.small(what).w(94.).nowrap())
+            .child(words.grow(1.).shrink().min_w(0.));
+        if m.setup_can_visit(stop) {
+            item = item
+                .role("button")
+                .radius(8.)
+                .hover_fill(l.c.bg)
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |m: &mut Model| m.setup_visit(stop))
+                .child(sign(&icons::ONWARD, 16., l.c.soft));
+        }
+        list = std::mem::replace(&mut list, col()).child(col().role("listitem").w_full().child(item).child(crate::theme::parts::hair(l)));
     };
     let nameless = m.films_need_a_key().is_some() && m.folder(Kind::Film).is_some();
-    line("Files", Ok(if videos > 0 { words::count(videos as i64, "video") } else { "None yet".into() }));
+    line(Step::Folders, "Folders", Ok(if videos > 0 { words::count(videos as i64, "video") } else { "None yet".into() }));
     if nameless {
-        line("Films", Err("TMDB key missing".into()));
+        line(Step::Folders, "Films", Err("TMDB key missing".into()));
     }
-    for (what, role) in [("Media server", Role::MediaServer), ("Search sites", Role::Source), ("Downloader", Role::Downloader)] {
-        line(what, connected(role).ok_or_else(|| "None yet".into()));
+    for step in [Step::MediaServer, Step::Source, Step::Downloader] {
+        let names = role_of(step).and_then(connected);
+        line(step, Stop::Page(step).name(), names.ok_or_else(|| "None yet".into()));
+    }
+    let quality = layout::summary(m, Stop::Page(Step::Quality));
+    if !quality.is_empty() {
+        line(Step::Quality, "Quality", Ok(quality));
     }
     let read: Vec<String> = m.chosen_languages().iter().map(|c| words::language(c)).collect();
     if !read.is_empty() {
@@ -673,6 +639,7 @@ fn done(m: &Model, l: &Theme) -> Page {
         let not_yet = m.parts.value.iter().flat_map(|p| &p.parts).filter(|p| p.role == Role::Subtitles).find_map(|p| p.not_yet.clone());
         let usable = !m.parts_for(Role::Subtitles).is_empty();
         line(
+            Step::Subtitles,
             "Subtitles",
             match (m.connected(Role::Subtitles), not_yet.filter(|_| !usable)) {
                 (Some(c), _) => Ok(format!("{read} · {}", c.name)),
@@ -680,6 +647,8 @@ fn done(m: &Model, l: &Theme) -> Page {
                 (None, None) => Err(format!("{read} · no source yet")),
             },
         );
+    } else {
+        line(Step::Subtitles, "Subtitles", Err("None".into()));
     }
     Page {
         key: "done".into(),
@@ -701,81 +670,4 @@ fn done(m: &Model, l: &Theme) -> Page {
         ),
         skip: None,
     }
-}
-
-/// How the pieces fit together, with the one we are talking about lit. It is the whole idea of arrtery on
-/// one line: found, chosen, fetched, filed, subtitled, watched.
-fn picture(m: &Model, l: &Theme, at: Step) -> El {
-    let has = |role| m.connected(role).map(|c| connecting::called(&c.part, &c.name));
-    let folders = m.folders.value.as_ref().and_then(|f| f.tv.as_ref().or(f.films.as_ref())).map(|f| f.path.clone());
-    let quality = m.draft.quality.is_some() || at.place() > Step::Quality.place();
-    let nodes: [(Step, &'static Icon, &str, Option<String>); 6] = [
-        (Step::Source, &icons::FIND, "Find", has(Role::Source)),
-        (
-            Step::Quality,
-            &icons::EYE,
-            "Choose",
-            quality.then(|| {
-                m.chosen_quality().map_or(String::new(), |(tv, _)| {
-                    format!("{} {}", words::resolution(tv.resolution), words::size(tv.size).to_lowercase())
-                })
-            }),
-        ),
-        (Step::Downloader, &icons::FETCH, "Download", has(Role::Downloader)),
-        (Step::Folders, &icons::FOLDER, "File", folders),
-        (
-            Step::Subtitles,
-            &icons::WORDS,
-            "Subtitles",
-            (at == Step::Done)
-                .then(|| words::listed(&m.chosen_languages().iter().map(|c| words::language(c)).collect::<Vec<_>>()))
-                .filter(|s| !s.is_empty()),
-        ),
-        (Step::MediaServer, &icons::SCREEN, "Watch", has(Role::MediaServer)),
-    ];
-    let mut list = col().role("list").label("How arrtery works").gap(0.0);
-    for (i, (step, glyph, what, with)) in nodes.into_iter().enumerate() {
-        let (now, set) = (step == at, with.is_some());
-        let (fill, ink, edge) = if now {
-            (l.c.pulse, if l.dark { l.c.bg } else { l.c.raised }, l.c.pulse)
-        } else if set {
-            (l.c.ink, l.c.bg, l.c.ink)
-        } else {
-            (l.c.raised, l.c.soft, l.c.line)
-        };
-        if i > 0 {
-            list =
-                list.child(
-                    row().w(52.0).h(34.0).justify_center().a11y_hidden().child(
-                        el().key(format!("line{i}")).w(2.0).h_full().fill(if now { l.c.pulse } else { l.c.line }).motion(motion::MOVE),
-                    ),
-                );
-        }
-        list = list.child(
-            row()
-                .key(format!("node{i}"))
-                .role("listitem")
-                .label(with.as_ref().map_or_else(|| what.to_owned(), |with| format!("{what}: {with}")))
-                .gap(18.0)
-                .items_center()
-                .child(
-                    el().key("dot")
-                        .size(52.0, 52.0)
-                        .radius(26.0)
-                        .center()
-                        .fill(fill)
-                        .border(1.0, edge)
-                        .motion(motion::MOVE)
-                        .child(sign(glyph, 24.0, ink)),
-                )
-                .child(
-                    col()
-                        .gap(1.0)
-                        .w(230.0)
-                        .child(text(what).font(type_::STRONG).color(if now || set { l.c.ink } else { l.c.soft }))
-                        .child_if(with.map(|with| text(with).font(type_::SMALL).color(l.c.soft).truncate_middle())),
-                ),
-        );
-    }
-    col().key("picture").w_frac(0.42).h_full().fill(l.c.raised).center().child(list)
 }

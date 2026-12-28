@@ -240,6 +240,8 @@ impl Form {
         if let Some(key) = why.field().filter(|key| self.fields().iter().any(|(k, ..)| k == key)) {
             self.open = which(key);
             show_field(key, tx);
+        } else {
+            tx.scroll_into_view("failed");
         }
         self.failed = Some(why);
     }
@@ -337,6 +339,8 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
                 if let Some(key) = &tried.field {
                     form.open = which(key);
                     show_field(key, tx);
+                } else {
+                    tx.scroll_into_view("failed");
                 }
                 form.tried = Some(tried);
             }
