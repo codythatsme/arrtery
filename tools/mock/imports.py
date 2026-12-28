@@ -36,7 +36,8 @@ class SetupSource:
         if r.path == "/api/v3/downloadclient":
             return as_json([dict(name="News", implementation="Sabnzbd", enable=True, tags=[], fields=[
                 dict(name="host", value="127.0.0.1"), dict(name="port", value=int(self.mock.base.rsplit(":", 1)[1])),
-                dict(name="urlBase", value="/sabnzbd"), dict(name="apiKey", value="********")])])
+                dict(name="urlBase", value="/sabnzbd"), dict(name="apiKey", value="********")]),
+                dict(name="Omitted", implementation="Sabnzbd", enable=False, tags=[])])
         if r.path == "/api/v3/qualityprofile":
             return as_json([dict(id=i, name=str(n), items=[dict(allowed=True, quality=dict(resolution=n, source=s))
                             for s in ("webdl", "bluray")]) for i, n in enumerate([480, 720, 1080, 2160], 1)])
@@ -48,7 +49,7 @@ class SetupSource:
         show = next(t for t in self.mock.catalogue.shows if t.title == "The Moth Department")
         if r.path == "/api/v3/series":
             return as_json([dict(id=9, title=show.title, tvdbId=show.tvdb_id, year=show.year, monitored=True,
-                                 rootFolderPath="/shelf", qualityProfileId=2, monitorNewItems="all",
+                                 rootFolderPath="/shelf", qualityProfileId=2, tags=[1], monitorNewItems="all",
                                  seasons=[dict(seasonNumber=i, monitored=i == 2) for i in (1, 2)])])
         if r.path == "/api/v3/episode" and r.arg("seriesId") == "9":
             return as_json([dict(seriesId=9, seasonNumber=u.season, episodeNumber=u.episode, airDate=u.day,

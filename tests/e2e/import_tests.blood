@@ -22,7 +22,9 @@ test "import previews are private, dry run is required and individual quality su
     let sites = read_setup_preview("prowlarr")
     if !shows.is("links/0/needs_key") || shows.num("titles/0/seasons/1/exceptions") != 1 { wrong("Episode exceptions or hidden credentials missing") }
     if movies.rows("titles", "resolution") != ["SD", "720p", "1080p", "4K"] { wrong("Film profiles were combined") }
-    if sites.num("skipped") != 1 || sites.all("links").len() != 2 || !connected().is_empty() || !titles("").is_empty() { wrong("Preview changed setup") }
+    if !shows.is("titles/0/tagged") || shows.text("omissions/0/kind") != "downloader" || shows.encode().contains("Omitted") { wrong("The preview confused a skipped downloader with the library or exposed its settings") }
+    if sites.text("omissions/0/kind") != "site" || sites.text("omissions/0/reason") != "Disabled" || sites.num("omissions/0/count") != 1 { wrong("The preview did not explain the disabled site") }
+    if sites.all("links").len() != 2 || !connected().is_empty() || !titles("").is_empty() { wrong("Preview changed setup") }
     let source = import_choice(sites, "", "[{index: 0, address: '', key: '', folder: ''}, {index: 1, address: '', key: '', folder: ''}]")
     let a = import_choice(shows, tv(), "[]")
     let b = import_choice(movies, films(), "[]")

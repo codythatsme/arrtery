@@ -343,9 +343,10 @@ impl Found {
 
 answers! {
     ImportPreview { ticket: String, state: String, message: String, addresses: Vec<String>, roots: Vec<String>,
-        titles: Vec<ImportSummary>, links: Vec<ImportLink>, skipped: u64 }
+        titles: Vec<ImportSummary>, links: Vec<ImportLink>, omissions: Vec<ImportOmission>, conflicts: u64 }
+    ImportOmission { kind: String, reason: String, count: u64 }
     ImportSummary { id: u64, name: String, root: String, monitored: bool, future: bool, seasons: Vec<ImportSeason>,
-        present: u64, missing: u64, upcoming: u64, unknown: u64, bytes: u64, profile: String, resolution: String, allowed: Vec<String>, warning: String }
+        present: u64, missing: u64, upcoming: u64, unknown: u64, bytes: u64, profile: String, resolution: String, allowed: Vec<String>, warnings: Vec<String>, tagged: bool }
     ImportSeason { number: u32, monitored: bool, episodes: u64, exceptions: u64 }
     ImportLink { part: String, address: String, name: String, user: String, needs_key: bool, category: String }
 }
