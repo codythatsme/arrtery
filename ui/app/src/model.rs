@@ -75,6 +75,7 @@ pub enum Route {
     Title(u64),
     /// How good this one should look.
     TitleQuality(u64),
+    TitleTags(u64),
     TitleRemove(u64),
     /// Which of its folders is something else.
     TitleNotIt(u64),
@@ -108,6 +109,7 @@ pub enum Corner {
     Connection(u64),
     Connect(Role),
     Folders,
+    Tags,
     Quality,
     Languages,
     Advanced,
@@ -129,8 +131,9 @@ const ROLES: [(Role, &str); 7] = [
     (Role::Notifier, "notifier"),
     (Role::Catalogue, "catalogue"),
 ];
-const CORNERS: [(Corner, &str); 11] = [
+const CORNERS: [(Corner, &str); 12] = [
     (Corner::Folders, "folders"),
+    (Corner::Tags, "tags"),
     (Corner::Quality, "quality"),
     (Corner::Languages, "languages"),
     (Corner::Advanced, "advanced"),
@@ -181,6 +184,7 @@ impl Route {
             ["title", id, more @ ..] => match (id.parse(), more) {
                 (Err(_), _) => Route::Library,
                 (Ok(id), ["quality"]) => Route::TitleQuality(id),
+                (Ok(id), ["tags"]) => Route::TitleTags(id),
                 (Ok(id), ["remove"]) => Route::TitleRemove(id),
                 (Ok(id), ["not-it"]) => Route::TitleNotIt(id),
                 (Ok(id), ["languages"]) => Route::TitleLanguages(id),
@@ -208,6 +212,7 @@ impl Route {
             Route::Library => "#/library".into(),
             Route::Title(id) => format!("#/title/{id}"),
             Route::TitleQuality(id) => format!("#/title/{id}/quality"),
+            Route::TitleTags(id) => format!("#/title/{id}/tags"),
             Route::TitleRemove(id) => format!("#/title/{id}/remove"),
             Route::TitleNotIt(id) => format!("#/title/{id}/not-it"),
             Route::Copies(id, unit) => format!("#/title/{id}/copies/{unit}"),
@@ -226,6 +231,7 @@ impl Route {
         match self {
             Route::Title(_) | Route::Found(..) => Route::Library,
             Route::TitleQuality(id)
+            | Route::TitleTags(id)
             | Route::TitleRemove(id)
             | Route::TitleNotIt(id)
             | Route::TitleLanguages(id)
@@ -254,6 +260,7 @@ impl Route {
             Route::Title(id) => id.to_string(),
             Route::Found(_, key) => format!("find-{key}"),
             Route::TitleQuality(_) => "quality".into(),
+            Route::TitleTags(_) => "tags".into(),
             Route::TitleRemove(_) => "remove".into(),
             Route::TitleNotIt(_) => "not-it".into(),
             Route::TitleLanguages(_) => "languages".into(),
@@ -269,6 +276,7 @@ impl Route {
     pub fn title(&self) -> Option<u64> {
         match self {
             Route::Title(id)
+            | Route::TitleTags(id)
             | Route::TitleQuality(id)
             | Route::TitleRemove(id)
             | Route::TitleNotIt(id)
@@ -306,6 +314,7 @@ pub struct Model {
     pub health: Slot<Health>,
     pub shelf: Shelf,
     pub titles: Slot<Titles>,
+    pub tags: Slot<Tags>,
     pub search: TextEdit,
     pub title: BTreeMap<u64, Slot<TitleDetail>>,
     pub season: Option<u32>,
@@ -371,7 +380,7 @@ pub struct Model {
     pub away: Option<i64>,
     trying_again: bool,
     /// What the titles on screen are an answer to.
-    found_for: (Option<Kind>, String, View),
+    found_for: Shelf,
     /// The screen that has the keyboard, and what the browser's tab is called.
     settled: (String, String),
     /// Where somebody opened something, and what, for when they come back.
@@ -405,6 +414,7 @@ impl Model {
             health: Slot::default(),
             shelf: Shelf::default(),
             titles: Slot::default(),
+            tags: Slot::default(),
             search: TextEdit::default(),
             title: BTreeMap::new(),
             season: None,
@@ -560,7 +570,8 @@ impl Model {
             Route::Home => old(&self.overview) || old(&self.downloads) || old(&self.now) || old(&self.requests) || old(&self.recognition),
             Route::Questions => old(&self.recognition) || old(&self.questions),
             Route::Watching(_) => old(&self.plays) || old(&self.totals) || old(&self.now),
-            Route::Library => old(&self.titles),
+            Route::Library => old(&self.titles) || old(&self.tags),
+            Route::TitleTags(id) => old(&self.tags) || self.title.get(id).is_some_and(old),
             Route::Copies(id, _) => old(&self.offers) || self.title.get(id).is_some_and(old),
             Route::Subtitles(id, _) => old(&self.subtitles) || self.title.get(id).is_some_and(old),
             Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) | Route::TitleNotIt(id) | Route::TitleLanguages(id) => {
@@ -574,6 +585,7 @@ impl Model {
             Route::Setting(corner) => match corner {
                 Corner::Connection(_) | Corner::Connect(_) => old(&self.connections) || old(&self.parts),
                 Corner::Folders => old(&self.folders),
+                Corner::Tags => old(&self.tags),
                 Corner::Quality => old(&self.quality),
                 Corner::Languages => old(&self.languages),
                 Corner::Advanced => old(&self.advanced),
@@ -815,6 +827,7 @@ impl Model {
                 self.fetch_plays(whose);
             }
             Route::Library => {
+                self.fetch_tags();
                 self.fetch_titles();
                 // Whether all that is in the folders is known by now.
                 if again || self.recognition.untouched() {
@@ -835,6 +848,10 @@ impl Model {
             Route::TitleQuality(id) => {
                 self.fetch_title(id);
                 self.load(asks::quality(), |m| &mut m.quality);
+            }
+            Route::TitleTags(id) => {
+                self.fetch_title(id);
+                self.fetch_tags();
             }
             Route::TitleRemove(id) | Route::TitleNotIt(id) => self.fetch_title(id),
             Route::Copies(id, unit) => {
@@ -931,10 +948,31 @@ impl Model {
     pub(crate) fn fetch_title(&mut self, id: u64) {
         self.load(asks::title(id), move |m| m.title.entry(id).or_default());
     }
+    pub(crate) fn fetch_tags(&mut self) {
+        let turn = self.tags.begin();
+        self.api.send(asks::tags(), move |m, reply, _| {
+            m.look_out(&reply);
+            if !m.tags.is_at(turn) {
+                return;
+            }
+            if let Ok(list) = &reply {
+                if m.shelf.tag.is_some_and(|id| !list.tags.iter().any(|t| t.id == id)) {
+                    m.shelf.tag = None;
+                    if m.route == Route::Library {
+                        m.fetch_titles();
+                        m.find();
+                    }
+                }
+            } else {
+                m.try_again();
+            }
+            m.tags.land(turn, reply);
+        });
+    }
     pub fn fetch_titles(&mut self) {
         self.shelf.after = None;
         let turn = self.titles.begin();
-        let asked = (self.shelf.kind, self.shelf.words.trim().to_owned(), self.shelf.view);
+        let asked = self.shelf.clone();
         self.api.send(asks::titles(&self.shelf), move |m, reply, _| {
             m.look_out(&reply);
             if turn != m.titles.turn {
@@ -974,6 +1012,7 @@ impl Model {
         let (words, kind) = match self.route {
             // Of both kinds: a show in the folder with films is better said to be one than to be unknown.
             Route::Questions | Route::UntrackedDownload(_) => (self.look_up.text.clone(), None),
+            _ if self.shelf.tag.is_some() => return,
             _ => (self.shelf.words.clone(), self.shelf.kind),
         };
         if words.trim().chars().count() > 1 {
@@ -1045,6 +1084,9 @@ impl Model {
         let shelf = Shelf { after: Some(next), ..self.shelf.clone() };
         self.api.send(asks::titles(&shelf), move |m, reply, _| {
             m.look_out(&reply);
+            if !m.titles.is_at(turn) {
+                return;
+            }
             let before = m.titles.value.take().map(|t| t.titles).unwrap_or_default();
             let whole = reply.map(|mut page| {
                 let fresh: Vec<Card> =
@@ -1077,6 +1119,12 @@ impl Model {
         self.fetch_titles();
         self.finds.forget();
         self.find();
+    }
+    pub fn filter_tag(&mut self, id: Option<u64>) {
+        self.shelf.tag = id;
+        self.hand.open.remove("tags");
+        self.titles.forget();
+        self.shelve(self.shelf.kind);
     }
 
     /// The server says something changed. Only what is on screen is fetched at once; the rest is fetched
@@ -1171,7 +1219,11 @@ impl Model {
         if has("news") && on == Route::Activity {
             self.load(asks::news(None), |m| &mut m.news);
         }
-        if on == Route::Library && what.iter().any(|w| w == "titles" || w.starts_with("title:")) {
+        if has("tags") && matches!(on, Route::Library | Route::TitleTags(_) | Route::Setting(Corner::Tags)) {
+            self.fetch_tags();
+        }
+        if on == Route::Library && what.iter().any(|w| w == "titles" || w.starts_with("title:") || w == "tags" && self.shelf.tag.is_some())
+        {
             self.fetch_titles();
         }
         if matches!(on, Route::Library | Route::Questions | Route::UntrackedDownload(_)) && has("find") {
@@ -1185,7 +1237,7 @@ impl Model {
             self.load(asks::found(*kind, key), |m| &mut m.found);
         }
         if let Some(id) = on.title()
-            && has(&format!("title:{id}"))
+            && (has(&format!("title:{id}")) || has("tags"))
         {
             self.fetch_title(id);
         }
@@ -1375,6 +1427,7 @@ mod tests {
             Route::Library,
             Route::Title(12),
             Route::TitleQuality(12),
+            Route::TitleTags(12),
             Route::TitleRemove(12),
             Route::TitleNotIt(12),
             Route::Copies(12, 1214),
