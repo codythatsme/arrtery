@@ -324,6 +324,10 @@ const plays = {
     await p.type('Password', ' but long enough');
     await p.press('Continue', 'button');
     await p.see('2 of 7');
+    await p.press('Import', 'radio');
+    await p.see('Import from Sonarr');
+    await p.picture('import-folders');
+    await p.press('Choose folders', 'radio');
     await p.press('Choose the folder for shows', 'button');
     await p.press('Open media', 'button');
     await p.press('Open tv', 'button');
