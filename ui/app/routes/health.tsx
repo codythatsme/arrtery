@@ -23,7 +23,7 @@ function Health() {
                 {d.connections.map((c) => (
                   <Stack key={c.id} gap="xs">
                     <Row spread>
-                      <Link to="/settings/$section" params={{ section: 'connections' }}>
+                      <Link to="/settings/connection/$id" params={{ id: String(c.id) }}>
                         {c.name}
                       </Link>
                       <Badge tone={c.problem ? 'warning' : 'success'}>

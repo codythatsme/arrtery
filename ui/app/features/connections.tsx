@@ -22,7 +22,7 @@ import {
   Form,
   Badge,
 } from '../design'
-import { External } from '../design/layout'
+import { Credit, External } from '../design/layout'
 import { bytes } from './media'
 export const roles: Record<Role, string> = {
   media_server: 'Media server',
@@ -107,9 +107,9 @@ export function Connections({ role }: { role?: Role }) {
                           p.not_yet ? (
                             <Muted key={p.id}>{p.not_yet}</Muted>
                           ) : p.credit ? (
-                            <External key={p.id} href={p.credit.link}>
+                            <Credit key={p.id} provider={p.id} href={p.credit.link}>
                               {p.credit.said}
-                            </External>
+                            </Credit>
                           ) : null,
                         )}
                       </Section>
@@ -137,7 +137,7 @@ function values(settings: Settings = {}) {
     Object.entries(settings).flatMap(([k, v]) => (typeof v === 'string' ? [[k, v]] : [])),
   ) as Record<string, string>
 }
-function ConnectionForm({
+export function ConnectionForm({
   part,
   connection: c,
   done,
@@ -169,14 +169,15 @@ function ConnectionForm({
       c ? send('PUT connections/:id', input, { id: c.id }) : send('POST connections', input),
     done,
   )
-  const remove = useWrite('DELETE connections/:id', { id: c?.id }, done)
+  const remove = useAction((id: number) => send('DELETE connections/:id', undefined, { id }), done)
   useEffect(() => {
     if (!ticket || passed) return
+    const activeTicket = ticket
     let stop = false,
       timer: number
     async function check() {
       try {
-        const result = await send('POST connections/door/:ticket', undefined, { ticket })
+        const result = await send('POST connections/door/:ticket', undefined, { ticket: activeTicket })
         if (stop) return
         if (result.passed) {
           setPassed(result)
@@ -362,7 +363,7 @@ function ConnectionForm({
           <Confirm
             label={part.role === 'catalogue' ? 'Reset catalogue' : 'Disconnect'}
             detail="Remove saved connection settings and credentials. This cannot be undone."
-            run={() => remove.mutateAsync(undefined)}
+            run={() => remove.mutateAsync(c.id)}
           />
         </Row>
       )}

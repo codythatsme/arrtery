@@ -245,7 +245,10 @@ function Review({
   }
   const selected = p.titles.filter((x) => x.root === c.root)
   return (
-    <Section title={app + ' preview'} actions={<Button onClick={remove}>Discard</Button>}>
+    <Section
+      title={apps.find(([id]) => id === app)?.[1] + ' preview'}
+      actions={<Button onClick={remove}>Discard</Button>}
+    >
       {!!p.roots.length && (
         <>
           <Select
