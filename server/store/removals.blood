@@ -1,0 +1,105 @@
+/// Recovery belongs to the disk that held the original. A policy change cannot arm a previous removal.
+namespace store
+
+@derive(sql.Row, std.Json, Eq, Show) pub struct Cleanup {
+    root: str
+    path: str
+    revision: u64
+    recycle: bool
+    purge: bool
+    days: u64
+    pending: u64
+    retained: u64
+    scheduled: u64
+    problem: str
+}
+pub fn cleanup() -> Vec<Cleanup> needs { native.Db } fails { native.DbError } {
+    native.rows<Cleanup>(sql"SELECT r.id AS root, r.path, r.cleanup_rev AS revision, r.recycle, r.purge, r.days,
+        (SELECT count(*) FROM removed_video WHERE root = r.id AND top = r.path AND mark = r.mark AND moved = 0) AS pending,
+        (SELECT count(*) FROM removed_video WHERE root = r.id AND top = r.path AND mark = r.mark AND moved > 0) AS retained,
+        (SELECT count(*) FROM removed_video WHERE root = r.id AND top = r.path AND mark = r.mark AND due > 0) AS scheduled,
+        coalesce((SELECT trouble FROM removed_video WHERE root = r.id AND top = r.path AND mark = r.mark AND trouble <> '' LIMIT 1), '') AS problem
+        FROM root r ORDER BY r.id DESC")?
+}
+pub fn set_cleanup(root: str, path: str, mark: str, revision: u64, recycle: bool, purge: bool, days: u64) -> bool needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if tx.run(sql"UPDATE root SET cleanup_rev = cleanup_rev + 1, recycle = $recycle, purge = $purge, days = $days WHERE id = $root AND path = $path AND mark = $mark AND cleanup_rev = $revision")?.changed == 0 { return false }
+        disarm(mut tx, root)?
+        true
+    }?
+}
+fn disarm(mut tx: native.Tx, root: str) needs { native.Db } fails { native.DbError } {
+    tx.run(sql"DELETE FROM removed_video WHERE root = $root AND moved = 0")?
+    let _ = tx.run(sql"UPDATE removed_video SET due = 0, trouble = '' WHERE root = $root AND due > 0")?
+}
+
+@derive(sql.Row) pub struct Removal {
+    file: u64, root: str, top: str, mark: str, revision: u64, original: str, stamp: str,
+    replacement: u64, moved: u64, due: u64, retry: u64, trouble: str
+}
+pub fn Removal.name(r: Removal) -> str { "${r.file}--${core.name_of(r.original)}" }
+
+/// Never claim a scanned video for automatic cleanup. Both copies must still belong to the same title,
+/// and every unit of the original must be in the replacement, even after a manual rematch.
+fn queue_replacement(mut tx: native.Tx, old: core.File, fresh: core.File, id: u64) needs { native.Db } fails { native.DbError } {
+    if old.download.is_none() || old.suspect() || old.title != fresh.title || old.place.root != fresh.place.root || old.stamp == "" || fresh.stamp == "" || old.stamp == fresh.stamp || old.units.is_empty() || !old.units.all({ u => fresh.units.contains(u) }) { return }
+    let _ = tx.run(sql"INSERT OR IGNORE INTO removed_video(file, root, top, mark, revision, original, stamp, replacement)
+        SELECT f.id, r.id, r.path, r.mark, r.cleanup_rev, f.path, f.stamp, $id FROM file f JOIN root r ON f.root = r.id
+        WHERE f.id = ${old.id.n} AND f.title = ${old.title.n} AND f.path = ${old.place.path} AND f.root = ${old.place.root}
+        AND f.stamp = ${old.stamp} AND f.brought_by IS NOT NULL AND r.recycle = 1 AND r.mark <> ''")?
+}
+pub fn request_removal(f: core.File) -> Option<Removal> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        tx.run(sql"INSERT INTO removed_video(file, root, top, mark, revision, original, stamp, replacement)
+            SELECT f.id, r.id, r.path, r.mark, r.cleanup_rev, f.path, f.stamp, 0 FROM file f JOIN root r ON r.id = f.root
+            WHERE f.id = ${f.id.n} AND f.title = ${f.title.n} AND f.root = ${f.place.root} AND f.path = ${f.place.path}
+            AND f.stamp = ${f.stamp} AND r.mark <> '' ON CONFLICT(file) DO UPDATE SET replacement = 0 WHERE moved = 0")?
+        tx.first<Removal>(sql"SELECT * FROM removed_video WHERE file = ${f.id.n} AND replacement = 0")?
+    }?
+}
+pub fn removal_work(now: u64) -> Vec<Removal> needs { native.Db } fails { native.DbError } {
+    native.rows<Removal>(sql"SELECT * FROM removed_video WHERE moved = 0 AND replacement > 0 AND retry <= $now ORDER BY retry LIMIT 16")?
+}
+pub fn expired_media(now: u64) -> Vec<Removal> needs { native.Db } fails { native.DbError } {
+    native.rows<Removal>(sql"SELECT * FROM removed_video WHERE due > 0 AND due <= $now AND retry <= $now ORDER BY due LIMIT 16")?
+}
+pub fn current_removal(r: Removal) -> bool needs { native.Db } fails { native.DbError } {
+    native.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM removed_video v JOIN root d ON d.id = v.root
+        WHERE v.file = ${r.file} AND v.replacement = ${r.replacement} AND v.moved = ${r.moved} AND v.stamp = ${r.stamp}
+        AND d.path = ${r.top} AND d.mark = ${r.mark} AND d.mark <> '' AND d.cleanup_rev = ${r.revision}
+        AND d.away = '' AND d.blind = '' AND (d.odd = 0 OR d.sure = d.path)
+        AND (${r.moved} = 0 AND (${r.replacement} = 0 OR d.recycle = 1) OR v.due > 0 AND d.purge = 1 AND v.due = ${r.due} AND v.due = v.moved + d.days * 86400))")?
+}
+@derive(sql.Row) pub struct Successor { path: str, stamp: str }
+pub fn successor(r: Removal) -> Option<Successor> needs { native.Db } fails { native.DbError } {
+    native.first<Successor>(sql"SELECT n.path, n.stamp FROM file f JOIN file n ON n.title = f.title AND n.root = f.root
+        WHERE f.id = ${r.file} AND f.root = ${r.root} AND f.path = ${r.original} AND f.stamp = ${r.stamp}
+        AND n.id = ${r.replacement} AND f.brought_by IS NOT NULL AND n.brought_by IS NOT NULL
+        AND f.absent_since IS NULL AND n.absent_since IS NULL AND n.path <> f.path
+        AND EXISTS(SELECT 1 FROM file_unit WHERE file = f.id)
+        AND NOT EXISTS(SELECT unit FROM file_unit WHERE file = f.id EXCEPT SELECT unit FROM file_unit WHERE file = n.id)
+        AND NOT EXISTS(SELECT 1 FROM filing WHERE to_root = f.root AND to_path = f.path AND done = 0)
+        AND NOT EXISTS(SELECT 1 FROM track WHERE root = f.root AND path = f.path)")?
+}
+pub fn postponed(r: Removal, now: u64, said: str) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"UPDATE removed_video SET retry = ${std.u64.saturating_add(now, 3600)}, trouble = $said WHERE file = ${r.file} AND revision = ${r.revision} AND moved = ${r.moved} AND (moved = 0 OR due > 0)")?
+}
+pub fn moved_to_bin(r: Removal, stamp: str, now: u64, arm: bool) needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        let result = tx.run(sql"UPDATE removed_video SET moved = $now, retry = 0, trouble = '', stamp = $stamp,
+            due = coalesce((SELECT $now + days * 86400 FROM root WHERE id = ${r.root} AND cleanup_rev = ${r.revision} AND purge = 1 AND $arm), 0)
+            WHERE file = ${r.file} AND stamp = ${r.stamp} AND moved = 0")?
+        if result.changed == 0 { return }
+        // Subtitles stay where they are. Only the video was selected for recovery.
+        tx.run(sql"DELETE FROM placed_subtitle WHERE file = ${r.file}")?
+        tx.run(sql"DELETE FROM file WHERE id = ${r.file} AND root = ${r.root} AND path = ${r.original} AND stamp = ${r.stamp}")?
+        places_changed(mut tx, [arrtery.Place { root: r.root.clone(), path: r.original.clone() }], true, now)?
+        add_news(mut tx, [core.News { what: .LetGo, at: now, said: "Moved ${r.original} to .arrtery-removed/${r.name()}" }])?
+    }?
+}
+pub fn end_removal(r: Removal, now: u64, deleted: bool) needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        let x = tx.run(sql"DELETE FROM removed_video WHERE file = ${r.file} AND moved = ${r.moved} AND stamp = ${r.stamp}")?
+        if x.changed > 0 && deleted { add_news(mut tx, [core.News { at: now, what: .LetGo, said: "Permanently deleted ${r.name()} from .arrtery-removed" }])? }
+    }?
+}
