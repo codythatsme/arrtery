@@ -552,9 +552,17 @@ export function Meter({ label, value, max }: { label: string; value: number; max
     </Progress.Root>
   )
 }
-export function TabSet({ items }: { items: readonly [string, ReactNode][] }) {
+export function TabSet({
+  items,
+  value,
+  onChange,
+}: {
+  items: readonly [string, ReactNode][]
+  value?: string
+  onChange?: (value: string) => void
+}) {
   return (
-    <Tabs.Root defaultValue={items[0]?.[0]}>
+    <Tabs.Root value={value} onValueChange={onChange} defaultValue={items[0]?.[0]}>
       <Tabs.List className="tabs">
         {items.map(([label]) => (
           <Tabs.Trigger key={label} value={label}>

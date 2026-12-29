@@ -20,7 +20,8 @@ import {
   Confirm,
   Form,
 } from '../design'
-import { resolution } from '../format'
+import { count, resolution } from '../format'
+import { date } from './media'
 import { Browse } from './preferences'
 import { saveImports, loadImports } from './import-storage'
 
@@ -42,6 +43,7 @@ function plan(app: App, p: ImportPreview): Plan {
       ticket: p.ticket,
       root,
       local: root,
+      history: false,
       tracking: true,
       quality: true,
       upcoming: true,
@@ -56,7 +58,8 @@ function plan(app: App, p: ImportPreview): Plan {
 export function Imports() {
   const [app, choose] = useState<App>('sonarr'),
     [address, set] = useState(''),
-    [key, edit] = useState('')
+    [key, edit] = useState(''),
+    [history, includeHistory] = useState(false)
   const [stored] = useState(loadImports)
   const [restoring, setRestoring] = useState(stored.length > 0)
   const [plans, update] = useState<Plan[]>([]),
@@ -99,6 +102,7 @@ export function Imports() {
       say('')
       fail(null)
       edit('')
+      includeHistory(false)
       wait({ app, find: p.find, ticket: p.ticket })
     },
     false,
@@ -112,6 +116,7 @@ export function Imports() {
         const p = await poll(pending.ticket)
         if (stopped) return
         if (p.state === 'reading') {
+          say(p.message)
           timer = window.setTimeout(read, 1000)
           return
         }
@@ -161,7 +166,7 @@ export function Imports() {
   const busy = restoring || !!pending || start.isPending || discard.isPending || apply.isPending
   const needsReview = plans.some((p) => !p.reviewed && heldCount(p.preview.titles, p.choice) > 0)
   const empty = plans.some(
-    ({ choice }) => !choice.root && !choice.links.length && !choice.notifications?.length,
+    ({ choice }) => !choice.root && !choice.links.length && !choice.notifications?.length && !choice.history,
   )
   const missing = plans.some(
     ({ preview, choice }) =>
@@ -170,13 +175,13 @@ export function Imports() {
   )
   return (
     <Stack>
-      <Muted>Preview connections and titles before importing. Nothing is applied until you confirm.</Muted>
+      <Muted>Preview titles, connections and activity. Nothing is applied until you confirm.</Muted>
       {restoring && <Muted>Restoring previews…</Muted>}
       <Form
         pending={busy}
         action="Read preview"
         error={start.error ?? failure}
-        submit={() => start.mutate({ action: 'read', app, address, key })}
+        submit={() => start.mutate({ action: 'read', app, address, key, history })}
       >
         <Select
           label="Source app"
@@ -184,6 +189,7 @@ export function Imports() {
           value={app}
           onValue={(v) => {
             choose(v)
+            includeHistory(false)
             edit('')
             set('')
             list([])
@@ -209,6 +215,13 @@ export function Imports() {
           onValue={edit}
           autoComplete="off"
         />
+        {app !== 'prowlarr' && (
+          <ChoiceBox
+            label="Preview activity history (latest 5,000 events)"
+            checked={history}
+            onChange={includeHistory}
+          />
+        )}
       </Form>
       {message && <Notice>{message}</Notice>}
       {plans.map((p) => (
@@ -222,7 +235,9 @@ export function Imports() {
         />
       ))}
       {empty && (
-        <Notice>Select a folder or connection in each preview, or discard the unused preview.</Notice>
+        <Notice>
+          Select a folder, connection or activity history in each preview, or discard the preview.
+        </Notice>
       )}
       <ErrorNote error={discard.error ?? apply.error} />
       {plans.length > 0 && (
@@ -230,7 +245,7 @@ export function Imports() {
           label="Apply import"
           disabled={busy || missing || needsReview || empty}
           danger={false}
-          detail="This turns on dry run, imports the selected titles, saves the connections and clears all previews. You can’t undo this import."
+          detail="This turns on dry run, imports selected titles, activity and connections and clears all previews. You can’t undo this import."
           run={() => apply.mutateAsync()}
         />
       )}
@@ -285,6 +300,38 @@ function Review({
       title={apps.find(([id]) => id === app)?.[1] + ' preview'}
       actions={<Button onClick={remove}>Discard</Button>}
     >
+      {p.history && (
+        <Stack gap="xs">
+          <Text strong>Activity history</Text>
+          {p.history.message ? (
+            <Notice>{p.history.message}</Notice>
+          ) : (
+            <>
+              <Muted>
+                {p.history.ready.toLocaleString()} of {p.history.total.toLocaleString()} events available
+                {!!p.history.ready && ` · ${date(p.history.first)} to ${date(p.history.last)}`}
+              </Muted>
+              <Muted>
+                {count(p.history.failures, 'failed download')} · {p.history.skipped} unsupported or invalid ·{' '}
+                {count(p.history.duplicates, 'duplicate')} · {p.history.older} beyond the limit
+              </Muted>
+              {!!p.history.ready && (
+                <>
+                  <ChoiceBox
+                    label="Import activity from all folders"
+                    checked={!!c.history}
+                    onChange={(history) => set({ history })}
+                  />
+                  <Muted>
+                    Links events to matching titles where possible. Skips saved events. No downloads,
+                    monitoring changes or alerts. To import only activity, skip the library and connections.
+                  </Muted>
+                </>
+              )}
+            </>
+          )}
+        </Stack>
+      )}
       {!!p.roots.length && (
         <>
           <Select

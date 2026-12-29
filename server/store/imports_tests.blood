@@ -37,3 +37,25 @@ test "import cannot replace a local request or use a changed folder" {
         assert f.title.hold.is_empty() && f.around.requests.len() == 1
     } }
 }
+
+test "activity history links existing titles by catalogue identity without replaying requests or news" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let t = add_title(new_show(), NOW)?
+        let row = ImportedEvent {
+            source: "sonarr", external_id: "instance:3", kind: .Show, item: 7, ids: new_show().ids
+            event: Event { at: 123, action: "download.failed", outcome: "failure", said: "Download failed", job: "sonarr:3" }
+        }
+        let other = ImportedEvent { item: 8, ids: [], external_id: "instance:4", ..row.clone() }
+        let conflict = ImportedEvent { item: 9, ids: pairs(["tvmaze 77", "tvmaze 79"]), external_id: "instance:5", ..row.clone() }
+        let before = native.value<u64>(sql"SELECT count(*) FROM news")?
+        for _ in 0..2 { assert import_setup([], [], [], NOW, [row.clone(), other.clone(), conflict.clone()])? == .Some(0) }
+        let events = history(HistoryFilter { source: "sonarr" }, 50)?
+        assert events.len() == 3 && events[0].title.is_none() && events[1].title.is_none() && events[2].title == .Some(t.n)
+        assert events[2].said.contains(new_show().name) && with_name("Failed", "private?x=y") == "Failed"
+        assert events.all({ e => e.historical && e.at == 123 })
+        assert native.value<u64>(sql"SELECT count(*) FROM news")? == before
+        assert native.value<u64>(sql"SELECT count(*) FROM request")? == 0
+        assert !follows_import(t)?
+    } }
+}
