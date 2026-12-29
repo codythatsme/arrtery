@@ -49,7 +49,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
     colorScheme,
     hasTouch: viewport === phone,
     javaScriptEnabled: name !== 'basic',
-    reducedMotion: 'reduce',
+    reducedMotion: name === 'first-half' ? 'no-preference' : 'reduce',
   })
   const page = await context.newPage()
   page.setDefaultTimeout(process.env.CI ? 30000 : 10000)
