@@ -1,0 +1,13 @@
+namespace app
+
+test "removed videos accept a single bounded whole retention period" {
+    let ok = "{\"recycleBin\":\"/old/bin\",\"recycleBinCleanupDays\":"
+    assert retention_in(std.bytes.of_str("${ok}3650}")).days == .Some(3650)
+    for bad in ["0", "3651", "-1", "true", "null", "1.1", "\"12\"", "5,\"recycleBinCleanupDays\":2", "3,\"recycleBin\":\"/unexpected\""] {
+        let got = retention_in(std.bytes.of_str("$ok$bad}"))
+        assert got.days.is_none() && !got.note.contains("/old")
+    }
+    for bad in ["{}", "[]", "{", "{\"recycleBinCleanupDays\":10}", "{\"recycleBin\":\" \",\"recycleBinCleanupDays\":10}", "{\"recycleBin\":\"https://invalid.invalid\",\"recycleBinCleanupDays\":10}"] {
+        assert retention_in(std.bytes.of_str(bad)).days.is_none()
+    }
+}

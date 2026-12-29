@@ -30,6 +30,9 @@ class SetupSource:
         if app not in ("sonarr", "radarr"):
             return Reply(404)
         root = os.path.join(self.mock.home, "media", "tv" if app == "sonarr" else "films")
+        if path == "api/v3/config/mediamanagement":
+            return as_json(dict(recycleBin="/source/old-copies", recycleBinCleanupDays=14 if app == "sonarr" else 45,
+                                deleteEmptyFolders=True, other="mock-preview"))
         if path == "api/v3/rootfolder":
             return as_json([dict(path=root)])
         if path == "api/v3/tag":

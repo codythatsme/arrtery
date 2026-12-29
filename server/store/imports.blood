@@ -26,6 +26,7 @@ pub struct ImportTitle {
     allowed: Vec<str>
     hold: str
 }
+pub struct ImportRetention { root: str, days: u64 }
 pub struct ImportConnection { part: str, name: str, settings: Map<str, str> }
 
 /// Only an actual release date can make an imported request. Estimates, unknown dates and renumbered episodes wait.
@@ -74,7 +75,7 @@ pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { nativ
 }
 
 /// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
-pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, retention: Vec<ImportRetention>) -> Option<u64> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'setup' AND value = 'done'")? > 0 { return .None }
         for r in roots {
@@ -82,6 +83,13 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
         }
         set_within(mut tx, "only look", "yes")?
         let skipped = 0u64
+        for item in retention {
+            let included = false
+            for root in roots { if root.key == item.root { included = true } }
+            if !included || item.days == 0 || item.days > 3650 { continue }
+            // This saves a number only. A local choice, including an explicit off, always wins.
+            if tx.run(sql"UPDATE root SET days = ${item.days}, cleanup_rev = 1 WHERE id = ${item.root} AND cleanup_rev = 0 AND recycle = 0 AND purge = 0")?.changed == 0 { skipped += 1 }
+        }
         let ids: Vec<u64> = []
         for row in titles {
             let n = row.name

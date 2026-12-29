@@ -93,6 +93,7 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
     paused: Vec<u64>
     stop_future: Vec<u64>
     relaxed: Vec<u64>
+    retention_days: Option<u64>
     links: Vec<UseLink>
 }
 @derive(std.Json) struct UseLink { index: u64, address: str, key: str, folder: str }
@@ -100,7 +101,7 @@ fn preview_of(ticket: str, session: i64) -> ImportSlot needs { Imports, Now } fa
     Imports.read(ticket, session, Now.running()) ?? { fail bad("ticket", "This preview expired. Connect the app again.") }
 }
 
-fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, ChangeFeed, std.sys.Random } fails { ApiError, native.DbError } {
+fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed, std.sys.Random } fails { ApiError, native.DbError } {
     let .Some(c) = caller else { fail bad("", "Sign in to set up arrtery.") }
     let session = c.session ?? { fail ApiError { status: 403, code: "owner", said: "Sign in to import." } }
     if store.setup()? == "done" { fail bad("", "Setup has finished.") }
@@ -135,18 +136,29 @@ fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Chan
     answer(ImportPreview { state: "reading", ticket: next })
 }
 
-fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, ChangeFeed } fails { ApiError, native.DbError } {
+fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed } fails { ApiError, native.DbError } {
     if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
     if choices.is_empty() || choices.len() > 3 { fail bad("choices", "Choose what to import.") }
     let titles: Vec<store.ImportTitle> = []
     let links: Vec<store.ImportConnection> = []
     let roots: Vec<arrtery.Pair> = []
     let apps: Vec<str> = []
+    let retention: Vec<store.ImportRetention> = []
     let q = store.quality()?
     for choice in choices {
         let slot = preview_of(choice.ticket, session)?
         if slot.data.preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
         apps.push(slot.app.clone())
+        if choice.retention_days is .Some(days) {
+            if choice.root.is_empty() || !(slot.data.preview.retention is .Some(p) && p.days == .Some(days)) { fail bad("retention_days", "Select a supported period from this library preview.") }
+            let root = if slot.app == "sonarr" { "tv" } else { "films" }
+            let check = bad("local", "Check the local library folder or skip the retention period.")
+            let r = store.root(root)? ?? { fail check }
+            // Setup may be read-only. Verify the selected local root without writing a marker or touching a source path.
+            if choice.local != r.path || r.path == "/" || (std.sys.Fs.resolve(r.path) ?? "") != r.path || !((try std.sys.Fs.stat(r.path)) is .Ok(s) && s.kind == .Dir) || (r.mark != "" && read_mark(r.path) != r.mark) { fail check }
+            if Roots.seen(root, r.path) is .Some(x) && !x.there { fail check }
+            retention.push(store.ImportRetention { root, days })
+        }
         if !choice.root.is_empty() {
             if !slot.data.preview.roots.contains(choice.root) { fail bad("root", "Choose the original folder.") }
             let kind = if slot.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
@@ -200,10 +212,10 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
             links.push(link)
         }
     }
-    let skipped = store.import_setup(titles, links, roots, Now.seconds())? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
+    let skipped = store.import_setup(titles, links, roots, Now.seconds(), retention)? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
     Imports.discard("", session)
     LibrarySignals.wake(.Reader)
     LibrarySignals.wake(.Painter)
-    ChangeFeed.changed(["state", "connections", "titles", "tags", "requests", "overview", "quality"])
+    ChangeFeed.changed(["state", "connections", "titles", "tags", "requests", "overview", "quality", "cleanup"])
     answer(ImportPreview { state: "applied", conflicts: skipped })
 }
