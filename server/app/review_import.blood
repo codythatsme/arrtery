@@ -63,6 +63,7 @@ fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> boo
         validate_ids(c.stop_future,future,"stop_future")?
         validate_ids(c.relaxed,exceptions,"relaxed")?
         let selected: Vec<u64> = []
+        let connections: Vec<std.json.Value> = []
         for link in links {
             let i = console.at(link,"index").as_u64() ?? { fail bad("links","Choose a connection index.") }
             let part = preview.links.get_view(i) ?? { fail bad("links","Choose a connection from this preview.") }
@@ -74,12 +75,19 @@ fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> boo
             }
             if addr != "" && source_address(addr).is_none() { fail bad("address", "Check the downloader address and port.") }
             if (part.needs_key || addr != "") && !console.yes(link,"key") { fail bad("key","Supply a credential for this connection.") }
+            connections.push(console.object([
+                ("index",console.number(i)), ("part",console.string(part.part)), ("name",console.string(part.name)),
+                ("address",console.string(if addr == "" { part.address.clone() } else { addr })),
+                ("folder",console.string(console.text(link,"folder"))), ("replace_credential",console.boolean(console.yes(link,"key")))
+            ]))
         }
         effect(mut out, "import", console.object([
             ("app", console.string(slot.app)), ("root",console.string(c.root)), ("local",console.string(c.local)),
             ("titles",console.number(total)), ("missing_releases",console.number(wanted)), ("missing",console.json(c.missing)),
             ("held",console.json(held)), ("paused",console.json(paused)), ("with_tags",console.json(tagged)),
-            ("skipped_tags",console.json(skipped)), ("links",console.json(selected)), ("dry_run",console.boolean(true))
+            ("skipped_tags",console.json(skipped)), ("links",console.array(connections)), ("dry_run",console.boolean(true)),
+            ("tracking",console.boolean(c.tracking)), ("quality",console.boolean(c.quality)), ("upcoming",console.boolean(c.upcoming)),
+            ("relaxed",console.json(c.relaxed)), ("stop_future",console.json(c.stop_future))
         ]))
     }
     out.deferred.push("Check credentials, folder conflicts and local edits when applying. Dry run stays on.")

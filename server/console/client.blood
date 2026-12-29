@@ -17,7 +17,7 @@ fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
             }
         }
         "titles add" => if count(data,"id") != 0 { arg = value_text(at(data,"id")) }
-        "setup import find" | "setup import read" => if text(data, "ref") != "" { path = "setup import show"; arg = text(data, "ref") }
+        "setup import find" | "setup import read" | "setup import show" => if text(data, "ref") != "" { path = "setup import show"; arg = text(data, "ref") }
         _ => {}
     }
     if c.on("preview") { path = c.leaf.check.clone() }
@@ -55,8 +55,9 @@ fn perform(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { 
         let body = object([("name", c.get("name")), ("password", string(pass))])
         return exchange(client, Wire { method: "POST", path: route, body })?.data
     }
+    if path.starts_with("setup import ") { return imports(c,client,mut ctx)? }
     if path == "connections sign-in" { return begin_sign_in(c,client)? }
-    if path == "connections poll" { return poll_sign_in(client,c.word("ref"),client.store.pending("si",c.word("ref"))?)? }
+    if path == "connections poll" { return observe_sign_in(c,client)? }
     if path == "logout" {
         let r = exchange(client, Wire { method: "DELETE", path: "session" }) catch { e => {
             if e.status == 401 { client.store.clear()? }
@@ -67,7 +68,8 @@ fn perform(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { 
     }
     if c.leaf.route.starts_with("GET ") {
         let key = arrtery.cut(c.leaf.route, 4, c.leaf.route.len())
-        let reply = exchange(client, Wire { path: query(c, key)? })?
+        let route = query(c,key)?
+        let reply = observed_read(c,client,exchange(client,Wire { path:route.clone() })?,route)?
         ctx.revision = reply.revision.clone()
         if path == "status" && !yes(reply.data, "signed_in") && client.credential != "" {
             if !client.key { client.store.clear()? }
