@@ -266,6 +266,88 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await see('Recently added')
   assert.equal(await page.locator('html').getAttribute('data-theme'), next)
 }
+async function sheets({ page, context, goto, loc, button, shoot }) {
+  const dialog = page.getByRole('dialog').last()
+  const field = dialog.getByLabel('Collection name')
+  const trigger = loc('button', 'Edit collection')
+  async function checkSheet() {
+    await dialog.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((a) => a.finished))
+    })
+    const box = await dialog.boundingBox()
+    const size = page.viewportSize()
+    assert.equal(box.width, size.width)
+    assert.ok(Math.abs(box.y + box.height - size.height) < 1)
+  }
+
+  await goto('design-system')
+  await trigger.click()
+  await checkSheet()
+  assert.equal(await dialog.evaluate((el) => getComputedStyle(el).animationName), 'none')
+  await field.fill('Midnight matinee')
+  await page.setViewportSize(desktop)
+  const wide = await dialog.boundingBox()
+  assert.ok(wide.width < desktop.width && Math.abs(wide.y * 2 + wide.height - desktop.height) < 1)
+  assert.equal(await field.inputValue(), 'Midnight matinee')
+  await page.setViewportSize(phone)
+  await checkSheet()
+  assert.equal(await field.inputValue(), 'Midnight matinee')
+  await button('Save changes', dialog)
+  await page.getByText('Midnight matinee', { exact: true }).waitFor()
+
+  // Exercise the actual touch gesture with motion enabled, including release
+  // before the dismissal threshold and focus restoration after the exit.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    document.addEventListener('animationstart', (event) => {
+      if (event.target.matches('.dialog')) document.body.dataset.motion = event.animationName
+    })
+  })
+  await trigger.click()
+  await checkSheet()
+  assert.equal(await page.locator('body').getAttribute('data-motion'), 'sheet-in')
+  const cdp = await context.newCDPSession(page)
+  const grip = await dialog.locator('.sheet-grip').boundingBox()
+  const x = grip.x + grip.width / 2,
+    y = grip.y + grip.height / 2
+  async function drag(distance) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + distance }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  await drag(15)
+  await checkSheet()
+  await drag(120)
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('body').getAttribute('data-motion'), 'sheet-out')
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Edit collection')
+  await cdp.detach()
+
+  await goto('title/14')
+  await button('Choose release')
+  await loc('button', 'Download release').waitFor()
+  await checkSheet()
+  await page.setViewportSize({ width: phone.height, height: phone.width })
+  await checkSheet()
+  assert.ok(
+    await dialog.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      return (
+        el.scrollTop > 0 &&
+        el.querySelector('.dialog-head').getBoundingClientRect().top >= el.getBoundingClientRect().top - 1
+      )
+    }),
+  )
+  await shoot('phone-landscape-releases')
+  await button('Download release', dialog)
+  await loc('button', 'Cancel').waitFor()
+  await checkSheet()
+  await button('Cancel')
+  await page.getByRole('dialog', { name: 'Available releases' }).waitFor()
+  await button('Close', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+}
+
 async function examples({ page, goto, button, loc, see, fill, confirm, section, add, base, context }) {
   await see('Recently added')
   const film = loc('link', /Salt and Satellites/)
@@ -401,7 +483,7 @@ async function basic({ loc }) {
   await plain.waitFor()
   assert.equal(await plain.getAttribute('href'), '/plain')
 }
-const examplesOnly = { examples, setup, interrupted, basic }
+const examplesOnly = { examples, setup, interrupted, basic, sheets }
 try {
   if (server) {
     const { scenarios } = await import('./scenarios.mjs')
@@ -414,7 +496,7 @@ try {
   } else {
     for (const name of args.length
       ? args
-      : ['examples', 'setup', 'interrupted', 'basic', 'screens', 'design']) {
+      : ['examples', 'setup', 'interrupted', 'basic', 'sheets', 'screens', 'design']) {
       if (name === 'screens' || name === 'design') {
         const capture = name === 'design' ? reviewDesign : review
         for (const [device, viewport] of Object.entries({ desktop, phone }))
@@ -427,7 +509,11 @@ try {
         await visit(
           name,
           examplesOnly[name],
-          name === 'setup' ? { fresh: true, viewport: phone, colorScheme: 'dark' } : {},
+          name === 'setup'
+            ? { fresh: true, viewport: phone, colorScheme: 'dark' }
+            : name === 'sheets'
+              ? { viewport: phone }
+              : {},
         )
       }
     }

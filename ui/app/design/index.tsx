@@ -1,5 +1,14 @@
+import { SheetGrip } from './sheet-grip'
 import { Print, type Illustration } from './illustrations'
-import { useEffect, useState, useId, type ReactNode, type ComponentProps, type ReactElement } from 'react'
+import {
+  useEffect,
+  useState,
+  useRef,
+  useId,
+  type ReactNode,
+  type ComponentProps,
+  type ReactElement,
+} from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Switch from '@radix-ui/react-switch'
 import * as Progress from '@radix-ui/react-progress'
@@ -393,16 +402,24 @@ export function Modal({
   onOpenChange?: (v: boolean) => void
   drawer?: boolean
 }) {
+  const panel = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
+  function change(next: boolean) {
+    if (open === undefined) setVisible(next)
+    onOpenChange?.(next)
+  }
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open ?? visible} onOpenChange={change}>
       {trigger && <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>}
       <Dialog.Portal>
-        <Dialog.Overlay className="overlay" />
+        <Dialog.Overlay className={clsx('overlay', { drawer })} />
         <Dialog.Content
+          ref={panel}
           className={clsx('dialog', { drawer })}
           {...(!description ? { 'aria-describedby': undefined } : {})}
         >
           <div className="dialog-head">
+            {!drawer && <SheetGrip panel={panel} dismiss={() => change(false)} />}
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close asChild>
               <Button variant="ghost" size="icon" aria-label="Close">

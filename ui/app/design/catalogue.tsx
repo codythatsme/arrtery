@@ -416,14 +416,14 @@ function Layers() {
         <Panel>
           <Stack>
             <h3>Dialog, drawer and confirmation</h3>
-            <Muted>Try editing the sample collection. Reload to reset the examples.</Muted>
+            <Muted>Open the editor and resize the window. On phones it slides up from the bottom.</Muted>
             <Row>
               <Modal
                 title="Edit collection"
                 trigger={<Button>Edit collection</Button>}
                 open={open}
                 onOpenChange={(next) => {
-                  setDraft(name)
+                  if (next) setDraft(name)
                   setOpen(next)
                 }}
               >
