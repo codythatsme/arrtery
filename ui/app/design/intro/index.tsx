@@ -4,7 +4,11 @@ import { mount, type Playback } from './player'
 import './intro.css'
 
 const cuts = {
-  pulse: { title: 'First Pulse', prompt: 'Press play', load: () => import('./pulse') },
+  pulse: { title: 'First Pulse', load: () => import('./pulse') },
+  silver: { title: 'Silver Bath', load: () => import('./cinema').then((m) => m.silver) },
+  paper: { title: 'Paper Cinema', load: () => import('./cinema').then((m) => m.paper) },
+  window: { title: 'The Last Window', load: () => import('./cinema').then((m) => m.home) },
+  reel: { title: 'Red Shift', load: () => import('./cinema').then((m) => m.reel) },
 }
 export type Edition = keyof typeof cuts
 export const editions = Object.keys(cuts) as Edition[]
@@ -33,6 +37,7 @@ export function FirstLaunch() {
 
 export function Introduction({ edition, onFinish }: { edition: Edition; onFinish: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
   const screen = useRef<HTMLCanvasElement>(null)
   const player = useRef<Playback | null>(null)
   const [phase, setPhase] = useState<'loading' | 'ready' | 'running'>('loading')
@@ -46,13 +51,13 @@ export function Introduction({ edition, onFinish }: { edition: Edition; onFinish
   useLayoutEffect(() => {
     const el = dialog.current!
     const abort = new AbortController()
-    const alreadyFull = !!document.fullscreenElement
+    const surface = stage.current!
     el.showModal()
     document.addEventListener('fullscreenchange', () => setFullscreen(!!document.fullscreenElement), {
       signal: abort.signal,
     })
     mount(
-      el,
+      surface,
       screen.current!,
       cuts[edition].load,
       {
@@ -68,7 +73,7 @@ export function Introduction({ edition, onFinish }: { edition: Edition; onFinish
     return () => {
       abort.abort()
       player.current = null
-      if (!alreadyFull && document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+      if (document.fullscreenElement === surface) void document.exitFullscreen().catch(() => {})
       el.close()
     }
   }, [edition])
@@ -78,9 +83,7 @@ export function Introduction({ edition, onFinish }: { edition: Edition; onFinish
     player.current?.mute(!muted)
   }
   function expand() {
-    const action = document.fullscreenElement
-      ? document.exitFullscreen()
-      : document.documentElement.requestFullscreen()
+    const action = document.fullscreenElement ? document.exitFullscreen() : stage.current!.requestFullscreen()
     void action.catch(() => setCanExpand(false))
   }
   const soundLabel = unavailable ? 'Sound unavailable' : muted ? 'Turn sound on' : 'Mute sound'
@@ -101,44 +104,46 @@ export function Introduction({ edition, onFinish }: { edition: Edition; onFinish
       <p className="sr-only" id="intro-summary">
         Ask for a film or show and arrtery finds it, downloads it and gets it ready for your media server.
       </p>
-      <canvas aria-hidden ref={screen} />
-      {phase !== 'running' && (
-        <button
-          type="button"
-          className="intro-trigger"
-          aria-disabled={phase === 'loading'}
-          onClick={() => {
-            if (player.current) {
-              player.current.start(muted)
-              setPhase('running')
-            }
-          }}
-        >
-          <span>{phase === 'ready' ? cuts[edition].prompt : 'Loading…'}</span>
-        </button>
-      )}
-      <span aria-hidden className="intro-name">
-        arrtery
-      </span>
-      <div className="intro-options">
-        <button
-          type="button"
-          title={soundLabel}
-          aria-label={soundLabel}
-          disabled={unavailable}
-          onClick={toggleMute}
-        >
-          {muted || unavailable ? <VolumeX /> : <Volume2 />}
-        </button>
-        {canExpand && (
-          <button type="button" title={expandLabel} aria-label={expandLabel} onClick={expand}>
-            {fullscreen ? <Minimize /> : <Maximize />}
+      <div ref={stage} className="intro-stage">
+        <canvas aria-hidden ref={screen} />
+        {phase !== 'running' && (
+          <button
+            type="button"
+            className="intro-trigger"
+            aria-disabled={phase === 'loading'}
+            onClick={() => {
+              if (player.current) {
+                player.current.start(muted)
+                setPhase('running')
+              }
+            }}
+          >
+            <span>{phase === 'ready' ? 'Press play' : 'Loading…'}</span>
           </button>
         )}
+        <span aria-hidden className="intro-name">
+          arrtery
+        </span>
+        <div className="intro-options">
+          <button
+            type="button"
+            title={soundLabel}
+            aria-label={soundLabel}
+            disabled={unavailable}
+            onClick={toggleMute}
+          >
+            {muted || unavailable ? <VolumeX /> : <Volume2 />}
+          </button>
+          {canExpand && (
+            <button type="button" title={expandLabel} aria-label={expandLabel} onClick={expand}>
+              {fullscreen ? <Minimize /> : <Maximize />}
+            </button>
+          )}
+        </div>
+        <button type="button" className="intro-skip" onClick={onFinish}>
+          Skip <ArrowRight />
+        </button>
       </div>
-      <button type="button" className="intro-skip" onClick={onFinish}>
-        Skip <ArrowRight />
-      </button>
     </dialog>
   )
 }

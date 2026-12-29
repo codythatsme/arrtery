@@ -369,6 +369,17 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await goto('design-system')
   await see(/Brand and startup/)
   await shoot(prefix + '-design-system', { fullPage: true })
+  await page.getByLabel('Jump to section').selectOption({ label: '08 · Brand and startup' })
+  for (const title of ['Silver Bath', 'Paper Cinema', 'The Last Window', 'Red Shift']) {
+    await button('Play ' + title)
+    await button('Press play')
+    await page.waitForFunction(() => document.querySelector('dialog video')?.currentTime > 0)
+    const movie = dialog.locator('video')
+    assert.equal(await movie.evaluate((el) => el.videoWidth > el.videoHeight), prefix.startsWith('desktop'))
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await movie.count(), 0)
+  }
   await page.getByLabel('Jump to section').selectOption({ label: '06 · Tabs, disclosure and overlays' })
   await page.locator('h2 :focus').waitFor()
   await overlay('Edit collection', 'dialog')
