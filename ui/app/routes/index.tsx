@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Film, Tv, HardDrive, Clock3, ChevronRight, Pause, Play } from '../design/icons'
+import { ChevronRight, Pause, Play } from '../design/icons'
 import { useRead } from '../api/client'
 import {
   Link,
@@ -102,37 +102,32 @@ function Home() {
       <Data query={overview}>
         {(d) => (
           <>
-            <Panel flush>
-              <Grid kind="summary">
-                <Metric
-                  icon={Film}
-                  label="Films"
-                  value={d.films.count.toLocaleString()}
-                  detail={bytes(d.films.bytes)}
-                />
-                <Metric
-                  icon={Tv}
-                  label="TV shows"
-                  value={d.shows.count.toLocaleString()}
-                  detail={d.shows.episodes.toLocaleString() + ' episodes'}
-                  tone="blue"
-                />
-                <Metric
-                  icon={HardDrive}
-                  label="Free space"
-                  value={d.free_bytes === null ? '—' : bytes(d.free_bytes)}
-                  detail={bytes(d.films.bytes + d.shows.bytes) + ' used'}
-                  tone="success"
-                />
-                <Metric
-                  icon={Clock3}
-                  label="Watch time"
-                  value={duration(d.days.reduce((v, day) => v + day.minutes, 0))}
-                  detail={'Last ' + d.days.length + ' days'}
-                  tone="warning"
-                />
-              </Grid>
-            </Panel>
+            <Grid kind="summary">
+              <Metric
+                subject="reel"
+                label="Films"
+                value={d.films.count.toLocaleString()}
+                detail={bytes(d.films.bytes)}
+              />
+              <Metric
+                subject="television"
+                label="TV shows"
+                value={d.shows.count.toLocaleString()}
+                detail={d.shows.episodes.toLocaleString() + ' episodes'}
+              />
+              <Metric
+                subject="drives"
+                label="Free space"
+                value={d.free_bytes === null ? '—' : bytes(d.free_bytes)}
+                detail={bytes(d.films.bytes + d.shows.bytes) + ' used'}
+              />
+              <Metric
+                subject="stopwatch"
+                label="Watch time"
+                value={duration(d.days.reduce((v, day) => v + day.minutes, 0))}
+                detail={'Last ' + d.days.length + ' days'}
+              />
+            </Grid>
             <Section
               title="Recently added"
               actions={
