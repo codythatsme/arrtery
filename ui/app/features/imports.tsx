@@ -176,7 +176,12 @@ export function Imports() {
     return !folder?.there || folder.path !== choice.local
   })
   const empty = plans.some(
-    ({ choice }) => !choice.root && !choice.links.length && !choice.notifications?.length && !choice.history && !choice.naming,
+    ({ choice }) =>
+      !choice.root &&
+      !choice.links.length &&
+      !choice.notifications?.length &&
+      !choice.history &&
+      !choice.naming,
   )
   const missing = plans.some(
     ({ preview, choice }) =>
@@ -185,14 +190,21 @@ export function Imports() {
   )
   return (
     <Stack>
-  <Muted>Review what to import. Nothing is applied until you confirm.</Muted>
+      <Muted>Review what to import. Nothing is applied until you confirm.</Muted>
       {restoring && <Muted>Restoring previews…</Muted>}
       <Form
         pending={busy}
         action="Read preview"
         error={start.error ?? failure}
         submit={() =>
-          start.mutate({ action: 'read', app, address, key, history, blocklist: app !== 'prowlarr' && blocklist })
+          start.mutate({
+            action: 'read',
+            app,
+            address,
+            key,
+            history,
+            blocklist: app !== 'prowlarr' && blocklist,
+          })
         }
       >
         <Select
@@ -467,8 +479,10 @@ function Review({
               {c.quality && groups.size > 0 && (
                 <Section title="Review quality rules">
                   <Notice>
-                    Unsupported rules and custom format scores cannot block or rank releases. Affected titles
-                    stay paused, including in dry run, unless you choose to use their resolutions alone.
+                    {held > 0
+                      ? `New downloads paused for ${held} of ${selected.length} selected ${selected.length === 1 ? 'title' : 'titles'}.`
+                      : 'New downloads allowed without the skipped rules.'}{' '}
+                    Existing files stay in place.
                   </Notice>
                   {[...groups].map(([key, group]) => {
                     const first = group[0]!
@@ -479,17 +493,18 @@ function Review({
                           {first.profile || 'Unknown profile'} · {group.length}{' '}
                           {group.length === 1 ? 'title' : 'titles'}
                         </Text>
-                        <Muted>{first.warnings.join(' · ')}</Muted>
-                        {!!details?.length && (
-                          <Disclosure title="Profile details">
-                            {details.map((d, i) => (
-                              <Muted key={i}>{d}</Muted>
-                            ))}
-                          </Disclosure>
-                        )}
+                        <Disclosure title="Rules that won’t transfer">
+                          <Text>{first.warnings.join(' · ')}</Text>
+                          {details?.map((d, i) => (
+                            <Muted key={i}>{d}</Muted>
+                          ))}
+                        </Disclosure>
                         {first.allowed.length > 0 && (
                           <ChoiceBox
-                            label={'Use resolution only · ' + first.allowed.map(resolution).join(', ')}
+                            label={
+                              'Allow downloads without these rules · keep ' +
+                              first.allowed.map(resolution).join(', ')
+                            }
                             checked={group.every((t) => relaxed.has(t.id))}
                             onChange={(on) => set({ relaxed: setGroup(c.relaxed, group, on) })}
                           />
@@ -499,7 +514,7 @@ function Review({
                   })}
                   {held > 0 && (
                     <ChoiceBox
-                      label={'Keep ' + held + (held === 1 ? ' title' : ' titles') + ' paused for review'}
+                      label={'Keep new downloads paused for ' + held + (held === 1 ? ' title' : ' titles')}
                       checked={reviewed}
                       onChange={(on) => change(c, on)}
                     />
@@ -655,6 +670,14 @@ function Review({
             )
           })}
         </Stack>
+      )}
+      {app !== 'prowlarr' && (
+        <Disclosure title="Other settings not imported">
+          <Muted>Import lists, scripts and user accounts stay in the source app.</Muted>
+          <Muted>
+            Import search sites from Prowlarr. Connect media servers and subtitle services separately.
+          </Muted>
+        </Disclosure>
       )}
       {p.omissions.map((o, i) => (
         <Disclosure title={o.reason + ' · ' + o.names.length + ' skipped'} key={i}>

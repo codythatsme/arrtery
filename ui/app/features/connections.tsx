@@ -167,6 +167,8 @@ export function ConnectionForm({
   done: () => void
 }) {
   const notifier = part.role === 'notifier'
+  const chooseMethod = !c && part.role === 'media_server' && part.sign_in
+  const [manual, setManual] = useState(false)
   const [fields, setFields] = useState<Record<string, string>>(() => ({
       ...(notifier ? { events: usualEvents } : {}),
       ...values(c?.settings),
@@ -225,6 +227,19 @@ export function ConnectionForm({
     setClear(clear.filter((item) => item !== k))
     setFields({ ...fields, [k]: v })
   }
+  const showFields = !chooseMethod || manual || !!passed
+  function resetMethod() {
+    setManual(false)
+    setTicket(undefined)
+    setPassed(undefined)
+    setFields({})
+    setName('')
+    setClear([])
+    fail(null)
+    start.reset()
+    test.reset()
+    save.reset()
+  }
   const custom = fields.kind === 'other'
   const examples: Record<string, string> = {
     headers: '{"X-Channel":"films"}',
@@ -250,16 +265,45 @@ export function ConnectionForm({
       <Muted>{part.about}</Muted>
       {part.sign_in && (
         <Stack>
-          {!start.data ? (
-            <Button busy={start.isPending} onClick={() => start.mutate({ part: part.id })}>
-              Start sign-in
-            </Button>
+          {manual ? null : !start.data ? (
+            <>
+              <Button busy={start.isPending} onClick={() => start.mutate({ part: part.id })}>
+                Sign in with {part.name}
+              </Button>
+              {chooseMethod && (
+                <>
+                  <Muted>or</Muted>
+                  <Button
+                    disabled={start.isPending}
+                    onClick={() => {
+                      fail(null)
+                      start.reset()
+                      setManual(true)
+                    }}
+                  >
+                    Enter server details manually
+                  </Button>
+                </>
+              )}
+            </>
           ) : passed ? (
             <Badge tone="success">Signed in</Badge>
           ) : (
-            <External href={start.data.url}>Continue sign-in with {part.name}</External>
+            <Stack gap="sm">
+              <External href={start.data.url}>Continue sign-in with {part.name}</External>
+              {error ? (
+                <Button onClick={resetMethod}>Try again</Button>
+              ) : (
+                <Muted>Waiting for approval in {part.name}…</Muted>
+              )}
+            </Stack>
           )}
           <ErrorNote error={start.error ?? error} />
+          {chooseMethod && (manual || start.data) && !error && (
+            <Button disabled={test.isPending || save.isPending} onClick={resetMethod}>
+              Change sign-in method
+            </Button>
+          )}
           {passed && passed.choices.length > 1 && (
             <Row>
               {passed.choices.map((server) => (
@@ -281,172 +325,185 @@ export function ConnectionForm({
         error={save.error}
         pending={save.isPending}
         action={c ? 'Save connection' : 'Connect'}
-        disabled={empty || (!pauseOnly && !test.data?.ok) || (!!test.data?.list?.ask && !begin)}
+        disabled={
+          !showFields || empty || (!pauseOnly && !test.data?.ok) || (!!test.data?.list?.ask && !begin)
+        }
         submit={() => save.mutate(body)}
       >
-        <Field label="Display name" value={name} onValue={setName} placeholder={part.name} />
-        {Array.from({ length: count }, (_, i) => (
-          <Stack key={i}>
-            {part.several && (
-              <Text strong>
-                {part.several} {i + 1}
-              </Text>
-            )}
-            {part.settings
-              .filter((f) => !i || f.each)
-              .map((f) => {
-                const k = f.key + (i ? '.' + (i + 1) : ''),
-                  v = fields[k] ?? ''
-                const stored = typeof c?.settings[k] === 'object' || typeof passed?.settings?.[k] === 'object'
-                if (f.input === 'events') {
-                  return (
-                    <NotificationEvents
-                      key={k}
-                      options={f.options}
-                      value={v}
-                      change={(text) => change(k, text)}
-                    />
-                  )
-                }
-                if (notifier && (k === 'headers' || k === 'body') && !custom && !stored && !v) return null
-                if (
-                  notifier &&
-                  k === 'key' &&
-                  (fields.kind === 'discord' || fields.kind === 'slack') &&
-                  !stored &&
-                  !v
-                )
-                  return null
-                if (f.input === 'switch')
-                  return (
-                    <Toggle
-                      key={k}
-                      label={f.label}
-                      hint={f.help}
-                      checked={v === 'true'}
-                      onChange={(on) => change(k, String(on))}
-                    />
-                  )
-                if (f.input === 'choice')
-                  return (
-                    <Select
-                      key={k}
-                      label={f.label}
-                      value={notifier && k === 'kind' && v === 'auto' ? '' : v}
-                      onValue={(v) => change(k, v)}
-                      options={
-                        notifier && k === 'kind'
-                          ? [
-                              ['', 'Detect from address'],
-                              ...f.options
-                                .filter((o) => o.id !== 'auto')
-                                .map((o) => [o.id, o.label] as const),
-                            ]
-                          : [['', 'Default'], ...f.options.map((o) => [o.id, o.label] as const)]
-                      }
-                    />
-                  )
-                const input = (
-                  <Field
-                    key={k}
-                    label={f.label}
-                    hint={
-                      notifier && custom && k === 'address'
-                        ? 'Full URL for a JSON POST. Redirects are blocked.'
-                        : f.help
+        {showFields && (
+          <>
+            <Field label="Display name" value={name} onValue={setName} placeholder={part.name} />
+            {Array.from({ length: count }, (_, i) => (
+              <Stack key={i}>
+                {part.several && (
+                  <Text strong>
+                    {part.several} {i + 1}
+                  </Text>
+                )}
+                {part.settings
+                  .filter((f) => !i || f.each)
+                  .map((f) => {
+                    const k = f.key + (i ? '.' + (i + 1) : ''),
+                      v = fields[k] ?? ''
+                    const stored =
+                      typeof c?.settings[k] === 'object' || typeof passed?.settings?.[k] === 'object'
+                    if (f.input === 'events') {
+                      return (
+                        <NotificationEvents
+                          key={k}
+                          options={f.options}
+                          value={v}
+                          change={(text) => change(k, text)}
+                        />
+                      )
                     }
-                    required={(f.needed || (notifier && k === 'key' && fields.kind === 'gotify')) && !stored}
-                    placeholder={
-                      clear.includes(k)
-                        ? 'Will be removed'
-                        : stored
-                          ? 'Saved · leave blank to keep'
-                          : notifier
-                            ? examples[k]
-                            : c?.found[k]
-                    }
-                    type={f.input === 'secret' ? 'password' : f.input === 'number' ? 'number' : 'text'}
-                    autoComplete={f.input === 'secret' ? 'new-password' : 'off'}
-                    value={v}
-                    onValue={(v) => change(k, v)}
-                  />
-                )
-                if (!notifier || !stored || f.needed || v) return input
-                return (
-                  <Stack key={k} gap="sm">
-                    {input}
-                    <Toggle
-                      label={'Remove saved ' + f.label.toLowerCase()}
-                      checked={clear.includes(k)}
-                      onChange={(on) => {
-                        test.reset()
-                        setClear(on ? [...clear, k] : clear.filter((item) => item !== k))
-                      }}
-                    />
-                  </Stack>
-                )
-              })}
-          </Stack>
-        ))}
-        {part.several && (
-          <Row>
-            <Button
-              disabled={count === 9}
-              onClick={() => {
-                resize(count + 1)
-                test.reset()
-              }}
-            >
-              Add {part.several}
-            </Button>
-            {count > 1 && (
-              <Button
-                onClick={() => {
-                  resize(count - 1)
-                  test.reset()
-                }}
-              >
-                Remove last server
-              </Button>
-            )}
-          </Row>
-        )}
-        {part.role === 'requests' && (
-          <Select
-            label="Existing watchlist items"
-            value={begin ?? ''}
-            onValue={(v) => setBegin(v || undefined)}
-            options={[
-              ['', 'Choose an option'],
-              ['new', 'New items only'],
-              ['all', 'Include existing items'],
-              ['none', 'Ignore my own items'],
-              ['usual', 'Automatic'],
-            ]}
-          />
-        )}
-        {notifier && (
-          <Muted>Testing sends one message, even if paused. Dry run only checks the settings.</Muted>
-        )}
-        <Row>
-          <Button disabled={empty} busy={test.isPending} onClick={() => test.mutate({ ...body, id: c?.id })}>
-            {notifier ? 'Send test message' : 'Test connection'}
-          </Button>
-        </Row>
-        <ErrorNote error={test.error} />
-        {test.data && (
-          <Stack gap="sm">
-            <Notice tone={test.data.ok ? 'success' : 'danger'}>{test.data.said}</Notice>
-            {test.data.hints.map((h) => (
-              <Muted key={h}>{h}</Muted>
+                    if (notifier && (k === 'headers' || k === 'body') && !custom && !stored && !v) return null
+                    if (
+                      notifier &&
+                      k === 'key' &&
+                      (fields.kind === 'discord' || fields.kind === 'slack') &&
+                      !stored &&
+                      !v
+                    )
+                      return null
+                    if (f.input === 'switch')
+                      return (
+                        <Toggle
+                          key={k}
+                          label={f.label}
+                          hint={f.help}
+                          checked={v === 'true'}
+                          onChange={(on) => change(k, String(on))}
+                        />
+                      )
+                    if (f.input === 'choice')
+                      return (
+                        <Select
+                          key={k}
+                          label={f.label}
+                          value={notifier && k === 'kind' && v === 'auto' ? '' : v}
+                          onValue={(v) => change(k, v)}
+                          options={
+                            notifier && k === 'kind'
+                              ? [
+                                  ['', 'Detect from address'],
+                                  ...f.options
+                                    .filter((o) => o.id !== 'auto')
+                                    .map((o) => [o.id, o.label] as const),
+                                ]
+                              : [['', 'Default'], ...f.options.map((o) => [o.id, o.label] as const)]
+                          }
+                        />
+                      )
+                    const input = (
+                      <Field
+                        key={k}
+                        label={f.label}
+                        hint={
+                          notifier && custom && k === 'address'
+                            ? 'Full URL for a JSON POST. Redirects are blocked.'
+                            : f.help
+                        }
+                        required={
+                          (f.needed || (notifier && k === 'key' && fields.kind === 'gotify')) && !stored
+                        }
+                        placeholder={
+                          clear.includes(k)
+                            ? 'Will be removed'
+                            : stored
+                              ? 'Saved · leave blank to keep'
+                              : notifier
+                                ? examples[k]
+                                : c?.found[k]
+                        }
+                        type={f.input === 'secret' ? 'password' : f.input === 'number' ? 'number' : 'text'}
+                        autoComplete={f.input === 'secret' ? 'new-password' : 'off'}
+                        value={v}
+                        onValue={(v) => change(k, v)}
+                      />
+                    )
+                    if (!notifier || !stored || f.needed || v) return input
+                    return (
+                      <Stack key={k} gap="sm">
+                        {input}
+                        <Toggle
+                          label={'Remove saved ' + f.label.toLowerCase()}
+                          checked={clear.includes(k)}
+                          onChange={(on) => {
+                            test.reset()
+                            setClear(on ? [...clear, k] : clear.filter((item) => item !== k))
+                          }}
+                        />
+                      </Stack>
+                    )
+                  })}
+              </Stack>
             ))}
-            {test.data.waits && <Notice>{test.data.waits}</Notice>}
-            {test.data.list && (
-              <Notice>
-                {test.data.list.count} watchlist items · {bytes(test.data.list.about_bytes)}
-              </Notice>
+            {part.several && (
+              <Row>
+                <Button
+                  disabled={count === 9}
+                  onClick={() => {
+                    resize(count + 1)
+                    test.reset()
+                  }}
+                >
+                  Add {part.several}
+                </Button>
+                {count > 1 && (
+                  <Button
+                    onClick={() => {
+                      resize(count - 1)
+                      test.reset()
+                    }}
+                  >
+                    Remove last server
+                  </Button>
+                )}
+              </Row>
             )}
-          </Stack>
+            {part.role === 'requests' && (
+              <Select
+                label="Existing watchlist items"
+                value={begin ?? ''}
+                onValue={(v) => setBegin(v || undefined)}
+                options={[
+                  ['', 'Choose an option'],
+                  ['new', 'New items only'],
+                  ['all', 'Include existing items'],
+                  ['none', 'Ignore my own items'],
+                  ['usual', 'Automatic'],
+                ]}
+              />
+            )}
+            {notifier && (
+              <Muted>Testing sends one message, even if paused. Dry run only checks the settings.</Muted>
+            )}
+            <Row>
+              <Button
+                disabled={empty}
+                busy={test.isPending}
+                onClick={() => test.mutate({ ...body, id: c?.id })}
+              >
+                {notifier ? 'Send test message' : 'Test connection'}
+              </Button>
+            </Row>
+            <ErrorNote error={test.error} />
+            {test.data && (
+              <Stack gap="sm">
+                <Notice tone={test.data.ok ? 'success' : 'danger'}>{test.data.said}</Notice>
+                {test.data.hints.map((h) => (
+                  <Muted key={h}>{h}</Muted>
+                ))}
+                {test.data.waits && <Notice>{test.data.waits}</Notice>}
+                {test.data.list && (
+                  <Notice>
+                    {test.data.list.count} watchlist items · {bytes(test.data.list.about_bytes)}
+                  </Notice>
+                )}
+              </Stack>
+            )}
+          </>
         )}
       </Form>
       {c && (

@@ -503,7 +503,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await fill('Username', 'Robin')
   await fill('Password', 'wrong')
   await button('Sign in')
-  await see('Wrong name or password')
+  await see('Wrong username or password')
 }
 async function seasons({ page, goto, button, loc, see, shoot }, prefix) {
   await page.route('**/api/titles/12', async (route) => {
@@ -735,6 +735,7 @@ async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, p
   await confirm('Unblock release')
   await see('No matching releases')
   await goto('activity')
+  await page.getByRole('tab', { name: 'Downloads' }).click()
   await button('Cancel download')
   await see('Cancel this download and block this release. Stop searching for a replacement.')
   await shoot(prefix + '-cancel-release')
@@ -798,18 +799,26 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await shoot('setup-import')
   const apply = loc('button', 'Apply import')
   assert.ok(await apply.isDisabled())
-  await page.getByLabel(/Keep 1 title paused/).check()
+  await page.getByLabel(/Keep new downloads paused for 1 title/).check()
   assert.ok(await apply.isEnabled())
-  await page.getByLabel(/Use resolution only/).check()
-  await page.getByLabel(/Use resolution only/).uncheck()
+  await page.getByLabel(/Allow downloads without these rules/).check()
+  await page.getByLabel(/Allow downloads without these rules/).uncheck()
   assert.ok(await apply.isDisabled())
-  await page.getByLabel(/Keep 1 title paused/).check()
+  await page.getByLabel(/Keep new downloads paused for 1 title/).check()
   await confirm('Apply import')
   await see(/Import complete/)
   await fill('Films folder', '/media/films')
   await fill('TV shows folder', '/media/tv')
   await button('Save and continue')
   await see('Step 3 of 7')
+  await button('Add Plex')
+  assert.ok(await loc('button', 'Connect').isDisabled())
+  await button('Enter server details manually')
+  await fill('Address', 'http://media.example')
+  assert.ok(await loc('button', 'Connect').isDisabled())
+  await button('Change sign-in method')
+  await see('Sign in with Plex')
+  await page.keyboard.press('Escape')
   await button('Continue')
   await see('Step 4 of 7')
   await button(/^Add Newznab/i)
@@ -870,10 +879,26 @@ try {
           'seasons',
           'screens',
           'design',
-          'activity', 'naming', 'blocklist',
+          'activity',
+          'naming',
+          'blocklist',
         ]) {
-      if (name === 'blocklist' || name === 'naming' || name === 'activity' || name === 'screens' || name === 'design' || name === 'seasons') {
-        const capture = { design: reviewDesign, screens: review, seasons, blocklist: reviewBlocks, naming, activity: reviewActivity }[name]
+      if (
+        name === 'blocklist' ||
+        name === 'naming' ||
+        name === 'activity' ||
+        name === 'screens' ||
+        name === 'design' ||
+        name === 'seasons'
+      ) {
+        const capture = {
+          design: reviewDesign,
+          screens: review,
+          seasons,
+          blocklist: reviewBlocks,
+          naming,
+          activity: reviewActivity,
+        }[name]
         for (const [device, viewport] of Object.entries({ desktop, phone }))
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme

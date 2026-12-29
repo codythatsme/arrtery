@@ -113,7 +113,7 @@ export const scenarios = {
     await p.see('Step 3 of 7')
     const plex = (await p.api('parts')).parts.find((x) => x.id === 'plex')
     await p.button('Add ' + plex.name)
-    await p.button('Start sign-in')
+    await p.button('Sign in with ' + plex.name)
     const popup = p.context.waitForEvent('page')
     await p.loc('link', /Continue sign-in/).click()
     const auth = await popup
