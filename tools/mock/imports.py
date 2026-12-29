@@ -32,6 +32,10 @@ class SetupSource:
         root = os.path.join(self.mock.home, "media", "tv" if app == "sonarr" else "films")
         if path == "api/v3/rootfolder":
             return as_json([dict(path=root)])
+        if path == "api/v3/tag":
+            return as_json([dict(id=1, label="Rainy days" if app == "sonarr" else "Weekend"),
+                            dict(id=2, label="Family" if app == "sonarr" else "family"),
+                            dict(id=3, label="Unused")])
         if path == "api/v3/downloadclient":
             return as_json([dict(name="News", implementation="Sabnzbd", enable=True, tags=[], fields=[
                 dict(name="host", value="127.0.0.1"), dict(name="port", value=int(self.mock.base.rsplit(":", 1)[1])),
@@ -43,14 +47,14 @@ class SetupSource:
         if app == "radarr" and path == "api/v3/movie":
             return as_json([dict(id=i, tmdbId=t.tmdb_id, title=t.title, year=t.year, rootFolderPath=root,
                                  qualityProfileId=i, minimumAvailability="released", monitored=i != 2,
-                                 digitalRelease="2020-01-01", hasFile=i == 1)
+                                 digitalRelease="2020-01-01", hasFile=i == 1, tags={1: [2], 2: [1, 2, 2], 4: [8]}.get(i, []))
                             for i, t in enumerate(self.mock.catalogue.films[:4], 1)])
         if app != "sonarr":
             return Reply(404)
         show = next(t for t in self.mock.catalogue.shows if t.title == "The Moth Department")
         if path == "api/v3/series":
             return as_json([dict(id=9, title=show.title, tvdbId=show.tvdb_id, year=show.year, monitored=True,
-                                 rootFolderPath=root, qualityProfileId=2, tags=[1], monitorNewItems="all",
+                                 rootFolderPath=root, qualityProfileId=2, tags=[1, 2], monitorNewItems="all",
                                  seasons=[dict(seasonNumber=i, monitored=i == 2) for i in (1, 2)])])
         if path == "api/v3/episode" and r.arg("seriesId") == "9":
             return as_json([dict(seriesId=9, seasonNumber=u.season, episodeNumber=u.episode, airDate=u.day,

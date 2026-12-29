@@ -15,5 +15,6 @@ export {
   Play,
   SlidersHorizontal,
   Subtitles,
+  Tags,
   Users,
 } from 'lucide-react'

@@ -83,6 +83,7 @@ export const reads = {
   recognition: s.Recognition,
   find: s.Finds,
   'find/:kind/:key': s.FoundWhole,
+  tags: s.Tags,
   titles: s.Titles,
   'titles/:id': s.TitleDetail,
   'units/:id/offers': s.Offers,
@@ -148,6 +149,10 @@ export const writes = {
     identity.extend({ ...monitor.omit({ unit: true }).shape, quality: s.Choice.optional() }),
     s.Asked,
   ),
+  'POST tags': action(z.object({ name: text }), s.Done),
+  'PUT tags/:id': action(z.object({ name: text }), s.Done),
+  'DELETE tags/:id': action(empty, s.Done),
+  'PUT titles/:id/tags': action(z.object({ tags: ids, create: strings }), s.Done),
   'DELETE titles/:id': action(empty, s.Done),
   'POST titles/:id/not-it': action(z.object({ path: text }), s.Asked),
   'POST titles/:id/monitor': action(monitor, s.Done),
@@ -179,7 +184,7 @@ export type ResponseOf<K extends Read> = z.output<(typeof reads)[K]>
 type ParametersByEndpoint = {
   'languages/outlook': { subtitles: string; foreign: boolean }
   browse: { path: string }
-  titles: { words?: string; kind?: string; sort?: string; status?: string }
+  titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string }
   find: { words: string; kind?: string }
   'find/:kind/:key': { kind: string; key: string }
   'units/:id/subtitles': { id: number; language?: string }

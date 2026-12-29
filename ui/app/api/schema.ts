@@ -483,7 +483,12 @@ export type Unit = z.infer<typeof Unit>
 export const Season = z.object({ number: z.number(), here: z.number(), of: z.number(), units: z.array(Unit) })
 export type Season = z.infer<typeof Season>
 
+const Tag = z.object({ id: z.number(), name: z.string() })
+export const Tags = z.object({ tags: z.array(Tag.extend({ titles: z.number() })) })
+export type Tags = z.infer<typeof Tags>
+
 export const TitleDetail = z.object({
+  tags: z.array(Tag),
   ...TitleRef.shape,
   about: z.string(),
   minutes: z.number(),
@@ -912,6 +917,7 @@ export const ImportSummary = z.object({
   allowed: z.array(z.string()),
   warnings: z.array(z.string()),
   tagged: z.boolean(),
+  skipped_tags: z.boolean(),
 })
 export type ImportSummary = z.infer<typeof ImportSummary>
 

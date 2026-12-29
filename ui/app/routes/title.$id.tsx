@@ -1,3 +1,4 @@
+import { TitleTags } from '../features/tags'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useRead, useWrite, send, useAction } from '../api/client'
@@ -67,6 +68,7 @@ function Details({ t }: { t: TitleDetail }) {
             <Muted>{t.said}</Muted>
           </Row>
           <Text>{t.about}</Text>
+          <TitleTags title={t} />
           <Muted>
             {t.quality.resolution} · {t.quality.size} ·{' '}
             {t.languages.subtitles.map(languageName).join(', ') || 'No subtitles'}

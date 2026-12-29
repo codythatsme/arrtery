@@ -49,6 +49,37 @@ test "what is found can be asked for" { provide { TestEnv.Set } {
     assert !one(id).is("quality/own")
 } }
 
+test "library tags can be created, assigned, filtered, renamed and deleted" { provide { TestEnv.Set } {
+    library()
+    let _ = shelve(films(), "[copperwing, two-moons]", "film")
+    let _ = choose_folders()
+    let _ = settled()
+    let id = title("Copperwing").num("id")
+    let path = "/api/titles/$id/tags"
+    let _ = refused(400, "POST", "/api/tags", "{name: '   '}")
+    let _ = post("/api/tags", "{name: ' Weekend '}")
+    let _ = refused(400, "POST", "/api/tags", "{name: weekend}")
+    let tag = get("/api/tags").num("tags/0/id")
+    let _ = put(path, "{tags: [$tag], create: [Family, FAMILY]}")
+    if one(id).rows("tags", "name") != ["Family", "Weekend"] { wrong("Title did not keep its tags") }
+    let _ = refused(404, "PUT", path, "{tags: [9999], create: [River]}")
+    let _ = refused(400, "PUT", path, "{tags: [], create: ['']}")
+    let _ = refused(400, "GET", "/api/titles?tag=not-a-number", "")
+    let _ = refused(400, "PUT", "/api/tags/$tag", "{name: family}")
+    let _ = put("/api/tags/$tag", "{name: Saturdays}")
+    let filtered = get("/api/titles?tag=$tag&kind=film&words=cop&sort=year&status=here")
+    if filtered.show("total | here | titles/0/id") != "1 | 1 | $id" || get("/api/titles?tag=$tag&kind=show").num("total") != 0 { wrong("Tag filter did not combine with library filters") }
+    let wall = with_key(post("/api/keys", "{name: Hallway, read_only: true}").text("key"))
+    let _ = wall.refused(403, "PUT", path, "{tags: [], create: []}")
+    let _ = wall.refused(403, "DELETE", "/api/tags/$tag", "")
+    Server.restart()
+    if get("/api/tags").rows("tags", "name | titles") != ["Family | 1", "Saturdays | 1"] { wrong("Tag counts or spelling changed after restart") }
+    let _ = delete("/api/tags/$tag")
+    if one(id).rows("tags", "name") != ["Family"] || get("/api/titles?tag=$tag").num("total") != 0 { wrong("A deleted tag survived") }
+    let _ = put(path, "{tags: [], create: []}")
+    if !one(id).all("tags").is_empty() || get("/api/tags").rows("tags", "name | titles") != ["Family | 0"] { wrong("Clearing a title should keep unused tags") }
+} }
+
 test "a number alone will do" { provide { TestEnv.Set } {
     library()
     let nobodys = post("/api/titles", "{kind: film, ids: [{key: tmdb, value: '9000999'}], monitor: all}").text("id")
@@ -259,7 +290,7 @@ test "every answer about the library fits its example" { provide { TestEnv.Set }
         ("Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E01 - A Word Before Dinner.mkv", videos[2].clone()), ("/media/films/Salt and Satellites (2025)", film.text("folders/0/path")),
     ]
     let seen: u64 = 0
-    for row in questions_about(["/api/titles", "/api/find", "/api/recognition", "/api/news", "/api/overview"]) {
+    for row in questions_about(["/api/titles", "/api/tags", "/api/find", "/api/recognition", "/api/news", "/api/overview"]) {
         let words = row.text("ask").split(" ")
         // Title 31 is one that is not here yet, and there is none of these.
         if words[0] == "DELETE" || words[1].starts_with("/api/titles/31") { continue }

@@ -175,6 +175,7 @@ export function useEvents(signedIn: boolean) {
         const [resource, id] = topic.split(':')
         const keys: Record<string, Read[]> = {
           title: ['titles/:id'],
+          tags: ['tags', 'titles', 'titles/:id'],
           subtitles: ['units/:id/subtitles'],
           offers: ['units/:id/offers'],
           plays: ['plays', 'plays/totals', 'people'],

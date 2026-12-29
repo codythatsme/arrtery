@@ -28,6 +28,8 @@ test "import previews are private, dry run is required and individual quality su
     if shows.text("roots/0") != tv() || movies.text("roots/0") != films() { wrong("The preview lost the library folders") }
     if !shows.is("links/0/needs_key") || shows.num("titles/0/seasons/1/exceptions") != 1 { wrong("Episode exceptions or hidden credentials missing") }
     if movies.rows("titles", "resolution") != ["SD", "720p", "1080p", "4K"] { wrong("Film profiles were combined") }
+    if !movies.is("titles/1/tagged") || !movies.is("titles/3/skipped_tags") || movies.is("titles/3/tagged") { wrong("The preview mixed up available and missing tags") }
+    if !get("/api/tags").all("tags").is_empty() || movies.encode().contains("Weekend") { wrong("Preview exposed or saved tag names") }
     if !shows.is("titles/0/tagged") || shows.text("omissions/0/kind") != "downloader" || shows.text("omissions/0/names/0") != "Omitted" { wrong("The preview confused a skipped downloader with the library or exposed its settings") }
     if sites.text("omissions/0/kind") != "site" || sites.text("omissions/0/reason") != "Disabled" || sites.text("omissions/0/names/0") != "Inactive" { wrong("The preview did not explain the disabled site") }
     if sites.text("omissions/1/names/0") != "Web only" || sites.text("omissions/1/reason") != "Arrtery can’t search these sites directly" { wrong("The preview did not identify the unsupported site") }
@@ -52,7 +54,25 @@ test "import previews are private, dry run is required and individual quality su
     }
     let _ = eventually("the imported show's seasons", 30) { => title("The Moth Department").is("seasons") }
     let show = title("The Moth Department")
+    if show.rows("tags", "name") != ["Family", "Rainy days"] || title(movies.text("titles/1/name")).rows("tags", "name") != ["Family", "Weekend"] { wrong("Source tag IDs leaked across apps or untracked titles lost tags") }
+    let tags = get("/api/tags")
+    if tags.rows("tags", "name | titles") != ["Family | 3", "Rainy days | 1", "Weekend | 1"] { wrong("Expected shared names and only assigned tags") }
+    if get("/api/titles?tag=${tags.text("tags/0/id")}&kind=film").num("total") != 2 { wrong("Expected both films in the shared tag") }
     if show.text("monitor") != "selected" || !same(seasons_are(show), ["2: unwanted", "1: unwanted"]) { wrong("Old episodes were requested without consent") }
+    no_strangers()
+} }
+
+test "import tags reuse local names when tracking and quality are off" { provide { TestEnv.Set } {
+    library()
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = choose_folders()
+    let _ = post("/api/tags", "{name: FAMILY}")
+    let p = read_setup_preview("sonarr")
+    let choose = import_choice(p, tv(), "[]").replace("tracking: true", "tracking: false").replace("quality: true", "quality: false")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$choose]}")
+    let show = title("The Moth Department")
+    if show.rows("tags", "name") != ["FAMILY", "Rainy days"] { wrong("The show lost tags or replaced a local name") }
+    if show.text("monitor") != "none" || show.is("quality/own") { wrong("Importing tags also imported tracking or quality") }
     no_strangers()
 } }
 
@@ -97,7 +117,7 @@ test "import cancellation prevents applying a discarded preview and clients need
     let p2 = read_setup_preview("sonarr")
     let client = import_choice(p2, "", "[{index: 0, address: '', key: ${quoted(key_of("sabnzbd").text("key"))}, folder: ''}]")
     let _ = post(IMPORT_PATH, "{action: apply, choices: [$client]}")
-    if connected().len() != 1 || !titles("").is_empty() { wrong("Accepting a downloader also imported titles") }
+    if connected().len() != 1 || !titles("").is_empty() || !get("/api/tags").all("tags").is_empty() { wrong("Accepting a downloader also imported titles or tags") }
     no_strangers()
 } }
 
