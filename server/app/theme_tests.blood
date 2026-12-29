@@ -1,0 +1,13 @@
+namespace app
+
+test "browsers follow the shared theme unless they choose their own" {
+    let base = Themes { theme: "system", browsers: [] }
+    let browser = Option.Some("3f9a1b42c9fa")
+    let dark = with_choice(base, ThemeChoice { browser: browser.clone(), theme: "dark" })?
+    let light = with_choice(dark, ThemeChoice { browser: .None, theme: "light" })?
+    assert light.browsers.len() == 1 && light.browsers[0].theme == .Some("dark") && light.theme == "light"
+    let follows = with_choice(light, ThemeChoice { browser, theme: "inherit" })?
+    assert follows.browsers.len() == 1 && follows.browsers[0].theme.is_none()
+    assert (with_choice(follows, ThemeChoice { browser: .None, theme: "inherit" }) ?? base.clone()) == base
+    assert (with_choice(follows, ThemeChoice { browser: .Some("unknown"), theme: "dark" }) ?? base.clone()) == base
+}

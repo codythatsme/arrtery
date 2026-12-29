@@ -65,6 +65,7 @@ const request = s.Choice.partial().extend({
 })
 export const reads = {
   state: s.ServerState,
+  theme: s.Theme,
   owner: s.Session,
   keys: s.Keys,
   folders: s.Folders,
@@ -137,6 +138,10 @@ export const writes = {
   ),
   'PUT languages': action(s.Languages, s.Languages),
   'PUT advanced': action(s.Advanced, s.Advanced),
+  'PUT theme': action(
+    z.object({ theme: z.enum([...s.Mode.options, 'inherit']), browser: text.optional() }),
+    s.Theme,
+  ),
   'PUT address': action(s.Address.omit({ seen: true }), s.Address),
   'PUT dry-run': action(z.object({ only: flag, only_new: flag.optional() }), s.DryRun),
   'PUT backups': action(z.object({ folder: text.nullable(), keep: id }), s.Backups),
@@ -182,6 +187,7 @@ export type Body<K extends Write> = z.input<(typeof writes)[K]['body']>
 export type Result<K extends Write> = z.output<(typeof writes)[K]['result']>
 export type ResponseOf<K extends Read> = z.output<(typeof reads)[K]>
 type ParametersByEndpoint = {
+  state: { observe?: boolean }
   'languages/outlook': { subtitles: string; foreign: boolean }
   browse: { path: string }
   titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string }

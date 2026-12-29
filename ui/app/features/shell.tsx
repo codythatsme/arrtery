@@ -19,6 +19,7 @@ import { Frame, Welcome } from '../design/layout'
 import { useRead, useWrite, useEvents } from '../api/client'
 import type { ServerState } from '../api/schema'
 import { SearchTitles } from './media'
+import { Appearance } from './appearance'
 import { clearImports } from './import-storage'
 
 const Setup = lazy(() => import('./setup').then(({ Setup }) => ({ default: Setup })))
@@ -106,37 +107,39 @@ export function Gate({ children }: { children: ReactNode }) {
   })
   return (
     <DesignProvider>
-      <Data query={query}>
-        {(state) => {
-          if (!state.signed_in) return <Login create={state.setup === 'owner'} />
-          if (catalogue && state.setup === 'done') return children
-          const content = (
-            <>
-              <ErrorNote error={logout.error} />
-              {offline && <Notice>Live updates paused. Reconnecting…</Notice>}
-              {state.dry_run && <Notice>Dry run is on. Files and downloads will stay unchanged.</Notice>}
-              {children}
-            </>
-          )
-          return state.setup === 'done' ? (
-            <Shell state={state} logout={() => logout.mutate(undefined)}>
-              {content}
-            </Shell>
-          ) : (
-            <Welcome wide>
-              <Stack>
-                <Suspense fallback={<Loading />}>
-                  <Setup state={state} />
-                </Suspense>
-                <Button variant="ghost" onClick={() => logout.mutate(undefined)}>
-                  <LogOut />
-                  Sign out
-                </Button>
-              </Stack>
-            </Welcome>
-          )
-        }}
-      </Data>
+      <Appearance signedIn={!!query.data?.signed_in}>
+        <Data query={query}>
+          {(state) => {
+            if (!state.signed_in) return <Login create={state.setup === 'owner'} />
+            if (catalogue && state.setup === 'done') return children
+            const content = (
+              <>
+                <ErrorNote error={logout.error} />
+                {offline && <Notice>Live updates paused. Reconnecting…</Notice>}
+                {state.dry_run && <Notice>Dry run is on. Files and downloads will stay unchanged.</Notice>}
+                {children}
+              </>
+            )
+            return state.setup === 'done' ? (
+              <Shell state={state} logout={() => logout.mutate(undefined)}>
+                {content}
+              </Shell>
+            ) : (
+              <Welcome wide>
+                <Stack>
+                  <Suspense fallback={<Loading />}>
+                    <Setup state={state} />
+                  </Suspense>
+                  <Button variant="ghost" onClick={() => logout.mutate(undefined)}>
+                    <LogOut />
+                    Sign out
+                  </Button>
+                </Stack>
+              </Welcome>
+            )
+          }}
+        </Data>
+      </Appearance>
     </DesignProvider>
   )
 }

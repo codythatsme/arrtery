@@ -100,10 +100,17 @@ export const ServerState = z.object({
   version: z.string(),
   setup: Step,
   signed_in: z.boolean(),
+  access: z.enum(['anonymous', 'owner', 'full', 'read_only']),
   dry_run: z.boolean().nullable(),
   build: Build.nullable(),
 })
 export type ServerState = z.infer<typeof ServerState>
+
+export const Mode = z.enum(['system', 'light', 'dark'])
+export const Theme = z.object({
+  theme: Mode,
+  browsers: z.array(z.object({ id: z.string(), theme: Mode.nullable() })),
+})
 
 export const DryRun = z.object({
   only: z.boolean(),

@@ -21,6 +21,7 @@ import {
   Meter,
 } from '../design'
 import { Credit, External } from '../design/layout'
+import { AppearanceSettings } from './appearance'
 import { date } from './media'
 
 export function Password() {
@@ -220,6 +221,7 @@ export function About() {
         )}
         <External href="/licences.txt">Open licences</External>
       </Section>
+      <AppearanceSettings />
       <Data query={q}>
         {(d) => (
           <Section title="Updates">

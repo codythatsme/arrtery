@@ -79,6 +79,7 @@ class MockServer:
         self.day_one = None
         self.dry = example("dry-run.json")
         self.address = example("address.json")
+        self.theme = example("theme.json")
         self.imports = {}
         self.knocks = 0
         self.sure = False
@@ -295,6 +296,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if way == "PUT":
                 w.dry = example("dry-run.on.json" if ask["only"] else "dry-run.json")
             return self.json(w.dry)
+        if bits == ["theme"]:
+            if way == "PUT":
+                if browser := ask.get("browser"):
+                    w.theme["browsers"] = [b for b in w.theme["browsers"] if b["id"] != browser]
+                    w.theme["browsers"].append(dict(id=browser, theme=None if ask["theme"] == "inherit" else ask["theme"]))
+                else:
+                    w.theme["theme"] = ask["theme"]
+            return self.json(w.theme)
         if bits == ["address"]:
             if way == "PUT":
                 w.address.update(ask)
