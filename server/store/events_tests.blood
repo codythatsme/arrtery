@@ -25,3 +25,21 @@ test "event history separates imports, pages through ties, and rolls back with w
         assert history(HistoryFilter {}, 4)?.len() == 2
     } }
 }
+
+test "event history records queue acceptance and import failures only on a new transition" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        furnish()?
+        let id = open_download(a_download(1, "one"), a_payload("one"), [], [])? ?? return
+        let d = get_download(id)? ?? return
+        assert history(HistoryFilter {}, 10)?.is_empty()
+        let held = core.Download { stage: .Held, looked: 10, ..d.clone() }
+        assert save_download(held, [])? && !save_download(held, [])?
+        let bad = arrtery.Problem { cause: .Storage, said: "Cannot open /private/example" }
+        let blocked = core.Download { rev: held.rev + 1, last_problem: .Some(bad), ..held.clone() }
+        assert save_download(blocked, [])?
+        assert save_download(core.Download { rev: blocked.rev + 1, ..blocked.clone() }, [])?
+        let all = history(HistoryFilter { job: "download:${id.n}" }, 10)?
+        assert all.map({ e => e.action.clone() }) == ["import.failed", "download.queued"]
+        assert !all[0].said.contains("private")
+    } }
+}

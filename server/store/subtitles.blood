@@ -217,8 +217,10 @@ pub fn title_of_file(p: OwnSubtitle) -> Option<core.TitleId> needs { native.Db }
 /// record of its video is gone meanwhile.
 pub fn text_placed(id: u64, p: OwnSubtitle, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        if tx.run(sql"UPDATE placed_subtitle SET done = 1 WHERE id = $id")?.changed == 0 || tx.value<u64>(sql"SELECT count(*) FROM file WHERE id = ${p.file.n}")? == 0 { return false }
+        if tx.run(sql"UPDATE placed_subtitle SET done = 1 WHERE id = $id AND done = 0")?.changed == 0 || tx.value<u64>(sql"SELECT count(*) FROM file WHERE id = ${p.file.n}")? == 0 { return false }
         put_text(mut tx, p)?
+        let title = tx.value<u64>(sql"SELECT title FROM file WHERE id = ${p.file.n}")?
+        title_event(mut tx, .SubtitleAdded, title, "file:${p.file.n}", now)?
         tx.run(sql"DELETE FROM subtitle_answer WHERE file = ${p.file.n} AND language = ${p.need.language} AND foreign_only = ${p.need.foreign_only}")?
         places_changed(mut tx, [p.beside()], false, now)?
         true

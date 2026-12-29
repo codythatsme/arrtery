@@ -58,6 +58,9 @@ pub fn plan_backups(folder: str, keep: u64) needs { native.Db } fails { native.D
 /// `problem` is empty when it went well.
 pub fn backed_up(now: u64, problem: str) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
+        let action: core.Action = if problem == "" { .BackupCompleted } else { .BackupFailed }
+        let k = action.kind()
+        let _ = record_event(mut tx, Event { at: now, action: k.name.clone(), outcome: k.outcome.clone(), said: k.label.clone(), job: "backup" })?
         set_within(mut tx, "backups.tried", "$now")?
         set_within(mut tx, "backups.problem", problem)?
         if problem == "" { set_within(mut tx, "backups.last", "$now")? }

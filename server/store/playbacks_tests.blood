@@ -50,6 +50,8 @@ test "a watchlist item waits for a yes, once, and the owner's own does not" {
         // Looked at again it says nothing, and nothing is written.
         assert heed(list, "plex.watchlist", all, TV, NOW + 60)? == WatchlistReport {}
         assert said()?.len() == 2
+        let requests = history(HistoryFilter { action: "request.created" }, 5)?
+        assert requests.map({ e => e.outcome.clone() }) == ["pending", "success"]
         let waiting = asked_for("asked")?
         assert waiting.len() == 1 && waiting[0].name == "Noor" && waiting[0].part == "all"
         // The library has only what somebody said yes to.
@@ -57,6 +59,7 @@ test "a watchlist item waits for a yes, once, and the owner's own does not" {
         let own = core.Choice { resolution: .K4, size: .Small }
         assert approve(waiting[0].id, .Some(own), .None, NOW + 100)? is .Some(c) && c.name == "Salt Water"
         assert cards(.None, "", .Name)?.len() == 2 && asked_for("asked")?.is_empty() && title_record(core.TitleId { n: waiting[0].title })? is .Some(f) && f.title.choice == .Some(own)
+        assert history(HistoryFilter { job: requests[0].job.clone() }, 3)?.map({ e => e.action.clone() }) == ["request.approved", "request.created"]
         assert approve(999, .None, .None, NOW)? is .None && decline(999, NOW)? is .None
         assert askers_of([list])? == [Asker { id: waiting[0].who, name: "Noor", trusted: false, through: "$list", asked: 1 }]
     } }

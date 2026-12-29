@@ -132,6 +132,7 @@ pub fn take_stock(look: core.ScanInput, captions: Vec<str>, believed: Vec<core.F
             out.moved += 1
             touch(mut out.titles, now, m.file)
             let .Some(f) = now.get_view(m.file.n) else { continue }
+            title_event(mut tx, .FileMoved, f.title.n, "file:${m.file.n}", s.at)?
             let numbers = core.numbers_put_there(f.place.path, m.to.path)
             if f.download is .None && !numbers.is_empty() && core.are_two(idents_of(mut tx, f.title.n)?, numbers) { renamed.push((f.title.n, core.Entry { path: m.to.path.clone(), bytes: f.bytes })) }
         }
@@ -233,6 +234,7 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
     tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
     for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
     no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))?
+    title_event(mut tx, .FileRemoved, f.title, "file:${id.n}", now)?
     add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” removed from its folder", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
     let _ = drop_unlisted(mut tx, f.title)?
 }
@@ -667,9 +669,12 @@ fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<c
     if tx.value<u64>(sql"SELECT count(*) FROM file WHERE root = ${v.root} AND path = ${v.path}")? > 0 { return }
     let l = core.label_of(v.path)
     let file = core.File { id: core.FileId { n: 0 }, title, units: units.clone(), place: arrtery.Place { root: v.root.clone(), path: v.path.clone() }, bytes: v.bytes, resolution: l.resolution, post: l.post.clone(), group: l.group.clone(), repack: l.repack, added: since }
-    let _ = put_file(mut tx, file)?
+    let id = put_file(mut tx, file)?
     // Somebody put it there by hand. What was there before arrtery came is no news to a media server.
-    if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${v.root} AND known = path AND came > 0 AND came < $since")? > 0 { places_changed(mut tx, [file.place.clone()], false, now)? }
+    if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${v.root} AND known = path AND came > 0 AND came < $since")? > 0 {
+        places_changed(mut tx, [file.place.clone()], false, now)?
+        title_event(mut tx, .LocalImport, title.n, "file:$id", now)?
+    }
     keep_numbers(mut tx, title.n, v.path, units)?
 }
 
