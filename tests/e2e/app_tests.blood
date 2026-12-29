@@ -13,13 +13,33 @@ namespace tests
             // What gets no smaller is there as it is.
             let long = f.num(if f.has(bytes) { bytes } else { "bytes" })
             if a.status != 200 || a.body.len().to_i64() != long { wrong("/$name as $takes answered ${a.status} with ${a.body.len()} bytes, not $long") }
-            if name.ends_with(".wasm") {
+            if name.ends_with(".js") {
                 programs += 1
-                assert a.header("Content-Type") == "application/wasm"
+                assert a.header("Content-Type") == "text/javascript; charset=utf-8"
             }
         }
     }
     assert programs > 0
+} }
+
+@tag("app") test "browser routes serve the app without exposing other files or answering for the API" { provide { TestEnv.Set } {
+    arrtery()
+    let home = fetch("/", [("Accept-Encoding", "br")])
+    assert home.status == 200 && home.header("Content-Type") == "text/html; charset=utf-8"
+    for path in ["/library", "/title/12", "/settings", "/settings/quality", "/settings/connection/7", "/find/show/tvmaze%3A900044", "/design-system?view=grid"] {
+        let a = fetch(path, [("Accept-Encoding", "br")])
+        if a.status != 200 || a.body != home.body { wrong("$path did not serve the app: ${a.status}") }
+        for header in ["Cache-Control", "Content-Type", "Content-Encoding", "Content-Security-Policy", "ETag"] {
+            assert a.header(header) == home.header(header)
+        }
+    }
+    assert fetch("/title/12", [("Accept-Encoding", "br"), ("If-None-Match", home.header("ETag"))]).status == 304
+    for path in ["/assets/missing.js", "/files.json", "/not-a-page", "/title/12/extra"] {
+        assert fetch(path, []).status == 404
+    }
+    assert fetch("/api/titles", []).status == 401
+    assert fetch("/api/state", []).header("Content-Type").starts_with("application/json")
+    assert fetch("/plain", []).body != fetch("/", []).body
 } }
 
 /// Nobody but the mock server looks after what a test leaves running when it fails, and it knows only arrtery. So this does it here.

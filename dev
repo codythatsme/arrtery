@@ -2,13 +2,13 @@
 # One command for everything. AGENTS.md says when to use which.
 usage() {
   cat <<'TEXT'
-./dev setup                pinned toolchains and tools, into ~/.blood, ~/.rustup and ~/.cache/arrtery
+./dev setup                pinned toolchains and tools, into ~/.blood and ~/.cache/arrtery
 ./dev check                types, lints, and the rules in tools/rules.py
-./dev test [name]          unit tests. A part (blood, rust, tools, mock), or any piece of a test's name
+./dev test [name]          unit tests. A part (blood, ui, tools, mock), or any piece of a test's name
 ./dev test blood [name]    just the Blood unit tests, optionally filtered by name
 ./dev e2e [-k name]        the real server against the mock server
 ./dev e2e --own [-k name]  what fetches, and arrtery does it by itself in place of SABnzbd
-./dev ui                   the app, headless: pictures and element trees in out/ui/
+./dev ui                   the app, headless: browser workflows and screenshots in out/ui/
 ./dev run [--fresh]        everything on http://localhost:4747, until Ctrl-C
 ./dev look [--fresh]       only the app, with example data, on http://localhost:4749. --fresh begins with setup
 ./dev verify               all of the above. CI runs exactly this
@@ -28,12 +28,10 @@ TEXT
 
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
-export PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 CARGO_TERM_COLOR=never PYTHONUTF8=1
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 PYTHONUTF8=1
 # Blood treats the SQLite source as time-dependent unless the build has a fixed date.
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
 export PYTHONPYCACHEPREFIX="${PYTHONPYCACHEPREFIX:-$PWD/.dev/pycache}"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/arrtery/target}"
-export ARRTERY_CHECKOUT="$PWD"      # see ui/app/src/lib.rs
 logs=out/logs
 
 # The newest Python there is. The mock server runs on 3.9 and later, ui/build.py wants 3.11.
@@ -157,16 +155,16 @@ check_parts() {
   rules=$("$py" tools/rules.py --list) && [ -n "$rules" ] || { failed=1; line FAIL rules "" "tools/rules.py does not run"; }
   for rule in $rules; do part "rule-$rule" "$py" tools/rules.py "$rule"; done
   part sqlite-source "$py" server/native/vendor/check.py
-  part rust-format in_ui cargo fmt --all --check
-  part rust-lint in_ui "$py" ../tools/slot.py cargo clippy --workspace --all-targets -- -D warnings
+  part ui-types in_ui node_modules/.bin/tsc --noEmit
+  part ui-format in_ui node_modules/.bin/prettier --check app vite.config.ts browser.mjs scenarios.mjs
 }
 
 test_parts() {
-  local only=${1:-} blood=1 rust=1 tools=1 mock=1 filter=()
+  local only=${1:-} blood=1 ui=1 tools=1 mock=1 filter=()
   case $only in
     "") ;;
-    blood | rust | tools | mock)
-      blood='' rust='' tools='' mock=''; eval "$only=1"
+    blood | ui | tools | mock)
+      blood='' ui='' tools='' mock=''; eval "$only=1"
       if [ "$only" = blood ] && [ -n "${2:-}" ]; then filter=(-k "$2"); fi ;;
     *) filter=(-k "$only") ;;
   esac
@@ -181,8 +179,8 @@ test_parts() {
     [ -z "${filter[*]-}" ] && part kill-ledger "$py" server/native/kill/kill.py store.kill.main
     [ -z "${filter[*]-}" ] && part kill-filing "$py" server/app/kill/kill.py
   fi
-  if [ -n "$rust" ]; then
-    part rust-test in_ui "$py" ../tools/slot.py "$py" ../tools/unit.py --rust ${filter[@]+"${filter[@]}"}
+  if [ -n "$ui" ]; then
+    part ui-test in_ui "$py" ../tools/slot.py "$py" ../tools/unit.py --ui ${filter[@]+"${filter[@]}"}
   fi
   [ -n "$tools" ] && part tools-test "${tests_of[@]}" .dev/blood-tools tests/tools ${filter[@]+"${filter[@]}"}
   [ -n "$mock" ] && part mock-test "${tests_of[@]}" .dev/blood-mock tests/mock ${filter[@]+"${filter[@]}"}
@@ -307,9 +305,8 @@ machine_parts() {
   done
 }
 
-make_pictures() { build_ui && "$py" ui/shots.py; }
-draw_pictures() { "$py" ui/shots.py --quick; }
-play_pictures() { "$py" ui/shots.py --played; }
+make_pictures() { build_ui && play_pictures; }
+play_pictures() { node ui/browser.mjs; }
 
 # --- The commands -------------------------------------------------------------------------------------------------
 
@@ -371,15 +368,15 @@ case $command in
     # What computes and what mostly waits take turns, so that a machine with two processors is neither idle nor swamped.
     if [ "$failed" = 0 ]; then
       part build-server build_server; part build-ui build_ui; part build-next build_next
-      check_parts; test_parts tools; test_parts mock
+      check_parts; test_parts mock
       wait_for build-server build-ui
+      test_parts tools
       part build-release build_release
     fi
     if [ -x out/arrtery ]; then e2e_part; own_part "$own_verified"; else skip e2e "the server did not build"; fi
     test_parts blood
     part ui-played play_pictures
-    test_parts rust
-    part ui-drawn draw_pictures
+    test_parts ui
     if [ -x out/arrtery ] && [ -f "$updates" ]; then updates_part; fi
     wait_for build-release
     if [ -x out/arrtery-release ]; then

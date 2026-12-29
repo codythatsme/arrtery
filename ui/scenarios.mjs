@@ -1,0 +1,387 @@
+// Driven by tests/support/browser.blood. Only the test harness supplies these loopback addresses.
+import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
+async function told(mock, path = '', body, method = body ? 'POST' : 'GET') {
+  const result = await fetch(mock + '/mock/' + path, {
+    method,
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  })
+  assert.ok(result.ok, 'Mock failed on ' + path)
+  return result.json()
+}
+async function eventually(label, test, timeout = 60000) {
+  const until = Date.now() + timeout
+  do {
+    if (await test()) return
+    await delay(400)
+  } while (Date.now() < until)
+  throw Error('Timed out waiting for ' + label)
+}
+async function present(p, title) {
+  await eventually(
+    title,
+    async () =>
+      (await p.api('titles?words=' + encodeURIComponent(title))).titles.some(
+        (t) => t.title === title && t.status === 'here',
+      ),
+    90000,
+  )
+}
+async function connect(p, id, values, { edit = false, extra } = {}) {
+  const part = (await p.api('parts')).parts.find((x) => x.id === id)
+  assert.ok(part, id)
+  if (edit)
+    await p.button(
+      'Edit',
+      p.page
+        .locator('.row')
+        .filter({ hasText: part.name, has: p.page.getByText('Edit', { exact: true }) })
+        .last(),
+    )
+  else await p.button('Add ' + part.name)
+  const dialog = p.page.getByRole('dialog').last()
+  async function fill(values, index) {
+    for (const field of part.settings.filter(
+      (f) => (!index || f.each) && (f.needed || ['port', 'plain', 'reserve'].includes(f.key)),
+    )) {
+      if (field.input === 'switch') {
+        if (values[field.key]) await dialog.getByRole('switch', { name: field.label }).nth(index).click()
+      } else if (values[field.key] !== undefined)
+        await dialog.getByLabel(field.label, { exact: true }).nth(index).fill(String(values[field.key]))
+    }
+  }
+  await fill(values, 0)
+  if (extra) {
+    await p.button('Add ' + part.several)
+    await fill(extra, 1)
+  }
+  await p.button('Test connection')
+  await p.button(edit ? 'Save connection' : 'Connect')
+  await dialog.waitFor({ state: 'hidden' })
+}
+async function requests(p, custom) {
+  await p.signIn()
+  await p.see('imke.osei')
+  await p.goto('requests')
+  const film = p.section('Grandmother Versus the Moon')
+  if (custom) {
+    await film.getByText('Download options').click()
+    await film.getByLabel('Custom quality').check()
+    await film.getByLabel('Quality resolution').selectOption('4k')
+  }
+  await p.button('Approve', film)
+  await film.waitFor({ state: 'hidden' })
+  await p.button('Decline', p.section('The Moth Department'))
+  await p.see('No requests here')
+  if (custom) {
+    await p.goto('settings/people')
+    await p.confirm('Always approve', p.page.locator('.list > div').filter({ hasText: 'imke.osei' }))
+    await p.see('Require approval')
+    await p.goto('watching')
+    await p.see('Slow Thunder')
+  }
+}
+async function match(p, label) {
+  const row = p.page
+    .locator('.row')
+    .filter({ hasText: label, has: p.page.getByText('Match', { exact: true }) })
+    .last()
+  await p.button('Match', row)
+  await row.waitFor({ state: 'hidden' })
+}
+async function configureFilms(p, mock) {
+  const { services } = await told(mock)
+  await connect(p, 'tmdb', services.tmdb, { edit: true })
+}
+async function saveLanguages(p, value) {
+  await p.goto('settings/languages')
+  await p.fill('Subtitle languages', value)
+  await p.button('Save languages')
+  await p.see('Saved')
+}
+export const scenarios = {
+  real: async (p) => p.see('Create owner account'),
+  'first-half': async (p, mock) => {
+    const { home, services } = await told(mock)
+    await p.shoot('first-run-welcome')
+    await p.create()
+    await p.fill('Films folder', home + '/media/films')
+    await p.fill('TV shows folder', home + '/media/tv')
+    await p.shoot('first-run-folders')
+    await p.button('Save and continue')
+    await p.see('Step 3 of 7')
+    const plex = (await p.api('parts')).parts.find((x) => x.id === 'plex')
+    await p.button('Add ' + plex.name)
+    await p.button('Start sign-in')
+    const popup = p.context.waitForEvent('page')
+    await p.loc('link', /Continue sign-in/).click()
+    const auth = await popup
+    await auth.locator('[data-who="rowan"]').click()
+    await p.see('Signed in')
+    await p.button('Test connection')
+    await p.button('Connect')
+    await p.page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await p.button('Continue')
+    await p.see('Step 4 of 7')
+    await connect(p, 'newznab', services.newznab)
+    await p.button('Continue')
+    await p.see('Step 5 of 7')
+  },
+  'second-half': async (p, mock) => {
+    const { services } = await told(mock)
+    await p.signIn(true)
+    await p.see('Step 5 of 7')
+    await connect(p, 'sabnzbd', services.sabnzbd)
+    await p.button('Continue')
+    await p.see('Step 6 of 7')
+    await p.button('Save and continue')
+    await p.see('Step 7 of 7')
+    await connect(p, 'opensubtitles', services.opensubtitles)
+    await p.fill('Subtitle languages', 'en, nl')
+    await p.button('Finish setup')
+    await p.see('Recently added')
+    await told(mock, 'trouble', undefined, 'DELETE')
+    await eventually(
+      'initial scan',
+      async () => {
+        const r = await p.api('recognition')
+        return !r.busy && !r.first && r.titles === 4
+      },
+      120000,
+    )
+    await p.shoot('first-run-home')
+  },
+  'third-part': async (p) => {
+    await p.signIn(true)
+    await p.goto('recognition')
+    await match(p, /Harbour Nine.*2017/)
+    for (const folder of ['Holiday 2019', 'untitled folder']) {
+      const panel = p.section(folder)
+      await p.confirm('Ignore', panel)
+      await panel.waitFor({ state: 'hidden' })
+    }
+    await p.loc('link', /Kettle & Co/).click()
+    await p.confirm('Ignore video')
+    await p.goto('settings/quality')
+    await p.page.getByLabel('TV shows size').selectOption('small')
+    await p.button('Save quality')
+    await p.see('Saved')
+    await p.button('Sign out')
+    await p.signIn(true)
+  },
+  'first-day': async (p, mock) => {
+    await p.signIn()
+    await p.goto('recognition')
+    await told(mock, 'trouble', undefined, 'DELETE')
+    await eventually('first scan', async () => !(await p.api('recognition')).first)
+    await match(p, /Harbour Nine.*2025/)
+  },
+  'something-else': async (p) => {
+    await p.signIn()
+    await p.goto('library')
+    await p.loc('link', /The Lodge Keeper/).click()
+    await p.confirm('Change match')
+    await match(p, /The Lodge Keeper.*2014/)
+  },
+  company: (p) => requests(p, false),
+  'evening-together': (p) => requests(p, true),
+  evening: async (p) => {
+    await p.signIn()
+    await p.add('Slow Thunder', '2013')
+    await p.goto('questions')
+    await p.fill('Archive password', 'tide 42')
+    await p.button('Unlock download')
+    await p.see('All caught up')
+    await present(p, 'Slow Thunder')
+  },
+  'evening-choosing': async (p) => {
+    await p.signIn()
+    await p.add('Copperwing')
+    await p.button('Choose release')
+    await p.confirm('Download release', p.page.locator('.list > div').filter({ hasText: '720p' }).first())
+    await p.see('Download requested.')
+    await p.goto('activity')
+    await p.see(/Copperwing.*720p/)
+    await p.confirm('Try next release')
+    await eventually('replacement', async () => {
+      const { now } = await p.api('downloads')
+      return now.length === 1 && !now[0].name.includes('720p')
+    })
+    await p.confirm('Cancel download')
+    await p.see('No active downloads')
+  },
+  'evening-by-hand': async (p, mock) => {
+    await p.signIn()
+    await p.goto('activity')
+    await p.loc('tab', 'Untracked').click()
+    await p.button('Import file')
+    await present(p, 'Marrow & Tin')
+    const { services } = await told(mock)
+    const sab = services.sabnzbd
+    const res = await fetch(
+      sab.address +
+        '/api?' +
+        new URLSearchParams({ mode: 'queue', name: 'delete', value: 'all', output: 'json', apikey: sab.key }),
+    )
+    assert.ok(res.ok)
+    await p.goto('questions')
+    await p.see('Download again', 60000)
+    await p.button('Download again')
+    await p.see('All caught up')
+  },
+  keyless: async (p, mock) => {
+    await p.signIn()
+    await p.goto('settings/connections')
+    await configureFilms(p, mock)
+    await eventually('film catalogue', async () => (await p.api('overview')).films.count === 2)
+  },
+  'keyless-setup': async (p, mock) => {
+    await p.signIn()
+    await p.page.getByText('Film and TV catalogues').click()
+    await configureFilms(p, mock)
+    await p.button('Swap folders')
+    await p.page.getByLabel(/Forget matches/).check()
+    await p.button('Save and continue')
+    for (const step of [3, 4, 5]) {
+      await p.see('Step ' + step + ' of 7')
+      await p.button('Continue')
+    }
+    await p.see('Step 6 of 7')
+    await p.button('Save and continue')
+    await p.button('Finish setup')
+    await eventually('all titles', async () => {
+      const d = await p.api('overview')
+      return d.films.count === 6 && d.shows.count === 2
+    })
+  },
+  'change-it-all': async (p, mock) => {
+    await p.signIn()
+    await p.goto('settings/connections')
+    const { services } = await told(mock)
+    await connect(p, 'newznab', services.newznab2)
+    const sources = p.section('Search sites')
+    await p.button('Move up', sources)
+    await eventually(
+      'site order',
+      async () =>
+        (await p.api('connections')).connections.find((c) => c.role === 'source').settings.address ===
+        services.newznab2.address,
+    )
+    const existing = sources
+      .locator('.row')
+      .filter({ hasText: services.newznab.address, hasNotText: services.newznab2.address })
+      .last()
+    await p.button('Edit', existing)
+    await p.confirm('Disconnect')
+    await p.page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await p.goto('settings/quality')
+    await p.page.getByLabel('TV shows resolution').selectOption('4k')
+    await p.button('Save quality')
+    await p.see('Saved')
+    await saveLanguages(p, 'en, fr')
+    await p.goto('settings/advanced')
+    await p.fill('Avoid words', 'screener')
+    await p.button('Save changes')
+    await p.see('Saved')
+    await p.goto('settings/keys')
+    await p.fill('Key name', 'Doorbell')
+    await p.button('Create key')
+    await p.button('Done')
+    await p.goto('settings/password')
+    await p.fill('Current password', 'correct horse battery')
+    await p.fill('New password', 'another sentence entirely')
+    await p.button('Change password')
+    await p.see(/Password changed/)
+    await p.button('Sign out')
+    await p.see('Sign in')
+  },
+  subtitles: async (p) => {
+    await p.signIn()
+    await p.goto('library')
+    await p.loc('link', /Copperwing/).click()
+    await p.page.getByText('File and tracks').click()
+    await p.confirm('Remove subtitles')
+    await p.button('Subtitles')
+    await p.page.getByRole('combobox', { name: 'Language' }).selectOption('de')
+    await p.confirm('Use subtitles')
+    await p.see('Request sent.')
+    await saveLanguages(p, 'en, nl')
+  },
+  'moving-over': async (p, mock) => {
+    const { services } = await told(mock)
+    await p.signIn()
+    await p.goto('settings/connections')
+    await connect(
+      p,
+      'usenet',
+      { ...services.news, plain: true },
+      { extra: { ...services.news2, plain: true, reserve: true } },
+    )
+    await p.button('Move up', p.section('Downloaders'))
+    await told(mock, 'sab', { seconds: 1 })
+    await present(p, 'Copperwing')
+    await p.button(
+      'Edit',
+      p.page
+        .locator('.row')
+        .filter({ hasText: 'SABnzbd', has: p.page.getByText('Edit', { exact: true }) })
+        .last(),
+    )
+    await p.confirm('Disconnect')
+    await p.page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await p.add('Two Moons over Kessel')
+    await told(mock, 'news', { seconds: 1 })
+    await present(p, 'Two Moons over Kessel')
+  },
+  'one-product': async (p, mock) => {
+    await p.signIn()
+    await p.add('Copperwing')
+    await present(p, 'Copperwing')
+    await told(mock, 'watching', {
+      who: 'imke',
+      unit: 'copperwing',
+      at: 600,
+      player: 'Living room',
+      product: 'TV App',
+    })
+    await p.goto('')
+    await p.see('imke.osei')
+    await told(mock, 'watchlist', { who: 'teodor', title: 'eleven-doors-down' })
+    await p.goto('requests')
+    await p.button('Approve')
+    await p.see('No requests here')
+    await p.add('Harbour Nine', '2025')
+    await p.goto('questions')
+    await p.page.locator('section.panel .row button').first().click()
+    await present(p, 'Harbour Nine')
+    await told(mock, 'sab', { seconds: 1 })
+    await p.add('Orbital Janitors')
+    await present(p, 'Orbital Janitors')
+    await told(mock, 'clock', { advance: '95m' })
+    await eventually('episode in media library', async () =>
+      (await told(mock, 'library')).plex.files.some((f) => f.path.includes('The Tidewater Office')),
+    )
+  },
+  'one-product-desk': async (p) => {
+    await p.signIn()
+    await p.see('The Tidewater Office')
+    await p.goto('library')
+    await p.loc('link', /Eleven Doors Down/).click()
+    await p.see(/teodorv/)
+  },
+  updating: async (p) => {
+    await p.signIn()
+    await p.goto('settings/about')
+    const toggle = p.loc('switch', 'Check for updates daily')
+    if ((await toggle.getAttribute('aria-checked')) === 'false') await toggle.click()
+    const newest = await p.loc('link', /^Version /).innerText()
+    const restarted = p.page.waitForEvent('framenavigated', {
+      predicate: (frame) => frame === p.page.mainFrame(),
+      timeout: 90000,
+    })
+    await p.confirm('Install update')
+    await restarted
+    await p.see(newest.replace('Version', 'arrtery'), 90000)
+  },
+}

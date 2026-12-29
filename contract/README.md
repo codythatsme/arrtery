@@ -2,9 +2,9 @@
 
 One example of every answer in [docs/api.md](../docs/api.md). `index.json` says which request gets which file, with the body sent where there is one. A second example of the same request has a `when`.
 
-- The app's tests read every file here into the types it draws from, and write every `body` back out of the types it sends (`ui/app/tests/contract.rs`).
+- The app's tests read every file here into the types it draws from, and write every `body` back out of the types it sends (`ui/app/tests/contract.test.ts`).
 - The server's tests prove it writes these shapes.
-- The app's headless proof and `ui/serve.py` draw from these files, so an example is also a screen.
+- The browser tests and `ui/serve.py` draw from these files, so an example is also a screen.
 
 Change an example, the server and the app together. Times are around Thursday 24 December 2026, 19:40 UTC.
 

@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
-"""The two pictures in the README, from what `./dev ui` drew of the example data. It wants Pillow.
+"""Copy the browser screenshots into the README after running ./dev ui."""
+from pathlib import Path
+from shutil import copyfile
 
-    ./dev ui && python3 assets/screens/make.py
-"""
-import pathlib
-
-from PIL import Image
-
-HERE = pathlib.Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent
 DRAWN = HERE.parent.parent / "out" / "ui"
 
-for name, scene, wide in (("home", "home-one-watching.desk.dark", 1280), ("ask", "found-show.phone.light", 585)):
-    picture = Image.open(DRAWN / (scene + ".png")).convert("RGB")
-    picture = picture.resize((wide, round(picture.height * wide / picture.width)), Image.LANCZOS)
-    picture.save(HERE / (name + ".webp"), quality=86, method=6)
-    print(name, picture.size, (HERE / (name + ".webp")).stat().st_size)
+copyfile(DRAWN / "browser-desktop-dark-overview.png", HERE / "home.png")
+copyfile(DRAWN / "browser-phone-light-find-show-tvmaze%3A900044.png", HERE / "ask.png")

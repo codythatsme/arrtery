@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run Blood's tests, or Rust's, and end with one line that says how many ran.
+"""Run Blood's tests, or the browser app's, and end with one line that says how many ran.
 
     tools/unit.py --blood [-k NAME] [--tag TAG] [--skip-tag TAG]… [--db FOLDER] TARGET…
-    tools/unit.py --rust [-k NAME]
+    tools/unit.py --ui [-k NAME]
 
 What a failing test of tests/ left in out/e2e/<number>/ gets its name, and the last that its server said is shown.
 """
@@ -62,14 +62,19 @@ def evidence(said):
             print("{}, the last of it:\n{}".format(log.name, "\n".join(log.read_text(errors="replace").splitlines()[-15:])))
 
 
-def rust(a):
-    p = subprocess.run(["cargo", "test", "--workspace"] + ([a.k] if a.k else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    ran, ignored = (count(p.stdout, r"(?m)^test result: .*?\b(\d+) " + how) for how in ("passed", "ignored"))
-    if a.k and p.returncode == 0 and not ran + ignored:
-        print("skip tests: no Rust test is called {}".format(a.k))
+def ui(a):
+    cmd = ["node", "--test", "--test-reporter=tap"]
+    if a.k:
+        cmd.append("--test-name-pattern=" + re.escape(a.k))
+    p = subprocess.run(cmd + sorted(str(path) for path in pathlib.Path("app/tests").glob("*.test.ts")),
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    ran = count(p.stdout, r"(?m)^# pass (\d+)")
+    skipped = count(p.stdout, r"(?m)^# (?:skipped|todo) (\d+)")
+    if a.k and p.returncode == 0 and not ran:
+        print("skip tests: no UI test is called {}".format(a.k))
         return 0
     print(p.stdout, end="")
-    return ended(p, ran, ignored)
+    return ended(p, ran, skipped)
 
 
 def count(text, pattern):
@@ -94,14 +99,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     which = p.add_mutually_exclusive_group(required=True)
     which.add_argument("--blood", action="store_true")
-    which.add_argument("--rust", action="store_true")
+    which.add_argument("--ui", action="store_true")
     p.add_argument("-k", metavar="NAME")
     p.add_argument("--db", metavar="FOLDER", help="Blood's store. Two of them at once in one checkout need two")
     p.add_argument("--tag", action="append", default=[])
     p.add_argument("--skip-tag", action="append", default=[])
     p.add_argument("targets", nargs="*")
     a = p.parse_args()
-    sys.exit(blood(a) if a.blood else rust(a))
+    sys.exit(blood(a) if a.blood else ui(a))
 
 
 if __name__ == "__main__":
