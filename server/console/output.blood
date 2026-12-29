@@ -70,7 +70,7 @@ pub fn failed(ctx: Context, e: Failure) -> u8 needs { std.sys.Stdio } {
         std.sys.Stdio.eprintln("$field${safe(e.said)}")
         if !e.details.is_null() { std.sys.Stdio.eprintln(describe(e.details)) }
         if ctx.server != "" { std.sys.Stdio.eprintln("Server  ${safe(ctx.server)}") }
-        for args in ctx.next { std.sys.Stdio.eprintln("Check   ${safe(std.text.join(args, " "))}") }
+        for args in ctx.next { std.sys.Stdio.eprintln("Check   ${printed_command(args)}") }
     }
     exit_code(e)
 }
@@ -128,10 +128,9 @@ pub fn summary(c: Call, ctx: Context, data: std.json.Value) -> str {
     if c.leaf.route == "GET licences.txt" && !c.has("out") {
         return std.text.join(text(data, "text").split("\n").map({ line => safe(line) }), "\n")
     }
-    if c.leaf.route == "local" && data.get_view("lines").is_some() {
-        return std.text.join(rows(at(data, "lines")).map({ line => safe(value_text(line)) }), "\n")
-    }
-    if c.leaf.path.starts_with("settings quality ") && data.get_view("films").is_some() {
+    if c.on("preview") && data.get_view("effects").is_some() { page.push(impact_text(data)) }
+    else if collection(c.leaf.path,data) is .Some(lines) { page.push(lines) }
+    else if c.leaf.path.starts_with("settings quality ") && data.get_view("films").is_some() {
         for key in ["films","tv"] {
             let side = at(data, key)
             let label = if key == "tv" { "TV   " } else { "Films" }
@@ -140,7 +139,7 @@ pub fn summary(c: Call, ctx: Context, data: std.json.Value) -> str {
         page.push(describe(select(data, ["exclude","holds"])))
     } else { page.push(describe(data)) }
     if ctx.revision != "" { page.push("\nRevision  ${safe(ctx.revision)}") }
-    for cmd in ctx.next { page.push("\nCheck     ${safe(std.text.join(cmd, " "))}") }
+    for cmd in ctx.next { page.push("\nCheck     ${printed_command(cmd)}") }
     page
 }
 
