@@ -676,7 +676,7 @@ command('titles remove', 'DELETE titles/:id', 'Remove a title from the library',
     arg(pick('files', ['keep', 'bin', 'delete'], 'Keep videos, move to the bin or delete permanently')),
     field('revision', 'integer', 'Cleanup revision from settings cleanup show, required for bin', { min: 0 }),
   ],
-  review: 'Removes the record. Delete also removes media files.',
+  review: 'Removes the title. Bin moves videos to the library bin. Delete permanently removes them.',
   check: 'titles list',
   example: '14 --files keep --preview',
 })
@@ -699,6 +699,7 @@ command('activity list', 'GET history', 'Search the timeline of operations and i
 command('activity trace', 'GET traces/:id', 'Show timings of calls in a trace', {
   access: 'owner',
   args: [arg(text('id', 'Trace ID'))],
+  example: 'run:1',
 })
 command('blocklist list', 'GET blocklist', 'Search blocked releases by name or reason', {
   options: [words, cursor],
