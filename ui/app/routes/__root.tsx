@@ -1,6 +1,6 @@
 import { createRootRoute, HeadContent, Scripts, Outlet, ClientOnly } from '@tanstack/react-router'
 import { Gate } from '../features/shell'
-import { Empty, Button, Loading } from '../design'
+import { Empty, Button, Startup } from '../design'
 import styles from '../design/styles.css?url'
 import icon from '../../../assets/icon.svg?url'
 import touch from '../../../assets/icon-180.png?url'
@@ -26,15 +26,13 @@ export const Route = createRootRoute({
       </head>
       <body>
         {children}
-        <noscript>
-          Enable JavaScript or <a href="/plain">use basic mode</a>.
-        </noscript>
+        <noscript>Enable JavaScript for the full interface.</noscript>
         <Scripts />
       </body>
     </html>
   ),
   component: () => (
-    <ClientOnly fallback={<Loading />}>
+    <ClientOnly fallback={<Startup />}>
       <Gate>
         <Outlet />
       </Gate>
