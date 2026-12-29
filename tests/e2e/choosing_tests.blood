@@ -191,7 +191,7 @@ test "what the owner says is something else is not deleted by a copy on its way"
         let _ = eventually("the new one to be there as well", 60) { => on_disk(films()).len() == 2 && downloads().len("now") == 0 }
         assert which_file(path) == had
         assert listed(recognition().rows("unclear", "path")) == listed([folder_of(path)])
-        assert listed(news_with("replaced and deleted")) == "[]"
+        assert listed(news_with("superseded")) == "[]"
         let _ = delete("/api/titles/${t.text("id")}?files=delete")
         remove(path)
         look_now()
@@ -238,7 +238,7 @@ test "a repair is suggested and replaces nothing unasked" { provide { TestEnv.Se
     assert s.text("said") == "Repaired version"
     never("a download", 2) { => downloads().all("now") }
     let _ = post("/api/suggestions/${s.text("id")}", "{do: yes}")
-    let _ = eventually("the repaired one to take its place", 40) { => on_disk(films()) == had && which_file(path) != old }
+    let _ = eventually("the repaired one to be filed separately", 40) { => on_disk(films()).len() == 2 && which_file(path) == old }
     assert suggestions().is_empty()
     let _ = refused(404, "POST", "/api/suggestions/${s.text("id")}", "{do: yes}")
 } }
@@ -257,7 +257,7 @@ test "unless the owner said that it may" { provide { TestEnv.Set } {
     let _ = new_post("slow-thunder", "Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-NEW", "{group: NEW, bytes: 6400000000}")
     advance_clock("4h")
     let _ = eventually("the sharper one to be here", 60) { => unit(id, "").text("file/resolution") == "1080p" }
-    let _ = eventually("the other one to be gone", 20) { => on_disk(films()).len() == 1 }
+    let _ = eventually("the other one to stay", 20) { => on_disk(films()).len() == 2 }
     assert suggestions().is_empty()
     // A repair of the very same thing is one as well, and once it is here it is no better than itself.
     let _ = new_post("slow-thunder", "Slow.Thunder.2013.REPACK.1080p.WEB-DL.DDP5.1.H.264-NEW", "{group: NEW, bytes: 6400000000}")
