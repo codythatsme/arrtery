@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react'
-import { QueryClient, useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  type UseQueryResult,
+  type UseMutationResult,
+  QueryClient,
+  useQuery,
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { z } from 'zod'
 import {
   reads,
@@ -7,6 +15,8 @@ import {
   url,
   type Body,
   type Read,
+  type Params,
+  type ArgumentsFor,
   type Write,
   type Result,
   type ResponseOf,
@@ -18,7 +28,7 @@ export function makeClient() {
     defaultOptions: { queries: { staleTime: 15000, retry: false }, mutations: { retry: false, gcTime: 0 } },
   })
 }
-type Params = NonNullable<Parameters<typeof url>[1]>
+type Values = NonNullable<Parameters<typeof url>[1]>
 export class ApiFailure extends Error {
   code: string
   constructor(message: string, code = 'network') {
@@ -64,18 +74,29 @@ async function request(
     throw new ApiFailure('Unexpected response. Reload the app and check the server version.', 'shape')
   return result.data
 }
-export function get<K extends Read>(key: K, params?: Params, signal?: AbortSignal) {
+function get<K extends Read>(key: K, params?: Values, signal?: AbortSignal) {
   return request(reads[key], url(key, params), 'GET', undefined, signal) as Promise<ResponseOf<K>>
 }
-export function send<K extends Write>(key: K, body: Body<K>, params?: Params) {
+export function send<K extends Write>(key: K, body: Body<K>, ...[params]: ArgumentsFor<K>) {
+  return write(key, body, params)
+}
+function write<K extends Write>(key: K, body: Body<K>, params?: Values) {
   const [method, path] = key.split(' ')
   const spec = writes[key]
   return request(spec.result, url(path!, params), method, spec.body.parse(body)) as Promise<Result<K>>
 }
-export function useRead<K extends Read>(key: K, params: Params = {}, enabled = true) {
-  return useQuery({ queryKey: [key, params], queryFn: ({ signal }) => get(key, params, signal), enabled })
+export function useRead<K extends Read>(
+  key: K,
+  ...args: [...ArgumentsFor<K>, enabled?: boolean]
+): UseQueryResult<ResponseOf<K>>
+export function useRead<K extends Read>(key: K, params?: Values, enabled = true) {
+  return useQuery({
+    queryKey: [key, params ?? {}],
+    queryFn: ({ signal }) => get(key, params, signal),
+    enabled,
+  })
 }
-export function usePages<K extends 'titles' | 'news' | 'plays'>(key: K, params: Params = {}) {
+export function usePages<K extends 'titles' | 'news' | 'plays'>(key: K, params?: Params<K>) {
   return useInfiniteQuery({
     queryKey: [key, params, 'pages'],
     queryFn: ({ signal, pageParam }) => get(key, { ...params, after: pageParam }, signal),
@@ -99,11 +120,15 @@ export function useAction<T, V = void>(
 }
 export function useWrite<K extends Write>(
   key: K,
-  params?: Params,
+  ...args: [...ArgumentsFor<K>, success?: (result: Result<K>) => void, refresh?: boolean]
+): UseMutationResult<Result<K>, Error, Body<K>>
+export function useWrite<K extends Write>(
+  key: K,
+  params?: Values,
   success?: (result: Result<K>) => void,
   refresh = true,
 ) {
-  return useAction((body: Body<K>) => send(key, body, params), success, refresh)
+  return useAction((body: Body<K>) => write(key, body, params), success, refresh)
 }
 export function useDebounced(value: string) {
   const [current, set] = useState(value)

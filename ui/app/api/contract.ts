@@ -14,7 +14,7 @@ const connection = z.object({
   begin: z.enum(['usual', 'all', 'new', 'none']).optional(),
   name: text.optional(),
 })
-const importChoice = z.object({
+export const importChoice = z.object({
   ticket: text,
   root: text,
   local: text,
@@ -28,7 +28,7 @@ const importChoice = z.object({
   links: z.array(z.object({ index: z.number(), address: text, key: text, folder: text })),
 })
 export type ImportChoice = z.infer<typeof importChoice>
-const application = z.enum(['sonarr', 'radarr', 'prowlarr'])
+export const application = z.enum(['sonarr', 'radarr', 'prowlarr'])
 const preview = z.discriminatedUnion('action', [
   z.object({ action: z.literal('find'), app: application, address: text.optional() }),
   z.object({ action: z.literal('read'), app: application, address: text, key: text }),
@@ -176,6 +176,30 @@ export type Write = keyof typeof writes
 export type Body<K extends Write> = z.input<(typeof writes)[K]['body']>
 export type Result<K extends Write> = z.output<(typeof writes)[K]['result']>
 export type ResponseOf<K extends Read> = z.output<(typeof reads)[K]>
+type ParametersByEndpoint = {
+  'languages/outlook': { subtitles: string; foreign: boolean }
+  browse: { path: string }
+  titles: { words?: string; kind?: string; sort?: string; status?: string }
+  find: { words: string; kind?: string }
+  'find/:kind/:key': { kind: string; key: string }
+  'units/:id/subtitles': { id: number; language?: string }
+  'plays/totals': { days?: string; who?: string }
+  plays: { who?: string; title?: number }
+  requests: { state: string }
+  'POST connections/door/:ticket': { ticket: string }
+  'DELETE titles/:id': { id: number; files: 'keep' | 'delete' }
+  'DELETE downloads/:id': { id: string; then: 'next' | 'stop' }
+  'POST questions/:id': { id: string }
+  'POST untracked-downloads/:id': { id: string }
+}
+export type Params<K extends Read | Write> = K extends keyof ParametersByEndpoint
+  ? ParametersByEndpoint[K]
+  : K extends `${string}:id${string}`
+    ? { id: number }
+    : Record<string, never>
+export type ArgumentsFor<K extends Read | Write> =
+  {} extends Params<K> ? [params?: Params<K>] : [params: Params<K>]
+
 type Values = Record<string, string | number | boolean | null | undefined>
 export function url(template: string, params: Values = {}) {
   const query = { ...params }
