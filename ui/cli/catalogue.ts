@@ -429,7 +429,7 @@ const tested = [
   pick(
     'begin',
     ['usual', 'all', 'new', 'none'],
-    'Import watchlist items. Choose usual for recent items, new for future ones or none to skip.',
+    'Watchlists only. Choose usual for automatic limits, all for existing items, new for future items or none to ignore your own.',
   ),
 ]
 const connect = {
@@ -787,12 +787,14 @@ command('people approval', 'PUT requesters/:id', 'Change a requester’s approva
   review: 'Always also approves pending requests.',
   check: 'people requesters',
 })
-command('people merge', 'PUT requesters/:id', 'Combine two requester histories', {
+command('people merge', 'PUT requesters/:id', 'Combine two people’s viewing and request histories', {
   args: item,
-  options: [arg(id('into', 'Requester to keep'))],
+  options: [arg(id('into', 'Person to keep'))],
   read: 'requesters',
   action: 'same_as',
-  review: 'Removes the first entry.',
+  review: 'Removes the first entry. Keep the owner if either entry is the owner.',
+  notes: 'Use IDs from people list, people requesters or watching now.',
+  related: ['people list', 'watching now'],
   check: 'people requesters',
   example: '7 --into 9 --preview',
 })

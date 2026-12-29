@@ -170,7 +170,7 @@ Use the exact `name` from [unresolved videos](../contract/title.unsure.json) for
 | `GET /api/requests` | `requests list [--state STATE]` or `requests show ID` | Default to `asked`. Accept `approved`, `declined` and `all`. Omit the wire filter for all or a lookup by ID. Show who asked, scope and likely bytes. |
 | `POST /api/requests/{id}` | `requests approve ID [--only new/latest] [--resolution RES] [--size SIZE]` or `requests decline ID` | Only narrow a whole-show request. Explain which [other requests](../server/store/watchlist.blood) share the approval or changed scope. A declined request can still be approved. |
 | `GET /api/requesters` | `people requesters` | Show IDs, origin, request counts and approval policy. |
-| `PUT /api/requesters/{id}` | `people approval ID ask/always` or `people merge ID --into OTHER` | **Review** for `always`, which includes pending requests, and for merging histories, which removes the first entry. |
+| `PUT /api/requesters/{id}` | `people approval ID ask/always` or `people merge ID --into OTHER` | **Review** for `always`, which includes pending requests, and for merging histories, which removes the first entry. A merge accepts IDs from `people list`, `people requesters` and `watching now`. Use `--into` for the owner when involved. |
 | `GET /api/questions` | `questions list` or `questions show ID` | Include kind, subject, impact, candidates and the valid answers for this question. |
 | `POST /api/questions/{id}` | `questions answer ID CHOICE` | Require one answer valid for the current kind. See below. |
 

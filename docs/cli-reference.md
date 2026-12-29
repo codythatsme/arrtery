@@ -1180,9 +1180,9 @@ Review    May enable queued work, change server trust or import watchlist items.
                             Required
   --name NAME               Display name. Defaults to the current or suggested
                             name.
-  --begin BEGIN             usual, all, new, none · Import watchlist items.
-                            Choose usual for recent items, new for future ones
-                            or none to skip.
+  --begin BEGIN             usual, all, new, none · Watchlists only. Choose
+                            usual for automatic limits, all for existing items,
+                            new for future items or none to ignore your own.
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
   --if-revision REVISION    Require the revision returned by the previous read
@@ -1215,9 +1215,9 @@ Review    May enable queued work, change server trust or import watchlist items.
                             Required
   --name NAME               Display name. Defaults to the current or suggested
                             name.
-  --begin BEGIN             usual, all, new, none · Import watchlist items.
-                            Choose usual for recent items, new for future ones
-                            or none to skip.
+  --begin BEGIN             usual, all, new, none · Watchlists only. Choose
+                            usual for automatic limits, all for existing items,
+                            new for future items or none to ignore your own.
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
   --if-revision REVISION    Require the revision returned by the previous read
@@ -2476,18 +2476,20 @@ Common options
 ```text
 arrtery people merge ID --into INTO [options]
 
-Combine two requester histories
+Combine two people’s viewing and request histories
 Access    Owner session or full key
-Review    Removes the first entry.
+Review    Removes the first entry. Keep the owner if either entry is the owner.
 
   ID                        Item ID · Required
-  --into INTO               Requester to keep · Required
+  --into INTO               Person to keep · Required
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
   --if-revision REVISION    Require the revision returned by the previous read
+Use IDs from people list, people requesters or watching now.
 
 Example   arrtery people merge 7 --into 9 --preview
 Check     arrtery people requesters
+Related   people list, watching now
 
 Common options
   --json                    Emit one JSON result and never prompt

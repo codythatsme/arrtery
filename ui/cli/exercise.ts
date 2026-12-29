@@ -683,16 +683,25 @@ try {
   ])
     await run(path)
   await run('connections show', ['3'])
-  const edit = await run('connections test')
+  await run('connections test')
+  const edit = await run('connections test', ['--id', '4', 'alone=true'])
   if (edit?.test) {
     requested = { test, name: 'Evenings', begin: 'none' }
-    await run('connections set', ['3', '--tested', edit.test.id, '--name', 'Evenings', '--begin', 'none'])
+    await run('connections set', ['4', '--tested', edit.test.id, '--name', 'Evenings', '--begin', 'none'])
     requested = undefined
   }
-  const add = await run('connections test', ['--part', 'sabnzbd'])
+  const add = await run('connections test', ['--part', 'plex.watchlist', '--secret-fd', 'token=0'])
   if (add?.test) {
     requested = { test, name: 'Mornings', begin: 'new' }
-    await run('connections add', ['sabnzbd', '--tested', add.test.id, '--name', 'Mornings', '--begin', 'new'])
+    await run('connections add', [
+      'plex.watchlist',
+      '--tested',
+      add.test.id,
+      '--name',
+      'Mornings',
+      '--begin',
+      'new',
+    ])
     requested = undefined
   }
   const consent = await run('connections sign-in')
