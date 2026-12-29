@@ -237,22 +237,26 @@ fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Ho
     say("Service removed. The data folder and your library were kept.")
     0
 }
-fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
+
+@derive(std.Json)
+struct ServiceState { file: str, installed: bool, running: Option<bool> = .None }
+
+fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> ServiceState needs { std.sys.Host, native.C } fails { StartupError } {
     let m = service_manager()
     let me = whoever_asks(env)?
     let w = ServiceUser { program: "", home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() }
     let file = "${f.root ?? ""}${file_of(m, w)}"
     if !(std.sys.Fs.exists(file) ?? false) {
         say("Not installed. Install: ${if m == .Systemd { "sudo " } else { "" }}${quoted(myself())} service install")
-        return 1
+        return ServiceState { file, installed:false }
     }
     say("Installed: $file")
-    if f.root is .Some(_) { return 0 }
+    if f.root is .Some(_) { return ServiceState { file, installed:true } }
     let argv: Vec<str> = if m == .Systemd { ["systemctl", "is-active", "arrtery.service"] } else { ["launchctl", "print", "gui/${w.id}/arrtery"] }
     let (code, out) = run_quietly(argv, 60_000)
     let runs = code == 0 && (m == .Systemd || out.contains("state = running"))
     say(if runs { "Running" } else { "Not running. Logs: ${if m == .Systemd { "journalctl -u arrtery -n 50" } else { "tail -n 50 ${quoted(agent_log(w))}" }}" })
-    if runs { 0 } else { 1 }
+    ServiceState { file, installed:true, running:.Some(runs) }
 }
 
 fn show_plan(p: ServicePlan, verb: str, f: ServiceFlags) needs { std.sys.Stdio } {
