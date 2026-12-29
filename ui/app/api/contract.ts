@@ -18,6 +18,7 @@ export const importChoice = z.object({
   ticket: text,
   root: text,
   local: text,
+  history: flag.optional(),
   tracking: flag,
   quality: flag,
   upcoming: flag,
@@ -32,7 +33,13 @@ export type ImportChoice = z.infer<typeof importChoice>
 export const application = z.enum(['sonarr', 'radarr', 'prowlarr'])
 const preview = z.discriminatedUnion('action', [
   z.object({ action: z.literal('find'), app: application, address: text.optional() }),
-  z.object({ action: z.literal('read'), app: application, address: text, key: text }),
+  z.object({
+    action: z.literal('read'),
+    app: application,
+    address: text,
+    key: text,
+    history: flag.optional(),
+  }),
   z.object({ action: z.literal('poll'), ticket: text }),
   z.object({ action: z.literal('discard'), ticket: text.optional() }),
   z.object({ action: z.literal('apply'), choices: z.array(importChoice) }),
@@ -89,6 +96,7 @@ export const reads = {
   'titles/:id': s.TitleDetail,
   'units/:id/offers': s.Offers,
   'units/:id/subtitles': s.Subtitles,
+  'traces/:id': s.TraceAnswer,
   downloads: s.Downloads,
   'untracked-downloads': s.UntrackedDownloads,
   suggestions: s.Suggestions,
@@ -206,6 +214,7 @@ type ParametersByEndpoint = {
     limit?: number
   }
   plays: { who?: string; title?: number }
+  'traces/:id': { id: string }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }
   'DELETE titles/:id': { id: number; files: 'keep' | 'delete' }

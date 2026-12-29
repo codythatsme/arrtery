@@ -978,6 +978,41 @@ export const ImportPreview = z.object({
   links: z.array(ImportLink),
   notifications: z.array(ImportNotification),
   omissions: z.array(ImportOmission),
+  history: z
+    .object({
+      total: z.number(),
+      ready: z.number(),
+      skipped: z.number(),
+      duplicates: z.number(),
+      older: z.number(),
+      first: z.number(),
+      last: z.number(),
+      failures: z.number(),
+      message: z.string(),
+    })
+    .nullable(),
   conflicts: z.number(),
 })
 export type ImportPreview = z.infer<typeof ImportPreview>
+
+const TimedCall = z.object({
+  offset_ms: z.number(),
+  duration_ms: z.number(),
+  method: z.string(),
+  status: z.number().nullable(),
+  cause: z.string(),
+})
+export const TraceAnswer = z.object({
+  trace: z
+    .object({
+      id: z.string(),
+      connection: z.number(),
+      attempt: z.number(),
+      previous: z.string(),
+      cause: z.string(),
+      retry_at: z.number().nullable(),
+      calls: z.array(TimedCall),
+      omitted: z.number(),
+    })
+    .nullable(),
+})

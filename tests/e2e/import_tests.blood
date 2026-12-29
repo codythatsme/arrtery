@@ -174,3 +174,41 @@ test "notification import saves only reviewed paused destinations, never sends a
     if db_number(sql"SELECT count(*) FROM subscription") != 0 || !asked("hook", "").is_empty() { wrong("Imported destinations went live") }
     no_strangers()
 } }
+
+fn activity_preview(app: str) -> Json needs { Effects } {
+    let ticket = post(IMPORT_PATH, "{action: read, app: $app, address: '${mock_address()}/setup-source/$app', key: mock-preview, history: true}").text("ticket")
+    let ask = "{action: poll, ticket: '$ticket'}"
+    let _ = eventually("read both pages of $app history", 30) { => post(IMPORT_PATH, ask).text("state") != "reading" }
+    let p = post(IMPORT_PATH, ask)
+    if p.num("history/total") != 206 || p.num("history/ready") != 203 || p.num("history/duplicates") != 1 || p.num("history/skipped") != 2 || p.num("history/failures") != 1 { wrong("Unexpected activity preview for $app") }
+    if p.encode().contains("private-") { wrong("The preview exposed source details") }
+    p
+}
+
+test "activity history is optional, paged, silent and linked only to known titles" { provide { TestEnv.Set } {
+    arrtery()
+    let _ = refused(401, "GET", "/api/history", "")
+    owner()
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = choose_folders()
+    let unreviewed = import_choice(read_setup_preview("sonarr"), "", "[]").replace("tracking: true", "history: true, tracking: false")
+    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [$unreviewed]}")
+    let a = import_choice(activity_preview("sonarr"), tv(), "[]").replace("tracking: true", "history: true, tracking: false")
+    let b = import_choice(activity_preview("radarr"), "", "[]").replace("tracking: true", "history: true, tracking: false")
+    if !get("/api/history?source=sonarr").all("events").is_empty() { wrong("Preview saved events") }
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$a, $b]}")
+    let show = title("The Moth Department")
+    if show.text("monitor") != "none" || titles("").len() != 1 { wrong("History changed tracking or added a film") }
+    let failed = get("/api/history?source=sonarr&outcome=failure&q=moth")
+    if failed.num("events/0/title") != show.num("id") || !failed.is("events/0/historical") || failed.text("events/0/job") != "sonarr:201" { wrong("Lost the source, job or title association") }
+    let next = get("/api/history?source=radarr&limit=200").text("next")
+    if next == "" || get("/api/history?source=radarr&before=$next").all("events").len() != 3 { wrong("Activity paging lost events with equal timestamps") }
+    let again = import_choice(activity_preview("radarr"), "", "[]").replace("tracking: true", "history: true, tracking: false")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$again]}")
+    Server.restart()
+    let old = get("/api/history?source=radarr&outcome=failure")
+    if old.all("events").len() != 1 || old.is("events/0/title") || old.encode().contains("private-") || old.num("events/0/at") != 1_586_682_000 { wrong("Expected one redacted event at its original time without a local title") }
+    if !get("/api/downloads").all("now").is_empty() || get("/api/news").encode().contains("Download failed") { wrong("Replayed old failures") }
+    for a in asked("setup-source", "") { if a.text("method") != "GET" { wrong("Import wrote to its source") } }
+    no_strangers()
+} }

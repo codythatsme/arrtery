@@ -216,7 +216,7 @@ async function review({ goto, shoot, page }, prefix) {
     await goto(route)
     await shoot(prefix + '-' + (route.replaceAll('/', '-') || 'overview'))
   }
-  for (const tab of ['Untracked', 'Upgrades', 'History']) {
+  for (const tab of ['Downloads', 'Untracked', 'Upgrades']) {
     await goto('activity')
     await page.getByRole('tab', { name: tab }).click()
     await shoot(prefix + '-' + tab)
@@ -225,6 +225,80 @@ async function review({ goto, shoot, page }, prefix) {
   await page.getByRole('button', { name: 'Edit tags' }).click()
   await page.getByRole('checkbox', { name: 'Family' }).waitFor()
   await shoot(prefix + '-title-tags')
+}
+async function reviewActivity({ goto, page, shoot, button, see, fill, loc }, prefix) {
+  await page.clock.install()
+  await goto('activity')
+  await see('Queued with downloader · Salt and Satellites')
+  await shoot(prefix + '-timeline')
+  await button(/Send to downloader.*attempt 2/)
+  await see(/POST 503/)
+  await shoot(prefix + '-calls')
+  await page.route(
+    '**/api/history?limit=40',
+    async (route) => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.events.unshift({ ...data.events[0], id: 47, said: 'Another attempt' })
+      await route.fulfill({ response, json: data })
+    },
+    { times: 1 },
+  )
+  await page.clock.fastForward(16000)
+  await see('Show new activity')
+  assert.equal(await page.getByText('Another attempt').count(), 0)
+  await see(/POST 503/)
+  await button('Show new activity')
+  await see('Another attempt')
+  await button('Previous attempt')
+  await see(/Call details have expired/)
+  await button('Clear filters')
+  await button('Older events')
+  await see('Page 2')
+  await button('Back to latest')
+  await fill('Search activity', 'no matching record')
+  await see('No matching activity')
+  await button('Clear filters')
+  await button('Filters')
+  await loc('combobox', /Source/).selectOption('sonarr')
+  await see('Renamed file · Series #9 · The Lantern Keepers')
+  await loc('button', /Send to downloader/).waitFor({ state: 'hidden' })
+  await shoot(prefix + '-activity-filters')
+  await goto('activity?event=46')
+  await see(/POST 503/)
+  await button('Job · download:7')
+  await see('Queued with downloader · Salt and Satellites')
+  await loc('button', /Renamed file/).waitFor({ state: 'hidden' })
+  assert.equal(new URL(page.url()).searchParams.get('job'), 'download:7')
+  await page.goBack()
+  await see(/POST 503/)
+  await loc('tab', 'Downloads').click()
+  await see('Cancel download')
+  await shoot(prefix + '-activity-downloads')
+  await page.route('**/api/history?limit=40', (route) => route.abort(), { times: 1 })
+  await goto('activity')
+  await see(/Cannot reach arrtery/)
+  await button('Try again')
+  await see('Queued with downloader · Salt and Satellites')
+  await goto('title/12')
+  await shoot(prefix + '-activity-title')
+  await loc('link', 'View activity').click()
+  await see('Download imported · The Lantern Keepers')
+  assert.equal(new URL(page.url()).searchParams.get('title'), '12')
+}
+async function reviewActivityImport({ page, create, fill, button, see, shoot }, prefix) {
+  await create()
+  await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await page.getByLabel(/Preview activity history/).check()
+  await button('Read preview')
+  await see('Sonarr preview')
+  await page.getByText('Sonarr preview').scrollIntoViewIfNeeded()
+  await page.getByLabel('Import activity from all folders').check()
+  await page.getByRole('combobox', { name: /Original folder/ }).selectOption('')
+  assert.ok(await page.getByRole('button', { name: 'Apply import' }).isEnabled())
+  await shoot(prefix + '-activity-import', { fullPage: true })
 }
 async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, prefix) {
   await see('Recently added')
@@ -401,6 +475,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await fill('Filter by title', 'moth')
   await loc('link', /The Moth Department/).waitFor()
   await goto('activity')
+  await loc('tab', 'Downloads').click()
   await confirm('Cancel download', section('The Lantern Keepers'))
   await page.getByText(/The.Lantern.Keepers.S02E05/).waitFor({ state: 'hidden' })
   await goto('requests')
@@ -604,8 +679,11 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
   await fill('Server address', 'http://media.example')
   await fill('Source API key', 'example')
+  await page.getByLabel(/Preview activity history/).check()
   await button('Read preview')
   await see('Sonarr preview')
+  assert.equal(await page.getByLabel('Import activity from all folders').isChecked(), false)
+  await page.getByLabel('Import activity from all folders').check()
   await page.getByText(/Harbour Lights ·/).click()
   await see(/1 with tags/)
   await see('Tags will transfer with this title.')
@@ -621,6 +699,7 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await page.getByText(/Harbour Lights ·/).click()
   assert.ok(await page.getByLabel('Request missing releases').isChecked())
   assert.ok(await destination.isChecked())
+  assert.ok(await page.getByLabel('Import activity from all folders').isChecked())
   assert.equal(await page.getByLabel('Source API key').inputValue(), '')
   assert.equal(await page.getByLabel('Override address').inputValue(), '')
   assert.equal(await page.getByLabel('Replacement credential').inputValue(), '')
@@ -691,13 +770,30 @@ try {
   } else {
     for (const name of args.length
       ? args
-      : ['examples', 'tags', 'setup', 'interrupted', 'basic', 'sheets', 'seasons', 'screens', 'design']) {
-      if (name === 'screens' || name === 'design' || name === 'seasons') {
-        const capture = { design: reviewDesign, screens: review, seasons }[name]
+      : [
+          'examples',
+          'tags',
+          'setup',
+          'interrupted',
+          'basic',
+          'sheets',
+          'seasons',
+          'screens',
+          'design',
+          'activity',
+        ]) {
+      if (name === 'activity' || name === 'screens' || name === 'design' || name === 'seasons') {
+        const capture = { design: reviewDesign, screens: review, seasons, activity: reviewActivity }[name]
         for (const [device, viewport] of Object.entries({ desktop, phone }))
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme
             await visit(prefix, (p) => capture(p, prefix), { viewport, colorScheme })
+            if (name === 'activity')
+              await visit(prefix + '-import', (p) => reviewActivityImport(p, prefix), {
+                viewport,
+                colorScheme,
+                fresh: true,
+              })
           }
       } else {
         assert.ok(Object.hasOwn(examplesOnly, name), name)

@@ -2,12 +2,12 @@
 namespace app
 
 const IMPORT: u32 = 89
-struct ImportJob { ticket: str, source: SourceApp, find: bool }
+struct ImportJob { ticket: str, source: SourceApp, find: bool, history: bool }
 struct ImportSlot { ticket: str, session: i64, app: str, expires: u64, data: Imported }
 
 shareable service Imports {
     fn begin(ticket: str, session: i64, app: str, now: u64)
-    fn progress(ticket: str, count: u64, total: u64, now: u64) -> bool
+    fn progress(ticket: str, message: str, now: u64) -> bool
     fn finish(ticket: str, data: Imported)
     fn read(ticket: str, session: i64, now: u64) -> Option<ImportSlot>
     fn discard(ticket: str, session: i64)
@@ -25,12 +25,12 @@ layer Imports.Kept: Imports {
             all.push(ImportSlot { ticket: ticket.clone(), session, app: app.clone(), expires: now + 3600, data: Imported { preview: ImportPreview { state: "reading", ticket: ticket.clone() } } })
         }
     }
-    fn progress(ticket: str, count: u64, total: u64, now: u64) -> bool {
+    fn progress(ticket: str, message: str, now: u64) -> bool {
         slots.with { mut all =>
             let active = false
             for x in mut all {
                 if x.ticket == ticket && x.expires > now {
-                    x.data.preview.message = "Reading title ${count + 1} of $total"
+                    x.data.preview.message = message.clone()
                     active = true
                 }
             }
@@ -56,7 +56,7 @@ layer Imports.Kept: Imports {
     fn expire(now: u64) { slots.with { mut all => all.retain({ s => s.expires > now }) } }
 }
 
-fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports, Now, arrtery.Web } {
+fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports, Now, arrtery.Web, std.sys.Clock } {
     loop {
         Imports.expire(Now.running())
         let job = match queue.recv_timeout(30_000_000_000) {
@@ -64,11 +64,17 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
             .Err(.Timeout) => continue
             _ => break
         }
-        if !Imports.progress(job.ticket, 0, 1, Now.running()) { continue }
+        if !Imports.progress(job.ticket, "Reading preview", Now.running()) { continue }
         let data = if job.find { discover(job.source.app, job.source.address, mock) } else if !mock.is_empty() && !job.source.address.starts_with("$mock/") {
             Imported { preview: ImportPreview { state: "failed", message: "Development imports use the mock server." } }
         } else {
             read_import(job.source, job.ticket) catch { e => Imported { preview: ImportPreview { state: "failed", message: e.said.clone() } } }
+        }
+        if job.history && data.preview.state == "ready" {
+            data.history = provide { TimeLimited(std.sys.Clock.now() + 60_000_000_000) } {
+                read_history(job.source, job.ticket) ?? HistoryRead { preview: HistoryPreview { message: history_unavailable().said } }
+            }
+            data.preview.history = .Some(data.history.preview.clone())
         }
         Imports.finish(job.ticket, data)
     }
@@ -81,11 +87,13 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
     key: Option<str>
     ticket: Option<str>
     choices: Option<Vec<ImportChoice>>
+    history: Option<bool>
 }
 @derive(std.Json) struct ImportChoice {
     ticket: str
     root: str
     local: str
+    history: Option<bool>
     tracking: bool
     upcoming: bool
     quality: bool
@@ -129,7 +137,8 @@ fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Chan
     let next = random_text(18)?
     Imports.begin(next, session, app, Now.running())
     let source = SourceApp { app, address, key: if find { "" } else { key } }
-    if queue.try_send(ImportJob { ticket: next.clone(), source, find }) is .Err(_) {
+    let history = !find && source.app != "prowlarr" && input.history == .Some(true)
+    if queue.try_send(ImportJob { ticket: next.clone(), source, find, history }) is .Err(_) {
         Imports.discard(next, session)
         fail bad("", "Another preview is running. Try again shortly.")
     }
@@ -143,11 +152,13 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
     let links: Vec<store.ImportConnection> = []
     let roots: Vec<arrtery.Pair> = []
     let apps: Vec<str> = []
+    let activity: Vec<store.ImportedEvent> = []
     let q = store.quality()?
     for choice in choices {
         let slot = preview_of(choice.ticket, session)?
         if slot.data.preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
         apps.push(slot.app.clone())
+        if choice.history == .Some(true) { activity.append_move(historical_events(slot)?) }
         if !choice.root.is_empty() {
             if !slot.data.preview.roots.contains(choice.root) { fail bad("root", "Choose the original folder.") }
             let kind = if slot.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
@@ -206,7 +217,7 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
             links.push(link)
         }
     }
-    let skipped = store.import_setup(titles, links, roots, Now.seconds())? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
+    let skipped = store.import_setup(titles, links, roots, Now.seconds(), activity)? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
     Imports.discard("", session)
     LibrarySignals.wake(.Reader)
     LibrarySignals.wake(.Painter)
