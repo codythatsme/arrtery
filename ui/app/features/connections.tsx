@@ -24,6 +24,7 @@ import {
 } from '../design'
 import { Credit, External } from '../design/layout'
 import { bytes } from './media'
+import { NotificationEvents, usualEvents } from './notification-events'
 export const roles: Record<Role, string> = {
   media_server: 'Media server',
   source: 'Search sites',
@@ -56,6 +57,7 @@ export function Connections({ role }: { role?: Role }) {
                         {list.map((c, index) => {
                           const part = available.find((p) => p.id === c.part)
                           const detail = [
+                            c.role === 'notifier' && c.settings.paused === 'true' && 'Paused',
                             part?.name !== c.name && part?.name,
                             typeof c.settings.address === 'string' && c.settings.address,
                           ]
@@ -111,7 +113,10 @@ export function Connections({ role }: { role?: Role }) {
                             .filter((p) => key !== 'catalogue' || !list.some((c) => c.part === p.id))
                             .map((part) => (
                               <Button key={part.id} disabled={!!part.not_yet} onClick={() => set({ part })}>
-                                Add {part.name}
+                                Add{' '}
+                                {part.role === 'notifier' && available.length === 1
+                                  ? 'destination'
+                                  : part.name}
                               </Button>
                             ))}
                         </Row>
@@ -130,7 +135,10 @@ export function Connections({ role }: { role?: Role }) {
                 })}
               {editing && (
                 <Modal
-                  title={(editing.connection ? 'Edit ' : 'Add ') + editing.part.name}
+                  title={
+                    (editing.connection ? 'Edit ' : 'Add ') +
+                    (editing.part.role === 'notifier' ? 'destination' : editing.part.name)
+                  }
                   open
                   onOpenChange={() => set(undefined)}
                 >
@@ -158,8 +166,13 @@ export function ConnectionForm({
   connection?: Connection
   done: () => void
 }) {
-  const [fields, setFields] = useState(() => values(c?.settings)),
+  const notifier = part.role === 'notifier'
+  const [fields, setFields] = useState<Record<string, string>>(() => ({
+      ...(notifier ? { events: usualEvents } : {}),
+      ...values(c?.settings),
+    })),
     [name, setName] = useState(c?.name ?? '')
+  const [clear, setClear] = useState<string[]>([])
   const [count, resize] = useState(() =>
     Math.max(1, ...Object.keys(c?.settings ?? {}).map((k) => Number(k.split('.')[1]) || 1)),
   )
@@ -208,9 +221,18 @@ export function ConnectionForm({
     }
   }, [ticket, passed])
   function change(k: string, v: string) {
-    test.reset()
+    if (!notifier || (k !== 'paused' && k !== 'events')) test.reset()
+    setClear(clear.filter((item) => item !== k))
     setFields({ ...fields, [k]: v })
   }
+  const custom = fields.kind === 'other'
+  const examples: Record<string, string> = {
+    headers: '{"X-Channel":"films"}',
+    body: '{"text":"{{title}} — {{message}}"}',
+  }
+  const empty = notifier && !fields.events
+  const pauseOnly =
+    notifier && c && fields.paused === 'true' && !fields.address && Boolean(c.settings.address)
   const settings = Object.fromEntries(
     Object.entries(fields).filter(
       ([k, v]) => v !== '' && (!k.includes('.') || Number(k.split('.')[1]) <= count),
@@ -219,7 +241,7 @@ export function ConnectionForm({
   const body = {
     part: part.id,
     name: name || undefined,
-    settings,
+    settings: { ...settings, ...Object.fromEntries(clear.map((k) => [k, null])) },
     ticket: passed ? ticket : undefined,
     begin,
   }
@@ -259,7 +281,7 @@ export function ConnectionForm({
         error={save.error}
         pending={save.isPending}
         action={c ? 'Save connection' : 'Connect'}
-        disabled={!test.data?.ok || (!!test.data.list?.ask && !begin)}
+        disabled={empty || (!pauseOnly && !test.data?.ok) || (!!test.data?.list?.ask && !begin)}
         submit={() => save.mutate(body)}
       >
         <Field label="Display name" value={name} onValue={setName} placeholder={part.name} />
@@ -276,6 +298,25 @@ export function ConnectionForm({
                 const k = f.key + (i ? '.' + (i + 1) : ''),
                   v = fields[k] ?? ''
                 const stored = typeof c?.settings[k] === 'object' || typeof passed?.settings?.[k] === 'object'
+                if (f.input === 'events') {
+                  return (
+                    <NotificationEvents
+                      key={k}
+                      options={f.options}
+                      value={v}
+                      change={(text) => change(k, text)}
+                    />
+                  )
+                }
+                if (notifier && (k === 'headers' || k === 'body') && !custom && !stored && !v) return null
+                if (
+                  notifier &&
+                  k === 'key' &&
+                  (fields.kind === 'discord' || fields.kind === 'slack') &&
+                  !stored &&
+                  !v
+                )
+                  return null
                 if (f.input === 'switch')
                   return (
                     <Toggle
@@ -291,23 +332,58 @@ export function ConnectionForm({
                     <Select
                       key={k}
                       label={f.label}
-                      value={v}
+                      value={notifier && k === 'kind' && v === 'auto' ? '' : v}
                       onValue={(v) => change(k, v)}
-                      options={[['', 'Default'], ...f.options.map((o) => [o.id, o.label] as const)]}
+                      options={
+                        notifier && k === 'kind'
+                          ? [
+                              ['', 'Detect from address'],
+                              ...f.options
+                                .filter((o) => o.id !== 'auto')
+                                .map((o) => [o.id, o.label] as const),
+                            ]
+                          : [['', 'Default'], ...f.options.map((o) => [o.id, o.label] as const)]
+                      }
                     />
                   )
-                return (
+                const input = (
                   <Field
                     key={k}
                     label={f.label}
-                    hint={f.help}
-                    required={f.needed && !stored}
-                    placeholder={stored ? 'Saved · leave blank to keep' : c?.found[k]}
+                    hint={
+                      notifier && custom && k === 'address'
+                        ? 'Full URL for a JSON POST. Redirects are blocked.'
+                        : f.help
+                    }
+                    required={(f.needed || (notifier && k === 'key' && fields.kind === 'gotify')) && !stored}
+                    placeholder={
+                      clear.includes(k)
+                        ? 'Will be removed'
+                        : stored
+                          ? 'Saved · leave blank to keep'
+                          : notifier
+                            ? examples[k]
+                            : c?.found[k]
+                    }
                     type={f.input === 'secret' ? 'password' : f.input === 'number' ? 'number' : 'text'}
                     autoComplete={f.input === 'secret' ? 'new-password' : 'off'}
                     value={v}
                     onValue={(v) => change(k, v)}
                   />
+                )
+                if (!notifier || !stored || f.needed || v) return input
+                return (
+                  <Stack key={k} gap="sm">
+                    {input}
+                    <Toggle
+                      label={'Remove saved ' + f.label.toLowerCase()}
+                      checked={clear.includes(k)}
+                      onChange={(on) => {
+                        test.reset()
+                        setClear(on ? [...clear, k] : clear.filter((item) => item !== k))
+                      }}
+                    />
+                  </Stack>
                 )
               })}
           </Stack>
@@ -349,9 +425,12 @@ export function ConnectionForm({
             ]}
           />
         )}
+        {notifier && (
+          <Muted>Testing sends one message, even if paused. Dry run only checks the settings.</Muted>
+        )}
         <Row>
-          <Button busy={test.isPending} onClick={() => test.mutate({ ...body, id: c?.id })}>
-            Test connection
+          <Button disabled={empty} busy={test.isPending} onClick={() => test.mutate({ ...body, id: c?.id })}>
+            {notifier ? 'Send test message' : 'Test connection'}
           </Button>
         </Row>
         <ErrorNote error={test.error} />

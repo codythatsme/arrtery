@@ -26,7 +26,10 @@ pub fn parts_with(keys: KeySet) -> Vec<arrtery.Part> {
     // Nor is what somebody calls our folders.
     for p in mut all {
         match p.role {
-            .Notifier => p.settings.push(what_to_tell())
+            .Notifier => {
+                p.settings.push(what_to_tell())
+                p.settings.push(arrtery.Setting { key: "paused", label: "Pause notifications", input: .Switch, help: "Events while paused won’t be sent later." })
+            }
             .MediaServer => p.settings.append_move(move folders_there(p.name))
             _ => {}
         }
@@ -405,4 +408,11 @@ fn config_as(part: str, settings: Map<str, str>, home: str, me: str) -> arrtery.
 pub fn me() -> str needs { native.Db, std.sys.Random } fails { native.DbError, ApiError } {
     if store.setting("me")? is .Some(m) { return m }
     store.set_once("me", std.enc.hex_str(random_bytes(5)?))?
+}
+
+/// Validate settings before saving and in dry run. No message leaves here.
+fn check_notification(part: str, settings: Map<str, str>) fails { ApiError } {
+    if part == "webhook" {
+        webhook.validate(settings) catch { problem => fail bad("settings", problem.said) }
+    }
 }

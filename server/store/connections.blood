@@ -31,9 +31,13 @@ pub fn connection(id: u64) -> Option<SavedConnection> needs { native.Db } fails 
 }
 
 /// A new one goes last.
-pub fn connect(part: str, name: str, settings: Map<str, str>, now: u64) -> u64 needs { native.Db } fails { native.DbError } {
+pub fn connect(part: str, name: str, settings: Map<str, str>, now: u64, notify: bool = false) -> u64 needs { native.Db } fails { native.DbError } {
     let text = std.json.encode(settings)
-    native.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT $part, $name, $text, coalesce(max(place), 0) + 1, $now FROM connection")?.id.to_u64()
+    native.write { mut tx =>
+        let id = tx.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT $part, $name, $text, coalesce(max(place), 0) + 1, $now FROM connection")?.id.to_u64()
+        if notify { subscribe(mut tx, id, settings)? }
+        id
+    }?
 }
 /// The same for a watchlist. Its first look must not come before the owner's word about what is on it.
 pub fn connect_list(part: str, name: str, settings: Map<str, str>, how: core.WatchlistStart, now: u64) -> u64 needs { native.Db } fails { native.DbError } {
@@ -46,9 +50,12 @@ pub fn connect_list(part: str, name: str, settings: Map<str, str>, how: core.Wat
 }
 /// What was wrong with it before says nothing about how it is now. Files that a media server had not noticed are told anew:
 /// perhaps it was told of them by names it does not know.
-pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64) needs { native.Db } fails { native.DbError } {
+pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64, notify: bool = false) needs { native.Db } fails { native.DbError } {
     let text = std.json.encode(settings)
     let _ = native.write { mut tx =>
+        if notify && tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM connection WHERE id = $id AND settings <> $text)")? {
+            subscribe(mut tx, id, settings)?
+        }
         tx.run(sql"UPDATE connection SET name = $name, settings = $text, cause = '', said = '', until = 0, since = $now, hints = '[]' WHERE id = $id")?
         tx.run(sql"DELETE FROM server_notice WHERE server = $id AND done = 0")?
         // Whoever saves it again wants it looked at again, what it calls our folders included.

@@ -613,11 +613,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         was = next((c for c in w.connected if bits and str(c["id"]) == bits[0]), None)
         part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
         secret = {s["key"] for s in part["settings"] if s["input"] == "secret"}
-        settings = {k: {"set": True} if k in secret else v for k, v in ask["settings"].items()}
+        settings = {k: {"set": True} if k in secret else v for k, v in ask["settings"].items() if v is not None}
         if ask.get("ticket"):
             settings["token"] = {"set": True}
         if was:
-            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret}, **settings}, problem=None, name=ask.get("name") or was["name"])
+            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret and k not in ask["settings"]}, **settings}, problem=None, name=ask.get("name") or was["name"])
             return self.json(was)
         new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": ask.get("name") or part["name"], "role": part["role"], "settings": settings, "problem": None, "hints": [], "found": {}, "list": None}
         w.connected.append(new)

@@ -304,15 +304,15 @@ fn all_told_of(all: Vec<Json>) -> bool needs { Effects } {
 
 // ---- messages
 
-const NEEDS_YOU: str = "problems"
-const IS_READY: str = "ready"
+const NEEDS_YOU: str = "connection.problem,folder.problem,question.raised"
+const IS_READY: str = "request.ready"
 
 /// Somebody who is told, about everything or about `what` alone. It hears of what comes from now on, so this waits until it listens.
 fn messenger(name: str, what: str) needs { Effects } {
     let settings = json("{address: ${quoted("${mock_address()}/hook/$name")}, kind: other}")
-    if what != "" { settings = settings.with("{tell: ${quoted(what)}}") }
+    if what != "" { settings = settings.with("{events: ${quoted(what)}}") }
     let _ = post("/api/connections", "{part: webhook, name: $name, settings: ${settings.encode()}}")
-    let _ = eventually("$name to listen", 20) { => db_number(sql"SELECT count(*) FROM notified n JOIN connection c ON c.id = n.connection WHERE c.name = $name") > 0 }
+    let _ = eventually("$name to listen", 20) { => db_number(sql"SELECT count(*) FROM subscription n JOIN connection c ON c.id = n.connection WHERE c.name = $name") > 0 }
 }
 /// What it was told, and took.
 fn told_to(name: str) -> Vec<Json> needs { Effects } {
@@ -380,4 +380,24 @@ test "arrtery needs somebody and the messenger was away" { provide { TestEnv.Set
     assert m.text("words").contains("Plex rejects this token")
     advance_clock("3h")
     never("it to be said twice", 2) { => told_to("needs").len() > 1 }
+} }
+
+test "notification testing and history require the owner and respect dry run" { provide { TestEnv.Set } {
+    library()
+    let script = with_key(post("/api/keys", "{name: Client}").text("key"))
+    let body = "{part: webhook, settings: {address: '${mock_address()}/hook/test', kind: other, events: 'request.created,import.failed'}}"
+    let _ = script.refused(403, "GET", "/api/history", "")
+    for path in ["/api/connections", "/api/connections/try"] { let _ = script.refused(403, "POST", path, body) }
+    let _ = refused(400, "GET", "/api/history?before=broken", "")
+    let _ = refused(400, "GET", "/api/history?limit=201", "")
+    let _ = put("/api/dry-run", "{only: true}")
+    if !post("/api/connections/try", body).is("ok") || !asked("hook", "").is_empty() { wrong("Dry run sent a test") }
+    let _ = put("/api/dry-run", "{only: false}")
+    if !post("/api/connections/try", body).is("ok") || told_to("test").len() != 1 || told_to("test")[0].text("event") != "test" { wrong("A test should send a single sample") }
+    let saved = post("/api/connections", body)
+    if !saved.is("settings/address/set") || saved.encode().contains("/hook/test") { wrong("Exposed address") }
+    let id = saved.num("id")
+    let _ = script.refused(403, "DELETE", "/api/connections/$id", "")
+    let _ = script.refused(403, "POST", "/api/connections/order", "{ids: [$id]}")
+    no_strangers()
 } }

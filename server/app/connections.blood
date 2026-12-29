@@ -37,7 +37,7 @@ fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
         .Secret => ("secret", [])
         .Number => ("number", [])
         .Switch => ("switch", [])
-        .Choice { options } => ("choice", options.map({ o => OptionSaid { id: o.id.clone(), label: o.label.clone() } }))
+        .Choice { options } => (if s.key == EVENTS_SETTING { "events" } else { "choice" }, options.map({ o => OptionSaid { id: o.id.clone(), label: o.label.clone() } }))
     }
     SettingSaid { key: s.key.clone(), label: s.label.clone(), help: s.help.clone(), input, needed: s.needed, options, each: s.each }
 }
@@ -110,11 +110,12 @@ fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { nat
 struct ConnectionInput { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str, begin: Option<core.WatchlistStart> = .None }
 
 /// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
-fn read_typed(req: http.Request, of: Option<u64>) -> ConnectionInput needs { native.Db, PendingSignIns, Now, BundledKeys } fails { native.DbError, ApiError } {
+fn read_typed(req: http.Request, of: Option<u64>, owner: bool) -> ConnectionInput needs { native.Db, PendingSignIns, Now, BundledKeys } fails { native.DbError, ApiError } {
     let v = body_of<std.json.Value>(req)?
     if !v.is_object() { fail bad("", "Invalid request") }
     let part_id = (v.get_view("part") ?? { fail bad("part", "\"part\" is required") }).as_str() ?? ""
     let part = parts_with(KeySet { tmdb: BundledKeys.tmdb(), opensubtitles: BundledKeys.opensubtitles() }).find({ p => p.id == part_id }) ?? { fail bad("part", "arrtery knows nothing called \"$part_id\".") }
+    if part.role is .Notifier && !owner { fail ApiError { status: 403, code: "owner", said: "Sign in to manage notifications." } }
     let id = of
     if id is .None && v.get_view("id") is .Some(x) && !x.is_null() { id = .Some(x.as_u64() ?? { fail bad("id", "Not a number") }) }
     let kept: Option<Map<str, str>> = .None
@@ -186,7 +187,7 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
             .Text | .Secret => true
             .Number => (try std.num.parse_f64(text)) is .Ok(n) && std.f64.is_finite(n)
             .Switch => text == "true" || text == "false"
-            .Choice { options } => options.any({ o => o.id == text })
+            .Choice { options } => if s.key == EVENTS_SETTING { valid_events(text, options) } else { options.any({ o => o.id == text }) }
         }
         if !fits_input { fail bad(b.key, "${s.label} is not valid") }
         if s.key == "port" && s.input is .Number && !(whole_number(text) >= 1 && whole_number(text) <= 65_535) { fail bad(b.key, "A port is a number from 1 to 65535.") }
@@ -199,6 +200,14 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
             fail ApiError { status: 400, code: "say_again", said: "New “$label”: enter “${b.of.label}” again", field: b.key.clone() }
         }
     } }
+    if part.role is .Notifier {
+        if !out.contains(EVENTS_SETTING) {
+            let prior: Option<str> = if kept is .Some(k) { k.lookup(EVENTS_SETTING) } else { .None }
+            out.insert(EVENTS_SETTING.clone(), prior ?? core.DEFAULT_EVENTS.clone())
+        }
+        if !out.contains("paused") && kept is .Some(k) && k.lookup("paused") == .Some("true") { out.insert("paused", "true") }
+        check_notification(part.id, out)?
+    }
     out
 }
 /// 0: it is none.
@@ -226,6 +235,7 @@ fn elsewhere(part: arrtery.Part, n: u64, m: u64, new: Map<str, str>, old: Map<st
         let (is, was) = if s.each { (arrtery.nth_key(s.key, n), arrtery.nth_key(s.key, m)) } else { (s.key.clone(), s.key.clone()) }
         // One that is a secret itself and was left out leads where it did.
         if s.input is .Secret && !new.contains(is) { continue }
+        if part.role is .Notifier && new.lookup(is) != old.lookup(was) { return .Some(s.label.clone()) }
         if leads_to(s.key, new.lookup(is) ?? "") != leads_to(s.key, old.lookup(was) ?? "") { return .Some(s.label.clone()) }
     }
     .None
@@ -291,7 +301,7 @@ fn site_called(title: str, address: str) -> str {
 fn call_it(t: ConnectionInput, others: Vec<store.SavedConnection>, title: str = "") -> str {
     if !t.name.is_empty() { return t.name.clone() }
     let address = t.settings.lookup("address") ?? ""
-    let site = site_name(address)
+    let site = if t.part.role is .Notifier { "" } else { site_name(address) }
     let own = if t.part.role is .Source { site_called(title, address) } else { "" }
     let base = if own != "" { own } else { t.part.name.clone() }
     let taken = others.map({ o => o.connection.name.clone() })
@@ -307,8 +317,8 @@ fn call_it(t: ConnectionInput, others: Vec<store.SavedConnection>, title: str = 
 /// Longer than this nobody waits at a form.
 const TRY_S: u64 = 20
 
-pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, PendingSignIns, Now, ChangeFeed, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
-    let t = read_typed(req, .None)?
+pub fn try_it(req: http.Request, home: str, owner: bool) -> http.Response needs { native.Db, native.Disk, PendingSignIns, Now, ChangeFeed, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
+    let t = read_typed(req, .None, owner)?
     let (word, hints): (CheckResult, Vec<str>) = (CheckResult {}, [])
     if fetches_itself(t.part.id) {
         let f = fitness_of(t.settings.lookup("folder") ?? "", home)?
@@ -319,7 +329,7 @@ pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, 
     for (n, settings) in all {
         let config = config_for(t.part.id, settings, home)?
         word = do_within(TRY_S / all.len(), t.part.id, config, .Try) catch { s => return answer(did_not_work(t.part, settings, s, n)) }
-        if word.problem is .Some(s) && s.cause is .Login | .Offline | .Setup | .Stopping { return answer(did_not_work(t.part, settings, s, n)) }
+        if word.problem is .Some(s) && (t.part.role is .Notifier || s.cause is .Login | .Offline | .Setup | .Stopping) { return answer(did_not_work(t.part, settings, s, n)) }
         for h in word.hints { if !hints.contains(h) { hints.push(h.clone()) } }
     }
     if word.puts is .Some(p) && nowhere(t.part, p)? is .Some(said) { hints.push(said.clone()) }
@@ -327,7 +337,7 @@ pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, 
     // Paused or full is worth knowing, and it is connected all the same.
     if word.problem is .Some(s) { hints.push(s.said.clone()) }
     let name: Option<str> = if t.part.role is .Source { .Some(call_it(t, store.connections()?.filter({ c => !(t.id is .Some(id) && id == c.connection.id.n) }), word.title)) } else { .None }
-    answer(ConnectionTest { ok: true, said: it_works(t.part), hints, field: .None, list: if t.part.role is .Requests { .Some(measured(word.own_items, word.count, home)?) } else { .None }, waits, name })
+    answer(ConnectionTest { ok: true, said: if t.part.role is .Notifier && DryRun.only() { "Settings checked" } else { it_works(t.part) }, hints, field: .None, list: if t.part.role is .Requests { .Some(measured(word.own_items, word.count, home)?) } else { .None }, waits, name })
 }
 /// Of several things in one connection each is tried by itself, as if it were the only one: so what is wrong is said under
 /// its own fields. Those that are as they were are left out, unless all of them are.
@@ -409,30 +419,30 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Problem,
 
 // ---- keeping
 
-pub fn connect(req: http.Request) -> http.Response needs { native.Db, PendingSignIns, Now, ChangeFeed, CrashGuard, BundledKeys } fails { native.DbError, ApiError } {
-    let t = read_typed(req, .None)?
+pub fn connect(req: http.Request, owner: bool) -> http.Response needs { native.Db, PendingSignIns, Now, ChangeFeed, CrashGuard, BundledKeys } fails { native.DbError, ApiError } {
+    let t = read_typed(req, .None, owner)?
     if t.id is .Some(_) { fail bad("id", "To change a connection, use PUT /api/connections/ID") }
     let all = store.connections()?
     let same = all.filter({ c => c.connection.part == t.part.id })
     // An answer that got lost is asked for again, and that must not connect it twice.
     if same.find({ c => c.settings == t.settings }) is .Some(c) { return answer(said(c, store.lists_begun()?)) }
     if t.part.role is .Catalogue && !same.is_empty() { fail ApiError { status: 409, code: "connected", said: "${t.part.name} is already connected" } }
-    let id = if t.part.role is .Requests { store.connect_list(t.part.id, call_it(t, all), t.settings, t.begin ?? .Careful, Now.seconds())? } else { store.connect(t.part.id, call_it(t, all), t.settings, Now.seconds())? }
+    let id = if t.part.role is .Requests { store.connect_list(t.part.id, call_it(t, all), t.settings, t.begin ?? .Careful, Now.seconds())? } else { store.connect(t.part.id, call_it(t, all), t.settings, Now.seconds(), t.part.role is .Notifier)? }
     // From this moment on it is told of every file, however long it takes until it answers for the first time.
     if t.part.role is .MediaServer { let _ = store.server_state(id)? }
     kept_now(id)?
 }
 
-pub fn reconnect(req: http.Request) -> http.Response needs { native.Db, PendingSignIns, Now, ChangeFeed, CrashGuard, BundledKeys } fails { native.DbError, ApiError } {
+pub fn reconnect(req: http.Request, owner: bool) -> http.Response needs { native.Db, PendingSignIns, Now, ChangeFeed, CrashGuard, BundledKeys } fails { native.DbError, ApiError } {
     let id = number_in(req)?
-    let t = read_typed(req, .Some(id))?
+    let t = read_typed(req, .Some(id), owner)?
     let others = store.connections()?
     let (was, old) = if others.find({ c => c.connection.id.n == id }) is .Some(c) { (c.connection.name.clone(), site_called("", c.settings.lookup("address") ?? "")) } else { ("", "") }
     others.retain({ c => c.connection.id.n != id })
     // A site's address may be its name, and then that goes with it. Any other stays until somebody gives it another.
     let name = if !t.name.is_empty() || (t.part.role is .Source && old != "" && was.starts_with(old)) || was.is_empty() { call_it(t, others) } else { was }
     if t.begin is .Some(b) { store.begin_list(id, b)? }
-    store.reconnect(id, name, t.settings, Now.seconds())?
+    store.reconnect(id, name, t.settings, Now.seconds(), t.part.role is .Notifier)?
     kept_now(id)?
 }
 
@@ -446,9 +456,10 @@ fn kept_now(id: u64) -> http.Response needs { native.Db, ChangeFeed, CrashGuard 
 }
 
 /// A catalogue stays, because without one nothing has a name. It forgets what was filled in.
-pub fn disconnect(req: http.Request, home: str) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
+pub fn disconnect(req: http.Request, home: str, owner: bool) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
     let id = number_in(req)?
     let c = store.connection(id)? ?? { fail ApiError { status: 404, code: "nothing", said: "No longer connected" } }
+    if !owner && part_of(c.connection.part) is .Some(p) && p.role is .Notifier { fail ApiError { status: 403, code: "owner", said: "Sign in to manage notifications." } }
     if part_of(c.connection.part) is .Some(p) && p.role is .Catalogue {
         store.reconnect(id, p.name, Map.new(), Now.seconds())?
         CrashGuard.look(id)
@@ -460,7 +471,7 @@ pub fn disconnect(req: http.Request, home: str) -> http.Response needs { native.
 @derive(std.Json) struct Download { ids: Vec<u64> }
 
 /// All of one kind, first choice first.
-pub fn put_in_order(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
+pub fn put_in_order(req: http.Request, owner: bool) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
     let ids = body_of<Download>(req)?.ids
     let all = store.connections()?
     let role = ""
@@ -469,6 +480,7 @@ pub fn put_in_order(req: http.Request) -> http.Response needs { native.Db, Chang
         let c = all.find({ x => x.connection.id.n == id }) ?? { fail bad("ids", "$id is no longer connected") }
         for j in 0..i { if ids[j] == id { fail bad("ids", "$id is listed twice") } }
         let r = said(c, []).role
+        if !owner && r == "notifier" { fail ApiError { status: 403, code: "owner", said: "Sign in to manage notifications." } }
         if i > 0 && r != role { fail bad("ids", "Connections must be of one kind") }
         role = r
     }

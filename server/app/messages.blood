@@ -1,65 +1,61 @@
-/// Telling somebody who is not looking: which things are worth it, and one messenger that hears of them. `core` makes
-/// one message of several, and the store sees to it that nothing is told twice.
+/// Match in the state transaction, send on each destination's own worker. A crash after HTTP acceptance
+/// but before acknowledgement can repeat the same delivery, never a different batch with the same ID.
 namespace app
 
-const TELL: str = "tell"
-/// The one setting that every messenger has, whoever made it.
+const EVENTS_SETTING: str = "events"
 fn what_to_tell() -> arrtery.Setting {
-    arrtery.Setting { key: TELL, label: "Send", input: arrtery.choice([
-        ("all", "All notifications"), ("requests_and_problems", "Requests and problems")
-        ("problems", "Problems only"), ("ready", "Ready to watch only")
-    ]) }
+    arrtery.Setting { key: EVENTS_SETTING, label: "Send notifications for", input: .Choice { options: core.event_options() } }
 }
-fn what_it_hears(settings: Map<str, str>) -> core.NoticeFilter {
-    match settings.lookup(TELL) ?? "" {
-        "requests_and_problems" => core.NoticeFilter { ready: false }
-        "problems" => core.NoticeFilter { ready: false, asked: false }
-        "ready" => core.NoticeFilter { needs: false, asked: false }
-        _ => core.NoticeFilter {}
+fn valid_events(text: str, options: Vec<arrtery.ChoiceOption>) -> bool {
+    let selected = text.split(",")
+    if selected.is_empty() || selected.len() > options.len() { return false }
+    options.count({ o => selected.contains(o.id) }) == selected.len()
+}
+
+const STALE: u64 = 86_400
+fn keep_told(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    while v.goes_on()? {
+        if v.settings.lookup("paused") != .Some("true") { deliver(v)? }
+        if !ActiveStreams.rest(1_000) { return }
     }
 }
-
-/// Something that happened longer ago than this is no news, should a messenger have been out of reach.
-const STALE: u64 = 86_400
-
-fn keep_told(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
-    let hears = what_it_hears(v.settings)
-    let (at, fails) = (0u64, 0u64)
-    while v.goes_on()? {
-        let ms = std.sys.Clock.now() / 1_000_000
-        if ms >= at || !CrashGuard.knows(v.id) {
-            let all = store.untold(v.id)?
-            let now = Now.seconds()
-            if core.is_time(all, now) {
-                let upto = all[all.len() - 1].id
-                let mine = all.filter({ n => hears.hears(n.worth) && n.at + STALE > now })
-                let was = store.notified_upto(v.id)?
-                // Whoever only looks sends nothing, and later on it is no news any more.
-                if mine.is_empty() || DryRun.only() {
-                    if !mine.is_empty() {
-                        let notice = TrialNotice { connection: v.id, notices: mine.map({ n => n.id }) }
-                        let _ = DryRun.record("would_notify", std.json.encode(notice))
-                    }
-                    store.notified(v.id, upto)?
-                } else if v.may_ask()? {
-                    // First written down and then sent. Should arrtery end in between, one message is lost, and none comes twice.
-                    store.notified(v.id, upto)?
-                    store.asking(v.id, VERSION, now)?
-                    Deadline.have(60)
-                    let r = try arrtery.Notifier.tell(core.one_note(mine, reached_at()?))
-                    store.asked(v.id)?
-                    let problem: Option<arrtery.Problem> = if r is .Err(s) { .Some(s.clone()) } else { .None }
-                    fails = if problem is .None { 0 } else { fails + 1 }
-                    if problem is .Some(_) {
-                        // It did not arrive, so it has not been told.
-                        store.notified(v.id, was)?
-                        at = ms + v.after_trouble(fails + 1, 3_600_000)
-                    }
-                    v.heard(problem)?
-                }
+fn deliver(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    let now = Now.seconds()
+    let pending = store.pending(v.id)?
+    if pending is .None {
+        let all = store.untold(v.id)?
+        if all.is_empty() { return }
+        let upto = all[all.len() - 1].id
+        let mine = all.filter({ n => n.at + STALE > now })
+        if mine.is_empty() || DryRun.only() {
+            if !mine.is_empty() {
+                let _ = DryRun.record("would_notify", std.json.encode(TrialNotice { connection: v.id, notices: mine.map({ n => n.id }) }))
             }
+            return store.notified(v.id, upto)?
         }
-        if !ActiveStreams.rest(1_000) { return }
+        if !core.is_time(mine, now) { return }
+        let message = core.one_note(mine, reached_at()?)
+        message.delivery = "arrtery-${v.id}-${mine[0].id}-$upto"
+        if !store.prepare_delivery(v.id, v.settings, upto, mine[0].at + STALE, message)? { return }
+        pending = store.pending(v.id)?
+    }
+    let .Some(batch) = pending else { return }
+    if batch.expires <= now || DryRun.only() { return store.notified(v.id, batch.upto)? }
+    let wall = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    if batch.retry > wall && batch.retry - wall <= 3_600_000 { return }
+    if !v.goes_on()? || !v.may_ask()? { return }
+    let message = std.json.decode<arrtery.Message>(batch.message) catch { _ => fail native.DbError { why: .Damaged, said: "Cannot read the queued notification." } }
+    store.asking(v.id, VERSION, now)?
+    Deadline.have(20)
+    let r = try arrtery.Notifier.tell(message)
+    store.asked(v.id)?
+    if r is .Err(s) {
+        let delay = if s.cause is .Login | .Setup { v.pace(3_600_000, 10_000) } else { v.after_trouble(batch.attempts + 2, 3_600_000) }
+        store.retry_delivery(v.id, batch.upto, wall + delay)?
+        v.heard(.Some(s.clone()))?
+    } else {
+        store.notified(v.id, batch.upto)?
+        v.heard(.None)?
     }
 }
 
@@ -85,12 +81,12 @@ fn worth_a_word(s: arrtery.Problem, lasted: u64, now: u64, source: bool, elsewhe
 }
 
 fn note_what_matters() needs { native.Db, Roots, Now } fails { native.DbError } {
-    if !store.has_listener()? { return }
     let now = Now.seconds()
     while store.note_ready(now)? {}
     store.note_questions(store.setting(FIRST_DONE)? is .None, now)?
     let all = store.connections()?
     for c in all {
+        if part_of(c.connection.part) is .Some(p) && p.role is .Notifier { continue }
         let .Some(s) = c.connection.problem else { continue }
         // That a media server has other files than arrtery is said where it is looked after, and nobody has to get up for it.
         if s.cause == .Setup && s.said == store.lost_there(c.connection.id.n)? { continue }
@@ -102,6 +98,6 @@ fn note_what_matters() needs { native.Db, Roots, Now } fails { native.DbError } 
     }
     for l in store.looks()? {
         if l.away == "" || now < l.since + SOON { continue }
-        store.note_need("folder ${l.id} ${l.since / 86_400}", .Needs, l.away, "settings/folders", now)?
+        store.note_need("folder ${l.id} ${l.since / 86_400}", .Needs, "Cannot reach the ${what_is_in(l.id)} folder. Check Folders in Settings.", "settings/folders", now)?
     }
 }

@@ -39,6 +39,10 @@ Title details show `monitor: selected` for a show following imported choices, in
 
 ## Settings
 
+Only a signed-in owner can create, change, test or delete a notifier. The `events` input from `GET /api/parts` supplies the available IDs and labels. Send a nonempty comma-separated list of distinct IDs, for example `{"part":"webhook","settings":{"kind":"other","address":"https://notify.example/messages","events":"request.pending,import.failed"}}`. On creation, omitting `events` uses the [default subscriptions](notifications.md). Set `paused` to `"true"` or explicitly resume with `"false"`. Omit a secret to keep it, or send null to remove an optional secret. Test calls with a saved connection include its `id`.
+
+`request.pending` selects `request.created` with outcome `pending`. Selecting both delivers one event. Matching uses the settings at commit. Settings changes cancel unsent work for that destination. See [Custom HTTP](notifications.md#custom-http) for payloads, headers, templates and retries.
+
 | | | |
 |---|---|---|
 | `GET PUT` | `/api/folders` | `{tv, films}`: a path each, or null, and always both. Both answer with what was found in each: writable, free space, how many videos. While `counting`, that number still grows, and `changed` with `folders` says when. `unread` is what is in it and cannot be read, or null: the first of those `folders`, how many (`count`), what that means (`said`), and `go_on`, what the owner answered to the question about them, or null. A folder that cannot be used is a 422 with its `field`, and nothing is changed. The same path again leaves a folder that is away alone; `anew: ["films"]` says that its disk was replaced and what is there now is right, and `sure: ["films"]` that there are films in it, whatever it looks like. Both can change places in one request. What was known of a folder is forgotten when another one takes its place and does not have it, or when it becomes null. |

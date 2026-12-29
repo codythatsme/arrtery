@@ -2,6 +2,7 @@
 namespace core
 
 @derive(Copy, Eq, Ord, Show) pub enum Topic {
+    Activity    // an operation the owner chose to hear about
     Needs       // arrtery cannot go on without the owner
     Asked       // somebody waits for a yes
     Ready       // something that was asked for can be watched
@@ -16,6 +17,10 @@ namespace core
 /// One thing worth telling. `what` is a title, or for `Needs` and `Word` a whole sentence.
 @derive(Eq, Show) pub struct Notice {
     id: u64 = 0
+    action: str = ""
+    outcome: str = ""
+    title: Option<u64> = .None
+    job: str = ""
     worth: Topic
     what: str
     part: str = ""                        // "season 1, episode 6"
@@ -23,16 +28,6 @@ namespace core
     who: str = ""                         // who asked
     at: u64 = 0
     place: str = ""                       // where in the app it is, as "title/12"
-}
-
-/// Which of these somebody wants to hear.
-@derive(Copy, Eq, Show) pub struct NoticeFilter { needs: bool = true, asked: bool = true, ready: bool = true }
-pub fn NoticeFilter.hears(h: NoticeFilter, w: Topic) -> bool {
-    match w {
-        .Needs | .Word => h.needs
-        .Asked => h.asked
-        .Ready => h.ready
-    }
 }
 
 /// Ten episodes arrive one after the other, and somebody fills a watchlist film by film. So a message waits until
@@ -52,7 +47,8 @@ const MOST_LINES: u64 = 12
 pub fn one_note(all: Vec<Notice>, base: str) -> arrtery.Message {
     let lines: Vec<str> = []
     let (needs, words_of, asked, ready): (Vec<Notice>, Vec<Notice>, Vec<Notice>, Vec<Notice>) = ([], [], [], [])
-    for n in all { match n.worth { .Needs => needs.push(n.clone()), .Word => words_of.push(n.clone()), .Asked => asked.push(n.clone()), .Ready => ready.push(n.clone()) } }
+    let activity: Vec<Notice> = []
+    for n in all { match n.worth { .Activity => activity.push(n.clone()), .Needs => needs.push(n.clone()), .Word => words_of.push(n.clone()), .Asked => asked.push(n.clone()), .Ready => ready.push(n.clone()) } }
     for n in needs { if !lines.contains(n.what) { lines.push(n.what.clone()) } }
     for n in words_of { if !lines.contains(n.what) { lines.push(n.what.clone()) } }
     // By person, and by title: who asked for five things did it once, and ten episodes are one thing.
@@ -67,10 +63,11 @@ pub fn one_note(all: Vec<Notice>, base: str) -> arrtery.Message {
         if mine.any({ n => n.extent == .All }) { mine.retain({ n => n.extent != .First }) }
         lines.push(if mine.len() == 1 { "${t}${if mine[0].part == "" { "" } else { ", ${mine[0].part}" }}: ready to watch${if mine[0].extent == .First { " · more to come" } else { "" }}" } else { "$t: ${mine.len()} episodes ready to watch" })
     }
-    let subject = if !needs.is_empty() { "arrtery needs you" } else if lines.len() == 1 { lines[0].clone() } else if !asked.is_empty() { "${asked.len()} requests" } else if !words_of.is_empty() { "News from arrtery" } else { "${titles.len()} titles ready to watch" }
+    for n in activity { lines.push(n.what.clone()) }
+    let subject = if !needs.is_empty() { "arrtery needs you" } else if lines.len() == 1 { lines[0].clone() } else if !activity.is_empty() { "${all.len()} events in arrtery" } else if !asked.is_empty() { "${asked.len()} requests" } else if !words_of.is_empty() { "News from arrtery" } else { "${titles.len()} titles ready to watch" }
     let words = ""
     if lines.len() == 1 && needs.is_empty() {
-        words = if !words_of.is_empty() { "Resumes by itself" } else if asked.is_empty() { thanks_to(ready) } else { "Approve or decline under Requests" }
+        words = if !activity.is_empty() { "Open arrtery for details" } else if !words_of.is_empty() { "Resumes by itself" } else if asked.is_empty() { thanks_to(ready) } else { "Approve or decline under Requests" }
     } else {
         let more = lines.len() - std.num.min(lines.len(), MOST_LINES)
         lines.truncate(MOST_LINES)
@@ -80,7 +77,8 @@ pub fn one_note(all: Vec<Notice>, base: str) -> arrtery.Message {
     // Where several things are told, the front page has all of them.
     let place = all[0].place
     let link = if base == "" { "" } else if all.all({ n => n.place == place }) { "$base/$place" } else { "$base/" }
-    arrtery.Message { subject, words, link, weight: if needs.is_empty() { .Quiet } else { .Normal } }
+    let events = all.map({ n => arrtery.MessageEvent { id: n.id, at: n.at, action: n.action.clone(), outcome: n.outcome.clone(), title: n.title, job: n.job.clone() } })
+    arrtery.Message { subject, words, link, events, weight: if needs.is_empty() && !activity.any({ n => n.outcome == "failure" }) { .Quiet } else { .Normal } }
 }
 fn thanks_to(ready: Vec<Notice>) -> str {
     let who: Vec<str> = []
