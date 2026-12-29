@@ -1,0 +1,64 @@
+/// A deadline covers both accepting work and observing it. Only documented
+/// status requests can be repeated after a transient failure.
+namespace console
+
+fn timed_out(last: std.json.Value) -> Failure {
+    Failure { code:"wait_timeout",said:"Time limit reached. Check the last observation before resuming.",details:last.clone() }
+}
+
+fn pause(client: Client, millis: u64, last: std.json.Value) needs { std.sys.Clock } fails { Failure } {
+    let left = client.remaining()
+    if left <= 1 { fail timed_out(last) }
+    std.sys.Clock.sleep(std.time.millis(std.num.min(left,millis).to_i64()))
+    if client.remaining() == 0 { fail timed_out(last) }
+}
+
+fn keep_waiting(c: Call, observed: std.json.Value) -> bool fails { Failure } {
+    if !c.on("wait") { return false }
+    match c.leaf.path {
+        "connections poll" => !yes(observed,"passed")
+        "setup import read" | "setup import find" | "setup import show" => text(observed,"state") == "reading"
+        "settings updates install" | "settings updates show" => {
+            let failure = at(observed,"failed")
+            let installing = c.leaf.path == "settings updates install"
+            if installing && text(observed,"version") == c.word("version") { return false }
+            if !failure.is_null() && at(observed,"progress").is_null() {
+                fail Failure { code:"update_failed",said:text(failure,"said"),details:observed.clone() }
+            }
+            installing || !at(observed,"progress").is_null()
+        }
+        "recognition show" => (yes(observed,"busy") || count(observed,"pending_titles") > 0) && at(observed,"problem").is_null() && at(observed,"odd").len() == 0
+        _ => yes(observed,"looking")
+    }
+}
+
+fn delayed(e: Failure) -> bool {
+    e.code is "unavailable" | "busy" | "wait_timeout" || e.status == 429 || e.status == 502 || e.status == 503 || e.status == 504
+}
+
+fn observed_read(c: Call, client: Client, first: Reply, path: str) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+    let latest = first.clone()
+    let delay = 200u64
+    while keep_waiting(c,latest.data)? {
+        pause(client,delay,latest.data)?
+        delay = std.num.min(2_000,delay*2)
+        let fresh = exchange(client,Wire { path:path.clone() }) catch { e => {
+            if !delayed(e) { fail e }
+            if e.retry is .Some(s) { delay = std.num.max(delay,std.num.min(s,86_400)*1000) }
+            continue
+        } }
+        latest = fresh
+    }
+    latest
+}
+
+fn observe_sign_in(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let id = c.word("ref")
+    let saved = client.store.pending("si",id)?
+    let last = poll_sign_in(client,id,saved)?
+    while keep_waiting(c,last)? {
+        pause(client,2_000,last)?
+        last = poll_sign_in(client,id,saved) catch { e => { if delayed(e) { continue }; fail e } }
+    }
+    last
+}

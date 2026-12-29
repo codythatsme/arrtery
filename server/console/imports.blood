@@ -1,0 +1,173 @@
+/// The server owns the one-hour preview. An im reference identifies it within
+/// this login. Drafts and terminal results contain only the reference.
+namespace console
+
+fn import_request(client: Client, body: std.json.Value) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let reply = exchange(client,Wire { method:"POST",path:"setup/import",body:body.clone(),observing:text(body,"action") == "poll" })?
+    reply.data
+}
+
+fn local_imports(client: Client) -> Vec<std.json.Value> needs { std.sys.Host, native.C } fails { Failure } {
+    let items: Vec<std.json.Value> = []
+    for id in client.store.ids("im")? {
+        let item = client.store.pending("im",id) catch { e => { if e.code == "gone" { continue }; fail e } }
+        items.push(object([("app",at(item,"app")),("ref",string(id))]))
+    }
+    items.sort_by({ (a:std.json.Value,b:std.json.Value) -> Ordering => text(a,"app").cmp(text(b,"app")) })
+    items
+}
+
+fn consult(client: Client, id: str, saved: std.json.Value) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let preview = import_request(client, object([("action",string("poll")),("ticket",at(saved,"ticket"))])) catch { e => {
+        if e.field == "ticket" {
+            let _ = client.store.consume(id)
+            fail problem("gone","This preview expired. Read the app again.")
+        }
+        fail e
+    } }
+    if text(preview,"ticket") != text(saved,"ticket") || !(text(preview,"state") is "ready" | "reading" | "failed") { fail malformed() }
+    public_preview(preview,id)
+}
+
+fn available_import(preview: std.json.Value) fails { Failure } {
+    if text(preview,"state") == "failed" {
+        fail Failure { code:"import_failed",said:text(preview,"message"),details:preview.clone() }
+    }
+}
+
+fn read_import(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let id = c.word("ref")
+    let last = std.json.Value.Null
+    if c.leaf.action != "poll" {
+        let body = object([("app",c.get("app")),("action",string(c.leaf.action))])
+        if c.has("address") { body = put(body,"address",c.get("address")) }
+        if c.leaf.action == "read" {
+            let supplied = rows(c.get("secret-fd"))
+            if supplied.len() != 1 { fail usage("Provide the app credential on --secret-fd key=N.") }
+            let (name,fd) = binding_for(supplied[0])?
+            if name != "key" { fail usage("Use --secret-fd key=N for this app.") }
+            body = put(body,"key",string(line_at(fd,"")?))
+        }
+        let previous = local_imports(client)?
+        let _ = client.store.ready(true)?
+        let first = import_request(client,body)?
+        if text(first,"ticket").is_empty() || text(first,"state") != "reading" { fail malformed() }
+        id = client.store.keep("im",object([("app",c.get("app")),("ticket",at(first,"ticket"))]),3600)?
+        for old in previous { if text(old,"app") == c.word("app") { let _ = client.store.consume(text(old,"ref")) } }
+        last = public_preview(first,id)
+    }
+    let saved = client.store.pending("im",id)?
+    if last.is_null() { last = consult(client,id,saved)? }
+    ctx.next = following(c,client,last)
+    let delay = 200u64
+    while keep_waiting(c,last)? {
+        pause(client,delay,last)?
+        delay = std.num.min(2_000,delay*2)
+        last = consult(client,id,saved) catch { e => {
+            if !delayed(e) { fail e }
+            if e.retry is .Some(s) { delay = std.num.max(delay,std.num.min(s,86_400)*1000) }
+            continue
+        } }
+    }
+    available_import(last)?
+    import_section(c,last)?
+}
+
+fn checked_preview(client: Client, id: str, mut apps: Vec<str>) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let item = client.store.pending("im",id)?
+    let app = text(item,"app")
+    if apps.contains(app) { fail invalid("ref","Choose just one preview per app.") }
+    apps.push(app)
+    let preview = consult(client,id,item)?
+    available_import(preview)?
+    if text(preview,"state") != "ready" { fail problem("busy","This preview is still being read. Check it with setup import show --wait.") }
+    put(preview,"ticket",at(item,"ticket"))
+}
+
+fn draft_imports(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let choices: Vec<std.json.Value> = []
+    let apps: Vec<str> = []
+    for arg in rows(c.get("ref")) {
+        let id = value_text(arg)
+        choices.push(draft_for(id,checked_preview(client,id,mut apps)?))
+    }
+    let doc = object([("choices",array(choices))])
+    save_file(c.word("out"),std.bytes.of_str("${doc.encode()}\n"))?
+}
+
+/// Keep descriptors unread through review. The fingerprint binds the choice
+/// and source link, never the secret itself or the descriptor number.
+fn import_body(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let apps: Vec<str> = []
+    let choices: Vec<std.json.Value> = []
+    let names: Vec<str> = []
+    for item in rows(c.get("secret-fd")) {
+        let (name,_) = binding_for(item)?
+        names.push(name)
+    }
+    for choice in rows(c.get("choices")) {
+        let preview = checked_preview(client,text(choice,"ref"),mut apps)?
+        let offered = rows(at(preview,"links"))
+        let links: Vec<std.json.Value> = []
+        let selected: Vec<u64> = []
+        for link in rows(at(choice,"links")) {
+            let i = count(link,"index")
+            if i >= offered.len() || selected.contains(i) { fail invalid("links","Choose each connection index once from this preview.") }
+            selected.push(i)
+            let name = "links.${choices.len()}.${i}.key"
+            let needs_key = yes(offered[i],"needs_key") || text(link,"address") != ""
+            let supplied = names.contains(name)
+            if needs_key && !supplied && !c.on("preview") { fail invalid("secret-fd","Provide --secret-fd $name=N for this connection.") }
+            names.retain({ k => k != name })
+            links.push(object([("index",number(i)),("address",string(text(link,"address"))),("folder",string(text(link,"folder"))),("key",boolean(needs_key || supplied))]))
+        }
+        let source = put(omit(choice,["ref"]),"ticket",at(preview,"ticket"))
+        choices.push(put(source,"links",array(links)))
+    }
+    if !names.is_empty() { fail invalid("secret-fd","Use links.CHOICE.INDEX.key=N for a selected connection.") }
+    object([("action",string("apply")),("choices",array(choices))])
+}
+
+fn with_credentials(c: Call, body: std.json.Value) -> std.json.Value needs { native.C } fails { Failure } {
+    let secrets: Map<str,str> = Map.new()
+    for item in rows(c.get("secret-fd")) {
+        let (name,fd) = binding_for(item)?
+        secrets.insert(name,line_at(fd,"")?)
+    }
+    let choices: Vec<std.json.Value> = []
+    for choice in rows(at(body,"choices")) {
+        let links: Vec<std.json.Value> = []
+        for link in rows(at(choice,"links")) {
+            let name = "links.${choices.len()}.${count(link,"index")}.key"
+            let key = secrets.lookup(name) ?? ""
+            links.push(put(link,"key",string(key)))
+        }
+        choices.push(put(choice,"links",array(links)))
+    }
+    put(body,"choices",array(choices))
+}
+
+fn imports(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    if c.leaf.path == "setup import list" {
+        let state = exchange(client,Wire { path:"state?observe=true" })?.data
+        if text(state,"access") != "owner" { fail problem("signed_out","Sign in to list setup imports.") }
+        return object([("imports",array(local_imports(client)?))])
+    }
+    if c.leaf.path == "setup import draft" { return draft_imports(c,client)? }
+    if c.leaf.action is "read" | "find" | "poll" { return read_import(c,client,mut ctx)? }
+    let ids = client.store.ids("im")?
+    if c.leaf.action == "discard" {
+        let id = c.word("ref")
+        let ticket = if c.on("all") { "" } else { text(client.store.pending("im",id)?,"ticket") }
+        let reply = import_request(client,object([("action",string("discard")),("ticket",string(ticket))]))?
+        for old in ids { if c.on("all") || old == id { let _ = client.store.consume(old) } }
+        return public_preview(reply,id)
+    }
+    let req = request_for(c,import_body(c,client)?,"")?
+    if decision(c,client,mut req)? is .Some(report) { return report.clone() }
+    req.body = with_credentials(c,req.body)?
+    let result = exchange(client,req)?
+    if c.has("confirm") { let _ = client.store.consume(c.word("confirm")) }
+    for id in ids { let _ = client.store.consume(id) }
+    public_preview(result.data,"")
+}
