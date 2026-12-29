@@ -203,6 +203,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f"default-src 'self'; script-src 'self' {allowed}; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
             )
+        elif name in ("app.webmanifest", "licences.txt"):
+            headers["Cache_Control"] = "no-cache"
         else:
             headers["Cache_Control"] = "public, max-age=31536000, immutable"
         if self.cut and name.endswith(".js"):
@@ -534,7 +536,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if was:
             was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret}, **settings}, problem=None, name=ask.get("name") or was["name"])
             return self.json(was)
-        new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": ask.get("name") or part["name"], "role": part["role"], "settings": settings, "problem": None}
+        new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": ask.get("name") or part["name"], "role": part["role"], "settings": settings, "problem": None, "hints": [], "found": {}, "list": None}
         w.connected.append(new)
         return self.json(new)
 

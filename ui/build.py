@@ -30,7 +30,8 @@ def brotli(body: bytes) -> bytes:
 def made_from():
     files = [REPO / "LICENSE", REPO / "tools" / "licences.py", REPO / "tools" / "pins.py"]
     files += [UI / n for n in ("package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "build.py")]
-    for folder in (REPO / "assets", UI / "app", UI / "web"):
+    files.extend((REPO / "assets").glob("icon*"))
+    for folder in (UI / "app", UI / "web"):
         files.extend(p for p in folder.rglob("*") if p.is_file())
     digest = hashlib.sha256()
     for p in sorted(files):
@@ -64,16 +65,16 @@ def main() -> None:
     icon = hashed(made, "icon.svg", (REPO / "assets" / "icon.svg").read_bytes())
     touch = hashed(made, "icon-180.png", (REPO / "assets" / "icon-180.png").read_bytes())
     manifest = json.loads((UI / "web" / "app.webmanifest").read_text().replace("{icon}", icon).replace("{touch}", touch))
-    manifest_name = hashed(made, "app.webmanifest", json.dumps(manifest).encode())
+    (made / "app.webmanifest").write_text(json.dumps(manifest))
     # What the app is made of goes wherever the app goes. The page about arrtery leads to it by this name.
     (made / "licences.txt").write_text(licences.text())
-    page = (client / "index.html").read_text().replace("/app.webmanifest", "/" + manifest_name)
+    page = (client / "index.html").read_text()
     (made / "index.html").write_text(page)
     files = sorted(p for p in made.rglob("*") if p.is_file())
 
     def press(path: pathlib.Path) -> dict:
         body = path.read_bytes()
-        row = {"name": path.relative_to(made).as_posix(), "bytes": len(body), "forever": path.name not in ("index.html", "licences.txt")}
+        row = {"name": path.relative_to(made).as_posix(), "bytes": len(body), "forever": path.name not in ("index.html", "app.webmanifest", "licences.txt")}
         if path.suffix not in (".png", ".woff2"):
             for end, small in ((".gz", gzip.compress(body, 9, mtime=0)), (".br", brotli(body))):
                 path.with_name(path.name + end).write_bytes(small)

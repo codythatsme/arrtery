@@ -7,6 +7,19 @@ export default defineConfig({
     tanstackStart({ srcDirectory: 'app', spa: { enabled: true, prerender: { outputPath: '/index.html' } } }),
     react(),
   ],
-  build: { license: { fileName: '.vite/licenses.json' } },
+  build: {
+    license: { fileName: '.vite/licenses.json' },
+    assetsInlineLimit: 0,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /node_modules\/(?:react|react-dom|scheduler)\// },
+            { name: 'schemas', test: /node_modules\/zod\// },
+          ],
+        },
+      },
+    },
+  },
   server: { proxy: { '/api': 'http://127.0.0.1:4749' } },
 })
