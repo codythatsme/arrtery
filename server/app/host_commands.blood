@@ -1,0 +1,119 @@
+/// Adapt the parsed CLI to the existing local operations. This is the only
+/// dispatch path which can start a server or touch its database directly.
+namespace app
+
+fn supplied(c: console.Call, key: str, env: std.sys.EnvMap, variable: str) -> Option<str> {
+    if c.has(key) { c.option(key) } else { env.get(variable) }
+}
+
+fn host_flags(c: console.Call, env: std.sys.EnvMap) -> Flags fails { StartupError } {
+    let port = if c.has("port") { c.num("port").to_u16() } else if c.leaf.path is "serve" | "check" || c.leaf.path.starts_with("service ") {
+        std.num.parse_u16(env.get("ARRTERY_PORT") ?? "4747") ?? 0
+    } else { 4747u16 }
+    if port == 0 { fail StartupError { said: "Choose a port between 1 and 65535." } }
+    let lock = std.text.lower(env.get("ARRTERY_ONLY_LOOK") ?? "false")
+    if !(lock is "true" | "1" | "false" | "0" | "") && (c.leaf.path == "serve" || c.leaf.path == "service install") {
+        fail StartupError { said: "Set ARRTERY_ONLY_LOOK to true or false." }
+    }
+    Flags {
+        home: supplied(c, "home", env, "ARRTERY_HOME"), port
+        address: supplied(c, "address", env, "ARRTERY_ADDRESS")
+        media: supplied(c, "media", env, "ARRTERY_MEDIA")
+        web: supplied(c, "web", env, "ARRTERY_WEB")
+        only_look: c.on("only-look") || lock is "true" | "1"
+    }
+}
+
+fn service_flags(c: console.Call, flags: Flags) -> ServiceFlags {
+    ServiceFlags {
+        home: flags.home.clone(), port: flags.port, address: flags.address.clone(), media: flags.media.clone(),
+        only_look: flags.only_look, root: c.option("root"), user: c.option("user")
+    }
+}
+
+fn start_here(c: console.Call, env: std.sys.EnvMap, development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
+    let s = settle(host_flags(c, env)?, development, myself(), env)?
+    let home = s.home.clone()
+    if run(s)? is .Some(program) { go_on_as(home, program)? }
+    0
+}
+
+pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
+    let args = std.os.args()
+    let ctx = console.Context { machine: console.wants_json(args) }
+    try {
+        let action = console.parse(args)?
+        let .Run { call } = action else {
+            if action is .Explain { help } { return console.success(ctx, help.data, help.page) }
+            return 1
+        }
+        let c = console.read_args(call)?
+        let env = std.sys.Env.snapshot()
+        if c.leaf.route != "local" { return console.remote(c, env, development, mut ctx)? }
+        if c.leaf.path == "serve" {
+            return start_here(c, env, development) catch { StartupError { said } => { log_error(said); 1 } }
+        }
+        local_command(c, env, development, mut ctx)?
+    } catch {
+        StartupError { said } => console.failed(ctx, console.problem("local", said))
+        console.Failure { code, said, field, status, retry, details } => console.failed(ctx, console.Failure { code, said, field, status, retry, details })
+    }
+}
+
+fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ctx: console.Context) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } fails { console.Failure, StartupError } {
+    let path = c.leaf.path
+    if path == "version" {
+        let lines = version_lines(details(myself()), native.about())
+        return console.success(ctx, console.object([("version", console.string(VERSION)), ("lines", console.json(lines))]), std.text.join(lines, "\n"))
+    }
+    let flags = host_flags(c, env)?
+    if path != "check" && path != "service status" && !c.has("home") && console.remote_default(env) {
+        fail console.usage("ARRTERY_SERVER selects a remote server. Specify --home DIR for this local operation.")
+    }
+    let home = if path.starts_with("service ") { flags.home.clone() ?? "" } else { home_of(flags.home, env)? }
+    let service = service_flags(c, flags)
+    if c.leaf.review != "" {
+        let plan = local_plan(c, home, service, env)?
+        if accepted(c, env, plan, mut ctx)? is .Some(report) {
+            return console.success(ctx, report, console.summary(c, ctx, report))
+        }
+    }
+    // Prompts are complete before capturing the existing diagnostic report.
+    let password = if path == "owner reset" && c.has("password-fd") { console.password(c, "password-fd", "New password:")? } else { "" }
+    let (status, lines) = provide { std.sys.Stdio.Capture } {
+        let status = match path {
+            "backup" => backup_by_hand(home, c.option("dest"))?
+            "restore" => restore(home, c.word("file"))?
+            "check" => {
+                let s = settle(flags, development, myself(), env)?
+                if c.on("alive") { answers(s) } else { check(s) }
+            }
+            "owner reset" => {
+                let value = password.clone()
+                if c.has("out") {
+                    let to = console.reserve(c, "out")?
+                    defer to.release()
+                    value = made_up() catch { ApiError { said, .. } => fail StartupError { said } }
+                    if !to.give(value) { fail StartupError { said: "Cannot write the password file. Nothing was changed." } }
+                    say("Password written to ${c.word("out")}. Change it in Settings, Password.")
+                }
+                reset_owner(home, value, c.on("end-keys"), if development { LIGHT_COST } else { COST })?
+            }
+            "service install" => install_service(service, env)?
+            "service remove" => remove_service(service, env)?
+            "service status" => service_status(service, env)?
+            _ => fail console.usage("Unknown local command. Try arrtery --help.")
+        }
+        let stdout = std.sys.Stdio.Capture.stdout_text() ?? ""
+        let stderr = std.sys.Stdio.Capture.stderr_text() ?? ""
+        (status, "$stdout$stderr".lines())
+    }
+    let data = console.object([("lines", console.json(lines))])
+    ctx.revision = ""
+    let page = console.summary(c, ctx, data)
+    if status != 0 {
+        if !ctx.machine { std.sys.Stdio.eprintln(page); return status }
+        fail console.Failure { code: "check_failed", said: "The local check failed. See the report.", details: data }
+    }
+    console.success(ctx, data, page)
+}

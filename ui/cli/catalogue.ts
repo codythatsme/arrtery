@@ -872,7 +872,7 @@ machine('restore', 'Restore a backup while the server is stopped', {
   review: 'Replacing existing data requires a review.',
   example: 'saved.db --home /data --preview',
 })
-machine('owner reset', 'Reset the local owner password while stopped', {
+machine('owner reset', 'Reset the owner password on this machine', {
   options: [home, password, file, flag('end-keys', 'Also revoke all API keys')],
   one: ['password-fd out'],
   review: 'Signs out everyone and optionally revokes API keys.',

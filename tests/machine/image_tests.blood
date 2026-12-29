@@ -126,8 +126,10 @@ test "a password forgotten in a container" { provide { TestEnv.Set } {
     an_image()
     start_the_image([])
     let _ = in_the_box("POST", "/api/setup/owner", OWNER)
-    let said = must(["docker", "exec", BOX, "arrtery", "owner", "reset"])
-    let password = between(said, "New password:", "\n").trim()
+    let reset = with_consent(["docker", "exec", BOX, "arrtery", "owner", "reset", "--out", "/config/recovery"])
+    let said = must(reset)
+    let password = must(["docker", "exec", BOX, "cat", "/config/recovery"]).trim()
+    assert !said.contains(password)
     assert password != ""
     TestEnv.note("cookie of http://${container_address(BOX)}:4747", "")
     let _ = in_the_box("POST", "/api/session", "{name: rowan, password: ${quoted(password)}}")

@@ -327,7 +327,7 @@ test "a new release upgrades the database and an older program leaves it alone" 
     assert db_number(sql"PRAGMA user_version") == 1
     use_next()
     assert cli(["check"], 0).contains("Database from version ${our_version()}. It is upgraded when arrtery starts.")
-    assert cli(["owner", "reset"], 1).contains("Start arrtery once to upgrade it.")
+    assert cli(["owner", "reset", "--preview", "--out", "${folder()}/new"], 1).contains("Start arrtery once to upgrade it.")
     assert db_content(database()) == original
     Server.start()
     assert running_version() == next_version()
@@ -340,12 +340,12 @@ test "a new release upgrades the database and an older program leaves it alone" 
     assert db_number(sql"PRAGMA user_version") == 2
     use_current()
     let no = why_it_does_not_start([])
-    for said in [no.clone(), cli(["check"], 1), cli(["owner", "reset"], 1)] {
+    for said in [no.clone(), cli(["check"], 1), cli(["owner", "reset", "--preview", "--out", "${folder()}/new"], 1)] {
         assert said.contains("arrtery.db was used by arrtery ${next_version()}, and this is ${our_version()}.")
     }
     assert no.contains("Nothing was changed.")
     assert db_content(database()) == changed
-    let _ = cli(["restore", kept[0].clone()], 0)
+    let _ = approved_local(["restore", kept[0].clone(), "--home", home()], 0)
     Server.start()
     assert running_version() == our_version()
 } }
@@ -358,7 +358,7 @@ test "a restore upgrades a release backup without changing the backup" { provide
     let _ = cli(["backup", first.clone()], 0)
     clear_test_db()
     use_next()
-    let _ = cli(["restore", first.clone()], 0)
+    let _ = approved_local(["restore", first.clone(), "--home", home()], 0)
     assert db_number_in(first, sql"PRAGMA user_version") == 1
     assert db_number(sql"PRAGMA user_version") == 2
     Server.start()
@@ -368,7 +368,7 @@ test "a restore upgrades a release backup without changing the backup" { provide
     let _ = cli(["backup", next.clone()], 0)
     let changed = db_content(database())
     use_current()
-    assert cli(["restore", next], 1).contains("Install the newer version first.")
+    assert approved_local(["restore", next, "--home", home()], 1).contains("Install the newer version first.")
     assert db_content(database()) == changed
 } }
 

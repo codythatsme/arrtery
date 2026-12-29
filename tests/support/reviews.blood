@@ -1,0 +1,16 @@
+namespace tests
+
+/// Review the same local command with the same environment. A fresh destination
+/// for restore needs no confirmation. Never read the caller's password in preview.
+pub fn reviewed(words: [str]) -> Vec<str> needs { Effects } {
+    let inspect = words.to_vec()
+    inspect.append_move(["--preview", "--json"])
+    let reply = command(inspect, "")
+    let ready = words.to_vec()
+    if reply.code != 0 { return ready }
+    let data = json(reply.out).at("data")
+    if !data.is_null("review") { ready.append_move(["--confirm", data.text("review/id")]) }
+    ready
+}
+
+pub fn approved_local(words: [str], ends: i64) -> str needs { Effects } { cli(reviewed(words), ends) }

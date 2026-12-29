@@ -5,36 +5,25 @@
 /// people who make packages, and for the tests.
 namespace app
 
-@derive(cli.Command)
 pub struct ServiceFlags {
-    place: Place
-    @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Port to listen on")
+    home: Option<str>
     port: u16
-    @cli.Command(env: "ARRTERY_ADDRESS", help: "Address to listen on. Default: all. Use 127.0.0.1 behind a proxy on this machine")
     address: Option<str>
-    @cli.Command(env: "ARRTERY_MEDIA", help: "Folder where the folder picker opens. Default: /")
     media: Option<str>
-    @cli.Command(env: "ARRTERY_ONLY_LOOK", help: "Dry run: change nothing, show what would be done")
     only_look: bool
-    @cli.Command(help: "Linux: user to run as, with write access to your films and shows. Default: the user who ran sudo")
     user: Option<str>
-    @cli.Command(help: "Print what would be done")
-    show: bool
-    @cli.Command(help: "Do not ask")
-    yes: bool
-    @cli.Command(help: "Write below this folder and start nothing. For packagers")
     root: Option<str>
 }
 
 @derive(Copy, Eq, Show) enum ServiceManager { Systemd, Launchd }
 
 /// What there is to do, in order. `commands` that `may_fail` do so when there was nothing to undo.
-@derive(Eq, Show) struct ServiceAction { argv: Vec<str>, may_fail: bool = false }
-@derive(Eq, Show) struct ServicePlan { file: str, text: str, folders: Vec<str>, commands: Vec<ServiceAction>, after: Vec<str> }
+@derive(std.Json, Eq, Show) struct ServiceAction { argv: Vec<str>, may_fail: bool = false }
+@derive(std.Json, Eq, Show) struct ServicePlan { file: str, text: str, folders: Vec<str>, commands: Vec<ServiceAction>, after: Vec<str> }
 
 /// Whom and what it is for.
 /// `address` and `media` are empty when nobody said anything about them.
-@derive(Eq, Show) struct ServiceUser { program: str, home: str, port: u16, name: str, id: u64, own_home: str, address: str = "", media: str = "", dry_run: bool = false }
+@derive(std.Json, Eq, Show) struct ServiceUser { program: str, home: str, port: u16, name: str, id: u64, own_home: str, address: str = "", media: str = "", dry_run: bool = false }
 /// What it is started with.
 fn ServiceUser.words(w: ServiceUser) -> Vec<str> {
     let out: Vec<str> = ["--home", w.home.clone(), "--port", "${w.port}"]
@@ -85,7 +74,7 @@ fn unit_word(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "
 fn unit_text(w: ServiceUser) -> str {
     let low = w.port < 1_024
     let caps = if low { "CAP_NET_BIND_SERVICE" } else { "" }
-    let command: Vec<str> = [unit_word(w.program)]
+    let command: Vec<str> = [unit_word(w.program), "serve"]
     // The names of the options as they are, and what somebody said in quotes.
     let said = w.words()
     for i in 0..said.len() { command.push(if i % 2 == 0 || said[i] == "${w.port}" { said[i].clone() } else { unit_word(said[i]) }) }
@@ -139,7 +128,7 @@ WantedBy=multi-user.target
 fn xml(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 fn agent_text(w: ServiceUser) -> str {
     let words = ""
-    let all: Vec<str> = [w.program.clone()]
+    let all: Vec<str> = [w.program.clone(), "serve"]
     all.append_move(w.words())
     for a in all { words.push("\n        <string>${xml(a)}</string>") }
     let log = xml(agent_log(w))
@@ -191,7 +180,7 @@ fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> Serv
         if name != me.name { who = native.person(name) ?? { fail StartupError { said: "User $name not found." } } }
         if who.id == 0 { fail StartupError { said: "Do not run arrtery as root. Set another user: --user NAME." } }
     } else if me.id == 0 { fail StartupError { said: "Run this without sudo." } }
-    let home = match f.place.home { .Some(h) if h != "" => h.clone(), _ => "${who.home}/.arrtery" }
+    let home = match f.home { .Some(h) if h != "" => h.clone(), _ => "${who.home}/.arrtery" }
     if !home.starts_with("/") { fail StartupError { said: "--home must be a full path, such as /srv/arrtery." } }
     for text in [home.clone(), who.home.clone()] { if !one_line(text) { fail StartupError { said: "A folder name contains a line break." } } }
     let address = f.address.clone() ?? ""
@@ -216,13 +205,11 @@ fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.H
     say("Installs arrtery as a service: started at boot and restarted when it stops.\n  User: ${w.name}\n  Data: ${w.home}\n  Port: ${w.port}${if w.address == "" || w.address == "0.0.0.0" { ", reachable from your network. Behind a proxy on this machine, add --address 127.0.0.1" } else if w.address == "127.0.0.1" { ", only reachable from this machine" } else { " on ${w.address}" }}")
     say("")
     show_plan(p, "write", f)
-    if f.show { return 0 }
     if f.root is .None {
         may_do(m, w, "install")?
         // Otherwise the new one ends at once, again and again, until somebody finds the old one in a forgotten window.
         if !(std.sys.Fs.exists(p.file) ?? false) && is_held(w.home) { fail StartupError { said: "arrtery is already running with ${w.home}. Stop it with Ctrl-C and try again." } }
     }
-    if !f.yes && !asked_and_yes("Continue?") { say("Cancelled"); return 1 }
     let top = f.root ?? ""
     try {
         for d in p.folders { std.sys.Fs.make_dir_all("$top$d")? }
@@ -243,9 +230,7 @@ fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Ho
     let file = "${f.root ?? ""}${p.file}"
     if !(std.sys.Fs.exists(file) ?? false) { say("Not installed: $file not found"); return 0 }
     show_plan(p, "delete", f)
-    if f.show { return 0 }
     if f.root is .None { may_do(m, w, "remove")? }
-    if !f.yes && !asked_and_yes("Continue?") { say("Cancelled"); return 1 }
     if f.root is .None { do_all(p)? }
     std.sys.Fs.remove(file) catch { std.sys.IoError { kind, .. } => fail StartupError { said: "$file cannot be deleted: $kind." } }
     if m == .Systemd && f.root is .None { do_all(ServicePlan { file, text: "", folders: [], commands: [ServiceAction { argv: ["systemctl", "daemon-reload"] }], after: [] })? }
@@ -288,11 +273,6 @@ fn may_do(m: ServiceManager, w: ServiceUser, verb: str) needs { native.C, std.sy
     // On a Linux without systemd, and in a container, somebody else starts programs.
     if m == .Systemd && !(std.sys.Fs.exists("/run/systemd/system") ?? false) { fail StartupError { said: "systemd not found. In Docker, use `restart: unless-stopped` instead." } }
     if m == .Systemd && me.id != 0 { fail StartupError { said: "Needs root. Run: sudo ${quoted(w.program)} service $verb${if verb == "install" { " --user ${w.name} ${std.text.join(w.words().map({ x => quoted(x) }), " ")}" } else { "" }}" } }
-}
-fn asked_and_yes(question: str) -> bool needs { std.sys.Stdio } {
-    std.sys.Stdio.write_out(std.bytes.of_str("$question [y/N] ")) ?? ()
-    let said = std.text.lower((first_line() ?? "").trim())
-    said == "y" || said == "yes"
 }
 fn do_all(p: ServicePlan) needs { std.sys.Process } fails { StartupError } {
     for c in p.commands {
