@@ -1,0 +1,75 @@
+/// The queue is filled by queue_event in the producer transaction. No network call holds a writer.
+namespace store
+
+fn subscribe(mut tx: native.Tx, connection: u64, settings: Map<str, str>) needs { native.Db } fails { native.DbError } {
+    tx.run(sql"DELETE FROM subscription WHERE connection = $connection")?
+    tx.run(sql"DELETE FROM dispatch WHERE connection = $connection")?
+    tx.run(sql"DELETE FROM delivery WHERE connection = $connection")?
+    if settings.lookup("paused") == .Some("true") { return }
+    if tx.value<u64>(sql"SELECT count(*) FROM subscription")? == 0 {
+        set_within(mut tx, FILES_TOLD, "${tx.value<u64>(sql"SELECT coalesce(max(id), 0) FROM file")?}")?
+        set_within(mut tx, QUESTIONS_TOLD, "${tx.value<u64>(sql"SELECT coalesce(max(id), 0) FROM news")?}")?
+    }
+    for action in (settings.lookup("events") ?? core.DEFAULT_EVENTS).split(",") {
+        tx.run(sql"INSERT INTO subscription(action, connection) VALUES ($action, $connection)")?
+    }
+}
+
+/// Dry run may end with messages still inside the quiet window. Nothing from it may leave afterwards.
+pub fn discard_deliveries() needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        tx.run(sql"DELETE FROM delivery")?
+        tx.run(sql"DELETE FROM dispatch")?
+        set_within(mut tx, FILES_TOLD, "${tx.value<u64>(sql"SELECT coalesce(max(id), 0) FROM file")?}")?
+        set_within(mut tx, QUESTIONS_TOLD, "${tx.value<u64>(sql"SELECT coalesce(max(id), 0) FROM news")?}")?
+    }?
+}
+
+@derive(sql.Row) struct NoticeRow {
+    id: u64, action: str, outcome: str, job: str, title: Option<u64>, at: u64
+    topic: str, what: str, part: str, who: str, extent: str, place: str, waiting: bool, all_requests: bool
+}
+pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { native.DbError } {
+    let rows = native.rows<NoticeRow>(sql"SELECT e.id, e.action, e.outcome, e.job, e.title, e.at,
+        coalesce(n.topic, '') AS topic, coalesce(n.what, e.said) AS what, coalesce(n.part, '') AS part,
+        coalesce(n.who, '') AS who, coalesce(n.extent, '') AS extent, coalesce(n.place, '') AS place,
+        EXISTS (SELECT 1 FROM request WHERE id = CAST(substr(e.job, 9) AS INTEGER) AND answer = 'asked') AS waiting,
+        EXISTS (SELECT 1 FROM subscription WHERE connection = $connection AND action = 'request.created') AS all_requests
+        FROM delivery d JOIN event e ON d.event = e.id LEFT JOIN notice n ON n.id = e.id
+        WHERE d.connection = $connection ORDER BY d.event LIMIT 100")?
+    let out: Vec<core.Notice> = []
+    let settled: Vec<u64> = []
+    for r in rows {
+        let resolved = r.topic == "asked" && !r.waiting
+        if resolved && !r.all_requests { settled.push(r.id); continue }
+        let worth: core.Topic = if resolved || r.topic == "" { .Activity } else if r.extent == "word" { .Word } else { topic_of(r.topic) }
+        let place = if r.place != "" { r.place.clone() } else if r.title is .Some(t) { "title/$t" } else { "" }
+        out.push(core.Notice {
+            id: r.id, action: r.action.clone(), outcome: r.outcome.clone(), job: r.job.clone(), title: r.title, at: r.at
+            worth, what: if resolved { "New request · ${r.what}" } else { r.what.clone() }, part: r.part.clone(), who: r.who.clone(), place
+            extent: match r.extent { "first" => .First, "all" => .All, _ => .One }
+        })
+    }
+    if !settled.is_empty() { native.run(sql"DELETE FROM delivery WHERE connection = $connection AND event IN ${sql.list(settled)}")? }
+    out
+}
+
+@derive(sql.Row) pub struct Dispatch { upto: u64, expires: u64, message: str, attempts: u64, retry: u64 }
+pub fn pending(connection: u64) -> Option<Dispatch> needs { native.Db } fails { native.DbError } {
+    native.first<Dispatch>(sql"SELECT upto, expires, message, attempts, retry FROM dispatch WHERE connection = $connection")?
+}
+/// Freeze the batch before sending. A later arrival cannot change a retry's payload or its idempotency key.
+pub fn prepare_delivery(connection: u64, settings: Map<str, str>, upto: u64, expires: u64, message: arrtery.Message) -> bool needs { native.Db } fails { native.DbError } {
+    native.run(sql"INSERT OR IGNORE INTO dispatch(connection, upto, expires, message)
+        SELECT id, $upto, $expires, ${std.json.encode(message)} FROM connection WHERE id = $connection
+        AND settings = ${std.json.encode(settings)} AND EXISTS (SELECT 1 FROM delivery WHERE connection = $connection AND event = $upto)")?.changed > 0
+}
+pub fn retry_delivery(connection: u64, upto: u64, retry: u64) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"UPDATE dispatch SET retry = $retry, attempts = attempts + 1 WHERE connection = $connection AND upto = $upto")?
+}
+pub fn notified(connection: u64, upto: u64) needs { native.Db } fails { native.DbError } {
+    let _ = native.write { mut tx =>
+        tx.run(sql"DELETE FROM delivery WHERE connection = $connection AND event <= $upto")?
+        tx.run(sql"DELETE FROM dispatch WHERE connection = $connection AND upto = $upto")?
+    }?
+}

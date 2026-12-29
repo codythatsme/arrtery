@@ -867,7 +867,7 @@ priv const SCHEMA: str = "
 
     -- What is worth telling somebody who is not looking. `key` is what it is about, so that nothing is told twice.
     CREATE TABLE notice(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id INTEGER PRIMARY KEY REFERENCES event(id) ON DELETE CASCADE,
         key TEXT NOT NULL UNIQUE,
         topic TEXT NOT NULL CHECK (topic IN ('needs', 'asked', 'ready')),
         what TEXT NOT NULL,
@@ -878,10 +878,32 @@ priv const SCHEMA: str = "
         extent TEXT NOT NULL DEFAULT '',
         place TEXT NOT NULL DEFAULT ''          -- where in the app it is, for the link in a message
     ) STRICT;
-    CREATE TABLE notified(
+    -- Match once, at commit. A subscription change cannot replay history. Each destination has
+    -- its own queue and at most one frozen message, retried unchanged until acknowledged or stale.
+    CREATE TABLE subscription(
+        action TEXT NOT NULL,
+        connection INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        PRIMARY KEY(action, connection)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE delivery(
+        connection INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        event INTEGER NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+        PRIMARY KEY(connection, event)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX delivery_event ON delivery(event);
+    CREATE TABLE dispatch(
         connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
-        upto INTEGER NOT NULL
+        upto INTEGER NOT NULL,
+        expires INTEGER NOT NULL,
+        message TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        retry INTEGER NOT NULL DEFAULT 0
     ) STRICT;
+    CREATE TRIGGER queue_event AFTER INSERT ON event WHEN NEW.external_id IS NULL BEGIN
+        INSERT INTO delivery(connection, event)
+        SELECT DISTINCT connection, NEW.id FROM subscription WHERE action = NEW.action
+            OR (NEW.action = 'request.created' AND NEW.outcome = 'pending' AND action = 'request.pending');
+    END;
 
     -- ---- what a title's status is worked out from moves its `changed` on. Its units, names and numbers are written together
     -- with its facts, and the units of a file together with the file, so those need no triggers of their own.

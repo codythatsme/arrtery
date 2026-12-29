@@ -76,6 +76,8 @@ pub layer Doorbell(config: arrtery.PartConfig): arrtery.Notifier needs { arrtery
 | `Notifier` | tells people things | [`webhook`](../server/extensions/webhook/) |
 | `Catalogue` | knows names, episodes, dates and posters | [`tvmaze`](../server/extensions/tvmaze/) |
 
+Every `Notifier` gets the same [subscription controls and delivery queue](notifications.md). The app matches events and prepares the message. `Message.events` contains the individual event references, and `Message.delivery` identifies a batch across retries. Test messages have neither events nor an ID. Send one message per call. Return a safe problem on failure and let arrtery retry.
+
 What each function has to do is written beside it, in [`server/arrtery/`](../server/arrtery/). Some have a default for those that cannot do it. `MediaServer.held` is one: a media server mostly knows what every file is, and says so a portion at a time, as a place of ours with the numbers that others know the film or the show by. It also says where each file lies in its own writing (`there`), whether or not that is a place of ours: from that arrtery finds out what it calls our folders, and nobody has to type it in. arrtery asks when it cannot tell itself, and takes it for evidence, and no more. One that leaves it out knows nothing, and nothing else changes.
 
 A Downloader that fetches by itself, without another program, is an engine, such as [`usenet`](../server/extensions/usenet/). It gets `arrtery.Tcp`, a connection that speaks whatever the engine does, and `arrtery.Workspace`, two folders to work in, and does its work in `Downloader.work`.

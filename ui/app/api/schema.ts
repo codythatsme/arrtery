@@ -26,7 +26,7 @@ export const Role = z.enum([
 ])
 export type Role = z.infer<typeof Role>
 
-export const Input = z.enum(['text', 'secret', 'number', 'switch', 'choice'])
+export const Input = z.enum(['text', 'secret', 'number', 'switch', 'choice', 'events'])
 export type Input = z.infer<typeof Input>
 
 export const Status = z.enum([

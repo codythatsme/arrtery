@@ -9,7 +9,7 @@ const text = z.string()
 const login = z.object({ name: text, password: text })
 const connection = z.object({
   part: text,
-  settings: z.record(text, text),
+  settings: z.record(text, text.nullable()),
   ticket: text.optional(),
   begin: z.enum(['usual', 'all', 'new', 'none']).optional(),
   name: text.optional(),

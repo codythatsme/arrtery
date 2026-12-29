@@ -34,13 +34,14 @@ const DRY_RUN: str = "only look"
 const DRY_RUN_TEXT: str = "Dry run"
 fn read_looking() needs { native.Db, DryRun } fails { native.DbError } {
     DryRun.set(store.setting(DRY_RUN)? is .Some(_))
-    looked_before()?
+    looked_before(DryRun.only())?
 }
 /// Whatever arrtery said it would do is to be looked for at once when it may do more, also when it was started another way.
 const DRY_RUN_SEEN: str = "only looked"
-fn looked_before() needs { native.Db, DryRun } fails { native.DbError } {
-    if DryRun.only() { return store.set(DRY_RUN_SEEN, "yes")? }
+fn looked_before(only: bool) needs { native.Db } fails { native.DbError } {
+    if only { return store.set(DRY_RUN_SEEN, "yes")? }
     if store.setting(DRY_RUN_SEEN)? is .None { return }
+    store.discard_deliveries()?
     store.look_again_since(0)?
     store.unset(DRY_RUN_SEEN)?
 }
@@ -115,10 +116,12 @@ fn set_looking(req: http.Request) -> http.Response needs { native.Db, DryRun, Ta
     // First written down: after a power cut it is what the owner said last.
     if only { store.set(DRY_RUN, "yes")? } else { store.unset(DRY_RUN)? }
     if !only { let _ = DryRun.record("stopped", "null") }
-    DryRun.set(only)
+    // Leave the outbound guard in place until queued work from the dry run is gone.
+    if only { DryRun.set(true) }
+    looked_before(only)?
+    if !only { DryRun.set(false) }
     if only { let _ = DryRun.record("started", "{\"fixed\":false}") }
     log_info(if only { "Dry run on" } else { "Dry run off" })
-    looked_before()?
     TaskSignals.wake_all()
     // They get the file by which arrtery knows them.
     for id in ROOTS { Roots.look(id) }
