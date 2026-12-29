@@ -20,7 +20,7 @@ import {
   Confirm,
   Form,
 } from '../design'
-import { resolution } from '../format'
+import { count, resolution } from '../format'
 import { date } from './media'
 import { Browse } from './preferences'
 import { saveImports, loadImports } from './import-storage'
@@ -173,7 +173,7 @@ export function Imports() {
   )
   return (
     <Stack>
-      <Muted>Preview connections and titles before importing. Nothing is applied until you confirm.</Muted>
+      <Muted>Preview titles, connections and activity. Nothing is applied until you confirm.</Muted>
       {restoring && <Muted>Restoring previews…</Muted>}
       <Form
         pending={busy}
@@ -310,8 +310,8 @@ function Review({
                 {!!p.history.ready && ` · ${date(p.history.first)} to ${date(p.history.last)}`}
               </Muted>
               <Muted>
-                {p.history.failures} failed downloads · {p.history.skipped} unsupported or invalid ·{' '}
-                {p.history.duplicates} duplicates · {p.history.older} beyond the limit
+                {count(p.history.failures, 'failed download')} · {p.history.skipped} unsupported or invalid ·{' '}
+                {count(p.history.duplicates, 'duplicate')} · {p.history.older} beyond the limit
               </Muted>
               {!!p.history.ready && (
                 <>

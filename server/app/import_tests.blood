@@ -154,3 +154,28 @@ test "activity history rejects incomplete or conflicting pages and ignores repea
         }
     }
 }
+
+test "activity history stops after the newest five thousand records" {
+    let s = SourceApp { app: "radarr", address: "http://source.example", key: "synthetic" }
+    let pages: Vec<arrtery.Exchange> = []
+    for p in 1..=25 {
+        let url = "${s.address}/api/v3/history?page=$p&pageSize=200&sortKey=date&sortDirection=descending"
+        let rows = ""
+        for i in 0..200 {
+            if i > 0 { rows.push(",") }
+            rows.push("{\"id\":${p * 200 + i},\"movieId\":3,\"date\":\"2020-01-01T00:00:00Z\",\"eventType\":\"grabbed\"}")
+        }
+        let body = "{\"page\":$p,\"pageSize\":200,\"totalRecords\":9999,\"records\":[$rows]}"
+        pages.push(arrtery.Exchange { url, answer: std.bytes.of_str(body) })
+    }
+    provide { Imports.Kept, Now.At(1_600_000_000), arrtery.Web.Canned(pages) } {
+        Imports.begin("mine", 1, "radarr", Now.running())
+        let read = read_history(s, "mine")?
+        assert read.preview.ready == 5000 && read.preview.older == 4999
+        assert arrtery.Canned.asks().len() == 25
+    }
+}
+
+test "activity history round trips the optional setup preview" {
+    provide { std.sys.Host } { assert holds<ImportPreview>("import.json")? }
+}
