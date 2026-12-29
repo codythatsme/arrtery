@@ -24,8 +24,6 @@ export const bytes = (n: number | null) => {
   const i = Math.min(4, Math.max(0, Math.floor(Math.log10(Math.max(n, 1)) / 3)))
   return +(n / 1000 ** i).toFixed(i === 4 ? 2 : 1) + ' ' + ['B', 'KB', 'MB', 'GB', 'TB'][i]
 }
-export const duration = (m: number) =>
-  m < 60 ? Math.floor(m) + 'm' : Math.floor(m / 60) + 'h ' + Math.floor(m % 60) + 'm'
 export const date = (t: number | null) =>
   t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'
 export const kindName = (k: 'film' | 'show') => (k === 'film' ? 'Film' : 'TV show')
@@ -36,7 +34,7 @@ export const statuses: Record<Status, string> = {
   fetching: 'Downloading',
   filing: 'Importing',
   ordered: 'Queued',
-  suspect: 'Needs review',
+  suspect: 'File unavailable',
   unwanted: 'Unmonitored',
 }
 export function StatusTag({ status }: { status: Status }) {
@@ -47,9 +45,9 @@ export function StatusTag({ status }: { status: Status }) {
           ? 'success'
           : status === 'suspect'
             ? 'warning'
-            : status === 'unwanted'
-              ? 'muted'
-              : 'blue'
+            : status === 'fetching' || status === 'filing' || status === 'ordered'
+              ? 'blue'
+              : 'muted'
       }
     >
       {statuses[status]}
@@ -57,12 +55,19 @@ export function StatusTag({ status }: { status: Status }) {
   )
 }
 export function TitleLink({ item, children }: { item: TitleRef; children?: ReactNode }) {
+  return (
+    <TitleRow item={item}>
+      <Text strong>{children ?? item.title}</Text>
+    </TitleRow>
+  )
+}
+export function TitleRow({ item, children }: { item: TitleRef; children: ReactNode }) {
   return item.id ? (
     <Link to="/title/$id" params={{ id: String(item.id) }}>
-      <Text strong>{children ?? item.title}</Text>
+      {children}
     </Link>
   ) : (
-    <Text strong>{children ?? item.title}</Text>
+    <>{children}</>
   )
 }
 export function Cover({ item, extra }: { item: TitleRef; extra?: ReactNode }) {
@@ -90,12 +95,10 @@ export function FoundLink({ item }: { item: Found }) {
       <Grow>
         <Stack gap="xs">
           <Text strong>{item.title}</Text>
-          <Muted>
-            {kindName(item.kind)} · {item.year}
-          </Muted>
+          <Muted>{[kindName(item.kind), item.year].filter(Boolean).join(' · ')}</Muted>
         </Stack>
       </Grow>
-      {item.status ? <StatusTag status={item.status} /> : <Badge tone="brand">Add</Badge>}
+      {item.status ? <StatusTag status={item.status} /> : first && <Muted>Add</Muted>}
     </Row>
   )
   return item.id ? (
@@ -127,14 +130,7 @@ export function SearchTitles({
   const results = useRead('find', { words, kind }, !!words)
   return (
     <Stack>
-      <Field
-        label="Search films and shows"
-        type="search"
-        autoFocus
-        value={input}
-        onValue={set}
-        placeholder="Enter a title…"
-      />
+      <Field label="Search films and shows" type="search" autoFocus value={input} onValue={set} />
       {words && local && own.data && own.data.titles.length > 0 && (
         <>
           <Text strong>In your library</Text>
@@ -151,18 +147,19 @@ export function SearchTitles({
             <Stack>
               {d.problem && <Muted>{d.problem.said}</Muted>}
               {d.looking && <Muted>Searching catalogues…</Muted>}
-              {!d.looking && !d.found.length && (
-                <Empty title="No matches">Try another title or check your catalogues.</Empty>
-              )}
+              {!d.looking &&
+                !d.problem &&
+                !d.found.length &&
+                (!local || (own.data && !own.data.titles.length)) && (
+                  <Empty title="No matches">Try another title.</Empty>
+                )}
               <List>
                 {d.found.map((item, i) =>
                   choose ? (
-                    <Row key={i} spread>
-                      <Text>
-                        {item.title} · {item.year}
-                      </Text>
-                      <Button onClick={() => choose(item)}>Select</Button>
-                    </Row>
+                    <Button key={i} variant="row" onClick={() => choose(item)}>
+                      <Text>{[item.title, item.year].filter(Boolean).join(' · ')}</Text>
+                      <Muted>Select</Muted>
+                    </Button>
                   ) : (
                     <FoundLink item={item} key={i} />
                   ),

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
-import type { Unit, TitleDetail } from '../api/schema'
+import { day, duration, resolution } from '../format'
+import type { Unit, TitleDetail, Verdict } from '../api/schema'
 import {
   Row,
   Stack,
@@ -20,19 +21,27 @@ import {
   Notice,
   Badge,
 } from '../design'
-import { bytes, date, StatusTag } from './media'
+import { bytes, date } from './media'
 import { languageName, UnitsPicker } from './choices'
 
 export function names(t: TitleDetail) {
   return t.seasons.flatMap((s) =>
     s.units.map((u) => ({
       unit: u.id,
-      label: 'Season ' + s.number + ', episode ' + u.episode,
+      label: u.episode == null ? 'Extra' : 'Season ' + s.number + ', episode ' + u.episode,
       title: u.title,
-      here: !!u.file,
+      here: u.status === 'here',
     })),
   )
 }
+const verdicts: Record<Verdict, string> = {
+  best: 'Best match',
+  fine: 'Alternative',
+  no: 'Not recommended',
+  here: 'In library',
+  coming: 'Downloading',
+}
+
 function Offers({ id }: { id: number }) {
   const offers = useRead('units/:id/offers', { id })
   const take = useWrite('POST downloads')
@@ -42,18 +51,20 @@ function Offers({ id }: { id: number }) {
         <Stack>
           {d.looking && <Muted>Checking sources…</Muted>}
           {d.problem && <Notice>{d.problem.said}</Notice>}
-          {!d.looking && !d.offers.length && <Empty title="No releases found" />}
+          {!d.looking && !d.problem && !d.offers.length && <Empty title="No releases found" />}
           <List>
             {d.offers.map((o) => (
               <Stack key={o.id} gap="sm">
                 <Row>
-                  <Badge tone={o.verdict === 'best' ? 'success' : 'muted'}>{o.verdict}</Badge>
+                  {o.verdict !== 'fine' && (
+                    <Badge tone={o.verdict === 'no' ? 'warning' : 'muted'}>{verdicts[o.verdict]}</Badge>
+                  )}
                   <Muted>
-                    {o.source} · {o.resolution} · {bytes(o.bytes)} {o.way}
+                    {[o.source, resolution(o.resolution), bytes(o.bytes), o.way].filter(Boolean).join(' · ')}
                   </Muted>
                 </Row>
                 <Text strong>{o.name}</Text>
-                <Muted>{o.said}</Muted>
+                {o.verdict !== 'coming' && o.verdict !== 'here' && o.said && <Muted>{o.said}</Muted>}
                 {o.verdict !== 'here' && o.verdict !== 'coming' && (
                   <Row>
                     <Confirm
@@ -117,8 +128,8 @@ function Subtitles({ id }: { id: number }) {
           <ErrorNote error={take.error} />
           {d.looking && <Muted>Searching for subtitles…</Muted>}
           {d.problem && <Notice>{d.problem.said}</Notice>}
-          {take.isSuccess && <Notice tone="success">Request sent.</Notice>}
-          {!d.found.length && !d.looking && <Empty title="No subtitles found" />}
+          {take.isSuccess && <Notice tone="success">Subtitles requested.</Notice>}
+          {!d.found.length && !d.problem && !d.looking && <Empty title="No subtitles found" />}
           <List>
             {d.found.map((x) => (
               <Stack gap="sm" key={x.id}>
@@ -127,7 +138,11 @@ function Subtitles({ id }: { id: number }) {
                   {x.source} · {x.said}
                 </Muted>
                 <Row>
-                  <Badge>{x.verdict}</Badge>
+                  {x.verdict !== 'fine' && (
+                    <Badge tone={x.verdict === 'no' ? 'warning' : 'muted'}>
+                      {x.verdict === 'here' ? 'In use' : verdicts[x.verdict]}
+                    </Badge>
+                  )}
                   {x.verdict !== 'here' && (
                     <Confirm
                       label="Use subtitles"
@@ -150,16 +165,18 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
     another = useWrite('POST units/:id/another', { id: u.id }),
     match = useWrite('POST titles/:id/match', { id: t.id })
   const file = u.file
+  const detail = [
+    day(u.airs),
+    t.kind === 'show' && u.minutes ? duration(u.minutes) : '',
+    t.kind === 'show' || u.said !== t.said ? u.said : null,
+    resolution(file?.resolution),
+    file && (t.kind === 'show' || file.bytes !== t.bytes) && bytes(file.bytes),
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <Stack gap="sm">
-      <Row>
-        <StatusTag status={u.status} />
-        <Muted>
-          {[u.airs, u.minutes ? u.minutes + ' min' : '', u.said, file?.resolution, file && bytes(file.bytes)]
-            .filter(Boolean)
-            .join(' · ')}
-        </Muted>
-      </Row>
+      {detail && <Muted>{detail}</Muted>}
       {u.next_try && <Muted>Next attempt · {date(u.next_try)}</Muted>}
       {!!u.watched_by.length && <Muted>Watched by {u.watched_by.join(', ')}</Muted>}
       {file && (
@@ -193,7 +210,7 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
             {file && (
               <Confirm
                 label="Find another copy"
-                detail="Keep this file until an equal or sharper replacement arrives. The current file will then be deleted."
+                detail="The current file will be permanently deleted once a replacement of equal or higher resolution is imported."
                 run={() => another.mutateAsync(undefined)}
               />
             )}
@@ -223,8 +240,9 @@ function Track({ track }: { track: NonNullable<Unit['file']>['tracks'][number] }
   return (
     <Row spread>
       <Text>
-        {languageName(track.language)} · {track.kind} {track.for_sdh ? '· SDH' : ''}{' '}
-        {track.foreign_only ? '· Foreign only' : ''} {track.ours ? '· From arrtery' : ''}
+        {languageName(track.language)} · {track.kind === 'sound' ? 'Audio' : 'Subtitles'}{' '}
+        {track.for_sdh ? '· SDH' : ''} {track.foreign_only ? '· Foreign only' : ''}{' '}
+        {track.ours ? '· From arrtery' : ''}
       </Text>
       {track.ours && (
         <Confirm
@@ -240,7 +258,7 @@ export function Matches({ t }: { t: TitleDetail }) {
   const match = useWrite('POST titles/:id/match', { id: t.id })
   return t.unsure.map((group, i) => (
     <Panel key={i}>
-      <Section title="Match episodes">
+      <Section title={group.season ? 'Match season ' + group.season + ' episodes' : 'Match episodes'}>
         <Notice>{group.said}</Notice>
         {group.videos.every((v) => v.likely.length) && (
           <Row>
@@ -261,7 +279,7 @@ export function Matches({ t }: { t: TitleDetail }) {
           {group.videos.map((v) => (
             <Stack key={v.name}>
               <Text strong>{v.name}</Text>
-              <Muted>{v.said}</Muted>
+              {v.said !== group.said && <Muted>{v.said}</Muted>}
               {v.likely.length > 0 && (
                 <Text>Suggested · {v.likely.map((l) => l.label + ' ' + (l.title ?? '')).join(', ')}</Text>
               )}

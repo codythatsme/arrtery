@@ -73,7 +73,7 @@ async function requests(p, custom) {
   await p.button('Approve', film)
   await film.waitFor({ state: 'hidden' })
   await p.button('Decline', p.section('The Moth Department'))
-  await p.see('No requests here')
+  await p.see('No pending requests')
   if (custom) {
     await p.goto('settings/people')
     await p.confirm('Always approve', p.page.locator('.list > div').filter({ hasText: 'imke.osei' }))
@@ -192,7 +192,7 @@ export const scenarios = {
     await p.goto('questions')
     await p.fill('Archive password', 'tide 42')
     await p.button('Unlock download')
-    await p.see('All caught up')
+    await p.see('No unanswered questions')
     await present(p, 'Slow Thunder')
   },
   'evening-choosing': async (p) => {
@@ -228,7 +228,7 @@ export const scenarios = {
     await p.goto('questions')
     await p.see('Download again', 60000)
     await p.button('Download again')
-    await p.see('All caught up')
+    await p.see('No unanswered questions')
   },
   keyless: async (p, mock) => {
     await p.signIn()
@@ -305,7 +305,7 @@ export const scenarios = {
     await p.button('Subtitles')
     await p.page.getByRole('combobox', { name: 'Language' }).selectOption('de')
     await p.confirm('Use subtitles')
-    await p.see('Request sent.')
+    await p.see('Subtitles requested.')
     await saveLanguages(p, 'en, nl')
   },
   'moving-over': async (p, mock) => {
@@ -350,7 +350,7 @@ export const scenarios = {
     await told(mock, 'watchlist', { who: 'teodor', title: 'eleven-doors-down' })
     await p.goto('requests')
     await p.button('Approve')
-    await p.see('No requests here')
+    await p.see('No pending requests')
     await p.add('Harbour Nine', '2025')
     await p.goto('questions')
     await p.page.locator('section.panel .row button').first().click()

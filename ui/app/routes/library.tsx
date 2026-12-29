@@ -17,6 +17,7 @@ import {
   Select,
   Stack,
 } from '../design'
+import { count } from '../format'
 import { Cover, StatusTag, statuses } from '../features/media'
 export const Route = createFileRoute('/library')({ component: Library })
 function Library() {
@@ -28,6 +29,13 @@ function Library() {
   const tags = useRead('tags')
   const tag = tags.data?.tags.find((t) => String(t.id) === selection)?.id
   const words = useDebounced(filter)
+  const filtered = !!(words || kind || status || tag)
+  function clearFilters() {
+    set('')
+    change('')
+    show('')
+    select('')
+  }
   const query = usePages('titles', { words, kind, sort, status, tag })
   return (
     <Page
@@ -39,13 +47,7 @@ function Library() {
       }
     >
       <Grid kind="filters">
-        <Field
-          label="Filter library"
-          type="search"
-          placeholder="Filter by title…"
-          value={filter}
-          onValue={set}
-        />
+        <Field label="Filter by title" type="search" value={filter} onValue={set} />
 
         <Select
           label="Type"
@@ -88,13 +90,21 @@ function Library() {
           const all = pages.flatMap((p) => p.titles)
           return (
             <Stack gap="lg">
-              <Muted>
-                {first.total.toLocaleString()} {first.total === 1 ? 'title' : 'titles'} ·{' '}
-                {first.here.toLocaleString()} available
-              </Muted>
+              {!!all.length && (
+                <Row spread>
+                  <Muted>
+                    {count(first.total, 'title')} · {first.here.toLocaleString()} with files
+                  </Muted>
+                  {filtered && (
+                    <Button variant="link" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  )}
+                </Row>
+              )}
               {first.unknown > 0 && (
                 <Notice>
-                  <Link to="/recognition">{first.unknown} unidentified videos · Review matches</Link>
+                  <Link to="/recognition">{count(first.unknown, 'unidentified video')} · Review matches</Link>
                   {first.unnamed.map((n) => (
                     <Stack key={n}>{n}</Stack>
                   ))}
@@ -108,10 +118,15 @@ function Library() {
                       item={item}
                       extra={
                         <Row>
-                          <StatusTag status={item.status} />
+                          {item.status === 'here' ? (
+                            <Muted>Available</Muted>
+                          ) : (
+                            <StatusTag status={item.status} />
+                          )}
                           {item.kind === 'show' && (
                             <Muted>
                               {item.here}/{item.of}
+                              {item.status === 'suspect' && ' in library'}
                             </Muted>
                           )}
                         </Row>
@@ -120,8 +135,9 @@ function Library() {
                   ))}
                 </Grid>
               ) : (
-                <Empty title="No matching titles">
-                  <Button asChild>
+                <Empty title={filtered ? 'No matching titles' : 'Your library is empty'}>
+                  {filtered && <Button onClick={clearFilters}>Clear filters</Button>}
+                  <Button asChild variant={filtered ? 'link' : 'outline'}>
                     <Link to="/add">Search catalogues</Link>
                   </Button>
                 </Empty>
