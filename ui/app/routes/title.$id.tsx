@@ -60,9 +60,16 @@ function Details({ t }: { t: TitleDetail }) {
         .filter(Boolean)
         .join(' · ')}
       actions={
-        <Button asChild>
-          <Link to="/library">View library</Link>
-        </Button>
+        <Row>
+          <Button asChild>
+            <Link to="/activity" search={{ title: t.id }}>
+              View activity
+            </Link>
+          </Button>
+          <Button asChild>
+            <Link to="/library">View library</Link>
+          </Button>
+        </Row>
       }
     >
       <Grid kind="detail">

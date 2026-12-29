@@ -96,6 +96,15 @@ export function useRead<K extends Read>(key: K, params?: Values, enabled = true)
     enabled,
   })
 }
+// Keep live traffic to one page. Older cursors remain fixed while an owner inspects a trace.
+export function useLatestActivity(params: Params<'history'>) {
+  return useQuery({
+    queryKey: ['history', params, 'latest'],
+    queryFn: ({ signal }) => get('history', params, signal),
+    refetchInterval: params.id ? false : 15000,
+    gcTime: 60000,
+  })
+}
 export function usePages<K extends 'titles' | 'news' | 'plays'>(key: K, params?: Params<K>) {
   return useInfiniteQuery({
     queryKey: [key, params, 'pages'],

@@ -202,6 +202,7 @@ export const scenarios = {
     await p.confirm('Download release', p.page.locator('.list > div').filter({ hasText: '720p' }).first())
     await p.see('Download requested.')
     await p.goto('activity')
+    await p.loc('tab', 'Downloads').click()
     await p.see(/Copperwing.*720p/)
     await p.confirm('Try next release')
     await eventually('replacement', async () => {

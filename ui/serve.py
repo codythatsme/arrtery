@@ -324,6 +324,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             page = example("import.json")
             if not ask.get("history") or ask.get("app") not in ("sonarr", "radarr"):
                 page["history"] = None
+            else:
+                page["history"]["first"] += SINCE
             if action in ("find", "read"):
                 ticket = ask["app"]
                 if action == "find":
@@ -582,6 +584,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 for x in few:
                     x["minutes"] = round(x["minutes"] * part)
             return self.json(dict(all, people=mine, minutes=sum(p["minutes"] for p in mine), plays=sum(p["plays"] for p in mine)))
+        if bits[0] == "traces":
+            page = example("trace.json")
+            page["trace"]["retry_at"] += SINCE
+            return self.json(page if urllib.parse.unquote(bits[-1]) == page["trace"]["id"] else dict(trace=None))
+        if bits == ["history"]:
+            base = example("history.json")["events"][0]
+            rows = [
+                dict(base, id=46, at=1798130600 + SINCE, action="download.submit", outcome="failure", duration_ms=1085,
+                     said="Send to downloader · connection #2 · offline · attempt 2 · Salt and Satellites", trace="run:reed"),
+                dict(base, id=45, at=1798130597 + SINCE, action="import.completed", said="Download imported · The Lantern Keepers",
+                     title=12, trace="download:6", job="download:6"),
+                dict(base, id=44, at=1798130544 + SINCE, action="scan.completed", duration_ms=5320, title=None,
+                     said="Scan completed · TV shows", job="scan:tv", trace="scan:tv:1"),
+                dict(base, id=43, at=1798130500 + SINCE, action="download.submit", outcome="failure", duration_ms=75,
+                     said="Send to downloader · connection #2 · offline · Salt and Satellites", trace="run:brook"),
+                dict(base, said="Queued with downloader · Salt and Satellites"),
+                dict(base, id=41, at=1798130398 + SINCE, action="request.created", outcome="pending", title=12,
+                     said="Approval needed · The Lantern Keepers", job="request:8", trace="request:8"),
+                dict(base, id=40, at=1798022210 + SINCE, source="sonarr", historical=True, action="file.renamed",
+                     said="Renamed file · Series #9 · The Lantern Keepers", title=12, job="sonarr:20", trace=""),
+            ]
+            rows.extend(dict(base, id=i, at=1798022210 + SINCE - 900 * i, source="radarr", historical=True, title=None,
+                             said="Grabbed release · Movie #7", job=f"radarr:{i}", trace="") for i in range(1,40))
+            before = tuple(map(int, query.get("before", "253402300799:1").split(":")))
+            exact = ("source", "action", "outcome", "job", "trace", "title", "id")
+            rows = [r for r in rows if not any(k in query and query[k] != str(r[k]) for k in exact)
+                    and (r["at"], r["id"]) < before
+                    and int(query.get("since", 0)) <= r["at"] < int(query.get("until", 253402300799))
+                    and query.get("q", "").lower() in " ".join(r[k] for k in ("said", "source", "action", "job", "trace")).lower()]
+            limit = int(query.get("limit", 50))
+            cursor = "{at}:{id}".format(**rows[limit - 1]) if len(rows) > limit else None
+            return self.json(dict(events=rows[:limit], next=cursor))
         if bits == ["news"] and "after" in query:
             return self.json({"news": [], "next": None})
         for row in example("index.json"):
