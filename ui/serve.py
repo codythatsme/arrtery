@@ -72,6 +72,7 @@ class MockServer:
         self.suggestions = example("suggestions.json")["suggestions"]
         self.questions = [] if fresh else example("questions.json")["questions"]
         self.cards = example("titles.json")
+        self.monitoring = {}
         self.tags = {t["id"]: t["name"] for t in example("tags.json")["tags"]}
         self.next_tag = max(self.tags, default=0) + 1
         self.assigned = {p["id"]: {t["id"] for t in p["tags"]} for p in (example("title.json"), example("title.film.json"))}
@@ -89,6 +90,25 @@ class MockServer:
     def tell(self, *what):
         for ear in list(self.ears):
             ear.put(json.dumps({"what": what}))
+
+    def monitor(self, title, ask):
+        mode = ask["monitor"]
+        partial = "unit" in ask or "season" in ask
+        if not partial:
+            title["monitor"] = mode
+        elif mode != "none" and title["monitor"] == "none":
+            title["monitor"] = "some"
+        for season in title["seasons"]:
+            if "season" in ask and season["number"] != ask["season"]:
+                continue
+            for unit in season["units"]:
+                if not unit["listed"] or "unit" in ask and unit["id"] != ask["unit"]:
+                    continue
+                upcoming = unit["status"] == "not_out"
+                enabled = mode != "none" and (mode != "new" or upcoming)
+                unit["monitored"] = enabled
+                if not unit["file"] and not upcoming:
+                    unit.update(status="wanted" if enabled else "unwanted", said=None, got=None, bytes=None)
 
     def tag_named(self, name):
         for number, label in self.tags.items():
@@ -476,6 +496,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             w.tell("tags", "titles")
             return self.json({})
         if bits[0] == "titles" and way != "GET":
+            if bits[2] == "monitor" and bits[1] in w.monitoring:
+                w.monitor(w.monitoring[bits[1]], ask)
             if bits[2] == "tags":
                 if any(i not in w.tags for i in ask["tags"]):
                     return self.refuse(404, "nothing", "Tag no longer available. Refresh the list and try again.")
@@ -501,6 +523,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     season["here"] = 0
             if w.sure or new:
                 page["unsure"] = []
+            page.update(w.monitoring.setdefault(bits[1], dict(monitor=page["monitor"], seasons=page["seasons"])))
             return self.json(page)
         if bits[0] == "units" and bits[2] == "subtitles":
             if way == "POST":

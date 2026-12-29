@@ -311,13 +311,15 @@ export function Select<T extends string>({
   )
 }
 export function Toggle({
+  ref,
   label,
   hint,
   checked,
   onChange,
   disabled,
 }: {
-  label: string
+  ref?: ComponentProps<'button'>['ref']
+  label: ReactNode
   checked: boolean
   onChange: (v: boolean) => void
   disabled?: boolean
@@ -327,6 +329,7 @@ export function Toggle({
   return (
     <label className="toggle">
       <Switch.Root
+        ref={ref}
         className="switch"
         aria-labelledby={id}
         aria-describedby={hint ? id + '-hint' : undefined}
@@ -411,7 +414,7 @@ export function Form({
     </form>
   )
 }
-const InsideDialog = createContext(false)
+export const InlineConfirmations = createContext(false)
 export function Modal({
   title,
   description,
@@ -454,7 +457,7 @@ export function Modal({
             </Dialog.Close>
           </div>
           {description && <Dialog.Description>{description}</Dialog.Description>}
-          <InsideDialog.Provider value>{children}</InsideDialog.Provider>
+          <InlineConfirmations.Provider value>{children}</InlineConfirmations.Provider>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -488,7 +491,7 @@ export function Confirm({
       wait(false)
     }
   }
-  const inline = useContext(InsideDialog)
+  const inline = useContext(InlineConfirmations)
   const trigger = useRef<HTMLButtonElement>(null)
   const warning = useId()
   function change(show: boolean) {
