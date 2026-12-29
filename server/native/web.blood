@@ -16,7 +16,7 @@ pub fn Reach.of(development: bool, allowed: str) -> Reach { if development && al
 
 /// `trust` is a file of certificates to believe instead of the system's; empty means the system's.
 pub layer Curl(reach: Reach, trust: str): arrtery.Web needs { C, std.sys.Poll, std.sys.Clock } {
-    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } { send_one(reach, trust, ask)? }
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } { let sent = false; transfer(reach, trust, ask, false, mut sent)? }
 }
 
 /// Ends every call within a second or so, and fails those that come after. For when arrtery is told to stop.
@@ -47,7 +47,26 @@ pub fn send_some(fd: i32, bytes: [u8]) -> u64 needs { C, std.sys.Clock } fails {
     fail std.sys.io_of((-n).to_i32(), "")
 }
 
-priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+/// An interrupted mutation must be reconciled if any of it left this machine.
+pub fn send_tracked(reach: Reach, trust: str, ask: arrtery.WebRequest, mut sent: bool) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+    // Only the terminal asks for this guarantee. The general Web layer uses
+    // changes for dry-run policy and defaults it to true, even for reads.
+    transfer(reach, trust, ask, ask.changes, mut sent)?
+}
+
+priv fn transfer(reach: Reach, trust: str, ask: arrtery.WebRequest, fresh: bool, mut sent: bool) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+    let call = begin_web(reach,trust,ask,3_600_000,fresh)?
+    defer C.web_free(call)
+    let pause: u64 = 1
+    while C.web_step(call).to_i64() == NOT_YET {
+        if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
+        wait_for_web(call, mut pause, LONGEST_WAIT)?
+    }
+    sent = C.web_sent(call) != 0
+    web_result(call,ask)?
+}
+
+priv fn begin_web(reach: Reach, trust: str, ask: arrtery.WebRequest, limit: u64, fresh: bool = false) -> u64 needs { C } fails { arrtery.Problem } {
     if !plain_method(ask.method) { fail unusable("Invalid request method") }
     let lines = ""
     for h in ask.headers {
@@ -66,16 +85,14 @@ priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.W
         let url = std.ffi.CStr.from_str(ask.url) catch { _ => fail unusable(NO_ADDRESS) }
         let file = std.ffi.CStr.from_str(trust) catch { _ => fail unusable("Not a certificate file") }
         let key = std.ffi.CStr.from_str(pin) catch { _ => fail unusable("Not a fingerprint") }
-        let wait = std.num.clamp(ask.wait_ms, 1, 3_600_000).to_i64()
-        C.web_begin(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, ask_who, if ask.redirects { 1 } else { 0 })
+        let wait = std.num.clamp(ask.wait_ms, 1, limit).to_i64()
+        C.web_begin(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, ask_who, if ask.redirects { 1 } else { 0 }, if fresh { 1 } else { 0 })
     }
     if call == 0 { fail arrtery.Problem { cause: .Unclear, said: "Out of memory" } }
-    defer C.web_free(call)
-    let pause: u64 = 1
-    while C.web_step(call).to_i64() == NOT_YET {
-        if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
-        wait_for_web(call, mut pause)?
-    }
+    call
+}
+
+priv fn web_result(call: u64, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { C } fails { arrtery.Problem } {
     let why = C.web_why(call)
     if why != 0 {
         let s = web_problem(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask)
@@ -87,9 +104,9 @@ priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.W
 }
 
 /// Waits until the request may go on. Without one socket to wait for, it looks again after a pause that grows.
-priv fn wait_for_web(call: u64, mut pause: u64) needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+priv fn wait_for_web(call: u64, mut pause: u64, limit: u64) needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     let rest = C.web_rest_ms(call)
-    let most = if rest < 0 { LONGEST_WAIT } else { std.num.min(rest.to_u64(), LONGEST_WAIT / 1_000_000) * 1_000_000 }
+    let most = if rest < 0 { limit } else { std.num.min(rest.to_u64(), limit / 1_000_000) * 1_000_000 }
     if most == 0 { return }
     let on = C.web_waits_for(call)
     if on < 0 {

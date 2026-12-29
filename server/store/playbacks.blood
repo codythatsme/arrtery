@@ -29,6 +29,13 @@ fn person_in(mut tx: native.Tx, connection: u64, who: arrtery.Person, asks: bool
     id
 }
 
+/// Everyone with a viewing or requesting identity can have history to join,
+/// including someone who is watching now and has no completed plays yet.
+@derive(sql.Row) pub struct HistoryPerson { id: u64, name: str, owner: bool }
+pub fn history_person(id: u64) -> Option<HistoryPerson> needs { native.Db } fails { native.DbError } {
+    native.first<HistoryPerson>(sql"SELECT r.id, ${called("r")} AS name, r.owner FROM requester r WHERE r.id = $id")?
+}
+
 /// Two entries that are one person. The first goes, and all that hangs on it is the other's. False: there are no such two.
 pub fn join_people(one: u64, other: u64) -> bool needs { native.Db } fails { native.DbError } {
     if one == other { return false }

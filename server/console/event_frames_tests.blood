@@ -1,0 +1,12 @@
+namespace console
+
+test "event frames handle split UTF-8, comments, extra fields and multiple notifications" {
+    let frame = Frames {}
+    let source = ": keep alive\r\n\r\nevent: changed\r\ndata: {\"what\":\r\ndata: [\"résumé\"]}\r\n\r\nevent: other\ndata: 1\n\nevent:playing\ndata:{\"playbacks\":[]}\n\n"
+    let all: Vec<std.json.Value> = []
+    for b in std.bytes.of_str(source) { all.append_move(frame.accept([b])?) }
+    assert all.len() == 2
+    assert text(all[0],"type") == "changed" && value_text(rows(at(at(all[0],"data"),"what"))[0]) == "résumé"
+    assert text(all[1],"type") == "playing"
+    assert (try frame.accept(std.bytes.of_str("event: changed\ndata: {}\n\n"))) is .Err(_)
+}

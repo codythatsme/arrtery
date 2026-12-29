@@ -1,0 +1,89 @@
+/// Local recovery and boot changes have no HTTP session. Bind the same
+/// five-minute, single-use decision to this user, destination and plan.
+namespace app
+
+struct LocalPlan { target: str, effect: std.json.Value, stamp: str, needed: bool = true }
+
+fn current_file(path: str) -> str needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) ?? { return "absent" }
+    "${s.dev}:${s.inode}:${s.len}:${s.changed.ns}:${s.modified.ns}"
+}
+
+fn local_plan(c: console.Call, home: str, f: ServiceFlags, env: std.sys.EnvMap) -> LocalPlan needs { std.sys.Host, native.C } fails { StartupError } {
+    let path = c.leaf.path
+    let db = "$home/arrtery.db"
+    if path == "restore" {
+        let file = c.word("file")
+        if !(std.sys.Fs.exists(file) ?? false) { fail StartupError { said: "$file not found." } }
+        if is_held(home) { fail StartupError { said: "Another arrtery is using $home. Stop it before restoring." } }
+        let there = std.sys.Fs.exists(db) ?? true
+        let effect = console.object([
+            ("kind", console.string("restore")), ("backup", console.string(file)), ("destination", console.string(home)),
+            ("replace", console.boolean(there)), ("sessions", console.string("All browsers sign out. API keys in the backup work again."))
+        ])
+        return LocalPlan { target: db.clone(), effect, stamp: "${current_file(file)} ${current_file(db)} ${current_file("$db-wal")}", needed: there }
+    }
+    if path == "owner reset" {
+        its_folder(home)?
+        let (name, keys, mark) = provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } {
+            match store.state(store.schema())? {
+                .Current => {}
+                .Older { .. } => fail StartupError { said: "The database is from version ${store.used_by()}. Start arrtery once to upgrade it." }
+                .Newer { by } => fail StartupError { said: is_newer_said(db, by) }
+                .Empty | .Foreign => fail StartupError { said: "$db is not a database arrtery can use." }
+            }
+            let .Some(o) = store.owner()? else { fail StartupError { said: "No owner yet. Start arrtery and open it in a browser within an hour." } }
+            let keys = store.keys()?
+            (o.name.clone(), keys.map({ k => k.name.clone() }), console.digest("${o.password} ${std.json.encode(keys.map({ k => k.id }))}"))
+        } catch {
+            native.DbError { said, .. } => fail StartupError { said }
+            StartupError { said } => fail StartupError { said }
+        }
+        let effect = console.object([
+            ("kind", console.string("reset_password")), ("home", console.string(home)), ("owner", console.string(name)),
+            ("sign_out", console.string("all sessions")), ("keys", console.json(keys)), ("revoke_keys", console.boolean(c.on("end-keys"))),
+            ("delivery", console.string(c.option("out") ?? "private descriptor"))
+        ])
+        return LocalPlan { target: db.clone(), effect, stamp: mark }
+    }
+    let m = service_manager()
+    let p = if path == "service install" { plan_install(m, service_user(m, f, env)?) } else {
+        let me = whoever_asks(env)?
+        plan_remove(m, ServiceUser { program: myself(), home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() })
+    }
+    let file = "${f.root ?? ""}${p.file}"
+    let staged = f.root.is_some()
+    let effect = console.object([
+        ("kind", console.string(path)), ("destination", console.string(file)), ("contents", console.string(p.text)),
+        ("commands", if staged { console.array([]) } else { console.json(p.commands) }),
+        ("startup", console.string(if staged { "Only stage service files." } else if path == "service install" { "Start now and on boot." } else { "Stop now and disable automatic startup. Data and media stay." }))
+    ])
+    LocalPlan { target: file.clone(), stamp: current_file(file), effect }
+}
+
+fn accepted(c: console.Call, env: std.sys.EnvMap, plan: LocalPlan, mut ctx: console.Context) -> Option<std.json.Value> needs { std.sys.Host, native.C } fails { console.Failure } {
+    let revision = console.digest("${c.leaf.path} ${plan.target} ${plan.effect.encode()} ${plan.stamp}")
+    let keeper = console.vault(env, "local:${plan.target}")
+    let effects: Vec<std.json.Value> = [plan.effect.clone()]
+    let report = console.object([
+        ("changes", console.array([])), ("effects", console.json(effects)),
+        ("deferred", console.array([console.string("The operation checks permissions and input again before applying.")])), ("review", .Null)
+    ])
+    if c.on("preview") {
+        ctx.revision = revision.clone()
+        if !plan.needed { return .Some(report) }
+        let id = keeper.keep("rv", console.string(revision), 300)?
+        let review = console.object([("id", console.string(id)), ("expires_in_s", console.number(300))])
+        return .Some(console.put(report, "review", review))
+    }
+    if c.has("confirm") {
+        let id = c.word("confirm")
+        let bound = keeper.pending("rv", id) ?? { fail console.problem("stale_review", "The review expired or belongs to another target. Run --preview again.") }
+        if bound.as_str() != .Some(revision) || !keeper.consume(id) {
+            fail console.problem("changed", "The plan changed or was already applied. Run --preview again.")
+        }
+    } else if plan.needed && !console.agreed(c, console.impact_text(report)) {
+        fail console.problem("review_required", "Check the effects with --preview, then repeat with --confirm REVIEW.")
+    }
+    .None
+}

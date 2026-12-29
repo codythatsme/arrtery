@@ -54,7 +54,7 @@ It is built for any Linux with glibc 2.34 or newer: Debian 12, Ubuntu 22.04, Fed
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
-~/.local/bin/arrtery
+~/.local/bin/arrtery serve
 ```
 
 It puts the program into `~/.local/share/arrtery` and a link to it into `~/.local/bin`, and says so. [Read it first](../install.sh) if you like. Everything arrtery knows goes into `~/.arrtery`.
@@ -102,24 +102,13 @@ Only the owner can do it, signed in, and not a program with a key. The button is
 
 **The database** is upgraded when the newer version starts. Before that it is copied, into `arrtery-<day>-before-<version>.db` beside the [backups](backup.md). An upgrade that breaks off, for want of room or of power, changes nothing: the version before still works with it.
 
-**Back to an earlier version.** An older arrtery refuses a database that a newer one has upgraded, and leaves it as it is. So put the copy from before back as well:
-
-```sh
-sudo systemctl stop arrtery             # a Mac: launchctl bootout gui/$(id -u)/arrtery
-curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --version 0.1.0
-~/.local/bin/arrtery restore ~/.arrtery/backups/arrtery-2026-12-25-before-0.2.0.db
-sudo systemctl start arrtery            # a Mac: ~/.local/bin/arrtery service install
-```
-
-In Docker, name the version in `compose.yaml` in place of `latest`, and [put the copy back](backup.md#putting-one-back) with that one. What arrtery learned since the upgrade is not in the copy.
-
 ## Beside other programs
 
 If other programs already manage your library, start with a dry run. The switch, *Dry run*, is in the first step of setup, above the folders. arrtery then reads what you have, searches for what you ask for, and shows what it would do. It changes no file, downloads nothing, and tells nobody anything. What it does ask is what any program asks: sites are searched, which some count, and signing in to Plex adds arrtery to the devices in your account.
 
 When you like what you see, turn it off in Settings, under *Dry run*. That page says before what begins then: how much is fetched, and how many of the videos you have get subtitles. You can keep those as they are with one more switch there.
 
-To lock Dry run on, start arrtery with `--only-look`. In Docker, set `ARRTERY_ONLY_LOOK: "true"` and mount the library as `:ro`. Settings cannot turn it off while that option is set.
+To lock Dry run on, run `arrtery serve --only-look`. In Docker, set `ARRTERY_ONLY_LOOK: "true"` and mount the library as `:ro`. Settings cannot turn it off while that option is set.
 
 ### Comparing a dry run
 
@@ -162,15 +151,21 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc        # Linux, mostly: 
 
 | | |
 |---|---|
-| `arrtery` | runs it |
+| `arrtery` | show help, even if no server is running |
+| `arrtery serve` | start the server in the foreground |
+| `arrtery status --json` | check the target, sign-in, setup and dry run |
+| `arrtery login NAME` | sign in with a private terminal prompt |
+| `arrtery settings` | discover settings and their commands |
 | `arrtery check` | looks at its folder, its database, your folders and everything connected, and says what is wrong |
 | `arrtery backup` | copies everything it knows into one file: [backups](backup.md) |
-| `arrtery restore FILE` | puts one back |
-| `arrtery owner reset` | a new password, for when yours is forgotten |
+| `arrtery restore FILE --home DIR` | [restore a backup](backup.md#putting-one-back) |
+| `arrtery owner reset --out FILE` | [save a new password](backup.md#forgotten-passwords) in a private file |
 | `arrtery service install` | starts it with the machine. `status` and `remove` do what they say. On Linux: `sudo ~/.local/bin/arrtery service install` |
 | `arrtery version` | which one it is |
 
-`arrtery --help` has the rest. What can be said when it starts:
+Use the [CLI guide](cli.md) for authentication, remote servers, shell completion, and reviews. To drive a server from another machine, install the same executable there and use `arrtery status --server https://media.example`. No local service is required. In a container, `docker exec arrtery arrtery status --json` uses the same wrapper as the server. Its client files are in `/config/cli` and stay out of database backups.
+
+The following flags belong to `arrtery serve`. Run `arrtery serve --help` for all startup options.
 
 | | | |
 |---|---|---|

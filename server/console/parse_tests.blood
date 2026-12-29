@@ -1,0 +1,92 @@
+namespace console
+
+fn invoked(args: Vec<str>) -> Call fails { Failure } {
+    let .Run { call } = parse(args)? else { fail usage("Expected a command.") }
+    call
+}
+
+test "command catalogue examples resolve to their own leaves" {
+    let index = std.json.decode<Vec<Listing>>(command_index())?
+    for entry in index {
+        let spec = definition(entry.path)?
+        let result = try invoked(spec.example.slice(1, spec.example.len()))
+        if result is .Err(e) { provide { std.sys.Host } { std.sys.Stdio.eprintln("${entry.path} ${e.said}") } }
+        assert result is .Ok(c) && c.leaf.path == entry.path
+        let data = machine_help(spec)
+        assert at(data, "output_schema").is_object() && at(data, "input_schema").is_object()
+        let page = screen(entry.path)
+        for f in spec.options {
+            assert page.contains("--${f.name}")
+        }
+    }
+}
+
+test "command catalogue help is offline and narrows by word or group" {
+    assert parse([])? is .Explain { .. }
+    let pages: Vec<Vec<str>> = [["--help"], ["titles"], ["settings", "quality"], ["login", "--password-fd", "0", "--help"]]
+    for args in pages {
+        assert parse(args)? is .Explain { .. }
+    }
+    let result = catalogue(.Some("replace disk"))?
+    assert result.page.contains("settings folders set")
+    assert catalogue(.Some("--exclude-remux"))?.page.contains("settings quality set")
+    assert catalogue(.Some("films.resolution"))?.page.contains("settings quality set")
+    assert !screen("owner password").contains("--key-file")
+    assert !candidates(["login"])?.contains("--key-fd")
+    assert candidates(["status"])?.contains("--key-fd")
+    assert at(catalogue(.Some("no such command here"))?.data, "matches").len() == 0
+    assert screen("").split("\n").len() < 20
+    for line in screen("").split("\n") { assert line.len() <= 80 }
+}
+
+test "command catalogue rejects ambiguity before reading any input" {
+    for words in [
+        "settings quality set", "settings quality set --films-size best --films-size small",
+        "titles remove 2", "titles remove 2 --files both", "titles remove 2 --files delete --preview --confirm x",
+        "settings folders set --swap --films /abc", "login Robin --password-fd 1",
+        "login --input - --password-fd 0", "login Robin --password-fd 0 --key-fd 0",
+        "titles tags 1 --tag 2 --clear", "settings address set --input - --url https://media.example",
+        "owner password --password-fd 4 --new-password-fd 4", "events --json",
+        "titles show 1 --nope", "titles show 18446744073709551617", "titles show 0",
+        "settings theme set inherit", "serve --json", "service status --server http://localhost",
+        "settings advanced set --max-gb-per-hour 1e999", "settings languages set --foreign yes"
+    ] { assert (try parse(words.split(" "))) is .Err(_) }
+    let valid = invoked(["--json", "--server", "http://localhost", "tags", "create", "--", "--name"])?
+    assert valid.on("json") && valid.word("name") == "--name"
+}
+
+test "command catalogue input is typed and closed at every depth" {
+    let c = invoked(["settings", "quality", "set", "--input", "-"])?
+    let valid = with_input(c, std.bytes.of_str("{\"films\":{\"resolution\":\"4k\"}}"))?
+    assert valid.word("films-resolution") == "4k" && !valid.has("tv-resolution")
+    for bad in ["[]", "{}", "null", "{\"films\":{}}", "{\"films\":{\"resolution\":7}}", "{\"films\":{\"size\":\"small\",\"\\u0073ize\":\"best\"}}", "{\"films\":{\"resolution\":\"4k\"},\"password\":\"\"}", "{\"exclude\":{\"remux\":\"false\"}}", "{\"films\":{\"resolution\":\"4k\",\"unknown\":false}}"] {
+        assert (try with_input(c, std.bytes.of_str(bad))) is .Err(_)
+    }
+    let match_call = invoked(["titles", "match", "--input", "-"])?
+    let batch = with_input(match_call, std.bytes.of_str("{\"id\":1,\"all\":[{\"name\":\"film.mkv\",\"units\":[1]}]}"))?
+    assert batch.num("id") == 1 && batch.get("all").len() == 1
+}
+
+test "command catalogue completions follow nested commands, choices and used flags offline" {
+    assert candidates([])?.contains("settings")
+    assert candidates(["--json","settings"])?.contains("quality")
+    assert candidates(["--server","https://media.example","settings","quality"])?.contains("set")
+    assert candidates(["titles","remove","4","--files"])? == ["keep","delete"]
+    assert candidates(["settings","advanced","set","--auto-replace"])? == ["true","false"]
+    assert candidates(["titles","add"])?.contains("film")
+    assert !candidates(["events"])?.contains("--json")
+    assert !candidates(["connections","test","--part","sabnzbd"])?.contains("--id")
+    assert !candidates(["connections","test","category=evenings"])?.contains("--input")
+    assert !candidates(["setup","import","discard","im7"])?.contains("--all")
+    assert !candidates(["titles","match","31","--ignore"])?.contains("--unit")
+    assert !candidates(["--key-fd","3","status"])?.contains("--key-file")
+    assert !candidates(["--json","settings"])?.contains("--json")
+    let after = candidates(["settings","quality","set","--films-size","best","--preview"])?
+    assert after.contains("--tv-size") && !after.contains("--input") && !after.contains("--confirm") && !after.contains("--films-size")
+    let suggested = completion(invoked(["completion","suggest","--","settings","quality","set","--json"])?)?
+    assert suggested.contains("--films-size") && !suggested.contains("--json")
+    for shell in ["bash","zsh","fish"] {
+        let lines = completion(invoked(["completion",shell.clone()])?)?
+        assert lines.any({ s => s.contains("arrtery completion suggest --") })
+    }
+}

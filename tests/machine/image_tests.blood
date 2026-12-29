@@ -28,7 +28,13 @@ fn it_answers() needs { Effects } {
 fn container_address(name: str) -> str needs { Effects } { must(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name.clone()]).trim() }
 /// It has to answer 200.
 fn in_the_box(method: str, path: str, body: str) -> Json needs { Effects } {
-    let a = ask_by_curl("http://${container_address(BOX)}:4747", method, path, body, [])
+    let base = "http://${container_address(BOX)}:4747"
+    let more: Vec<str> = []
+    if method == "PUT" && path == "/api/folders" {
+        let before = ask_by_curl(base,"GET",path,"",[])
+        more.append_move(["-H","X-Arrtery-Revision: ${before.header("X-Arrtery-Revision")}"])
+    }
+    let a = ask_by_curl(base,method,path,body,more)
     if a.status != 200 { wrong("$method $path answered ${a.shortly()}"); return .Null }
     a.json()
 }
@@ -69,6 +75,9 @@ test "the image from its first start to its second" { provide { TestEnv.Set } {
     assert whose_file("config/arrtery.db").starts_with("1234:2345 600")
     let _ = eventually("our file in the folder", 60) { => whose_file("media/films/.arrtery-folder").starts_with("1234:2345") }
     // A command beside it is the same user, so nothing is left that the server cannot read.
+    let client = json(must(["docker","exec",BOX,"arrtery","status","--json"]))
+    assert client.text("data/access") == "anonymous" && client.text("meta/server") == "http://127.0.0.1:4747"
+    assert must(["docker","exec",BOX,"arrtery","settings","quality","set","--help"]).contains("--films-resolution")
     assert must(["docker", "exec", BOX, "arrtery", "backup"]).contains("Backup written: ")
     let backups = must(["sudo", "ls", "${folder()}/config/backups"]).lines().filter({ x => x != "" })
     assert backups.len() > 0
@@ -126,8 +135,10 @@ test "a password forgotten in a container" { provide { TestEnv.Set } {
     an_image()
     start_the_image([])
     let _ = in_the_box("POST", "/api/setup/owner", OWNER)
-    let said = must(["docker", "exec", BOX, "arrtery", "owner", "reset"])
-    let password = between(said, "New password:", "\n").trim()
+    let reset = with_consent(["docker", "exec", BOX, "arrtery", "owner", "reset", "--out", "/config/recovery"])
+    let said = must(reset)
+    let password = must(["docker", "exec", BOX, "cat", "/config/recovery"]).trim()
+    assert !said.contains(password)
     assert password != ""
     TestEnv.note("cookie of http://${container_address(BOX)}:4747", "")
     let _ = in_the_box("POST", "/api/session", "{name: rowan, password: ${quoted(password)}}")

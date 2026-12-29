@@ -1,5 +1,6 @@
+import { ReviewButton } from './reviews'
 import { useState, useEffect } from 'react'
-import { useRead, useWrite, useAction, send } from '../api/client'
+import { useRead, useWrite, useDraft, useAction, send, sendWith } from '../api/client'
 import type { Part, Connection, Role, Settings, Passed } from '../api/schema'
 import type { Body } from '../api/contract'
 import {
@@ -18,7 +19,6 @@ import {
   ErrorNote,
   Notice,
   Toggle,
-  Confirm,
   Form,
   Badge,
 } from '../design'
@@ -165,10 +165,12 @@ export function ConnectionForm({
   )
   const [begin, setBegin] = useState<Body<'POST connections'>['begin']>()
   const [ticket, setTicket] = useState<string>(),
-    [passed, setPassed] = useState<Passed>()
+    [passed, setPassed] = useState<Passed>(),
+    [selected, select] = useState<number>()
   const start = useWrite('POST connections/door', {}, (d) => setTicket(d.ticket), false)
   const [error, fail] = useState<Error | null>(null)
-  const test = useWrite(
+  const test = useDraft(
+    c ?? part,
     'POST connections/try',
     {},
     (r) => {
@@ -181,7 +183,10 @@ export function ConnectionForm({
       c ? send('PUT connections/:id', input, { id: c.id }) : send('POST connections', input),
     done,
   )
-  const remove = useAction((id: number) => send('DELETE connections/:id', undefined, { id }), done)
+  const remove = useAction(
+    (id: number, prompt) => sendWith(prompt, 'DELETE connections/:id', undefined, { id }),
+    done,
+  )
   useEffect(() => {
     if (!ticket || passed) return
     const activeTicket = ticket
@@ -192,6 +197,7 @@ export function ConnectionForm({
         const result = await send('POST connections/door/:ticket', undefined, { ticket: activeTicket })
         if (stop) return
         if (result.passed) {
+          test.reset()
           setPassed(result)
           setFields((f) => ({ ...f, ...values(result.settings ?? {}) }))
           return
@@ -218,10 +224,8 @@ export function ConnectionForm({
   )
   const body = {
     part: part.id,
-    name: name || undefined,
     settings,
     ticket: passed ? ticket : undefined,
-    begin,
   }
   return (
     <Stack>
@@ -240,10 +244,12 @@ export function ConnectionForm({
           <ErrorNote error={start.error ?? error} />
           {passed && passed.choices.length > 1 && (
             <Row>
-              {passed.choices.map((server) => (
+              {passed.choices.map((server, i) => (
                 <Button
-                  key={server.name}
+                  key={i}
+                  variant={selected === i ? 'primary' : 'outline'}
                   onClick={() => {
+                    select(i)
                     test.reset()
                     setFields({ ...fields, ...values(server.settings) })
                   }}
@@ -259,8 +265,10 @@ export function ConnectionForm({
         error={save.error}
         pending={save.isPending}
         action={c ? 'Save connection' : 'Connect'}
-        disabled={!test.data?.ok || (!!test.data.list?.ask && !begin)}
-        submit={() => save.mutate(body)}
+        disabled={!test.data?.test || (!c && !!test.data.list?.ask && !begin)}
+        submit={() => {
+          if (test.data?.test) save.mutate({ test: test.data.test.id, name: name || undefined, begin })
+        }}
       >
         <Field label="Display name" value={name} onValue={setName} placeholder={part.name} />
         {Array.from({ length: count }, (_, i) => (
@@ -275,7 +283,8 @@ export function ConnectionForm({
               .map((f) => {
                 const k = f.key + (i ? '.' + (i + 1) : ''),
                   v = fields[k] ?? ''
-                const stored = typeof c?.settings[k] === 'object' || typeof passed?.settings?.[k] === 'object'
+                const earned = selected === undefined ? passed?.settings : passed?.choices[selected]?.settings
+                const stored = typeof c?.settings[k] === 'object' || typeof earned?.[k] === 'object'
                 if (f.input === 'switch')
                   return (
                     <Toggle
@@ -350,7 +359,11 @@ export function ConnectionForm({
           />
         )}
         <Row>
-          <Button busy={test.isPending} onClick={() => test.mutate({ ...body, id: c?.id })}>
+          <Button
+            busy={test.isPending}
+            disabled={!!passed?.choices.length && selected === undefined}
+            onClick={() => test.mutate({ ...body, id: c?.id })}
+          >
             Test connection
           </Button>
         </Row>
@@ -372,10 +385,10 @@ export function ConnectionForm({
       </Form>
       {c && (
         <Row>
-          <Confirm
+          <ReviewButton
             label={part.role === 'catalogue' ? 'Reset catalogue' : 'Disconnect'}
             detail="Remove saved connection settings and credentials. This cannot be undone."
-            run={() => remove.mutateAsync(c.id)}
+            run={(prompt) => remove.mutateAsync(c.id, prompt)}
           />
         </Row>
       )}

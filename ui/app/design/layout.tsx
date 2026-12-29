@@ -1,27 +1,20 @@
-import { useState, useEffect, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, type ReactNode } from 'react'
 import tmdb from '../assets/tmdb.svg?url'
 import { Link, useLocation, type LinkProps } from '@tanstack/react-router'
 import { Menu, Search, Sun, Moon, LogOut, Plus } from 'lucide-react'
 import { Brand, Button, IconButton, Modal, Row, Avatar, Stack, Muted, Text } from '.'
 import { NavIcon, type NavSymbol } from './navigation'
 
+export const ThemeControl = createContext({ dark: false, toggle: () => {}, pending: true })
+
 export function ThemeButton() {
-  const [dark, theme] = useState(() =>
-    localStorage.getItem('theme')
-      ? localStorage.getItem('theme') === 'dark'
-      : matchMedia('(prefers-color-scheme: dark)').matches,
-  )
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-  }, [dark])
+  const { dark, toggle, pending } = useContext(ThemeControl)
   return (
     <IconButton
       label={dark ? 'Use light theme' : 'Use dark theme'}
       icon={dark ? Sun : Moon}
-      onClick={() => {
-        localStorage.setItem('theme', dark ? 'light' : 'dark')
-        theme(!dark)
-      }}
+      disabled={pending}
+      onClick={toggle}
     />
   )
 }

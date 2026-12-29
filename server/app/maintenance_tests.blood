@@ -58,7 +58,7 @@ fn a_ward(program: str, home: str, port: u16) -> ServiceUser { ServiceUser { pro
 
 test "a unit says who, what and where, whatever is in the names of folders" {
     let u = unit_text(a_ward("/opt/a \"b\"/100%/arrtery", "/srv/$$HOME/x", 4747))
-    assert u.contains("\nExecStart=\"/opt/a \\\"b\\\"/100%%/arrtery\" --home \"/srv/$$$$HOME/x\" --port 4747\n")
+    assert u.contains("\nExecStart=\"/opt/a \\\"b\\\"/100%%/arrtery\" serve --home \"/srv/$$$$HOME/x\" --port 4747\n")
     assert u.contains("\nUser=rowan\n") && u.contains("\nCapabilityBoundingSet=\n") && u.contains("\nRestart=always\n")
     // Below 1024 a port needs that one right, and no other.
     assert unit_text(a_ward("/a", "/b", 80)).contains("\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n")
@@ -66,14 +66,13 @@ test "a unit says who, what and where, whatever is in the names of folders" {
 
 test "where a service listens is what somebody said, and nothing when they said nothing" {
     let w = ServiceUser { address: "127.0.0.1", media: "/srv/my media", ..a_ward("/a", "/b", 4747) }
-    assert unit_text(w).contains("\nExecStart=\"/a\" --home \"/b\" --port 4747 --address \"127.0.0.1\" --media \"/srv/my media\"\n")
+    assert unit_text(w).contains("\nExecStart=\"/a\" serve --home \"/b\" --port 4747 --address \"127.0.0.1\" --media \"/srv/my media\"\n")
     assert agent_text(w).contains("<string>--address</string>\n        <string>127.0.0.1</string>") && agent_text(w).contains("<string>/srv/my media</string>")
     assert !unit_text(a_ward("/a", "/b", 4747)).contains("--address") && !agent_text(a_ward("/a", "/b", 4747)).contains("--media")
 }
 test "help names only what a command takes" {
-    let page = "Do it\n\nUsage: arrtery x\n\nOptions:\n      --port  Where\n\nGlobal Options:\n      --web  The app\n           goes on\n\nMore with --help-all\n"
-    assert without_globals(page) == "Do it\n\nUsage: arrtery x\n\nOptions:\n      --port  Where\n\nMore with --help-all\n"
-    assert without_globals("Options:\n  --a\n\nGlobal Options:\n  --b\n") == "Options:\n  --a\n" && without_globals("Options:\n  --a\n") == "Options:\n  --a\n"
+    let .Explain { help } = console.parse(["check", "--help"])? else { fail std.NotFound {} }
+    assert help.page.contains("--port") && !help.page.contains("--web")
 }
 
 test "an agent is a list that launchd reads" {

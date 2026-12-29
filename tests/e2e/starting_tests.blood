@@ -47,7 +47,9 @@ test "it asks nobody by itself" { provide { TestEnv.Set } {
 
 /// What keeps it from starting is said in one line, and it ends.
 fn why_it_does_not_start(flags: [str]) -> str needs { Effects } {
-    let r = command(flags, "")
+    let words: Vec<str> = ["serve"]
+    words.append_move(flags.to_vec())
+    let r = command(words, "")
     if r.code != 1 { wrong("it ended with ${r.code}, not 1:\n${r.said()}") }
     let said = r.err.lines().filter({ x => x.contains(" error: ") && !x.contains("app is not in") })
     if said.len() != 1 { wrong("one line should say what is wrong:\n${r.said()}") }
@@ -63,7 +65,8 @@ test "a port that is taken" { provide { TestEnv.Set } {
 
 test "two with one folder" { provide { TestEnv.Set } {
     arrtery()
-    let said = why_it_does_not_start(["--port", "0"])
+    let (_, port) = TestEnv.listen()
+    let said = why_it_does_not_start(["--port", "$port"])
     assert said.contains("Another arrtery is using")
     assert Server.alive()
 } }

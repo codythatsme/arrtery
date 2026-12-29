@@ -1,0 +1,199 @@
+/// One target, one credential and one total deadline. The HTTP client never
+/// follows a redirect or falls back to another login.
+namespace console
+
+fn loopback(host: str) -> bool {
+    if std.text.lower(host) is "localhost" | "[::1]" | "::1" { return true }
+    let parts = host.split(".")
+    parts.len() == 4 && parts[0] == "127" && parts.all({ x => digits(x) && x.len() <= 3 && (std.num.parse_u64(x) ?? 256) < 256 && (x.len() == 1 || !x.starts_with("0")) })
+}
+
+pub fn remote_default(env: std.sys.EnvMap) -> bool {
+    let target = env.get("ARRTERY_SERVER") ?? ""
+    if target == "" { return false }
+    let u = std.url.parse(target) ?? { return true }
+    !loopback(u.host)
+}
+
+fn server_url(c: Call, env: std.sys.EnvMap) -> str fails { Failure } {
+    let raw = c.option("server") ?? env.get("ARRTERY_SERVER") ?? ""
+    if raw == "" {
+        let port = std.num.parse_u16(env.get("ARRTERY_PORT") ?? "4747") ?? 0
+        if port == 0 { fail usage("Choose a port between 1 and 65535 in ARRTERY_PORT.") }
+        return "http://127.0.0.1:$port"
+    }
+    let bad = usage("Use an HTTPS server URL without credentials, query or fragment. HTTP only works on loopback.")
+    let u = std.url.parse(raw) ?? { fail bad }
+    if raw.len() > 2048 || raw.contains("\\") || raw.contains("@") || raw.contains(" ") || raw.contains("?") || raw.contains("#") ||
+        !u.userinfo.is_empty() || u.host.is_empty() || u.port == .Some(0) || !std.bytes.of_str(raw).all({ b => b >= 33 && b != 127 }) { fail bad }
+    if u.scheme != "https" && !(u.scheme == "http" && loopback(u.host)) { fail bad }
+    if !loopback(u.host) && !c.has("server") && (c.has("key-file") || c.has("key-fd")) { fail usage("Specify --server explicitly when sending a key outside loopback.") }
+    let path = u.path.clone()
+    for segment in path.split("/") {
+        let decoded = ""
+        std.url.decode_component(segment, mut decoded) ?? { fail bad }
+        if decoded is "." | ".." || decoded.contains("/") || decoded.contains("\\") || decoded.contains("\0") { fail bad }
+    }
+    while path.ends_with("/") { path = arrtery.cut(path, 0, path.len() - 1) }
+    let host = std.text.lower(u.host)
+    let name = if host.contains(":") && !host.starts_with("[") { "[$host]" } else { host.clone() }
+    let port = if u.port is .Some(n) && !((n == 443 && u.scheme == "https") || (n == 80 && u.scheme == "http")) { ":$n" } else { "" }
+    "${u.scheme}://$name$port$path"
+}
+
+fn encode(s: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, s)
+    out
+}
+
+fn segment(s: str) -> str fails { Failure } {
+    if s == "" || s == "." || s == ".." || s.contains("\0") { fail usage("Choose a complete identifier from the matching list.") }
+    encode(s)
+}
+
+struct Client {
+    base: str
+    reach: native.Reach
+    store: Vault
+    credential: str
+    key: bool
+    until: u64
+    explicit: bool
+}
+
+fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+fn open_client(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context) -> Client needs { native.C, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    let base = server_url(c, env)?
+    ctx.server = base.clone()
+    let store = vault(env, base)
+    let key = c.has("key-file") || c.has("key-fd")
+    let signing_in = c.leaf.path is "setup owner" | "login"
+    if key && (signing_in || c.leaf.access == "owner") { fail problem("owner_only", "Use an owner session for this command. Omit the API key.") }
+    let credential = if key { line_at(c.num("key-fd"), c.word("key-file"))? } else if signing_in || c.leaf.path == "licences" { "" } else { store.load("session")? ?? "" }
+    if !std.bytes.of_str(credential).all({ b => b > 32 && b < 127 }) { fail problem("signed_out", "Invalid credential. Check the key or sign in again.") }
+    if signing_in { let _ = store.ready(true)? }
+    if !key && credential.starts_with("__Host-") && !base.starts_with("https://") { fail problem("signed_out", "Use HTTPS for this session.") }
+    store.scope = digest(credential)
+    let timeout = if c.has("timeout") { c.num("timeout") } else { 30 }
+    Client { base, store, credential, key, until: now_ms() + timeout * 1000,
+        explicit: c.has("server") || (env.get("ARRTERY_SERVER") ?? "") != "" || (env.get("ARRTERY_PORT") ?? "4747") != "4747"
+        reach: native.Reach.of(development, env.get("ARRTERY_ALLOW_REAL") ?? "")
+    }
+}
+
+fn Client.remaining(client: Client) -> u64 needs { std.sys.Clock } {
+    let now = now_ms()
+    if now >= client.until { 0 } else { client.until - now }
+}
+
+fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+
+fn Client.headers(client: Client) -> Vec<arrtery.Pair> {
+    let lines: Vec<arrtery.Pair> = [pair("Accept", "application/json")]
+    if client.key { lines.push(pair("Authorization", "Bearer ${client.credential}")) }
+    else if client.credential != "" { lines.push(pair("Cookie", client.credential)) }
+    lines
+}
+
+fn Client.remember(client: Client, reply: arrtery.WebResponse, login: bool) needs { native.C, std.sys.Fs } fails { Failure } {
+    if client.key { return }
+    for h in reply.headers {
+        if !std.text.eq_ignore_ascii_case(h.key, "Set-Cookie") { continue }
+        let cookie = h.value.split(";")[0].clone()
+        if !cookie.starts_with("arrtery-") && !cookie.starts_with("__Host-arrtery-") { continue }
+        if cookie.ends_with("=") || !cookie.contains("=") { continue }
+        if cookie.starts_with("__Host-") && !client.base.starts_with("https://") { fail problem("signed_out", "This session requires HTTPS.") }
+        if !login && (client.store.load("session")? ?? "") != client.credential { return }
+        client.store.save("session", cookie)?
+        return
+    }
+    if login { fail problem("signed_out", "The server did not return a session. Check the server address.") }
+}
+
+struct Wire {
+    method: str = "GET"
+    path: str
+    body: std.json.Value = .Null
+    revision: str = ""
+    review: str = ""
+    observing: bool = false
+    hidden: Vec<str> = []
+}
+
+struct Reply { data: std.json.Value, revision: str = "" }
+
+fn refusal(client: Client, req: Wire, r: arrtery.WebResponse) -> Failure {
+    let status = r.status.to_u64()
+    let body = std.json.decode_value_bytes(r.body, 24) ?? .Null
+    let error = at(body, "error")
+    let code = text(error, "code")
+    let reason = text(error, "said")
+    let message = if status >= 300 && status < 400 { "The server redirected the request. Set --server to its final address." } else { "The server returned HTTP $status." }
+    let retry: Option<u64> = try std.num.parse_u64(r.header("Retry-After") ?? "")
+    if status >= 500 && req.method != "GET" && !req.observing && (code == "" || reason == "") {
+        return Failure { code:"outcome_unknown",said:"The server may have applied the change before the error. Check current state.",status,retry }
+    }
+    if reflects(error,private_inputs(client,req)) || status < 400 {
+        return Failure { code:"http",said:message,status,retry }
+    }
+    Failure { code: if code == "" { "http" } else { code }, said: if reason == "" { message } else { reason },
+        field: text(error, "field"), status, retry, details: at(error, "details") }
+}
+
+fn send(client: Client, req: Wire) -> arrtery.WebResponse needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let method = req.method
+    let headers = client.headers()
+    if method != "GET" { headers.push(pair("X-Arrtery", "1")) }
+    if req.revision != "" { headers.push(pair("X-Arrtery-Revision", req.revision)) }
+    if req.review != "" { headers.push(pair("X-Arrtery-Review", req.review)) }
+    let bytes: Vec<u8> = []
+    if !req.body.is_null() {
+        headers.push(pair("Content-Type", "application/json"))
+        bytes = std.bytes.of_str(req.body.encode())
+        if bytes.len() > (if req.path == "reviews" { 131_072u64 } else { 65_536u64 }) { fail usage("The encoded request is too large. Reduce it to 65,536 bytes.") }
+    }
+    let wait_ms = client.remaining()
+    if wait_ms == 0 { fail problem("wait_timeout", "The time limit was reached. Check current state.") }
+    let at = if req.path == "licences.txt" { "/licences.txt" } else { "/api/${req.path}" }
+    let changes = method != "GET" && !req.observing
+    let request = arrtery.WebRequest {
+        method: method.clone(), url: "${client.base}$at", headers, body: bytes, wait_ms,
+        redirects: false, changes, most: 33_554_432
+    }
+    let sent = false
+    let reply = native.send_tracked(client.reach, "", request, mut sent) catch {
+        _ => {
+            if sent && changes { fail problem("outcome_unknown", "The server may have applied the change. Read current state before deciding what to do.") }
+            fail problem("unavailable", "Cannot reach arrtery. Check the address, certificate and service status.")
+        }
+    }
+    if reply.status < 200 || reply.status >= 300 { fail refusal(client,req,reply) }
+    if req.path != "licences.txt" && !(req.path == "session" && method == "DELETE") {
+        let login = method == "POST" && (req.path is "session" | "setup/owner")
+        client.remember(reply,login) catch { e => {
+            if login {
+                fail problem("partial","Sign-in succeeded but the session was not saved. Check the server URL and client directory, then use arrtery login.")
+            }
+            if changes { fail problem("outcome_unknown","The server accepted the change but the session could not be saved. Inspect current state.") }
+            fail e
+        } }
+    }
+    reply
+}
+
+fn exchange(client: Client, req: Wire) -> Reply needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let r = send(client, req)?
+    let value = std.json.decode_value_bytes(r.body, 64) ?? .Null
+    if !value.is_object() || !unique_keys(value) {
+        if req.method != "GET" && !req.observing { fail problem("outcome_unknown", "Unreadable reply to a change. Check current state.") }
+        fail malformed()
+    }
+    let revision = r.header("X-Arrtery-Revision") ?? ""
+    if !public_answer(client,req,value,revision) {
+        if req.method != "GET" && !req.observing { fail problem("outcome_unknown","The server returned private input in a public field. Check current state.") }
+        fail malformed()
+    }
+    Reply { data:value, revision }
+}
