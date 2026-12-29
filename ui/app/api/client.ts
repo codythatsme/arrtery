@@ -90,7 +90,11 @@ async function request(
   if (!result.success)
     throw new ApiFailure('Unexpected response. Reload the app and check the server version.', 'shape')
   const stamp = response.headers.get('X-Arrtery-Revision')
-  if (stamp && result.data && typeof result.data === 'object') revisions.set(result.data, stamp)
+  if (stamp && result.data && typeof result.data === 'object') {
+    revisions.set(result.data, stamp)
+    if ('connections' in result.data && Array.isArray(result.data.connections))
+      for (const row of result.data.connections) revisions.set(row, stamp)
+  }
   return result.data
 }
 function get<K extends Read>(key: K, params?: Values, signal?: AbortSignal) {
@@ -216,6 +220,7 @@ export function useDraft<K extends keyof typeof forms>(
   key: K,
   params: Params<K>,
   success?: (result: Result<K>) => void,
+  refresh = true,
 ) {
   const [stamp, setStamp] = useState(() => revision(shown))
   return useAction(
@@ -224,6 +229,7 @@ export function useDraft<K extends keyof typeof forms>(
       setStamp(revision(result))
       success?.(result)
     },
+    refresh,
   )
 }
 export function useDebounced(value: string) {

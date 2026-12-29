@@ -1,6 +1,6 @@
 import { ReviewButton } from './reviews'
 import { useState, useEffect } from 'react'
-import { useRead, useWrite, useAction, send, sendWith } from '../api/client'
+import { useRead, useWrite, useDraft, useAction, send, sendWith } from '../api/client'
 import type { Part, Connection, Role, Settings, Passed } from '../api/schema'
 import type { Body } from '../api/contract'
 import {
@@ -153,10 +153,12 @@ export function ConnectionForm({
   )
   const [begin, setBegin] = useState<Body<'POST connections'>['begin']>()
   const [ticket, setTicket] = useState<string>(),
-    [passed, setPassed] = useState<Passed>()
+    [passed, setPassed] = useState<Passed>(),
+    [selected, select] = useState<number>()
   const start = useWrite('POST connections/door', {}, (d) => setTicket(d.ticket), false)
   const [error, fail] = useState<Error | null>(null)
-  const test = useWrite(
+  const test = useDraft(
+    c ?? part,
     'POST connections/try',
     {},
     (r) => {
@@ -230,10 +232,12 @@ export function ConnectionForm({
           <ErrorNote error={start.error ?? error} />
           {passed && passed.choices.length > 1 && (
             <Row>
-              {passed.choices.map((server) => (
+              {passed.choices.map((server, i) => (
                 <Button
-                  key={server.name}
+                  key={i}
+                  variant={selected === i ? 'primary' : 'outline'}
                   onClick={() => {
+                    select(i)
                     test.reset()
                     setFields({ ...fields, ...values(server.settings) })
                   }}
@@ -267,7 +271,8 @@ export function ConnectionForm({
               .map((f) => {
                 const k = f.key + (i ? '.' + (i + 1) : ''),
                   v = fields[k] ?? ''
-                const stored = typeof c?.settings[k] === 'object' || typeof passed?.settings?.[k] === 'object'
+                const earned = selected === undefined ? passed?.settings : passed?.choices[selected]?.settings
+                const stored = typeof c?.settings[k] === 'object' || typeof earned?.[k] === 'object'
                 if (f.input === 'switch')
                   return (
                     <Toggle
@@ -341,7 +346,11 @@ export function ConnectionForm({
           />
         )}
         <Row>
-          <Button busy={test.isPending} onClick={() => test.mutate({ ...body, id: c?.id })}>
+          <Button
+            busy={test.isPending}
+            disabled={!!passed?.choices.length && selected === undefined}
+            onClick={() => test.mutate({ ...body, id: c?.id })}
+          >
             Test connection
           </Button>
         </Row>
