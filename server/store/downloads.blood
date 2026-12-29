@@ -164,10 +164,12 @@ fn download_events(mut tx: native.Tx, o: core.Download, was: PreviousDownload) n
     let job = "download:${o.id.n}"
     let at = std.num.max(o.made, o.looked)
     if was.stage == "asked" && o.stage == .Held && !o.is_adopted() { title_event(mut tx, .DownloadQueued, o.title.n, job, at)? }
-    let blocked = o.stage == .Held && o.last_problem is .Some(p) && p.cause is .Storage | .Supply && was.trouble != cause_word(p.cause)
+    let done = o.job is .Some(j) && j.state is .Done
+    let blocked = o.stage == .Held && o.last_problem is .Some(p) && (p.cause is .Storage | .Supply || (done && p.cause == .Setup)) && was.trouble != cause_word(p.cause)
     if o.refused.len() > was.refused || blocked { title_event(mut tx, .ImportFailed, o.title.n, job, at)? }
     if was.stage is "leaving" | "closed" { return }
     let how = match o.stage { .Leaving { how } => how, .Closed { how } => how, _ => return }
+    if done && how is .Bad { .. } && o.refused.is_empty() { title_event(mut tx, .ImportFailed, o.title.n, job, o.ended)? }
     let action: core.Action = match how {
         .Filed => .DownloadCompleted
         .Bad { .. } | .Stalled | .Unplaced => .DownloadFailed
