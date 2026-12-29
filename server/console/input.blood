@@ -1,0 +1,89 @@
+/// Validate documents against the same closed shapes printed by --help --json.
+/// No coercion. A string containing "false" is never a boolean.
+namespace console
+
+fn shape(v: std.json.Value, schema: std.json.Value) -> bool {
+    let choices = at(schema, "oneOf")
+    if choices.is_array() && rows(choices).filter({ model => shape(v, model) }).len() != 1 { return false }
+    let any = at(schema, "anyOf")
+    if any.is_array() && !rows(any).any({ model => shape(v, model) }) { return false }
+    for model in rows(at(schema, "allOf")) { if !shape(v, model) { return false } }
+    if schema.get_view("not").is_some() && shape(v, at(schema, "not")) { return false }
+    if schema.get_view("const").is_some() && at(schema, "const").encode() != v.encode() { return false }
+    let options = at(schema, "enum")
+    if options.is_array() && !rows(options).any({ value => value.encode() == v.encode() }) { return false }
+    match text(schema, "type") {
+        "object" => if !v.is_object() { return false }
+        "array" => if !v.is_array() { return false }
+        "string" => if !v.is_str() { return false }
+        "number" => if !v.is_number() { return false }
+        "integer" => if v.as_i64().is_none() { return false }
+        "boolean" => if !v.is_bool() { return false }
+        "null" => if !v.is_null() { return false }
+        "" => {}
+        _ => return false
+    }
+    match v {
+        .Object { keys, values } => {
+            for k in rows(at(schema, "required")) { if v.get_view(value_text(k)).is_none() { return false } }
+            if keys.len() < count(schema, "minProperties") { return false }
+            let props = at(schema, "properties")
+            let extra = at(schema, "additionalProperties")
+            for i in 0..keys.len() {
+                if props.get_view(keys.get(i)) is .Some(model) {
+                    if !shape(values.get(i), model) { return false }
+                } else if extra.as_bool() == .Some(false) || (extra.is_object() && !shape(values.get(i), extra)) { return false }
+            }
+        }
+        .List { items } => {
+            if items.len() < count(schema, "minItems") || items.len() > (at(schema, "maxItems").as_u64() ?? 1_000_000) { return false }
+            if schema.get_view("items") is .Some(model) {
+                for i in 0..items.len() { if !shape(items.get(i), model) { return false } }
+            }
+        }
+        .Str { value } => {
+            if value.len() < count(schema, "minLength") { return false }
+        }
+        .Number { .. } => {
+            let n = v.as_f64() ?? { return false }
+            if !std.f64.is_finite(n) || n < (at(schema, "minimum").as_f64() ?? -1.0e300) || n > (at(schema, "maximum").as_f64() ?? 1.0e300) { return false }
+        }
+        _ => {}
+    }
+    true
+}
+
+fn from_field(mut c: Call, f: Field, doc: std.json.Value) fails { Failure } {
+    if f.control { return }
+    let v = doc.clone()
+    for key in f.key.split(".") { v = v.get(key) ?? { return } }
+    if f.many {
+        for item in rows(v) { add(mut c, f, value_text(item))? }
+    } else { add(mut c, f, value_text(v))? }
+}
+
+pub fn with_input(c: Call, bytes: [u8]) -> Call fails { Failure } {
+    if bytes.len() > 1_048_576 { fail usage("JSON input exceeds 1 MiB.") }
+    let source = std.json.Doc.parse_bytes_with(bytes, .{ max_depth: 20, surrogates: .Reject }) ?? { fail usage("Expected one UTF-8 JSON object, at most 20 levels deep.") }
+    let v = source.to_value()
+    if !unique_keys(v) { fail usage("Remove duplicate keys from the JSON input.") }
+    if !v.is_object() || !shape(v, c.leaf.input_schema) {
+        fail usage("Input does not match arrtery ${c.leaf.path}. See input_schema in --help --json.")
+    }
+    let filled = c.clone()
+    for f in c.leaf.args { from_field(mut filled, f, v)? }
+    if c.leaf.input_kind == "matches" && v.get_view("all").is_some() {
+        filled.values.insert("all", at(v, "all"))
+    } else if c.leaf.input_kind == "imports" {
+        for choice in rows(at(v, "choices")) {
+            for link in rows(at(choice, "links")) {
+                if private_url(text(link, "address")) { fail usage("Use --secret-fd for private import fields.") }
+            }
+        }
+        filled.values.insert("choices", at(v, "choices"))
+    } else {
+        for f in c.leaf.options { from_field(mut filled, f, v)? }
+    }
+    validate(filled)?
+    filled
+}
