@@ -201,6 +201,7 @@ const screens = [
     'tags',
     'languages',
     'quality',
+    'naming',
     'advanced',
     'address',
     'backups',
@@ -597,6 +598,49 @@ async function tags({ page, context, base, api, goto, button, fill, see, loc, co
   await row.waitFor({ state: 'hidden' })
   assert.ok(!(await api('tags')).tags.some((t) => t.name === 'Friends'))
 }
+async function naming({ page, goto, see, shoot, button, api, loc }, prefix) {
+  await goto('settings/naming')
+  await see('Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv')
+  await page.getByLabel('Film folder').selectOption('tmdb')
+  await loc('switch', 'Include resolution').click()
+  await see('Paper Lanterns (2024) {tmdb-900044}/Paper Lanterns (2024).mkv')
+  await shoot(prefix + '-film-names', { fullPage: true })
+  await loc('tab', 'TV shows').click()
+  await page.getByLabel('Season folder').selectOption('short')
+  await loc('switch', 'Use a Specials folder for season 0').click()
+  await page.getByLabel('Multiple episodes').selectOption('repeat')
+  await page.getByLabel('Start episode names with').selectOption('none')
+  await see('Harbour Lights (2021)/S01/S01E02E03 - Low Water + The Beacon.mkv')
+  await see('Harbour Lights (2021)/Specials/S00E01 - First Light.mkv')
+  await shoot(prefix + '-tv-names', { fullPage: true })
+  await button('Save file names')
+  await see('Saved')
+  const saved = await api('naming')
+  assert.equal(saved.series.prefix, 'none')
+  assert.equal(saved.films.folder, 'tmdb')
+  await button('Reset TV names')
+  await see('Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv')
+  assert.equal((await api('naming')).series.prefix, 'none')
+}
+async function namingImport({ page, create, fill, button, see, shoot, confirm, api }, prefix) {
+  await create()
+  await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await button('Read preview')
+  await see('Sonarr preview')
+  const choice = page.getByLabel('Import TV naming')
+  assert.equal(await choice.isChecked(), false)
+  await page.getByLabel('Original folder').selectOption('')
+  await page.getByText('Preview file names and differences').click()
+  await see('Harbour Lights/Specials/Harbour Lights - S00E01 - First Light.mkv')
+  await choice.check()
+  await choice.scrollIntoViewIfNeeded()
+  await shoot(prefix + '-import-names', { fullPage: true })
+  await confirm('Apply import')
+  await see(/Import complete/)
+  assert.equal((await api('naming')).series.season, 'short')
+}
 async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await shoot('setup-owner')
   await create()
@@ -687,13 +731,26 @@ try {
   } else {
     for (const name of args.length
       ? args
-      : ['examples', 'tags', 'setup', 'interrupted', 'basic', 'sheets', 'seasons', 'screens', 'design']) {
-      if (name === 'screens' || name === 'design' || name === 'seasons') {
-        const capture = { design: reviewDesign, screens: review, seasons }[name]
+      : [
+          'examples',
+          'tags',
+          'setup',
+          'interrupted',
+          'basic',
+          'sheets',
+          'seasons',
+          'screens',
+          'design',
+          'naming',
+        ]) {
+      if (name === 'screens' || name === 'design' || name === 'seasons' || name === 'naming') {
+        const capture = { design: reviewDesign, screens: review, seasons, naming }[name]
         for (const [device, viewport] of Object.entries({ desktop, phone }))
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme
             await visit(prefix, (p) => capture(p, prefix), { viewport, colorScheme })
+            if (name === 'naming')
+              await visit(prefix, (p) => namingImport(p, prefix), { viewport, colorScheme, fresh: true })
           }
       } else {
         assert.ok(Object.hasOwn(examplesOnly, name), name)
