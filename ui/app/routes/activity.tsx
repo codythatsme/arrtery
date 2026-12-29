@@ -149,8 +149,9 @@ function Transfer({ x }: { x: Download }) {
             run={(prompt) => cancel.mutateAsync('next', prompt)}
           />
           <ReviewButton
+            variant="outline"
             label="Cancel download"
-            detail="Cancel this download and block this release. Stop searching for a replacement."
+            detail="Block this release and stop searching for a replacement."
             run={(prompt) => cancel.mutateAsync('stop', prompt)}
           />
         </Row>
