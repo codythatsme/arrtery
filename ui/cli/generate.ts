@@ -349,7 +349,7 @@ Browse    overview, search, titles, tags, watching
 Manage    downloads, subtitles, suggestions, requests, questions, recognition
 Settings  settings, connections, people, owner, keys
 Inspect   health, news, events, licences
-Local     check, backup, restore, service, version
+Local     check, backup, restore, service, version, completion
 
 Try       arrtery titles list --status missing
           arrtery help --search subtitles

@@ -98,12 +98,12 @@ fn option(options: Vec<Field>, name: str) -> Option<Field> {
 
 struct Raw { key: str, word: str }
 
-fn before_path(name: str) -> bool {
+fn early_option(name: str) -> Option<Field> {
     for group in ["output", "http", "preview", "review", "input", "revision", "wait"] {
         let list = std.json.decode<Vec<Field>>(control_group(group)) ?? []
-        if option(list, name).is_some() { return true }
+        if option(list, name) is .Some(f) { return .Some(f.clone()) }
     }
-    false
+    .None
 }
 
 pub fn parse(args: Vec<str>) -> Purpose fails { Failure } {
@@ -139,8 +139,8 @@ pub fn parse(args: Vec<str>) -> Purpose fails { Failure } {
                     let f = option(d.options, key) ?? { fail usage("Unknown option for arrtery $path. Try arrtery $path --help.") }
                     f.kind == "switch"
                 } else {
-                    if !before_path(key) { fail usage("Choose a command before its options. Try arrtery --help.") }
-                    key is "no-input" | "preview" | "wait"
+                    let f = early_option(key) ?? { fail usage("Choose a command before its options. Try arrtery --help.") }
+                    f.kind == "switch"
                 }
                 let value = if toggle {
                     if pieces.len() > 1 { fail usage("--$key takes no value.") }
