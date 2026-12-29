@@ -62,3 +62,73 @@ test "terminal service review is specific and consumed once" { provide { TestEnv
     assert exists(root)
     let _ = result_of(args, "", 6)
 } }
+
+fn browser_and_terminal() needs { Effects } {
+    terminal_owner()
+    let _ = post("/api/session", "{name:Robin,password:'Hollow green house'}")
+}
+
+test "terminal settings preserve untouched values and refuse to overwrite a browser save" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let old = result_of(["settings","quality","show"],"",0)
+    let stamp = old.text("meta/revision")
+    let preview = cli_data(["settings","quality","set","--films-resolution","4k","--preview"])
+    assert preview.is_null("review") && preview.text("changes/0/path") == "films.resolution"
+    assert get("/api/quality") == old.at("data")
+    let changed = result_of(["settings","quality","set","--if-revision",stamp.clone(),"--films-resolution","4k","--exclude-remux","false"],"",0)
+    assert changed.text("meta/revision") != stamp && changed.at("data") == get("/api/quality")
+    assert changed.at("data/tv") == old.at("data/tv") && !changed.is("data/exclude/remux")
+    let edited = put("/api/quality",changed.at("data").with("{tv:{resolution:'720p',size:small}}").encode())
+    let conflict = result_of(["settings","quality","set","--films-size","best","--if-revision",changed.text("meta/revision")],"",6)
+    assert conflict.text("error/code") == "changed" && conflict.text("next/0/2") == "quality"
+    assert get("/api/quality") == edited
+    let now = result_of(["settings","quality","set","--input","-"],"{\"films\":{\"size\":\"best\"}}",0)
+    assert now.at("data/tv") == edited.at("tv") && now.text("data/films/size") == "best"
+    assert cli_data(["settings","languages","set","--subtitle","en","--subtitle","nl","--sound","nl","--foreign","true"]).is("foreign")
+    let languages = cli_data(["settings","languages","set","--clear-sound","--foreign","false"])
+    assert languages.is_null("sound") && !languages.is("foreign") && languages.at("subtitles") == json("[en,nl]")
+    assert cli_data(["settings","languages","set","--no-subtitles"]).len("subtitles") == 0
+    assert cli_data(["settings","theme","set","dark"]).text("theme") == "dark"
+    assert get("/api/theme").text("theme") == "dark"
+    assert cli_data(["settings","theme","set","light","--browser","aabbccddeeff"]).text("browsers/0/theme") == "light"
+    assert cli_data(["settings","theme","set","inherit","--browser","aabbccddeeff"]).is_null("browsers/0/theme")
+} }
+
+test "terminal settings bind an approval to the exact change and consume it once" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let args: Vec<str> = ["settings","advanced","set","--auto-replace","true"]
+    assert result_of(args,"",6).text("error/code") == "review_required"
+    let summary = cli_data(["settings","advanced","set","--auto-replace","true","--preview"])
+    assert !get("/api/advanced").is("replace_by_itself")
+    let receipt = summary.text("review/id")
+    assert receipt.starts_with("rv") && summary.num("review/expires_in_s") == 300
+    assert result_of(["settings","advanced","set","--auto-replace","true","--avoid","sample","--confirm",receipt.clone()],"",6).text("error/code") == "stale_review"
+    args.append_move(["--confirm",receipt.clone()])
+    assert cli_data(args).is("replace_by_itself")
+    assert result_of(args,"",6).text("error/code") == "stale_review"
+    assert !cli_data(["settings","advanced","set","--auto-replace","false"]).is("replace_by_itself")
+    let dry = cli_data(["settings","dry-run","on"])
+    assert dry.is("only")
+    let turn_off = reviewed(["settings","dry-run","off","--only-new"])
+    assert !cli_data(turn_off).is("only")
+} }
+
+test "terminal keys deliver once to a private file and enforce read-only access" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let file = "${folder()}/wall.key"
+    let busy = "${folder()}/other.key"
+    let key = cli_data(["keys","create","Wall","--access","read-only","--out",file.clone()])
+    assert key.text("access") == "read-only" && !key.has("key") && exists(file)
+    assert cli_data(["status","--key-file",file.clone()]).text("access") == "read_only"
+    assert result_of(["settings","quality","show","--key-file",file.clone()],"",4).text("error/code") == "read_only"
+    let _ = result_of(["keys","create","Other","--access","read-only","--out",file.clone()],"",2)
+    assert get("/api/keys").len("keys") == 1
+    let full: Vec<str> = ["keys","create","Robot","--access","full","--out",busy.clone()]
+    let confirmed = reviewed(full)
+    assert !exists(busy) && get("/api/keys").len("keys") == 1
+    let made = cli_data(confirmed)
+    assert !made.has("key") && cli_data(["status","--key-file",busy.clone()]).text("access") == "full"
+    let _ = cli_data(reviewed(["keys","revoke",made.text("id")]))
+    let _ = result_of(["status","--key-file",busy.clone()],"",3)
+    assert get("/api/keys").len("keys") == 1
+} }

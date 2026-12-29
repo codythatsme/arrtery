@@ -1,0 +1,111 @@
+namespace console
+
+fn inspected(c: Call, client: Client, mut ctx: Context) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+    if c.leaf.read.is_empty() { return Reply { data:.Null } }
+    let got = exchange(client,Wire { path:resource(c,c.leaf.read)? })?
+    ctx.revision = got.revision.clone()
+    if got.revision == "" { fail problem("changed","No revision was returned. Check that this server supports conditional edits.") }
+    if c.has("if-revision") && c.word("if-revision") != got.revision {
+        fail problem("changed","The inspected revision has changed. Read it again before saving.")
+    }
+    got
+}
+
+fn proposal(c: Call, input: std.json.Value) -> std.json.Value {
+    let template = c.leaf.route.split(" ")[1].clone()
+    let choice = if c.leaf.path == "titles remove" { c.word("files") } else if c.leaf.path == "downloads cancel" { c.word("then") } else { "" }
+    object([
+        ("operation",string(c.leaf.route)), ("target",string(target_id(c,template))),
+        ("choice",string(choice)), ("input",input.clone())
+    ])
+}
+
+fn request_for(c: Call, input: std.json.Value, revision: str) -> Wire fails { Failure } {
+    let parts = c.leaf.route.split(" ")
+    let path = resource(c,parts[1])?
+    if c.leaf.path == "titles remove" { path.push("?files=${c.word("files")}") }
+    if c.leaf.path == "downloads cancel" { path.push("?then=${c.word("then")}") }
+    Wire { method:parts[0].clone(), path, body:input.clone(), revision:revision.clone() }
+}
+
+fn changed_review() -> Failure {
+    problem("stale_review","The review expired, was used or does not match this change. Run the command with --preview again.")
+}
+
+/// The server makes the authority decision. The local reference protects the
+/// private receipt and pins the exact target and output destination as well.
+fn decision(c: Call, client: Client, mut req: Wire) -> Option<std.json.Value> needs { std.sys.Host, native.C } fails { Failure } {
+    if !c.leaf.common.contains("preview") { return .None }
+    if !req.body.is_null() && req.body.encode().len() > 65_536 { fail usage("Reduce the request to 65,536 bytes.") }
+    let p = proposal(c,req.body)
+    let fingerprint = digest("${p.encode()}\n${req.revision}\n${c.get("out").encode()}\n${c.get("out-fd").encode()}")
+    if c.has("confirm") {
+        let saved = client.store.pending("rv",c.word("confirm")) catch { e => {
+            if e.code == "gone" { fail changed_review() }
+            fail e
+        } }
+        if text(saved,"fingerprint") != fingerprint || text(saved,"id") == "" { fail changed_review() }
+        req.review = text(saved,"id")
+        return .None
+    }
+    if !c.on("preview") && !c.leaf.common.contains("review") { return .None }
+    let report = exchange(client,Wire { method:"POST", path:"reviews", body:p, revision:req.revision.clone(), observing:true })?.data
+    let review = at(report,"review")
+    if review.is_null() {
+        if report.get_view("review").is_none() { fail malformed() }
+        return if c.on("preview") { .Some(report) } else { .None }
+    }
+    let id = text(review,"id")
+    let lifetime = count(review,"expires_in_s")
+    if lifetime == 0 || lifetime > 300 || !valid_receipt(id) { fail malformed() }
+    if c.on("preview") {
+        let local = client.store.keep("rv",object([("fingerprint",string(fingerprint)),("id",string(id))]),lifetime)?
+        return .Some(put(report,"review",object([("id",string(local)),("expires_in_s",number(lifetime))])))
+    }
+    if !agreed(c, "Server  ${client.base}\n${describe(omit(report,["review"]))}") {
+        fail Failure { code:"review_required", status:409, said:"Run arrtery ${c.leaf.path} with --preview, then repeat the change with --confirm REVIEW." }
+    }
+    req.review = id
+    .None
+}
+
+fn valid_receipt(id: str) -> bool {
+    id.len() == 48 && std.bytes.of_str(id).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') })
+}
+
+fn make_key(c: Call, client: Client, req: Wire) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+    let to = reserve(c,"out")?
+    defer to.release()
+    let created = exchange(client,req)?
+    let info = put(select(created.data,["id","name"]),"access",c.get("access"))
+    let id = count(info,"id")
+    if id == 0 || !to.give(text(created.data,"key")) {
+        fail Failure { code:"partial", said:if id == 0 { "Check keys list before creating another key." } else { "Key $id was created but delivery failed. Revoke it with arrtery keys revoke $id --preview." }, details:info }
+    }
+    Reply { data:info }
+}
+
+fn commit(c: Call, client: Client, mut req: Wire) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+    let path = c.leaf.path
+    if path == "owner password" {
+        let current = password(c,"password-fd","Current password:")?
+        let next = password(c,"new-password-fd","New password:")?
+        req.body = put(put(req.body,"password",string(current)),"new",string(next))
+    }
+    if path == "questions answer" && c.word("choice") == "unlock" {
+        req.body = object([("password",string(password(c,"password-fd","Archive password:")?))])
+    }
+    if path == "keys create" { return make_key(c,client,req)? }
+    exchange(client,req)?
+}
+
+fn change(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let before = inspected(c,client,mut ctx)?
+    let body = public_body(c,before.data)?
+    let req = request_for(c,body,before.revision)?
+    if decision(c,client,mut req)? is .Some(report) { return report.clone() }
+    let result = commit(c,client,mut req)?
+    if c.has("confirm") { let _ = client.store.consume(c.word("confirm")) }
+    ctx.revision = result.revision.clone()
+    result.data
+}
