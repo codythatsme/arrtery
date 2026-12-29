@@ -37,7 +37,9 @@ pub fn view(m: &Model, l: &Theme, now: i64) -> El {
         Route::Watching(whose) => watching::view(m, l, now, whose),
         Route::Library => library::view(m, l),
         Route::Title(id) => title::view(m, l, now, id),
-        Route::TitleQuality(_) | Route::TitleRemove(_) | Route::TitleNotIt(_) | Route::Copies(..) => keeping::view(m, l, now),
+        Route::TitleQuality(_) | Route::TitleTags(_) | Route::TitleRemove(_) | Route::TitleNotIt(_) | Route::Copies(..) => {
+            keeping::view(m, l, now)
+        }
         Route::Subtitles(..) | Route::TitleLanguages(_) => subtitles::view(m, l, now),
         Route::Found(..) => asking::found(m, l, now),
         Route::Requests => requests::view(m, l, now),
@@ -210,7 +212,7 @@ fn tally(l: &Theme, n: usize) -> El {
 
 fn toast(m: &Model, l: &Theme, words: &str) -> El {
     // Where the main button stands at the bottom, it stays free: "not right now" is when somebody presses it again.
-    let foot = matches!(m.route, Route::Setting(_) | Route::TitleQuality(_) | Route::Found(..));
+    let foot = matches!(m.route, Route::Setting(_) | Route::TitleQuality(_) | Route::TitleTags(_) | Route::Found(..));
     let up = if l.wide { 28.0 } else { BOTTOM + l.safe[2] + if foot { 87.0 } else { 14.0 } };
     row().key("toast").pin(Some(20.0), None, Some(20.0), Some(up)).justify_center().raise().child(
         row()

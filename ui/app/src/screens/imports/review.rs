@@ -210,21 +210,26 @@ pub(super) fn library(s: &Imports, l: &Theme, app: App, b: &Book) -> El {
     if b.tracking && app == App::Sonarr {
         yes = yes.child(l.small("Includes season and episode choices").pt(3.));
     }
+    let tagged = b.titles().filter(|t| t.tagged).count();
+    if tagged > 0 {
+        let label = format!("Tags on {}", words::count(tagged as i64, app.noun()));
+        yes = yes.child(item(l, true, &label, "")).child(l.small("For filtering the library only. Tag rules stay in the source app."));
+    }
     let mut no = Skipped::default();
     let outside: Vec<_> = b.preview.titles.iter().filter(|t| t.root != b.root).map(|t| (t.name.as_str(), "")).collect();
     no.add(format!("{} in other folders", words::count(outside.len() as i64, app.noun())), outside);
     no.add_preview(b, "title", app);
-    let tagged = b.titles().filter(|t| t.tagged).count();
+    let skipped = b.titles().filter(|t| t.skipped_tags).count();
     let mut settings = Vec::new();
-    let tags = format!("Tags on {}", words::count(tagged as i64, app.noun()));
-    if tagged > 0 {
+    let tags = format!("Unavailable tags on {}", words::count(skipped as i64, app.noun()));
+    if skipped > 0 {
         settings.push((tags.as_str(), ""));
     }
     if !b.tracking {
         settings.push(("Tracking choices", ""));
     }
     no.add("Settings", settings);
-    col().w_full().gap(10.).child(yes).child_if(no.show(s, l, topic, tagged == 0 && b.tracking)).child(other(
+    col().w_full().gap(10.).child(yes).child_if(no.show(s, l, topic, skipped == 0 && b.tracking)).child(other(
         s,
         l,
         topic,

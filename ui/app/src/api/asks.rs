@@ -325,6 +325,7 @@ pub enum View {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shelf {
     pub kind: Option<Kind>,
+    pub tag: Option<u64>,
     pub words: String,
     pub view: View,
     pub after: Option<String>,
@@ -339,6 +340,9 @@ pub fn titles(shelf: &Shelf) -> Ask<Titles> {
     if !shelf.words.trim().is_empty() {
         query.push(format!("words={}", escaped(shelf.words.trim())));
     }
+    if let Some(id) = shelf.tag {
+        query.push(format!("tag={id}"));
+    }
     match shelf.view {
         View::Name => {}
         View::Newest => query.push("sort=added".into()),
@@ -352,6 +356,21 @@ pub fn titles(shelf: &Shelf) -> Ask<Titles> {
 }
 pub fn title(id: u64) -> Ask<TitleDetail> {
     get(format!("/api/titles/{id}"))
+}
+pub fn tags() -> Ask<Tags> {
+    get("/api/tags")
+}
+pub fn create_tag(name: &str) -> Ask<Done> {
+    post("/api/tags", json!({"name": name}))
+}
+pub fn rename_tag(id: u64, name: &str) -> Ask<Done> {
+    put(format!("/api/tags/{id}"), json!({"name": name}))
+}
+pub fn delete_tag(id: u64) -> Ask<Done> {
+    ask(Method::Delete, format!("/api/tags/{id}"), None)
+}
+pub fn set_tags(title: u64, tags: &[u64], create: &[String]) -> Ask<Done> {
+    put(format!("/api/titles/{title}/tags"), json!({"tags": tags, "create": create}))
 }
 /// In place of the units of a video that is of this title and that no list of its episodes has. No unit has this number.
 pub const UNLISTED: u64 = 0;
