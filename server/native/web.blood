@@ -16,7 +16,7 @@ pub fn Reach.of(development: bool, allowed: str) -> Reach { if development && al
 
 /// `trust` is a file of certificates to believe instead of the system's; empty means the system's.
 pub layer Curl(reach: Reach, trust: str): arrtery.Web needs { C, std.sys.Poll, std.sys.Clock } {
-    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } { send_one(reach, trust, ask)? }
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } { let sent = false; send_tracked(reach, trust, ask, mut sent)? }
 }
 
 /// Ends every call within a second or so, and fails those that come after. For when arrtery is told to stop.
@@ -47,7 +47,8 @@ pub fn send_some(fd: i32, bytes: [u8]) -> u64 needs { C, std.sys.Clock } fails {
     fail std.sys.io_of((-n).to_i32(), "")
 }
 
-priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+/// An interrupted mutation must be reconciled if any of it left this machine.
+pub fn send_tracked(reach: Reach, trust: str, ask: arrtery.WebRequest, mut sent: bool) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     if !plain_method(ask.method) { fail unusable("Invalid request method") }
     let lines = ""
     for h in ask.headers {
@@ -76,6 +77,7 @@ priv fn send_one(reach: Reach, trust: str, ask: arrtery.WebRequest) -> arrtery.W
         if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
         wait_for_web(call, mut pause)?
     }
+    sent = C.web_sent(call) != 0
     let why = C.web_why(call)
     if why != 0 {
         let s = web_problem(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask)
