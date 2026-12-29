@@ -2,13 +2,13 @@ namespace tests
 
 const IMPORT_PATH: str = "/api/setup/import"
 
-fn read_setup_preview(app: str, blocklist: bool = false) -> Json needs { Effects } {
+fn read_setup_preview(app: str, blocklist: bool = false, history: bool = false) -> Json needs { Effects } {
     let scan = post(IMPORT_PATH, "{action: find, app: $app}").text("ticket")
     let find = "{action: poll, ticket: '$scan'}"
     let _ = eventually("discover $app", 30) { => post(IMPORT_PATH, find).text("state") != "reading" }
     let address = post(IMPORT_PATH, find).text("addresses/0")
     if address != "${mock_address()}/setup-source/$app" { wrong("Discovery did not find the mock app") }
-    let ticket = post(IMPORT_PATH, "{action: read, app: $app, address: '$address', key: mock-preview, blocklist: $blocklist}").text("ticket")
+    let ticket = post(IMPORT_PATH, "{action: read, app: $app, address: '$address', key: mock-preview, blocklist: $blocklist, history: $history}").text("ticket")
     let ask = "{action: poll, ticket: '$ticket'}"
     let _ = eventually("$app preview", 30) { => post(IMPORT_PATH, ask).text("state") != "reading" }
     let p = post(IMPORT_PATH, ask)
@@ -236,5 +236,22 @@ test "removed videos import only the chosen periods with cleanup off" { provide 
     if p.num("libraries/0/days") != 14 || p.num("libraries/1/days") != 90 { wrong("Updated the wrong periods") }
     for item in p.all("libraries") { if item.is("recycle") || item.is("purge") { wrong("Cleanup enabled by import") } }
     if exists("${tv()}/.arrtery-removed") || !get("/api/dry-run").is("only") { wrong("Import left dry run or touched the bin") }
+    no_strangers()
+} }
+
+test "one setup import keeps naming, cleanup, blocks, notifications and activity together" { provide { TestEnv.Set } {
+    library()
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = choose_folders()
+    let p = read_setup_preview("sonarr", true, true)
+    let choice = import_choice(p, tv(), "[]").replace("naming: false", "naming: true, retention_days: 14, history: true, notifications: [0]").replace("blocks: []", "blocks: [1]")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$choice]}")
+    Server.restart()
+    if get("/api/naming").at("series") != p.at("naming/series") { wrong("Missing series naming choices") }
+    let cleanup = get("/api/cleanup")
+    if cleanup.num("libraries/0/days") != 14 || cleanup.is("libraries/0/recycle") || cleanup.is("libraries/0/purge") { wrong("Expected an inactive retention period") }
+    if get("/api/blocklist").text("blocks/0/release") != p.text("blocks/0/release") { wrong("Lost the selected release block") }
+    if get("/api/history?source=sonarr").all("events").is_empty() { wrong("Missing history") }
+    if connected().len() != 1 || connected()[0].text("settings/paused") != "true" || !asked("hook", "").is_empty() { wrong("Expected one silent destination") }
     no_strangers()
 } }
