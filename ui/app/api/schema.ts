@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+// The browser's script policy rules out generated validators, including Zod's startup probe.
+if (typeof window !== 'undefined') z.config({ jitless: true })
+
 export const Step = z.enum([
   'owner',
   'folders',

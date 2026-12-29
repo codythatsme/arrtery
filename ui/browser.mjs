@@ -861,6 +861,11 @@ async function introduction({ page, loc, button, ready, shoot }) {
   await ready()
   assert.equal(await welcome.count(), 0, 'Reduced motion goes straight to the owner form')
   await owner.waitFor()
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) =>
+      console.error('Blocked by ' + e.violatedDirective),
+    )
+  })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.reload()
   const play = loc('button', 'Press play')
