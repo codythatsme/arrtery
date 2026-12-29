@@ -22,6 +22,7 @@ import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
 import { Route as TitleIdRouteImport } from './routes/title.$id'
 import { Route as FindKindKeyRouteImport } from './routes/find.$kind.$key'
+import { Route as SettingsConnectionIdRouteImport } from './routes/settings.connection.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -88,6 +89,11 @@ const FindKindKeyRoute = FindKindKeyRouteImport.update({
   path: '/find/$kind/$key',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsConnectionIdRoute = SettingsConnectionIdRouteImport.update({
+  id: '/settings/connection/$id',
+  path: '/settings/connection/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -103,6 +109,7 @@ export interface FileRoutesByFullPath {
   '/title/$id': typeof TitleIdRoute
   '/settings/': typeof SettingsIndexRoute
   '/find/$kind/$key': typeof FindKindKeyRoute
+  '/settings/connection/$id': typeof SettingsConnectionIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -118,6 +125,7 @@ export interface FileRoutesByTo {
   '/title/$id': typeof TitleIdRoute
   '/settings': typeof SettingsIndexRoute
   '/find/$kind/$key': typeof FindKindKeyRoute
+  '/settings/connection/$id': typeof SettingsConnectionIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -134,6 +142,7 @@ export interface FileRoutesById {
   '/title/$id': typeof TitleIdRoute
   '/settings/': typeof SettingsIndexRoute
   '/find/$kind/$key': typeof FindKindKeyRoute
+  '/settings/connection/$id': typeof SettingsConnectionIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -151,6 +160,7 @@ export interface FileRouteTypes {
     | '/title/$id'
     | '/settings/'
     | '/find/$kind/$key'
+    | '/settings/connection/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -166,6 +176,7 @@ export interface FileRouteTypes {
     | '/title/$id'
     | '/settings'
     | '/find/$kind/$key'
+    | '/settings/connection/$id'
   id:
     | '__root__'
     | '/'
@@ -181,6 +192,7 @@ export interface FileRouteTypes {
     | '/title/$id'
     | '/settings/'
     | '/find/$kind/$key'
+    | '/settings/connection/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -197,6 +209,7 @@ export interface RootRouteChildren {
   TitleIdRoute: typeof TitleIdRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
   FindKindKeyRoute: typeof FindKindKeyRoute
+  SettingsConnectionIdRoute: typeof SettingsConnectionIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -292,6 +305,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FindKindKeyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/connection/$id': {
+      id: '/settings/connection/$id'
+      path: '/settings/connection/$id'
+      fullPath: '/settings/connection/$id'
+      preLoaderRoute: typeof SettingsConnectionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -309,6 +329,7 @@ const rootRouteChildren: RootRouteChildren = {
   TitleIdRoute: TitleIdRoute,
   SettingsIndexRoute: SettingsIndexRoute,
   FindKindKeyRoute: FindKindKeyRoute,
+  SettingsConnectionIdRoute: SettingsConnectionIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

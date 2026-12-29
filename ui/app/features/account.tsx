@@ -20,7 +20,7 @@ import {
   Modal,
   Meter,
 } from '../design'
-import { External } from '../design/layout'
+import { Credit, External } from '../design/layout'
 import { date } from './media'
 
 export function Password() {
@@ -190,16 +190,20 @@ export function About() {
   const tell = useWrite('PUT updates'),
     update = useWrite('POST updates')
   const build = state.data?.build
-  const active = q.data?.progress || update.isSuccess
+  const [initialVersion] = useState(state.data?.version)
+  const active = !!q.data?.progress || update.isSuccess
+  const runningVersion = q.data?.version
+  useEffect(() => {
+    if (initialVersion && runningVersion && runningVersion !== initialVersion) location.reload()
+  }, [initialVersion, runningVersion])
   useEffect(() => {
     if (!active) return
     const timer = setInterval(async () => {
       const result = await q.refetch()
-      if (result.data && result.data.version !== state.data?.version) location.reload()
       if (result.data?.failed) update.reset()
     }, 3000)
     return () => clearInterval(timer)
-  }, [active, q.refetch, state.data?.version, update.reset])
+  }, [active, q.refetch, update.reset])
   return (
     <Stack gap="lg">
       <Section title={'arrtery ' + (state.data?.version ?? '')}>
@@ -261,9 +265,9 @@ export function About() {
         {parts.data?.parts.map(
           (p) =>
             p.credit && (
-              <External key={p.id} href={p.credit.link}>
+              <Credit key={p.id} provider={p.id} href={p.credit.link}>
                 {p.credit.said}
-              </External>
+              </Credit>
             ),
         )}
       </Section>
