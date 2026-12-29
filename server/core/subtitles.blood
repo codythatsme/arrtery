@@ -118,19 +118,19 @@ pub fn RejectReason.said(u: RejectReason) -> str {
         .Wrong { said } | .OtherTitle { said } | .OtherEpisode { said } | .OtherCut { said } => said.clone()
         .Partly => "Foreign parts only"
         .Whole => "Full subtitles, not only foreign parts"
-        .ForSdh => "With sound descriptions, which you avoid"
+        .ForSdh => "Sound descriptions excluded"
         .Unreadable { kind } => "Unsupported format: $kind"
-        .Waits => "For another version, waiting for better"
+        .Waits => "Waiting for subtitles for this version"
     }
 }
 pub fn MatchLevel.said(n: MatchLevel) -> str {
     match n {
-        .Exact => "For this exact file"
-        .Upload => "For this upload"
+        .Exact => "Exact file match"
+        .Upload => "Same release"
         .Crew => "Same uploader"
-        .Origin => "For this kind of copy"
+        .Origin => "Same source format"
         .Unsaid => "Version unknown"
-        .Elsewhere => "For another version, timing may be off"
+        .Elsewhere => "Different version. Timing may differ."
     }
 }
 
@@ -250,7 +250,7 @@ fn other_episode(r: SubtitleTarget, own: parse.Read, c: arrtery.Caption, says: p
     // they call by another one is not.
     if same_crew(own, says) && own.says is .Episodes { season, episodes } && says.says is .Episodes { season: other, episodes: those } && episodes.len() == 1 && r.units.len() == 1 {
         if season == other && episodes == those { return .None }
-        return .Some("For S${two(other)}E${two(those.get_cloned(0) ?? 0)}, yours is S${two(season)}E${two(episodes.get_cloned(0) ?? 0)}")
+        return .Some("For S${two(other)}E${two(those.get_cloned(0) ?? 0)}, video is S${two(season)}E${two(episodes.get_cloned(0) ?? 0)}")
     }
     match says.says {
         .Episodes { season, episodes } => {
@@ -282,7 +282,7 @@ fn other_cut(r: SubtitleTarget, title: str) -> Option<str> {
     let own = if cut_in(r.post, r.title.name.title) != "" { cut_in(r.post, r.title.name.title) } else { cut_in(r.name, r.title.name.title) }
     let theirs = cut_in(title, r.title.name.title)
     if own == theirs { return .None }
-    .Some(if theirs == "" { "May not fit yours, $own" } else { "For $theirs" })
+    .Some(if theirs == "" { "May be out of sync with $own" } else { "For $theirs" })
 }
 
 // ---- believing
@@ -315,10 +315,10 @@ pub fn judge_script(r: SubtitleTarget, n: Need, s: SubtitleStats, rate: u32, nea
         .Unclear => return .Bad { said: "Made for another playback speed" }
     }
     let last = s.last_ms * by.0 / by.1
-    if last > long + AFTER_THE_END { return .Bad { said: "${said_minutes(std.num.max((last - long) / 60_000, 1))} longer than yours" } }
+    if last > long + AFTER_THE_END { return .Bad { said: "${said_minutes(std.num.max((last - long) / 60_000, 1))} longer than the video" } }
     if n.foreign_only { return .Good { by } }
     // Credits take a tenth of a film at the most, and of an episode with a look at the next one a little more.
-    if long >= 600_000 && last * 4 < long * 3 { return .Bad { said: "End after ${said_minutes(last / 60_000)}, yours is ${said_minutes(long / 60_000)}" } }
+    if long >= 600_000 && last * 4 < long * 3 { return .Bad { said: "Subtitles end after ${said_minutes(last / 60_000)}, video is ${said_minutes(long / 60_000)}" } }
     if s.cues < 3 || s.cues * 300_000 < long { return .Bad { said: "Only ${s.cues} ${if s.cues == 1 { "line" } else { "lines" }} in ${said_minutes(long / 60_000)}" } }
     .Good { by }
 }
@@ -414,8 +414,8 @@ pub fn may_fetch(a: Option<arrtery.DownloadQuota>, t: SubtitlePriority, now: u64
 /// How long it takes for so many subtitles, in words, when so many may be fetched in a day. Each language of a video is one.
 pub fn how_long(texts: u64, per_day: u64) -> str {
     if texts == 0 { return "" }
-    if per_day == 0 { return "some days" }
+    if per_day == 0 { return "download time unknown" }
     let days = texts / std.num.max(per_day - per_day / 4, 1) + 1
     let long = if days <= 1 { "about a day" } else if days < 14 { "about $days days" } else if days < 60 { "about ${days / 7} weeks" } else if days < 700 { "about ${days / 30} months" } else { "years" }
-    "$long at $per_day a day"
+    "$long (daily limit $per_day)"
 }

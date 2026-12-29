@@ -29,7 +29,7 @@ function Questions() {
           d.questions.length ? (
             d.questions.map((x) => <Answer key={x.id} x={x} />)
           ) : (
-            <Empty title="All caught up" />
+            <Empty title="No unanswered questions" />
           )
         }
       </Data>
@@ -60,8 +60,8 @@ function Answer({ x }: { x: Question }) {
               <>
                 <Button onClick={() => ask.mutate({ removed: false })}>Download again</Button>
                 <Confirm
-                  label="Confirm removal"
-                  detail="These items will stay removed."
+                  label="Keep removed"
+                  detail="Stop searching for replacements for these items."
                   run={() => ask.mutateAsync({ removed: true })}
                 />
               </>
@@ -88,14 +88,14 @@ function Answer({ x }: { x: Question }) {
                 ))}
                 {x.could_be.length > 1 && (
                   <UnitsPicker
-                    action="Match several"
+                    action="Match multiple episodes"
                     items={x.could_be}
                     onSave={(units) => ask.mutateAsync({ units })}
                   />
                 )}
                 <Confirm
-                  label="Ignore"
-                  detail="Ignore this match in future."
+                  label="Ignore match"
+                  detail="Exclude this match from future searches."
                   run={() => ask.mutateAsync({ never: true })}
                 />
               </>

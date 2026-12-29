@@ -21,7 +21,8 @@ import {
   Empty,
   Button,
 } from '../design'
-import { TitleLink, date, duration } from '../features/media'
+import { count, day, duration } from '../format'
+import { TitleLink, date } from '../features/media'
 export const Route = createFileRoute('/watching')({ component: Watching })
 function Watching() {
   const people = useRead('people')
@@ -63,11 +64,11 @@ function Watching() {
         {(d) => (
           <Stack gap="lg">
             <Panel>
-              <Section title={duration(d.minutes) + ' watched · ' + d.plays + ' plays'}>
+              <Section title={duration(d.minutes) + ' watched · ' + count(d.plays, 'play')}>
                 <Chart days={d.days} />
                 <Row spread>
-                  <Muted>{d.days[0]?.day}</Muted>
-                  <Muted>{d.days.at(-1)?.day}</Muted>
+                  <Muted>{day(d.days[0]?.day)}</Muted>
+                  <Muted>{day(d.days.at(-1)?.day)}</Muted>
                 </Row>
               </Section>
             </Panel>
@@ -75,26 +76,22 @@ function Watching() {
               <Panel>
                 <Section title="Viewers">
                   {d.people.map((p) => (
-                    <Row key={p.who.id} spread>
-                      <Button variant="link" onClick={() => select(String(p.who.id))}>
-                        {p.who.name}
-                      </Button>
+                    <Button key={p.who.id} variant="row" onClick={() => select(String(p.who.id))}>
+                      {p.who.name}
                       <Muted>
-                        {duration(p.minutes)} · {p.plays} plays
+                        {duration(p.minutes)} · {count(p.plays, 'play')}
                       </Muted>
-                    </Row>
+                    </Button>
                   ))}
                 </Section>
               </Panel>
               <Panel>
                 <Section title="Most watched">
                   {d.titles.slice(0, 6).map((t, i) => (
-                    <Row spread key={i}>
-                      <Button variant="link" disabled={!t.title.id} onClick={() => filter(t.title.id)}>
-                        {t.title.title}
-                      </Button>
+                    <Button key={i} variant="row" disabled={!t.title.id} onClick={() => filter(t.title.id)}>
+                      {t.title.title}
                       <Muted>{duration(t.minutes)}</Muted>
-                    </Row>
+                    </Button>
                   ))}
                 </Section>
               </Panel>
@@ -119,9 +116,9 @@ function Watching() {
                       <Grow>
                         <Stack gap="xs">
                           <TitleLink item={p.title} />
-                          <Muted>
-                            {p.label} {p.unit_title}
-                          </Muted>
+                          {(p.label || p.unit_title) && (
+                            <Muted>{[p.label, p.unit_title].filter(Boolean).join(' · ')}</Muted>
+                          )}
                           <Disclosure title={p.who.name + ' · ' + date(p.began)}>
                             <Text>
                               {p.player} · {p.video} {p.why}
