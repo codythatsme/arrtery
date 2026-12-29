@@ -2,11 +2,11 @@
 
 In **Settings → Connections → Notifications**, choose **Add destination**. Give the destination a name, choose a service and enter its address. Add a second destination for people who want a different set of events.
 
-**Use defaults** selects requests needing approval, ready-to-watch notices, failed imports, questions and problems with folders or connections. For example, use those defaults for the owner and **Ready only** for a shared channel. **Problems only** also covers failed scans, downloads and backups. You can change individual choices after using a preset.
+Under **Event preset**, **Default events** selects requests needing approval, ready-to-watch notices, failed imports, questions and problems with folders or connections. For example, use those defaults for the owner and **Ready requests only** for a shared channel. **Problems only** also covers failed scans, downloads and backups. You can change individual choices after using a preset.
 
 **New requests** has three choices. **All new requests** includes automatically approved requests and requests made by the owner. **Only those needing approval** omits requests answered before the message is prepared. **Off** still lets you select later decisions. Requester names and titles can appear in messages. Check who can see the channel. Set the public address for links or turn links off in Settings.
 
-**Send test message** sends one sample, including when notifications are paused. Dry run checks the settings locally and sends nothing. When the test works, save the connection. **Pause notifications** stops future deliveries and clears unsent messages for this destination. Changing the destination settings also clears its queue. A request already in flight can still arrive. Saving or resuming never sends old activity.
+**Send test message** sends one sample, including when notifications are paused. In dry run, **Check settings** validates the settings locally and sends nothing. When the test works, save the connection. **Pause notifications** stops future deliveries and clears unsent messages for this destination. Changing the destination settings also clears its queue. A request already in flight can still arrive. Saving or resuming never sends old activity.
 
 ## Destinations
 

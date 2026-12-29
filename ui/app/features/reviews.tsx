@@ -49,9 +49,11 @@ export function ReviewButton({
   label,
   detail,
   danger = true,
+  variant,
   disabled,
   run,
 }: Prompt & {
+  variant?: 'primary' | 'outline' | 'link'
   disabled?: boolean
   run: (prompt: Prompt) => Promise<unknown>
 }) {
@@ -73,7 +75,7 @@ export function ReviewButton({
         ref={trigger}
         hidden={!!decision}
         disabled={disabled}
-        variant={danger ? 'danger' : 'outline'}
+        variant={variant ?? (danger ? 'danger' : 'outline')}
         busy={pending}
         onClick={() => {
           wait(true)

@@ -105,6 +105,13 @@ export function Stack({
 }: Content & { as?: 'span' | 'div'; gap?: 'none' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' }) {
   return <Element className={clsx('stack', 'gap-' + gap)}>{children}</Element>
 }
+export function Alternative() {
+  return (
+    <div className="method-divider">
+      <Muted>or</Muted>
+    </div>
+  )
+}
 export function Row({
   children,
   spread,
@@ -397,6 +404,7 @@ export function Form({
   pending,
   error,
   action = 'Save changes',
+  secondary,
   disabled,
   saved,
   discard,
@@ -405,6 +413,7 @@ export function Form({
   pending?: boolean
   error?: Error | null
   action?: string
+  secondary?: boolean
   disabled?: boolean
   saved?: boolean
   discard?: () => void
@@ -433,7 +442,12 @@ export function Form({
           <ErrorNote error={error ?? null} />
         )}
         <Row>
-          <Button type="submit" variant="primary" busy={pending} disabled={disabled || !!discard}>
+          <Button
+            type="submit"
+            variant={secondary ? 'outline' : 'primary'}
+            busy={pending}
+            disabled={disabled || !!discard}
+          >
             {action}
           </Button>
           {saved && (
@@ -688,9 +702,14 @@ export function Chart({ days }: { days: { day: string; minutes: number; plays: n
     </div>
   )
 }
-export function Disclosure({ title, children, open }: Content & { title: ReactNode; open?: boolean }) {
+export function Disclosure({
+  title,
+  children,
+  open,
+  onOpenChange,
+}: Content & { title: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   return (
-    <details open={open}>
+    <details open={open} onToggle={onOpenChange ? (e) => onOpenChange(e.currentTarget.open) : undefined}>
       <summary>{title}</summary>
       <Stack>{children}</Stack>
     </details>
