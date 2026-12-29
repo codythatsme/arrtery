@@ -126,7 +126,8 @@ pub fn home_for(t: Title, root: str, within: str, taken: Vec<str>, naming: FileN
         }
     }
     if within != "" { name = "$within/$name" }
-    let others = taken.map({ x => std.text.lower(nfc(x)) })
+    let others: Set<str> = Set.new()
+    for x in taken { let _ = others.insert(std.text.lower(nfc(x))) }
     let path = name.clone()
     let n: u64 = 2
     while others.contains(std.text.lower(nfc(path))) {
@@ -209,7 +210,14 @@ pub fn stem_for(t: Title, units: Vec<Unit>, resolution: Option<Resolution>, copy
     // Never shorten the numbers, the measured resolution or the collision suffix to fit a long episode title.
     let room = LONGEST - std.num.min(LONGEST, name.len() + sharp.len() + again.len() + gap.len())
     if !film && s.episode_title && room > 12 {
-        let words = std.text.join(units.map({ x => x.name.trim() }).filter({ x => x != "" }), " + ")
+        let words = ""
+        for u in units {
+            let part = u.name.trim()
+            if part == "" { continue }
+            if words != "" { words.push(" + ") }
+            words.push(part)
+            if words.len() >= room { break }
+        }
         if words != "" { name.push("$gap${safe_within(words, room)}") }
     }
     name.push(sharp)
