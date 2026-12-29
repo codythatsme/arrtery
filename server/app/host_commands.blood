@@ -60,6 +60,8 @@ pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, nat
     }
 }
 
+struct LocalResult { data: std.json.Value, status: u8 = 0 }
+
 fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ctx: console.Context) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } fails { console.Failure, StartupError } {
     let path = c.leaf.path
     if path == "completion" {
@@ -67,8 +69,11 @@ fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ct
         return console.success(ctx, console.object([("lines",console.json(lines))]), std.text.join(lines,"\n"))
     }
     if path == "version" {
-        let lines = version_lines(details(myself()), native.about())
-        return console.success(ctx, console.object([("version", console.string(VERSION)), ("lines", console.json(lines))]), std.text.join(lines, "\n"))
+        let build = details(myself())
+        let platform = native.about()
+        let lines = version_lines(build,platform)
+        let data = console.object([("version",console.string(VERSION)),("build",console.json(build)),("runtime",console.json(build_said(build,platform)))])
+        return console.success(ctx, data, std.text.join(lines, "\n"))
     }
     let flags = host_flags(c, env)?
     if path != "check" && path != "service status" && !c.has("home") && console.remote_default(env) {
@@ -76,21 +81,31 @@ fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ct
     }
     let home = if path.starts_with("service ") { flags.home.clone() ?? "" } else { home_of(flags.home, env)? }
     let service = service_flags(c, flags)
+    let target = ""
     if c.leaf.review != "" {
         let plan = local_plan(c, home, service, env)?
+        target = plan.target.clone()
         if accepted(c, env, plan, mut ctx)? is .Some(report) {
             return console.success(ctx, report, console.summary(c, ctx, report))
         }
     }
     // Prompts are complete before capturing the existing diagnostic report.
     let password = if path == "owner reset" && c.has("password-fd") { console.password(c, "password-fd", "New password:")? } else { "" }
-    let (status, lines) = provide { std.sys.Stdio.Capture } {
-        let status = match path {
-            "backup" => backup_by_hand(home, c.option("dest"))?
-            "restore" => restore(home, c.word("file"))?
+    let (result, lines) = provide { std.sys.Stdio.Capture } {
+        let result = match path {
+            "backup" => {
+                let file = backup_by_hand(home,c.option("dest"))?
+                let size = if (try std.sys.Fs.stat(file)) is .Ok(s) { std.json.Value.from_u64(s.len) } else { std.json.Value.Null }
+                LocalResult { data:console.object([("home",console.string(home)),("path",console.string(file)),("bytes",size),("contains_credentials",console.boolean(true))]) }
+            }
+            "restore" => {
+                let previous = restore(home,c.word("file"))?
+                LocalResult { data:console.object([("home",console.string(home)),("backup",c.get("file")),("previous",console.json(previous))]) }
+            }
             "check" => {
                 let s = settle(flags, development, myself(), env)?
-                if c.on("alive") { answers(s) } else { check(s) }
+                let report = if c.on("alive") { answers(s) } else { check(s) }
+                LocalResult { data:console.json(report), status:if report.problems > 0 { 1 } else { 0 } }
             }
             "owner reset" => {
                 let value = password.clone()
@@ -101,23 +116,31 @@ fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ct
                     if !to.give(value) { fail StartupError { said: "Cannot write the password file. Nothing was changed." } }
                     say("Password written to ${c.word("out")}. Change it in Settings, Password.")
                 }
-                reset_owner(home, value, c.on("end-keys"), if development { LIGHT_COST } else { COST })?
+                let name = reset_owner(home, value, c.on("end-keys"), if development { LIGHT_COST } else { COST })?
+                LocalResult { data:console.object([("home",console.string(home)),("owner",console.string(name)),
+                    ("revoke_keys",console.boolean(c.on("end-keys"))),("password_file",c.get("out"))]) }
             }
-            "service install" => install_service(service, env)?
-            "service remove" => remove_service(service, env)?
-            "service status" => service_status(service, env)?
+            "service install" | "service remove" => {
+                let install = path == "service install"
+                let status = if install { install_service(service, env)? } else { remove_service(service, env)? }
+                LocalResult { data:console.object([("file",console.string(target)),("installed",console.boolean(install)),
+                    ("staged",console.boolean(service.root.is_some()))]), status }
+            }
+            "service status" => {
+                let state = service_status(service, env)?
+                LocalResult { data:console.json(state),status:if !state.installed || state.running == .Some(false) { 1 } else { 0 } }
+            }
             _ => fail console.usage("Unknown local command. Try arrtery --help.")
         }
         let stdout = std.sys.Stdio.Capture.stdout_text() ?? ""
         let stderr = std.sys.Stdio.Capture.stderr_text() ?? ""
-        (status, "$stdout$stderr".lines())
+        (result, "$stdout$stderr".lines())
     }
-    let data = console.object([("lines", console.json(lines))])
     ctx.revision = ""
-    let page = console.summary(c, ctx, data)
-    if status != 0 {
-        if !ctx.machine { std.sys.Stdio.eprintln(page); return status }
-        fail console.Failure { code: "check_failed", said: "The local check failed. See the report.", details: data }
+    let page = std.text.join(lines.map({ line => console.safe(line) }),"\n")
+    if result.status != 0 {
+        if !ctx.machine { std.sys.Stdio.eprintln(page); return result.status }
+        fail console.Failure { code: "check_failed", said: "The local check failed. See the report.", details: result.data }
     }
-    console.success(ctx, data, page)
+    console.success(ctx,result.data,page)
 }
