@@ -844,6 +844,39 @@ async function reviewBlockImport({ create, page, fill, button, see, shoot }, pre
   assert.ok(await release.isChecked())
 }
 
+async function introduction({ page, loc, button, ready, shoot }) {
+  const welcome = loc('dialog', 'Welcome to arrtery')
+  const owner = loc('heading', 'Create owner account')
+  await ready()
+  assert.equal(await welcome.count(), 0, 'Reduced motion goes straight to the owner form')
+  await owner.waitFor()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.reload()
+  const play = loc('button', 'Press play')
+  await play.waitFor()
+  await shoot('first-launch')
+  assert.deepEqual(await welcome.boundingBox(), { x: 0, y: 0, ...page.viewportSize() })
+  await button('Mute sound')
+  await play.press('Enter')
+  await play.waitFor({ state: 'hidden' })
+  await button('Turn sound on')
+  await page.keyboard.press('Escape')
+  await welcome.waitFor({ state: 'hidden' })
+  await owner.waitFor()
+
+  await page.reload()
+  await ready()
+  await owner.waitFor()
+  assert.equal(await welcome.count(), 0, 'A skipped introduction stays skipped')
+
+  await page.evaluate(() => localStorage.removeItem('arrtery.intro'))
+  await page.reload()
+  await play.waitFor()
+  await button('Skip')
+  await welcome.waitFor({ state: 'hidden' })
+  await owner.waitFor()
+}
+
 async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await shoot('setup-owner')
   await create()
@@ -953,7 +986,7 @@ async function basic({ loc }) {
   await plain.waitFor()
   assert.equal(await plain.getAttribute('href'), '/plain')
 }
-const examplesOnly = { examples, tags, setup, interrupted, basic, sheets }
+const examplesOnly = { examples, tags, introduction, setup, interrupted, basic, sheets }
 try {
   if (server) {
     const { scenarios } = await import('./scenarios.mjs')
@@ -969,6 +1002,7 @@ try {
       : [
           'examples',
           'tags',
+          'introduction',
           'setup',
           'interrupted',
           'basic',
@@ -1019,7 +1053,7 @@ try {
         await visit(
           name,
           examplesOnly[name],
-          name === 'setup'
+          name === 'setup' || name === 'introduction'
             ? { fresh: true, viewport: phone, colorScheme: 'dark' }
             : name === 'sheets'
               ? { viewport: phone }

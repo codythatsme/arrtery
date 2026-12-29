@@ -56,6 +56,7 @@ import * as icons from './icons'
 import { CoverTitle, Credit, External, Shelf, ThemeButton } from './layout'
 import { NavIcon, type NavSymbol } from './navigation'
 import { Print, type Illustration } from './illustrations'
+import { editions, Introduction, title, type Edition } from './intro'
 import './catalogue.css'
 
 const colors = [
@@ -544,11 +545,22 @@ function Media() {
 }
 
 function Identity() {
+  const [edition, setEdition] = useState<Edition>()
   return (
     <Grid>
       <Panel>
         <Stack gap="lg">
           <Brand />
+          <Section title="First launch">
+            <Row>
+              {editions.map((id) => (
+                <Button size="sm" key={id} onClick={() => setEdition(id)}>
+                  Play {title(id)}
+                </Button>
+              ))}
+            </Row>
+            {edition && <Introduction edition={edition} onFinish={() => setEdition(undefined)} />}
+          </Section>
           <Credit provider="tmdb" href="/licences.txt">
             <Text small>Provider credit · Open licences</Text>
           </Credit>
