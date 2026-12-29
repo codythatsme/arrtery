@@ -110,7 +110,7 @@ fn download_said(o: core.Download, f: store.TitleRecord, a: core.TitleState, ahe
     let problem = problem_on(o, a, ahead)
     DownloadSaid {
         id: "o${o.id.n}", unit: if o.units.get_cloned(0) is .Some(u) { u.n } else { 0 }, title: title_ref(f), label: label_for(f, o.units), name: o.post.clone(), status: s.is.text()
-        said: if o.is_lost() { s.said } else if o.job is .Some(j) && j.state is .Working { doing } { doing.clone() } else if problem is .Some(x) && x.cause == .Turn { "Waiting its turn" } else { s.said }
+        said: if o.is_lost() { s.said } else if o.job is .Some(j) && j.state is .Working { doing } { doing.clone() } else if problem is .Some(x) && x.cause == .Turn { "Queued" } else { s.said }
         got: std.num.min(got, bytes), bytes, left_s: seconds_left(o), rate: rate_of(o), downloader: name_in(a.names, o.downloader), problem: problem_out(problem), since: o.made, question: question_of(o, running)
     }
 }
@@ -267,7 +267,7 @@ fn offers_seen(unit: core.UnitId, f: store.TitleRecord, l: OfferSearch, now: u64
         let coming = f.around.downloads.any({ o => o.is_live() && o.units.contains(unit) && o.prints.contains(print) })
         let here = !coming && b.is_our_copy(c, unit)
         let word = if coming { "coming" } else if here { "here" } else if v.good() { if rest.is_empty() { "best" } else { "fine" } } else if v.no.all({ n => n is .Waiting { .. } }) { "fine" } else { "no" }
-        let said = if coming { "Already downloading" } else if here { "Your copy" } else { reasons(v) }
+        let said = if coming { "Already downloading" } else if here { "In library" } else { reasons(v) }
         let x = OfferSaid { id: offer_id(c.source, c.offer.key), name: c.offer.title.clone(), resolution: if c.read.resolution is .Some(k) { .Some(resolution_said(.Some(k))) } else { .None }, bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }, source: name_in(a.names, c.source), way: if parts.len() > 1 { some_text(way_of(c.offer.kind)) } else { .None }, verdict: word, said }
         if coming || here { top.push(x) } else { rest.push(x) }
     }
@@ -287,7 +287,7 @@ fn choosing_context(f: store.TitleRecord, a: core.TitleState, all: Vec<store.Sav
 fn reasons(v: core.Verdict) -> str {
     let all = if v.good() { v.why.map({ w => if w is .RightResolution { .. } { "" } else { w.said() } }) } else {
         v.no.map({ n => match n {
-            .Waiting { with: .StandIn { resolution: .Some(_) }, .. } => "Waiting for better"
+            .Waiting { with: .StandIn { resolution: .Some(_) }, .. } => "Waiting for higher resolution"
             .TooSmall { .. } => "Too small"
             .TooBig { .. } => "Too large"
             _ => n.said()
@@ -400,7 +400,7 @@ fn untracked_downloads() -> http.Response needs { Asking } fails { native.DbErro
 }
 @derive(std.Json) struct UntrackedDownloadAsked { @std.Json(rename: "do") what: str, units: Option<Vec<u64>> }
 fn answer_untracked_download(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
-    let nobody = ApiError { status: 404, code: "nothing", said: "No longer there" }
+    let nobody = ApiError { status: 404, code: "nothing", said: "Download no longer listed. Refresh Activity." }
     let id = ""
     std.enc.push_percent_decode_lossy(mut id, req.param(0) ?? "")
     let at = id.find("-") catch { _ => fail nobody }
@@ -529,7 +529,7 @@ fn named_units(f: store.TitleRecord, units: Vec<core.UnitId>) -> Vec<UnitNamed> 
 
 @derive(std.Json) struct QuestionAnswer { removed: Option<bool>, password: Option<str>, units: Option<Vec<u64>>, never: Option<bool>, go_on: Option<bool> }
 fn answer_question(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
-    let nobody = ApiError { status: 404, code: "nothing", said: "Already settled" }
+    let nobody = ApiError { status: 404, code: "nothing", said: "This question is closed. Refresh the list." }
     let id = req.param(0) ?? ""
     let a = body_of<QuestionAnswer>(req)?
     let now = Now.seconds()
@@ -646,7 +646,7 @@ fn answer_suggestion(req: http.Request) -> http.Response needs { Asking } fails 
     let a = body_of<SuggestionAnswer>(req)?
     if a.what != "yes" && a.what != "no" { fail bad("do", "Expected \"yes\" or \"no\"") }
     if a.what == "yes" { may_act("accept_upgrade")? }
-    let t = store.answer_suggestion(id, a.what == "yes", Now.seconds())? ?? { fail ApiError { status: 404, code: "nothing", said: "Already settled" } }
+    let t = store.answer_suggestion(id, a.what == "yes", Now.seconds())? ?? { fail ApiError { status: 404, code: "nothing", said: "This upgrade is no longer available. Refresh the list." } }
     TaskSignals.wake(SEEK_NOW)
     ChangeFeed.changed(["suggestions", "downloads", "title:${t.n}"])
     done()

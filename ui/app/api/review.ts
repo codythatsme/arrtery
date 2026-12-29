@@ -1,7 +1,12 @@
 import type { Impact } from './schema'
 import type { Write } from './contract'
 
-export type Prompt = { label: string; detail: string; danger?: boolean }
+export type Prompt = {
+  label: string
+  detail: string
+  danger?: boolean
+  present?: (decision: Decision) => void
+}
 export type Decision = { report: Impact; prompt: Prompt; settle: (ok: boolean) => void }
 const requests = new EventTarget()
 
@@ -16,6 +21,10 @@ export function listenForReviews(receive: (decision: Decision) => void) {
 
 export async function consent(report: Impact, prompt: Prompt) {
   const approved = await new Promise<boolean>((settle) => {
+    if (prompt.present) {
+      prompt.present({ report, prompt, settle })
+      return
+    }
     if (
       requests.dispatchEvent(
         new CustomEvent('review', { cancelable: true, detail: { report, prompt, settle } }),

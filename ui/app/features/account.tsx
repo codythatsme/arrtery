@@ -22,6 +22,7 @@ import {
 } from '../design'
 import { Credit, External } from '../design/layout'
 import { AppearanceSettings } from './appearance'
+import { count } from '../format'
 import { date } from './media'
 
 export function Password() {
@@ -100,12 +101,13 @@ export function Keys() {
                 <Stack gap="xs">
                   <Text strong>{k.name}</Text>
                   <Muted>
-                    {k.read_only ? 'Read only' : 'Full access'} · Last used {date(k.used)}
+                    {k.read_only ? 'Read only' : 'Full access'} ·{' '}
+                    {k.used ? 'Last used ' + date(k.used) : 'Never used'}
                   </Muted>
                 </Stack>
                 <ReviewButton
-                  label="Revoke"
-                  detail={'Permanently revoke ' + k.name + '? Apps using this key will lose access.'}
+                  label="Revoke key"
+                  detail={'Apps using “' + k.name + '” will permanently lose access.'}
                   run={(prompt) => remove.mutateAsync(k.id, prompt)}
                 />
               </Row>
@@ -128,7 +130,7 @@ export function People() {
             ))}
           </List>
         ) : (
-          <Muted>Nobody has requested a title yet.</Muted>
+          <Muted>No requests yet</Muted>
         )
       }
     </Data>
@@ -143,7 +145,7 @@ function Person({ p, people }: { p: Requester; people: Requester[] }) {
         <Text strong>
           {p.name} · {p.through}
         </Text>
-        <Muted>{p.asked} requests</Muted>
+        <Muted>{count(p.asked, 'request')}</Muted>
       </Row>
       <Row>
         {p.approve === 'ask' ? (
@@ -162,7 +164,7 @@ function Person({ p, people }: { p: Requester; people: Requester[] }) {
               compact
               label="Merge with"
               options={[
-                ['', 'Merge with…'],
+                ['', 'Merge with'],
                 ...people
                   .filter((x) => x.id !== p.id)
                   .map((x) => [String(x.id), x.name + ' · ' + x.through] as const),
@@ -237,7 +239,15 @@ export function About() {
             {d.progress ? (
               <Stack>
                 <Text>
-                  {d.progress.step} {d.progress.files != null && d.progress.files + ' files'}
+                  {
+                    {
+                      downloading: 'Downloading',
+                      checking: 'Checking files',
+                      waiting: 'Waiting',
+                      restarting: 'Restarting',
+                    }[d.progress.step]
+                  }
+                  {d.progress.files != null && ' · ' + count(d.progress.files, 'file')}
                 </Text>
                 {d.progress.percent != null && (
                   <Meter label="Update progress" value={d.progress.percent} max={100} />

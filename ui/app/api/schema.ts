@@ -485,6 +485,8 @@ export const Unit = z.object({
   episode: z.number().nullable(),
   title: z.string(),
   listed: z.boolean(),
+  monitored: z.boolean(),
+  folder_unavailable: z.boolean(),
   airs: z.string().nullable(),
   minutes: z.number(),
   status: Status,

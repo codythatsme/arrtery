@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useRead } from '../api/client'
-import { Link, Page, Data, Panel, Section, Row, Muted, Badge, Button, Notice, Stack } from '../design'
+import { Link, Page, Data, Panel, Section, Row, Muted, Button, Notice, Stack } from '../design'
 import { date, bytes } from '../features/media'
 export const Route = createFileRoute('/health')({ component: Health })
 function Health() {
@@ -21,17 +21,12 @@ function Health() {
             <Panel>
               <Section title="Connections">
                 {d.connections.map((c) => (
-                  <Stack key={c.id} gap="xs">
+                  <Link key={c.id} to="/settings/connection/$id" params={{ id: String(c.id) }}>
                     <Row spread>
-                      <Link to="/settings/connection/$id" params={{ id: String(c.id) }}>
-                        {c.name}
-                      </Link>
-                      <Badge tone={c.problem ? 'warning' : 'success'}>
-                        {c.problem ? 'Check connection' : 'Connected'}
-                      </Badge>
+                      {c.name}
+                      {c.problem ? <Notice>{c.problem.said}</Notice> : <Muted>Connected</Muted>}
                     </Row>
-                    {c.problem && <Notice>{c.problem.said}</Notice>}
-                  </Stack>
+                  </Link>
                 ))}
                 {!d.connections.length && <Muted>No connections</Muted>}
               </Section>
@@ -39,24 +34,32 @@ function Health() {
             <Panel>
               <Section title="Storage">
                 {d.roots.map((r) => (
-                  <Stack key={r.id} gap="xs">
-                    <Row spread>
-                      <Link to="/settings/$section" params={{ section: 'folders' }}>
+                  <Link key={r.id} to="/settings/$section" params={{ section: 'folders' }}>
+                    <Stack gap="xs">
+                      <Row spread>
                         {r.path}
-                      </Link>
-                      <Muted>{r.there ? bytes(r.free_bytes) + ' free' : 'Unavailable'}</Muted>
-                    </Row>
-                    {r.problem && <Notice>{r.problem.said}</Notice>}
-                  </Stack>
+                        <Muted>
+                          {!r.there
+                            ? 'Unavailable'
+                            : r.free_bytes == null
+                              ? 'Free space unknown'
+                              : bytes(r.free_bytes) + ' free'}
+                        </Muted>
+                      </Row>
+                      {r.problem && <Notice>{r.problem.said}</Notice>}
+                    </Stack>
+                  </Link>
                 ))}
               </Section>
             </Panel>
             <Panel>
               <Section title="Backups">
                 <Link to="/settings/$section" params={{ section: 'backups' }}>
-                  Last backup · {date(d.backups.last)}
+                  <Stack gap="xs">
+                    {d.backups.last ? 'Last backup · ' + date(d.backups.last) : 'No backups yet'}
+                    {d.backups.problem && <Notice>{d.backups.problem.said}</Notice>}
+                  </Stack>
                 </Link>
-                {d.backups.problem && <Notice>{d.backups.problem.said}</Notice>}
               </Section>
             </Panel>
           </Stack>

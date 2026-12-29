@@ -81,9 +81,9 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
         .waitFor({ timeout })
     const confirm = async (label, root) => {
       await button(label, root)
-      // A server preview can resolve after the original button becomes busy.
-      // In an open drawer the first dialog still contains that same label.
-      await button(label, page.getByRole('dialog', { name: label + '?', exact: true }))
+      const warning = page.getByRole('group', { name: label, exact: true })
+      const dialog = page.getByRole('dialog', { name: label + '?', exact: true })
+      await button(label, warning.or(dialog))
     }
     const goto = async (route) => {
       const response = await page.goto(base + route)
@@ -252,7 +252,7 @@ async function review({ goto, shoot, page, button, base, context, see }, prefix)
   const previous = await context.request.get(url)
   const { films, tv, exclude } = await previous.json()
   const changed = tv.resolution === '4k' ? '1080p' : '4k'
-  const picker = page.getByLabel('TV shows resolution')
+  const picker = page.getByLabel('TV episode resolution')
   await picker.selectOption(changed)
   const saved = await context.request.put(url, {
     data: { tv, films, exclude: { ...exclude, remux: !exclude.remux }, resume_scores: 0 },
@@ -296,7 +296,7 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await overlay('Edit collection', 'dialog')
   await overlay('Open drawer', 'drawer')
   await overlay('Clear collection', 'confirmation')
-  await loc('button', 'Dec 8, 64 minutes').focus()
+  await loc('button', /2 plays, 64 minutes$/).focus()
   await page.getByRole('tooltip').waitFor()
   await shoot(prefix + '-tooltip')
   await page.keyboard.press('Escape')
@@ -389,9 +389,13 @@ async function sheets({ page, context, goto, loc, button, shoot }) {
   )
   await shoot('phone-landscape-releases')
   await button('Download release', dialog)
-  await loc('button', 'Cancel').waitFor()
+  const warning = dialog.getByRole('group', { name: 'Download release' })
+  await warning.waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 1)
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel')
   await checkSheet()
-  await button('Cancel')
+  await button('Cancel', warning)
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Download release')
   await page.getByRole('dialog', { name: 'Available releases' }).waitFor()
   await button('Close', dialog)
   await dialog.waitFor({ state: 'hidden' })
@@ -432,7 +436,12 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await add('The Moth Department')
   await see(/Monitoring (all|selected|new) episodes/)
   await goto('library')
-  await fill('Filter library', 'moth')
+  await fill('Filter by title', 'blue comet')
+  await see('No matching titles')
+  await button('Clear filters')
+  assert.equal(await page.getByLabel('Filter by title').inputValue(), '')
+  await loc('link', /The Moth Department/).waitFor()
+  await fill('Filter by title', 'moth')
   await loc('link', /The Moth Department/).waitFor()
   await goto('activity')
   await confirm('Cancel download', section('The Lantern Keepers'))
@@ -441,12 +450,12 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await button('Approve', section('Moth Season'))
   await page.getByText(/Moth Season/).waitFor({ state: 'hidden' })
   await goto('settings/quality')
-  await page.getByLabel('TV shows resolution').selectOption('4k')
+  await page.getByLabel('TV episode resolution').selectOption('4k')
   await button('Save quality')
   await see('Saved')
   await page.reload()
   await see('Save quality')
-  assert.equal(await page.getByLabel('TV shows resolution').inputValue(), '4k')
+  assert.equal(await page.getByLabel('TV episode resolution').inputValue(), '4k')
   await goto('settings/dry-run')
   await button('Turn on dry run')
   await see('Dry run is on')
@@ -461,6 +470,101 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await fill('Password', 'wrong')
   await button('Sign in')
   await see('Wrong name or password')
+}
+async function seasons({ page, goto, button, loc, see, shoot, confirm }, prefix) {
+  await page.route('**/api/titles/12', async (route) => {
+    const response = await route.fetch()
+    const title = await response.json()
+    const [missing, offline] = title.seasons[0].units
+    Object.assign(missing, { status: 'suspect', said: 'File not found on the last scan' })
+    Object.assign(offline, { status: 'suspect', said: 'Folder unavailable', folder_unavailable: true })
+    title.seasons[1].units[0].title = 'OneVeryLongEpisodeTitle'.repeat(6)
+    await route.fulfill({ response, json: title })
+  })
+  await goto('title/12')
+  const season = loc('region', 'Season 2')
+  const monitor = loc('switch', 'Monitor season 2')
+  const first = loc('button', /Episode 1, Return Passage, File not found/)
+  const second = loc('button', /Episode 2, Salt in the Lens, Folder unavailable/)
+  await first.waitFor()
+  assert.equal(await monitor.isChecked(), true)
+  await see('2 of 8 available')
+  const showSeason = () => season.evaluate((s) => s.scrollIntoView({ block: 'start' }))
+  await showSeason()
+  await shoot(prefix + '-season-list')
+  await first.click()
+  await see(/Check whether it was moved or renamed/)
+  await showSeason()
+  await shoot(prefix + '-seasons')
+  await season.evaluate((s) => {
+    const left = (el) => el.getBoundingClientRect().left
+    const rows = [...s.querySelectorAll('.episode-row')]
+    const labels = [...s.querySelector('.episode-labels').children]
+    if (left(s.querySelector('.season-heading')) !== left(rows[0].children[1]))
+      throw Error('Season heading misaligned')
+    if (left(s.querySelector('.episode-detail > .stack')) !== left(rows[0].children[1]))
+      throw Error('Episode details misaligned')
+    for (const row of rows) {
+      if (left(row.children[1]) !== left(rows[0].children[1])) throw Error('Episode titles misaligned')
+      if (labels[0].offsetWidth) {
+        for (const [i, column] of [0, 2, 3].entries()) {
+          if (left(labels[i]) !== left(row.children[column])) throw Error('Episode column misaligned')
+        }
+      } else if (left(row.children[1]) !== left(row.children[3])) throw Error('Status misaligned')
+    }
+  })
+  await button('File and tracks', season)
+  await loc('button', 'Change episode', season).waitFor()
+  await button('More actions for Return Passage')
+  await loc('button', 'Subtitles', season).waitFor()
+  await loc('button', 'Find another copy', season).waitFor()
+  await button('Choose release', season)
+  await loc('button', 'Download release', season).waitFor()
+  await first.click()
+  await second.click()
+  await see(/Check that the drive is connected/)
+  await second.click()
+  await button(/^Season 1 /)
+  await loc('button', /OneVeryLongEpisodeTitle/).waitFor()
+  await button(/^Season 2 /)
+  await first.waitFor({ state: 'hidden' })
+  await showSeason()
+  await shoot(prefix + '-older-season')
+  await button(/^Season 2 /)
+  await monitor.click()
+  const prompt = loc('group', 'Monitoring for Season 2')
+  await button('Cancel', prompt)
+  assert.equal(await monitor.isChecked(), true)
+  await monitor.click()
+  await button('Stop monitoring', prompt)
+  await season.getByRole('switch', { checked: false }).waitFor()
+  await goto('title/12')
+  assert.equal(await monitor.isChecked(), false)
+  await page.route(
+    '**/api/titles/12/monitor',
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: { error: { code: 'failed', said: 'Couldn’t save monitoring. Try again.', field: null } },
+      }),
+    { times: 1 },
+  )
+  await monitor.click()
+  await see('Couldn’t save monitoring. Try again.')
+  assert.equal(await monitor.isChecked(), false)
+  await monitor.click()
+  await season.getByRole('switch', { checked: true }).waitFor()
+  await button(/Episode 6, Wick and Wire/)
+  await confirm('Stop monitoring episode')
+  await button('7 of 8 monitored')
+  if (prefix.startsWith('phone')) {
+    await page.setViewportSize({ width: 320, height: 780 })
+    await showSeason()
+    await shoot(prefix + '-narrow-season')
+  }
+  await button('Monitor entire season', prompt)
+  await season.getByRole('switch', { checked: true }).waitFor()
+  await loc('button', 'Stop monitoring episode').waitFor()
 }
 async function tags({ page, context, base, api, goto, button, fill, see, loc, confirm }) {
   await goto('title/12')
@@ -506,7 +610,7 @@ async function tags({ page, context, base, api, goto, button, fill, see, loc, co
   await goto('library')
   const filter = loc('combobox', 'Tags')
   await filter.selectOption({ label: 'Meadow' })
-  await see('1 title · 1 available')
+  await see('1 title · 1 with files')
   const sorted = page.waitForResponse((r) => {
     const url = new URL(r.url())
     return (
@@ -585,7 +689,7 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await fill('API key', 'example')
   await button('Test connection')
   await button('Connect')
-  await loc('button', 'Edit').waitFor()
+  await loc('button', /^Edit /).waitFor()
   await button('Continue')
   await see('Step 5 of 7')
   await page.reload()
@@ -602,7 +706,7 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await see('Overview')
   await button('Open menu')
   await loc('link', 'Library').click()
-  await see('Filter library')
+  await see('Filter by title')
 }
 async function interrupted({ loc, see }) {
   // Chromium can retry an interrupted preload before showing the fallback.
@@ -628,9 +732,9 @@ try {
   } else {
     for (const name of args.length
       ? args
-      : ['examples', 'tags', 'setup', 'interrupted', 'basic', 'sheets', 'screens', 'design']) {
-      if (name === 'screens' || name === 'design') {
-        const capture = name === 'design' ? reviewDesign : review
+      : ['examples', 'tags', 'setup', 'interrupted', 'basic', 'sheets', 'seasons', 'screens', 'design']) {
+      if (name === 'screens' || name === 'design' || name === 'seasons') {
+        const capture = { design: reviewDesign, screens: review, seasons }[name]
         for (const [device, viewport] of Object.entries({ desktop, phone }))
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme

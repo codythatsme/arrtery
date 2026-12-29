@@ -21,7 +21,8 @@ import {
   Poster,
   Grow,
 } from '../design'
-import { TitleLink, SearchTitles } from '../features/media'
+import { count, duration } from '../format'
+import { TitleLink, SearchTitles, TitleRow } from '../features/media'
 export const Route = createFileRoute('/recognition')({ component: Recognition })
 function Recognition() {
   const query = useRead('recognition'),
@@ -35,19 +36,23 @@ function Recognition() {
               <Stack>
                 <Row spread>
                   <Text strong>
-                    {d.known} of {d.of} videos identified
+                    {d.of
+                      ? d.known.toLocaleString() + ' of ' + count(d.of, 'video') + ' identified'
+                      : d.busy
+                        ? 'Scanning folders'
+                        : 'No videos found'}
                   </Text>
                   <Button busy={scan.isPending} onClick={() => scan.mutate({ do: d.busy ? 'stop' : 'go' })}>
                     {d.busy ? 'Pause scan' : 'Scan folders'}
                   </Button>
                 </Row>
-                <Meter label="Identified videos" value={d.known} max={d.of} />
-                {d.busy && (
+                {d.of > 0 && d.known < d.of && <Meter label="Identified videos" value={d.known} max={d.of} />}
+                {d.busy && !!(d.of || d.pending_titles || d.left_s) && (
                   <Muted>
                     {d.pending_titles
-                      ? d.pending_titles + ' catalogue lookups left'
+                      ? count(d.pending_titles, 'catalogue lookup') + ' left'
                       : d.left_s
-                        ? Math.ceil(d.left_s / 60) + ' min remaining'
+                        ? duration(d.left_s / 60) + ' left'
                         : 'Scanning folders…'}
                   </Muted>
                 )}
@@ -65,12 +70,15 @@ function Recognition() {
             {!!d.episodes.length && (
               <Section title="Match episodes">
                 {d.episodes.map((e, i) => (
-                  <Row key={i}>
-                    <TitleLink item={e.title} />
-                    <Muted>
-                      Season {e.season} · {e.videos} videos
-                    </Muted>
-                  </Row>
+                  <TitleRow key={i} item={e.title}>
+                    <Row spread>
+                      <Text strong>{e.title.title}</Text>
+                      <Muted>
+                        {e.season != null && 'Season ' + e.season + ' · '}
+                        {count(e.videos, 'video')}
+                      </Muted>
+                    </Row>
+                  </TitleRow>
                 ))}
               </Section>
             )}
@@ -78,7 +86,12 @@ function Recognition() {
               <Identify key={u.id} u={u} />
             ))}
             {!!d.more && <Muted>{d.more} more to review</Muted>}
-            {!d.busy && !d.episodes.length && !d.unclear.length && <Empty title="No matches to review" />}
+            {!d.busy &&
+              !d.problem &&
+              d.known < d.of &&
+              !d.episodes.length &&
+              !d.unclear.length &&
+              !d.more && <Empty title="No matches to review" />}
             {!!d.fresh.length && (
               <Section title="Recently identified">
                 {d.fresh.map((t) => (

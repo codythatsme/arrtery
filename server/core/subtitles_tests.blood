@@ -84,7 +84,7 @@ test "never for another episode, another season or another cut" {
     let (show, film) = (a_subtitle_target(.Show), a_subtitle_target(.Film))
     let year = film.title.name.year ?? 0
     assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-OTHER")) == "For S01E03"
-    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-HARBR")) == "For S01E03, yours is S01E02"
+    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-HARBR")) == "For S01E03, video is S01E02"
     assert verdict(show, a_caption("Harbour.Lights.S02.1080p.WEB.H264-HARBR")) == "For another season"
     assert verdict(show, a_caption("Harbour.Lights.S01.1080p.WEB.H264-HARBR")) == "Upload"
     // By its number it fits. By its name it is another one, and two lists count differently.
@@ -92,7 +92,7 @@ test "never for another episode, another season or another cut" {
     assert verdict(show, arrtery.Caption { episode: "Low Water!", ..a_caption("x") }) == "Unsaid" && verdict(show, arrtery.Caption { episode: "Something else", ..a_caption("x") }) == "Unsaid"
     assert verdict(film, a_caption("Paper.Lanterns.$year.EXTENDED.1080p.BluRay.x264-HARBR")) == "For the extended cut"
     let long = SubtitleTarget { post: "Paper.Lanterns.$year.EXTENDED.1080p.BluRay.x264-HARBR", ..a_subtitle_target(.Film) }
-    assert verdict(long, a_caption("Paper.Lanterns.$year.Extended.720p.BluRay.x264-OTHER")) == "Origin" && verdict(long, a_caption("Paper.Lanterns.$year.1080p.BluRay.x264-HARBR")).starts_with("May not fit yours, the extended cut")
+    assert verdict(long, a_caption("Paper.Lanterns.$year.Extended.720p.BluRay.x264-OTHER")) == "Origin" && verdict(long, a_caption("Paper.Lanterns.$year.1080p.BluRay.x264-HARBR")).starts_with("May be out of sync with the extended cut")
     assert verdict(film, a_caption("Paper.Lanterns.1971.1080p.BluRay.x264-HARBR")) == "For a film from 1971" && verdict(film, a_caption("Paper.Lanterns.S01E02.WEB")) == "For a show"
     // A film may be called what looks like a season.
     let season = SubtitleTarget { title: Title { name: arrtery.Name { title: "Cartwheel Season", ..film.title.name.clone() }, ..film.title.clone() }, post: "Cartwheel.Season.${film.title.name.year ?? 0}.REPACK.1080p.WEB-DL.H.264-HARBR", ..film.clone() }
@@ -118,7 +118,7 @@ test "people who do not count the pilot call the second episode the first, in th
         if other { r.units[0].numbers.push(Number { by: .Other { name: "elsewhere" }, season: 1, episode: 1 }) }
         let (right, next) = (a_caption("Harbour.Lights.S01E01.720p.WEB.H264-HARBR"), a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-HARBR"))
         assert verdict(r, right) == "Crew" && verdict(r, a_caption("Harbour.Lights.S01E01.1080p.WEB.H264-HARBR.en")) == "Upload"
-        assert verdict(r, next) == "For S01E02, yours is S01E01" && best_key(r, .Either, [next, right.clone()]) == right.key
+        assert verdict(r, next) == "For S01E02, video is S01E01" && best_key(r, .Either, [next, right.clone()]) == right.key
         // Of others nobody knows how they count, and the number is all there is.
         assert verdict(r, a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-OTHER")) == "Origin"
     }
@@ -159,8 +159,8 @@ test "what came is looked at before it is believed" {
     let r = a_subtitle_target(.Film)
     assert judged(r, a_script(900, 5_600_000), 0, .Origin) == "1/1" && judged(r, a_script(900, HUNDRED + 9_000), 0, .Origin) == "1/1"
     for (s, said) in [
-        (a_script(0, 0), "Only advertisements"), (a_script(12, 5_600_000), "Only 12 lines in 100 minutes"), (a_script(400, 2_460_000), "End after 41 minutes, yours is 100 minutes")
-        (a_script(900, 6_900_000), "15 minutes longer than yours"), (SubtitleStats { halves: true, ..a_script(900, 5_600_000) }, "Split in two parts"), (SubtitleStats { stranger: "es", ..a_script(900, 5_600_000) }, "Language is Spanish")
+        (a_script(0, 0), "Only advertisements"), (a_script(12, 5_600_000), "Only 12 lines in 100 minutes"), (a_script(400, 2_460_000), "Subtitles end after 41 minutes, video is 100 minutes")
+        (a_script(900, 6_900_000), "15 minutes longer than the video"), (SubtitleStats { halves: true, ..a_script(900, 5_600_000) }, "Split in two parts"), (SubtitleStats { stranger: "es", ..a_script(900, 5_600_000) }, "Language is Spanish")
     ] { assert judged(r, s, 0, .Exact) == said }
     // Of what is only for some of it there may be one line at the beginning.
     assert judge_script(r, Need { language: "en", foreign_only: true }, a_script(1, 60_000), 0, .Origin) == .Good { by: (1, 1) }
@@ -175,7 +175,7 @@ test "a film at television's speed: mended when it is certain, and never on a gu
     assert judged(tv, for_film, 23_976, .Origin) == "23976/25000" && judged(tv, for_film, 0, .Unsaid) == "23976/25000"
     // The lists say that this copy is as long as it should be, so those are for a longer cut.
     tv.title.minutes = 100
-    assert judged(tv, for_film, 0, .Unsaid) == "2 minutes longer than yours" && judged(tv, for_film, 24_000, .Unsaid) == "23976/25000"
+    assert judged(tv, for_film, 0, .Unsaid) == "2 minutes longer than the video" && judged(tv, for_film, 24_000, .Unsaid) == "23976/25000"
     // Made for this upload they are right, whatever anybody says of the speed.
     assert judged(tv, a_script(900, 5_600_000), 23_976, .Upload) == "1/1" && judged(tv, a_script(900, 5_600_000), 23_976, .Origin).contains("another playback speed")
     let film = SubtitleTarget { rate: 23_976, ..a_subtitle_target(.Film) }
@@ -212,5 +212,5 @@ test "some of the day is kept for what comes tonight" {
 fn of_day(left: u64) -> Option<arrtery.DownloadQuota> { .Some(arrtery.DownloadQuota { left, per_day: 20, renews: 500 }) }
 test "how long it takes, in words" {
     assert how_long(0, 20) == "" && how_long(9, 20).contains("about a day") && how_long(100, 20).contains("about 7 days") && how_long(300, 20).contains("about 3 weeks") && how_long(1_240, 20).contains("about 2 months") && how_long(40_000, 20).contains("years")
-    assert how_long(5, 0) == "some days"
+    assert how_long(5, 0) == "download time unknown"
 }

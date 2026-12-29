@@ -44,18 +44,24 @@ export function DryRun() {
   const q = useRead('dry-run')
   return <Data query={q}>{(d) => <DryRunForm d={d} />}</Data>
 }
-export const settings = [
-  ['connections', 'Connections', Cable, Connections, 'Media servers, search sites and downloaders'],
-  ['folders', 'Folders', Folder, FoldersForm, 'Film and TV show locations'],
-  ['tags', 'Tags', Tags, TagSettings, 'Organise films and shows with labels'],
-  ['quality', 'Quality', FileVideo, QualityForm, 'Resolution, size and release exclusions'],
-  ['languages', 'Languages', Subtitles, LanguageForm, 'Audio and subtitle preferences'],
-  ['advanced', 'Advanced', SlidersHorizontal, Advanced, 'Release filters and automatic replacements'],
-  ['dry-run', 'Dry run', FlaskConical, DryRun, 'Pause downloads and file changes'],
-  ['people', 'People', Users, People, 'Watchlist requests and automatic approval'],
-  ['password', 'Password', Lock, Password, 'Change your owner password'],
-  ['keys', 'API keys', KeyRound, Keys, 'Manage access for other apps'],
-  ['address', 'Public address', Globe, Address, 'Links in notifications'],
-  ['backups', 'Backups', HardDrive, Backups, 'Daily schedule and manual backups'],
-  ['about', 'About and updates', Info, About, 'Server version, updates and licences'],
-] as const
+export const settings = {
+  Library: [
+    ['folders', 'Library folders', Folder, FoldersForm],
+    ['tags', 'Tags', Tags, TagSettings],
+    ['quality', 'Video quality', FileVideo, QualityForm],
+    ['languages', 'Audio and subtitles', Subtitles, LanguageForm],
+    ['advanced', 'Release rules', SlidersHorizontal, Advanced],
+  ],
+  Access: [
+    ['people', 'People and approvals', Users, People],
+    ['password', 'Owner password', Lock, Password],
+    ['keys', 'API keys', KeyRound, Keys],
+    ['address', 'Public address', Globe, Address],
+  ],
+  Server: [
+    ['connections', 'Connections', Cable, Connections],
+    ['dry-run', 'Dry run', FlaskConical, DryRun],
+    ['backups', 'Backups', HardDrive, Backups],
+    ['about', 'About and updates', Info, About],
+  ],
+} as const

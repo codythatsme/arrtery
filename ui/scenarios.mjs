@@ -37,7 +37,7 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
   assert.ok(part, id)
   if (edit)
     await p.button(
-      'Edit',
+      /^Edit /,
       p.page
         .locator('.row')
         .filter({ hasText: part.name, has: p.page.getByText('Edit', { exact: true }) })
@@ -72,12 +72,12 @@ async function requests(p, custom) {
   if (custom) {
     await film.getByText('Download options').click()
     await film.getByLabel('Custom quality').check()
-    await film.getByLabel('Quality resolution').selectOption('4k')
+    await film.getByLabel('Resolution').selectOption('4k')
   }
   await p.button('Approve', film)
   await film.waitFor({ state: 'hidden' })
   await p.button('Decline', p.section('The Moth Department'))
-  await p.see('No requests here')
+  await p.see('No pending requests')
   if (custom) {
     await p.goto('settings/people')
     await p.confirm('Always approve', p.page.locator('.list > div').filter({ hasText: 'imke.osei' }))
@@ -134,14 +134,14 @@ export const scenarios = {
       assert.equal(browsers[0].theme, 'light')
 
       const old = quality().meta.revision
-      await p.page.getByLabel('TV shows resolution').selectOption('4k')
+      await p.page.getByLabel('TV episode resolution').selectOption('4k')
       await p.button('Save quality')
       await p.see('Saved')
       assert.equal(quality().data.tv.resolution, '4k')
       const edit = ['settings', 'quality', 'set', '--films-resolution', '720p']
       assert.equal(run([...edit, '--if-revision', old], 6).error.code, 'changed')
 
-      const size = p.page.getByLabel('TV shows size')
+      const size = p.page.getByLabel('TV episode file size')
       await size.selectOption('small')
       run(edit)
       await p.see(/These settings changed elsewhere/)
@@ -151,7 +151,7 @@ export const scenarios = {
       assert.equal(current.films.resolution, '720p')
       assert.notEqual(current.tv.size, 'small')
       await p.button('Discard edits and reload')
-      const film = p.page.getByLabel('Films resolution')
+      const film = p.page.getByLabel('Film resolution')
       await eventually('reloaded settings', async () => (await film.inputValue()) === '720p')
       assert.equal(await size.inputValue(), current.tv.size)
       run(['settings', 'quality', 'set', '--films-resolution', '1080p'])
@@ -222,7 +222,7 @@ export const scenarios = {
     await p.loc('link', /Kettle & Co/).click()
     await p.confirm('Ignore video')
     await p.goto('settings/quality')
-    await p.page.getByLabel('TV shows size').selectOption('small')
+    await p.page.getByLabel('TV episode file size').selectOption('small')
     await p.button('Save quality')
     await p.see('Saved')
     await p.button('Sign out')
@@ -250,7 +250,7 @@ export const scenarios = {
     await p.goto('questions')
     await p.fill('Archive password', 'tide 42')
     await p.button('Unlock download')
-    await p.see('All caught up')
+    await p.see('No unanswered questions')
     await present(p, 'Slow Thunder')
   },
   'evening-choosing': async (p) => {
@@ -286,7 +286,7 @@ export const scenarios = {
     await p.goto('questions')
     await p.see('Download again', 60000)
     await p.button('Download again')
-    await p.see('All caught up')
+    await p.see('No unanswered questions')
   },
   keyless: async (p, mock) => {
     await p.signIn()
@@ -331,16 +331,16 @@ export const scenarios = {
       .locator('.row')
       .filter({ hasText: services.newznab.address, hasNotText: services.newznab2.address })
       .last()
-    await p.button('Edit', existing)
+    await p.button(/^Edit /, existing)
     await p.confirm('Disconnect')
     await p.page.getByRole('dialog').waitFor({ state: 'hidden' })
     await p.goto('settings/quality')
-    await p.page.getByLabel('TV shows resolution').selectOption('4k')
+    await p.page.getByLabel('TV episode resolution').selectOption('4k')
     await p.button('Save quality')
     await p.see('Saved')
     await saveLanguages(p, 'en, fr')
     await p.goto('settings/advanced')
-    await p.fill('Avoid words', 'screener')
+    await p.fill('Excluded words', 'screener')
     await p.button('Save changes')
     await p.see('Saved')
     await p.goto('settings/keys')
@@ -364,7 +364,7 @@ export const scenarios = {
     await p.button('Subtitles')
     await p.page.getByRole('combobox', { name: 'Language' }).selectOption('de')
     await p.confirm('Use subtitles')
-    await p.see('Request sent.')
+    await p.see('Subtitles requested.')
     await saveLanguages(p, 'en, nl')
   },
   'moving-over': async (p, mock) => {
@@ -381,7 +381,7 @@ export const scenarios = {
     await told(mock, 'sab', { seconds: 1 })
     await present(p, 'Copperwing')
     await p.button(
-      'Edit',
+      /^Edit /,
       p.page
         .locator('.row')
         .filter({ hasText: 'SABnzbd', has: p.page.getByText('Edit', { exact: true }) })
@@ -409,7 +409,7 @@ export const scenarios = {
     await told(mock, 'watchlist', { who: 'teodor', title: 'eleven-doors-down' })
     await p.goto('requests')
     await p.button('Approve')
-    await p.see('No requests here')
+    await p.see('No pending requests')
     await p.add('Harbour Nine', '2025')
     await p.goto('questions')
     await p.page.locator('section.panel .row button').first().click()
