@@ -1,5 +1,6 @@
 import { NamingForm } from './naming'
 import { CleanupSettings } from './cleanup'
+import { Blocklist } from './blocklist'
 import { TagSettings } from './tags'
 import { Connections } from './connections'
 import {
@@ -15,6 +16,7 @@ import { Password, Keys, People, About } from './account'
 import { Data } from '../design'
 import { useRead } from '../api/client'
 import {
+  Ban,
   Cable,
   Folder,
   FolderX,
@@ -57,6 +59,7 @@ export const settings = {
     ['languages', 'Audio and subtitles', Subtitles, LanguageForm],
     ['cleanup', 'Removed videos', FolderX, CleanupSettings],
     ['advanced', 'Release rules', SlidersHorizontal, Advanced],
+    ['blocklist', 'Blocked releases', Ban, Blocklist],
   ],
   Access: [
     ['people', 'People and approvals', Users, People],

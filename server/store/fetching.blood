@@ -1,11 +1,11 @@
 /// What is remembered of looking for things and fetching them, besides the downloads themselves.
 namespace store
 
-@derive(std.Json) struct OfferDoc { key: str, title: str, kind: str, bytes: u64, posted: u64 }
-fn offer_text(o: arrtery.Offer) -> str { std.json.encode(OfferDoc { key: o.key.clone(), title: o.title.clone(), kind: o.kind.clone(), bytes: o.bytes, posted: o.posted }) }
+@derive(std.Json) struct OfferDoc { key: str, title: str, kind: str, bytes: u64, posted: u64, prints: Vec<str> }
+fn offer_text(o: arrtery.Offer) -> str { std.json.encode(OfferDoc { key: o.key.clone(), title: o.title.clone(), kind: o.kind.clone(), bytes: o.bytes, posted: o.posted, prints: o.prints.clone() }) }
 fn offer_in(text: str) -> arrtery.Offer fails { native.DbError } {
     let d = doc_of<OfferDoc>(text, "something that was found")?
-    arrtery.Offer { key: d.key.clone(), title: d.title.clone(), kind: d.kind.clone(), bytes: d.bytes, posted: d.posted }
+    arrtery.Offer { key: d.key.clone(), title: d.title.clone(), kind: d.kind.clone(), bytes: d.bytes, posted: d.posted, prints: d.prints.clone() }
 }
 
 // ---- sources
@@ -150,10 +150,12 @@ pub fn asked_names() -> Vec<AskedName> needs { native.Db } fails { native.DbErro
 pub struct Pick { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.ReplacedFile>, at: u64, tries: u64, next: u64 }
 @derive(sql.Row) struct PickRow { id: u64, title: u64, units: str, source: u64, offer: str, instead: str, at: u64, tries: u64, next: u64 }
 /// Whatever was picked for these before gives way: the last word counts.
-pub fn pick(title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.ReplacedFile>, now: u64) needs { native.Db } fails { native.DbError } {
+pub fn pick(title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.ReplacedFile>, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
+        if blocked_offer(mut tx, title.n, source.n, offer)? { return false }
         unpick_in(mut tx, title, units)?
         let _ = tx.run(sql"INSERT INTO pick(title, units, source, offer, instead, at) VALUES (${title.n}, ${ids_text(units)}, ${source.n}, ${offer_text(offer)}, ${std.json.encode(old_docs(instead))}, $now)")?
+        true
     }?
 }
 @derive(sql.Row) struct UnitsRow { id: u64, units: str }
@@ -194,6 +196,7 @@ fn SaidRow.settles(r: SaidRow, s: Suggested) -> bool fails { native.DbError } {
 /// False: the owner was asked about these already, and it is no better than what they were asked about.
 pub fn suggest(s: Suggested) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
+        if blocked_offer(mut tx, s.title.n, s.source.n, s.offer)? { return false }
         // What was suggested in the place of a file that is another one now is about nothing any more.
         let files = files_where(mut tx, sql"f.title = ${s.title.n}")?
         for r in tx.rows<SuggestedRow>(sql"SELECT id, title, units, source, offer, resolution, why, made, instead FROM suggestion WHERE title = ${s.title.n} AND answer IS NULL")? {
@@ -217,6 +220,7 @@ pub fn suggestions() -> Vec<Suggested> needs { native.Db } fails { native.DbErro
 pub fn answer_suggestion(id: u64, yes: bool, now: u64) -> Option<core.TitleId> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let .Some(r) = tx.first<SuggestedRow>(sql"SELECT id, title, units, source, offer, resolution, why, made, instead FROM suggestion WHERE id = $id AND answer IS NULL")? else { return .None }
+        if yes && blocked_offer(mut tx, r.title, r.source, offer_in(r.offer)?)? { return .None }
         tx.run(sql"UPDATE suggestion SET answer = $yes, answered = $now WHERE id = $id")?
         title_event(mut tx, if yes { .UpgradeAccepted } else { .UpgradeDeclined }, r.title, "upgrade:$id", now)?
         if yes { tx.run(sql"INSERT INTO pick(title, units, source, offer, instead, at) VALUES (${r.title}, ${r.units}, ${r.source}, ${r.offer}, ${r.instead}, $now)")? }

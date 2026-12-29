@@ -717,6 +717,51 @@ async function namingImport({ page, create, fill, button, see, shoot, confirm, a
   await see(/Import complete/)
   assert.equal((await api('naming')).series.season, 'short')
 }
+async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, prefix) {
+  await goto('title/14')
+  await button('Choose release')
+  await button('Block release')
+  assert.equal(await page.getByRole('dialog').count(), 1)
+  await fill('Reason (optional)', 'Commentary only')
+  await shoot(prefix + '-confirm-block')
+  await button('Confirm block')
+  await see('Commentary only')
+  await shoot(prefix + '-blocked-offer')
+  await goto('settings/blocklist')
+  await see('Commentary only')
+  await shoot(prefix + '-blocklist')
+  await fill('Search blocked releases', 'commentary')
+  await page.getByText('Wrong audio').waitFor({ state: 'hidden' })
+  await confirm('Unblock release')
+  await see('No matching releases')
+  await goto('activity')
+  await button('Cancel download')
+  await see('Cancel this download and block this release. Stop searching for a replacement.')
+  await shoot(prefix + '-cancel-release')
+}
+
+async function reviewBlockImport({ create, page, fill, button, see, shoot }, prefix) {
+  await create()
+  const open = () => page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+  await open()
+  const preview = page.getByLabel(/Preview blocked releases/)
+  assert.equal(await preview.isChecked(), false)
+  await preview.check()
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await button('Read preview')
+  await see('Sonarr preview')
+  await page.getByText('Blocked releases · 0 of 2 selected').click()
+  const release = page.getByLabel(/Harbour.Lights.S04E03/)
+  await release.check()
+  await page.getByLabel('Filter blocked releases').evaluate((e) => e.scrollIntoView({ block: 'center' }))
+  await shoot(prefix + '-import-blocks')
+  await page.reload()
+  await open()
+  await page.getByText('Blocked releases · 1 of 2 selected').click()
+  assert.ok(await release.isChecked())
+}
+
 async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await shoot('setup-owner')
   await create()
@@ -825,10 +870,10 @@ try {
           'seasons',
           'screens',
           'design',
-          'activity', 'naming',
+          'activity', 'naming', 'blocklist',
         ]) {
-      if (name === 'naming' || name === 'activity' || name === 'screens' || name === 'design' || name === 'seasons') {
-        const capture = { design: reviewDesign, screens: review, seasons, naming, activity: reviewActivity }[name]
+      if (name === 'blocklist' || name === 'naming' || name === 'activity' || name === 'screens' || name === 'design' || name === 'seasons') {
+        const capture = { design: reviewDesign, screens: review, seasons, blocklist: reviewBlocks, naming, activity: reviewActivity }[name]
         for (const [device, viewport] of Object.entries({ desktop, phone }))
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme
@@ -841,6 +886,8 @@ try {
               })
             if (name === 'naming')
               await visit(prefix, (p) => namingImport(p, prefix), { viewport, colorScheme, fresh: true })
+            if (name === 'blocklist')
+              await visit(prefix, (p) => reviewBlockImport(p, prefix), { fresh: true, viewport, colorScheme })
           }
       } else {
         assert.ok(Object.hasOwn(examplesOnly, name), name)

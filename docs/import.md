@@ -24,7 +24,7 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 - **Removed videos** can carry over a [retention period](#removed-videos) for the selected library. Automatic moves and permanent deletion start off.
 - **Notifications** from Sonarr and Radarr can become paused Discord, Slack, Gotify or custom HTTP destinations. Review up to 64 per app (1 MiB response limit). The preview shows matching events for grabs, imports, upgrades, renames, title additions and removals and file removals. Import and import-complete flags share one selection. Choices apply to the whole arrtery library. Health and application events, manual intervention and deletion during an upgrade have no direct match.
 - Arrtery skips scripts, disabled or tag-restricted destinations, unsupported methods or accounts, and destinations with no matching events. Existing names and addresses take precedence. Only a bare HTTP origin explicitly marked public can transfer. Webhook paths, headers, templates and credentials stay behind. Open [Notifications](notifications.md) in Settings, enter missing addresses and tokens, turn off **Pause notifications**, test and save. Reading and applying a preview never contacts a destination.
-- **Other settings** such as accounts, playback history, blocklists, empty-folder cleanup, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
+- **Other settings** such as accounts, playback history, empty-folder cleanup, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
 
 ## Activity history
 
@@ -52,6 +52,16 @@ In a library preview, select **Save … days for removed videos** to copy the pe
 The [Sonarr API](https://raw.githubusercontent.com/Sonarr/Sonarr/develop/src/Sonarr.Api.V3/openapi.json) and [Radarr API](https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json) each expose `GET /api/v3/config/mediamanagement`. One optional read per preview (up to 64 KiB) checks that `recycleBin` is configured and `recycleBinCleanupDays` is a whole number from 1 to 3650. The [Sonarr settings](https://wiki.servarr.com/sonarr/settings) and [Radarr settings](https://wiki.servarr.com/radarr/settings) describe their own bins. Arrtery treats zero as unspecified. Missing, duplicate, invalid or unavailable values leave the choice unavailable. Other imports can still proceed.
 
 Arrtery never uses the source bin path to access files, returns it to the browser or imports its contents. No source deletion flags, empty-folder rules, scripts or accounts come across. Applying a period in dry run saves only the number. It creates no bin, deadlines or permission to delete.
+
+## Blocked releases
+
+Turn on **Preview blocked releases** before reading Sonarr or Radarr. Under **Blocked releases**, filter the selected folder by title, release, site or reason. Choose individual entries or **Select this page** for up to 25 at a time. All start unchecked. Changing folders clears the selection. Applying the import skips blocks for conflicting or skipped titles. No block creates a request, a failure or a retry.
+
+These apps supply a release name without a verified fingerprint. A selected name blocks **every upload with that exact name and download method for this title**, including other sites. Torrent files and magnets count together. Leave a name unchecked if another upload might reuse it. A season pack affects only that release.
+
+Arrtery checks the library IDs, the title in the release name, the film year when available and the episodes referenced by Sonarr. Alternate titles and episodes with different numbering may be skipped. It skips missing, conflicting or unsafe entries and unsupported methods. For duplicate names on the same title and method it keeps the most recent dated record. The preview shows the source site when safe, a category for recognized reasons and the original time when valid. Download links, raw diagnostics and source block IDs stay out of the preview.
+
+The read is limited to 5,000 entries per app, 100 pages of up to 100 entries, 8 MiB per page and two minutes between the start and the last page request. Each request times out after 15 seconds. A failed, repeated or incomplete page or a changing total leaves the entire blocklist out. Other choices stay available. Read the preview again to retry.
 
 ## Custom format scores
 

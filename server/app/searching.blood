@@ -415,7 +415,7 @@ fn context_of(f: store.TitleRecord, a: core.TitleState, all: Vec<store.SavedConn
     core.SearchContext {
         title: f.title.clone(), units: f.units.clone(), needed: p.all.filter({ w => !w.again }).map({ w => w.unit }), again: p.all.filter({ w => w.again }).map({ w => w.unit }), early
         urgent: p.all.map({ w => core.Urgent { unit: w.unit, urgency: w.urgency } }), have: f.around.files.clone(), choice: store.quality()?.of(kind, f.title.choice), advanced: store.advanced()?, exclude: store.exclusions()?.formats()
-        rests: f.units.filter({ u => core.resting(f.title, u, a, now).is_some() }).map({ u => u.id }), tried: f.around.tried.clone(), downloader_statuses: a.downloader_statuses.clone(), sources: all.filter({ c => is_source(c) }).map({ c => c.connection.id }), space: space_for(kind)?, now
+        rests: f.units.filter({ u => core.resting(f.title, u, a, now).is_some() }).map({ u => u.id }), tried: f.around.tried.clone(), blocks: store.blocklist(f.title.id)?, downloader_statuses: a.downloader_statuses.clone(), sources: all.filter({ c => is_source(c) }).map({ c => c.connection.id }), space: space_for(kind)?, now
     }
 }
 /// What the names of posts mean for a title.
@@ -468,6 +468,7 @@ fn download_from(b: core.SearchContext, held: Vec<Offered>, f: store.TitleRecord
     }
     let work = b.clone()
     let placed = core.order_best(mut work, candidates, verdicts)?
+    if placed.blocks_changed { ChangeFeed.changed(["blocklist", "suggestions"]) }
     let units: Vec<core.UnitId> = []
     for id in placed.downloads {
         if core.DownloadStore.get(id)? is .Some(o) {
@@ -642,6 +643,7 @@ fn improve(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedC
     if by_itself {
         b.downloader_statuses = lines_for(b.downloader_statuses, f.title.id, false)?
         let placed = core.order_best(mut b, candidates, good)?
+        if placed.blocks_changed { ChangeFeed.changed(["blocklist", "suggestions"]) }
         for d in a.downloader_statuses { if !placed.downloads.is_empty() { TaskSignals.wake("downloader ${d.id.n}") } }
         if !placed.downloads.is_empty() { ChangeFeed.changed(["downloads", "title:${f.title.id.n}", "news"]) }
         return
@@ -759,11 +761,13 @@ fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.TitleRecord, ab: s
     let a = ab.around(f.title.name.kind, f.around)
     let b = context_of(f, a, [], Purpose { all: [] }, now)?
     let read = matcher_of(f)?.read(p.offer.title, p.offer.posted)
+    if b.blocks.matching(p.source, p.offer) is .Some(block) { return PickResult { gone: "Blocked: ${block.reason}" } }
     let places: Vec<Offered> = [Offered { source: p.source, offer: p.offer.clone(), at: now }]
     for o in OfferCache.of(f.title.id.n, now) { if o.source != p.source && is_same_upload(o.offer, p.offer) { places.push(o.clone()) } }
     places.retain({ o => all.any({ c => c.connection.id == o.source }) })
     let r = PickResult { gone: "Its site is disconnected" }
     for o in places {
+        if b.blocks.matching(o.source, o.offer).is_some() { continue }
         let c = core.Candidate { source: o.source, offer: o.offer.clone(), read: read.clone() }
         let problem: Option<arrtery.Problem> = .None
         try {
@@ -772,6 +776,11 @@ fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.TitleRecord, ab: s
             problem = done.problems.get_cloned(0)
         } catch {
             arrtery.Fault { said, .. } => {
+                // Opening the chosen post may have revealed a blocked payload. Similar names are no substitute.
+                if store.blocklist(p.title)?.matching(p.source, p.offer) is .Some(block) {
+                    ChangeFeed.changed(["blocklist"])
+                    return PickResult { gone: "Blocked: ${block.reason}" }
+                }
                 if r.waits == "" { r = PickResult { gone: said } }
                 continue
             }

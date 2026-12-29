@@ -5,6 +5,7 @@
 | Keep imports in the Library folders step | Add a separate migration wizard | One preview per source brings folder, tracking, quality and connection choices together. The remaining setup steps still work independently. |
 | Use an explicit Find server button | Scan automatically or always require manual entry | The owner can enter an address directly or check a suggested destination before entering a key. |
 | Keep the preview in the signed-in session | Upload database files or save source credentials in settings | A one-time import needs no enduring access to library managers. |
+| Review exact release names per title and method | Match by similar names or apply all blocks automatically | Public blocklists lack payload fingerprints. Even an exact name can identify more than one upload across sites. |
 | Offer titles alone and tracking separately | Import all monitored gaps or only files on disk | A missing file says nothing about whether someone wants it downloaded. |
 | Preserve each assigned resolution set | Toggle individual resolutions or infer intent from the file | A strict limit must survive a change to the library default. |
 | Pause unmatched rules on affected titles | Relax them silently or block the whole import | An owner can review a group while other titles stay independent. |

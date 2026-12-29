@@ -29,6 +29,7 @@ export const importChoice = z.object({
   relaxed: ids,
   notifications: z.array(z.number().int().nonnegative()).optional(),
   retention_days: z.number().int().min(1).max(3650).optional(),
+  blocks: ids,
   links: z.array(z.object({ index: z.number(), address: text, key: text, folder: text })),
 })
 export type ImportChoice = z.infer<typeof importChoice>
@@ -41,6 +42,7 @@ const preview = z.discriminatedUnion('action', [
     address: text,
     key: text,
     history: flag.optional(),
+    blocklist: flag.optional(),
   }),
   z.object({ action: z.literal('poll'), ticket: text }),
   z.object({ action: z.literal('discard'), ticket: text.optional() }),
@@ -101,6 +103,7 @@ export const reads = {
   'units/:id/offers': s.Offers,
   'units/:id/subtitles': s.Subtitles,
   'traces/:id': s.TraceAnswer,
+  blocklist: s.Blocklist,
   downloads: s.Downloads,
   'untracked-downloads': s.UntrackedDownloads,
   suggestions: s.Suggestions,
@@ -170,6 +173,8 @@ export const writes = {
     identity.extend({ ...monitor.omit({ unit: true }).shape, quality: s.Choice.optional() }),
     s.Asked,
   ),
+  'POST blocklist': action(z.object({ unit: id, offer: text, reason: text }), s.Done),
+  'DELETE blocklist/:id': action(empty, s.Done),
   'POST tags': action(z.object({ name: text }), s.Done),
   'PUT tags/:id': action(z.object({ name: text }), s.Done),
   'DELETE tags/:id': action(empty, s.Done),
@@ -224,6 +229,7 @@ type ParametersByEndpoint = {
     before?: string
     limit?: number
   }
+  blocklist: { words?: string }
   plays: { who?: string; title?: number }
   'traces/:id': { id: string }
   requests: { state: string }
