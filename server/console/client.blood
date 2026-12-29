@@ -16,14 +16,21 @@ fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
                 _ => "connections list"
             }
         }
-        "titles add" => if count(data,"id") != 0 { arg = value_text(at(data,"id")) }
+        "titles add" => {
+            if count(data,"id") != 0 { arg = value_text(at(data,"id")) }
+            else { path = "titles list" }
+        }
+        "connections sign-in" => if text(data,"ref") != "" { path = "connections poll"; arg = text(data,"ref") }
+        "connections poll" => if !yes(data,"passed") { path = "connections poll" }
+        "search" | "downloads offers" | "subtitles list" | "recognition show" | "settings updates show" => {
+            if (c.on("wait") && data.is_null()) || yes(data,"looking") { path = c.leaf.path.clone() }
+        }
         "setup import find" | "setup import read" | "setup import show" => if text(data, "ref") != "" { path = "setup import show"; arg = text(data, "ref") }
         _ => {}
     }
-    if c.on("preview") { path = c.leaf.check.clone() }
     if path == "" { return [] }
     let d = definition(path) ?? { return [] }
-    if !(d.route.starts_with("GET ") || path is "setup import show" | "setup import list") { return [] }
+    if !(d.route.starts_with("GET ") || path is "setup import show" | "setup import list" | "connections poll") { return [] }
     let words: Vec<str> = ["arrtery"]
     words.append_move(path.split(" "))
     for f in d.args {
@@ -31,6 +38,12 @@ fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
         let value = if arg != "" { arg.clone() } else { c.word(f.name) }
         if value.is_empty() || value.starts_with("-") { return [] }
         words.push(value)
+    }
+    if path == c.leaf.path {
+        for key in ["kind","language"] {
+            if c.has(key) { words.append_move(["--$key",c.word(key)]) }
+        }
+        if c.on("foreign-only") { words.push("--foreign-only") }
     }
     if client.explicit { words.append_move(["--server", client.base.clone()]) }
     words.push("--json")
@@ -42,6 +55,11 @@ pub fn remote(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context)
     if c.leaf.path == "events" { return events(c,client)? }
     ctx.next = following(c, client, .Null)
     let data = perform(c, client, mut ctx)?
+    let model = if c.on("preview") { literal(report_text()) } else { literal(result_schema(c.leaf.path)) }
+    if !model.is_object() || !shape(data,model) {
+        if c.on("preview") || c.leaf.route.starts_with("GET ") || c.leaf.route == "client" { fail malformed() }
+        fail problem("outcome_unknown","Unexpected reply after the request. Inspect current state before trying again.")
+    }
     ctx.next = following(c, client, data)
     if c.word("out") == "-" { return 0 }
     success(ctx, data, if ctx.machine { "" } else { summary(c, ctx, data) })

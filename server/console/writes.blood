@@ -3,6 +3,7 @@ namespace console
 fn inspected(c: Call, client: Client, mut ctx: Context) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
     if c.leaf.read.is_empty() { return Reply { data:.Null } }
     let got = exchange(client,Wire { path:resource(c,c.leaf.read)? })?
+    if !shape(got.data,literal(editable_schema(c.leaf.read))) { fail malformed() }
     ctx.revision = got.revision.clone()
     if got.revision == "" { fail problem("changed","No revision was returned. Check that this server supports conditional edits.") }
     if c.has("if-revision") && c.word("if-revision") != got.revision {
@@ -50,6 +51,7 @@ fn decision(c: Call, client: Client, mut req: Wire) -> Option<std.json.Value> ne
     }
     if !c.on("preview") && !c.leaf.common.contains("review") { return .None }
     let report = exchange(client,Wire { method:"POST", path:"reviews", body:p, revision:req.revision.clone(), observing:true })?.data
+    if !shape(report,literal(report_text())) { fail malformed() }
     let review = at(report,"review")
     if review.is_null() {
         if report.get_view("review").is_none() { fail malformed() }
@@ -62,7 +64,7 @@ fn decision(c: Call, client: Client, mut req: Wire) -> Option<std.json.Value> ne
         let local = client.store.keep("rv",object([("fingerprint",string(fingerprint)),("id",string(id))]),lifetime)?
         return .Some(put(report,"review",object([("id",string(local)),("expires_in_s",number(lifetime))])))
     }
-    if !agreed(c, "Server  ${client.base}\n${describe(omit(report,["review"]))}") {
+    if !agreed(c, "Server  ${client.base}\n${impact_text(omit(report,["review"]))}") {
         fail Failure { code:"review_required", status:409, said:"Run arrtery ${c.leaf.path} with --preview, then repeat the change with --confirm REVIEW." }
     }
     req.review = id
@@ -73,10 +75,35 @@ fn valid_receipt(id: str) -> bool {
     id.len() == 48 && std.bytes.of_str(id).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') })
 }
 
+/// A dropped reply cannot tell us which key (if any) was accepted. List only
+/// new, matching public IDs. Another client may have created one concurrently.
+fn reconcile_key(c: Call, client: Client, before: Vec<u64>) -> Failure needs { std.sys.Host, native.C } {
+    let uncertain = problem("outcome_unknown","The server may have created a key. Inspect arrtery keys list and revoke any undelivered key before retrying.")
+    let after = exchange(client,Wire { path:"keys" }) ?? { return uncertain }
+    let candidates: Vec<u64> = []
+    for entry in rows(at(after.data,"keys")) {
+        let id = count(entry,"id")
+        if id > 0 && !before.contains(id) && text(entry,"name") == c.word("name").trim() && yes(entry,"read_only") == (c.word("access") == "read-only") {
+            candidates.push(id)
+        }
+    }
+    if !candidates.is_empty() {
+        uncertain.said = "No key was delivered. Check the possible new IDs with arrtery keys list. Revoke any undelivered key with arrtery keys revoke ID --preview."
+        uncertain.details = object([("possible_key_ids",json(candidates))])
+    }
+    uncertain
+}
+
 fn make_key(c: Call, client: Client, req: Wire) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
     let to = reserve(c,"out")?
     defer to.release()
-    let created = exchange(client,req)?
+    let snapshot = exchange(client,Wire { path:"keys" })?.data
+    if !at(snapshot,"keys").is_array() { fail malformed() }
+    let before = rows(at(snapshot,"keys")).map({ row => count(row,"id") })
+    let created = exchange(client,req) catch { e => {
+        if e.code == "outcome_unknown" { fail reconcile_key(c,client,before) }
+        fail e
+    } }
     let info = put(select(created.data,["id","name"]),"access",c.get("access"))
     let id = count(info,"id")
     if id == 0 || !to.give(text(created.data,"key")) {

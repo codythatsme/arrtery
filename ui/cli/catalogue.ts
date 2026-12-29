@@ -120,15 +120,15 @@ export const common = {
     control(flag('no-input', 'Never ask a question')),
   ],
   http: [
-    control(text('server', 'Target URL. Defaults to ARRTERY_SERVER or the local server.')),
-    ...key,
+    control(text('server', 'Override ARRTERY_SERVER or the local default')),
     control(
-      field('timeout', 'integer', 'Deadline in seconds. Finite commands default to 30.', {
+      field('timeout', 'integer', 'Deadline, default 30 for finite calls', {
         min: 1,
         max: 86400,
       }),
     ),
   ],
+  key,
   input: [control(text('input', 'Read public inputs as JSON from FILE or - for stdin'))],
   preview: [control(flag('preview', 'Show effects without applying them'))],
   review: [control(text('confirm', 'Accept this exact preview using its review ID'))],
@@ -221,7 +221,10 @@ command('setup import find', 'POST setup/import', 'Find another app during setup
 command('setup import read', 'POST setup/import', 'Read a private import preview', {
   ...duringSetup,
   args: [app],
-  options: [arg(text('address', 'App URL with any base path')), binding],
+  options: [
+    arg(text('address', 'App URL with any base path')),
+    arg({ ...binding, help: 'Read the app key from key=N. Use key=0 for stdin.' }),
+  ],
   action: 'read',
   example: 'sonarr --address http://localhost:8989 --secret-fd key=0 --wait',
 })
@@ -266,6 +269,8 @@ command('setup import apply', 'POST setup/import', 'Apply reviewed imports while
   review: 'Consumes previews and saves selected titles, monitoring, quality and connections.',
   input: 'imports',
   example: '--input choices.json --preview',
+  notes:
+    'Run setup import draft first. For a private link use --secret-fd links.CHOICE.INDEX.key=N with zero-based indices.',
   check: 'status',
   related: ['setup import draft', 'settings dry-run on'],
 })
@@ -308,7 +313,7 @@ command('settings quality set', 'PUT quality', 'Change only the quality fields y
     bool('exclude-full-disc', 'Exclude full disc releases', 'exclude.full_disc'),
     bool('exclude-remux', 'Exclude remuxes', 'exclude.remux'),
     bool('exclude-3d', 'Exclude 3D releases', 'exclude.three_d'),
-    field('resume-scores', 'integer', 'Permanently resume exactly N titles on score holds', { min: 1 }),
+    field('resume-scores', 'integer', 'Resume exactly N titles on score holds', { min: 1 }),
   ],
   example: '--films-resolution 4k',
 })
@@ -514,7 +519,7 @@ command(
     args: [ref],
     wait: 'Sign-in passes or expires.',
     effect: 'Checks with the provider.',
-    example: 'dr7 --wait',
+    example: 'si7 --wait',
     related: ['connections test'],
   },
 )
@@ -560,7 +565,7 @@ command('titles show', 'GET titles/:id', 'Show a library title or one section', 
   example: '31 --section files',
 })
 command('titles poster', 'GET posters/:id', 'Save a poster from its local image path', {
-  args: [arg(text('poster', 'Poster ID, not a URL'))],
+  args: [arg(text('poster', 'Last part of a poster path, including x for catalogue images'))],
   options: [arg(file)],
   example: '1 --out poster.webp',
 })
@@ -579,14 +584,14 @@ command('titles monitor', 'POST titles/:id/monitor', 'Choose what to monitor', {
   only: ['season unit'],
   notes: monitorHelp,
   review: 'May stop wanted items, decline requests or replace imported choices.',
-  example: '31 season --season 2',
+  example: '31 season --season 2 --preview',
 })
 command('titles quality', 'PUT titles/:id/quality', 'Replace or clear a quality override', {
   ...byTitle,
   options: [...override, inherit],
   one: ['resolution inherit', 'size inherit'],
   review: 'Replacing imported restrictions can release a hold.',
-  example: '31 --inherit',
+  example: '31 --inherit --preview',
 })
 command('titles languages', 'PUT titles/:id/languages', 'Replace or clear preferred subtitles', {
   ...byTitle,
@@ -617,7 +622,7 @@ command('titles match', 'POST titles/:id/match', 'Identify, ignore or mark an un
   one: ['unit ignore unlisted'],
   review: 'Rematches and permanent ignores need review.',
   input: 'matches',
-  example: '31 --name short.mkv --unit 9',
+  example: '31 --name short.mkv --unit 9 --preview',
 })
 command('titles unmatch', 'POST titles/:id/not-it', 'Send a folder back to recognition', {
   ...byTitle,

@@ -103,16 +103,23 @@ fn show(c: Call, data: std.json.Value) -> std.json.Value fails { Failure } {
     data.clone()
 }
 
+fn poster_identifier(value: str) -> bool {
+    if digits(value) { return true }
+    value.len() == 21 && value.starts_with("x") &&
+        std.bytes.of_str(value[1..]).all({ b => std.text.is_ascii_hexdigit(b) })
+}
+
 fn read_file(c: Call, client: Client) -> std.json.Value needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let poster = c.leaf.path == "titles poster"
-    if poster && !digits(c.word("poster")) { fail usage("Use the poster ID from the local image path.") }
+    if poster && !poster_identifier(c.word("poster")) { fail usage("Use the poster ID from the local image path.") }
     let path = if poster { resource(c, "posters/:id")? } else { "licences.txt" }
     let r = send(client, Wire { path })?
-    let format = std.text.lower(r.header("Content-Type") ?? "")
+    let format = std.text.lower((r.header("Content-Type") ?? "").split(";")[0].trim())
     if poster {
-        if !format.starts_with("image/webp") || r.body.len() < 12 || std.text.from_utf8_lossy(r.body.slice(0, 4)) != "RIFF" || std.text.from_utf8_lossy(r.body.slice(8, 12)) != "WEBP" {
-            fail problem("unexpected", "The server did not return a WebP poster.")
-        }
+        let wrong = problem("unexpected","The server did not return a matching JPEG, PNG or WebP poster.")
+        let h = image.inspect(r.body,image.Caps { max_pixels:24_000_000 }) ?? { fail wrong }
+        if !(h.format is .Jpeg | .Png | .Webp) || h.format.mime() != format { fail wrong }
+        return put(save_file(c.word("out"),r.body)?,"media_type",string(format))
     } else {
         if !format.starts_with("text/plain") { fail malformed() }
         if !c.has("out") { return object([("text", string(std.text.from_utf8(r.body) ?? { fail malformed() }))]) }

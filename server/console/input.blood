@@ -2,7 +2,27 @@
 /// No coercion. A string containing "false" is never a boolean.
 namespace console
 
+fn right_type(v: std.json.Value, kind: str) -> bool {
+    match kind {
+        "object" => v.is_object()
+        "array" => v.is_array()
+        "string" => v.is_str()
+        "number" => v.is_number()
+        "integer" => v.as_i64().is_some()
+        "boolean" => v.is_bool()
+        "null" => v.is_null()
+        _ => false
+    }
+}
+
 fn shape(v: std.json.Value, schema: std.json.Value) -> bool {
+    if schema.get_view("type") is .Some(kind) {
+        if kind is .List { items } {
+            let ok = false
+            for i in 0..items.len() { if right_type(v,items.get(i).as_str() ?? "") { ok = true; break } }
+            if !ok { return false }
+        } else if !right_type(v,kind.as_str() ?? "") { return false }
+    }
     let choices = at(schema, "oneOf")
     if choices.is_array() && rows(choices).filter({ model => shape(v, model) }).len() != 1 { return false }
     let any = at(schema, "anyOf")
@@ -12,17 +32,6 @@ fn shape(v: std.json.Value, schema: std.json.Value) -> bool {
     if schema.get_view("const").is_some() && at(schema, "const").encode() != v.encode() { return false }
     let options = at(schema, "enum")
     if options.is_array() && !rows(options).any({ value => value.encode() == v.encode() }) { return false }
-    match text(schema, "type") {
-        "object" => if !v.is_object() { return false }
-        "array" => if !v.is_array() { return false }
-        "string" => if !v.is_str() { return false }
-        "number" => if !v.is_number() { return false }
-        "integer" => if v.as_i64().is_none() { return false }
-        "boolean" => if !v.is_bool() { return false }
-        "null" => if !v.is_null() { return false }
-        "" => {}
-        _ => return false
-    }
     match v {
         .Object { keys, values } => {
             for k in rows(at(schema, "required")) { if v.get_view(value_text(k)).is_none() { return false } }

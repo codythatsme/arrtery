@@ -85,7 +85,10 @@ function access(c: Entry) {
 function controls(c: Entry): (keyof typeof common)[] {
   const groups: (keyof typeof common)[] = []
   if (c.path !== 'serve') groups.push('output')
-  if (c.route !== 'local') groups.push('http')
+  if (c.route !== 'local') {
+    groups.push('http')
+    if (access(c) !== 'owner' && !['login', 'setup owner', 'licences'].includes(c.path)) groups.push('key')
+  }
   if ([...(c.args ?? []), ...(c.options ?? [])].some((f) => !f.control) || c.input) groups.push('input')
   if (c.review || (c.path.startsWith('settings ') && c.read)) groups.push('preview')
   if (c.review) groups.push('review')
@@ -97,9 +100,30 @@ function fields(c: Entry): Field[] {
   const list = [...(c.options ?? []), ...controls(c).flatMap((k) => common[k])]
   return c.path === 'events' ? list.filter((f) => f.name !== 'json') : list
 }
+const valueNames: Record<string, string> = {
+  server: 'url',
+  input: 'file',
+  'key-file': 'file',
+  'url-out': 'file',
+  timeout: 'seconds',
+  'if-revision': 'revision',
+  confirm: 'review',
+  tested: 'ref',
+  'sign-in': 'ref',
+  'films-resolution': 'res',
+  'tv-resolution': 'res',
+  'films-size': 'size',
+  'tv-size': 'size',
+  after: 'cursor',
+  home: 'dir',
+  root: 'dir',
+  web: 'dir',
+  media: 'dir',
+}
 function value(f: Field) {
   return (
     f.value ??
+    valueNames[f.name] ??
     (f.kind === 'switch'
       ? ''
       : f.kind === 'boolean'
@@ -262,6 +286,39 @@ function input(c: Entry) {
     const keys = group.split(' ').map((x) => names.get(x))
     if (keys.every(Boolean)) clauses.push({ not: { required: keys } })
   }
+  // Keep dependencies visible to agents before they supply an input. The
+  // same rules also run on flags in console.validate.
+  const needs = (key: string, other: string) =>
+    clauses.push({ anyOf: [{ not: { required: [key] } }, { required: [other] }] })
+  const when = (key: string, value: string) => ({ required: [key], properties: { [key]: { const: value } } })
+  const requiresValue = (key: string, value: string, field: string) =>
+    clauses.push({ anyOf: [{ not: when(key, value) }, { required: [field] }] })
+  if (names.has('foreign-only')) needs('foreign_only', 'language')
+  if (c.path === 'titles add' || c.path === 'titles monitor') {
+    for (const key of c.path === 'titles add' ? ['season'] : ['season', 'unit']) {
+      requiresValue('monitor', key, key)
+      clauses.push({ anyOf: [{ not: { required: [key] } }, when('monitor', key), when('monitor', 'none')] })
+    }
+  }
+  if (c.path === 'titles add') {
+    needs('resolution', 'size')
+    needs('size', 'resolution')
+  }
+  if (c.path === 'titles tags')
+    clauses.push({ anyOf: ['tag', 'create', 'clear'].map((key) => ({ required: [key] })) })
+  if (c.path === 'settings theme set') requiresValue('theme', 'inherit', 'browser')
+  if (c.path === 'questions answer') {
+    requiresValue('choice', 'match', 'unit')
+    clauses.push({ anyOf: [{ not: { required: ['unit'] } }, when('choice', 'match')] })
+  }
+  if (c.path === 'connections test') needs('choice', 'sign_in')
+  if (c.path === 'setup import show') {
+    for (const key of ['words', 'missing_only', 'page'])
+      clauses.push({ anyOf: [{ not: { required: [key] } }, when('section', 'titles')] })
+    clauses.push({
+      anyOf: [{ not: { required: ['root'] } }, when('section', 'titles'), when('section', 'quality')],
+    })
+  }
   if (clauses.length) doc.allOf = clauses
   if (c.path.startsWith('settings ') && c.path.endsWith(' set')) doc.minProperties = 1
   if (c.input === 'matches') {
@@ -278,6 +335,7 @@ const fileResult = z.object({ path: plain, bytes: z.number() })
 const question = s.Question.extend({ answers: z.array(plain) })
 const summary = s.ImportPreview.omit({ ticket: true }).extend({ ref: z.string() })
 const report = s.Impact.extend({ review: handoff.nullable() })
+const serviceFile = z.object({ file: plain, installed: z.boolean(), staged: z.boolean() })
 const outputs: Record<string, z.ZodType> = {
   'keys create': s.NewKey.omit({ key: true }).extend({ access: z.enum(['read-only', 'full']) }),
   'connections fields': s.Part,
@@ -292,7 +350,7 @@ const outputs: Record<string, z.ZodType> = {
     z.object({ ref: plain, state: plain, section: plain }).catchall(z.unknown()),
   ]),
   'titles show': z.union([s.TitleDetail, s.TitleDetail.partial().required({ id: true })]),
-  'titles poster': fileResult,
+  'titles poster': fileResult.extend({ media_type: z.enum(['image/jpeg', 'image/png', 'image/webp']) }),
   'requests show': s.Request,
   'questions show': question,
   'questions list': z.object({ questions: z.array(question) }),
@@ -302,11 +360,51 @@ const outputs: Record<string, z.ZodType> = {
     z.object({ type: z.literal('playing'), data: s.Now }),
     z.object({ type: z.literal('gap'), data: z.null() }),
   ]),
-  version: z.object({ version: plain, lines: z.array(z.string()) }),
+  version: z.object({
+    version: plain,
+    build: z
+      .object({
+        version: plain,
+        commit: z.string(),
+        made: z.number(),
+        target: z.string(),
+        processor: z.string(),
+        blood: z.string(),
+        rune: z.string(),
+      })
+      .nullable(),
+    runtime: s.Build,
+  }),
+  completion: z.object({ lines: z.array(z.string()) }),
+  check: z.object({
+    home: plain,
+    server: plain,
+    responding: z.boolean(),
+    alive_only: z.boolean(),
+    problems: z.number(),
+    findings: z.array(z.object({ level: z.enum(['ok', 'note', 'error']), said: z.string() })),
+  }),
+  backup: z.object({
+    home: plain,
+    path: plain,
+    bytes: z.number().nullable(),
+    contains_credentials: z.literal(true),
+  }),
+  restore: z.object({ home: plain, backup: plain, previous: plain.nullable() }),
+  'owner reset': z.object({
+    home: plain,
+    owner: plain,
+    revoke_keys: z.boolean(),
+    password_file: plain.nullable(),
+  }),
+  'service status': z.object({ file: plain, installed: z.boolean(), running: z.boolean().nullable() }),
+  'service install': serviceFile,
+  'service remove': serviceFile,
 }
 function output(c: Entry): z.ZodType {
   if (outputs[c.path]) return outputs[c.path]!
-  if (c.route === 'local') return z.object({ lines: z.array(z.string()) })
+  if (c.path === 'serve') return z.never()
+  if (c.route === 'local') throw Error(c.path + ' needs a local result schema')
   if (c.route === 'POST setup/import') return summary
   if (c.route.startsWith('GET ')) return reads[c.route.slice(4) as Read]
   return writes[c.route as Write].result
@@ -444,7 +542,14 @@ const short = commands.map((c) => ({
   path: c.path,
   summary: c.summary,
   synopsis: synopsis(c),
-  terms: c.terms ?? '',
+  terms: [
+    c.terms,
+    c.notes,
+    ...(c.args ?? []).map((f) => f.help),
+    ...(c.options ?? []).map((f) => ['--' + f.name, f.key, f.help, ...(f.choices ?? [])].join(' ')),
+  ]
+    .filter(Boolean)
+    .join(' '),
 }))
 const groups = new Set([''])
 for (const path of paths) {
@@ -453,8 +558,32 @@ for (const path of paths) {
 }
 const indexes: Record<string, unknown> = {}
 const screens: Record<string, string> = {}
+// Keep a full leaf readable in a standard terminal. Break example commands
+// only between arguments and preserve the shell's continuation character.
+function wrapped(prefix: string, words: string[], hanging: number, command = false) {
+  const lines: string[] = []
+  let line = prefix
+  for (const word of words) {
+    if (line.trim() && line.length + 1 + word.length > (command ? 78 : 80)) {
+      lines.push(line + (command ? ' \\' : ''))
+      line = ' '.repeat(hanging)
+    }
+    if (line && !line.endsWith(' ')) line += ' '
+    line += word
+  }
+  return [...lines, line.trimEnd()].join('\n')
+}
 function row(key: string, info: string, width = 24) {
-  return '  ' + key.padEnd(width) + '  ' + info
+  const label = '  ' + key.padEnd(width) + '  '
+  return wrapped(label, info.split(' '), label.length)
+}
+function note(label: string, info: string) {
+  return wrapped(label.padEnd(10), info.split(' '), 10)
+}
+function checkUsage(path: string) {
+  const check = commands.find((x) => x.path === path)!
+  const args = (check.args ?? []).filter((f) => f.required).map((f) => signature(f, true))
+  return ['arrtery', path, ...args].join(' ')
 }
 for (const path of groups) {
   const children = [...groups, ...paths]
@@ -503,8 +632,13 @@ function describe(f: Field) {
     f.choices?.join(', ') ?? (f.kind === 'boolean' ? 'true or false' : ''),
     f.help,
     f.required ? 'Required' : '',
-    f.min != null ? 'Minimum ' + f.min : '',
-    f.max != null ? 'Maximum ' + f.max : '',
+    f.min != null && f.max != null
+      ? f.min + '–' + f.max
+      : f.min != null && f.kind !== 'id'
+        ? 'Minimum ' + f.min
+        : f.max != null
+          ? 'Maximum ' + f.max
+          : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -519,29 +653,40 @@ for (const [i, c] of commands.entries()) {
       .flatMap((x) => common[x]),
   ]
   const extras = fields(c).filter((f) => !own.some((g) => f.name === g.name))
+  const ruleFlags = (rule: string) =>
+    rule.split(' ').map((k) => (c.args?.some((f) => f.name === k) ? k.toUpperCase() : '--' + k))
   screens[c.path] = [
-    'arrtery ' + doc.synopsis,
+    wrapped('', ('arrtery ' + doc.synopsis).split(' '), 4),
+    ...(c.input === 'matches' ? ['    or  arrtery titles match --input FILE [options]'] : []),
     '',
-    doc.summary,
-    'Access    ' + permissions[doc.access],
-    ...(doc.effects !== doc.summary && doc.effects !== 'Read only' ? ['Effect    ' + doc.effects] : []),
-    ...(c.review && c.review !== doc.effects ? ['Review    ' + c.review] : []),
-    ...(c.wait ? ['Wait      ' + c.wait] : []),
+    wrapped('', doc.summary.split(' '), 0),
+    note('Access', permissions[doc.access]!),
+    ...(c.effect ? [note('Effect', c.effect)] : []),
+    ...(c.review ? [note('Review', c.review)] : []),
+    ...(c.wait ? [note('Wait', c.wait)] : []),
     '',
     ...(c.args ?? []).map((f) => row(signature(f, true), describe(f))),
     ...own.map((f) => row(signature(f), describe(f))),
-    ...doc.one.map((x) => 'Choose exactly one of ' + x.split(' ').join(', ')),
-    ...doc.only.map((x) => 'Do not combine ' + x.split(' ').join(' and ')),
-    ...(c.notes ? [c.notes] : []),
+    ...doc.one.map((x) => wrapped('', ('Choose exactly one of ' + ruleFlags(x).join(', ')).split(' '), 2)),
+    ...doc.only.map((x) => wrapped('', ('Do not combine ' + ruleFlags(x).join(' and ')).split(' '), 2)),
+    ...(c.notes ? [wrapped('', c.notes.split(' '), 2)] : []),
     ...(c.input ? ['See --help --json for the full JSON input schema.'] : []),
     '',
-    'Example   ' + shell(doc.example),
-    ...(c.check ? ['Check     arrtery ' + c.check] : []),
-    ...(c.related?.length ? ['Related   ' + c.related.join(', ')] : []),
+    wrapped(
+      'Example   ',
+      doc.example.map((x) => shell([x])),
+      12,
+      true,
+    ),
+    ...(c.check ? [note('Check', checkUsage(c.check))] : []),
+    ...(c.related?.length ? [note('Related', c.related.join(', '))] : []),
     ...(extras.length ? ['', 'Common options', ...extras.map((f) => row(signature(f), describe(f)))] : []),
   ].join('\n')
   outputsByPath[c.path] = schema(output(c))
 }
+for (const [path, screen] of Object.entries(screens))
+  for (const line of screen.split('\n'))
+    assert(line.length <= 80, path + ' has a help line wider than 80 columns: ' + line)
 const contents =
   [
     '// Generated by ui/cli/generate.ts from the command catalogue and the web contract.',
@@ -559,6 +704,12 @@ const contents =
       Object.fromEntries(Object.entries(common).map(([k, list]) => [k, list.map(normalize)])),
     ),
     lookup('result_schema', outputsByPath),
+    lookup(
+      'editable_schema',
+      Object.fromEntries(
+        Array.from(new Set(commands.flatMap((c) => (c.read ? [c.read] : []))), (k) => [k, schema(reads[k])]),
+      ),
+    ),
   ].join('\n\n') + '\n'
 publish('server/console/manifest.blood', contents)
 publish(
