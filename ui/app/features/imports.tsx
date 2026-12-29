@@ -266,6 +266,8 @@ function Review({
   const [page, go] = useState(0)
   const selected = useMemo(() => p.titles.filter((x) => x.root === c.root), [p.titles, c.root])
   const visible = useMemo(() => titlesForReview(selected, words, onlyMissing), [selected, words, onlyMissing])
+  const tagged = selected.filter((t) => t.tagged).length
+  const skippedTags = selected.filter((t) => t.skipped_tags).length
   const held = heldCount(selected, c)
   const groups = useMemo(() => qualityGroups(selected), [selected])
   const relaxed = new Set(c.relaxed)
@@ -324,9 +326,16 @@ function Review({
               />
               <Text>
                 {selected.length} {selected.length === 1 ? 'title' : 'titles'} selected
+                {tagged > 0 && ' · ' + tagged + ' with tags'}
                 {p.titles.length > selected.length &&
                   ' · ' + (p.titles.length - selected.length) + ' outside this folder'}
               </Text>
+              {skippedTags > 0 && (
+                <Notice>
+                  Some tags on {skippedTags} {skippedTags === 1 ? 'title' : 'titles'} are unavailable. Add
+                  missing tags after import.
+                </Notice>
+              )}
               {c.quality && groups.size > 0 && (
                 <Section title="Review quality rules">
                   <Notice>
@@ -409,7 +418,8 @@ function Review({
                   {t.warnings.map((w) => (
                     <Notice key={w}>{w}</Notice>
                   ))}
-                  {t.tagged && <Muted>Tags will be omitted.</Muted>}
+                  {t.tagged && <Muted>Tags will transfer with this title.</Muted>}
+                  {t.skipped_tags && <Notice>Some tags are unavailable. Add them after import.</Notice>}
                   {c.tracking && t.monitored && (
                     <>
                       {t.missing > 0 &&

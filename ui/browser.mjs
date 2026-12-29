@@ -196,6 +196,7 @@ const screens = [
   ...[
     'folders',
     'connections',
+    'tags',
     'languages',
     'quality',
     'advanced',
@@ -218,6 +219,10 @@ async function review({ goto, shoot, page }, prefix) {
     await page.getByRole('tab', { name: tab }).click()
     await shoot(prefix + '-' + tab)
   }
+  await goto('title/12')
+  await page.getByRole('button', { name: 'Edit tags' }).click()
+  await page.getByRole('checkbox', { name: 'Family' }).waitFor()
+  await shoot(prefix + '-title-tags')
 }
 async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, prefix) {
   await see('Recently added')
@@ -412,6 +417,80 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await button('Sign in')
   await see('Wrong name or password')
 }
+async function tags({ page, context, base, api, goto, button, fill, see, loc, confirm }) {
+  await goto('title/12')
+  const dialog = page.getByRole('dialog')
+  const choice = (name) => dialog.getByRole('checkbox', { name, exact: true })
+  const assigned = async () => (await api('titles/12')).tags.map((t) => t.name)
+  await button('Edit tags')
+  await choice('Weekend').uncheck()
+  await choice('Rainy days').check()
+  for (const name of ['Meadow', 'meadow']) {
+    await fill('Find or create a tag', name)
+    await button('Add tag')
+  }
+  assert.equal(await dialog.getByRole('checkbox', { name: /^meadow$/i }).count(), 1)
+  assert.deepEqual(await assigned(), ['Family', 'Weekend'])
+  const request = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/api/titles/12/tags'))
+  await button('Save tags')
+  assert.deepEqual((await request).postDataJSON(), { tags: [2, 3], create: ['Meadow'] })
+  await dialog.waitFor({ state: 'hidden' })
+  await see('Meadow')
+
+  // A second session assigns Weekend and deletes Rainy days while we edit Family.
+  const headers = { 'X-Arrtery': '1' }
+  const meadow = (await api('tags')).tags.find((t) => t.name === 'Meadow').id
+  await button('Edit tags')
+  await choice('Family').uncheck()
+  assert.ok(
+    (
+      await context.request.put(base + 'api/titles/12/tags', {
+        headers,
+        data: { tags: [1, 2, 3, meadow], create: [] },
+      })
+    ).ok(),
+  )
+  await dialog.getByRole('checkbox', { name: 'Weekend', checked: true }).waitFor()
+  assert.ok((await context.request.delete(base + 'api/tags/3', { headers })).ok())
+  await choice('Rainy days').waitFor({ state: 'hidden' })
+  assert.ok(!(await choice('Family').isChecked()))
+  await button('Save tags')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await assigned(), ['Meadow', 'Weekend'])
+
+  await goto('library')
+  const filter = loc('combobox', 'Tags')
+  await filter.selectOption({ label: 'Meadow' })
+  await see('1 title · 1 available')
+  const sorted = page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return (
+      url.pathname === '/api/titles' &&
+      url.searchParams.get('sort') === 'year' &&
+      url.searchParams.get('tag') === String(meadow)
+    )
+  })
+  await page.getByLabel('Sort by').selectOption('year')
+  await sorted
+  await loc('link', /The Lantern Keepers/).waitFor()
+  assert.ok((await context.request.delete(base + 'api/tags/' + meadow, { headers })).ok())
+  await loc('link', /Salt and Satellites/).waitFor()
+  assert.equal(await filter.inputValue(), '')
+
+  await goto('settings/tags')
+  await fill('New tag', 'Garden')
+  await button('Create tag')
+  await button('Rename Garden')
+  await fill('Tag name', 'Friends', dialog)
+  await button('Save name')
+  await see('Friends')
+  const row = page.locator('.list > div').filter({ hasText: 'Friends' })
+  await button('Delete tag', row)
+  await button('Cancel', dialog)
+  await confirm('Delete tag', row)
+  await row.waitFor({ state: 'hidden' })
+  assert.ok(!(await api('tags')).tags.some((t) => t.name === 'Friends'))
+}
 async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await shoot('setup-owner')
   await create()
@@ -422,6 +501,8 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await button('Read preview')
   await see('Sonarr preview')
   await page.getByText(/Harbour Lights ·/).click()
+  await see(/1 with tags/)
+  await see('Tags will transfer with this title.')
   await page.getByLabel('Request missing releases').check()
   await page.getByLabel(/SABnzbd ·/).check()
   await fill('Override address', 'http://other.example')
@@ -464,7 +545,11 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await see('Step 5 of 7')
   await button('Continue')
   await see('Step 6 of 7')
+  const quality = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/api/quality'))
   await button('Save and continue')
+  const body = (await quality).postDataJSON()
+  assert.deepEqual(body.exclude, { full_disc: false, remux: false, three_d: false })
+  assert.equal(body.resume_scores, 0)
   await see('Step 7 of 7')
   await button('Finish setup')
   await see('Overview')
@@ -483,7 +568,7 @@ async function basic({ loc }) {
   await plain.waitFor()
   assert.equal(await plain.getAttribute('href'), '/plain')
 }
-const examplesOnly = { examples, setup, interrupted, basic, sheets }
+const examplesOnly = { examples, tags, setup, interrupted, basic, sheets }
 try {
   if (server) {
     const { scenarios } = await import('./scenarios.mjs')
@@ -496,7 +581,7 @@ try {
   } else {
     for (const name of args.length
       ? args
-      : ['examples', 'setup', 'interrupted', 'basic', 'sheets', 'screens', 'design']) {
+      : ['examples', 'tags', 'setup', 'interrupted', 'basic', 'sheets', 'screens', 'design']) {
       if (name === 'screens' || name === 'design') {
         const capture = name === 'design' ? reviewDesign : review
         for (const [device, viewport] of Object.entries({ desktop, phone }))

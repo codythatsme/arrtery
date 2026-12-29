@@ -1,3 +1,4 @@
+import { TagSettings } from './tags'
 import { Connections } from './connections'
 import {
   FoldersForm,
@@ -16,6 +17,7 @@ import {
   Folder,
   SlidersHorizontal,
   Subtitles,
+  Tags,
   FileVideo,
   Globe,
   HardDrive,
@@ -45,6 +47,7 @@ export function DryRun() {
 export const settings = [
   ['connections', 'Connections', Cable, Connections, 'Media servers, search sites and downloaders'],
   ['folders', 'Folders', Folder, FoldersForm, 'Film and TV show locations'],
+  ['tags', 'Tags', Tags, TagSettings, 'Organise films and shows with labels'],
   ['quality', 'Quality', FileVideo, QualityForm, 'Resolution, size and release exclusions'],
   ['languages', 'Languages', Subtitles, LanguageForm, 'Audio and subtitle preferences'],
   ['advanced', 'Advanced', SlidersHorizontal, Advanced, 'Release filters and automatic replacements'],

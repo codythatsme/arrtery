@@ -1,11 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { usePages, useDebounced } from '../api/client'
+import { usePages, useDebounced, useRead } from '../api/client'
 import {
   Link,
   Button,
   Data,
   Empty,
+  ErrorNote,
   Field,
   Grid,
   More,
@@ -22,9 +23,12 @@ function Library() {
   const [filter, set] = useState(''),
     [kind, change] = useState(''),
     [sort, order] = useState(''),
-    [status, show] = useState('')
+    [status, show] = useState(''),
+    [selection, select] = useState('')
+  const tags = useRead('tags')
+  const tag = tags.data?.tags.find((t) => String(t.id) === selection)?.id
   const words = useDebounced(filter)
-  const query = usePages('titles', { words, kind, sort, status })
+  const query = usePages('titles', { words, kind, sort, status, tag })
   return (
     <Page
       title="Library"
@@ -60,6 +64,13 @@ function Library() {
           options={[['', 'Any status'], ['missing', 'Missing'], ...Object.entries(statuses)]}
         />
         <Select
+          label="Tags"
+          value={tag ? String(tag) : ''}
+          disabled={!tags.data}
+          onValue={select}
+          options={[['', 'All tags'], ...(tags.data?.tags ?? []).map((t) => [String(t.id), t.name] as const)]}
+        />
+        <Select
           label="Sort by"
           value={sort}
           onValue={order}
@@ -70,6 +81,7 @@ function Library() {
           ]}
         />
       </Grid>
+      <ErrorNote error={tags.error} />
       <Data query={query}>
         {({ pages }) => {
           const first = pages[0]!
@@ -77,7 +89,8 @@ function Library() {
           return (
             <Stack gap="lg">
               <Muted>
-                {first.total.toLocaleString()} titles · {first.here.toLocaleString()} available
+                {first.total.toLocaleString()} {first.total === 1 ? 'title' : 'titles'} ·{' '}
+                {first.here.toLocaleString()} available
               </Muted>
               {first.unknown > 0 && (
                 <Notice>
