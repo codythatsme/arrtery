@@ -41,5 +41,9 @@ test "event history records queue acceptance and import failures only on a new t
         let all = history(HistoryFilter { job: "download:${id.n}" }, 10)?
         assert all.map({ e => e.action.clone() }) == ["import.failed", "download.queued"]
         assert !all[0].said.contains("private")
+        let done = arrtery.Job { id: "1", title: "Release", state: .Done }
+        let missing = core.Download { rev: blocked.rev + 2, job: .Some(done), last_problem: .Some(arrtery.Problem { cause: .Setup, said: "Check the output folder" }), ..blocked.clone() }
+        assert save_download(missing, [])?
+        assert history(HistoryFilter { action: "import.failed" }, 10)?.len() == 2
     } }
 }

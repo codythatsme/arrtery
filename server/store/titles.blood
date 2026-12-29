@@ -355,7 +355,7 @@ fn request_in(mut tx: native.Tx, title: core.TitleId, ask: MonitorChange, now: u
     // Given up and asked for again in the same second is asked for.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${title.n}")? + 1)
     if ask is .One { unit } && tx.value<u64>(sql"SELECT count(*) FROM unit WHERE id = ${unit.n} AND title = ${title.n}")? == 0 { return false }
-    match ask {
+    let id = match ask {
         .All | .New | .Nothing => {
             // Adding a single episode or season must leave other imported choices in force.
             tx.run(sql"UPDATE title SET selection = NULL, changed = changed + 1 WHERE id = ${title.n} AND selection IS NOT NULL")?
@@ -380,19 +380,18 @@ fn request_in(mut tx: native.Tx, title: core.TitleId, ask: MonitorChange, now: u
                 return true
             }
             let part = if ask == .All { "all" } else { "new" }
-            tx.run(sql"INSERT INTO request(title, who, part, answer, at) VALUES (${title.n}, $owner, $part, 'approved', ${if ask == .All { at } else { now }})")?
+            tx.value<u64>(sql"INSERT INTO request(title, who, part, answer, at) VALUES (${title.n}, $owner, $part, 'approved', ${if ask == .All { at } else { now }}) RETURNING id")?
         }
         .Season { season } => {
             tx.run(sql"DELETE FROM request WHERE title = ${title.n} AND who = $owner AND part = 'season' AND season = $season")?
-            tx.run(sql"INSERT INTO request(title, who, part, season, answer, at) VALUES (${title.n}, $owner, 'season', $season, 'approved', $at)")?
+            tx.value<u64>(sql"INSERT INTO request(title, who, part, season, answer, at) VALUES (${title.n}, $owner, 'season', $season, 'approved', $at) RETURNING id")?
         }
         .One { unit } => {
             if tx.value<u64>(sql"SELECT count(*) FROM unit WHERE id = ${unit.n} AND title = ${title.n}")? == 0 { return false }
             tx.run(sql"DELETE FROM request WHERE title = ${title.n} AND who = $owner AND part = 'one' AND unit = ${unit.n}")?
-            tx.run(sql"INSERT INTO request(title, who, part, unit, answer, at) VALUES (${title.n}, $owner, 'one', ${unit.n}, 'approved', $at)")?
+            tx.value<u64>(sql"INSERT INTO request(title, who, part, unit, answer, at) VALUES (${title.n}, $owner, 'one', ${unit.n}, 'approved', $at) RETURNING id")?
         }
     }
-    let id = tx.value<u64>(sql"SELECT last_insert_rowid()")?
     title_event(mut tx, .RequestCreated, title.n, "request:$id", now)?
     true
 }
