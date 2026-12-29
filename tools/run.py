@@ -121,7 +121,7 @@ def main():
                     say("arrtery ended ({}). Starting it again in {} s.".format(server.returncode, wait))
                     if stopping.wait(wait):
                         break
-                began, server = time.monotonic(), start("server", [str(BIN)], env, True)
+                began, server = time.monotonic(), start("server", [str(BIN), "serve"], env, True)
             stopping.wait(0.2)
     finally:
         for p in (server, mock):

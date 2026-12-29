@@ -2848,7 +2848,7 @@ Common options
 ```text
 arrtery owner reset [options]
 
-Reset the local owner password while stopped
+Reset the owner password on this machine
 Access    Local operating-system user
 Effect    Signs out everyone and optionally revokes API keys.
 

@@ -1,0 +1,149 @@
+/// All finite invocations share this exit code table and output envelope.
+namespace console
+
+pub struct Context {
+    machine: bool
+    server: str = ""
+    revision: str = ""
+    next: Vec<Vec<str>> = []
+}
+
+pub fn exit_code(e: Failure) -> u8 {
+    match e.code {
+        "usage" => 2
+        "signed_out" | "wrong_password" | "bad_key" => 3
+        "read_only" | "fixed" | "dry_run" | "forbidden" | "owner_only" | "locked" => 4
+        "gone" | "nothing" | "expired" => 5
+        "changed" | "review_required" | "stale_review" | "conflict" | "taken" => 6
+        "bad_input" | "invalid" | "say_again" | "weak_password" => 7
+        "unavailable" | "wait_timeout" | "busy" | "rate_limit" => 8
+        "partial" | "outcome_unknown" => 9
+        "interrupted" => 130
+        _ => match e.status {
+            401 => 3
+            403 => 4
+            404 | 410 => 5
+            409 | 412 | 428 => 6
+            400 | 422 => 7
+            429 | 502 | 503 | 504 => 8
+            _ => 1
+        }
+    }
+}
+
+/// One terminal field. Do not let a filename move the cursor, rewrite a
+/// preceding line, or change the display direction of the surrounding text.
+pub fn safe(s: str) -> str {
+    let out = ""
+    for c in std.text.chars(s) {
+        if c < 32 || (c >= 127 && c < 160) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) {
+            out.push("�")
+        } else { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+fn meta(ctx: Context) -> std.json.Value {
+    let b = std.json.object()
+    if ctx.server != "" { b.push("server", string(ctx.server)) }
+    if ctx.revision != "" { b.push("revision", string(ctx.revision)) }
+    (move b).finish()
+}
+
+fn envelope(ctx: Context, ok: bool, data: std.json.Value) -> str {
+    let key = if ok { "data" } else { "error" }
+    object([("ok", boolean(ok)), (key, data.clone()), ("meta", meta(ctx)), ("next", json(ctx.next))]).encode()
+}
+
+pub fn failed(ctx: Context, e: Failure) -> u8 needs { std.sys.Stdio } {
+    if ctx.machine {
+        let error = object([
+            ("code", string(e.code)), ("said", string(e.said)),
+            ("field", if e.field == "" { .Null } else { string(e.field) }),
+            ("status", if e.status == 0 { .Null } else { number(e.status) }),
+            ("retry_after_s", json(e.retry))
+        ])
+        if !e.details.is_null() { error = put(error, "details", e.details) }
+        print_line(envelope(ctx, false, error))
+    } else {
+        let field = if e.field != "" { "${safe(e.field)}: " } else { "" }
+        std.sys.Stdio.eprintln("$field${safe(e.said)}")
+        if !e.details.is_null() { std.sys.Stdio.eprintln(describe(e.details)) }
+        if ctx.server != "" { std.sys.Stdio.eprintln("Server  ${safe(ctx.server)}") }
+        for args in ctx.next { std.sys.Stdio.eprintln("Check   ${safe(std.text.join(args, " "))}") }
+    }
+    exit_code(e)
+}
+
+pub fn success(ctx: Context, data: std.json.Value, page: str) -> u8 needs { std.sys.Stdio } {
+    if ctx.machine { print_line(envelope(ctx, true, data)) }
+    else if !page.is_empty() { print_line(page) }
+    0
+}
+
+fn plain_key(k: str) -> str { safe(k.replace("_", " ")) }
+
+fn format_value(value: std.json.Value, indent: str) -> str {
+    let out = ""
+    match value {
+        .Object { keys, values } => {
+            if keys.len() == 0 { return "Done." }
+            for i in 0..keys.len() {
+                let v = values.get(i)
+                let k = keys.get(i)
+                let title = plain_key(k)
+                if i > 0 { out.push("\n$indent") }
+                if v.is_array() && v.len() > 0 || v.is_object() && v.len() > 0 {
+                    out.push("$title\n$indent  ${format_value(v, "$indent  ")}")
+                } else { out.push("$title  ${format_value(v, indent)}") }
+            }
+        }
+        .List { items } => {
+            if items.len() == 0 { return "none" }
+            for i in 0..items.len() {
+                if i > 0 { out.push("\n$indent") }
+                if i >= 50 { out.push("${items.len() - i} more. Use --json for this whole page."); break }
+                let item = items.get(i)
+                if item.is_object() && item.get_view("name").is_some() && item.get_view("id").is_some() {
+                    let detail = ""
+                    for key in ["kind", "year", "state", "status", "role", "count", "bytes"] {
+                        let part = at(item, key)
+                        if !part.is_null() { detail.push("  ${safe(value_text(part))}${if key == "bytes" { " bytes" } else { "" }}") }
+                    }
+                    out.push("${safe(value_text(at(item, "id")))}  ${safe(text(item, "name"))}$detail")
+                } else { out.push("• ${format_value(item, "$indent  ")}") }
+            }
+        }
+        .Null => return "–"
+        _ => return safe(value_text(value))
+    }
+    out
+}
+
+pub fn describe(value: std.json.Value) -> str { format_value(value, "") }
+
+pub fn summary(c: Call, ctx: Context, data: std.json.Value) -> str {
+    let page = ""
+    if ctx.server != "" && (!c.leaf.route.starts_with("GET ") || c.leaf.path == "status") { page.push("Server  ${safe(ctx.server)}\n") }
+    if c.leaf.route == "GET licences.txt" && !c.has("out") {
+        return std.text.join(text(data, "text").split("\n").map({ line => safe(line) }), "\n")
+    }
+    if c.leaf.route == "local" && data.get_view("lines").is_some() {
+        return std.text.join(rows(at(data, "lines")).map({ line => safe(value_text(line)) }), "\n")
+    }
+    if c.leaf.path.starts_with("settings quality ") && data.get_view("films").is_some() {
+        for key in ["films","tv"] {
+            let side = at(data, key)
+            let label = if key == "tv" { "TV   " } else { "Films" }
+            page.push("$label  ${safe(text(side, "resolution"))}  ${safe(text(side, "size"))}\n")
+        }
+        page.push(describe(select(data, ["exclude","holds"])))
+    } else { page.push(describe(data)) }
+    if ctx.revision != "" { page.push("\nRevision  ${safe(ctx.revision)}") }
+    for cmd in ctx.next { page.push("\nCheck     ${safe(std.text.join(cmd, " "))}") }
+    page
+}
+
+fn print_line(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? ()
+}

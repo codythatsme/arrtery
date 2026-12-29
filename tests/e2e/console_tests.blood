@@ -1,0 +1,64 @@
+/// An independent terminal against the same disposable server the web tests use.
+namespace tests
+
+fn result_of(words: [str], input: str, ends: i64) -> Json needs { Effects } {
+    let args = words.to_vec()
+    args.push("--json")
+    let r = command(args, input)
+    if r.code != ends || r.err != "" || r.out.lines().len() != 1 {
+        wrong("arrtery ${words[0]} should return one JSON result and exit $ends. Exit ${r.code}, ${r.err.len()} diagnostic bytes.")
+    }
+    let response = json(r.out)
+    if response.is("ok") != (ends == 0) { wrong("Exit code and result disagree") }
+    if input.trim() != "" && input.trim().len() > 6 && !input.trim().starts_with("{") { keeps_quiet(r.said(), [input.trim()]) }
+    response
+}
+
+fn cli_data(words: [str]) -> Json needs { Effects } { result_of(words, "", 0).at("data") }
+
+fn terminal_owner() needs { Effects } {
+    arrtery()
+    let made = result_of(["setup", "owner", "Robin", "--password-fd", "0"], "Hollow green house\n", 0)
+    assert made.text("data/name") == "Robin"
+    assert cli_data(["status"]).text("access") == "owner"
+}
+
+test "terminal help needs no server or input and never starts one" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let help = cli_data(["login", "--password-fd", "0", "--help"])
+    assert help.text("path/0") == "login" && !exists(home())
+    assert cli_data(["--help-all"]).len("commands") > 100
+    assert result_of(["titles", "remove", "1"], "", 2).text("error/code") == "usage"
+    assert result_of(["status"], "", 8).text("error/code") == "unavailable"
+    assert !exists(home()) && !exists("${folder()}/cli")
+} }
+
+test "terminal signs in independently and reads through the protected API" { provide { TestEnv.Set } {
+    terminal_owner()
+    assert !get("/api/state").is("signed_in")
+    assert cli_data(["owner", "show"]).text("name") == "Robin"
+    assert cli_data(["settings", "quality", "show"]).len("choices") > 0
+    assert cli_data(["settings", "theme", "show"]).text("theme") == "system"
+    assert cli_data(["connections", "fields", "sabnzbd"]).text("id") == "sabnzbd"
+    let _ = cli_data(["logout"])
+    assert cli_data(["status"]).text("access") == "anonymous"
+    assert result_of(["settings", "quality", "show"], "", 3).text("error/code") == "signed_out"
+    let _ = result_of(["login", "Robin", "--password-fd", "0"], "Hollow green house\r\n", 0)
+    assert cli_data(["status"]).text("access") == "owner"
+    let _ = result_of(["status", "--key-fd", "0"], "not-an-api-key\n", 3)
+    assert cli_data(["status"]).text("access") == "owner"
+} }
+
+test "terminal service review is specific and consumed once" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let root = "${folder()}/units"
+    let args = reviewed(["service", "install", "--root", root.clone()])
+    assert !exists(root)
+    let changed = args.clone()
+    changed.append_move(["--port", "4848"])
+    assert result_of(changed, "", 6).text("error/code") == "changed"
+    assert !exists(root)
+    let _ = result_of(args, "", 0)
+    assert exists(root)
+    let _ = result_of(args, "", 6)
+} }

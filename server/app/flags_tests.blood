@@ -1,8 +1,11 @@
 namespace app
 
 fn given(args: Vec<str>, env: [(str, str)], development: bool) -> Settings fails { StartupError } {
-    let flags = cli.parse<Flags>(args) catch { u => fail StartupError { said: cli.show(move u) } }
-    settle(flags, development, "/opt/arrtery/bin/arrtery", std.sys.EnvMap.from(env) ?? std.sys.EnvMap.empty())?
+    let words: Vec<str> = ["serve"]
+    words.append_move(args.clone())
+    let .Run { call } = console.parse(words) catch { e => fail StartupError { said: e.said } } else { fail StartupError { said: "Expected serve." } }
+    let vars = std.sys.EnvMap.from(env) ?? std.sys.EnvMap.empty()
+    settle(host_flags(call, vars)?, development, "/opt/arrtery/bin/arrtery", vars)?
 }
 
 test "told nothing, it lives in the home folder, listens everywhere, and finds its app beside it" {
