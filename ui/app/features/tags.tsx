@@ -54,7 +54,7 @@ export function TagSettings() {
   const create = useWrite('POST tags', {}, () => set(''))
   return (
     <Stack gap="lg">
-      <Muted>Use tags to filter your library. They don’t affect downloads.</Muted>
+      <Muted>Tags filter the library without affecting downloads.</Muted>
       <Form
         action="Create tag"
         submit={() => create.mutate({ name: name.trim() })}
@@ -97,7 +97,6 @@ function TagRow({ tag }: { tag: Tags['tags'][number] }) {
       </Grow>
       <Modal
         title="Rename tag"
-        description={'Rename “' + tag.name + '” everywhere in the library.'}
         trigger={
           <Button size="sm" aria-label={'Rename ' + tag.name}>
             Rename
@@ -129,7 +128,7 @@ function TagRow({ tag }: { tag: Tags['tags'][number] }) {
           tag.name +
           '”' +
           (tag.titles ? ' and remove it from ' + count : '') +
-          '? Titles and files will stay in your library.'
+          '. Titles and files will stay in your library.'
         }
         run={() => remove.mutateAsync(undefined)}
       />

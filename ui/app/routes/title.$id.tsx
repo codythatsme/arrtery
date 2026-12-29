@@ -24,12 +24,12 @@ import {
   Confirm,
   ErrorNote,
   List,
-  Disclosure,
   Empty,
 } from '../design'
+import { count, duration, resolution } from '../format'
 import { bytes, kindName, StatusTag } from '../features/media'
-import { OptionalQuality, splitWords, languageName } from '../features/choices'
-import { Video, Matches } from '../features/units'
+import { OptionalQuality, splitWords, languageName, sizeNames } from '../features/choices'
+import { Video, Matches, Seasons } from '../features/units'
 export const Route = createFileRoute('/title/$id')({ component: Title })
 function Title() {
   const id = Number(Route.useParams().id)
@@ -44,6 +44,9 @@ function Title() {
 function Details({ t }: { t: TitleDetail }) {
   const navigate = useNavigate(),
     id = t.id
+  const monitoringAll =
+    t.monitor === 'all' &&
+    !t.seasons.some((s) => s.number !== 0 && s.units.some((u) => u.listed && !u.monitored))
   const monitor = useWrite('POST titles/:id/monitor', { id })
   const remove = useAction(
     (files: 'keep' | 'delete') => send('DELETE titles/:id', undefined, { id, files }),
@@ -53,7 +56,9 @@ function Details({ t }: { t: TitleDetail }) {
   return (
     <Page
       title={t.title}
-      subtitle={[kindName(t.kind), t.year, t.minutes + ' min', bytes(t.bytes)].filter(Boolean).join(' · ')}
+      subtitle={[kindName(t.kind), t.year, t.minutes && duration(t.minutes), t.bytes && bytes(t.bytes)]
+        .filter(Boolean)
+        .join(' · ')}
       actions={
         <Button asChild>
           <Link to="/library">View library</Link>
@@ -63,32 +68,44 @@ function Details({ t }: { t: TitleDetail }) {
       <Grid kind="detail">
         <Poster item={t} />
         <Stack>
-          <Row>
-            <StatusTag status={t.status} />
-            <Muted>{t.said}</Muted>
-          </Row>
-          <Text>{t.about}</Text>
+          {t.kind === 'show' && (t.status === 'suspect' || t.status === 'here') && t.said ? (
+            t.status === 'suspect' ? (
+              <Notice>{t.said}</Notice>
+            ) : (
+              <Text strong>{t.said}</Text>
+            )
+          ) : (
+            <Row>
+              <StatusTag status={t.status} />
+              {t.said && <Muted>{t.said}</Muted>}
+            </Row>
+          )}
+          {t.about && <Text>{t.about}</Text>}
           <TitleTags title={t} />
           <Muted>
-            {t.quality.resolution} · {t.quality.size} ·{' '}
-            {t.languages.subtitles.map(languageName).join(', ') || 'No subtitles'}
+            {resolution(t.quality.resolution)} · {sizeNames[t.quality.size]} ·{' '}
+            {t.languages.subtitles.length
+              ? t.languages.subtitles.map(languageName).join(', ') + ' subtitles'
+              : 'No subtitles'}
           </Muted>
           {t.quality.hold && <Notice>{t.quality.hold}</Notice>}
-          {!!t.quality.allowed.length && <Text>Allowed resolutions · {t.quality.allowed.join(', ')}</Text>}
+          {!!t.quality.allowed.length && (
+            <Text>Allowed resolutions · {t.quality.allowed.map(resolution).join(', ')}</Text>
+          )}
           {!!t.asked_by.length && <Text>Requested by {t.asked_by.join(', ')}</Text>}
           <Text strong>
             {t.monitor === 'none'
               ? 'Monitoring off'
               : t.kind === 'film'
                 ? 'Monitoring on'
-                : t.monitor === 'all'
+                : monitoringAll
                   ? 'Monitoring all episodes'
                   : t.monitor === 'new'
                     ? 'Monitoring new episodes'
                     : 'Monitoring selected episodes'}
           </Text>
           <Row>
-            {t.monitor !== 'all' && (
+            {!monitoringAll && (
               <Button
                 variant="primary"
                 busy={monitor.isPending}
@@ -102,7 +119,7 @@ function Details({ t }: { t: TitleDetail }) {
             )}
             {t.status === 'not_out' && t.kind === 'film' && (
               <Button onClick={() => monitor.mutate({ monitor: 'all', early: true })}>
-                Look before release
+                Search before release
               </Button>
             )}
             {t.monitor !== 'none' && (
@@ -126,51 +143,18 @@ function Details({ t }: { t: TitleDetail }) {
           </Section>
         </Panel>
       )}
-      {t.seasons.map((s, index) => (
-        <Panel key={s.number}>
-          <Disclosure
-            title={'Season ' + s.number + ' · ' + s.here + ' of ' + s.of + ' available'}
-            open={index === 0}
-          >
-            <Row>
-              <Button onClick={() => monitor.mutate({ monitor: 'season', season: s.number })}>
-                Monitor season
-              </Button>
-              <Confirm
-                label="Stop monitoring season"
-                detail="This cancels outstanding downloads for this season."
-                run={() => monitor.mutateAsync({ monitor: 'none', season: s.number })}
-              />
-            </Row>
-            <List>
-              {s.units.map((u) => (
-                <Disclosure
-                  key={u.id}
-                  title={
-                    (u.episode ?? 'Extra') +
-                    ' · ' +
-                    u.title +
-                    ' · ' +
-                    (u.file ? 'Available' : u.status.replace('_', ' '))
-                  }
-                >
-                  <Video t={t} u={u} />
-                </Disclosure>
-              ))}
-            </List>
-          </Disclosure>
-        </Panel>
-      ))}
+      <Seasons t={t} />
       {!!t.folders.length && (
         <Section title="Folders">
           <List>
             {t.folders.map((f) => (
               <Row key={f.path} spread>
                 <Muted>
-                  {f.path} · {f.videos} videos
+                  {f.path} · {count(f.videos, 'video')}
                 </Muted>
                 <Confirm
                   label="Change match"
+                  danger={false}
                   detail="Remove this folder from the title and choose the correct match in Recognition."
                   run={() => unmatch.mutateAsync({ path: f.path })}
                 />

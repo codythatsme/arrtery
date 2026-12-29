@@ -170,7 +170,7 @@ test "of shows with one name it is the one whose episodes are called like that" 
 test "a country, a year of any season, and how many there are" {
     let two: Vec<TitleCandidate> = [a_show_like("Lamp Street", 2012, "IL", MUTE), a_show_like("Lamp Street", 2019, "US", MUTE)]
     assert taken(pick(.Show, Guess { title: "Lamp Street", country: "US" }, two)) == "1"
-    assert taken(pick(.Show, Guess { title: "Lamp Street", country: "GB" }, two)).starts_with("None from GB")
+    assert taken(pick(.Show, Guess { title: "Lamp Street", country: "GB" }, two)).starts_with("No match from GB")
     // 2015 is when the third season of the first began.
     assert taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(2015) }, two)) == "0" && taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(2018) }, two)) == "1"
     assert taken(pick(.Show, Guess { title: "Lamp Street", year: .Some(2001) }, two)) == "2 shows have this name, none from 2001 [0, 1]"
@@ -180,7 +180,7 @@ test "a country, a year of any season, and how many there are" {
     // Specials that one list counts and the other does not leave a few without a number.
     assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone(), a_show_like("Isle of Hearts", 2015, "GB", EpisodeListMatch { there: 76, missing: 16 }), long[2].clone()])) != "1"
     assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone(), a_show_like("Isle of Hearts", 2015, "GB", EpisodeListMatch { there: 76, missing: 16 }), a_show_like("Isle of Hearts", 2019, "US", EpisodeListMatch { there: 48, missing: 44 })])) == "1"
-    assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone()])).contains("Most episodes here are not in its list")
+    assert taken(pick(.Show, Guess { title: "Isle of Hearts" }, [long[0].clone()])).contains("Most episodes don’t match the catalogue")
     // 26 in one season are twice 13 elsewhere, and nobody can tell which of the two it is. Until somebody says so who knows the files.
     let cut = [a_show_like("Captain Gull", 1998, "JP", EpisodeListMatch { there: 13, missing: 13, wide: true }), a_show_like("Captain Gull", 2019, "JP", EpisodeListMatch { there: 26, wide: true })].to_vec()
     let gull = Guess { title: "Captain Gull" }
@@ -214,13 +214,13 @@ test "a foreign edition is not the show itself" {
     for name in ["Larder USA", "Larder - USA", "Larder US", "Larder (US)", "Larder.USA.S01.1080p-GRP"] { assert taken(pick(.Show, guess_of(.Show, name, true), [own.clone(), abroad.clone()])) == "1" }
     assert taken(pick(.Show, guess_of(.Show, "Larder USA - S01E02", false), [own.clone(), abroad.clone()])) == "1" && taken(pick(.Show, guess_of(.Show, "Larder", true), [abroad.clone(), own.clone()])) == "1"
     // The year goes with it.
-    assert taken(pick(.Show, guess_of(.Show, "Larder USA (2025)", true), [own.clone(), abroad.clone()])) == "1" && taken(pick(.Show, guess_of(.Show, "Larder USA (1999)", true), [own.clone(), abroad.clone()])).contains("Known from 2025")
+    assert taken(pick(.Show, guess_of(.Show, "Larder USA (2025)", true), [own.clone(), abroad.clone()])) == "1" && taken(pick(.Show, guess_of(.Show, "Larder USA (1999)", true), [own.clone(), abroad.clone()])).contains("Catalogue year 2025")
     // Whose episodes are called so is no question.
     assert taken(pick(.Show, guess_of(.Show, "Larder USA", true), [TitleCandidate { like: .Some(PROVEN), ..own.clone() }, TitleCandidate { like: .Some(UNLIKE), ..abroad.clone() }])) == "0"
     // The only one there is, and nobody says where it is from. Of two of which one is from elsewhere it is the other.
     let (cellar, theirs) = (a_show_like("Cellar", 2024, "", MUTE), a_show_like("Cellar", 1998, "GB", MUTE))
     let g = guess_of(.Show, "Cellar USA", true)
-    assert taken(pick(.Show, g, [cellar.clone()])) == "Country unclear, yours says US [0]" && taken(pick(.Show, g, [theirs, cellar.clone()])) == "1"
+    assert taken(pick(.Show, g, [cellar.clone()])) == "Country unknown, filename says US [0]" && taken(pick(.Show, g, [theirs, cellar.clone()])) == "1"
     // Of our own alone nothing is said, not even when it is from there.
     assert !is_the_one_from_there(own, guess_of(.Show, "Larder USA", true)) && is_the_one_from_there(abroad, guess_of(.Show, "Larder USA", true)) && is_the_one_from_there(own, guess_of(.Show, "Larder", true))
     assert is_the_one_from_there(TitleCandidate { like: .Some(PROVEN), ..own }, guess_of(.Show, "Larder USA", true))
@@ -270,13 +270,13 @@ test "what a media server calls just as the folder is called goes by that name t
     // What the episodes are called, and the year that stands there, still say more.
     let unlike = TitleCandidate { like: .Some(UNLIKE), ..called.clone() }
     assert taken(pick(.Show, g, [unlike])) == "Episode names do not match [0]" && taken(pick(.Show, g, [a_show_like("Harbour", 2023, "CN", PROVEN), called.clone()])) == "0"
-    assert taken(pick(.Show, Guess { title: "Harbour", year: .Some(1999) }, [called.clone()])) == "Known from 2012, yours says 1999 [0]" && taken(pick(.Show, Guess { title: "Harbour", year: .Some(2012) }, [called])) == "0"
+    assert taken(pick(.Show, Guess { title: "Harbour", year: .Some(1999) }, [called.clone()])) == "Catalogue year 2012, filename says 1999 [0]" && taken(pick(.Show, Guess { title: "Harbour", year: .Some(2012) }, [called])) == "0"
     // A film that has another name on the list than where its owner lives.
     let film = TitleCandidate { called_there: "Die Glut", ..said_so(a_title_candidate("Ember", 2017, "4")) }
     let glut = Guess { title: "Die Glut", year: .Some(2017) }
     assert taken(pick(.Film, glut, [film.clone()])) == "0" && taken(pick(.Film, glut, [TitleCandidate { called_there: "", ..film.clone() }])).starts_with("No exact match")
     for year in [Option.Some(2017u32), .None] { assert taken(pick(.Film, Guess { title: "Die Glut", year }, [a_title_candidate("Die Glut", 2017, "9"), film.clone()])) == "Your media server means another film [1, 0]" }
-    assert taken(pick(.Film, Guess { title: "Die Glut", year: .Some(1981) }, [film.clone()])).contains("Known from 2017, yours says 1981") && taken(pick(.Film, glut, [TitleCandidate { lasts: .Short, ..film }])).contains("Too short for a video this large")
+    assert taken(pick(.Film, Guess { title: "Die Glut", year: .Some(1981) }, [film.clone()])).contains("Catalogue year 2017, filename says 1981") && taken(pick(.Film, glut, [TitleCandidate { lasts: .Short, ..film }])).contains("Too short for a video this large")
 }
 test "of two films with one name and one year it is the one that everybody knows" {
     let g = Guess { title: "Ember", year: .Some(2017) }

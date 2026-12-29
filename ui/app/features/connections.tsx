@@ -55,17 +55,34 @@ export function Connections({ role }: { role?: Role }) {
                       <Section title={label}>
                         {list.map((c, index) => {
                           const part = available.find((p) => p.id === c.part)
+                          const detail = [
+                            part?.name !== c.name && part?.name,
+                            typeof c.settings.address === 'string' && c.settings.address,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                          const description = (
+                            <Stack as="span" gap="xs">
+                              <Text strong>{c.name}</Text>
+                              {detail && <Muted>{detail}</Muted>}
+                            </Stack>
+                          )
                           return (
                             <Stack gap="sm" key={c.id}>
                               <Row>
                                 <Grow>
-                                  <Stack gap="xs">
-                                    <Text strong>{c.name}</Text>
-                                    <Muted>
-                                      {part?.name}{' '}
-                                      {typeof c.settings.address === 'string' && c.settings.address}
-                                    </Muted>
-                                  </Stack>
+                                  {part ? (
+                                    <Button
+                                      variant="row"
+                                      aria-label={'Edit ' + c.name}
+                                      onClick={() => set({ part, connection: c })}
+                                    >
+                                      {description}
+                                      <Muted>Edit</Muted>
+                                    </Button>
+                                  ) : (
+                                    description
+                                  )}
                                 </Grow>
                                 {index > 0 && (
                                   <Button
@@ -78,11 +95,6 @@ export function Connections({ role }: { role?: Role }) {
                                     }}
                                   >
                                     Move up
-                                  </Button>
-                                )}
-                                {part && (
-                                  <Button size="sm" onClick={() => set({ part, connection: c })}>
-                                    Edit
                                   </Button>
                                 )}
                               </Row>
@@ -269,6 +281,7 @@ export function ConnectionForm({
                     <Toggle
                       key={k}
                       label={f.label}
+                      hint={f.help}
                       checked={v === 'true'}
                       onChange={(on) => change(k, String(on))}
                     />
@@ -328,7 +341,7 @@ export function ConnectionForm({
             value={begin ?? ''}
             onValue={(v) => setBegin(v || undefined)}
             options={[
-              ['', 'Choose…'],
+              ['', 'Choose an option'],
               ['new', 'New items only'],
               ['all', 'Include existing items'],
               ['none', 'Ignore my own items'],
@@ -351,8 +364,7 @@ export function ConnectionForm({
             {test.data.waits && <Notice>{test.data.waits}</Notice>}
             {test.data.list && (
               <Notice>
-                {test.data.list.count} watchlist items · {bytes(test.data.list.about_bytes)}. Choose how to
-                handle existing items.
+                {test.data.list.count} watchlist items · {bytes(test.data.list.about_bytes)}
               </Notice>
             )}
           </Stack>

@@ -1,3 +1,4 @@
+import { day } from '../format'
 import { useState } from 'react'
 import {
   ArrowLeft,
@@ -467,7 +468,7 @@ function Layers() {
 
 const subjects = ['reel', 'television', 'drives', 'stopwatch'] as const satisfies readonly Illustration[]
 const days = [26, 85, 43, 8, 80, 98, 12, 64, 24, 47, 75, 45, 106, 60].map((minutes, i) => ({
-  day: 'Dec ' + (i + 1),
+  day: '2026-12-' + String(i + 1).padStart(2, '0'),
   minutes,
   plays: Math.ceil(minutes / 40),
 }))
@@ -533,8 +534,8 @@ function Media() {
           </Row>
           <Chart days={days} />
           <Row spread>
-            <Muted>Dec 1</Muted>
-            <Muted>Dec 14</Muted>
+            <Muted>{day(days[0]?.day)}</Muted>
+            <Muted>{day(days.at(-1)?.day)}</Muted>
           </Row>
         </Stack>
       </Panel>

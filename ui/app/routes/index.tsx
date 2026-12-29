@@ -26,7 +26,8 @@ import {
   Notice,
 } from '../design'
 import { Shelf } from '../design/layout'
-import { Cover, TitleLink, bytes, duration } from '../features/media'
+import { count, day, duration } from '../format'
+import { Cover, TitleLink, TitleRow, bytes } from '../features/media'
 import type { Playback } from '../api/schema'
 
 export const Route = createFileRoute('/')({ component: Home })
@@ -84,14 +85,7 @@ function Home() {
     scan = useRead('recognition'),
     downloads = useRead('downloads')
   return (
-    <Page
-      title="Overview"
-      actions={
-        <Muted>
-          {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
-        </Muted>
-      }
-    >
+    <Page title="Overview">
       {scan.data?.first && (
         <Notice>
           <Link to="/recognition">
@@ -113,19 +107,19 @@ function Home() {
                 subject="television"
                 label="TV shows"
                 value={d.shows.count.toLocaleString()}
-                detail={d.shows.episodes.toLocaleString() + ' episodes'}
+                detail={count(d.shows.episodes, 'episode')}
               />
               <Metric
                 subject="drives"
                 label="Free space"
-                value={d.free_bytes === null ? '—' : bytes(d.free_bytes)}
+                value={d.free_bytes === null ? 'Unknown' : bytes(d.free_bytes)}
                 detail={bytes(d.films.bytes + d.shows.bytes) + ' used'}
               />
               <Metric
                 subject="stopwatch"
                 label="Watch time"
                 value={duration(d.days.reduce((v, day) => v + day.minutes, 0))}
-                detail={'Last ' + d.days.length + ' days'}
+                detail={'Last ' + count(d.days.length, 'day')}
               />
             </Grid>
             <Section
@@ -175,7 +169,7 @@ function Home() {
                       ))}
                     </Grid>
                   ) : (
-                    <Empty title="Nobody is watching right now" />
+                    <Empty title="Nothing playing" />
                   )}
                 </Section>
               )}
@@ -197,18 +191,20 @@ function Home() {
                       dl.now.length ? (
                         <List>
                           {dl.now.slice(0, 4).map((x) => (
-                            <Row nowrap key={x.id}>
-                              <Poster item={x.title} size="sm" />
-                              <Grow>
-                                <Stack gap="sm">
-                                  <TitleLink item={x.title} />
-                                  <Muted>
-                                    {x.said} · {bytes(x.got)} of {bytes(x.bytes)}
-                                  </Muted>
-                                  <Meter label={x.title.title} value={x.got} max={x.bytes} />
-                                </Stack>
-                              </Grow>
-                            </Row>
+                            <TitleRow key={x.id} item={x.title}>
+                              <Row nowrap>
+                                <Poster item={x.title} size="sm" />
+                                <Grow>
+                                  <Stack gap="sm">
+                                    <Text strong>{x.title.title}</Text>
+                                    <Muted>
+                                      {x.said} · {bytes(x.got)} of {bytes(x.bytes)}
+                                    </Muted>
+                                    <Meter label={x.title.title} value={x.got} max={x.bytes} />
+                                  </Stack>
+                                </Grow>
+                              </Row>
+                            </TitleRow>
                           ))}
                         </List>
                       ) : (
@@ -223,21 +219,18 @@ function Home() {
                   {d.soon.length ? (
                     <List>
                       {d.soon.map((t) => (
-                        <Row nowrap key={t.title.id + '-' + t.day + t.label}>
-                          <Poster item={t.title} size="sm" />
-                          <Grow>
-                            <Stack gap="xs">
-                              <TitleLink item={t.title} />
-                              <Muted>{t.label}</Muted>
-                            </Stack>
-                          </Grow>
-                          <Muted>
-                            {new Date(t.day + 'T12:00').toLocaleDateString(undefined, {
-                              day: 'numeric',
-                              month: 'short',
-                            })}
-                          </Muted>
-                        </Row>
+                        <TitleRow key={t.title.id + '-' + t.day + t.label} item={t.title}>
+                          <Row nowrap>
+                            <Poster item={t.title} size="sm" />
+                            <Grow>
+                              <Stack gap="xs">
+                                <Text strong>{t.title.title}</Text>
+                                {t.label && <Muted>{t.label}</Muted>}
+                              </Stack>
+                            </Grow>
+                            <Muted>{day(t.day)}</Muted>
+                          </Row>
+                        </TitleRow>
                       ))}
                     </List>
                   ) : (
@@ -251,8 +244,8 @@ function Home() {
                 <Panel>
                   <Chart days={d.days} />
                   <Row spread>
-                    <Muted>{d.days[0]?.day}</Muted>
-                    <Muted>{d.days.at(-1)?.day}</Muted>
+                    <Muted>{day(d.days[0]?.day)}</Muted>
+                    <Muted>{day(d.days.at(-1)?.day)}</Muted>
                   </Row>
                 </Panel>
               </Section>

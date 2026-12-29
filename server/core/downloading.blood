@@ -160,7 +160,7 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
         let download = Download { holds, replaces, instead: if replaces { b.instead_of(units) } else { [] }, ..b.download_of(c, payload, known, units, downloader_status) }
         let beside = running.filter({ o => shares_unit(o, units) }).map({ o => o.id })
         // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
-        if DownloadStore.open(download, payload, beside, told_people(download, .Ordered, "{it}: found, on its way", b.now))? is .Some(id) {
+        if DownloadStore.open(download, payload, beside, told_people(download, .Ordered, "{it}: download queued", b.now))? is .Some(id) {
             done.downloads.push(id)
             for d in mut b.downloader_statuses { if d.id == downloader_status { d.room -= std.num.min(d.room, 1) } }
             done.left.retain({ u => !units.contains(u) })
@@ -278,7 +278,7 @@ pub fn download_this(b: SearchContext, c: Candidate, units: Vec<UnitId>, instead
     let beside = running.filter({ o => o.is_live() && shares_unit(o, units) }).map({ o => o.id })
     let download = Download { chosen: true, replaces: here, instead: instead.clone(), rivals: beside.clone(), holds: std.num.max(c.read.units.len(), units.len()), ..b.download_of(c, payload, known, units, downloader_status.id) }
     download.urgency = .Now
-    let .Some(id) = DownloadStore.open(download, payload, beside, told_people(download, .Ordered, "{it}: found, on its way", b.now))? else { return done }
+    let .Some(id) = DownloadStore.open(download, payload, beside, told_people(download, .Ordered, "{it}: download queued", b.now))? else { return done }
     done.downloads.push(id)
     for old in beside {
         let _ = change(old, .None, b.now) { mut o => give_way(mut o, units, b.now) }?

@@ -1,3 +1,4 @@
+import { count } from '../format'
 import { useState } from 'react'
 import { Folder, ArrowUp } from '../design/icons'
 import { useRead, useWrite, useDebounced, useAction, send } from '../api/client'
@@ -137,7 +138,9 @@ function Paths({ d, next }: { d: Folders } & Next) {
               <Browse path={paths[k]} onChoose={apply} />
               {f && (
                 <Muted>
-                  {f.videos} videos {f.counting ? 'and counting' : ''} · {bytes(f.free_bytes)} free
+                  {count(f.videos, 'video')}
+                  {f.counting ? ' · Scanning' : ''}
+                  {f.free_bytes != null && ' · ' + bytes(f.free_bytes) + ' free'}
                 </Muted>
               )}
             </Row>
@@ -207,8 +210,8 @@ function QualityFields({ d, next }: { d: Quality } & Next) {
       action={next ? 'Save and continue' : 'Save quality'}
       submit={() => save.mutate({ tv, films, exclude, resume_scores: resume ? held : 0 })}
     >
-      <QualityPicker label="Films" value={films} onChange={film} choices={d.choices} />
-      <QualityPicker label="TV shows" value={tv} onChange={show} choices={d.choices} />
+      <QualityPicker label="Film" value={films} onChange={film} choices={d.choices} />
+      <QualityPicker label="TV episode" value={tv} onChange={show} choices={d.choices} />
       <Section title="Exclude releases">
         {(
           [
@@ -256,11 +259,11 @@ function LanguageFields({ d, next }: { d: Languages } & Next) {
     >
       <Field
         label="Subtitle languages"
-        hint="Separate language codes with commas, such as en, nl. Leave blank for none."
+        hint="Use comma-separated codes (en, nl). Leave blank for none."
         value={input}
         onValue={type}
       />
-      <Muted>{codes.map(languageName).join(' · ')}</Muted>
+      {!!codes.length && <Muted>{codes.map(languageName).join(' · ')}</Muted>}
       <Field
         label="Preferred audio language"
         placeholder="Any"
@@ -287,7 +290,7 @@ function LanguageFields({ d, next }: { d: Languages } & Next) {
         checked={value.only_new}
         onChange={(only_new) => set({ ...value, only_new })}
       />
-      {!value.only_new && outlook.data?.said && <Notice>{outlook.data.said}</Notice>}
+      {!value.only_new && outlook.data?.said && <Muted>{outlook.data.said}</Muted>}
       <ErrorNote error={outlook.error} />
     </Form>
   )
@@ -316,8 +319,8 @@ export function AdvancedForm({ d }: { d: Advanced }) {
         })
       }
     >
-      <Field label="Avoid words" value={avoid} onValue={a} hint="Separate words with commas." />
-      <Field label="Prefer words" value={prefer} onValue={p} />
+      <Field label="Excluded words" value={avoid} onValue={a} hint="Separate words with commas." />
+      <Field label="Preferred words" value={prefer} onValue={p} />
       <Field
         type="number"
         min="0"
@@ -380,7 +383,7 @@ export function BackupForm({ d }: { d: Backups }) {
         <Muted>Older daily backups are deleted automatically. Manual backups stay.</Muted>
       </Form>
       <Section
-        title="Backups"
+        title="Saved backups"
         actions={
           <Button busy={make.isPending} onClick={() => make.mutate(undefined)}>
             Back up now
@@ -410,12 +413,10 @@ export function DryRunForm({ d }: { d: DryRun }) {
   return (
     <Stack>
       <Text strong>Dry run is {d.only ? 'on' : 'off'}</Text>
-      <Muted>In dry run, arrtery saves requests without changing files or downloads.</Muted>
+      <Muted>Dry run saves requests without downloading or changing files.</Muted>
       {d.shut && <Notice>Read-only folders · {d.shut}</Notice>}
       {d.begins && <Notice>Turning off dry run starts {d.begins}</Notice>}
-      {d.subtitles && (
-        <Toggle label="Leave existing videos without new subtitles" checked={onlyNew} onChange={set} />
-      )}
+      {d.subtitles && <Toggle label="Only fetch subtitles for new videos" checked={onlyNew} onChange={set} />}
       {d.fixed ? (
         <Notice>Dry run is locked by the server. Restart without the dry run option to change this.</Notice>
       ) : (

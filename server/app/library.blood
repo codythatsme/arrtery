@@ -319,7 +319,7 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.TitleState, tracks: Vec<store.
     let n = u.number(.Aired)
     UnitSaid {
         id: u.id.n, episode: if n is .Some(x) { .Some(x.episode) } else { .None }, title: if t.name.kind == .Film { t.name.title.clone() } else if u.name != "" { u.name.clone() } else if n is .Some(x) { "Episode ${x.episode}" } else { "An episode without a name" }
-        listed: !u.unlisted
+        listed: !u.unlisted, monitored: core.wanted_since(t, u, a.requests).is_some(), folder_unavailable: s.folder_unavailable
         airs: some_text(u.day), minutes: if u.minutes > 0 { u.minutes } else { t.minutes }, status: s.is.text(), said: if u.unlisted { .Some("Not in the episode list") } else { worth_saying(s.is, s.said) }, next_try: if s.is == .Wanted { s.next_try } else { .None }, got, bytes, file
         watched_by: seen_by.filter({ w => w.unit == u.id.n }).map({ w => w.name.clone() })
     }
@@ -391,17 +391,18 @@ fn monitor(req: http.Request) -> http.Response needs { native.Db, ChangeFeed, No
     ChangeFeed.changed(["titles", "title:${id.n}", "overview"])
     done()
 }
-/// Not these any more: one episode, or what is missing of a season. Of what is here no other copy is looked for. The rest of
-/// the show stays as it is, and so does what is on its way already.
+/// Stopping a season covers its current episodes, including files already in the library.
+/// For a single existing file the request only cancels its replacement.
 fn stop_part(id: core.TitleId, a: MonitorAsked) -> http.Response needs { native.Db, ChangeFeed, Now } fails { native.DbError, ApiError } {
     let f = store.title_record(id)? ?? { fail no_title() }
     if f.removed { fail no_title() }
     let mine = f.units.filter({ u => if a.unit is .Some(n) { u.id.n == n } else { u.season() == a.season } })
     if mine.is_empty() { fail if a.unit.is_some() { bad("unit", "Not an episode of this title") } else { bad("season", "No such season") } }
-    let (gone, here): (Vec<core.UnitId>, Vec<core.UnitId>) = ([], [])
-    for u in mine { if f.around.files.any({ x => x.units.contains(u.id) }) { here.push(u.id) } else { gone.push(u.id) } }
-    store.give_up_units(gone, Now.seconds())?
-    store.no_other(id, here)?
+    if a.unit.is_some() && f.around.files.any({ x => x.units.contains(mine[0].id) }) {
+        store.no_other(id, [mine[0].id])?
+    } else {
+        store.give_up_units(mine.map({ u => u.id }), Now.seconds())?
+    }
     ChangeFeed.changed(["titles", "title:${id.n}", "overview", "downloads", "questions"])
     done()
 }
@@ -662,7 +663,7 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.TitleSummari
 
 @derive(std.Json) struct WhatAsked { kind: Option<str>, ids: Option<Vec<PairSaid>>, never: Option<bool>, folder: Option<bool> }
 fn say_what_it_is(req: http.Request) -> http.Response needs { native.Db, Searches, LibrarySignals, ChangeFeed, Now } fails { native.DbError, ApiError } {
-    let nobody = ApiError { status: 404, code: "nothing", said: "Already settled" }
+    let nobody = ApiError { status: 404, code: "nothing", said: "This folder no longer needs a match. Refresh the list." }
     let id = number_from(req.param(0) ?? "") ?? 0
     let n = store.get_unmatched_folder(id)? ?? { fail nobody }
     let a = body_of<WhatAsked>(req)?

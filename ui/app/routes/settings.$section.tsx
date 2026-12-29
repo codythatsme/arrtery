@@ -4,7 +4,9 @@ import { settings } from '../features/settings'
 export const Route = createFileRoute('/settings/$section')({ component: Preference })
 function Preference() {
   const { section } = Route.useParams()
-  const spec = settings.find(([k]) => k === section)
+  const spec = Object.values(settings)
+    .flat()
+    .find(([k]) => k === section)
   if (!spec)
     return (
       <Empty title="Unknown setting">

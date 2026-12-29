@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import { Kind, type Asked, type FoundWhole, type Choice } from '../api/schema'
 import { Data, Page, Stack, Grid, Poster, Text, Form, Select, ChoiceBox, Empty, Panel } from '../design'
+import { duration } from '../format'
 import { kindName, TitleLink } from '../features/media'
 import { OptionalQuality } from '../features/choices'
 export const Route = createFileRoute('/find/$kind/$key')({ component: Find })
@@ -30,7 +31,7 @@ function Add({ d }: { d: FoundWhole }) {
   return (
     <Page
       title={d.title}
-      subtitle={[kindName(d.kind), d.year, d.minutes + ' min'].filter(Boolean).join(' · ')}
+      subtitle={[kindName(d.kind), d.year, d.minutes && duration(d.minutes)].filter(Boolean).join(' · ')}
       narrow
     >
       <Grid kind="detail">
@@ -86,7 +87,7 @@ function Add({ d }: { d: FoundWhole }) {
                   />
                 )}
                 {d.kind === 'film' && monitor === 'all' && (
-                  <ChoiceBox label="Look before home release" checked={early} onChange={toggle} />
+                  <ChoiceBox label="Search before home release" checked={early} onChange={toggle} />
                 )}
                 <OptionalQuality value={quality} onChange={choose} kind={d.kind} />
               </Form>

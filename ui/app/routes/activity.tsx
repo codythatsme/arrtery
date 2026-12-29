@@ -25,7 +25,8 @@ import {
   Confirm,
   ErrorNote,
 } from '../design'
-import { date, bytes, duration, TitleLink, SearchTitles } from '../features/media'
+import { duration, resolution } from '../format'
+import { date, bytes, TitleLink, TitleRow, SearchTitles } from '../features/media'
 import { UnitsPicker } from '../features/choices'
 import { names } from '../features/units'
 export const Route = createFileRoute('/activity')({ component: Activity })
@@ -54,28 +55,29 @@ function Queue() {
           ) : (
             <Empty title="No active downloads" />
           )}
-          <Section title="Waiting">
-            <Panel>
-              <List>
-                {d.next.map((t) => (
-                  <Row key={t.unit} nowrap>
-                    <Poster item={t.title} size="sm" />
-                    <Grow>
-                      <Stack gap="xs">
-                        <TitleLink item={t.title} />
-                        <Muted>
-                          {t.label} {t.said}
-                        </Muted>
-                        {t.next_try && <Muted>Next attempt · {date(t.next_try)}</Muted>}
-                      </Stack>
-                    </Grow>
-                  </Row>
-                ))}
-              </List>
-              {!d.next.length && <Muted>Nothing in the queue</Muted>}
-              {!!d.more && <Muted>And {d.more} more titles</Muted>}
-            </Panel>
-          </Section>
+          {!!d.next.length && (
+            <Section title="Waiting">
+              <Panel>
+                <List>
+                  {d.next.map((t) => (
+                    <TitleRow key={t.unit} item={t.title}>
+                      <Row nowrap>
+                        <Poster item={t.title} size="sm" />
+                        <Grow>
+                          <Stack gap="xs">
+                            <Text strong>{t.title.title}</Text>
+                            <Muted>{[t.label, t.said].filter(Boolean).join(' · ')}</Muted>
+                            {t.next_try && <Muted>Next attempt · {date(t.next_try)}</Muted>}
+                          </Stack>
+                        </Grow>
+                      </Row>
+                    </TitleRow>
+                  ))}
+                </List>
+                {!!d.more && <Muted>And {d.more} more titles</Muted>}
+              </Panel>
+            </Section>
+          )}
         </Stack>
       )}
     </Data>
@@ -88,29 +90,32 @@ function Transfer({ x }: { x: Download }) {
   return (
     <Panel>
       <Stack>
-        <Row nowrap>
-          <Poster size="sm" item={x.title} />
-          <Grow>
-            <Stack gap="xs">
-              <Row spread>
-                <TitleLink item={x.title} />
-                <Muted>
-                  {x.label} · {x.downloader}
-                </Muted>
-              </Row>
-              <Muted>{x.name}</Muted>
-            </Stack>
-          </Grow>
-        </Row>
+        <TitleRow item={x.title}>
+          <Row nowrap>
+            <Poster size="sm" item={x.title} />
+            <Grow>
+              <Stack gap="xs">
+                <Row spread>
+                  <Text strong>{x.title.title}</Text>
+                  <Muted>{[x.label, x.downloader].filter(Boolean).join(' · ')}</Muted>
+                </Row>
+                <Muted>{x.name}</Muted>
+              </Stack>
+            </Grow>
+          </Row>
+        </TitleRow>
         <Meter value={x.got} max={x.bytes} label={x.title.title} />
         <Row spread>
           <Text>
             {x.said} · {bytes(x.got)} of {bytes(x.bytes)}
           </Text>
-          <Muted>
-            {x.rate != null && bytes(x.rate) + '/s'}{' '}
-            {x.left_s != null && ' · ' + duration(x.left_s / 60) + ' left'}
-          </Muted>
+          {(x.rate != null || x.left_s != null) && (
+            <Muted>
+              {[x.rate != null && bytes(x.rate) + '/s', x.left_s != null && duration(x.left_s / 60) + ' left']
+                .filter(Boolean)
+                .join(' · ')}
+            </Muted>
+          )}
         </Row>
         {x.problem && <Notice>{x.problem.said}</Notice>}
         <Row>
@@ -127,7 +132,7 @@ function Transfer({ x }: { x: Download }) {
           />
           <Confirm
             label="Cancel download"
-            detail="Stop this download and stop looking for another copy."
+            detail="Cancel this download without searching for a replacement."
             run={() => cancel.mutateAsync('stop')}
           />
         </Row>
@@ -166,11 +171,7 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
         </Muted>
         {x.title && <TitleLink item={x.title} />}
         <Row>
-          {x.can_file && (
-            <Button variant="primary" onClick={() => save.mutate({ do: 'file' })}>
-              Import file
-            </Button>
-          )}
+          {x.can_file && <Button onClick={() => save.mutate({ do: 'file' })}>Import file</Button>}
           <Modal title="Match download" trigger={<Button>Match manually</Button>}>
             <SearchTitles initial={x.guess ?? x.title?.title} choose={set} />
             {found && !found.id && <Notice>Add this title to the library first.</Notice>}
@@ -185,6 +186,8 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
                       </Button>
                     ) : (
                       <UnitsPicker
+                        key={t.id}
+                        inline
                         action="Import episodes"
                         items={names(t)}
                         onSave={(units) => save.mutateAsync({ do: 'file', units })}
@@ -222,11 +225,10 @@ function Suggestions() {
               <Panel key={x.id}>
                 <Stack>
                   <TitleLink item={x.title} />
-                  <Text>
-                    {x.label} {x.said}
-                  </Text>
+                  <Text>{[x.label, x.said].filter(Boolean).join(' · ')}</Text>
                   <Muted>
-                    {x.now.resolution} · {bytes(x.now.bytes)} → {x.then.resolution} · {bytes(x.then.bytes)}
+                    Current {resolution(x.now.resolution)} ({bytes(x.now.bytes)}) · Replacement{' '}
+                    {resolution(x.then.resolution)} ({bytes(x.then.bytes)})
                   </Muted>
                   <Text>{x.then.name}</Text>
                   <Row>
@@ -260,18 +262,21 @@ function History() {
           <List>
             {pages
               .flatMap((p) => p.news)
-              .map((x) => (
-                <Stack key={x.id} gap="xs">
-                  {x.title ? (
-                    <Link to="/title/$id" params={{ id: String(x.title) }}>
-                      {x.said}
-                    </Link>
-                  ) : (
+              .map((x) => {
+                const content = (
+                  <Stack key={x.id} gap="xs">
                     <Text>{x.said}</Text>
-                  )}
-                  <Muted>{date(x.at)}</Muted>
-                </Stack>
-              ))}
+                    <Muted>{date(x.at)}</Muted>
+                  </Stack>
+                )
+                return x.title ? (
+                  <Link key={x.id} to="/title/$id" params={{ id: String(x.title) }}>
+                    {content}
+                  </Link>
+                ) : (
+                  content
+                )
+              })}
           </List>
           {!pages[0]?.news.length && <Empty title="No recent activity" />}
           <More query={q} />
