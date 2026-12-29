@@ -1,0 +1,31 @@
+namespace store
+
+/// Identifiers from the same source snapshot, never a source title ID mistaken for a local one.
+pub struct ImportedEvent {
+    source: str
+    external_id: str
+    item: u64
+    kind: arrtery.Kind
+    ids: Vec<arrtery.Pair>
+    event: Event
+}
+
+// All identifiers with local matches must agree. A title with a different value for the same key is ambiguous.
+fn history_title(mut tx: native.Tx, row: ImportedEvent) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    let found = titled_by(mut tx, row.kind, row.ids)? ?? { return .None }
+    for p in row.ids {
+        if tx.value<u64>(sql"SELECT EXISTS(SELECT 1 FROM ident i JOIN title t ON t.id = i.title WHERE t.kind = ${kind_word(row.kind)}
+            AND i.key = ${p.key} AND ((i.title = ${found.n} AND i.value <> ${p.value}) OR (i.title <> ${found.n} AND i.value = ${p.value})))")? != 0 { return .None }
+    }
+    tx.column<u64>(sql"SELECT id FROM title WHERE id = ${found.n} AND removed IS NULL")?.get_cloned(0)
+}
+
+fn import_activity(mut tx: native.Tx, rows: Vec<ImportedEvent>) needs { native.Db } fails { native.DbError } {
+    let matches: Map<str, Option<u64>> = Map.new()
+    for row in rows {
+        let key = "${row.source}:${row.item}"
+        if !matches.contains(key) { matches.insert(key.clone(), history_title(mut tx, row)?) }
+        let title = matches.lookup(key) ?? .None
+        let _ = import_event(mut tx, row.source, row.external_id, Event { title, ..row.event.clone() })?
+    }
+}

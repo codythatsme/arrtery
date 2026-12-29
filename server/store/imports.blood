@@ -74,7 +74,7 @@ pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { nativ
 }
 
 /// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
-pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, activity: Vec<ImportedEvent> = []) -> Option<u64> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'setup' AND value = 'done'")? > 0 { return .None }
         for r in roots {
@@ -124,6 +124,7 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
             let settings = std.json.encode(link.settings)
             tx.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT ${link.part}, ${link.name}, $settings, coalesce(max(place), 0) + 1, $now FROM connection")?
         }
+        import_activity(mut tx, activity)?
         .Some(skipped)
     }?
 }
