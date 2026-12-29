@@ -86,8 +86,14 @@ fn inspect_activity(p: Proposal, mut out: Impact) -> bool needs { ReviewServices
                 return console.yes(p.input,"go_on")
             }
             let q = find_for_review(known,"questions",p.target)?
-            effect(mut out,"answer",q)
             let kind = console.text(q,"kind")
+            // Other files in this download can settle independently. The
+            // selected file, title and units matter, the other choices do not.
+            let affected = console.omit(q,["could_be"])
+            let title = console.at(q,"title")
+            if !title.is_null() { affected = console.put(affected,"title",console.select(title,["id","kind","title","year"])) }
+            if kind is "episode" | "name" { affected = console.put(affected,"choice",p.input) }
+            effect(mut out,"answer",affected)
             if kind is "downloads" | "files" {
                 if !console.at(p.input,"removed").is_bool() { fail bad("removed","Choose whether to download again.") }
             } else if kind == "password" {
@@ -102,9 +108,6 @@ fn inspect_activity(p: Proposal, mut out: Impact) -> bool needs { ReviewServices
             return console.yes(p.input,"removed") || console.yes(p.input,"go_on")
         }
         _ => fail bad("operation","This action has no preview.")
-    }
-    if DryRun.only() && !(p.operation is "POST untracked-downloads/:id") {
-        fail ApiError { status:409, code:"dry_run", said:"Dry run blocks this action." }
     }
     true
 }

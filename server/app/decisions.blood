@@ -20,8 +20,8 @@ struct Decision {
 struct Decisions { pending: Vec<Decision> = [], writing: Vec<str> = [] }
 
 shareable service Edits {
-    fn enter(key: str) -> bool
-    fn leave(key: str)
+    fn enter(keys: Vec<str>) -> bool
+    fn leave(keys: Vec<str>)
     fn remember(d: Decision, now: u64)
     fn tested(id: str, who: str, now: u64) -> Option<Tested>
     fn consume(id: str, who: str, binding: str, now: u64) -> bool
@@ -32,19 +32,23 @@ shareable service Edits {
 fn fresh_decisions() -> std.sync.Mutex<Decisions> { std.sync.Mutex.new(Decisions {}) }
 fn end_decisions(move slots: std.sync.Mutex<Decisions>) { let _ = std.sync.Mutex.into_inner(move slots) }
 
+fn overlapping(a: str, b: str) -> bool {
+    a == b || (a == "titles" && b.starts_with("title/")) || (b == "titles" && a.starts_with("title/"))
+}
+
 layer Edits.Kept: Edits {
     let slots: std.sync.Mutex<Decisions> = fresh_decisions()
     defer end_decisions(move slots)
-    fn enter(key: str) -> bool {
-        if key == "" { return true }
+    fn enter(keys: Vec<str>) -> bool {
+        if keys.is_empty() { return true }
         slots.with { mut s =>
-            let free = !s.writing.contains(key)
-            if free { s.writing.push(key.clone()) }
+            let free = !keys.any({ a => s.writing.any({ b => overlapping(a,b) }) })
+            if free { s.writing.append_cloned(keys) }
             free
         }
     }
-    fn leave(key: str) {
-        if key != "" { slots.with { mut s => { s.writing.retain({ k => k != key }) } } }
+    fn leave(keys: Vec<str>) {
+        if !keys.is_empty() { slots.with { mut s => { s.writing.retain({ k => !keys.contains(k) }) } } }
     }
     fn remember(d: Decision, now: u64) {
         slots.with { mut s =>

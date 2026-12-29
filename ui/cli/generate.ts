@@ -581,6 +581,8 @@ const reviewable = [
   ),
 ]
 const selected = new Set<string>([
+  // These actions can change other resources with an active edit.
+  ...(['POST tags', 'POST requests/:id'] satisfies Write[]),
   ...reviewable,
   ...forms.keys(),
   ...Array.from(forms.values(), (key) => 'GET ' + key),
