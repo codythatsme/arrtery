@@ -967,6 +967,17 @@ export const ImportPreview = z.object({
   profiles: z.array(ImportProfile),
   links: z.array(ImportLink),
   omissions: z.array(ImportOmission),
+  blocks: z.array(
+    z.object({
+      title: z.number(),
+      release: z.string(),
+      reason: z.string(),
+      at: z.number().nullable(),
+      way: z.string(),
+      site: z.string(),
+    }),
+  ),
+  block_notice: z.string(),
   conflicts: z.number(),
 })
 export type ImportPreview = z.infer<typeof ImportPreview>

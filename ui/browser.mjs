@@ -620,6 +620,28 @@ async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, p
   await shoot(prefix + '-cancel-release')
 }
 
+async function reviewBlockImport({ create, page, fill, button, see, shoot }, prefix) {
+  await create()
+  const open = () => page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+  await open()
+  const preview = page.getByLabel(/Preview blocked releases/)
+  assert.equal(await preview.isChecked(), false)
+  await preview.check()
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await button('Read preview')
+  await see('Sonarr preview')
+  await page.getByText('Blocked releases · 0 of 2 selected').click()
+  const release = page.getByLabel(/Harbour.Lights.S04E03/)
+  await release.check()
+  await page.getByLabel('Filter blocked releases').evaluate((e) => e.scrollIntoView({ block: 'center' }))
+  await shoot(prefix + '-import-blocks')
+  await page.reload()
+  await open()
+  await page.getByText('Blocked releases · 1 of 2 selected').click()
+  assert.ok(await release.isChecked())
+}
+
 async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await shoot('setup-owner')
   await create()
@@ -728,6 +750,8 @@ try {
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme
             await visit(prefix, (p) => capture(p, prefix), { viewport, colorScheme })
+            if (name === 'blocklist')
+              await visit(prefix, (p) => reviewBlockImport(p, prefix), { fresh: true, viewport, colorScheme })
           }
       } else {
         assert.ok(Object.hasOwn(examplesOnly, name), name)

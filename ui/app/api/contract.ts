@@ -25,13 +25,20 @@ export const importChoice = z.object({
   paused: ids,
   stop_future: ids,
   relaxed: ids,
+  blocks: ids,
   links: z.array(z.object({ index: z.number(), address: text, key: text, folder: text })),
 })
 export type ImportChoice = z.infer<typeof importChoice>
 export const application = z.enum(['sonarr', 'radarr', 'prowlarr'])
 const preview = z.discriminatedUnion('action', [
   z.object({ action: z.literal('find'), app: application, address: text.optional() }),
-  z.object({ action: z.literal('read'), app: application, address: text, key: text }),
+  z.object({
+    action: z.literal('read'),
+    app: application,
+    address: text,
+    key: text,
+    blocklist: flag.optional(),
+  }),
   z.object({ action: z.literal('poll'), ticket: text }),
   z.object({ action: z.literal('discard'), ticket: text.optional() }),
   z.object({ action: z.literal('apply'), choices: z.array(importChoice) }),

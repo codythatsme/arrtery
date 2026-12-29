@@ -30,7 +30,7 @@ layer Imports.Kept: Imports {
             let active = false
             for x in mut all {
                 if x.ticket == ticket && x.expires > now {
-                    x.data.preview.message = "Reading title ${count + 1} of $total"
+                    x.data.preview.message = if total == 0 { "Reading blocked releases, page ${count + 1}" } else { "Reading title ${count + 1} of $total" }
                     active = true
                 }
             }
@@ -76,6 +76,7 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
 
 @derive(std.Json) struct ImportInput {
     action: str
+    blocklist: Option<bool>
     app: Option<str>
     address: Option<str>
     key: Option<str>
@@ -93,6 +94,7 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
     paused: Vec<u64>
     stop_future: Vec<u64>
     relaxed: Vec<u64>
+    blocks: Vec<u64>
     links: Vec<UseLink>
 }
 @derive(std.Json) struct UseLink { index: u64, address: str, key: str, folder: str }
@@ -127,7 +129,7 @@ fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Chan
     }
     let next = random_text(18)?
     Imports.begin(next, session, app, Now.running())
-    let source = SourceApp { app, address, key: if find { "" } else { key } }
+    let source = SourceApp { app, address, blocklist: input.blocklist ?? false, key: if find { "" } else { key } }
     if queue.try_send(ImportJob { ticket: next.clone(), source, find }) is .Err(_) {
         Imports.discard(next, session)
         fail bad("", "Another preview is running. Try again shortly.")
@@ -147,6 +149,7 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
         let slot = preview_of(choice.ticket, session)?
         if slot.data.preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
         apps.push(slot.app.clone())
+        let blocks = chosen_blocks(choice, slot)?
         if !choice.root.is_empty() {
             if !slot.data.preview.roots.contains(choice.root) { fail bad("root", "Choose the original folder.") }
             let kind = if slot.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
@@ -155,6 +158,7 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
                 let row = slot.data.preview.titles.get_view(i) ?? continue
                 if row.root != choice.root { continue }
                 let t = slot.data.shows.get_cloned(i) ?? continue
+                t.blocks = blocks.get_cloned(i) ?? []
                 if !choice.tracking { t.selection = .None }
                 else if t.selection is .Some(s) {
                     let on = row.monitored && !choice.paused.contains(row.id)
@@ -204,6 +208,6 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
     Imports.discard("", session)
     LibrarySignals.wake(.Reader)
     LibrarySignals.wake(.Painter)
-    ChangeFeed.changed(["state", "connections", "titles", "tags", "requests", "overview", "quality"])
+    ChangeFeed.changed(["state", "connections", "titles", "tags", "blocklist", "requests", "overview", "quality"])
     answer(ImportPreview { state: "applied", conflicts: skipped })
 }

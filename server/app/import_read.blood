@@ -12,6 +12,8 @@ namespace app
     links: Vec<ImportLink> = []
     omissions: Vec<ImportOmission> = []
     conflicts: u64 = 0
+    blocks: Vec<ImportBlock> = []
+    block_notice: str = ""
 }
 @derive(std.Json) struct ImportProfile { id: u64, details: Vec<str> = [] }
 @derive(std.Json) struct ImportOmission { kind: str, reason: str, names: Vec<str> }
@@ -73,7 +75,7 @@ fn ImportSummary.warn(mut row: ImportSummary, reason: str) -> () {
     if !row.warnings.contains(reason) { row.warnings.push(reason.clone()) }
 }
 
-struct SourceApp { app: str, address: str, key: str }
+struct SourceApp { app: str, address: str, key: str, blocklist: bool = false }
 fn source_address(input: str) -> Option<str> {
     let a = arrtery.address(input, "")
     if input.contains("?") || input.contains("#") || a.contains("@") || a.contains("\\") || a.contains(" ") || !one_line(a) || a.len() > 500 { return .None }
@@ -81,16 +83,20 @@ fn source_address(input: str) -> Option<str> {
     let host = arrtery.cut(a, ((a.find("://") ?? 0) + 3), a.len()).split("/").get_cloned(0)?
     if host.is_empty() || host.starts_with(":") { .None } else { .Some(a) }
 }
-fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
+fn SourceApp.response(s: SourceApp, path: str, most: u64) -> Vec<u8> needs { arrtery.Web } fails { ApiError } {
     let version = if s.app == "prowlarr" { "v1" } else { "v3" }
     let r = arrtery.Web.send(arrtery.WebRequest {
-        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: 67_108_864
+        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most
         headers: [arrtery.Pair { key: "X-Api-Key", value: s.key.clone() }]
     }) catch { _ => fail bad("address", "Could not reach the app. Check its address and port.") }
     if r.status == 401 || r.status == 403 { fail bad("key", "Access denied. Check the API key under Settings, General.") }
     if r.status >= 300 && r.status < 400 { fail bad("address", "The app redirected the request. Enter its final address.") }
     if r.status != 200 { fail bad("address", "Could not read $path (HTTP ${r.status}). Check the app address.") }
-    std.json.decode_bytes<Vec<std.json.Value>>(r.body) catch { _ => fail bad("address", "Unexpected answer. Check the app and its base path.") }
+    let arrtery.WebResponse { body, .. } = move r
+    body
+}
+fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
+    std.json.decode_bytes<Vec<std.json.Value>>(s.response(path, 67_108_864)?) catch { _ => fail bad("address", "Unexpected answer. Check the app and its base path.") }
 }
 
 fn field_text(v: std.json.Value, key: str) -> str {
@@ -493,6 +499,7 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
     let count = 0u64
     let total = 0u64
     let seen: Map<u64, bool> = Map.new()
+    let index = BlockIndex {}
     for v in titles {
         let id = field_n(v, "id")
         if id == 0 || seen.contains(id) { fail bad("address", "Incomplete library. Try connecting again.") }
@@ -502,8 +509,23 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         total += episodes.len()
         if total > 250_000 { fail bad("address", "Too many episodes to import in one pass.") }
         out.add_title(v, episodes, profiles, kind, now, s.key, labels)?
+        if s.blocklist && kind == .Show { index.index_episodes(id, episodes) }
         count += 1
     }
     out.clients(s.read("downloadclient")?, s.key)
+    if s.blocklist {
+        index.index_titles(out)
+        let review = match (try read_blocks(s, ticket, out, index)) {
+            .Ok(r) => r.clone()
+            .Err(e) => { out.preview.block_notice = e.said.clone(); return out }
+        }
+        let notes: Vec<str> = []
+        if review.duplicates == 1 { notes.push("1 duplicate entry combined") }
+        else if review.duplicates > 1 { notes.push("${review.duplicates} duplicate entries combined") }
+        for why in review.skipped.keys_view() { notes.push("$why · ${review.skipped.get_cloned(why) ?? 0} skipped") }
+        if review.rows.is_empty() && notes.is_empty() { notes.push("No blocked releases found.") }
+        out.preview.blocks = review.rows.clone()
+        out.preview.block_notice = std.text.join(notes, ". ")
+    }
     out
 }
