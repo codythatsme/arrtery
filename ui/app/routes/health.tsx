@@ -1,6 +1,6 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { useRead } from '../api/client'
-import { Page, Data, Panel, Section, Row, Muted, Badge, Button, Notice, Stack } from '../design'
+import { Link, Page, Data, Panel, Section, Row, Muted, Badge, Button, Notice, Stack } from '../design'
 import { date, bytes } from '../features/media'
 export const Route = createFileRoute('/health')({ component: Health })
 function Health() {

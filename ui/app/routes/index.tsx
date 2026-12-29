@@ -1,7 +1,8 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { Film, Tv, HardDrive, Clock3, ChevronRight, Pause, Play } from 'lucide-react'
+import { createFileRoute } from '@tanstack/react-router'
+import { Film, Tv, HardDrive, Clock3, ChevronRight, Pause, Play } from '../design/icons'
 import { useRead } from '../api/client'
 import {
+  Link,
   Page,
   Section,
   Panel,

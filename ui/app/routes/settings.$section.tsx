@@ -1,5 +1,5 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { Button, Page, Panel, Empty } from '../design'
+import { createFileRoute } from '@tanstack/react-router'
+import { Link, Button, Page, Panel, Empty } from '../design'
 import { settings } from '../features/settings'
 export const Route = createFileRoute('/settings/$section')({ component: Preference })
 function Preference() {

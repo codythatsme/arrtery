@@ -1,6 +1,6 @@
 import { createRootRoute, HeadContent, Scripts, Outlet, ClientOnly } from '@tanstack/react-router'
 import { Gate } from '../features/shell'
-import { Empty, Button, Startup } from '../design'
+import { Link, Empty, Button, Startup } from '../design'
 import styles from '../design/styles.css?url'
 import icon from '../../../assets/icon.svg?url'
 import touch from '../../../assets/icon-180.png?url'
@@ -41,7 +41,7 @@ export const Route = createRootRoute({
   notFoundComponent: () => (
     <Empty title="Page not found">
       <Button asChild>
-        <a href="#/">Go home</a>
+        <Link to="/">Go home</Link>
       </Button>
     </Empty>
   ),

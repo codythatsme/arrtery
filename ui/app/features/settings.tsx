@@ -24,7 +24,7 @@ import {
   KeyRound,
   Lock,
   Info,
-} from 'lucide-react'
+} from '../design/icons'
 
 function Advanced() {
   const q = useRead('advanced')

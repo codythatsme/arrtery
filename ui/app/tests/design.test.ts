@@ -6,11 +6,14 @@ const app = new URL('../', import.meta.url)
 test('screens compose the design system without native controls, custom styles or primitive imports', () => {
   for (const folder of ['routes', 'features']) {
     for (const file of readdirSync(new URL(folder + '/', app), { recursive: true, encoding: 'utf8' })) {
-      if (!file.endsWith('.tsx') || file === '__root.tsx') continue
-      const source = readFileSync(new URL(folder + '/' + file, app), 'utf8')
+      if (!file.endsWith('.tsx')) continue
+      const source = readFileSync(new URL(folder + '/' + file, app), 'utf8').replace(
+        /<\/?(?:html|head|body|noscript)\b/g,
+        '',
+      )
       assert.doesNotMatch(
         source,
-        /(?:^|[\s(>])<[a-z][\w-]*[\s/>]|\b(?:style|className)\s*=|@radix-ui|\.css['"]/,
+        /(?:^|[\s(>])<[a-z][\w-]*[\s/>]|\b(?:style|className)\s*=|@radix-ui|lucide-react|import [^}]*\bLink\b[^}]*} from '@tanstack|\.css['"]/,
         file,
       )
     }

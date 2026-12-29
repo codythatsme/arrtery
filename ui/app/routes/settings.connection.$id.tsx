@@ -1,6 +1,6 @@
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useRead } from '../api/client'
-import { Button, Data, Empty, Page, Panel } from '../design'
+import { Link, Button, Data, Empty, Page, Panel } from '../design'
 import { ConnectionForm } from '../features/connections'
 
 export const Route = createFileRoute('/settings/connection/$id')({ component: ConnectionSettings })

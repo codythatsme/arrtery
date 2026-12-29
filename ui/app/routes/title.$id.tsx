@@ -1,8 +1,9 @@
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useRead, useWrite, send, useAction } from '../api/client'
 import type { TitleDetail, Choice } from '../api/schema'
 import {
+  Link,
   Button,
   Data,
   Grid,

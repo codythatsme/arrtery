@@ -1,7 +1,21 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { usePages, useDebounced } from '../api/client'
-import { Button, Data, Empty, Field, Grid, More, Muted, Notice, Page, Row, Select, Stack } from '../design'
+import {
+  Link,
+  Button,
+  Data,
+  Empty,
+  Field,
+  Grid,
+  More,
+  Muted,
+  Notice,
+  Page,
+  Row,
+  Select,
+  Stack,
+} from '../design'
 import { Cover, StatusTag, statuses } from '../features/media'
 export const Route = createFileRoute('/library')({ component: Library })
 function Library() {

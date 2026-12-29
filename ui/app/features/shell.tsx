@@ -10,7 +10,7 @@ import {
   ScanSearch,
   MessageCircleQuestion,
   LogOut,
-} from 'lucide-react'
+} from '../design/icons'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Data,

@@ -1,5 +1,5 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { Page, Grid, Panel, Stack, Text, Muted, Row } from '../design'
+import { createFileRoute } from '@tanstack/react-router'
+import { Link, Page, Grid, Panel, Stack, Text, Muted, Row } from '../design'
 import { settings } from '../features/settings'
 export const Route = createFileRoute('/settings/')({ component: Settings })
 function Settings() {
