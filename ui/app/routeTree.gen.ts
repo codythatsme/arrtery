@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AddRouteImport } from './routes/add'
+import { Route as DesignSystemRouteImport } from './routes/design-system'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as QuestionsRouteImport } from './routes/questions'
@@ -37,6 +38,11 @@ const ActivityRoute = ActivityRouteImport.update({
 const AddRoute = AddRouteImport.update({
   id: '/add',
   path: '/add',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DesignSystemRoute = DesignSystemRouteImport.update({
+  id: '/design-system',
+  path: '/design-system',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HealthRoute = HealthRouteImport.update({
@@ -99,6 +105,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/add': typeof AddRoute
+  '/design-system': typeof DesignSystemRoute
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
   '/questions': typeof QuestionsRoute
@@ -115,6 +122,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/add': typeof AddRoute
+  '/design-system': typeof DesignSystemRoute
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
   '/questions': typeof QuestionsRoute
@@ -132,6 +140,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/add': typeof AddRoute
+  '/design-system': typeof DesignSystemRoute
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
   '/questions': typeof QuestionsRoute
@@ -150,6 +159,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/add'
+    | '/design-system'
     | '/health'
     | '/library'
     | '/questions'
@@ -166,6 +176,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/add'
+    | '/design-system'
     | '/health'
     | '/library'
     | '/questions'
@@ -182,6 +193,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/add'
+    | '/design-system'
     | '/health'
     | '/library'
     | '/questions'
@@ -199,6 +211,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActivityRoute: typeof ActivityRoute
   AddRoute: typeof AddRoute
+  DesignSystemRoute: typeof DesignSystemRoute
   HealthRoute: typeof HealthRoute
   LibraryRoute: typeof LibraryRoute
   QuestionsRoute: typeof QuestionsRoute
@@ -233,6 +246,13 @@ declare module '@tanstack/react-router' {
       path: '/add'
       fullPath: '/add'
       preLoaderRoute: typeof AddRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/design-system': {
+      id: '/design-system'
+      path: '/design-system'
+      fullPath: '/design-system'
+      preLoaderRoute: typeof DesignSystemRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/health': {
@@ -319,6 +339,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActivityRoute: ActivityRoute,
   AddRoute: AddRoute,
+  DesignSystemRoute: DesignSystemRoute,
   HealthRoute: HealthRoute,
   LibraryRoute: LibraryRoute,
   QuestionsRoute: QuestionsRoute,
