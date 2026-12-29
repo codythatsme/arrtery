@@ -89,6 +89,7 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
     tracking: bool
     upcoming: bool
     quality: bool
+    naming: bool
     missing: Vec<u64>
     paused: Vec<u64>
     stop_future: Vec<u64>
@@ -142,11 +143,18 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
     let links: Vec<store.ImportConnection> = []
     let roots: Vec<arrtery.Pair> = []
     let apps: Vec<str> = []
+    let names = store.ImportedNames {}
     let q = store.quality()?
     for choice in choices {
         let slot = preview_of(choice.ticket, session)?
         if slot.data.preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
         apps.push(slot.app.clone())
+        if choice.naming {
+            let .Some(p) = slot.data.preview.naming else { fail bad("naming", "Read the naming preview again.") }
+            if slot.app == "radarr" && p.films.is_some() { names.films = p.films.clone() }
+            else if slot.app == "sonarr" && p.series.is_some() { names.series = p.series.clone() }
+            else { fail bad("naming", "No supported file names in this preview. Turn off naming and try again.") }
+        }
         if !choice.root.is_empty() {
             if !slot.data.preview.roots.contains(choice.root) { fail bad("root", "Choose the original folder.") }
             let kind = if slot.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
@@ -200,10 +208,10 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
             links.push(link)
         }
     }
-    let skipped = store.import_setup(titles, links, roots, Now.seconds())? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
+    let skipped = store.import_setup(titles, links, roots, Now.seconds(), names)? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
     Imports.discard("", session)
     LibrarySignals.wake(.Reader)
     LibrarySignals.wake(.Painter)
-    ChangeFeed.changed(["state", "connections", "titles", "tags", "requests", "overview", "quality"])
+    ChangeFeed.changed(["state", "connections", "titles", "tags", "requests", "overview", "quality", "naming"])
     answer(ImportPreview { state: "applied", conflicts: skipped })
 }

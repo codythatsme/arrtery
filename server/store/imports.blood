@@ -74,14 +74,14 @@ pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { nativ
 }
 
 /// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
-pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, names: ImportedNames = ImportedNames {}) -> Option<u64> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'setup' AND value = 'done'")? > 0 { return .None }
         for r in roots {
             if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${r.key} AND path = ${r.value}")? == 0 { return .None }
         }
         set_within(mut tx, "only look", "yes")?
-        let skipped = 0u64
+        let skipped = import_names(mut tx, names)?
         let ids: Vec<u64> = []
         for row in titles {
             let n = row.name

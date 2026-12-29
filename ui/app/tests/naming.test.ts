@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { FileNaming } from '../api/schema.ts'
+import { FileNaming, ImportPreview } from '../api/schema.ts'
 import { defaults, filmPath, episodePath } from '../features/naming-examples.ts'
 
 const fixture = (file: string) =>
@@ -26,5 +26,28 @@ test('file naming resets to the API defaults and shows the paths used for filing
   assert.equal(
     FileNaming.safeParse({ ...names, films: { ...names.films, folder: '../other' } }).success,
     false,
+  )
+})
+
+test('file naming uses the same examples during import and editing', () => {
+  const names = ImportPreview.parse(fixture('import.json')).naming!.series!
+  assert.equal(
+    episodePath(names, 'special'),
+    'Harbour Lights/Specials/Harbour Lights - S00E01 - First Light.mkv',
+  )
+  const flat = {
+    ...names,
+    prefix: 'none',
+    episode_title: false,
+    multi: 'repeat',
+    resolution: true,
+    separator: 'dot',
+    season: 'none',
+  } as const
+  assert.equal(episodePath(flat, 'double'), 'Harbour Lights/S01E02E03.1080p.mkv')
+  assert.equal(episodePath(flat, 'special'), 'Harbour Lights/S00E01.1080p.mkv')
+  assert.equal(
+    filmPath({ ...defaults.films, folder: 'tmdb', resolution: false, year: false, separator: 'dot' }),
+    'Paper Lanterns (2024) {tmdb-900044}/Paper.Lanterns.mkv',
   )
 })

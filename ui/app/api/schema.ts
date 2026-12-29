@@ -967,6 +967,14 @@ export const ImportPreview = z.object({
   roots: z.array(z.string()),
   titles: z.array(ImportSummary),
   profiles: z.array(ImportProfile),
+  naming: z
+    .object({
+      films: FilmNames.nullable(),
+      series: SeriesNames.nullable(),
+      included: z.array(z.string()),
+      notes: z.array(z.string()),
+    })
+    .nullable(),
   links: z.array(ImportLink),
   omissions: z.array(ImportOmission),
   conflicts: z.number(),

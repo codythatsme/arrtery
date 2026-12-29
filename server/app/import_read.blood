@@ -9,6 +9,7 @@ namespace app
     roots: Vec<str> = []
     titles: Vec<ImportSummary> = []
     profiles: Vec<ImportProfile> = []
+    naming: Option<NamingPreview> = .None
     links: Vec<ImportLink> = []
     omissions: Vec<ImportOmission> = []
     conflicts: u64 = 0
@@ -82,15 +83,18 @@ fn source_address(input: str) -> Option<str> {
     if host.is_empty() || host.starts_with(":") { .None } else { .Some(a) }
 }
 fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
+    std.json.decode_bytes<Vec<std.json.Value>>(s.get(path, 67_108_864)?) catch { _ => fail bad("address", "Unexpected answer. Check the app and its base path.") }
+}
+fn SourceApp.get(s: SourceApp, path: str, most: u64) -> Vec<u8> needs { arrtery.Web } fails { ApiError } {
     let version = if s.app == "prowlarr" { "v1" } else { "v3" }
     let r = arrtery.Web.send(arrtery.WebRequest {
-        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: 67_108_864
+        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most
         headers: [arrtery.Pair { key: "X-Api-Key", value: s.key.clone() }]
     }) catch { _ => fail bad("address", "Could not reach the app. Check its address and port.") }
     if r.status == 401 || r.status == 403 { fail bad("key", "Access denied. Check the API key under Settings, General.") }
     if r.status >= 300 && r.status < 400 { fail bad("address", "The app redirected the request. Enter its final address.") }
     if r.status != 200 { fail bad("address", "Could not read $path (HTTP ${r.status}). Check the app address.") }
-    std.json.decode_bytes<Vec<std.json.Value>>(r.body) catch { _ => fail bad("address", "Unexpected answer. Check the app and its base path.") }
+    r.body
 }
 
 fn field_text(v: std.json.Value, key: str) -> str {
@@ -505,5 +509,8 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         count += 1
     }
     out.clients(s.read("downloadclient")?, s.key)
+    // One optional settings read for the whole library. A failed lookup must leave other choices available.
+    let config = s.get("config/naming", 65_536) ?? []
+    out.preview.naming = .Some(read_naming(kind, config, titles))
     out
 }
