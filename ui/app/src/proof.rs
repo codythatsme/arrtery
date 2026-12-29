@@ -786,6 +786,25 @@ pub fn scenes() -> Vec<Scene> {
             m.hand.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.folder.is_none()).map(|u| format!("folder-{}", u.id)).collect();
         }),
         Scene::new("library-missing", Route::Library).act(|m, _| m.sort_by(crate::api::asks::View::Missing)),
+        Scene::new("library-tags", Route::Library).act(|m, _| m.hand.turn("tags")),
+        Scene::new("library-tagged", Route::Library).with("GET /api/titles", {
+            let mut page = example("titles.json");
+            page["titles"].as_array_mut().unwrap().truncate(2);
+            page["here"] = 2.into();
+            page["total"] = 2.into();
+            page["next"] = serde_json::Value::Null;
+            Says::Body(200, page.to_string())
+        }).act(|m, _| m.filter_tag(Some(2))),
+        Scene::new("title-tags", Route::TitleTags(12)),
+        Scene::new("settings-tags", Route::Setting(Corner::Tags)),
+        Scene::new("settings-tag-edit", Route::Setting(Corner::Tags)).act(|m, _| {
+            m.desk.editing_tag = Some(2);
+            m.desk.tag = TextEdit::new("Friends");
+        }),
+        Scene::new("settings-tag-delete", Route::Setting(Corner::Tags)).act(|m, _| {
+            m.desk.editing_tag = Some(2);
+            m.desk.sure = Some("tag".into());
+        }),
         videos("videos", |_| ()).tall(1240.0, 1180.0),
         videos("videos-chosen", |_| ()).tall(1500.0, 1300.0).act(|m, _| {
             m.hand.said.insert(kitchen("S02E01 - A Word Before Dinner"), vec![2427]);

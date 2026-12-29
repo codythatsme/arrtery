@@ -454,6 +454,99 @@ fn who_is_watching_comes_with_the_event_itself() {
 }
 
 #[test]
+fn title_tags_only_change_on_save_and_new_names_are_added_once() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Title(12));
+    see(&rt, "Family · Weekend");
+    press_starting(&mut rt, "link", "Edit tags");
+    assert!(disabled(&rt, "Save tags"));
+    press(&mut rt, "checkbox", "Weekend");
+    press(&mut rt, "checkbox", "Rainy days");
+    for name in ["Meadow", "meadow"] {
+        type_into(&mut rt, "tag-name", name);
+        press(&mut rt, "button", "Add tag");
+    }
+    assert!(sent(&stage, Method::Put).is_empty());
+    assert!(sent(&stage, Method::Post).is_empty());
+    press(&mut rt, "button", "Save tags");
+    let asked = sent(&stage, Method::Put);
+    assert_eq!(asked[0].path, "/api/titles/12/tags");
+    assert_eq!(asked[0].body, Some(serde_json::json!({"tags":[2,3],"create":["Meadow"]})));
+    assert_eq!(rt.state.route, Route::Title(12));
+}
+
+#[test]
+fn editing_tags_keeps_other_changes_and_drops_deleted_tags() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::TitleTags(12));
+    press(&mut rt, "checkbox", "Weekend");
+    press(&mut rt, "checkbox", "Rainy days");
+    let mut list = example("tags.json");
+    list["tags"].as_array_mut().unwrap().remove(0);
+    list["tags"].as_array_mut().unwrap().push(serde_json::json!({"id":4,"name":"Road trips","titles":1}));
+    let mut title = example("title.json");
+    title["tags"] = serde_json::json!([{"id":4,"name":"Road trips"},{"id":1,"name":"Weekend"}]);
+    stage.say("GET /api/tags", Says::Body(200, list.to_string()));
+    stage.say("GET /api/titles/12", Says::Body(200, title.to_string()));
+    rt.update(|m, _| m.heard(changed(r#""tags""#)));
+    settle(&mut rt);
+    press(&mut rt, "button", "Save tags");
+    assert_eq!(sent(&stage, Method::Put)[0].body, Some(serde_json::json!({"tags":[3,4],"create":[]})));
+}
+
+#[test]
+fn tags_filter_the_library_and_clear_when_deleted_in_another_window() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Library);
+    press(&mut rt, "button", "Tags");
+    press(&mut rt, "button", "Family");
+    press(&mut rt, "radio", "Shows");
+    press(&mut rt, "radio", "Year");
+    rt.update(|m, _| {
+        m.search = TextEdit::new("Sea");
+        m.look_for();
+        m.find();
+    });
+    settle(&mut rt);
+    assert!(asked(&stage, "/api/titles?kind=show&words=Sea&tag=2&sort=year") > 0);
+    assert_eq!(asked(&stage, "/api/find?words=Sea&kind=show"), 0);
+    assert!(!sees(&rt, "Other titles"));
+    press_starting(&mut rt, "button", "Clear tag filter");
+    assert_eq!(rt.state.shelf.tag, None);
+    press(&mut rt, "button", "Tags");
+    press(&mut rt, "button", "Weekend");
+    stage.say("GET /api/tags", Says::Body(200, r#"{"tags":[]}"#.into()));
+    rt.update(|m, _| m.heard(changed(r#""tags""#)));
+    settle(&mut rt);
+    assert_eq!(rt.state.shelf.tag, None);
+    assert!(asked(&stage, "/api/titles?kind=show&words=Sea&sort=year") >= 2);
+}
+
+#[test]
+fn settings_tags_show_counts_and_ask_before_deleting() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Settings);
+    press_starting(&mut rt, "link", "Tags");
+    see(&rt, "2 titles");
+    type_into(&mut rt, "name", "Garden");
+    press(&mut rt, "button", "Create tag");
+    assert_eq!(sent(&stage, Method::Post)[0].body, Some(serde_json::json!({"name":"Garden"})));
+    press(&mut rt, "button", "Edit Family");
+    clear(&mut rt, "name");
+    type_into(&mut rt, "name", "Friends");
+    press(&mut rt, "button", "Save");
+    assert_eq!(sent(&stage, Method::Put)[0].path, "/api/tags/2");
+    assert_eq!(sent(&stage, Method::Put)[0].body, Some(serde_json::json!({"name":"Friends"})));
+    press(&mut rt, "button", "Edit Weekend");
+    press(&mut rt, "button", "Delete");
+    press(&mut rt, "button", "Cancel");
+    assert!(sent(&stage, Method::Delete).is_empty());
+    press(&mut rt, "button", "Delete");
+    press(&mut rt, "button", "Delete tag");
+    assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/tags/1");
+}
+
+#[test]
 fn a_failure_keeps_what_was_on_screen_and_says_so() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Library);
@@ -923,9 +1016,10 @@ fn import_screen(name: &str) -> Runtime<Model> {
 fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_folder_counts() {
     let mut rt = import_screen("import-library");
     see(&rt, "Importing");
-    see(&rt, "Not importing");
+    assert!(!sees(&rt, "Not importing"));
     see(&rt, "Harbour Lights");
     see(&rt, "Tags on 1 show");
+    see(&rt, "For filtering the library only");
     assert!(!sees(&rt, "downloader") && !sees(&rt, "blocklists"));
     press(&mut rt, "button", "Other settings left in Sonarr");
     see(&rt, "Excluded if configured");
@@ -933,13 +1027,19 @@ fn import_distinguishes_observed_omissions_from_other_settings_and_updates_the_f
     press(&mut rt, "button", "Other settings left in Sonarr");
     assert!(!sees(&rt, "blocklists"));
     press(&mut rt, "radio", "Skip tracking");
+    see(&rt, "Tags on 1 show");
+    see(&rt, "Not importing");
     see(&rt, "Tracking off");
     assert!(!sees(&rt, "1 tracked"));
     let mut rt = import_screen("import-exclusions");
+    see(&rt, "Tags on 2 films");
+    assert!(!sees(&rt, "Unavailable tags"));
     see(&rt, "2 tracked · 1 untracked");
     see(&rt, "2 films on file · 1 without a file");
     see(&rt, "1 film in other folders");
     press(&mut rt, "radio", "/archive");
+    see(&rt, "Unavailable tags on 1 film");
+    assert!(!sees(&rt, "Tags on 2 films"));
     see(&rt, "1 film from Radarr");
     see(&rt, "3 films in other folders");
     see(&rt, "1 tracked · 0 untracked");

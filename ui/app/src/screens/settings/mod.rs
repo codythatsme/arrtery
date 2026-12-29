@@ -6,6 +6,7 @@ mod address;
 mod connection;
 pub mod dry_run;
 pub mod people;
+mod tags;
 mod taste;
 mod upkeep;
 mod you;
@@ -26,6 +27,8 @@ use rune::{El, Icon, TextEdit, Tx, col, el, row, text};
 /// What somebody is changing in Settings, before it is kept.
 #[derive(Default)]
 pub struct Desk {
+    pub tag: TextEdit,
+    pub editing_tag: Option<u64>,
     /// They pressed something that cannot be taken back, and were asked whether they mean it. Which one.
     pub sure: Option<String>,
     pub advanced: Option<taste::Words>,
@@ -71,6 +74,7 @@ impl Model {
                 self.look_out_for_languages();
             }
             Corner::Advanced => self.load(asks::advanced(), |m| &mut m.advanced),
+            Corner::Tags => self.fetch_tags(),
             Corner::People => {
                 self.fetch_parts();
                 self.load(asks::connections(), |m| &mut m.connections);
@@ -244,6 +248,7 @@ pub fn corner(m: &Model, l: &Theme, now: i64, corner: Corner) -> El {
             skip: None,
         },
         Corner::Languages => taste::languages(m, l),
+        Corner::Tags => tags::view(m, l),
         Corner::Advanced => taste::advanced(m, l),
         Corner::People => people::view(m, l),
         Corner::Password => you::password(m, l),
@@ -649,6 +654,7 @@ fn rest(m: &Model, l: &Theme, all: &[Piece], now: i64) -> El {
     let version = version + &newer;
     let backups = m.health.value.as_ref().map(|h| &h.backups);
     let you = vec![
+        Line { to: Corner::Tags, name: "Tags".into(), second: "Organise your library".into(), problem: None },
         Line { to: Corner::Password, name: "Password".into(), second: named, problem: None },
         Line { to: Corner::Keys, name: "API keys".into(), second: keys, problem: None },
         Line {

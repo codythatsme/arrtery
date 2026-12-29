@@ -40,6 +40,11 @@ pub fn tend_library(development: bool, home: str) needs { native.Db, DryRun, nat
 }
 
 fn library_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Get, "/api/tags", TAGS, SHORT)?
+    b.add_with_plan(.Post, "/api/tags", CREATE_TAG, SHORT)?
+    b.add_with_plan(.Put, "/api/tags/{id}", RENAME_TAG, SHORT)?
+    b.add_with_plan(.Delete, "/api/tags/{id}", DELETE_TAG, SHORT)?
+    b.add_with_plan(.Put, "/api/titles/{id}/tags", TITLE_TAGS, SHORT)?
     b.add_with_plan(.Get, "/api/titles", TITLES, SHORT)?
     b.add_with_plan(.Post, "/api/titles", ASK_FOR, SHORT)?
     b.add_with_plan(.Get, "/api/titles/{id}", TITLE, SHORT)?
@@ -61,6 +66,9 @@ fn library_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 /// `.None`: that address is not one of ours.
 fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, DryRun, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Roots, DownloaderStates, OfferCache, ChangeFeed, Now, std.sys.Fs } fails { native.DbError, ApiError } {
     match route {
+        TAGS => .Some(answer(TagsSaid { tags: store.tags()? }))
+        CREATE_TAG | RENAME_TAG | DELETE_TAG => .Some(edit_tag(route, req)?)
+        TITLE_TAGS => .Some(title_tags(req)?)
         TITLES => .Some(titles(req)?)
         TITLE => .Some(title(id_in(req)?)?)
         ASK_FOR => .Some(ask_for(req)?)
@@ -120,7 +128,12 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.TitleSumm
     // Whatever is asked for and not here yet, however far it is.
     let missing = status == "missing"
     let is: Option<core.Is> = if status == "" || missing { .None } else { .Some(core.Is.from_text(status) ?? { fail bad("status", "Unknown status “$status”") }) }
-    let all = store.cards(kind, q.lookup("words") ?? "", sort)?
+    let tag: Option<u64> = .None
+    if q.lookup("tag") is .Some(value) && value != "" {
+        tag = number_from(value)
+        if (tag ?? 0) == 0 { fail bad("tag", "Choose a tag from the list.") }
+    }
+    let all = store.cards(kind, q.lookup("words") ?? "", sort, tag)?
     let known: Map<u64, store.TitleSummary> = Map.new()
     if is is .Some(i) {
         known = title_summaries_of(all)?
@@ -155,6 +168,7 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.TitleSumm
     let next: Option<str> = if to < all.len() && to > from { .Some("${all[to - 1].id}-$to") } else { .None }
     let unknown: u64 = 0
     for r in store.roots()? {
+        if tag.is_some() { break }
         if kind is .Some(k) && store.root_of(k) != r.id { continue }
         let p = store.progress(r.id)?
         unknown += p.waiting + p.asked
@@ -204,7 +218,7 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, DryRun, Roots, Do
         id: id.n, kind: kind_said(f.title.name.kind), title: f.title.name.title.clone(), year: f.title.name.year, poster: poster_of(id.n, f.poster != ""), about: f.title.about.clone(), minutes: f.title.minutes, ended: f.title.ended
         ids: pairs_said(f.title.name.ids), status: s.is.text(), said: if s.is == .Here && s.here < s.units { some_text(s.said) } else { worth_saying(s.is, s.said) }, here: s.here + s.suspect, of: s.units, bytes
         monitor: if f.title.name.kind == .Show && f.title.selected && store.follows_import(id)? { "selected" } else { monitor_said(f.around.requests) }, asked_by: store.askers(id.n)?, quality: OwnQuality { resolution: resolution_said(.Some(q.resolution)), size: q.size.text(), own: f.title.choice.is_some(), allowed: f.title.allowed.clone(), hold: f.title.hold.clone() }, languages: OwnLanguages { subtitles: short.reads.languages.clone(), own: store.title_reads(id)? is .Some(_) }, unsure
-        folders: own_folders_said(f, store.videos_waiting(id)?, roots)?
+        tags: store.tags_of(id)?, folders: own_folders_said(f, store.videos_waiting(id)?, roots)?
         unit: if film { units.get_cloned(0) } else { .None }, seasons
     })
 }
@@ -455,7 +469,7 @@ fn not_it(req: http.Request) -> http.Response needs { native.Db, LibrarySignals,
     let hall = own_folders(f, store.videos_waiting(id)?)?.find({ h => a.path == "$top${h.path}" }) ?? { fail gone }
     let .Some(n) = store.something_else(id, root, hall.videos, "Marked as not ${core.with_year(f.title.name)}", Now.seconds())? else { fail gone }
     LibrarySignals.wake(.Reader)
-    ChangeFeed.changed(["titles", "title:${id.n}", "recognition", "overview", "news", "downloads", "requests"])
+    ChangeFeed.changed(["titles", "title:${id.n}", "tags", "recognition", "overview", "news", "downloads", "requests"])
     answer(TitleCreated { id: n })
 }
 
@@ -481,7 +495,7 @@ fn take_out(req: http.Request) -> http.Response needs { native.Db, DryRun, Roots
     let files = if n == 0 { "" } else { " · $n ${if n == 1 { "file" } else { "files" }} ${if how == "delete" { "deleted" } else { "kept" }}" }
     store.tell([core.News { at: Now.seconds(), what: .LetGo, said: "You removed ${f.title.name.title}$files" }])?
     LibrarySignals.wake(.Reader)
-    ChangeFeed.changed(["titles", "title:${id.n}", "overview", "recognition", "downloads", "requests"])
+    ChangeFeed.changed(["titles", "title:${id.n}", "tags", "overview", "recognition", "downloads", "requests"])
     done()
 }
 /// Only the very file we know. Somebody may have put another in its place.

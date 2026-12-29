@@ -21,6 +21,7 @@ pub fn view(m: &Model, l: &Theme, now: i64) -> El {
         }
         Some(t) => match m.route {
             Route::TitleQuality(_) => quality(m, l, t),
+            Route::TitleTags(_) => super::tags::assign(m, l, t),
             Route::TitleRemove(_) => remove(m, l, t),
             Route::TitleNotIt(_) => not_it(m, l, t),
             Route::Copies(_, unit) => copies(m, l, t, unit, now),

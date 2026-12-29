@@ -1238,7 +1238,8 @@ pub fn example(m: &mut Model, screen: Screen) {
                 t.profile_id = i as u64 + 1;
                 t.profile = ["Archive", "Compact", "HD", "Cinema"][i].into();
                 t.warnings.clear();
-                t.tagged = false;
+                t.tagged = i < 2;
+                t.skipped_tags = i == 3;
                 t
             })
             .collect();

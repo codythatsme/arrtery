@@ -34,6 +34,10 @@ pub struct Asking {
     pub language: Option<String>,
     /// The languages this one should have, while they choose.
     pub languages: Option<Vec<String>>,
+    /// Keep only the choices made here so other assignments can refresh while the editor is open.
+    pub tag_choices: std::collections::BTreeMap<u64, bool>,
+    pub new_tags: Vec<String>,
+    pub tag_name: rune::TextEdit,
 }
 
 impl Model {
@@ -72,7 +76,7 @@ const UNDER: f32 = 68.0;
 pub fn also(m: &Model, l: &Theme) -> Option<El> {
     let shown = &m.titles.value.as_ref()?.titles;
     let others: Vec<&Found> = m.finds.value.iter().flat_map(|f| &f.found).filter(|f| f.id.is_none()).collect();
-    if m.shelf.words.trim().is_empty() || shown.is_empty() || others.is_empty() {
+    if m.shelf.tag.is_some() || m.shelf.words.trim().is_empty() || shown.is_empty() || others.is_empty() {
         return None;
     }
     let mut names: Vec<String> = others.iter().take(3).map(|f| f.title.clone()).collect();
@@ -103,7 +107,7 @@ const OTHERS: &str = "Other titles";
 /// Below the library: everything else there is by those words.
 pub fn beyond(m: &Model, l: &Theme, columns: usize, w: f32, gap: f32) -> Option<El> {
     let words = m.shelf.words.trim();
-    if words.chars().count() < 2 {
+    if m.shelf.tag.is_some() || words.chars().count() < 2 {
         return None;
     }
     let mut out = col().key("beyond").w_full().gap(18.0);

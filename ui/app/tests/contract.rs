@@ -62,7 +62,9 @@ fn every_example_is_read_whole() {
             )
             | ("POST", ["units", _, "another"] | ["connections", "order"])
             | ("PUT", ["requesters", _])
-            | ("PUT", ["titles", _, "quality" | "languages"])
+            | ("POST", ["tags"])
+            | ("PUT", ["tags", _])
+            | ("PUT", ["titles", _, "quality" | "languages" | "tags"])
             | ("DELETE", _) => round::<Done>(file),
             ("PUT", ["owner"]) => round::<PasswordChanged>(file),
             (_, ["owner"]) => round::<Session>(file),
@@ -92,6 +94,7 @@ fn every_example_is_read_whole() {
             (_, ["backups"]) => round::<Backups>(file),
             (_, ["updates"]) => round::<Updates>(file),
             ("GET", ["titles"]) => round::<Titles>(file),
+            ("GET", ["tags"]) => round::<Tags>(file),
             ("GET", ["titles", _]) => round::<TitleDetail>(file),
             ("GET", ["downloads"]) => round::<Downloads>(file),
             ("GET", ["requests"]) => round::<Requests>(file),
@@ -242,6 +245,12 @@ fn every_question_is_asked_as_agreed() {
         asks::set_dry_run(true, false).raw,
         asks::set_dry_run(false, true).raw,
         asks::titles(&Default::default()).raw,
+        asks::tags().raw,
+        asks::create_tag("Weekend").raw,
+        asks::rename_tag(1, "Saturdays").raw,
+        asks::set_tags(12, &[1], &["Family".into()]).raw,
+        asks::titles(&asks::Shelf { tag: Some(1), ..Default::default() }).raw,
+        asks::delete_tag(1).raw,
         asks::titles(&asks::Shelf { view: asks::View::Newest, ..Default::default() }).raw,
         asks::titles(&asks::Shelf { view: asks::View::Missing, ..Default::default() }).raw,
         asks::title(12).raw,
