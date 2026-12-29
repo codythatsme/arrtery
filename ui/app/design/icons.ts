@@ -1,5 +1,6 @@
 export {
   ArrowUp,
+  Ban,
   Cable,
   CalendarDays,
   Check,

@@ -82,6 +82,7 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
 
 @derive(std.Json) struct ImportInput {
     action: str
+    blocklist: Option<bool>
     app: Option<str>
     address: Option<str>
     key: Option<str>
@@ -103,6 +104,7 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
     stop_future: Vec<u64>
     relaxed: Vec<u64>
     retention_days: Option<u64>
+    blocks: Vec<u64>
     links: Vec<UseLink>
     notifications: Vec<u64> = []
 }
@@ -138,7 +140,7 @@ fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Chan
     }
     let next = random_text(18)?
     Imports.begin(next, session, app, Now.running())
-    let source = SourceApp { app, address, key: if find { "" } else { key } }
+    let source = SourceApp { app, address, blocklist: input.blocklist ?? false, key: if find { "" } else { key } }
     let history = !find && source.app != "prowlarr" && input.history == .Some(true)
     if queue.try_send(ImportJob { ticket: next.clone(), source, find, history }) is .Err(_) {
         Imports.discard(next, session)
@@ -179,6 +181,7 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
             if Roots.seen(root, r.path) is .Some(x) && !x.there { fail check }
             retention.push(store.ImportRetention { root, days })
         }
+        let blocks = chosen_blocks(choice, slot)?
         if !choice.root.is_empty() {
             if !slot.data.preview.roots.contains(choice.root) { fail bad("root", "Choose the original folder.") }
             let kind = if slot.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
@@ -187,6 +190,7 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
                 let row = slot.data.preview.titles.get_view(i) ?? continue
                 if row.root != choice.root { continue }
                 let t = slot.data.shows.get_cloned(i) ?? continue
+                t.blocks = blocks.get_cloned(i) ?? []
                 if !choice.tracking { t.selection = .None }
                 else if t.selection is .Some(s) {
                     let on = row.monitored && !choice.paused.contains(row.id)
@@ -241,6 +245,6 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
     Imports.discard("", session)
     LibrarySignals.wake(.Reader)
     LibrarySignals.wake(.Painter)
-    ChangeFeed.changed(["state", "connections", "titles", "tags", "requests", "overview", "quality", "naming", "cleanup"])
+    ChangeFeed.changed(["state", "connections", "titles", "tags", "blocklist", "requests", "overview", "quality", "naming", "cleanup"])
     answer(ImportPreview { state: "applied", conflicts: skipped })
 }

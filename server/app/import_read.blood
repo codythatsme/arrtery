@@ -16,6 +16,8 @@ namespace app
     history: Option<HistoryPreview> = .None
     conflicts: u64 = 0
     retention: Option<ImportRetention> = .None
+    blocks: Vec<ImportBlock> = []
+    block_notice: str = ""
 }
 @derive(std.Json) struct ImportProfile { id: u64, details: Vec<str> = [] }
 @derive(std.Json) struct ImportOmission { kind: str, reason: str, names: Vec<str> }
@@ -79,7 +81,7 @@ fn ImportSummary.warn(mut row: ImportSummary, reason: str) -> () {
     if !row.warnings.contains(reason) { row.warnings.push(reason.clone()) }
 }
 
-struct SourceApp { app: str, address: str, key: str }
+struct SourceApp { app: str, address: str, key: str, blocklist: bool = false }
 fn source_address(input: str) -> Option<str> {
     let a = arrtery.address(input, "")
     if input.contains("?") || input.contains("#") || a.contains("@") || a.contains("\\") || a.contains(" ") || !one_line(a) || a.len() > 500 { return .None }
@@ -504,6 +506,7 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
     let count = 0u64
     let total = 0u64
     let seen: Map<u64, bool> = Map.new()
+    let index = BlockIndex {}
     for v in titles {
         let id = field_n(v, "id")
         if id == 0 || seen.contains(id) { fail bad("address", "Incomplete library. Try connecting again.") }
@@ -513,6 +516,7 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         total += episodes.len()
         if total > 250_000 { fail bad("address", "Too many episodes to import in one pass.") }
         out.add_title(v, episodes, profiles, kind, now, s.key, labels)?
+        if s.blocklist && kind == .Show { index.index_episodes(id, episodes) }
         count += 1
     }
     out.clients(s.read("downloadclient")?, s.key)
@@ -521,5 +525,19 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
     // One optional settings read for the whole library. A failed lookup must leave other choices available.
     let config = if (try s.get("config/naming", 65_536)) is .Ok(r) { r.body.clone() } else { [] }
     out.preview.naming = .Some(read_naming(kind, config, titles))
+    if s.blocklist {
+        index.index_titles(out)
+        let review = match (try read_blocks(s, ticket, out, index)) {
+            .Ok(r) => r.clone()
+            .Err(e) => { out.preview.block_notice = e.said.clone(); return out }
+        }
+        let notes: Vec<str> = []
+        if review.duplicates == 1 { notes.push("1 duplicate entry combined") }
+        else if review.duplicates > 1 { notes.push("${review.duplicates} duplicate entries combined") }
+        for why in review.skipped.keys_view() { notes.push("$why · ${review.skipped.get_cloned(why) ?? 0} skipped") }
+        if review.rows.is_empty() && notes.is_empty() { notes.push("No blocked releases found.") }
+        out.preview.blocks = review.rows.clone()
+        out.preview.block_notice = std.text.join(notes, ". ")
+    }
     out
 }
