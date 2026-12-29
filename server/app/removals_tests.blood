@@ -1,0 +1,28 @@
+namespace app
+
+test "removed videos refuse collisions, identical length swaps and redirected directories" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-bin-")?
+        defer t.close()?
+        let top = std.sys.Fs.resolve(t.path())?
+        provide { native.Disk.Mock(top) } {
+            lay("$top/folder/item.mkv", [1, 2])?
+            let dir = std.sys.Fs.stat(top)?
+            let stamp = file_stamp(std.sys.Fs.stat("$top/folder/item.mkv")?)
+            let c = native.MediaChange { top: top.clone(), dev: dir.dev, ino: dir.inode, path: "folder/item.mkv", stamp, target: "1--item.mkv" }
+            let name = "$top/$BIN/${c.target}"
+            std.sys.Fs.create_dir_mode("$top/$BIN", 0o700)?
+            lay(name, [9])?
+            assert (try native.Disk.media(c)) is .Err(_) && std.sys.Fs.read(name)? == [9]
+            std.sys.Fs.remove(name)?
+            std.sys.Fs.rename("$top/folder", "$top/other")?
+            std.sys.Fs.symlink("$top/other", "$top/folder")?
+            assert (try native.Disk.media(c)) is .Err(_)
+            std.sys.Fs.remove("$top/folder")?
+            lay("$top/folder/item.mkv", [3, 4])?
+            assert (try native.Disk.media(c)) is .Err(_)
+            assert std.sys.Fs.read("$top/folder/item.mkv")? == [3, 4]
+            assert std.sys.Fs.read("$top/other/item.mkv")? == [1, 2]
+        }
+    }
+}

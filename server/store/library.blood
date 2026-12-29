@@ -166,6 +166,7 @@ fn finish_filing(f: core.Filing) -> bool needs { native.Db } fails { native.DbEr
             tidy_unmatched_folders(mut tx)?
             tx.run(sql"DELETE FROM file WHERE root = ${f.to.root} AND path = ${f.to.path}")?
             let id = put_file(mut tx, core.File { place: f.to.clone(), ..file.clone() })?
+            for old in f.replaces { queue_replacement(mut tx, old, file, id)? }
             if f.probe is .Some(p) { put_inside(mut tx, id, f.bytes, p, file.added)? }
             keep_numbers(mut tx, file.title.n, f.to.path, file.units)?
             number_units(mut tx, file.title.n)?

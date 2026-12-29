@@ -25,6 +25,9 @@ pub fn holds() -> DatabaseSummary needs { native.Db } fails { native.DbError } {
 pub fn settle_restored(pictures: Vec<str>) -> Vec<str> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         tx.run(sql"DELETE FROM session")?
+        // A backup cannot say whether someone cancelled a move or recovered a video since it was made.
+        for id in tx.column<str>(sql"SELECT id FROM root")? { disarm(mut tx, id)? }
+        tx.run(sql"UPDATE root SET recycle = 0, purge = 0, cleanup_rev = cleanup_rev + 1 WHERE recycle OR purge")?
         for file in tx.column<str>(sql"SELECT file FROM poster WHERE file <> ''")? {
             if !pictures.contains(file) { tx.run(sql"UPDATE poster SET file = '', kind = '', at = 0 WHERE file = $file")? }
         }
