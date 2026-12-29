@@ -13,7 +13,7 @@ type Events = {
 }
 
 export function mount(
-  el: HTMLDialogElement,
+  el: HTMLElement,
   canvas: HTMLCanvasElement,
   load: () => Promise<Cut>,
   events: Events,
@@ -73,15 +73,16 @@ export function mount(
   })
 
   async function prepare() {
-    const c = canvas.getContext('2d', { alpha: false })
-    if (!c) return end()
     const film = await load()
     if (signal.aborted) return
     const sound = soundtrack(film.sound, signal, () => {
       if (!signal.aborted) events.silent()
     })
-    const picture: Scene = await film.prepare(signal)
+    const picture: Scene = await film.prepare(signal, canvas)
     if (signal.aborted) return
+    const c = canvas.getContext('2d', { alpha: !!picture.overlay })
+    if (!c) return end()
+    let waiting = false
     const ready = performance.now()
     clearTimeout(failSafe)
 
@@ -90,8 +91,9 @@ export function mount(
       start === undefined ? -1 : Math.max(0, ((hidden || performance.now()) - start) / 1000)
     function frame(now: number) {
       if (signal.aborted || hidden || !c) return
-      const time = elapsed()
-      if (time >= film.duration) return end()
+      const seconds = elapsed()
+      if (seconds >= film.duration) return end()
+      const time = waiting ? 0 : seconds
       if (time < 0 && last && now - last < 30) {
         animation = requestAnimationFrame(frame)
         return
@@ -99,8 +101,8 @@ export function mount(
 
       // Only lower the resolution after several slow frames so that one
       // delayed frame doesn't soften the rest of the film.
-      if (time >= 0 && last && now - last > 36 && scale > 0.65) {
-        if (++slow >= 5) {
+      if (time >= 0 && last && now - last > 26 && scale > 0.65) {
+        if (++slow >= 4) {
           scale *= 0.8
           slow = 0
         }
@@ -124,7 +126,7 @@ export function mount(
         const idle = reduced.matches ? 0 : ((start ?? now) - ready) / 1000
         c.save()
         try {
-          picture.draw({ c, w, h, time, idle, x, y })
+          picture.draw({ c, w, h, time, idle, x, y, detail: scale })
         } catch {
           return end()
         } finally {
@@ -152,7 +154,7 @@ export function mount(
         } else {
           if (start !== undefined) {
             if (hidden) start += performance.now() - hidden
-            picture.play?.()
+            void picture.play?.()
           }
           hidden = 0
           redraw()
@@ -166,8 +168,14 @@ export function mount(
       start(mute) {
         if (start !== undefined) return
         start = performance.now()
-        sound.start(mute, elapsed)
-        picture.play?.()
+        // Unlock audio on the gesture and cue it to the decoder's first
+        // frame. Some mobile devices need a beat before playback starts.
+        waiting = !!picture.play
+        const cue = picture.play?.().then((position) => {
+          start = (hidden || performance.now()) - position * 1000
+          waiting = false
+        })
+        sound.start(mute, elapsed, cue)
         showControls()
         redraw()
       },

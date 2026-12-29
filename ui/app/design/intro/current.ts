@@ -17,10 +17,12 @@ const stops = [
 const rng = random(8293)
 const filaments = Array.from({ length: 21 }, () => [rng() * 2 - 1, rng(), rng() * tau] as const)
 
-export function current({ c, w, h, time: t, x, y }: Frame, posters: HTMLImageElement) {
+export function current({ c, w, h, time: t, x, y, detail }: Frame, posters: HTMLImageElement) {
   const vertical = h > w
   const length = Math.max(w, h)
   const short = Math.min(w, h)
+  const steps = Math.ceil(69 * detail)
+  const strands = filaments.slice(0, Math.ceil(filaments.length * detail))
   const spin = ease(4.03, 5.87, t)
   const advance = ease(1.42, 2.73, t)
   const alpha = 1 - ease(4.38, 5.5, t)
@@ -60,8 +62,8 @@ export function current({ c, w, h, time: t, x, y }: Frame, posters: HTMLImageEle
     }
     function line(stopAt: number, offset = 0, phase = 0) {
       const path = new Path2D()
-      for (let k = 0; k <= 69; k++) {
-        const p = (k * stopAt) / 69
+      for (let k = 0; k <= steps; k++) {
+        const p = (k * stopAt) / steps
         const [xx, yy] = at(p, offset, phase)
         path.lineTo(xx, yy)
       }
@@ -82,8 +84,8 @@ export function current({ c, w, h, time: t, x, y }: Frame, posters: HTMLImageEle
       c.strokeStyle = stop.color + opacity
       c.stroke(path)
     }
-    c.lineWidth = 0.85 * unit
-    for (const [delta, b, phase] of filaments) {
+    c.lineWidth = (0.85 * unit) / detail
+    for (const [delta, b, phase] of strands) {
       const distance = Math.min(3, front * (1.42 + b * 1.9))
       c.strokeStyle = stop.color + (b < 0.2 ? '30' : b < 0.6 ? '5f' : '9a')
       c.stroke(line(distance, delta, phase))
@@ -97,7 +99,7 @@ export function current({ c, w, h, time: t, x, y }: Frame, posters: HTMLImageEle
       c.lineWidth = unit * (0.68 + b * 2)
       c.strokeStyle = b < 0.45 ? '#ffe9dcc0' : stop.color
       c.stroke()
-      c.lineWidth = 0.85 * unit
+      c.lineWidth = (0.85 * unit) / detail
     }
     const arrival = start + 0.31
     const lit = out(arrival, arrival + 0.534, t)

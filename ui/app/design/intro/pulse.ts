@@ -23,7 +23,7 @@ export const duration = 9.6
 
 // Pull through the lit fibres into a single title. The other films fly
 // past the camera and the heartbeat draws the one in front down to a point.
-function feature({ c, w, h, time: t }: Frame, posters: HTMLImageElement) {
+function feature({ c, w, h, time: t, detail }: Frame, posters: HTMLImageElement) {
   const open = out(4.08, 4.689, t)
   const spiral = ease(4.23, 5.9, t)
   const collapse = ease(5.838, 6.223, t)
@@ -38,6 +38,7 @@ function feature({ c, w, h, time: t }: Frame, posters: HTMLImageElement) {
   halo(c, 0, 0, s * 0.76, '#ed154064')
   const colors = ['#fd8538', '#f03b40', '#fd195f', '#8d50ea', '#337ffe', '#6cf9f4', '#d62888']
   for (let i = 0; i < 112; i++) {
+    if (detail < 1 && i % 3 === 1) continue
     const a = (i / 112) * tau + spiral * 2
     const radius = span * (0.55 + 0.105 * Math.sin(i * 0.53)) * (1 - collapse * 0.9)
     const width = 1.06 + 0.1 * Math.sin(i * 19) + spiral * 0.5
@@ -48,7 +49,7 @@ function feature({ c, w, h, time: t }: Frame, posters: HTMLImageElement) {
     c.bezierCurveTo(0, radius * 0.58, radius * 0.37, radius * -0.47, radius * width, radius * 0.22)
     const color = colors[Math.floor(i / 16)]!
     c.strokeStyle = color + (i % 5 === 0 ? 'a7' : '66')
-    c.lineWidth = i % 7 === 0 ? 1.9 : 0.67
+    c.lineWidth = (i % 7 === 0 ? 1.9 : 0.67) / detail
     c.stroke()
     if (i % 4 === 0) {
       c.strokeStyle = color + '17'
@@ -89,7 +90,7 @@ function feature({ c, w, h, time: t }: Frame, posters: HTMLImageElement) {
 
 // The converging posters leave one point of light. It becomes the aperture
 // in the closing title on the downbeat.
-function reveal({ c, w, h, time: t }: Frame, ruby: HTMLImageElement) {
+function reveal({ c, w, h, time: t, detail }: Frame, ruby: HTMLImageElement) {
   const show = out(6.83, 7.63, t)
   const world = Math.hypot(w, h)
   const aperture = 1 - ease(5.29, 6.18, t)
@@ -120,12 +121,13 @@ function reveal({ c, w, h, time: t }: Frame, ruby: HTMLImageElement) {
       halo(c, Math.cos(a) * r * 0.71, Math.sin(a) * r * 0.71, r * 0.91, tint + (j % 2 ? '89' : '66'))
     }
     c.globalAlpha = show * (0.32 + 0.68 * glow)
-    for (let j = 0; j < 84; j++) {
-      const f = (j + 0.4) / 84
+    const rings = Math.round(84 * detail)
+    for (let j = 0; j < rings; j++) {
+      const f = (j + 0.4) / rings
       const angle = (f - 0.5) * 1.23 + t * 0.057
       c.beginPath()
       c.ellipse(0, 0, r * (0.74 - 0.34 * f), r * (0.29 + 0.16 * f), angle, 0, tau)
-      c.lineWidth = 0.64
+      c.lineWidth = 0.64 / detail
       c.strokeStyle = j % 3 ? '#f72d6c59' : '#7168f373'
       c.stroke()
     }

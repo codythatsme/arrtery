@@ -6,18 +6,20 @@ export type Frame = {
   h: number
   time: number
   idle: number
+  detail: number
   x: number
   y: number
 }
 export type Scene = {
   draw: (frame: Frame) => void
-  play?: () => void
+  overlay?: boolean
+  play?: () => Promise<number>
   pause?: () => void
 }
 export type Cut = {
   duration: number
   sound: string
-  prepare: (signal: AbortSignal) => Promise<Scene>
+  prepare: (signal: AbortSignal, canvas: HTMLCanvasElement) => Promise<Scene>
 }
 
 export const tau = 2 * Math.PI
@@ -30,7 +32,7 @@ export function ease(a: number, b: number, t: number) {
 }
 export const out = (a: number, b: number, t: number) => 1 - (1 - fraction(a, b, t)) ** 3
 
-// Stable placement for dust, paper fibres and stars, including on replay.
+// Stable placement for dust, ripples and stars, including on replay.
 export function random(seed: number) {
   return () => {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
@@ -42,15 +44,6 @@ export async function picture(src: string) {
   img.src = src
   await img.decode()
   return img
-}
-
-export function surface(w: number, h = w) {
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.ceil(w)
-  canvas.height = Math.ceil(h)
-  const c = canvas.getContext('2d')
-  if (!c) throw new Error('Canvas unavailable')
-  return c
 }
 
 export function disc(
