@@ -132,3 +132,45 @@ test "terminal keys deliver once to a private file and enforce read-only access"
     let _ = result_of(["status","--key-file",busy.clone()],"",3)
     assert get("/api/keys").len("keys") == 1
 } }
+
+test "terminal connections test once and save privately with a short-lived local reference" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let base = address_of("newznab")
+    let args: Vec<str> = ["connections","test","--part","newznab","address=$base","--secret-fd","key=0"]
+    let _ = result_of(["connections","test","--part","newznab","address=$base","key=not-public"],"",2)
+    let _ = result_of(["connections","test","--part","newznab","unknown=value"],"",2)
+    assert result_of(args,"invented-wrong-value\n",1).text("error/code") == "test_failed"
+    let checked = result_of(args,"${key_of("newznab").text("key")}\n",0)
+    let receipt = checked.text("data/test/id")
+    assert receipt.starts_with("cx") && checked.num("data/test/expires_in_s") == 300 && connected().is_empty()
+    let _ = result_of(["connections","add","plex","--tested",receipt.clone()],"",2)
+    let r = cli_data(["connections","add","newznab","--tested",receipt.clone(),"--preview"])
+    assert r.is_null("review") && connected().is_empty()
+    let saved = cli_data(["connections","add","newznab","--tested",receipt.clone(),"--name","Park"])
+    assert saved.text("name") == "Park" && saved.is("settings/key/set")
+    let _ = result_of(["connections","add","newznab","--tested",receipt.clone()],"",5)
+    let id = saved.text("id")
+    let again = cli_data(["connections","test","--id",id.clone()])
+    let kept = cli_data(["connections","set",id.clone(),"--tested",again.text("test/id")])
+    assert kept.text("name") == "Park" && kept.is("settings/key/set")
+    let _ = cli_data(["connections","order",id.clone()])
+    let _ = cli_data(reviewed(["connections","remove",id.clone()]))
+    assert connected().is_empty()
+    no_strangers()
+} }
+
+test "terminal connections hand the sign-in URL to a private file and use the earned credential" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let location = "${folder()}/sign-in"
+    let waiting = cli_data(["connections","sign-in","plex","--url-out",location.clone()])
+    assert !waiting.has("ticket") && !waiting.has("url") && exists(location)
+    let reference = waiting.text("ref")
+    assert !cli_data(["connections","poll",reference.clone()]).is("passed")
+    says_yes()
+    let passed = cli_data(["connections","poll",reference.clone()])
+    assert passed.is("passed") && !passed.has("ticket") && passed.is("settings/token/set")
+    let checked = cli_data(["connections","test","--part","plex","--sign-in",reference.clone()])
+    let made = cli_data(["connections","add","plex","--tested",checked.text("test/id")])
+    assert made.is("settings/token/set") && connected().len() == 1
+    no_strangers()
+} }

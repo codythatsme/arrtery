@@ -1,0 +1,97 @@
+namespace console
+
+fn available_part(client: Client, id: str) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let part = one_of(exchange(client,Wire { path:"parts" })?.data,"parts",id)?
+    if text(part,"not_yet") != "" { fail Failure { code:"bad_input",field:"part",said:text(part,"not_yet") } }
+    part
+}
+
+fn begin_sign_in(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    if c.on("open") && (c.batch() || !native.terminal()) { fail usage("Use --url-out FILE for non-interactive sign-in.") }
+    let part = available_part(client,c.word("part"))?
+    if !yes(part,"sign_in") { fail invalid("part","This part uses the fields shown by connections fields.") }
+    let _ = client.store.ready(true)?
+    let to = if c.on("open") { Destination { path:"",fd:-1 } } else { reserve(c,"url-out")? }
+    defer to.release()
+    let reply = exchange(client,Wire { method:"POST",path:"connections/door",body:named_values(c,["part"]) })?.data
+    let link = text(reply,"url")
+    let ticket = text(reply,"ticket")
+    let u = std.url.parse(link) ?? { fail malformed() }
+    if ticket == "" || !u.userinfo.is_empty() || u.host.is_empty() || !(u.scheme == "https" || (u.scheme == "http" && loopback(u.host))) ||
+        !std.bytes.of_str(link).all({ b => b >= 33 && b != 127 }) { fail malformed() }
+    let id = client.store.keep("si",object([("part",c.get("part")),("ticket",string(ticket))]),3_600)?
+    if c.on("open") {
+        let cmd = std.sys.argv_command([if native.about().system == "Darwin" { "/usr/bin/open" } else { "xdg-open" },link.clone()])
+        cmd.stdout = .Capture
+        cmd.stderr = .Capture
+        cmd.timeout_ns = std.num.min(client.remaining(),10_000) * 1_000_000
+        let opened = (try std.sys.Process.run_status(cmd)) is .Ok(r) && r.status is .Code { code:0 }
+        if !opened {
+            let _ = client.store.consume(id)
+            fail problem("output","Cannot open this link here. Start sign-in again with --url-out FILE.")
+        }
+    } else if !to.give(link) {
+        let _ = client.store.consume(id)
+        fail problem("output","Could not deliver the private sign-in link. Start again with another file.")
+    }
+    object([("ref",string(id))])
+}
+
+fn poll_sign_in(client: Client, id: str, saved: std.json.Value) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let ticket = segment(text(saved,"ticket"))?
+    let progress = exchange(client,Wire { method:"POST",path:"connections/door/$ticket",observing:true }) catch { e => {
+        if e.code == "door_gone" { let _ = client.store.consume(id) }
+        fail e
+    } }
+    let passed = progress.data
+    let choices: Vec<std.json.Value> = []
+    for x in rows(at(passed,"choices")) {
+        let key = arrtery.cut(digest("$id ${choices.len()} ${x.encode()}"),0,12)
+        choices.push(put(select(x,["name","settings"]),"id",string(key)))
+    }
+    object([("ref",string(id)), ("passed",at(passed,"passed")),("settings",if choices.len()>1 { .Null } else { at(passed,"settings") }),("choices",array(choices))])
+}
+
+fn test_connection(c: Call, client: Client, before: Reply) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let saved = if c.has("id") { one_of(before.data,"connections",c.word("id"))? } else { std.json.Value.Null }
+    let id = if c.has("part") { c.word("part") } else { text(saved,"part") }
+    let part = available_part(client,id)?
+    let _ = client.store.ready(true)?
+    let body = put(named_values(c,["id"]),"part",string(id))
+    let earned = std.json.Value.Null
+    if c.has("sign-in") {
+        let reference = c.word("sign-in")
+        let session = client.store.pending("si",reference)?
+        if text(session,"part").split(".")[0] != id.split(".")[0] { fail invalid("sign-in","Choose a reference from this provider.") }
+        let passed = poll_sign_in(client,reference,session)?
+        if !yes(passed,"passed") { fail problem("pending","Finish sign-in and check connections poll first.") }
+        let list = rows(at(passed,"choices"))
+        if list.len() > 1 && !c.has("choice") { fail invalid("choice","Choose one of the IDs returned by connections poll.") }
+        earned = if c.has("choice") { at(one_of(passed,"choices",c.word("choice"))?,"settings") } else { at(passed,"settings") }
+        body = put(body,"ticket",at(session,"ticket"))
+    }
+    let fields = form_fields(c,part,saved,earned)?
+    for item in rows(c.get("secret-fd")) {
+        let (key,fd) = binding_for(item)?
+        fields = put(fields,key,string(line_at(fd,"")?))
+    }
+    body = put(body,"settings",fields)
+    let result = exchange(client,Wire { method:"POST",path:"connections/try",body,revision:before.revision.clone() })?.data
+    let public = select(result,["ok","said","hints","field","list","waits","name"])
+    if !yes(result,"ok") { fail Failure { code:"test_failed",said:text(public,"said"),field:text(public,"field"),details:public } }
+    let receipt = at(result,"test")
+    let life = count(receipt,"expires_in_s")
+    if !valid_receipt(text(receipt,"id")) || life == 0 || life > 300 { fail malformed() }
+    let data = object([("part",string(id)),("target",c.get("id")),("revision",string(before.revision)),("test",at(receipt,"id"))])
+    let reference = client.store.keep("cx",data,life)?
+    put(public,"test",object([("id",string(reference)),("expires_in_s",number(life))]))
+}
+
+fn tested_connection(c: Call, client: Client, before: Reply) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let saved = client.store.pending("cx",c.word("tested"))?
+    if at(saved,"target").encode() != c.get("id").encode() || (c.has("part") && text(saved,"part") != c.word("part")) {
+        fail invalid("tested","Test this connection before saving it. A test belongs to one part and connection.")
+    }
+    if text(saved,"revision") != before.revision { fail problem("changed","The connections changed after this test. Inspect them and test again.") }
+    put(named_values(c,["name","begin"]),"test",at(saved,"test"))
+}

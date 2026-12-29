@@ -110,7 +110,7 @@ fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { nat
 struct ConnectionInput { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str, begin: Option<core.WatchlistStart> = .None }
 
 /// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
-fn read_typed(req: http.Request) -> ConnectionInput needs { native.Db, PendingSignIns, Now, BundledKeys } fails { native.DbError, ApiError } {
+fn read_typed(req: http.Request, who: str) -> ConnectionInput needs { native.Db, PendingSignIns, Now, BundledKeys } fails { native.DbError, ApiError } {
     let v = body_of<std.json.Value>(req)?
     if !v.is_object() || !console.unique_keys(v) { fail bad("", "Use a connection form with unique fields.") }
     let part_id = (v.get_view("part") ?? { fail bad("part", "\"part\" is required") }).as_str() ?? ""
@@ -126,7 +126,7 @@ fn read_typed(req: http.Request) -> ConnectionInput needs { native.Db, PendingSi
     let given: Map<str, std.json.Value> = Map.new()
     if v.get_view("settings") is .Some(s) { given = std.json.decode<Map<str, std.json.Value>>(s.encode()) catch { std.json.Bad { .. } => fail bad("settings", "\"settings\" must be an object") } }
     let earned: Option<arrtery.SignInResult> = .None
-    if v.get_view("ticket") is .Some(t) && !t.is_null() { earned = .Some(PendingSignIns.earned(t.as_str() ?? "", part.id, given, Now.running()) ?? { fail door_gone() }) }
+    if v.get_view("ticket") is .Some(t) && !t.is_null() { earned = .Some(PendingSignIns.earned(door_id(who,t.as_str() ?? ""), part.id, given, Now.running()) ?? { fail door_gone() }) }
     for key in console.keys_of(v) {
         if !(key is "part" | "id" | "settings" | "ticket") { fail bad(key, "Only send the part, settings, ID or sign-in ticket to test.") }
     }
@@ -304,7 +304,7 @@ fn call_it(t: ConnectionInput, others: Vec<store.SavedConnection>, title: str = 
 const TRY_S: u64 = 20
 
 fn try_it(req: http.Request, home: str, caller: Caller) -> http.Response needs { Edits, native.Db, native.Disk, PendingSignIns, Now, ChangeFeed, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
-    let t = read_typed(req)?
+    let t = read_typed(req,caller.who)?
     let (word, hints): (CheckResult, Vec<str>) = (CheckResult {}, [])
     if fetches_itself(t.part.id) {
         let f = fitness_of(t.settings.lookup("folder") ?? "", home)?

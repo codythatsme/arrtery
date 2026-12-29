@@ -101,11 +101,13 @@ fn commit(c: Call, client: Client, mut req: Wire) -> Reply needs { std.sys.Host,
 
 fn change(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
     let before = inspected(c,client,mut ctx)?
-    let body = public_body(c,before.data)?
+    if c.leaf.path == "connections test" { return test_connection(c,client,before)? }
+    let body = if c.has("tested") { tested_connection(c,client,before)? } else { public_body(c,before.data)? }
     let req = request_for(c,body,before.revision)?
     if decision(c,client,mut req)? is .Some(report) { return report.clone() }
     let result = commit(c,client,mut req)?
     if c.has("confirm") { let _ = client.store.consume(c.word("confirm")) }
+    if c.has("tested") { let _ = client.store.consume(c.word("tested")) }
     ctx.revision = result.revision.clone()
     result.data
 }

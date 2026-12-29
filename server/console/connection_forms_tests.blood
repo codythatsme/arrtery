@@ -1,0 +1,16 @@
+namespace console
+
+test "connection forms follow new part metadata and renumber stored groups without copying secrets" {
+    let part = literal("{\"id\":\"fictional\",\"settings\":[{\"key\":\"host\",\"input\":\"text\",\"each\":true},{\"key\":\"pin\",\"input\":\"secret\",\"each\":true},{\"key\":\"port\",\"input\":\"number\",\"each\":true},{\"key\":\"active\",\"input\":\"switch\"},{\"key\":\"group\",\"input\":\"choice\",\"options\":[{\"id\":\"a\"}]}]}")
+    let saved = literal("{\"settings\":{\"host\":\"one\",\"pin\":{\"set\":true},\"host.2\":\"two\",\"pin.2\":{\"set\":true},\"port.2\":\"12\",\"active\":\"true\"},\"found\":{\"group\":\"a\"}}")
+    let c = invoked(["connections","test","--id","4","--remove-server","1","active=false"])?
+    let fields = form_fields(c,part,saved,.Null)?
+    assert text(fields,"host") == "two" && text(fields,"port") == "12" && text(fields,"active") == "false"
+    assert keys_of(fields).len() == 3
+    for value in ["unknown=value","host.1=no","host.10=no","pin=no","pin.2=no","port=zero","active=1","group=b"] {
+        let bad = invoked(["connections","test","--part","fictional",value.clone()])?
+        assert (try form_fields(bad,part,.Null,.Null)) is .Err(_)
+    }
+    let adding = invoked(["connections","test","--part","fictional","host=one","group=a","--secret-fd","pin=3"])?
+    assert text(form_fields(adding,part,.Null,.Null)?,"group") == "a"
+}
