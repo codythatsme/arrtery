@@ -99,6 +99,7 @@ export const reads = {
   people: s.People,
   'plays/totals': s.PlayTotals,
   overview: s.Overview,
+  history: s.History,
   news: s.News,
 }
 function action<B extends z.ZodType, R extends z.ZodType>(body: B, result: R) {
@@ -189,6 +190,20 @@ type ParametersByEndpoint = {
   'find/:kind/:key': { kind: string; key: string }
   'units/:id/subtitles': { id: number; language?: string }
   'plays/totals': { days?: string; who?: string }
+  history: {
+    action?: string
+    outcome?: string
+    source?: string
+    title?: number
+    job?: string
+    trace?: string
+    id?: number
+    q?: string
+    since?: number
+    until?: number
+    before?: string
+    limit?: number
+  }
   plays: { who?: string; title?: number }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }

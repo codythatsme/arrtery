@@ -831,6 +831,31 @@ priv const SCHEMA: str = "
 
     -- ---- what happened, and what is worth telling
 
+    -- Sequence is commit order. A history import keeps its own time, but can never be a live event.
+    CREATE TABLE event(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        source TEXT NOT NULL,
+        external_id TEXT,
+        title INTEGER,
+        job TEXT NOT NULL,
+        trace TEXT NOT NULL,
+        duration_ms INTEGER,
+        said TEXT NOT NULL
+    ) STRICT;
+    CREATE UNIQUE INDEX event_import ON event(source, external_id) WHERE external_id IS NOT NULL;
+    CREATE INDEX event_time ON event(at, id);
+    CREATE INDEX event_action ON event(action, at, id);
+    CREATE INDEX event_title ON event(title, at, id) WHERE title IS NOT NULL;
+    CREATE INDEX event_job ON event(job, at, id) WHERE job <> '';
+    CREATE INDEX event_trace ON event(trace, at, id) WHERE trace <> '';
+    CREATE INDEX event_source ON event(source, at, id);
+    CREATE INDEX event_outcome ON event(outcome, at, id);
+    CREATE INDEX event_live ON event(id) WHERE external_id IS NULL;
+    CREATE INDEX event_past ON event(at, id) WHERE external_id IS NOT NULL;
+
     CREATE TABLE news(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         at INTEGER NOT NULL,

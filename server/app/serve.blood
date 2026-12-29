@@ -17,6 +17,7 @@ pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Page
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/api/state", STATE, .Worker {})?
         b.add_with_plan(.Get, "/api/events", EVENTS, .Worker {})?
+        b.add_with_plan(.Get, "/api/history", HISTORY, SHORT)?
         sign_in_routes(mut b)?
         settings_routes(mut b)?
         b.add_with_plan(.Post, "/api/setup/import", IMPORT, SHORT)?
@@ -115,6 +116,7 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
                     if caller is .Some(c) && c.session.is_some() { note_address(req)? }
                     state(caller, here.build)?
                 }
+                HISTORY => if caller is .Some(c) && c.session.is_some() { event_page(req)? } else { refuse(403, "owner", "Sign in to see activity.") }
                 IMPORT => import_answer(req, caller, imports)?
                 PLAIN => plain_page(caller, here.build)?
                 PLAIN_IN => plain_sent(req, caller, cost)?
