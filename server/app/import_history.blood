@@ -1,0 +1,89 @@
+/// Source history is untrusted. Keep only codes, times and numeric references. In particular, neither data nor
+/// sourceTitle nor any downloader identifier ever enters the preview, the event log or the notification queue.
+namespace app
+
+const HISTORY_PAGE: u64 = 200
+const HISTORY_LIMIT: u64 = 5_000
+
+@derive(std.Json) struct HistoryPreview {
+    total: u64 = 0
+    ready: u64 = 0
+    skipped: u64 = 0
+    duplicates: u64 = 0
+    older: u64 = 0
+    first: u64 = 0
+    last: u64 = 0
+    failures: u64 = 0
+    message: str = ""
+}
+@derive(Eq, Show) struct PastAction { id: u64, item: u64, at: u64, action: str, outcome: str, label: str }
+struct HistoryRead { preview: HistoryPreview = HistoryPreview {}, rows: Vec<PastAction> = [], instance: str = "" }
+
+fn past_action(v: std.json.Value, show: bool, now: u64) -> Option<PastAction> {
+    let id = field_n(v, "id")
+    if id == 0 || id > 2_147_483_647 { return .None }
+    let date = field_text(v, "date")
+    if date.len() > 40 { return .None }
+    let stamp = std.time.parse_rfc3339(date) ?? { return .None }
+    if stamp.ns < 1_000_000_000 { return .None }
+    let at = stamp.ns.to_u64() / 1_000_000_000
+    if at > now { return .None }
+    let item = field_n(v, if show { "seriesId" } else { "movieId" })
+    let (action, outcome, label) = match (field_text(v, "eventType"), show) {
+        ("grabbed", _) => ("download.queued", "success", "Grabbed release")
+        ("downloadFailed", _) => ("download.failed", "failure", "Download failed")
+        ("downloadIgnored", _) => ("download.ignored", "info", "Ignored download")
+        ("downloadFolderImported", _) => ("import.completed", "success", "Imported download")
+        ("seriesFolderImported", true) | ("movieFolderImported", false) => ("import.completed", "success", "Imported library folder")
+        ("episodeFileDeleted", true) | ("movieFileDeleted", false) => ("file.deleted", "success", "Deleted file")
+        ("episodeFileRenamed", true) | ("movieFileRenamed", false) => ("file.renamed", "success", "Renamed file")
+        _ => return .None
+    }
+    .Some(PastAction { id, item: if item <= 2_147_483_647 { item } else { 0 }, at, action, outcome, label })
+}
+
+fn history_unavailable() -> ApiError { bad("history", "Couldn’t read a complete history. Read the preview again or continue without history.") }
+
+/// A changing total, truncated response or conflicting ID invalidates this optional section alone.
+fn read_history(s: SourceApp, ticket: str) -> HistoryRead needs { arrtery.Web, Now, Imports } fails { ApiError } {
+    let out = HistoryRead { instance: std.enc.hex_32(std.crypto.sha256(s.address)) }
+    let seen: Map<u64, u64> = Map.new()
+    for i in 0..(HISTORY_LIMIT / HISTORY_PAGE) {
+        let page = i + 1
+        if !Imports.progress(ticket, "Reading activity page $page", Now.running()) { fail history_unavailable() }
+        let a = s.get("history?page=$page&pageSize=$HISTORY_PAGE&sortKey=date&sortDirection=descending", 8_388_608)?
+        let v = std.json.decode_bytes<std.json.Value>(a.body) catch { _ => fail history_unavailable() }
+        let size = v.get_view("totalRecords") ?? { fail history_unavailable() }
+        let total = size.as_u64() ?? { fail history_unavailable() }
+        if total > 2_147_483_647 || field_n(v, "page") != page || field_n(v, "pageSize") != HISTORY_PAGE { fail history_unavailable() }
+        if i == 0 {
+            out.preview.total = total
+            out.preview.older = total - std.num.min(total, HISTORY_LIMIT)
+        } else if total != out.preview.total { fail history_unavailable() }
+        let count = std.num.min(HISTORY_PAGE, total - i * HISTORY_PAGE)
+        if count == 0 { break }
+        let records = v.get_view("records") ?? { fail history_unavailable() }
+        if !records.is_array() || records.len() != count { fail history_unavailable() }
+        let now = Now.seconds()
+        for j in 0..count {
+            let row = records.at_view(j) ?? { fail history_unavailable() }
+            let .Some(x) = past_action(row, s.app == "sonarr", now) else {
+                out.preview.skipped += 1
+                continue
+            }
+            if seen.lookup(x.id) is .Some(pos) {
+                if out.rows.get_view(pos) is .Some(prev) && prev == x { out.preview.duplicates += 1; continue }
+                fail history_unavailable()
+            }
+            seen.insert(x.id, out.rows.len())
+            if out.rows.is_empty() { out.preview.last = x.at }
+            else if x.at > out.preview.first { fail history_unavailable() }
+            out.preview.first = x.at
+            if x.outcome == "failure" { out.preview.failures += 1 }
+            out.rows.push(x)
+        }
+        if total <= page * HISTORY_PAGE { break }
+    }
+    out.preview.ready = out.rows.len()
+    out
+}

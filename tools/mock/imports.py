@@ -30,6 +30,23 @@ class SetupSource:
         if app not in ("sonarr", "radarr"):
             return Reply(404)
         root = os.path.join(self.mock.home, "media", "tv" if app == "sonarr" else "films")
+        if path == "api/v3/history":
+            if (r.arg("sortKey"), r.arg("sortDirection"), r.arg("pageSize")) != ("date", "descending", "200"):
+                return Reply(400)
+            if r.arg("page") not in ("1", "2"):
+                return Reply(400)
+            page = int(r.arg("page"))
+            ref = dict(seriesId=9, episodeId=12) if app == "sonarr" else dict(movieId=1)
+            def event(i, kind):
+                return dict(id=i, eventType=kind, date="2020-04-12T09:00:00.123Z",
+                            sourceTitle="private-release", downloadId="private-job",
+                            data=dict(message="private-detail"), **ref)
+            rows = [event(i, "grabbed") for i in range(200, 0, -1)] if page == 1 else [
+                event(1, "grabbed"), event(201, "downloadFailed"), event(202, "unknown"),
+                event(203, "episodeFileRenamed" if app == "sonarr" else "movieFileDeleted"),
+                dict(event(204, "downloadFolderImported"), date="not a date"),
+                dict(event(205, "downloadFolderImported"), seriesId=99, movieId=99, date="2020-04-11T18:00:00Z")]
+            return as_json(dict(page=page, pageSize=200, totalRecords=206, records=rows))
         if path == "api/v3/rootfolder":
             return as_json([dict(path=root)])
         if path == "api/v3/tag":

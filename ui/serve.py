@@ -322,6 +322,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits == ["setup", "import"]:
             action = ask["action"]
             page = example("import.json")
+            if not ask.get("history") or ask.get("app") not in ("sonarr", "radarr"):
+                page["history"] = None
             if action in ("find", "read"):
                 ticket = ask["app"]
                 if action == "find":
