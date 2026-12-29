@@ -65,7 +65,7 @@ The read is limited to 5,000 entries per app, 100 pages of up to 100 entries, 8 
 
 ## Custom format scores
 
-arrtery cannot use custom scores to block or rank releases. Under **Review quality rules**, open **Profile details** to see the scores. **Use resolution only** drops unmatched rules for that group while retaining its allowed resolutions. You can also change one title at a time. Confirm the number of titles to keep paused before applying. Dry run skips download decisions for paused titles.
+arrtery cannot use custom scores to block or rank releases. Under **Review quality rules**, open **Rules that won’t transfer** to see the scores. **Allow downloads without these rules** drops unmatched rules for that group while retaining its allowed resolutions. You can also change one title at a time. Confirm the number of titles to keep paused before applying. Dry run skips download decisions for paused titles.
 
 During setup or in **Settings → Quality**, you can exclude full discs, remuxes or 3D releases by name. Unlabelled copies can slip through. Saving exclusions alone keeps all pauses. The option to permanently resume titles paused for scores preserves imported resolutions. Review titles with other restrictions individually.
 
