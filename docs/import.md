@@ -9,7 +9,7 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 ## Reviewing the import
 
 1. Select the original folder and enter its path on this machine under **Local folder**. Choose whether to import monitoring, upcoming releases and assigned resolutions. Choose **Skip library** to import only connections.
-2. Open a title to review its seasons, exceptions, missing releases and quality restrictions. Review the skipped items grouped by reason.
+2. Open a title to review its seasons, exceptions, missing releases and quality restrictions. Partial shows come first. For a long list, use **Filter titles** or show only titles with missing releases. Review the skipped items grouped by reason.
 3. Select each site or downloader you want. Check the account, credentials and finished folder. Enter a replacement credential for a masked key or a changed address.
 4. Choose **Apply import** and confirm. This turns on dry run and saves the approved choices together. Check the folders before continuing setup.
 
@@ -23,7 +23,7 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 
 ## Custom format scores
 
-arrtery cannot use custom scores to block or rank releases. Keep affected titles paused to skip download decisions, even in dry run. Choose **Ignore unsupported rules and use resolution only** on a title to keep its allowed resolutions.
+arrtery cannot use custom scores to block or rank releases. Under **Review quality rules**, open **Profile details** to see the scores. **Use resolution only** drops unmatched rules for that group while retaining its allowed resolutions. You can also change one title at a time. Confirm the number of titles to keep paused before applying. Dry run skips download decisions for paused titles.
 
 During setup or in **Settings → Quality**, you can exclude full discs, remuxes or 3D releases by name. Unlabelled copies can slip through. Saving exclusions alone keeps all pauses. The option to permanently resume titles paused for scores preserves imported resolutions. Review titles with other restrictions individually.
 

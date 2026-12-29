@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useAction, send } from '../api/client'
 import type { ImportChoice, Body } from '../api/contract'
+import { heldCount, pageSize, qualityGroups, setGroup, titlesForReview } from './import-review'
 import type { ImportPreview } from '../api/schema'
 import {
   Stack,
@@ -23,7 +24,7 @@ import { Browse } from './preferences'
 import { saveImports, loadImports } from './import-storage'
 
 type App = 'sonarr' | 'radarr' | 'prowlarr'
-type Plan = { app: App; preview: ImportPreview; choice: ImportChoice }
+type Plan = { app: App; preview: ImportPreview; choice: ImportChoice; reviewed?: boolean }
 type Start = Extract<Body<'POST setup/import'>, { action: 'find' | 'read' }>
 const apps = [
   ['sonarr', 'Sonarr'],
@@ -148,15 +149,21 @@ export function Imports() {
       return send('POST setup/import', { action: 'apply', choices: plans.map((p) => p.choice) })
     },
     (p) => {
-      say('Import complete. ' + p.conflicts + ' conflicts skipped. Dry run is on.')
+      say(
+        'Import complete. ' +
+          (p.conflicts ? p.conflicts + (p.conflicts === 1 ? ' conflict' : ' conflicts') + ' skipped. ' : '') +
+          'Dry run is on.',
+      )
       update([])
     },
   )
   const busy = restoring || !!pending || start.isPending || discard.isPending || apply.isPending
+  const needsReview = plans.some((p) => !p.reviewed && heldCount(p.preview.titles, p.choice) > 0)
+  const empty = plans.some(({ choice }) => !choice.root && !choice.links.length)
   const missing = plans.some(
     ({ preview, choice }) =>
       choice.links.some((l) => (preview.links[l.index]?.needs_key || !!l.address) && !l.key) ||
-      (!!choice.root && !choice.local),
+      (!!choice.root && !choice.local.trim()),
   )
   return (
     <Stack>
@@ -206,14 +213,19 @@ export function Imports() {
           key={p.choice.ticket}
           plan={p}
           remove={() => discard.mutate(p.choice.ticket)}
-          change={(choice) => update(plans.map((old) => (old === p ? { ...p, choice } : old)))}
+          change={(choice, reviewed) =>
+            update(plans.map((old) => (old === p ? { ...p, choice, reviewed } : old)))
+          }
         />
       ))}
+      {empty && (
+        <Notice>Select a folder or connection in each preview, or discard the unused preview.</Notice>
+      )}
       <ErrorNote error={discard.error ?? apply.error} />
       {plans.length > 0 && (
         <Confirm
           label="Apply import"
-          disabled={busy || missing}
+          disabled={busy || missing || needsReview || empty}
           danger={false}
           detail="Turn on dry run, import selected titles and save these connections. This consumes all previews and cannot be undone."
           run={() => apply.mutateAsync()}
@@ -223,27 +235,46 @@ export function Imports() {
   )
 }
 function Review({
-  plan: { app, preview: p, choice: c },
+  plan: { app, preview: p, choice: c, reviewed = false },
   change,
   remove,
 }: {
   plan: Plan
-  change: (v: ImportChoice) => void
+  change: (v: ImportChoice, reviewed: boolean) => void
   remove: () => void
 }) {
   function set(part: Partial<ImportChoice>) {
-    change({ ...c, ...part })
+    const rulesChanged = 'relaxed' in part || 'quality' in part || 'root' in part
+    change({ ...c, ...part }, reviewed && !rulesChanged)
   }
   function option(k: 'missing' | 'relaxed' | 'paused' | 'stop_future', id: number, label: string) {
     return (
       <ChoiceBox
         label={label}
         checked={c[k].includes(id)}
-        onChange={(v) => set({ [k]: v ? [...c[k], id] : c[k].filter((i) => i !== id) })}
+        onChange={(v) =>
+          set({
+            [k]: v ? [...c[k], id] : c[k].filter((i) => i !== id),
+            ...(v && k === 'paused' ? { missing: c.missing.filter((i) => i !== id) } : {}),
+          })
+        }
       />
     )
   }
-  const selected = p.titles.filter((x) => x.root === c.root)
+  const [words, search] = useState('')
+  const [onlyMissing, filter] = useState(false)
+  const [page, go] = useState(0)
+  const selected = useMemo(() => p.titles.filter((x) => x.root === c.root), [p.titles, c.root])
+  const visible = useMemo(() => titlesForReview(selected, words, onlyMissing), [selected, words, onlyMissing])
+  const held = heldCount(selected, c)
+  const groups = useMemo(() => qualityGroups(selected), [selected])
+  const relaxed = new Set(c.relaxed)
+  const missing = new Set(c.missing)
+  const paused = new Set(c.paused)
+  const totalMissing = selected.reduce(
+    (n, t) => n + (c.tracking && !paused.has(t.id) && missing.has(t.id) ? t.missing : 0),
+    0,
+  )
   return (
     <Section
       title={apps.find(([id]) => id === app)?.[1] + ' preview'}
@@ -255,7 +286,19 @@ function Review({
             label="Original folder"
             value={c.root}
             options={[['', 'Skip library'], ...p.roots.map((r) => [r, r] as const)]}
-            onValue={(root) => set({ root, local: root })}
+            onValue={(root) => {
+              go(0)
+              search('')
+              filter(false)
+              set({
+                root,
+                local: c.local === c.root || !root ? root : c.local,
+                missing: [],
+                paused: [],
+                stop_future: [],
+                relaxed: [],
+              })
+            }}
           />
           {c.root && (
             <>
@@ -266,7 +309,7 @@ function Review({
               <Toggle
                 label="Import monitoring"
                 checked={c.tracking}
-                onChange={(tracking) => set({ tracking })}
+                onChange={(tracking) => set({ tracking, missing: [], paused: [], stop_future: [] })}
               />
               <Toggle
                 label="Monitor upcoming releases"
@@ -277,12 +320,82 @@ function Review({
               <Toggle
                 label="Keep assigned resolutions"
                 checked={c.quality}
-                onChange={(quality) => set({ quality })}
+                onChange={(quality) => set({ quality, relaxed: [] })}
               />
               <Text>
-                {selected.length} titles selected · {p.titles.length - selected.length} outside this folder
+                {selected.length} {selected.length === 1 ? 'title' : 'titles'} selected
+                {p.titles.length > selected.length &&
+                  ' · ' + (p.titles.length - selected.length) + ' outside this folder'}
               </Text>
-              {selected.map((t) => (
+              {c.quality && groups.size > 0 && (
+                <Section title="Review quality rules">
+                  <Notice>
+                    Unsupported rules and custom format scores cannot block or rank releases. Affected titles
+                    stay paused, including in dry run, unless you choose to use their resolutions alone.
+                  </Notice>
+                  {[...groups].map(([key, group]) => {
+                    const first = group[0]!
+                    const details = p.profiles.find((profile) => profile.id === first.profile_id)?.details
+                    return (
+                      <Stack key={key} gap="sm">
+                        <Text strong>
+                          {first.profile || 'Unknown profile'} · {group.length}{' '}
+                          {group.length === 1 ? 'title' : 'titles'}
+                        </Text>
+                        <Muted>{first.warnings.join(' · ')}</Muted>
+                        {!!details?.length && (
+                          <Disclosure title="Profile details">
+                            {details.map((d, i) => (
+                              <Muted key={i}>{d}</Muted>
+                            ))}
+                          </Disclosure>
+                        )}
+                        {first.allowed.length > 0 && (
+                          <ChoiceBox
+                            label={'Use resolution only · ' + first.allowed.join(', ')}
+                            checked={group.every((t) => relaxed.has(t.id))}
+                            onChange={(on) => set({ relaxed: setGroup(c.relaxed, group, on) })}
+                          />
+                        )}
+                      </Stack>
+                    )
+                  })}
+                  {held > 0 && (
+                    <ChoiceBox
+                      label={'Keep ' + held + (held === 1 ? ' title' : ' titles') + ' paused for review'}
+                      checked={reviewed}
+                      onChange={(on) => change(c, on)}
+                    />
+                  )}
+                </Section>
+              )}
+              {c.tracking && (
+                <Muted>
+                  {totalMissing} missing {totalMissing === 1 ? 'release' : 'releases'} requested. Existing
+                  files stay in place.
+                </Muted>
+              )}
+              {selected.length > pageSize && (
+                <Field
+                  label="Filter titles"
+                  type="search"
+                  value={words}
+                  onValue={(v) => {
+                    search(v)
+                    go(0)
+                  }}
+                />
+              )}
+              <Toggle
+                label="Only show titles with missing releases"
+                checked={onlyMissing}
+                onChange={(v) => {
+                  filter(v)
+                  go(0)
+                }}
+              />
+              {!visible.length && <Muted>No matching titles</Muted>}
+              {visible.slice(page * pageSize, (page + 1) * pageSize).map((t) => (
                 <Disclosure key={t.id} title={t.name + ' · ' + t.missing + ' missing'}>
                   <Muted>
                     {t.present} present · {t.upcoming} upcoming · {t.profile} · {t.allowed.join(', ')}
@@ -299,7 +412,9 @@ function Review({
                   {t.tagged && <Muted>Tags will be omitted.</Muted>}
                   {c.tracking && t.monitored && (
                     <>
-                      {t.missing > 0 && option('missing', t.id, 'Request missing releases')}
+                      {t.missing > 0 &&
+                        !c.paused.includes(t.id) &&
+                        option('missing', t.id, 'Request missing releases')}
                       {option('paused', t.id, 'Pause monitoring')}
                       {t.future && option('stop_future', t.id, 'Ignore future seasons')}
                     </>
@@ -310,11 +425,7 @@ function Review({
                     option('relaxed', t.id, 'Ignore unsupported rules and use resolution only')}
                 </Disclosure>
               ))}
-              {p.profiles.map((profile) => (
-                <Muted key={profile.id}>
-                  Profile {profile.id} · {profile.details.join(' · ')}
-                </Muted>
-              ))}
+              <Pagination page={page} go={go} total={visible.length} />
             </>
           )}
         </>
@@ -369,9 +480,43 @@ function Review({
       })}
       {p.omissions.map((o, i) => (
         <Disclosure title={o.reason + ' · ' + o.names.length + ' skipped'} key={i}>
-          <Muted>{o.names.join(', ')}</Muted>
+          <Omissions names={o.names} />
         </Disclosure>
       ))}
     </Section>
+  )
+}
+
+function Pagination({ page, go, total }: { page: number; go: (page: number) => void; total: number }) {
+  if (total <= pageSize) return null
+  const count = Math.ceil(total / pageSize)
+  return (
+    <Row spread>
+      <Button disabled={page === 0} onClick={() => go(page - 1)}>
+        Previous
+      </Button>
+      <Muted>
+        Page {page + 1} of {count}
+      </Muted>
+      <Button disabled={page + 1 >= count} onClick={() => go(page + 1)}>
+        Next
+      </Button>
+    </Row>
+  )
+}
+function Omissions({ names }: { names: string[] }) {
+  const [page, go] = useState<number>()
+  if (page === undefined)
+    return (
+      <Stack gap="sm">
+        <Muted>{names.slice(0, 6).join(', ')}</Muted>
+        {names.length > 6 && <Button onClick={() => go(0)}>View all</Button>}
+      </Stack>
+    )
+  return (
+    <Stack gap="sm">
+      <Muted>{names.slice(page * pageSize, (page + 1) * pageSize).join(', ')}</Muted>
+      <Pagination page={page} go={go} total={names.length} />
+    </Stack>
   )
 }
