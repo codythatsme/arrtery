@@ -831,7 +831,25 @@ export type FoundWhole = z.infer<typeof FoundWhole>
 export const Asked = z.object({ id: z.number() })
 export type Asked = z.infer<typeof Asked>
 
+export const Blocklist = z.object({
+  blocks: z.array(
+    z.object({
+      id: z.number(),
+      title: z.number(),
+      name: z.string(),
+      release: z.string(),
+      origin: z.string(),
+      reason: z.string(),
+      at: z.number().nullable(),
+      site: z.string(),
+      way: z.string(),
+    }),
+  ),
+  next: z.string().nullable(),
+})
+
 export const Offer = z.object({
+  block: z.number().nullable(),
   id: z.string(),
   name: z.string(),
   resolution: Resolution.nullable(),
@@ -839,7 +857,7 @@ export const Offer = z.object({
   posted: z.number().nullable(),
   source: z.string(),
   way: z.string().nullable(),
-  verdict: Verdict,
+  verdict: Verdict.or(z.literal('blocked')),
   said: z.string(),
 })
 export type Offer = z.infer<typeof Offer>

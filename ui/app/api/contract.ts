@@ -88,6 +88,7 @@ export const reads = {
   'titles/:id': s.TitleDetail,
   'units/:id/offers': s.Offers,
   'units/:id/subtitles': s.Subtitles,
+  blocklist: s.Blocklist,
   downloads: s.Downloads,
   'untracked-downloads': s.UntrackedDownloads,
   suggestions: s.Suggestions,
@@ -149,6 +150,8 @@ export const writes = {
     identity.extend({ ...monitor.omit({ unit: true }).shape, quality: s.Choice.optional() }),
     s.Asked,
   ),
+  'POST blocklist': action(z.object({ unit: id, offer: text, reason: text }), s.Done),
+  'DELETE blocklist/:id': action(empty, s.Done),
   'POST tags': action(z.object({ name: text }), s.Done),
   'PUT tags/:id': action(z.object({ name: text }), s.Done),
   'DELETE tags/:id': action(empty, s.Done),
@@ -189,6 +192,7 @@ type ParametersByEndpoint = {
   'find/:kind/:key': { kind: string; key: string }
   'units/:id/subtitles': { id: number; language?: string }
   'plays/totals': { days?: string; who?: string }
+  blocklist: { words?: string }
   plays: { who?: string; title?: number }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }

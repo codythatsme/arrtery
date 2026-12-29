@@ -1,3 +1,4 @@
+import { Blocklist } from './blocklist'
 import { TagSettings } from './tags'
 import { Connections } from './connections'
 import {
@@ -13,6 +14,7 @@ import { Password, Keys, People, About } from './account'
 import { Data } from '../design'
 import { useRead } from '../api/client'
 import {
+  Ban,
   Cable,
   Folder,
   SlidersHorizontal,
@@ -51,6 +53,7 @@ export const settings = {
     ['quality', 'Video quality', FileVideo, QualityForm],
     ['languages', 'Audio and subtitles', Subtitles, LanguageForm],
     ['advanced', 'Release rules', SlidersHorizontal, Advanced],
+    ['blocklist', 'Blocked releases', Ban, Blocklist],
   ],
   Access: [
     ['people', 'People and approvals', Users, People],

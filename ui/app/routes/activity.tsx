@@ -127,12 +127,12 @@ function Transfer({ x }: { x: Download }) {
           <Confirm
             label="Try next release"
             danger={false}
-            detail="Cancel this download and try a different release."
+            detail="Cancel this download, block this release and try another."
             run={() => cancel.mutateAsync('next')}
           />
           <Confirm
             label="Cancel download"
-            detail="Cancel this download without searching for a replacement."
+            detail="Cancel this download and block this release. Stop searching for a replacement."
             run={() => cancel.mutateAsync('stop')}
           />
         </Row>

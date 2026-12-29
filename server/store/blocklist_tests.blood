@@ -1,5 +1,27 @@
 namespace store
 
+test "release blocklist rejects stale picks and duplicate blocks without changing history" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+        furnish()?
+        let o = a_download(1, "print")
+        let offer = an_offer(o.post)
+        let marks = core.offer_marks(o.source, offer)
+        marks.push(core.release_mark("print"))
+        let b = ReleaseBlock { post: o.post.clone(), kind: offer.kind.clone(), origin: "owner", reason: "Wrong audio", at: .Some(10), marks }
+        assert pick(o.title, o.units, o.source, offer, [], 9)?
+        assert block_release(o.title, b)? && block_release(o.title, b)?
+        assert picks()?.is_empty() && !pick(o.title, o.units, o.source, offer, [], 12)?
+        assert core.DownloadStore.tried(o.title)?.is_empty()
+        let rows = blocked_releases("wrong AUDIO", 999, 50)?
+        assert rows.len() == 1 && rows[0].at == .Some(10)
+        assert blocked_releases("elsewhere", 999, 50)?.is_empty()
+        assert blocklist(core.TitleId { n: 2 })?.by_mark.is_empty()
+        assert core.DownloadStore.open(core.Download { chosen: true, ..o.clone() }, a_payload("print"), [], [])?.is_none()
+        assert unblock_release(rows[0].id)? == .Some(1) && unblock_release(rows[0].id)?.is_none()
+        assert core.DownloadStore.open(o, a_payload("print"), [], [])?.is_some()
+    } }
+}
+
 test "release blocklist undo keeps permanent outcomes and removes every alias even while closing" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         furnish()?

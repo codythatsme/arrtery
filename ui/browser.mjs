@@ -597,6 +597,29 @@ async function tags({ page, context, base, api, goto, button, fill, see, loc, co
   await row.waitFor({ state: 'hidden' })
   assert.ok(!(await api('tags')).tags.some((t) => t.name === 'Friends'))
 }
+async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, prefix) {
+  await goto('title/14')
+  await button('Choose release')
+  await button('Block release')
+  assert.equal(await page.getByRole('dialog').count(), 1)
+  await fill('Reason (optional)', 'Commentary only')
+  await shoot(prefix + '-confirm-block')
+  await button('Confirm block')
+  await see('Commentary only')
+  await shoot(prefix + '-blocked-offer')
+  await goto('settings/blocklist')
+  await see('Commentary only')
+  await shoot(prefix + '-blocklist')
+  await fill('Search blocked releases', 'commentary')
+  await page.getByText('Wrong audio').waitFor({ state: 'hidden' })
+  await confirm('Unblock release')
+  await see('No matching releases')
+  await goto('activity')
+  await button('Cancel download')
+  await see('Cancel this download and block this release. Stop searching for a replacement.')
+  await shoot(prefix + '-cancel-release')
+}
+
 async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await shoot('setup-owner')
   await create()
@@ -687,9 +710,20 @@ try {
   } else {
     for (const name of args.length
       ? args
-      : ['examples', 'tags', 'setup', 'interrupted', 'basic', 'sheets', 'seasons', 'screens', 'design']) {
-      if (name === 'screens' || name === 'design' || name === 'seasons') {
-        const capture = { design: reviewDesign, screens: review, seasons }[name]
+      : [
+          'examples',
+          'tags',
+          'setup',
+          'interrupted',
+          'basic',
+          'sheets',
+          'seasons',
+          'screens',
+          'design',
+          'blocklist',
+        ]) {
+      if (name === 'screens' || name === 'design' || name === 'seasons' || name === 'blocklist') {
+        const capture = { design: reviewDesign, screens: review, seasons, blocklist: reviewBlocks }[name]
         for (const [device, viewport] of Object.entries({ desktop, phone }))
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme
