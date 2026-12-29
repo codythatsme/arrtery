@@ -81,7 +81,7 @@ function Offers({ id }: { id: number }) {
                   <Row>
                     <Confirm
                       label="Download release"
-                      detail="This replaces the current download and may delete the existing file after import."
+                      detail="This replaces the current download. Earlier videos stay unless cleanup is enabled in Removed videos."
                       run={() => take.mutateAsync({ unit: id, offer: o.id })}
                     />
                   </Row>
@@ -289,7 +289,7 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
   const replace = file && u.listed && (
     <Confirm
       label="Find another copy"
-      detail="The current file will be permanently deleted once a replacement of equal or higher resolution is imported."
+      detail="Look for an equal or higher resolution. The current video stays unless cleanup is enabled in Removed videos."
       run={() => another.mutateAsync(undefined)}
     />
   )

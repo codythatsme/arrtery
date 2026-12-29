@@ -63,7 +63,9 @@ fn words_at(v: std.json.Value, key: str) -> Vec<str> {
 fn FolderChoice.path(c: FolderChoice, id: str) -> Option<str> { if id == "tv" { c.tv.clone() } else { c.films.clone() } }
 
 /// Everything is looked at before anything is written, here or on the disks.
-pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
+pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { RemovalGate, native.Db, native.Disk, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
+    begin_removal()?
+    defer RemovalGate.leave()
     let chosen = read_chosen(req)?
     let had = store.roots()?
     let all: Vec<store.Root> = []
@@ -116,7 +118,7 @@ pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { nat
     for hand in [LibraryTask.Shows, LibraryTask.Films, LibraryTask.Reader] { LibrarySignals.wake(hand) }
     for id in ROOTS { Roots.look(id) }
     for r in marked { Roots.settle(r.id, r.path, PATIENCE_MS) }
-    ChangeFeed.changed(["folders", "health", "titles", "overview", "recognition"])
+    ChangeFeed.changed(["folders", "health", "titles", "overview", "recognition", "cleanup"])
     folders()?
 }
 

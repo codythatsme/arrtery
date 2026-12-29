@@ -20,6 +20,7 @@
 | Separate upcoming releases, new seasons and older gaps | Translate a tracked series into a whole-show request | Older gaps are opt-in per title and new seasons follow the original rule. |
 | Require a matching episode number and date and skip packs | Trust numbering alone or accept a pack and discard extras later | An ambiguous or oversized download consumes disk space before filing can correct it. |
 | Keep explicit selections on catalogue refresh | Save a one-time list or poll the source indefinitely | New episodes can arrive in eligible seasons without reactivating skipped episodes. |
+| Offer one inactive retention period per selected library | Adopt the source bin and deletion policy | A remote path can name unrelated local files. Zero days is ambiguous. Moving replacements and expiring new entries each need a local review. |
 | Preserve local edits and skip conflicts | Replace existing settings or merge requests automatically | An existing request or different login can have consequences outside setup. |
 | Allow a different downloader address and ask for the credential again | Guess a container hostname, forward the original secret automatically, or require manual setup from scratch | A loopback or container address can resolve to another service from arrtery’s machine. |
 | Add title search on long lists and a missing-only view | Rely on paging through every title | A specific long-running show should be easy to check even in a large library. |

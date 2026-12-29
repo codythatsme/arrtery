@@ -48,8 +48,15 @@ function Details({ t }: { t: TitleDetail }) {
     t.monitor === 'all' &&
     !t.seasons.some((s) => s.number !== 0 && s.units.some((u) => u.listed && !u.monitored))
   const monitor = useWrite('POST titles/:id/monitor', { id })
+  const only = useRead('state').data?.dry_run
+  const plan = useRead('cleanup').data?.libraries.find((p) => p.root === (t.kind === 'film' ? 'films' : 'tv'))
   const remove = useAction(
-    (files: 'keep' | 'delete') => send('DELETE titles/:id', undefined, { id, files }),
+    (files: 'keep' | 'bin' | 'delete') =>
+      send('DELETE titles/:id', undefined, {
+        id,
+        files,
+        ...(files === 'bin' && plan ? { revision: plan.revision } : {}),
+      }),
     () => void navigate({ to: '/library' }),
   )
   const unmatch = useWrite('POST titles/:id/not-it', { id }, () => void navigate({ to: '/recognition' }))
@@ -171,6 +178,7 @@ function Details({ t }: { t: TitleDetail }) {
         </Section>
       )}
       <Section title="Remove title">
+        {only && <Muted>Dry run keeps videos on disk. Turn it off to move or delete them.</Muted>}
         <Row>
           <Confirm
             label="Remove from library"
@@ -178,8 +186,25 @@ function Details({ t }: { t: TitleDetail }) {
             run={() => remove.mutateAsync('keep')}
           />
           <Confirm
-            label="Delete title and files"
-            detail="Permanently delete all files for this title. This cannot be undone."
+            label="Move videos to bin"
+            key={plan && plan.path + plan.revision}
+            disabled={!!only || !plan}
+            detail={
+              plan
+                ? 'Remove this title and move its videos to ' +
+                  plan.path +
+                  '/.arrtery-removed. Subtitles stay. Move videos back to recover them. ' +
+                  (plan.purge
+                    ? 'Permanent deletion after ' + count(plan.days, 'day') + ' cannot be undone.'
+                    : 'Videos stay in the bin indefinitely.')
+                : ''
+            }
+            run={() => remove.mutateAsync('bin')}
+          />
+          <Confirm
+            label="Delete videos permanently"
+            disabled={!!only}
+            detail="Remove this title and permanently delete its videos, including copies found during scans. Subtitle files stay. This skips the bin and cannot be undone."
             run={() => remove.mutateAsync('delete')}
           />
         </Row>

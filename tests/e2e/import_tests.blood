@@ -213,3 +213,28 @@ test "activity history is optional, paged, silent and linked only to known title
     for a in asked("setup-source", "") { if a.text("method") != "GET" { wrong("Import wrote to its source") } }
     no_strangers()
 } }
+
+test "removed videos import only the chosen periods with cleanup off" { provide { TestEnv.Set } {
+    library()
+    let shows = read_setup_preview("sonarr")
+    let movies = read_setup_preview("radarr")
+    if shows.num("retention/days") != 14 || movies.num("retention/days") != 45 { wrong("Missing retention periods") }
+    if movies.encode().contains("/source/old-copies") || shows.encode().contains("/source/old-copies") { wrong("Exposed a source folder") }
+    let a = import_choice(shows, tv(), "[]").replace("tracking: true", "tracking: false, retention_days: 14")
+    let b = import_choice(movies, films(), "[]").replace("tracking: true", "tracking: false, retention_days: 45")
+    let both = "{action: apply, choices: [$a, $b]}"
+    let _ = refused(400, "POST", IMPORT_PATH, both)
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = refused(400, "POST", IMPORT_PATH, both)
+    let _ = choose_folders()
+    let _ = refused(400, "POST", IMPORT_PATH, both.replace("retention_days: 14", "retention_days: 0"))
+    let _ = refused(400, "POST", IMPORT_PATH, both.replace("retention_days: 45", "retention_days: 3"))
+    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [$a, $a]}")
+    let _ = put("/api/cleanup", "{root: films, path: '${films()}', revision: 0, recycle: false, purge: false, days: 90, reviewed: false}")
+    if post(IMPORT_PATH, both).num("conflicts") != 1 { wrong("A local choice was overwritten") }
+    let p = get("/api/cleanup")
+    if p.num("libraries/0/days") != 14 || p.num("libraries/1/days") != 90 { wrong("Updated the wrong periods") }
+    for item in p.all("libraries") { if item.is("recycle") || item.is("purge") { wrong("Cleanup enabled by import") } }
+    if exists("${tv()}/.arrtery-removed") || !get("/api/dry-run").is("only") { wrong("Import left dry run or touched the bin") }
+    no_strangers()
+} }

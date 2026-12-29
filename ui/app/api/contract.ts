@@ -28,6 +28,7 @@ export const importChoice = z.object({
   stop_future: ids,
   relaxed: ids,
   notifications: z.array(z.number().int().nonnegative()).optional(),
+  retention_days: z.number().int().min(1).max(3650).optional(),
   links: z.array(z.object({ index: z.number(), address: text, key: text, folder: text })),
 })
 export type ImportChoice = z.infer<typeof importChoice>
@@ -85,6 +86,7 @@ export const reads = {
   languages: s.Languages,
   'languages/outlook': s.Outlook,
   advanced: s.Advanced,
+  cleanup: s.Cleanup,
   address: s.Address,
   'dry-run': s.DryRun,
   backups: s.Backups,
@@ -149,6 +151,12 @@ export const writes = {
     s.Quality,
   ),
   'PUT languages': action(s.Languages, s.Languages),
+  'PUT cleanup': action(
+    s.CleanupPlan.omit({ pending: true, retained: true, scheduled: true, problem: true }).extend({
+      reviewed: flag,
+    }),
+    s.Cleanup,
+  ),
   'PUT advanced': action(s.Advanced, s.Advanced),
   'PUT address': action(s.Address.omit({ seen: true }), s.Address),
   'PUT dry-run': action(z.object({ only: flag, only_new: flag.optional() }), s.DryRun),
@@ -220,7 +228,7 @@ type ParametersByEndpoint = {
   'traces/:id': { id: string }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }
-  'DELETE titles/:id': { id: number; files: 'keep' | 'delete' }
+  'DELETE titles/:id': { id: number; files: 'keep' | 'bin' | 'delete'; revision?: number }
   'DELETE downloads/:id': { id: string; then: 'next' | 'stop' }
   'POST questions/:id': { id: string }
   'POST untracked-downloads/:id': { id: string }

@@ -99,6 +99,10 @@ fn what_begins() -> FirstActions needs { native.Db, Roots, Now } fails { native.
         } else if unseen > 0 { out.said.push("subtitles, $unseen videos not checked yet") }
         out.subtitles = !short.is_empty() || unseen > 0
     }
+    for p in store.cleanup()? {
+        if p.recycle { out.said.push("move replaced ${what_is_in(p.root)} to the recovery bin") }
+        if p.purge { out.said.push("permanently delete expired ${what_is_in(p.root)} from the bin") }
+    }
     if grabs && store.advanced()?.replace_by_itself { out.said.push("automatic upgrades") }
     out
 }
@@ -188,6 +192,10 @@ pub layer ReadOnlyDisk(home: str): native.Disk needs { native.Disk, DryRun } {
     fn settle(path: str) fails { native.DiskError } { leave_disk(home, path)?; native.Disk.settle(path)? }
     fn folder(path: str) -> bool fails { native.DiskError } { leave_disk(home, path)?; native.Disk.folder(path)? }
     fn fit(path: str) fails { native.DiskError } { leave_disk(home, path)?; native.Disk.fit(path)? }
+    fn media(change: native.MediaChange) fails { native.DiskError } {
+        if DryRun.only() { fail native.DiskError { why: .Refused, said: DRY_RUN_TEXT } }
+        native.Disk.media(change)?
+    }
     fn remove(path: str) -> bool fails { native.DiskError } { leave_disk(home, path)?; native.Disk.remove(path)? }
     fn copy_begin(from: str, to: str) -> native.Copying fails { native.DiskError } { leave_disk(home, to)?; native.Disk.copy_begin(from, to)? }
     fn copy_some(k: native.Copying, to: str, most: u64) -> u64 fails { native.DiskError } { leave_disk(home, to)?; native.Disk.copy_some(k, to, most)? }

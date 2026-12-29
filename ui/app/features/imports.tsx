@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useAction, send } from '../api/client'
+import { useAction, useRead, send } from '../api/client'
 import type { ImportChoice, Body } from '../api/contract'
 import { heldCount, pageSize, qualityGroups, setGroup, titlesForReview } from './import-review'
 import type { ImportPreview } from '../api/schema'
@@ -167,6 +167,12 @@ export function Imports() {
   )
   const busy = restoring || !!pending || start.isPending || discard.isPending || apply.isPending
   const needsReview = plans.some((p) => !p.reviewed && heldCount(p.preview.titles, p.choice) > 0)
+  const folders = useRead('folders').data
+  const unverified = plans.some(({ app, choice }) => {
+    if (!choice.retention_days) return false
+    const folder = folders?.[app === 'sonarr' ? 'tv' : 'films']
+    return !folder?.there || folder.path !== choice.local
+  })
   const empty = plans.some(
     ({ choice }) => !choice.root && !choice.links.length && !choice.notifications?.length && !choice.history && !choice.naming,
   )
@@ -241,9 +247,9 @@ export function Imports() {
       {plans.length > 0 && (
         <Confirm
           label="Apply import"
-          disabled={busy || missing || needsReview || empty}
+          disabled={busy || missing || needsReview || empty || unverified}
           danger={false}
-          detail="This turns on dry run, saves your selections and clears all previews. You can’t undo this import."
+          detail="This turns on dry run and saves your choices. Imported periods never turn on cleanup. All previews will clear. You can’t undo this import."
           run={() => apply.mutateAsync()}
         />
       )}
@@ -280,6 +286,8 @@ function Review({
   const [words, search] = useState('')
   const [onlyMissing, filter] = useState(false)
   const [page, go] = useState(0)
+  const folder = useRead('folders').data?.[app === 'sonarr' ? 'tv' : 'films']
+  const verified = folder?.there && folder.path === c.local
   const selected = useMemo(() => p.titles.filter((x) => x.root === c.root), [p.titles, c.root])
   const visible = useMemo(() => titlesForReview(selected, words, onlyMissing), [selected, words, onlyMissing])
   const tagged = selected.filter((t) => t.tagged).length
@@ -367,6 +375,7 @@ function Review({
               filter(false)
               set({
                 root,
+                retention_days: undefined,
                 local: c.local === c.root || !root ? root : c.local,
                 missing: [],
                 paused: [],
@@ -377,10 +386,42 @@ function Review({
           />
           {c.root && (
             <>
-              <Field label="Local folder" value={c.local} onValue={(local) => set({ local })} />
+              <Field
+                label="Local folder"
+                value={c.local}
+                onValue={(local) => set({ local, retention_days: undefined })}
+              />
               <Row>
-                <Browse path={c.local} onChoose={(local) => set({ local })} />
+                <Browse path={c.local} onChoose={(local) => set({ local, retention_days: undefined })} />
               </Row>
+              {p.retention && (
+                <Stack>
+                  {p.retention.days !== null && (
+                    <ChoiceBox
+                      label={
+                        'Save ' +
+                        p.retention.days +
+                        (p.retention.days === 1 ? ' day' : ' days') +
+                        ' for removed videos'
+                      }
+                      checked={c.retention_days === p.retention.days}
+                      onChange={(v) =>
+                        set({ retention_days: v ? (p.retention?.days ?? undefined) : undefined })
+                      }
+                    />
+                  )}
+                  <Muted>{p.retention.note}</Muted>
+                  {c.retention_days &&
+                    (verified ? (
+                      <Muted>Local bin · {c.local}/.arrtery-removed</Muted>
+                    ) : (
+                      <Notice>
+                        Check the disk and save this path below with Save and continue. Choose Back to return
+                        here, or clear this choice to skip the period.
+                      </Notice>
+                    ))}
+                </Stack>
+              )}
               <Toggle
                 label="Import monitoring"
                 checked={c.tracking}

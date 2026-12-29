@@ -40,6 +40,10 @@ priv const SCHEMA: str = "
         id TEXT PRIMARY KEY,                    -- 'films' or 'tv'
         path TEXT NOT NULL,
         mark TEXT NOT NULL DEFAULT '',          -- what is in the small file we left at its top. '': we never left one
+        cleanup_rev INTEGER NOT NULL DEFAULT 0,
+        recycle INTEGER NOT NULL DEFAULT 0,
+        purge INTEGER NOT NULL DEFAULT 0,
+        days INTEGER NOT NULL DEFAULT 30 CHECK (days BETWEEN 1 AND 3650),
         swept INTEGER NOT NULL DEFAULT 0,       -- when it was last gone through to the end
         away TEXT NOT NULL DEFAULT '',          -- why nothing there was believed the last time
         since INTEGER NOT NULL DEFAULT 0,       -- when that began, or ended
@@ -343,6 +347,7 @@ priv const SCHEMA: str = "
         root TEXT NOT NULL,
         path TEXT NOT NULL,                     -- as the disk spells it
         bytes INTEGER NOT NULL,
+        stamp TEXT NOT NULL DEFAULT '',
         resolution TEXT,
         length_ms INTEGER NOT NULL DEFAULT 0,
         credits_ms INTEGER NOT NULL DEFAULT 0,
@@ -357,6 +362,26 @@ priv const SCHEMA: str = "
     ) STRICT;
     CREATE INDEX file_title ON file(title);
     CREATE INDEX file_added ON file(added);
+
+    -- One intent per original video, independent of the lifetime of its title.
+    -- Only a recorded successful move can acquire a deadline.
+    CREATE TABLE removed_video(
+        file INTEGER PRIMARY KEY,
+        root TEXT NOT NULL,
+        top TEXT NOT NULL,
+        mark TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        original TEXT NOT NULL,
+        stamp TEXT NOT NULL,
+        replacement INTEGER NOT NULL,          -- 0 for an explicit move
+        moved INTEGER NOT NULL DEFAULT 0,
+        due INTEGER NOT NULL DEFAULT 0,
+        retry INTEGER NOT NULL DEFAULT 0,
+        trouble TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+    CREATE INDEX removed_due ON removed_video(due, retry) WHERE due > 0;
+    CREATE INDEX removed_waiting ON removed_video(retry) WHERE moved = 0 AND replacement > 0;
+    CREATE INDEX removed_root ON removed_video(root, moved);
 
     CREATE TABLE file_unit(
         file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
@@ -707,6 +732,7 @@ priv const SCHEMA: str = "
         root TEXT NOT NULL,
         path TEXT NOT NULL,
         bytes INTEGER NOT NULL,
+        stamp TEXT NOT NULL DEFAULT '',
         unmatched_folder INTEGER NOT NULL REFERENCES unmatched_folder(id) ON DELETE CASCADE,
         PRIMARY KEY (root, path)
     ) STRICT, WITHOUT ROWID;

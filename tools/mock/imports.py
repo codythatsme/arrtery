@@ -47,6 +47,9 @@ class SetupSource:
                 dict(event(204, "downloadFolderImported"), date="not a date"),
                 dict(event(205, "downloadFolderImported"), seriesId=99, movieId=99, date="2020-04-11T18:00:00Z")]
             return as_json(dict(page=page, pageSize=200, totalRecords=206, records=rows))
+        if path == "api/v3/config/mediamanagement":
+            return as_json(dict(recycleBin="/source/old-copies", recycleBinCleanupDays=14 if app == "sonarr" else 45,
+                                deleteEmptyFolders=True, other="mock-preview"))
         if path == "api/v3/rootfolder":
             return as_json([dict(path=root)])
         if path == "api/v3/config/naming":

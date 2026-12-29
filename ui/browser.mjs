@@ -203,6 +203,7 @@ const screens = [
     'quality',
     'naming',
     'advanced',
+    'cleanup',
     'address',
     'backups',
     'about',
