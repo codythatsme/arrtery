@@ -113,9 +113,23 @@ fn plain_words(given: Vec<str>, field: str) -> Vec<str> fails { ApiError } {
     out
 }
 
+/// Require both complete choices on PUT. A missing field must never reset a preference.
+@derive(std.Json) struct NamingTyped { films: FilmNamesTyped, series: SeriesNamesTyped }
+@derive(std.Json) struct FilmNamesTyped { folder: str, year: bool, resolution: bool, separator: str }
+@derive(std.Json) struct SeriesNamesTyped {
+    folder: str, season: str, specials: bool, prefix: str, episode_title: bool, resolution: bool, separator: str, multi: str
+}
+
 /// This changes only future filing decisions. It schedules no work on the library.
 fn set_naming(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
-    let names = body_of<core.FileNaming>(req)?
+    let b = body_of<NamingTyped>(req)?
+    let names = core.FileNaming {
+        films: core.FilmNames { folder: b.films.folder.clone(), year: b.films.year, resolution: b.films.resolution, separator: b.films.separator.clone() }
+        series: core.SeriesNames {
+            folder: b.series.folder.clone(), season: b.series.season.clone(), specials: b.series.specials, prefix: b.series.prefix.clone()
+            episode_title: b.series.episode_title, resolution: b.series.resolution, separator: b.series.separator.clone(), multi: b.series.multi.clone()
+        }
+    }
     let field = names.invalid()
     if field != "" { fail bad(field, "Choose one of the file name options in Settings.") }
     store.set_naming(names)?
