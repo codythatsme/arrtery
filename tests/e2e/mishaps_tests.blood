@@ -206,7 +206,8 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
     let rows = questions_about(["/api/downloads", "/api/units", "/api/questions", "/api/untracked-downloads", "/api/suggestions"])
     for r in json(read_text("${root()}/contract/index.json")).all("") { if r.has("body/early") { rows.push(r.clone()) } }
     // What only asks goes first: the others change what there is to say. Choosing a copy settles what was suggested.
-    rows.sort_by_key({ r => "${!r.text("ask").starts_with("GET")} ${!r.text("ask").contains("/suggestions")}" })
+    // Settle the live questions before a cancellation can remove their download.
+    rows.sort_by_key({ r => "${!r.text("ask").starts_with("GET")} ${!r.text("ask").contains("/suggestions")} ${!r.text("ask").contains("/questions")}" })
     let seen: u64 = 0
     for r in rows {
         let words = r.text("ask").split(" ")
