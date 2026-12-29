@@ -21,6 +21,8 @@ All writes require `X-Arrtery: 1`. Sign in with the same session or key for insp
 3. **Decide.** The response contains `changes`, `effects`, `deferred` and `review`. A null review needs no confirmation. Otherwise inspect the effects and pass `review.id` as `X-Arrtery-Review` on the ordinary mutation. The server checks the caller, operation, target, choices and impact again. The receipt is private, single-use and expires in five minutes. `409 review_required` asks for consent. `409 stale_review` requires a new preview.
 4. **Verify.** A successful edit returns the current revision where a form remains. Re-read the resource for its resulting state. The UI and CLI both use this protocol. HTTP receipts and the CLI’s local references are different values.
 
+If title removal stops partway through, HTTP 409 `partial` includes `error.details` with the title ID, deleted `videos` (IDs), deleted `subtitles` (relative paths) and the `removed_title` flag. Use the [example](../contract/partial.json) to handle this separately from a refused edit.
+
 For example, the preview for `DELETE /api/titles/14?files=keep` uses the revision from `GET /api/titles/14`.
 
 ```json
