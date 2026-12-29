@@ -139,7 +139,7 @@ pub fn take_stock(look: core.ScanInput, captions: Vec<str>, believed: Vec<core.F
             if !unchanged(was, now, r.file) { continue }
             // Another copy in the same place. Nothing that was known of the old one is true of it: neither how sharp it is, nor
             // which upload it was. Until somebody has looked into it, nobody knows whether another one would be better.
-            tx.run(sql"UPDATE file SET bytes = ${r.bytes}, resolution = NULL, length_ms = 0, credits_ms = 0, post = '', crew = '', repack = 0, brought_by = NULL WHERE id = ${r.file.n}")?
+            tx.run(sql"UPDATE file SET bytes = ${r.bytes}, stamp = '', resolution = NULL, length_ms = 0, credits_ms = 0, post = '', crew = '', repack = 0, brought_by = NULL WHERE id = ${r.file.n}")?
             touch(mut out.titles, now, r.file)
         }
         for id in f.back {
@@ -298,7 +298,7 @@ pub fn vanished(root: str) -> Vec<core.File> needs { native.Db } fails { native.
 
 // ---- videos nobody knows yet
 
-@derive(sql.Row) struct VideoRow { unmatched_folder: u64, root: str, path: str, bytes: u64 }
+@derive(sql.Row) struct VideoRow { unmatched_folder: u64, root: str, path: str, bytes: u64, stamp: str }
 @derive(sql.Row) struct SeenRow { path: str, bytes: u64 }
 @derive(sql.Row) struct GoneRow { path: str, unmatched_folder: u64, since: u64, looks: u32 }
 
@@ -397,13 +397,13 @@ fn add_fresh(mut tx: native.Tx, root: str, video_groups: Vec<core.VideoGroup>, f
         for e in b.videos {
             if !waiting.contains(e.path) { continue }
             if known.get_cloned(e.path) is .Some(bytes) {
-                if bytes != e.bytes { tx.run(sql"UPDATE unmatched_folder_file SET bytes = ${e.bytes} WHERE root = $root AND path = ${e.path}")? }
+                if bytes != e.bytes { tx.run(sql"UPDATE unmatched_folder_file SET bytes = ${e.bytes}, stamp = ${e.stamp} WHERE root = $root AND path = ${e.path}")? }
                 continue
             }
             // More for a folder that was asked about may be what settles it. A folder that is left alone stays so.
             let id = tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found) VALUES ($root, ${b.folder}, ${b.name}, $at) ON CONFLICT(root, folder, name) DO UPDATE SET asked = NULL, next = 0 RETURNING id")?
             if b.folder != "" { tx.run(sql"UPDATE unmatched_folder SET left = $at WHERE id = $id AND left IS NULL AND EXISTS (SELECT 1 FROM unmatched_folder o WHERE o.root = $root AND o.folder = ${b.folder} AND o.name = '' AND o.left IS NOT NULL)")? }
-            tx.run(sql"INSERT INTO unmatched_folder_file(root, path, bytes, unmatched_folder) VALUES ($root, ${e.path}, ${e.bytes}, $id)")?
+            tx.run(sql"INSERT INTO unmatched_folder_file(root, path, bytes, stamp, unmatched_folder) VALUES ($root, ${e.path}, ${e.bytes}, ${e.stamp}, $id)")?
             count += 1
         }
     }
@@ -634,7 +634,7 @@ pub fn settle_unmatched_folder(id: u64, title: core.TitleId, placed: Vec<Placed>
 fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed>, unsure: Vec<Unsure>, now: u64) needs { native.Db } fails { native.DbError } {
     let folders: Vec<str> = []
     let root = ""
-    for v in tx.rows<VideoRow>(sql"SELECT unmatched_folder, root, path, bytes FROM unmatched_folder_file WHERE unmatched_folder = $id")? {
+    for v in tx.rows<VideoRow>(sql"SELECT unmatched_folder, root, path, bytes, stamp FROM unmatched_folder_file WHERE unmatched_folder = $id")? {
         let at = placed.find_index({ p => p.path == v.path }) ?? continue
         root = v.root.clone()
         place_video(mut tx, title, v, placed[at].units, now)?
@@ -666,7 +666,7 @@ fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<c
     // Filed by us since it was seen.
     if tx.value<u64>(sql"SELECT count(*) FROM file WHERE root = ${v.root} AND path = ${v.path}")? > 0 { return }
     let l = core.label_of(v.path)
-    let file = core.File { id: core.FileId { n: 0 }, title, units: units.clone(), place: arrtery.Place { root: v.root.clone(), path: v.path.clone() }, bytes: v.bytes, resolution: l.resolution, post: l.post.clone(), group: l.group.clone(), repack: l.repack, added: since }
+    let file = core.File { id: core.FileId { n: 0 }, title, units: units.clone(), place: arrtery.Place { root: v.root.clone(), path: v.path.clone() }, bytes: v.bytes, stamp: v.stamp.clone(), resolution: l.resolution, post: l.post.clone(), group: l.group.clone(), repack: l.repack, added: since }
     let _ = put_file(mut tx, file)?
     // Somebody put it there by hand. What was there before arrtery came is no news to a media server.
     if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${v.root} AND known = path AND came > 0 AND came < $since")? > 0 { places_changed(mut tx, [file.place.clone()], false, now)? }

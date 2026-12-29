@@ -7,7 +7,7 @@ fn a_filing(download: u64, unit: u64, to: str) -> core.Filing {
         id: core.FileId { n: 0 }, title: core.TitleId { n: 1 }, units: [core.UnitId { n: unit }], place: place("tv", to), bytes: 700, resolution: .Some(.K4), length_ms: 9, credits_ms: 8, post: "The.Post", group: "GRP", repack: 2,
         download: .Some(core.DownloadId { n: download }), added: 44, absent: .Some(core.Absence { since: 3, looks: 2 }),
     }
-    core.Filing { download: core.DownloadId { n: download }, payload: "pack", from: place("done", "x/$to"), to: place("tv", to), bytes: 700, may_move: true, file: .Some(file.clone()), of: "of", over: true, replaces: [core.File { id: core.FileId { n: 5 }, ..file }] }
+    core.Filing { download: core.DownloadId { n: download }, payload: "pack", from: place("done", "x/$to"), to: place("tv", to), bytes: 700, may_move: true, file: .Some(file.clone()), of: "of", replaces: [core.File { id: core.FileId { n: 5 }, ..file }] }
 }
 fn subtitles(download: u64, of: str, to: str) -> core.Filing {
     let t = core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: 0 }, kind: .Subtitles, language: "nl", beside: .Some(place("tv", to)), for_sdh: true, foreign_only: true }
@@ -32,7 +32,7 @@ test "what is on its way is kept whole, and goes when it is given up or gone abo
         assert core.Library.filings(o, "pack")?.len() == 1
     } }
 }
-test "what has arrived is ours, once, with its subtitles, and what it replaces is not any more" {
+test "what has arrived is ours once, with its subtitles, beside the original" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return }
@@ -43,12 +43,12 @@ test "what has arrived is ours, once, with its subtitles, and what it replaces i
         core.Library.begin([a.clone(), b.clone()], [])?
         assert core.Library.here([core.UnitId { n: 1 }, core.UnitId { n: 2 }])? == [core.Arrived { unit: core.UnitId { n: 1 }, by: .None }]
         for _ in 0u64..2 {
-            assert core.Library.finish(a, false)?
-            assert core.Library.finish(b, false)?
+            assert core.Library.finish(a)?
+            assert core.Library.finish(b)?
         }
-        assert core.Library.here([core.UnitId { n: 1 }, core.UnitId { n: 2 }])? == [core.Arrived { unit: core.UnitId { n: 1 }, by: .Some(o) }]
+        assert core.Library.here([core.UnitId { n: 1 }, core.UnitId { n: 2 }])? == [core.Arrived { unit: core.UnitId { n: 1 }, by: .None }, core.Arrived { unit: core.UnitId { n: 1 }, by: .Some(o) }]
         let r = core.Library.room(core.TitleId { n: 1 })?
-        assert r.files.len() == 1 && r.files[0].place == a.to && r.files[0].resolution == .Some(.K4) && r.files[0].post == "The.Post" && r.files[0].repack == 2 && r.files[0].length_ms == 9
+        assert r.files.len() == 2 && r.files[1].place == a.to && r.files[1].resolution == .Some(.K4) && r.files[1].post == "The.Post" && r.files[1].repack == 2 && r.files[1].length_ms == 9
         assert core.Library.filings(o, "pack")?.all({ f => f.done })
         assert native.column<str>(sql"SELECT t.language || t.path || t.for_sdh || t.foreign_only FROM track t JOIN file f ON f.id = t.file WHERE f.path = 'a.mkv'")? == ["nla.nl.srt11"]
     } }
@@ -59,11 +59,11 @@ test "subtitles that were met on the disk before they were written down are coun
         let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return }
         let (a, b) = (a_filing(o.n, 1, "a.mkv"), subtitles(o.n, "a.mkv", "a.nl.srt"))
         core.Library.begin([a.clone(), b.clone()], [])?
-        assert core.Library.finish(a, false)?
+        assert core.Library.finish(a)?
         // Moved, and then arrtery was stopped. Whoever goes through the folder next finds them beside their video.
         let video = native.value<u64>(sql"SELECT id FROM file WHERE path = 'a.mkv'")?
         native.write { mut tx => put_track(mut tx, core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: video }, kind: .Subtitles, language: "nl", beside: .Some(b.to.clone()) })? }?
-        assert core.Library.finish(b, false)?
+        assert core.Library.finish(b)?
         assert native.column<str>(sql"SELECT language || for_sdh || path FROM track")? == ["nl1a.nl.srt"]
     } }
 }
@@ -171,7 +171,7 @@ test "what comes for a title that was taken out, or for a download that was stop
             core.Library.begin([a.clone()], [])?
             assert core.Library.is_welcome(o)?
             if removed { let _ = remove_title(core.TitleId { n: 1 }, false, 9)? } else { assert core.cancel(o, 9)? }
-            assert !core.Library.is_welcome(o)? && !core.Library.finish(a, false)?
+            assert !core.Library.is_welcome(o)? && !core.Library.finish(a)?
             assert native.value<u64>(sql"SELECT count(*) FROM file")? == 0 && core.Library.filings(o, "pack")?.any({ f => !f.done })
         } }
     }
@@ -190,7 +190,7 @@ test "of a download that is over nothing is on its way any more, whatever it had
         assert unfinished()?.is_empty() && look_at("tv", 20, seen(["Harbour Lights/S01E01.mkv|700"]))?.fresh == 1
     } }
 }
-test "what took the place of another already is written down, also when its download was stopped" {
+test "stopped downloads cannot complete a replacement" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         for how in ["cancelled", "beaten"] {
@@ -199,14 +199,15 @@ test "what took the place of another already is written down, also when its down
             core.Library.begin([a.clone()], [])?
             assert core.Library.is_welcome(o)? && !core.Library.knows(a.to)?
             let _ = native.run(sql"UPDATE download SET stage = 'leaving', how = $how WHERE id = ${o.n}")?
-            assert !core.Library.is_welcome(o)? && !core.Library.finish(a, false)? && core.Library.finish(a, true)? && core.Library.knows(a.to)?
+            assert !core.Library.is_welcome(o)? && !core.Library.finish(a)? && !core.Library.knows(a.to)?
             let _ = native.run(sql"UPDATE download SET stage = 'closed' WHERE id = ${o.n}")?
         }
         // With its title gone there is nothing to write it down for. A video that was left to its owner is known all the same.
         let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return assert false }
+        let _ = put(core.TitleId { n: 1 }, 1, "cancelled.mkv")?
         let b = a_filing(o.n, 1, "cancelled.mkv")
         core.Library.begin([b.clone()], [])?
         let _ = remove_title(core.TitleId { n: 1 }, true, 9)?
-        assert !core.Library.finish(b, true)? && core.Library.knows(b.to)? && !core.Library.knows(place("tv", "elsewhere.mkv"))?
+        assert !core.Library.finish(b)? && core.Library.knows(b.to)? && !core.Library.knows(place("tv", "elsewhere.mkv"))?
     } }
 }
