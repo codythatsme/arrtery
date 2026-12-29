@@ -55,7 +55,7 @@ export function Frame({
     function key(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault()
-        setFind(true)
+        if (!document.querySelector('[role=dialog]')) setFind(true)
       }
     }
     document.addEventListener('keydown', key)
@@ -64,8 +64,7 @@ export function Frame({
   const nav = (
     <nav aria-label="Main">
       {Object.entries(groups).map(([group, links]) => (
-        <div key={group} className="group">
-          <span>{group}</span>
+        <div key={group} className="group" role="group" aria-label={group}>
           {links.map(({ to, icon, label, count }) => (
             <Link key={label} to={to} activeOptions={{ exact: to === '/' }} onClick={() => setMenu(false)}>
               <NavIcon name={icon} />
@@ -131,7 +130,7 @@ export function Frame({
           </Modal>
           <Row nowrap>
             <ThemeButton />
-            <Button variant="primary" asChild>
+            <Button asChild>
               <Link to="/add" aria-label="Add title">
                 <Plus />
                 <span className="desktop">Add title</span>

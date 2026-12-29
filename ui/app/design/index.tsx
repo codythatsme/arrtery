@@ -1,6 +1,9 @@
+import { count, day, duration } from '../format'
 import { SheetGrip } from './sheet-grip'
 import { Print, type Illustration } from './illustrations'
 import {
+  createContext,
+  useContext,
   useEffect,
   useState,
   useRef,
@@ -45,6 +48,7 @@ const button = cva('btn', {
       ghost: 'ghost',
       danger: 'danger',
       link: 'link',
+      row: 'action-row',
     },
     size: { sm: 'small', md: 'medium', icon: 'icon' },
   },
@@ -58,10 +62,11 @@ export function Button({ variant, size, asChild, busy, disabled, children, ...pr
     <Comp
       type={asChild ? undefined : 'button'}
       className={button({ variant, size })}
+      aria-busy={busy || undefined}
       disabled={busy || disabled}
       {...props}
     >
-      {busy ? (
+      {busy && !asChild ? (
         <>
           <LoaderCircle className="spin" />
           {children}
@@ -94,10 +99,11 @@ export function IconButton({
 }
 export const DesignProvider = Tooltip.Provider
 export function Stack({
+  as: Element = 'div',
   gap = 'md',
   children,
-}: Content & { gap?: 'none' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' }) {
-  return <div className={clsx('stack', 'gap-' + gap)}>{children}</div>
+}: Content & { as?: 'span' | 'div'; gap?: 'none' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' }) {
+  return <Element className={clsx('stack', 'gap-' + gap)}>{children}</Element>
 }
 export function Row({
   children,
@@ -113,7 +119,9 @@ export function Grow({ children }: Content) {
 export function Grid({
   children,
   kind = 'pair',
-}: Content & { kind?: 'pair' | 'posters' | 'tiles' | 'summary' | 'detail' | 'split' | 'filters' }) {
+}: Content & {
+  kind?: 'pair' | 'posters' | 'tiles' | 'summary' | 'detail' | 'settings' | 'split' | 'filters'
+}) {
   return <div className={'grid ' + kind}>{children}</div>
 }
 export function Panel({ children, flush = false }: Content & { flush?: boolean }) {
@@ -304,6 +312,7 @@ export function Select<T extends string>({
 }
 export function Toggle({
   label,
+  hint,
   checked,
   onChange,
   disabled,
@@ -312,13 +321,29 @@ export function Toggle({
   checked: boolean
   onChange: (v: boolean) => void
   disabled?: boolean
+  hint?: string
 }) {
+  const id = useId()
   return (
     <label className="toggle">
-      <Switch.Root className="switch" disabled={disabled} checked={checked} onCheckedChange={onChange}>
+      <Switch.Root
+        className="switch"
+        aria-labelledby={id}
+        aria-describedby={hint ? id + '-hint' : undefined}
+        disabled={disabled}
+        checked={checked}
+        onCheckedChange={onChange}
+      >
         <Switch.Thumb />
       </Switch.Root>
-      {label}
+      <Stack as="span" gap="xs">
+        <span id={id}>{label}</span>
+        {hint && (
+          <span className="muted" id={id + '-hint'}>
+            {hint}
+          </span>
+        )}
+      </Stack>
     </label>
   )
 }
@@ -386,6 +411,7 @@ export function Form({
     </form>
   )
 }
+const InsideDialog = createContext(false)
 export function Modal({
   title,
   description,
@@ -428,7 +454,7 @@ export function Modal({
             </Dialog.Close>
           </div>
           {description && <Dialog.Description>{description}</Dialog.Description>}
-          {children}
+          <InsideDialog.Provider value>{children}</InsideDialog.Provider>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -462,25 +488,56 @@ export function Confirm({
       wait(false)
     }
   }
+  const inline = useContext(InsideDialog)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const warning = useId()
+  function change(show: boolean) {
+    if (pending) return
+    fail(null)
+    set(show)
+  }
+  const actions = (
+    <>
+      <ErrorNote error={error} />
+      <Row>
+        <Button autoFocus={inline} disabled={pending} onClick={() => change(false)}>
+          Cancel
+        </Button>
+        <Button variant={danger ? 'danger' : 'primary'} busy={pending} disabled={disabled} onClick={accept}>
+          {label}
+        </Button>
+      </Row>
+    </>
+  )
+  useEffect(() => {
+    if (inline && open)
+      return () => {
+        trigger.current?.focus()
+      }
+  }, [inline, open])
+  if (inline)
+    return (
+      <>
+        <Button ref={trigger} hidden={open} disabled={disabled} onClick={() => change(true)}>
+          {label}
+        </Button>
+        {open && (
+          <div className="stack gap-sm" role="group" aria-label={label} aria-describedby={warning}>
+            <p id={warning}>{detail}</p>
+            {actions}
+          </div>
+        )}
+      </>
+    )
   return (
     <Modal
       title={label + '?'}
       description={detail}
       open={open}
-      onOpenChange={set}
-      trigger={
-        <Button disabled={disabled} variant={danger ? 'danger' : 'outline'}>
-          {label}
-        </Button>
-      }
+      onOpenChange={change}
+      trigger={<Button disabled={disabled}>{label}</Button>}
     >
-      <ErrorNote error={error} />
-      <Row>
-        <Button onClick={() => set(false)}>Cancel</Button>
-        <Button variant={danger ? 'danger' : 'primary'} busy={pending} onClick={accept}>
-          {label}
-        </Button>
-      </Row>
+      {actions}
     </Modal>
   )
 }
@@ -566,13 +623,13 @@ export function Chart({ days }: { days: { day: string; minutes: number; plays: n
       {days.map((d) => (
         <Tooltip.Root key={d.day} delayDuration={0}>
           <Tooltip.Trigger asChild>
-            <button aria-label={d.day + ', ' + d.minutes + ' minutes'}>
+            <button aria-label={[day(d.day), count(d.plays, 'play'), count(d.minutes, 'minute')].join(', ')}>
               <span style={{ height: Math.max(2, (d.minutes / top) * 100) + '%' }} />
             </button>
           </Tooltip.Trigger>
           <Tooltip.Portal>
             <Tooltip.Content className="tooltip">
-              {d.day} · {d.plays} plays · {d.minutes} min
+              {day(d.day)} · {count(d.plays, 'play')} · {duration(d.minutes)}
             </Tooltip.Content>
           </Tooltip.Portal>
         </Tooltip.Root>
