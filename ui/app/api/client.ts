@@ -96,7 +96,7 @@ export function useRead<K extends Read>(key: K, params?: Values, enabled = true)
     enabled,
   })
 }
-export function usePages<K extends 'titles' | 'news' | 'plays'>(key: K, params?: Params<K>) {
+export function usePages<K extends 'titles' | 'news' | 'plays' | 'blocklist'>(key: K, params?: Params<K>) {
   return useInfiniteQuery({
     queryKey: [key, params, 'pages'],
     queryFn: ({ signal, pageParam }) => get(key, { ...params, after: pageParam }, signal),
@@ -178,6 +178,7 @@ export function useEvents(signedIn: boolean) {
           tags: ['tags', 'titles', 'titles/:id'],
           subtitles: ['units/:id/subtitles'],
           offers: ['units/:id/offers'],
+          blocklist: ['blocklist', 'units/:id/offers'],
           plays: ['plays', 'plays/totals', 'people'],
           find: ['find', 'find/:kind/:key'],
           untracked_downloads: ['untracked-downloads'],

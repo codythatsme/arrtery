@@ -134,6 +134,14 @@ Arrtery appends one JSON object per line to `dry-run.jsonl` in its data folder. 
 
 Compare the same time window with grab history in Sonarr and Radarr, matching title identifiers and episode numbers before comparing release names. Check missed and extra grabs separately. A file can arrive from another app before arrtery gets to search. Dry run uses the real selection rules with simulated download capacity. It cannot predict whether a download, unpack, import or subtitle match would succeed. Searches use site quota. Arrtery still saves its settings, catalogue, activity and backups in its own data folder.
 
+## Blocked releases
+
+Open **Choose release** on a film or episode, then choose **Block release**. Add a short reason and confirm. This skips the upload for that title on every downloader, including all episodes in a pack. Other uploads and requests stay available. Blocking a listing leaves existing files and running downloads alone.
+
+Arrtery recognizes a listing on its original site. When sites share a torrent fingerprint or arrtery opens a release and recognizes the same payload, the block follows it across sites. A name and size alone cannot establish that match. [Names selected during setup](import.md#blocked-releases) have a wider scope.
+
+Stopped, removed, damaged, locked or misrepresented releases stay blocked. Stalls, missing articles and temporary server trouble keep their own retry periods. Search **Settings → Blocked releases** or open the release again to see the reason and unblock it. Existing requests may then download it. Unblocking keeps past outcomes and retry limits intact. Removing a title from the library clears its blocks when the title is deleted.
+
 ## Downloading
 
 **From Usenet arrtery needs no other program.** Choose *arrtery, from Usenet*, and fill in what the news server's mail to you says: its address, your name there, and the password. arrtery tries it before it keeps it. Everything else is behind *More choices*, and can stay as it is:

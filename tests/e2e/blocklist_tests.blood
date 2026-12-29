@@ -1,0 +1,40 @@
+namespace tests
+
+test "release blocklist refuses a manual pick and survives restart without blocking a film" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for_with("copperwing", "{monitor: none}")
+    let film = eventually("the film", 20) { => unit(id, "").text("id") }
+    let best = all_offers_of(film).get_cloned(0) ?? { wrong("Expected releases"); return }
+    let pick = "{unit: $film, offer: ${quoted(best.text("id"))}}"
+    let block = "{unit: $film, offer: ${quoted(best.text("id"))}, reason: 'Wrong audio'}"
+    let _ = refused(409, "POST", "/api/blocklist", "{unit: $film, offer: lost, reason: Unwanted}")
+    let _ = post("/api/blocklist", block)
+    let _ = post("/api/blocklist", block)
+    let _ = refused(409, "POST", "/api/downloads", pick)
+    let list = get("/api/blocklist?words=AUDIO")
+    if list.len("blocks") != 1 || list.text("blocks/0/release") != best.text("name") || list.encode().contains("offer:") { wrong("The block was duplicated, lost or leaked an identifier") }
+    if get("/api/blocklist?words=absent").is("blocks") { wrong("Search returned an unrelated release") }
+    if offers_judged(film, "blocked") != [best.text("name")] || offers_judged(film, "best").is_empty() { wrong("Blocked another copy") }
+    Server.restart()
+    let _ = all_offers_of(film)
+    if offers_judged(film, "blocked") != [best.text("name")] { wrong("Restart lost the block") }
+    let _ = delete("/api/blocklist/${list.text("blocks/0/id")}")
+    if !offers_judged(film, "blocked").is_empty() || get("/api/blocklist").is("blocks") { wrong("Unblock left a hidden rule") }
+    let _ = post("/api/downloads", pick)
+    let _ = ready(id, "")
+    no_strangers()
+} }
+
+test "release blocklist records the cancelled upload while automation moves to the next one" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 300 })
+    let _ = ask_for("copperwing")
+    let first = eventually("a download", 20) { => first_download() }
+    let _ = delete("/api/downloads/${first.text("id")}?then=next")
+    let next = eventually("a different download", 20) { => download_after(first.text("id")) }
+    if next.text("name") == first.text("name") { wrong("Retried a cancelled upload") }
+    let blocked = get("/api/blocklist?words=Stopped")
+    if blocked.len("blocks") != 1 || blocked.text("blocks/0/release") != first.text("name") || blocked.text("blocks/0/way") != "Usenet" { wrong("Missing cancellation reason or release") }
+    let _ = delete("/api/blocklist/${blocked.text("blocks/0/id")}")
+    if first_download().text("id") != next.text("id") { wrong("Undo changed a running download") }
+    no_strangers()
+} }

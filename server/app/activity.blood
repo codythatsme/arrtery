@@ -16,6 +16,9 @@ const SUGGESTIONS: u32 = 15
 const SUGGESTION: u32 = 16
 
 fn activity_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Get, "/api/blocklist", BLOCKLIST, SHORT)?
+    b.add_with_plan(.Post, "/api/blocklist", BLOCK_RELEASE, SHORT)?
+    b.add_with_plan(.Delete, "/api/blocklist/{id}", UNBLOCK_RELEASE, SHORT)?
     b.add_with_plan(.Get, "/api/downloads", DOWNLOADS, SHORT)?
     b.add_with_plan(.Post, "/api/downloads", PICK, SHORT)?
     b.add_with_plan(.Delete, "/api/downloads/{id}", DROP_DOWNLOAD, SHORT)?
@@ -33,6 +36,8 @@ bundle Asking = { native.Db, Fetching, Roots, ChangeFeed, Now }
 /// `.None`: that address is not one of ours.
 fn activity_answers(route: u32, req: http.Request) -> Option<http.Response> needs { Asking, store.TitleSummaries } fails { native.DbError, ApiError } {
     try { provide { store.DbDownloads } { match route {
+        BLOCKLIST => .Some(review_blocks(req)?)
+        BLOCK_RELEASE | UNBLOCK_RELEASE => .Some(change_blocks(route, req)?)
         DOWNLOADS => .Some(downloads()?)
         PICK => .Some(pick_one(req)?)
         DROP_DOWNLOAD => .Some(drop_download(req)?)
@@ -226,14 +231,14 @@ fn drop_download(req: http.Request) -> http.Response needs { Asking, core.Downlo
     if !core.cancel(id, Now.seconds())? { fail nobody }
     if then == "next" { store.look_soon(open)? }
     TaskSignals.wake("downloader ${o.downloader.n}")
-    ChangeFeed.changed(["titles", "downloads", "title:${o.title.n}", "news", "overview"])
+    ChangeFeed.changed(["titles", "downloads", "title:${o.title.n}", "news", "overview", "blocklist", "suggestions"])
     done()
 }
 
 // ---- copies to choose from
 
 @derive(std.Json) struct OffersSaid { unit: u64, looking: bool, at: Option<u64>, offers: Vec<OfferSaid>, problem: Option<ProblemSaid> }
-@derive(std.Json) struct OfferSaid { id: str, name: str, resolution: Option<str>, bytes: u64, posted: Option<u64>, source: str, way: Option<str>, verdict: str, said: str }
+@derive(std.Json) struct OfferSaid { id: str, name: str, resolution: Option<str>, bytes: u64, posted: Option<u64>, source: str, way: Option<str>, verdict: str, said: str, block: Option<u64> }
 
 /// What was found this long ago is looked for again when somebody opens the page.
 const LOOK_AGAIN: u64 = 600
@@ -262,9 +267,10 @@ fn offers(req: http.Request) -> http.Response needs { Asking } fails { native.Db
         let print = core.offer_print(c.source, c.offer.key)
         let coming = f.around.downloads.any({ o => o.is_live() && o.units.contains(unit) && o.prints.contains(print) })
         let here = !coming && b.is_our_copy(c, unit)
-        let word = if coming { "coming" } else if here { "here" } else if v.good() { if rest.is_empty() { "best" } else { "fine" } } else if v.no.all({ n => n is .Waiting { .. } }) { "fine" } else { "no" }
-        let said = if coming { "Already downloading" } else if here { "In library" } else { reasons(v) }
-        let x = OfferSaid { id: offer_id(c.source, c.offer.key), name: c.offer.title.clone(), resolution: if c.read.resolution is .Some(k) { .Some(resolution_said(.Some(k))) } else { .None }, bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }, source: name_in(a.names, c.source), way: if parts.len() > 1 { some_text(way_of(c.offer.kind)) } else { .None }, verdict: word, said }
+        let block = b.blocks.matching(c.source, c.offer)
+        let word = if block.is_some() { "blocked" } else if coming { "coming" } else if here { "here" } else if v.good() { if rest.is_empty() { "best" } else { "fine" } } else if v.no.all({ n => n is .Waiting { .. } }) { "fine" } else { "no" }
+        let said = if block is .Some(h) { h.reason.clone() } else if coming { "Already downloading" } else if here { "In library" } else { reasons(v) }
+        let x = OfferSaid { id: offer_id(c.source, c.offer.key), block: if block is .Some(h) { .Some(h.id) } else { .None }, name: core.release_label(c.offer.title, "Release name hidden"), resolution: if c.read.resolution is .Some(k) { .Some(resolution_said(.Some(k))) } else { .None }, bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }, source: name_in(a.names, c.source), way: if parts.len() > 1 { some_text(way_of(c.offer.kind)) } else { .None }, verdict: word, said }
         if coming || here { top.push(x) } else { rest.push(x) }
     }
     top.append_move(move rest)
@@ -307,6 +313,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
     let .Some(o) = OfferCache.of(t.n, now).find({ o => offer_id(o.source, o.offer.key) == p.offer }) else {
         fail ApiError { status: 409, code: "gone", said: "No longer available. Search again.", field: "offer" }
     }
+    if store.blocklist(t)?.matching(o.source, o.offer).is_some() { fail release_blocked() }
     if ab.downloader_statuses.is_empty() { fail ApiError { status: 409, code: "no_downloader", said: "No downloader connected. Add one in Settings." } }
     let read = matcher_of(f)?.read(o.offer.title, o.offer.posted)
     let context = context_of(f, a, all, Purpose { all: [] }, now)?
@@ -316,7 +323,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
         // The rest of a season comes along when somebody is waiting for it.
         for u in purpose(f, a, now).units() { if u != unit && read.units.contains(u) { units.push(u) } }
     } else if !settle_match(f, o.offer.title, [unit], now)? { fail bad("unit", "Not an episode of this title") }
-    store.pick(t, units, o.source, o.offer, context.instead_of_picked(units, read.resolution), now)?
+    if !store.pick(t, units, o.source, o.offer, context.instead_of_picked(units, read.resolution), now)? { fail release_blocked() }
     TaskSignals.wake(SEEK_NOW)
     ChangeFeed.changed(["downloads", "title:${t.n}", "offers:${unit.n}"])
     done()
@@ -329,7 +336,7 @@ fn another(req: http.Request) -> http.Response needs { Asking, core.DownloadStor
     let (unit, f) = unit_in(req)?
     if f.units.any({ u => u.id == unit && u.unlisted }) { fail ApiError { status: 409, code: "unlisted", said: "Unlisted episodes cannot be searched" } }
     if !not_this_copy(f, unit)? { fail ApiError { status: 409, code: "nothing_yet", said: "No copy yet" } }
-    ChangeFeed.changed(["titles", "downloads", "title:${f.title.id.n}", "offers:${unit.n}"])
+    ChangeFeed.changed(["titles", "downloads", "title:${f.title.id.n}", "offers:${unit.n}", "blocklist", "suggestions"])
     done()
 }
 /// False: there is none, and none on its way.
@@ -348,7 +355,7 @@ fn not_this_copy(f: store.TitleRecord, unit: core.UnitId) -> bool needs { native
         for u in x.units { if !units.contains(u) { units.push(u) } }
         let .Some(by) = x.download else { continue }
         let .Some(o) = core.DownloadStore.get(by)? else { continue }
-        core.DownloadStore.note(core.Tried { title: f.title.id, units: x.units.clone(), prints: o.prints.clone(), season: o.season, group: o.group.clone(), end: .Cancelled, at: now })?
+        core.DownloadStore.note(core.Tried { title: f.title.id, units: x.units.clone(), prints: o.prints.clone(), post: o.post.clone(), season: o.season, group: o.group.clone(), end: .Cancelled, at: now })?
     }
     store.unpick(f.title.id, if units.is_empty() { [unit] } else { units })?
     if units.is_empty() { return stopped }

@@ -67,6 +67,7 @@ class MockServer:
         self.updates = example("updates.json")
         self.people = example("requesters.json")["requesters"]
         self.keys = example("keys.json")["keys"]
+        self.blocks = example("blocklist.json")["blocks"]
         self.downloads = example("downloads.json")
         self.untracked_downloads = example("untracked-downloads.json")["untracked_downloads"]
         self.suggestions = example("suggestions.json")["suggestions"]
@@ -535,8 +536,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(example("outlook.json") if set(known) - {"en", ""} else {"files": 0, "texts": 0, "unseen": 0, "per_day": 20, "said": ""})
         if bits[0] == "tracks":
             return self.json({})
+        if bits[0] == "blocklist":
+            if way == "GET":
+                words = query.get("words", "").casefold()
+                return self.json(dict(blocks=[b for b in w.blocks if any(words in str(v).casefold() for v in b.values())], next=None))
+            if way == "DELETE":
+                w.blocks = [b for b in w.blocks if b["id"] != int(bits[1])]
+            else:
+                o = next(x for x in example("offers.json")["offers"] if x["id"] == ask["offer"])
+                w.blocks.insert(0, dict(id=max((b["id"] for b in w.blocks), default=0) + 1, title=31, name="Moth Season",
+                                        release=o["name"], reason=ask["reason"], origin="owner", at=int(time.time()), way=o["way"], site=o["source"]))
+            return self.json({})
         if bits[0] == "units":
-            return self.json(dict(example("offers.json"), unit=int(bits[1])) if way == "GET" else {})
+            page = example("offers.json")
+            for o in page["offers"]:
+                block = next((b for b in w.blocks if b["release"] == o["name"]), None)
+                if block:
+                    o.update(block=block["id"], verdict="blocked", said=block["reason"])
+                elif o["block"]:
+                    o.update(block=None, verdict="no", said="Cam recording")
+            return self.json(dict(page, unit=int(bits[1])) if way == "GET" else {})
         if bits == ["downloads"] and way == "POST":
             return self.json({})
         if bits[0] == "posters":
