@@ -29,7 +29,10 @@ fn candidates(words: Vec<str>) -> Vec<str> fails { Failure } {
             continue
         }
         if leaf is .Some(d) {
-            if at_arg < d.args.len() && !d.args[at_arg].many { at_arg += 1 }
+            if at_arg < d.args.len() {
+                used.push(d.args[at_arg].name.clone())
+                if !d.args[at_arg].many { at_arg += 1 }
+            }
             continue
         }
         if path == "" && word == "help" { continue }
@@ -44,7 +47,10 @@ fn candidates(words: Vec<str>) -> Vec<str> fails { Failure } {
         if !used.contains("input") && at_arg < d.args.len() { out.append_move(choices_for(d.args[at_arg])) }
         if literal_words { return out }
         let unavailable: Vec<str> = []
-        for rule in d.only {
+        let exclusive = d.only.clone()
+        exclusive.append_cloned(d.one)
+        exclusive.append_move(["key-file key-fd","preview confirm"])
+        for rule in exclusive {
             let members = rule.split(" ")
             if members.any({ k => used.contains(k) }) {
                 for k in members { if !used.contains(k) { unavailable.push(k.clone()) } }
@@ -53,8 +59,7 @@ fn candidates(words: Vec<str>) -> Vec<str> fails { Failure } {
         for f in d.options {
             if (!f.many && used.contains(f.name)) || unavailable.contains(f.name) { continue }
             if used.contains("input") && !f.control { continue }
-            if f.name == "input" && (at_arg > 0 || d.options.any({ o => !o.control && used.contains(o.name) })) { continue }
-            if (f.name == "preview" && used.contains("confirm")) || (f.name == "confirm" && used.contains("preview")) { continue }
+            if f.name == "input" && (d.args.any({ a => used.contains(a.name) }) || d.options.any({ o => !o.control && used.contains(o.name) })) { continue }
             out.push("--${f.name}")
         }
     } else {
@@ -64,7 +69,7 @@ fn candidates(words: Vec<str>) -> Vec<str> fails { Failure } {
             if !pieces.is_empty() { out.push(value_text(pieces[pieces.len()-1])) }
         }
         if path == "" { out.append_move(["help","--help-all","--version"]) }
-        out.push("--json")
+        if !used.contains("json") { out.push("--json") }
     }
     out.push("--help")
     out
@@ -94,7 +99,8 @@ pub fn completion(c: Call) -> Vec<str> fails { Failure } {
         "fish" => [
             "function __arrtery_suggest",
             "    set -l words (commandline -opc)",
-            "    command arrtery completion suggest -- $$words[2..-1] 2>/dev/null",
+            "    set -e words[1]",
+            "    command arrtery completion suggest -- $$words 2>/dev/null",
             "end",
             "complete -c arrtery -a '(__arrtery_suggest)'"
         ]
