@@ -80,7 +80,13 @@ async function request(
   if (!response.ok) {
     const problem = Wrong.safeParse(value)
     if (problem.success) {
-      const { code, said } = problem.data.error
+      const { code, said, details } = problem.data.error
+      if (code === 'partial' && details) {
+        const removed = [...details.videos.map((id) => 'video ' + id), ...details.subtitles]
+        const names = removed.slice(0, 5).join(', ')
+        const rest = removed.length > 5 ? ' and ' + (removed.length - 5) + ' more' : ''
+        throw new ApiFailure(names ? said + ' Deleted ' + names + rest + '.' : said, code)
+      }
       if (code === 'signed_out') window.dispatchEvent(new Event('signed-out'))
       throw new ApiFailure(said, code)
     }

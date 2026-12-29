@@ -895,7 +895,14 @@ export type Keys = z.infer<typeof Keys>
 export const NewKey = z.object({ id: z.number(), name: z.string(), key: z.string() })
 export type NewKey = z.infer<typeof NewKey>
 
+export const RemovedMedia = z.object({
+  title: z.number(),
+  videos: z.array(z.number()),
+  subtitles: z.array(z.string()),
+  removed_title: z.boolean(),
+})
 export const ApiError = z.object({
+  details: RemovedMedia.optional(),
   code: z.string(),
   said: z.string(),
   field: z.string().nullable().optional(),
