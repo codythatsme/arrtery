@@ -90,17 +90,23 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
     }
     const ready = async () => {
       await page.locator('h1,h2').first().waitFor()
-      await page.locator('.loading').first().waitFor({ state: 'hidden' })
+      // The catalogue deliberately displays the loading state.
+      await page.locator('.loading:not(.catalogue *)').first().waitFor({ state: 'hidden' })
       await page.evaluate(() => document.fonts.ready)
     }
-    const shoot = async (label) => {
+    const shoot = async (label, { fullPage = false } = {}) => {
       await ready()
-      await page.evaluate(() =>
-        Promise.all(
-          [...document.images]
-            .filter((i) => i.getBoundingClientRect().y < innerHeight)
-            .map((i) => i.decode().catch(() => {})),
-        ),
+      await page.evaluate(
+        (all) =>
+          Promise.all(
+            [...document.images]
+              .filter((i) => all || i.getBoundingClientRect().y < innerHeight)
+              .map((i) => {
+                if (all) i.loading = 'eager'
+                return i.decode().catch(() => {})
+              }),
+          ),
+        fullPage,
       )
       const error = page.getByText(
         /Unexpected response|Could not display this page|Page not found|Cannot reach arrtery/,
@@ -110,7 +116,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         label + ' overflows',
       )
-      await page.screenshot({ path: picture(label) })
+      await page.screenshot({ path: picture(label), fullPage, animations: 'disabled' })
     }
     const section = (text) => page.locator('section.panel').filter({ hasText: text }).first()
     const signIn = async (first = false) => {
@@ -211,6 +217,53 @@ async function review({ goto, shoot, page }, prefix) {
     await page.getByRole('tab', { name: tab }).click()
     await shoot(prefix + '-' + tab)
   }
+}
+async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, prefix) {
+  await see('Recently added')
+  assert.equal(await page.locator('a[href*="design-system"]').count(), 0)
+  await shoot(prefix + '-home', { fullPage: true })
+  const dialog = page.getByRole('dialog')
+  async function overlay(label, name) {
+    await button(label)
+    await dialog.waitFor()
+    await shoot(prefix + '-' + name)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  if (prefix.startsWith('phone')) await overlay('Open menu', 'menu')
+  await page.keyboard.press('Control+k')
+  await dialog.waitFor()
+  await dialog.getByRole('searchbox').fill('Salt')
+  await see('In your library')
+  await shoot(prefix + '-search')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await goto('design-system')
+  await see(/Brand and startup/)
+  await shoot(prefix + '-design-system', { fullPage: true })
+  await page.getByLabel('Jump to section').selectOption({ label: '06 · Tabs, disclosure and overlays' })
+  await page.locator('h2 :focus').waitFor()
+  await overlay('Edit collection', 'dialog')
+  await overlay('Open drawer', 'drawer')
+  await overlay('Clear collection', 'confirmation')
+  await loc('button', 'Dec 8, 64 minutes').focus()
+  await page.getByRole('tooltip').waitFor()
+  await shoot(prefix + '-tooltip')
+  await page.keyboard.press('Escape')
+  await button('Try again')
+  await see('Reconnected')
+  await button('Save example')
+  await see('Saved')
+  await button('Load more')
+  await see('Noor')
+  await confirm('Clear collection')
+  await see('0 titles')
+  const next = prefix.endsWith('dark') ? 'light' : 'dark'
+  await button('Use ' + next + ' theme')
+  await page.locator('html[data-theme="' + next + '"]').waitFor()
+  await loc('link', 'Back to app').click()
+  await see('Recently added')
+  assert.equal(await page.locator('html').getAttribute('data-theme'), next)
 }
 async function examples({ page, goto, button, loc, see, fill, confirm, section, add, base, context }) {
   await see('Recently added')
@@ -347,12 +400,15 @@ try {
       })
     }
   } else {
-    for (const name of args.length ? args : ['examples', 'setup', 'interrupted', 'basic', 'screens']) {
-      if (name === 'screens') {
+    for (const name of args.length
+      ? args
+      : ['examples', 'setup', 'interrupted', 'basic', 'screens', 'design']) {
+      if (name === 'screens' || name === 'design') {
+        const capture = name === 'design' ? reviewDesign : review
         for (const [device, viewport] of Object.entries({ desktop, phone }))
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme
-            await visit(prefix, (p) => review(p, prefix), { viewport, colorScheme })
+            await visit(prefix, (p) => capture(p, prefix), { viewport, colorScheme })
           }
       } else {
         assert.ok(Object.hasOwn(examplesOnly, name), name)
