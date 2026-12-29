@@ -63,6 +63,34 @@ const stamp = unique()
 let current = ''
 let expected = ''
 let occurred: string[] = []
+// A new optional field can pass validation even if the terminal never sends it.
+// Collect the named fields of the browser contract, including union variants
+// and rows in lists. Provider-defined maps have no fixed keys here.
+const pending = new Set<string>()
+function expectFields(path: string, schema: unknown) {
+  if (schema instanceof z.ZodObject) {
+    for (const [name, field] of Object.entries(schema.shape)) {
+      pending.add(path + '.' + name)
+      expectFields(path + '.' + name, field)
+    }
+  } else if (schema instanceof z.ZodArray) expectFields(path + '[]', schema.element)
+  else if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+    expectFields(path, schema.unwrap())
+  else if (schema instanceof z.ZodUnion) for (const option of schema.options) expectFields(path, option)
+  else if (schema instanceof z.ZodIntersection) {
+    expectFields(path, schema.def.left)
+    expectFields(path, schema.def.right)
+  }
+}
+for (const [route, operation] of Object.entries(writes)) expectFields(route, operation.body)
+function sent(path: string, value: unknown) {
+  if (Array.isArray(value)) for (const row of value) sent(path + '[]', row)
+  else if (value && typeof value === 'object')
+    for (const [name, field] of Object.entries(value)) {
+      pending.delete(path + '.' + name)
+      sent(path + '.' + name, field)
+    }
+}
 let requested: unknown
 let destination: number | undefined
 let query: Record<string, string> | undefined
@@ -175,7 +203,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         false,
         'invalid ' + route + ' body at ' + parsed.error.issues.map((x) => x.path.join('/')).join(','),
       )
-    else same(parsed.data, body, 'extra ' + route + ' fields')
+    else {
+      same(parsed.data, body, 'extra ' + route + ' fields')
+      if (!intervene) sent(route, parsed.data)
+    }
   }
   if (route === expected && requested !== undefined) same(body, requested, 'incorrect request values')
   if (intervene?.(route, req, res)) return
@@ -221,10 +252,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (body.action === 'read') same(body.key, password, 'missing app credential')
     if (body.action === 'poll' || body.action === 'discard')
       same(body.ticket, source, 'wrong import reference')
-    if (body.action === 'apply') same(body.choices[0].ticket, source, 'wrong import ticket')
+    if (body.action === 'apply') {
+      same(body.choices[0].ticket, source, 'wrong import ticket')
+      same(
+        body.choices[0].links,
+        [{ index: 0, address: 'https://provider.example', folder: '/shared', key: password }],
+        'wrong import connection',
+      )
+    }
   }
   if (route === 'POST keys') reply.key = key
   if (route === 'POST connections/try') {
+    if (body.part === 'plex') same(body.ticket, ticket, 'wrong provider sign-in')
     reply = sample('try.json')
     reply.test = { id: test, expires_in_s: 300 }
   }
@@ -379,6 +418,44 @@ async function variants() {
     { name: 'Cloud.mkv', unlisted: true },
   ]
   const cases: [string, string[] | Record<string, unknown>, unknown][] = [
+    [
+      'settings folders set',
+      ['--tv', '/tv', '--films', '/films', '--replaced', 'tv', '--trust-type', 'films'],
+      { tv: '/tv', films: '/films', anew: ['tv'], sure: ['films'] },
+    ],
+    [
+      'settings theme set',
+      ['inherit', '--browser', 'aabbccddeeff'],
+      { theme: 'inherit', browser: 'aabbccddeeff' },
+    ],
+    ['settings dry-run off', ['--only-new'], { only: false, only_new: true }],
+    ['recognition ignore', ['7', '--folder'], { never: true, folder: true }],
+    [
+      'titles add',
+      [
+        'show',
+        'tvdb:9000018',
+        '--monitor',
+        'season',
+        '--season',
+        '1',
+        '--early',
+        '--resolution',
+        '720p',
+        '--size',
+        'small',
+      ],
+      {
+        kind: 'show',
+        ids: [{ key: 'tvdb', value: '9000018' }],
+        monitor: 'season',
+        season: 1,
+        early: true,
+        quality: { resolution: '720p', size: 'small' },
+      },
+    ],
+    ['titles monitor', ['31', 'all', '--early'], { monitor: 'all', early: true }],
+    ['downloads file', ['23', '--unit', '7', '--unit', '9'], { do: 'file', units: [7, 9] }],
     ['titles match', { id: 31, all }, { all }],
     ['titles match', ['31', '--name', phrase, '--ignore'], { name: phrase, never: true }],
     ['titles match', ['31', '--name', phrase, '--unlisted'], { name: phrase, unlisted: true }],
@@ -589,7 +666,11 @@ try {
   if (read?.ref) {
     await run('setup import show', [read.ref, '--section', 'titles', '--page', '1'])
     await run('setup import draft', [read.ref, '--out', 'choices.json'])
-    await run('setup import apply', ['--input', 'choices.json'])
+    const path = join(work, 'choices.json')
+    const draft = JSON.parse(readFileSync(path, 'utf8'))
+    draft.choices[0].links.push({ index: 0, address: 'https://provider.example', folder: '/shared' })
+    writeFileSync(path, JSON.stringify(draft))
+    await run('setup import apply', ['--input', 'choices.json', '--secret-fd', 'links.0.0.key=3'])
   }
   const scan = await run('setup import find')
   if (scan?.ref) await run('setup import discard', [scan.ref])
@@ -603,15 +684,29 @@ try {
     await run(path)
   await run('connections show', ['3'])
   const edit = await run('connections test')
-  if (edit?.test) await run('connections set', ['3', '--tested', edit.test.id])
+  if (edit?.test) {
+    requested = { test, name: 'Evenings', begin: 'none' }
+    await run('connections set', ['3', '--tested', edit.test.id, '--name', 'Evenings', '--begin', 'none'])
+    requested = undefined
+  }
   const add = await run('connections test', ['--part', 'sabnzbd'])
-  if (add?.test) await run('connections add', ['sabnzbd', '--tested', add.test.id])
+  if (add?.test) {
+    requested = { test, name: 'Mornings', begin: 'new' }
+    await run('connections add', ['sabnzbd', '--tested', add.test.id, '--name', 'Mornings', '--begin', 'new'])
+    requested = undefined
+  }
   const consent = await run('connections sign-in')
-  if (consent?.ref) await run('connections poll', [consent.ref, '--wait'])
+  if (consent?.ref) {
+    const passed = await run('connections poll', [consent.ref, '--wait'])
+    const choice = passed?.choices?.[1]?.id
+    if (choice)
+      await run('connections test', ['--part', 'plex', '--sign-in', consent.ref, '--choice', choice])
+  }
   await run('keys create', ['Lantern', '--access', 'read-only', '--out-fd', '5'])
   await variants()
   await recovery()
   await run('logout')
+  for (const field of pending) errors.push('Missing write field ' + field)
   for (const c of commands) if (c.route !== 'local' && !seen.has(c.path)) errors.push('Missing ' + c.path)
   console.log(
     help.size + ' descriptions, ' + seen.size + ' remote and client commands, ' + exercised + ' executions',
