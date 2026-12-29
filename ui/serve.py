@@ -296,8 +296,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not w.signed_in:
             return self.refuse(401, "signed_out", "Not signed in")
         if bits == ["reviews"]:
-            effects, review = [], None
+            effects, changes, deferred, review = [], [], [], None
             op, data = ask["operation"], ask["input"] or {}
+            if op == "PUT folders":
+                for root, old in w.folders.items():
+                    path = old and old["path"]
+                    replaced = root in data.get("anew", [])
+                    trust = root in data.get("sure", [])
+                    if path != data[root]:
+                        changes.append({"path": root, "before": path, "after": data[root]})
+                    if replaced or trust or (old and path != data[root]):
+                        effects.append({"kind": "change_folder", "root": root, "path": path, "videos": old and old["videos"],
+                                        "replaced": replaced, "trust_type": trust})
+                deferred.append("Check the disk, detected media type and write access when saving.")
             if op == "DELETE tags/:id":
                 tag = int(ask["target"])
                 ids = [title for title, assigned in w.assigned.items() if tag in assigned]
@@ -313,7 +324,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 effects.append({"kind": "resume", "said": "File changes and downloads can start immediately."})
             if op == "PUT owner" or (op == "POST keys" and not data.get("read_only")) or effects:
                 review = example("review.json")["review"]
-            return self.json({"effects": effects, "review": review, "changes": [], "deferred": []})
+            return self.json({"effects": effects, "review": review, "changes": changes, "deferred": deferred})
         if bits == ["dry-run"]:
             if way == "PUT":
                 w.dry = example("dry-run.on.json" if ask["only"] else "dry-run.json")

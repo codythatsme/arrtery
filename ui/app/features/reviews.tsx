@@ -48,9 +48,39 @@ function describe(value: unknown): string {
   return String(value)
 }
 function label(name: string) {
+  if (name === 'tv') return 'TV shows'
   if (name === 'id') return 'ID'
   if (name === 'affected_titles') return 'Affected title IDs'
   return name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ').replaceAll('.', ' / ')
+}
+
+function FolderEffect({
+  effect,
+  changes,
+}: {
+  effect: Record<string, unknown>
+  changes: Decision['report']['changes']
+}) {
+  const { root, videos, replaced, trust_type } = effect
+  const name = root === 'tv' ? 'TV shows' : 'Films'
+  const change = changes.find((c) => c.path === root)
+  return (
+    <Stack gap="xs">
+      <Text strong>
+        {name}
+        {typeof videos === 'number' && ` · ${videos.toLocaleString()} ${videos === 1 ? 'video' : 'videos'}`}
+      </Text>
+      {change ? (
+        <Muted>
+          {describe(change.before)} → {describe(change.after)}
+        </Muted>
+      ) : (
+        <Muted>{describe(effect.path)}</Muted>
+      )}
+      {replaced === true && <Muted>Accept the contents of the replacement disk.</Muted>}
+      {trust_type === true && <Muted>Use this folder even if another media type is detected.</Muted>}
+    </Stack>
+  )
 }
 
 function Detail({ name, value }: { name: string; value: unknown }) {
@@ -89,6 +119,9 @@ export function ReviewDialog() {
   }, [])
   if (!decision) return null
   const { prompt, report, settle } = decision
+  const changes = report.changes.filter(
+    (c) => !report.effects.some((e) => e.kind === 'change_folder' && e.root === c.path),
+  )
   const finish = (ok: boolean) => {
     current.current = undefined
     show(undefined)
@@ -104,7 +137,7 @@ export function ReviewDialog() {
       }}
     >
       <Stack>
-        {report.changes.map(({ path, before, after }, i) => (
+        {changes.map(({ path, before, after }, i) => (
           <Stack gap="xs" key={i}>
             <Text strong>{label(path)}</Text>
             <Muted>
@@ -113,7 +146,9 @@ export function ReviewDialog() {
           </Stack>
         ))}
         {report.effects.map(({ kind, said, ...details }, i) =>
-          kind === 'remove_tag' && Array.isArray(details.affected_titles) ? (
+          kind === 'change_folder' ? (
+            <FolderEffect key={i} effect={details} changes={report.changes} />
+          ) : kind === 'remove_tag' && Array.isArray(details.affected_titles) ? (
             details.affected_titles.length > 0 && (
               <Detail key={i} name="affected_titles" value={details.affected_titles} />
             )

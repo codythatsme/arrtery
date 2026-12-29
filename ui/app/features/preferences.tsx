@@ -99,7 +99,7 @@ export function Browse({ path, onChoose }: { path: string; onChoose: (path: stri
 type Root = 'films' | 'tv'
 function Paths({ d, next }: { d: Folders } & Next) {
   const {
-    value: { paths, anew, sure, approved },
+    value: { paths, anew, sure },
     change,
     save,
   } = useSettingsDraft(
@@ -109,7 +109,6 @@ function Paths({ d, next }: { d: Folders } & Next) {
       paths: { tv: d.tv?.path ?? '', films: d.films?.path ?? '' },
       anew: [] as Root[],
       sure: [] as Root[],
-      approved: false,
     },
     next,
   )
@@ -124,14 +123,13 @@ function Paths({ d, next }: { d: Folders } & Next) {
       saved={save.isSuccess}
       discard={save.discard}
       error={save.error}
-      disabled={changed && !approved}
       submit={() =>
         save.mutate({ tv: paths.tv.trim() || null, films: paths.films.trim() || null, anew, sure })
       }
     >
       {(['films', 'tv'] as const).map((k) => {
         const apply = (p: string) => {
-          change({ approved: false, paths: { ...paths, [k]: p } })
+          change({ paths: { ...paths, [k]: p } })
         }
         const f = d[k]
         return (
@@ -180,18 +178,16 @@ function Paths({ d, next }: { d: Folders } & Next) {
       <Row>
         <Button
           onClick={() => {
-            change({ paths: { tv: paths.films, films: paths.tv }, approved: false })
+            change({ paths: { tv: paths.films, films: paths.tv } })
           }}
         >
           Swap folders
         </Button>
       </Row>
       {changed && (
-        <ChoiceBox
-          label="Forget matches for files missing from the new folders. This cannot be undone."
-          checked={approved}
-          onChange={(approved) => change({ approved })}
-        />
+        <Notice>
+          Saving will forget matches for files missing from the new folders. This cannot be undone.
+        </Notice>
       )}
     </Form>
   )
