@@ -1,6 +1,6 @@
 # What to borrow from Anomaly’s CLIs
 
-Research for the [arrtery CLI proposal](cli.md) · 29 December 2026
+Research for the [arrtery CLI](cli.md) · 29 December 2026
 
 The most useful test of these designs was a small request. Change the quality of films, leave shows alone and tell me what changed. An agent needs to find the command, learn the valid choices, preserve the other settings and verify the result. A second test was to remove a title **without** removing its files. The difference between two nearly identical commands matters there.
 
@@ -52,7 +52,7 @@ Twenty DeepSeek reviews covered 17 public [Anomaly projects](https://github.com/
 - **When to ask.** A noninteractive process must never hang or treat a missing terminal as permission. Make the necessary choice part of the input and return a review step for changes that can lose data.
 - **What to print.** Some tools split failures and results across streams. We chose one JSON document on stdout for either outcome so a caller can always decode one channel, including for usage errors. The exit status still works in a plain shell.
 
-The [proposal](cli.md) turns these choices into a user contract. The [command map](cli-commands.md) applies them to the current app.
+The [guide](cli.md) describes how these choices work in the CLI. The [command map](cli-commands.md) applies them to the current app.
 
 [deadbolt-commit-help]: https://github.com/anomalyco/deadbolt/blob/c67d347fd0fee728a179563f541003cfe674fce7/crates/cli/src/main.rs#L57-L106
 [deadbolt-commit-launch]: https://github.com/anomalyco/deadbolt/blob/c67d347fd0fee728a179563f541003cfe674fce7/crates/cli/src/main.rs#L644-L663

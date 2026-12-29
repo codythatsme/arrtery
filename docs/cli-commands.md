@@ -1,18 +1,18 @@
 # arrtery command map
 
-Part of the [CLI proposal](cli.md). See [Installation](install.md#commands) for the commands available today. Each row maps a server operation to one or more ways to complete a task. Prefix every command with `arrtery`.
+Use the [CLI guide](cli.md) to sign in and the [generated reference](cli-reference.md) for exact syntax. Each row maps a server operation to one or more ways to complete a task. Prefix each command with `arrtery`.
 
-The baseline is commit `e374113`. The server registers **87** distinct API method and path pairs. The [web contract](../ui/app/api/contract.ts) declares 36 JSON reads and 49 writes. The [event stream](../ui/app/api/client.ts) and poster images account for the other two. The [152 request examples](../contract/index.json) cover 86 pairs. Poster files have [separate fixtures](../contract/posters/). The tables also cover choices that share a method and path.
+The [catalogue generator](../ui/cli/generate.ts) compares registered server routes, the [web contract](../ui/app/api/contract.ts) and the CLI. The map includes shared actions, the [event stream](../ui/app/api/client.ts), [poster files](../contract/posters/) and server credits. See also the [HTTP examples](../contract/index.json).
 
 - Uppercase words stand for inputs. Brackets mark optional arguments. A slash between choices means pick one word. Repeat a list option once per item. `ID` refers to the resource in the command. `REF` is an opaque client reference. Supply string IDs unchanged.
-- **Review** means the [consent rule](cli.md#preview-and-consent) applies, with any condition stated in the row. `--preview` also works for ordinary settings edits. `--json` and the other [common rules](cli.md#rules-an-agent-can-rely-on) apply throughout.
+- **Review** means the [consent rule](cli.md#preview-and-consent) applies, with any condition stated in the row. `--preview` also works for ordinary settings edits. `--json` and the other [common rules](cli.md#arguments-and-input) apply throughout.
 - Default access for app commands is an owner session or full key. **Read** also permits a read-only key. **Session** requires the signed-in owner. **Open** works before sign-in. Public status carries less information.
 
 ## Start and sign in
 
 | Operation | Command | Behaviour |
 |---|---|---|
-| `GET /api/state` | `status` | **Open.** Show target, version, setup, access, dry run and available build details. Suggest the next setup step or sign-in. |
+| `GET /api/state` | `status` | **Open.** Show target, version, setup, access, dry run and available build details. When signed in, suggest the next setup inspection. |
 | `POST /api/setup/owner` | `setup owner NAME --password-fd N` | **Open.** First hour only. Create the owner and save the new session. Handle `taken` and `too_late`. |
 | `POST /api/session` | `login NAME --password-fd N` | **Open.** Store the session for this target. Respect login throttling. |
 | `DELETE /api/session` | `logout` | **Session.** End this session and clear its pending references. Never treat logout as key revocation. |
@@ -36,9 +36,9 @@ Use the normal settings and connection commands during setup. `status` shows whe
 | `discard REF` or `discard --all` | `discard` forgets one preview or explicitly clears this session’s previews. |
 | `apply --input FILE` | `apply` submits one to three choices, one per app. Require `settings dry-run on` first. Return the number of conflicts skipped and consume the previews on success. Dry run stays on. |
 
-`APP` is `sonarr`, `radarr` or `prowlarr`. Both `find` and `read` contact other services and [replace the previous preview](../server/app/imports.blood#L21-L28) for that app in this session. The server’s tickets stay private to the session and expire after an hour. `setup import list` lists local references. `setup import show REF --section titles` supports `--words`, `--missing-only` and `--page N` with 25 rows per page. `--section quality` groups affected IDs by profile and warning. Show how many are outside the selected root, partially present, paused or on hold.
+`APP` is `sonarr`, `radarr` or `prowlarr`. Both `find` and `read` contact other services and [replace the previous preview](../server/app/imports.blood) for that app in this session. The server’s tickets stay private to the session and expire after an hour. `setup import list` lists local references. `setup import show REF --section titles` supports `--words`, `--missing-only` and `--page N` with 25 rows per page. `--section quality` groups affected IDs by profile and warning. Show how many are outside the selected root, partially present, paused or on hold.
 
-`setup import draft REF… --out FILE` produces an editable choices document. Use `--input -` on `apply` to avoid an intermediate file. The [choice shape](../ui/app/api/contract.ts#L17-L36) uses `ref` in place of `ticket`. Empty `root` skips the library. For example, this selects one TV root and no connections.
+`setup import draft REF… --out FILE` produces an editable choices document. Use `--input -` on `apply` to avoid an intermediate file. The [choice shape](../ui/app/api/contract.ts) uses `ref` in place of `ticket`. Empty `root` skips the library. For example, this selects one TV root and no connections.
 
 ```json
 {
@@ -63,7 +63,7 @@ Follow the [review rules](../ui/app/features/import-review.ts). Check selected I
 | `GET /api/browse` | `settings folders browse [PATH]` | Browse the server’s filesystem, starting at its configured media location. Return parent and children. |
 | `POST /api/browse` | `settings folders create PATH NAME…` | Create named subfolders inside the given server path. Existing folders are allowed. |
 | `GET /api/quality` | `settings quality show` | Film and TV choices, GB per hour, exclusions and hold counts. |
-| `PUT /api/quality` | `settings quality set` | Use the [quality flags](cli.md#discovery). **Review** for `--resume-scores N`. Require the current sum of film and show score holds. Preserve other holds. |
+| `PUT /api/quality` | `settings quality set` | Use the [quality flags](cli-reference.md#settings-quality-set). **Review** for `--resume-scores N`. Require the current sum of film and show score holds. Preserve other holds. |
 | `GET /api/languages` | `settings languages show` | Preferred audio, subtitles, accessibility and treatment of existing files. |
 | `GET /api/languages/outlook` | `settings languages outlook --subtitle CODE [--foreign BOOL]` | Repeat `--subtitle`. Show missing files, texts, unknowns, quota and estimated time before saving. |
 | `PUT /api/languages` | `settings languages set` | Repeat `--subtitle CODE` or use `--no-subtitles`. `--sound CODE` or `--clear-sound`, `--sdh either/rather/never`, `--foreign BOOL` and `--only-new BOOL`. |
@@ -96,11 +96,11 @@ Follow the [review rules](../ui/app/features/import-review.ts). Check selected I
 | `POST /api/connections/door` | `connections sign-in PART --url-out FILE` | Hand the private URL to the person. Return a local reference. An explicit `--open` can replace the file handoff at a terminal. |
 | `POST /api/connections/door/{ticket}` | `connections poll REF [--wait]` | Poll until passed or expired. Show choices and return non-secret choice IDs. Never pick the first of several. |
 
-Use the live [part definitions](../server/app/connections.blood#L8-L61). Roles are `media_server`, `source`, `downloader`, `requests`, `subtitles`, `notifier` and `catalogue`. Support text, number, switch, choice IDs and secret fields. Each field carries its key, label, help, requirement, options and repeatability. A repeated field uses `address`, `address.2` through `address.9`. Do not hard-code the products.
+Use the live [part definitions](../server/app/connections.blood). Roles are `media_server`, `source`, `downloader`, `requests`, `subtitles`, `notifier` and `catalogue`. Support text, number, switch, choice IDs and secret fields. Each field carries its key, label, help, requirement, options and repeatability. A repeated field uses `address`, `address.2` through `address.9`. Do not hard-code the products.
 
 `test` accepts repeated `--secret-fd FIELD=N`, `--sign-in REF` and `--choice ID`. Translate the selected choice to the address and ticket expected by the server. On edits merge the supplied values into the inspected writable settings, pass the existing ID and leave retained secrets out. `--clear FIELD` removes a non-secret override. `--remove-server N` removes one repeated group. Never copy `found` or a `{"set":true}` marker into the update. Keep a masked address intact only for the same destination. Honour `say_again` after an address or trust change. Reordering repeated servers must preserve the correct credentials by destination.
 
-A successful `test` returns `data.test.id` and `data.test.expires_in_s`. `add` and `set` require that [test result](cli.md#keep-the-server-in-charge) for the exact form. Allow `--name NAME` and, for watchlists, `--begin usual/all/new/none` at save time. Default to the suggested name for a new connection. Preserve the saved name and omit `begin` on edit unless explicitly supplied.
+A successful `test` returns `data.test.id` and `data.test.expires_in_s`. `add` and `set` require that [test result](cli.md#connect-a-service) for the exact form. Allow `--name NAME` and, for watchlists, `--begin usual/all/new/none` at save time. Default to the suggested name for a new connection. Preserve the saved name and omit `begin` on edit unless explicitly supplied.
 
 Surface `list.ask` and `waits` from the test. Require `--begin` when asked. Explain the [policies](api.md#settings), including the extra limits when `begin` is omitted on creation. **Review** additions and edits that release queued work, explicitly select `all` or `usual`, or take up previously skipped items. The server checks the local queue again on save. A preview never contacts a provider. Mark unknown remote counts as unknown.
 
@@ -114,7 +114,7 @@ Surface `list.ask` and `waits` from the test. Require `--begin` when asked. Expl
 | `GET /api/titles` | `titles list` | **Read.** `--kind`, `--words`, `--tag ID`, `--status`, `--sort name/added/year` and `--after CURSOR`. Include unknown videos, totals and the next cursor. |
 | `GET /api/titles/{id}` | `titles show ID [--section SECTION]` | **Read.** Full detail or one of `summary`, `seasons`, `files`, `matches`, `quality`, `languages`, `tags`. Preserve unit, folder, file and track associations. |
 | `GET /api/posters/{id}` | `titles poster POSTER --out FILE` | **Read.** Use the poster ID from the returned local image path, including catalogue results without a library ID. Never fetch an arbitrary URL. |
-| `POST /api/titles` | `titles add KIND KEY:VALUE… --monitor MODE` | Add by catalogue identity. Support `--season N`, `--early` and a `--resolution RES --size SIZE` override. Return the local title ID. For an [existing title](../server/store/titles.blood#L389-L397), **Review** under the same rules as monitoring and quality changes. |
+| `POST /api/titles` | `titles add KIND KEY:VALUE… --monitor MODE` | Add by catalogue identity. Support `--season N`, `--early` and a `--resolution RES --size SIZE` override. Return the local title ID. For an [existing title](../server/store/titles.blood), **Review** under the same rules as monitoring and quality changes. |
 | `POST /api/titles/{id}/monitor` | `titles monitor ID MODE [--season N] [--unit ID] [--early]` | Monitor all, new, none, a season or a unit. **Review** when stopping wanted items, declining other requests or replacing imported choices. |
 | `PUT /api/titles/{id}/quality` | `titles quality ID --resolution RES --size SIZE` or `titles quality ID --inherit` | Replace the override or send null. **Review** when replacing imported restrictions or a hold. |
 | `PUT /api/titles/{id}/languages` | `titles languages ID` | Repeat `--subtitle CODE`, choose `--no-subtitles` for an empty list or `--inherit` for null. |
@@ -132,7 +132,7 @@ Surface `list.ask` and `waits` from the test. Require `--begin` when asked. Expl
 
 `KIND` is `film` or `show`. Use 1–10 identity pairs for one title. Status filters include `missing` and the [unit states](api.md#the-library). A unit is a film or an episode. `MODE` is `all`, `new`, `none`, `season` or `unit`. Require the corresponding selector for the last two. `none` may target just one season or unit. Never combine the selectors. A new title cannot take a unit ID. `some` and `selected` describe results only.
 
-Use the exact `name` from [unresolved videos](../contract/title.unsure.json) for `--unlisted`, including the folder. A video’s current path can be the name for a correction. A batch accepts 1–1000 videos with exactly one of `units`, `never` or `unlisted` per item. Submit it in one request within the [65,536-byte body limit](../server/app/sign_in.blood#L18).
+Use the exact `name` from [unresolved videos](../contract/title.unsure.json) for `--unlisted`, including the folder. A video’s current path can be the name for a correction. A batch accepts 1–1000 videos with exactly one of `units`, `never` or `unlisted` per item. Submit it in one request within the [65,536-byte body limit](../server/app/sign_in.blood).
 
 ```json
 {
@@ -161,14 +161,14 @@ Use the exact `name` from [unresolved videos](../contract/title.unsure.json) for
 | `POST /api/units/{id}/subtitles` | `subtitles search UNIT [--language CODE]` or `subtitles take UNIT OFFER --language CODE` | Force a search or choose a specific result. **Review** for `take`. Show any subtitles it replaces. |
 | `POST /api/tracks/{id}` | `subtitles reject TRACK` | **Review.** Send `wrong`. Remove only eligible arrtery-managed subtitles and try another. |
 
-`--foreign-only` also applies to `search` and `take` with a language. Map it to `foreign` on the query and `foreign_only` on the write, as handled by the [server](../server/app/subtitles.blood#L151-L218). Pair each offer with the unit, file and language it belongs to. If it expires, show the command to list fresh choices. Never substitute a new offer.
+`--foreign-only` also applies to `search` and `take` with a language. Map it to `foreign` on the query and `foreign_only` on the write, as handled by the [server](../server/app/subtitles.blood). Pair each offer with the unit, file and language it belongs to. If it expires, show the command to list fresh choices. Never substitute a new offer.
 
 ## Requests, people and questions
 
 | Operation | Command | Behaviour |
 |---|---|---|
 | `GET /api/requests` | `requests list [--state STATE]` or `requests show ID` | Default to `asked`. Accept `approved`, `declined` and `all`. Omit the wire filter for all or a lookup by ID. Show who asked, scope and likely bytes. |
-| `POST /api/requests/{id}` | `requests approve ID [--only new/latest] [--resolution RES] [--size SIZE]` or `requests decline ID` | Only narrow a whole-show request. Explain which [other requests](../server/store/watchlist.blood#L360-L384) share the approval or changed scope. A declined request can still be approved. |
+| `POST /api/requests/{id}` | `requests approve ID [--only new/latest] [--resolution RES] [--size SIZE]` or `requests decline ID` | Only narrow a whole-show request. Explain which [other requests](../server/store/watchlist.blood) share the approval or changed scope. A declined request can still be approved. |
 | `GET /api/requesters` | `people requesters` | Show IDs, origin, request counts and approval policy. |
 | `PUT /api/requesters/{id}` | `people approval ID ask/always` or `people merge ID --into OTHER` | **Review** for `always`, which includes pending requests, and for merging histories, which removes the first entry. |
 | `GET /api/questions` | `questions list` or `questions show ID` | Include kind, subject, impact, candidates and the valid answers for this question. |
@@ -196,10 +196,10 @@ Use the exact `name` from [unresolved videos](../contract/title.unsure.json) for
 
 ## Beyond the JSON client
 
-- **Theme.** Add `GET /api/theme` and `PUT /api/theme`. `settings theme show` returns the owner default, known browser IDs and overrides. `settings theme set light/dark/system` changes the default. Add `--browser ID` for a single browser and allow `inherit` to remove its override. The browser toggle writes its own override. Use opaque IDs independent of login cookies. The UI must show the current browser’s ID so a person can identify it. No device fingerprinting.
+- **Theme.** `GET /api/theme` and `PUT /api/theme` share appearance settings. `settings theme show` returns the owner default, known browser IDs and overrides. `settings theme set light/dark/system` changes the default. Add `--browser ID` for a single browser and allow `inherit` to remove its override. The browser toggle writes its own override. Settings shows the current browser’s random ID. It is independent of login cookies.
 - **Account and credits.** `status` returns the permitted build details. `licences [--out FILE]` reads the server’s static `/licences.txt`. Connection types expose provider credits and links. The updates command returns the release link. No automatic browsing.
 - **Fallback and navigation.** The plain HTML page’s sign-in and health tasks use `login` and `health`. A page, chart, badge, search box, filter or dialog maps to its data and actions above. The CLI can obtain the same information and make the same choices. It need not simulate clicking, scrolling or resizing a window. Development fixtures and the component gallery are outside the product command surface.
-- **Review support.** The proposed `POST /api/reviews` is reached by `--preview` on the marked operations and ordinary settings edits. It has no independent execution verb.
+- **Review support.** `--preview` on marked operations and ordinary settings edits uses [`POST /api/reviews`](api.md#editing-and-reviewing).
 
 ## Local machine
 
@@ -207,12 +207,13 @@ These commands run on the machine where the executable was invoked. They reject 
 
 | Command | Behaviour |
 |---|---|
-| `serve` | Start in the foreground. Keep `--home`, `--port`, `--address`, `--web`, `--media`, `--only-look` and their [environment settings](../server/app/flags.blood#L3-L19). |
+| `serve` | Start in the foreground. Keep `--home`, `--port`, `--address`, `--web`, `--media`, `--only-look` and their [environment settings](install.md#commands). |
 | `version` | Show the local executable version and build information without connecting. |
+| `completion bash/zsh/fish` | Print a [completion script](cli.md#shell-completion) for that shell. `completion suggest -- WORD…` lists possible next words offline. |
 | `check [--home DIR] [--port N] [--alive]` | Inspect the local installation. The alive probe only checks that the configured server responds. |
 | `backup [DEST] [--home DIR]` | Make a local copy at a file or directory, even if the server is unavailable. Protect it as credential-bearing data. |
-| `restore FILE --home DIR` | Require a stopped instance and explicit destination. **Review** when replacing data. Restoring into an empty destination also serves the [update check](../server/app/installation.blood#L78-L84). |
+| `restore FILE --home DIR` | Require a stopped instance and explicit destination. **Review** when replacing data. Restoring into an empty destination also serves the [update check](../server/app/installation.blood). |
 | `owner reset [--home DIR] [--end-keys]` | **Review.** Local recovery only. Sign out all sessions. Read via `--password-fd N` or send the generated password to a private `--out FILE`. |
-| `service install`, `service status`, `service remove` | Keep the [host options](../server/app/service.blood#L8-L26) `--home`, `--port`, `--address`, `--media`, `--only-look`, `--user` on Linux and `--root` for package staging. **Review** install and removal, including what starts at boot. |
+| `service install`, `service status`, `service remove` | Keep the [host options](../server/app/service.blood) `--home`, `--port`, `--address`, `--media`, `--only-look`, `--user` on Linux and `--root` for package staging. **Review** install and removal, including what starts at boot. |
 
 Use `--preview` and `--confirm REVIEW` for local reviews against the local target and current plan, without an HTTP call. Keep recovery usable while stopped. The foreground server owns its logs. All finite local operations support the same noninteractive and structured result rules.
