@@ -1,0 +1,38 @@
+namespace app
+
+test "activity traces bound call detail and exclude request text and exception messages" {
+    let w = WorkerClock {}
+    w.batch.began = 10_000_000
+    for _ in 0..35 { w.batch.note(12_000_000, 29_000_000, "private-method", .Some(401), "") }
+    let op = Operation { action: "download.submit", label: "Send to downloader", download: "private-id" }
+    let bad = op.problem(arrtery.Problem { cause: .Login, until: 150, said: "private-error" })
+    let .Some(a) = w.finish(bad, "run:first", 9, "download:7", 100, 42_000_000) else { return assert false }
+    assert a.event.duration_ms == .Some(32) && a.event.outcome == "failure"
+    assert a.detail.calls.len() == 32 && a.detail.omitted == 3 && a.detail.retry_at == .Some(150)
+    assert a.detail.calls.all({ c => c.offset_ms == 2 && c.duration_ms == 17 && c.method == "HTTP" })
+    assert !a.event.said.contains("private") && !std.json.encode(a.detail).contains("private")
+    let .Some(b) = w.finish(op, "run:second", 9, "download:7", 200, 50_000_000) else { return assert false }
+    assert b.detail.attempt == 2 && b.detail.previous == "run:first" && b.event.outcome == "success"
+    assert w.failed.is_empty()
+}
+test "activity traces omit successful polls and coalesce repeated failures until recovery" {
+    let w = WorkerClock {}
+    let poll = Operation { action: "download.poll", label: "Check downloader" }
+    let lost = poll.problem(a_problem(.Offline, 0))
+    assert w.finish(poll, "run:0", 3, "connection:3", 10, 0).is_none()
+    assert w.finish(lost, "run:1", 3, "connection:3", 20, 0).is_some()
+    assert w.finish(lost, "run:2", 3, "connection:3", 30, 0).is_none()
+    let .Some(r) = w.finish(poll, "run:3", 3, "connection:3", 40, 0) else { return assert false }
+    assert r.detail.attempt == 3 && r.detail.previous == "run:1"
+    assert w.finish(poll, "run:4", 3, "connection:3", 50, 0).is_none()
+}
+test "activity traces expire independently of durable history" {
+    provide { CallTraces.Kept } {
+        for i in 0..=TRACE_COUNT { CallTraces.remember(CallTrace { id: "run:$i", connection: 5 }) }
+        assert CallTraces.get("run:0").is_none() && CallTraces.get("run:1").is_some()
+    }
+}
+
+test "activity traces round trip the owner response" {
+    provide { std.sys.Host } { assert holds<TraceAnswer>("trace.json")? }
+}

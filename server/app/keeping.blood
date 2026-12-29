@@ -7,14 +7,46 @@ namespace app
 pub bundle Holding = { native.Db, Fetching, Stopwatch, CrashGuard, ChangeFeed, Now, std.sys.Stdio, std.sys.Clock }
 
 /// Limits how long a part may take for one thing, however many questions it asks for it.
-pub shareable service Stopwatch { fn start(seconds: u64) }
-pub layer OnTheClock: arrtery.Web, Stopwatch needs { arrtery.Web, std.sys.Clock } {
+shareable service Stopwatch {
+    fn start(seconds: u64)
+    fn finish(o: Operation)
+}
+layer OnTheClock(connection: u64, me: str): arrtery.Web, Stopwatch needs { arrtery.Web, std.sys.Clock, std.sys.Random, native.Db, Now, CallTraces } {
     let until: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
-    fn start(seconds: u64) { until.store(std.sys.Clock.now() + seconds * 1_000_000_000, .SeqCst) }
+    let watch: std.sync.Mutex<WorkerClock> = new_worker_clock()
+    defer drop_worker_clock(move watch)
+    fn start(seconds: u64) {
+        let began = std.sys.Clock.now()
+        watch.with { mut w => w.batch = CallBatch { began } }
+        until.store(began + seconds * 1_000_000_000, .SeqCst)
+    }
     fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
         let (now, end) = (std.sys.Clock.now(), until.load(.SeqCst))
         if now + 50_000_000 > end { fail arrtery.Problem { cause: .Offline, said: "Timed out" } }
-        arrtery.Web.send(arrtery.WebRequest { wait_ms: std.num.min(ask.wait_ms, (end - now) / 1_000_000), ..ask.clone() })?
+        let response = arrtery.Web.send(arrtery.WebRequest { wait_ms: std.num.min(ask.wait_ms, (end - now) / 1_000_000), ..ask.clone() }) catch { s => {
+            let done = std.sys.Clock.now()
+            watch.with { mut w => w.batch.note(now, done, ask.method, .None, store.cause_word(s.cause)) }
+            fail s
+        } }
+        let done = std.sys.Clock.now()
+        watch.with { mut w => w.batch.note(now, done, ask.method, .Some(response.status), "") }
+        response
+    }
+    fn finish(o: Operation) {
+        let (end, now) = (std.sys.Clock.now(), Now.seconds())
+        let job = if o.title is .Some(t) { "search:$t" } else { "connection:$connection" }
+        let title = o.title
+        if core.DownloadId.from_told(o.download, me) is .Some(d) && (store.download_title(d, connection) ?? .None) is .Some(t) {
+            job = "download:${d.n}"
+            title = .Some(t)
+        }
+        let run = random_text(12) ?? return
+        let recorded: Option<Observed> = watch.with { mut w => w.finish(o, "run:$run", connection, job, now, end) }
+        if recorded is .Some(r) {
+            CallTraces.remember(r.detail)
+            let said = if title is .Some(t) { store.operation_summary(r.event.said, t) ?? r.event.said.clone() } else { r.event.said.clone() }
+            let _ = store.record_operation(store.Event { title, said, ..r.event.clone() }) ?? false
+        }
     }
 }
 
@@ -102,6 +134,8 @@ fn serve_once(c: store.SavedConnection, hidden: Vec<str>) -> Option<u64> needs {
     store.asking(id, VERSION, now)?
     let page = try arrtery.Source.find(arrtery.Query { want: .Newest }, if s is .Some(x) { x.mark.clone() } else { "" })
     store.asked(id)?
+    let feed = Operation { action: "source.feed", label: "Check new releases" }
+    Stopwatch.finish(if page is .Err(s) { feed.problem(s) } else { feed })
     if DryRun.only() {
         let offers: Option<u64> = if page is .Ok(p) { .Some(p.offers.len()) } else { .None }
         let _ = DryRun.record("feed_checked", std.json.encode(TrialFeed { source: id, name: log_label(c.connection.name), offers }))
@@ -142,6 +176,16 @@ fn put_to(c: store.SavedConnection, hidden: Vec<str>, q: ToSource) -> FromSource
         }
     }
     store.asked(id)?
+    let op = if q is .Find { query, .. } {
+        let kind = if query.want is .Film { arrtery.Kind.Film } else { arrtery.Kind.Show }
+        let title: Option<u64> = if (store.titled(kind, query.ids) ?? .None) is .Some(t) { .Some(t.n) } else { .None }
+        Operation { action: "source.search", label: "Search for releases", title }
+    } else { Operation { action: "source.fetch", label: "Fetch release" } }
+    Stopwatch.finish(match a {
+        .Problem { problem } => op.problem(problem)
+        .Fault { fault } => op.fault(fault.fault_kind)
+        _ => op
+    })
     if q is .Find { .. } { store.spent(id, 1, spent, Now.seconds())? }
     hear(c, if a is .Problem { problem } { .Some(problem.clone()) } else { .None }, c.connection.hints)?
     a
@@ -202,7 +246,9 @@ fn relax(id: u64) needs { native.Db } { store.asked(id) ?? () }
 layer Redacted(hidden: Vec<str>): arrtery.Downloader needs { arrtery.Downloader, Stopwatch } {
     fn look() -> arrtery.DownloaderView fails { arrtery.Problem } {
         Stopwatch.start(LOOK_S)
-        let v = arrtery.Downloader.look() catch { s => fail hushed(s, hidden) }
+        let op = Operation { action: "download.poll", label: "Check downloader" }
+        let v = arrtery.Downloader.look() catch { s => { Stopwatch.finish(op.problem(s)); fail hushed(s, hidden) } }
+        Stopwatch.finish(if v.problem is .Some(s) { op.problem(s) } else { op })
         arrtery.DownloaderView {
             jobs: v.jobs.map({ j => arrtery.Job { state: discreet(j.state, hidden), ..j.clone() } }), room: v.room, problem: if v.problem is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, doubt: v.doubt
             hints: v.hints.map({ h => hush(h, hidden) }), puts: v.puts.clone()
@@ -210,18 +256,32 @@ layer Redacted(hidden: Vec<str>): arrtery.Downloader needs { arrtery.Downloader,
     }
     fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Problem } {
         Stopwatch.start(LOOK_S)
-        arrtery.Downloader.files(id) catch { s => fail hushed(s, hidden) }
+        let op = Operation { action: "download.files", label: "List downloaded files", download: id.clone() }
+        let files = arrtery.Downloader.files(id) catch { s => { Stopwatch.finish(op.problem(s)); fail hushed(s, hidden) } }
+        Stopwatch.finish(op)
+        files
     }
     fn put(download: arrtery.Download) -> () fails { arrtery.Fault, arrtery.Problem } {
         Stopwatch.start(PUT_S)
+        let op = Operation { action: "download.submit", label: "Send to downloader", download: download.id.clone() }
         try { arrtery.Downloader.put(download)? } catch {
-            arrtery.Fault { fault_kind, said } => fail arrtery.Fault { fault_kind, said: hush(said, hidden) }
-            arrtery.Problem { cause, said, until } => fail hushed(arrtery.Problem { cause, said, until }, hidden)
+            arrtery.Fault { fault_kind, said } => {
+                Stopwatch.finish(op.fault(fault_kind))
+                fail arrtery.Fault { fault_kind, said: hush(said, hidden) }
+            }
+            arrtery.Problem { cause, said, until } => {
+                let s = arrtery.Problem { cause, said, until }
+                Stopwatch.finish(op.problem(s))
+                fail hushed(s, hidden)
+            }
         }
+        Stopwatch.finish(op)
     }
     fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Problem } {
         Stopwatch.start(LOOK_S)
-        arrtery.Downloader.drop(id, when) catch { s => fail hushed(s, hidden) }
+        let op = Operation { action: "download.drop", label: "Remove from downloader", download: id.clone() }
+        arrtery.Downloader.drop(id, when) catch { s => { Stopwatch.finish(op.problem(s)); fail hushed(s, hidden) } }
+        Stopwatch.finish(op)
     }
 }
 fn discreet(s: arrtery.State, hidden: Vec<str>) -> arrtery.State {

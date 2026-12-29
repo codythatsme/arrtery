@@ -95,6 +95,7 @@ export const reads = {
   'titles/:id': s.TitleDetail,
   'units/:id/offers': s.Offers,
   'units/:id/subtitles': s.Subtitles,
+  'traces/:id': s.TraceAnswer,
   downloads: s.Downloads,
   'untracked-downloads': s.UntrackedDownloads,
   suggestions: s.Suggestions,
@@ -197,6 +198,7 @@ type ParametersByEndpoint = {
   'units/:id/subtitles': { id: number; language?: string }
   'plays/totals': { days?: string; who?: string }
   plays: { who?: string; title?: number }
+  'traces/:id': { id: string }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }
   'DELETE titles/:id': { id: number; files: 'keep' | 'delete' }
