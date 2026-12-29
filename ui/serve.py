@@ -325,6 +325,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             page = example("import.json")
             if action in ("find", "read"):
                 ticket = ask["app"]
+                if not ask.get("blocklist") or ticket == "prowlarr":
+                    page.update(blocks=[], block_notice="")
                 if action == "find":
                     page.update(addresses=["http://media.example"])
                 w.imports[ticket] = dict(page, ticket=ticket)

@@ -21,6 +21,7 @@ import {
   Form,
 } from '../design'
 import { resolution } from '../format'
+import { date } from './media'
 import { Browse } from './preferences'
 import { saveImports, loadImports } from './import-storage'
 
@@ -49,6 +50,7 @@ function plan(app: App, p: ImportPreview): Plan {
       paused: [],
       stop_future: [],
       relaxed: [],
+      blocks: [],
       links: [],
     },
   }
@@ -57,6 +59,7 @@ export function Imports() {
   const [app, choose] = useState<App>('sonarr'),
     [address, set] = useState(''),
     [key, edit] = useState('')
+  const [blocklist, includeBlocks] = useState(false)
   const [stored] = useState(loadImports)
   const [restoring, setRestoring] = useState(stored.length > 0)
   const [plans, update] = useState<Plan[]>([]),
@@ -174,7 +177,9 @@ export function Imports() {
         pending={busy}
         action="Read preview"
         error={start.error ?? failure}
-        submit={() => start.mutate({ action: 'read', app, address, key })}
+        submit={() =>
+          start.mutate({ action: 'read', app, address, key, blocklist: app !== 'prowlarr' && blocklist })
+        }
       >
         <Select
           label="Source app"
@@ -182,12 +187,21 @@ export function Imports() {
           value={app}
           onValue={(v) => {
             choose(v)
+            includeBlocks(false)
             edit('')
             set('')
             list([])
           }}
           options={apps}
         />
+        {app !== 'prowlarr' && (
+          <ChoiceBox
+            label="Preview blocked releases (up to 5,000)"
+            checked={blocklist}
+            onChange={includeBlocks}
+            disabled={busy}
+          />
+        )}
         <Field label="Server address" required value={address} onValue={set} />
         <Row>
           <Button disabled={busy} onClick={() => start.mutate({ action: 'find', app, address })}>
@@ -228,7 +242,7 @@ export function Imports() {
           label="Apply import"
           disabled={busy || missing || needsReview || empty}
           danger={false}
-          detail="This turns on dry run, imports the selected titles, saves the connections and clears all previews. You can’t undo this import."
+          detail={`This turns on dry run, imports the selected titles, saves the connections and clears all previews. ${plans.some((p) => p.choice.blocks.length) ? 'Selected release names will be blocked across sites. ' : ''}You can’t undo this import.`}
           run={() => apply.mutateAsync()}
         />
       )}
@@ -300,6 +314,7 @@ function Review({
                 paused: [],
                 stop_future: [],
                 relaxed: [],
+                blocks: [],
               })
             }}
           />
@@ -437,6 +452,16 @@ function Review({
                 </Disclosure>
               ))}
               <Pagination page={page} go={go} total={visible.length} />
+              {p.block_notice && <Notice>Blocked releases · {p.block_notice}</Notice>}
+              {!!p.blocks.length && (
+                <ReviewBlocks
+                  key={c.root}
+                  preview={p}
+                  titles={selected}
+                  ids={c.blocks}
+                  change={(blocks) => set({ blocks })}
+                />
+              )}
             </>
           )}
         </>
@@ -529,5 +554,76 @@ function Omissions({ names }: { names: string[] }) {
       <Muted>{names.slice(page * pageSize, (page + 1) * pageSize).join(', ')}</Muted>
       <Pagination page={page} go={go} total={names.length} />
     </Stack>
+  )
+}
+
+function ReviewBlocks({
+  preview,
+  titles,
+  ids,
+  change,
+}: {
+  preview: ImportPreview
+  titles: ImportPreview['titles']
+  ids: number[]
+  change: (ids: number[]) => void
+}) {
+  const [words, search] = useState('')
+  const [page, go] = useState(0)
+  const releases = useMemo(() => {
+    const names = new Map(titles.map((t) => [t.id, t.name]))
+    return preview.blocks
+      .map((b, i) => ({ ...b, index: i + 1, name: names.get(b.title) }))
+      .filter((b) => b.name)
+  }, [preview.blocks, titles])
+  const selected = new Set(ids)
+  const filtered = releases.filter((b) =>
+    [b.release, b.name, b.way, b.site, b.reason].join(' ').toLowerCase().includes(words.trim().toLowerCase()),
+  )
+  if (!releases.length) return <Muted>No blocked releases in this folder.</Muted>
+  const visible = filtered.slice(page * pageSize, (page + 1) * pageSize)
+  return (
+    <Disclosure title={`Blocked releases · ${ids.length} of ${releases.length} selected`}>
+      <Notice>
+        Select only releases you recognize. These names can be reused. Each selection blocks the exact name
+        and download method for this title across all sites.
+      </Notice>
+      <Field
+        label="Filter blocked releases"
+        type="search"
+        value={words}
+        onValue={(v) => {
+          search(v)
+          go(0)
+        }}
+      />
+      {!visible.length && <Muted>No matching releases.</Muted>}
+      {visible.length > 1 && (
+        <ChoiceBox
+          label="Select this page"
+          checked={visible.every((b) => selected.has(b.index))}
+          onChange={(on) => {
+            for (const b of visible)
+              if (on) selected.add(b.index)
+              else selected.delete(b.index)
+            change([...selected])
+          }}
+        />
+      )}
+      {visible.map((b) => (
+        <Stack gap="xs" key={b.index}>
+          <ChoiceBox
+            label={b.release}
+            checked={selected.has(b.index)}
+            onChange={(on) => change(on ? [...ids, b.index] : ids.filter((i) => i !== b.index))}
+          />
+          <Muted>{[b.name, b.way, b.site].filter(Boolean).join(' · ')}</Muted>
+          <Text>
+            {b.reason} · {b.at ? date(b.at) : 'Date unknown'}
+          </Text>
+        </Stack>
+      ))}
+      <Pagination page={page} go={go} total={filtered.length} />
+    </Disclosure>
   )
 }
