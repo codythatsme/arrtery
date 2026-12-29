@@ -1,0 +1,43 @@
+/// Small POSIX operations for the foreground client. An empty path means a descriptor.
+namespace native
+
+@derive(Copy, Eq, Show) pub enum InputKind { Public, SecretLine, Private, Answer }
+@derive(Eq, Show) pub struct CannotRead { missing: bool }
+
+pub fn input_bytes(path: str, fd: u64, kind: InputKind, most: u64, wait_ms: u64) -> Vec<u8> needs { C } fails { CannotRead } {
+    if fd > 2_147_483_647 || most > 33_554_432 || wait_ms > 86_400_000 { fail CannotRead { missing: false } }
+    let data: Vec<u8> = Vec.filled(most + 1, 0)
+    let how: i32 = match kind { .Public => 0, .SecretLine => 1, .Private => 2, .Answer => 3 }
+    let n = provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path) ?? { fail CannotRead { missing: false } }
+        C.take(name, fd.to_i32(), how, wait_ms.to_i32(), mut data)
+    }
+    if n < 0 || n.to_u64() > most { fail CannotRead { missing: n == -2 } }
+    data.slice(0, n.to_u64())
+}
+
+pub fn private_directory(path: str, create: bool) -> i32 needs { C } {
+    provide { std.mem.Arena } {
+        C.private_dir(std.ffi.CStr.from_str(path) ?? { return -1 }, if create { 1 } else { 0 })
+    }
+}
+
+pub fn terminal() -> bool needs { C } { C.terminal() == 1 }
+pub fn can_write(fd: u64) -> bool needs { C } { fd <= 2_147_483_647 && C.output(fd.to_i32()) == 1 }
+
+pub fn reserve(path: str) -> i32 needs { C } {
+    provide { std.mem.Arena } { C.reserve(std.ffi.CStr.from_str(path) ?? { return -1 }) }
+}
+
+/// Release a reservation by passing no bytes. Never close a caller's descriptor.
+pub fn deliver(fd: i32, path: str, data: [u8]) -> bool needs { C } {
+    provide { std.mem.Arena } { C.deliver(fd, std.ffi.CStr.from_str(path) ?? { return false }, data) == 0 }
+}
+
+pub fn publish(path: str, replace: bool, data: [u8]) -> bool needs { C } {
+    provide { std.mem.Arena } { C.publish(std.ffi.CStr.from_str(path) ?? { return false }, if replace { 1 } else { 0 }, data) == 0 }
+}
+
+pub fn forget(path: str) -> bool needs { C } {
+    provide { std.mem.Arena } { C.forget(std.ffi.CStr.from_str(path) ?? { return false }) == 1 }
+}

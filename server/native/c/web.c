@@ -489,6 +489,7 @@ static void end_hop(request *r, CURLcode rc) {
     call *c = &r->of;
     CURL *curl = r->on.easy;
     char *to = 0;
+    curl_easy_getinfo(curl, CURLINFO_REQUEST_SIZE, &c->sent);
     c->code = rc;
     c->why = nwb_why_not(curl, rc, c);
     c->status = 0;
@@ -621,6 +622,7 @@ int64_t nwb_rest_ms(uint64_t h) {
     return ms;
 }
 
+int32_t nwb_sent(uint64_t h) { return A(h)->sent > 0; }
 int32_t nwb_why(uint64_t h) { return A(h)->why; }
 int32_t nwb_code(uint64_t h) { return A(h)->code; }
 int32_t nwb_status(uint64_t h) { return (int32_t)A(h)->status; }
