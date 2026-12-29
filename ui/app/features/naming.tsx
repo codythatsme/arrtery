@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { useRead, useWrite } from '../api/client'
+import { useRead, useSettingsDraft } from '../api/client'
 import type { FileNaming } from '../api/schema'
 import { Button, Data, Form, Grid, Muted, PathExample, Row, Select, Stack, TabSet, Toggle } from '../design'
 import { defaults, episodePath, filmPath } from './naming-examples'
@@ -40,14 +39,8 @@ export function Examples({ films, series }: Partial<FileNaming>) {
 }
 
 function Fields({ initial }: { initial: FileNaming }) {
-  const [draft, set] = useState(initial)
-  const save = useWrite('PUT naming')
+  const { value: draft, change: update, save } = useSettingsDraft(initial, 'PUT naming', initial)
   const { films: f, series: s } = draft
-  function update(value: Partial<FileNaming>) {
-    if (save.isPending) return
-    save.reset()
-    set({ ...draft, ...value })
-  }
   const film = (v: Partial<typeof f>) => update({ films: { ...f, ...v } })
   const series = (v: Partial<typeof s>) => update({ series: { ...s, ...v } })
   return (
@@ -56,11 +49,10 @@ function Fields({ initial }: { initial: FileNaming }) {
       submit={() => save.mutate(draft)}
       pending={save.isPending}
       saved={save.isSuccess}
+      discard={save.discard}
       error={save.error}
     >
-      <Muted>
-        New downloads use these names. Existing files stay in place, and new episodes join their season.
-      </Muted>
+      <Muted>Only new downloads use these names.</Muted>
       <TabSet
         items={[
           [
@@ -81,11 +73,7 @@ function Fields({ initial }: { initial: FileNaming }) {
                 />
               </Grid>
               <FolderHint format={f.folder} />
-              <Toggle
-                label="Include year in file names"
-                checked={f.year}
-                onChange={(year) => film({ year })}
-              />
+              <Toggle label="Include year" checked={f.year} onChange={(year) => film({ year })} />
               <Toggle
                 label="Include resolution"
                 checked={f.resolution}
@@ -93,7 +81,9 @@ function Fields({ initial }: { initial: FileNaming }) {
               />
               <Examples films={f} />
               <Row>
-                <Button onClick={() => update({ films: defaults.films })}>Reset film names</Button>
+                <Button variant="link" onClick={() => update({ films: defaults.films })}>
+                  Reset film names
+                </Button>
               </Row>
             </Stack>,
           ],
@@ -123,7 +113,7 @@ function Fields({ initial }: { initial: FileNaming }) {
               <FolderHint format={s.folder} />
               {s.season !== 'none' && (
                 <Toggle
-                  label="Use a Specials folder for season 0"
+                  label="Put season 0 in Specials"
                   checked={s.specials}
                   onChange={(specials) => series({ specials })}
                 />
@@ -167,7 +157,9 @@ function Fields({ initial }: { initial: FileNaming }) {
               />
               <Examples series={s} />
               <Row>
-                <Button onClick={() => update({ series: defaults.series })}>Reset TV names</Button>
+                <Button variant="link" onClick={() => update({ series: defaults.series })}>
+                  Reset TV names
+                </Button>
               </Row>
             </Stack>,
           ],
