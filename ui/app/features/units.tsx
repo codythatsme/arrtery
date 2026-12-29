@@ -75,7 +75,9 @@ function Offers({ id }: { id: number }) {
             {(d.offers.length > 5 || filter) && (
               <Field label="Filter releases" type="search" value={filter} onValue={search} />
             )}
-            {term && !visible.length && <Empty title="No matching releases" />}
+            {term && !d.looking && !d.problem && d.offers.length > 0 && !visible.length && (
+              <Empty title="No matching releases" />
+            )}
             <List>
               {visible.map((o) => (
                 <Stack key={o.id} gap="sm">

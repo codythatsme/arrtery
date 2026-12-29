@@ -7,6 +7,7 @@ import type { TitleDetail, Choice } from '../api/schema'
 import {
   Link,
   Button,
+  Disclosure,
   Data,
   Grid,
   Page,
@@ -177,23 +178,25 @@ function Details({ t }: { t: TitleDetail }) {
           </List>
         </Section>
       )}
-      <Section title="Remove title">
+      <Disclosure title="Remove title">
         {only && <Muted>Dry run keeps videos on disk. Turn it off to move or delete them.</Muted>}
         <Row>
           <ReviewButton
+            variant="outline"
             label="Remove from library"
             detail="Stop monitoring and remove this title. Keep its files."
             run={(prompt) => remove.mutateAsync('keep', prompt)}
           />
           <ReviewButton
+            variant="outline"
             label="Move videos to bin"
             key={plan && plan.path + plan.revision}
             disabled={!!only || !plan}
             detail={
               plan
-                ? 'Remove this title and move its videos to ' +
+                ? 'Move videos to ' +
                   plan.path +
-                  '/.arrtery-removed. Subtitles stay. Move videos back to recover them. ' +
+                  '/.arrtery-removed. Subtitles stay. ' +
                   (plan.purge
                     ? 'Permanent deletion after ' + count(plan.days, 'day') + ' cannot be undone.'
                     : 'Videos stay in the bin indefinitely.')
@@ -204,11 +207,11 @@ function Details({ t }: { t: TitleDetail }) {
           <ReviewButton
             label="Delete videos permanently"
             disabled={!!only}
-            detail="Remove this title and permanently delete its videos, including copies found during scans. Subtitle files stay. This skips the bin and cannot be undone."
+            detail="Permanently delete all videos for this title, including scanned copies. This skips the bin. Subtitles stay."
             run={(prompt) => remove.mutateAsync('delete', prompt)}
           />
         </Row>
-      </Section>
+      </Disclosure>
     </Page>
   )
 }

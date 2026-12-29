@@ -233,7 +233,13 @@ export function useWrite<K extends Write>(
 // An untouched form displays the latest query. The first edit pins the fields
 // and their shared revision together until the user saves or discards them.
 type SettingsEdit =
-  'PUT folders' | 'PUT quality' | 'PUT languages' | 'PUT advanced' | 'PUT address' | 'PUT backups'
+  | 'PUT naming'
+  | 'PUT folders'
+  | 'PUT quality'
+  | 'PUT languages'
+  | 'PUT advanced'
+  | 'PUT address'
+  | 'PUT backups'
 export function useSettingsDraft<K extends SettingsEdit, V extends object>(
   shown: Result<K>,
   key: K,

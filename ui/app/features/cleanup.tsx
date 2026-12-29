@@ -1,9 +1,23 @@
+import { count } from '../format'
 import type { Prompt } from '../api/review'
 import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import type { CleanupPlan } from '../api/schema'
-import { Button, Data, ErrorNote, Field, Muted, Notice, Row, Section, Stack, Toggle } from '../design'
+import {
+  Button,
+  Data,
+  Disclosure,
+  ErrorNote,
+  Field,
+  Muted,
+  Notice,
+  Row,
+  Section,
+  Stack,
+  Text,
+  Toggle,
+} from '../design'
 
 export function CleanupSettings() {
   const q = useRead('cleanup')
@@ -12,19 +26,21 @@ export function CleanupSettings() {
     <Data query={q}>
       {({ libraries }) => (
         <Stack>
-          <Muted>
-            Each library has its own bin. To recover a video, move it back from .arrtery-removed, remove the
-            number and double dash from its name, then rescan. Database backups don’t contain videos.
-          </Muted>
-          {only && <Notice>Dry run pauses cleanup. Turn it off before enabling either option.</Notice>}
+          {only && <Notice>Turn off dry run to enable cleanup.</Notice>}
           {!libraries.length && <Notice>Choose a library folder first.</Notice>}
           {libraries.map((p) => (
             <LibraryPlan key={p.root + p.path + p.revision} plan={p} only={!!only} />
           ))}
-          <Muted>
-            Cleanup leaves subtitles and other hard links in place. Downloaders manage their own files. Space
-            stays in use until the last link is gone.
-          </Muted>
+          <Disclosure title="How to restore a video">
+            <Text>
+              Move the video out of .arrtery-removed, remove the number and double dash from its name, then
+              rescan the library.
+            </Text>
+            <Muted>
+              Backups exclude videos. Subtitles and downloader files stay in place. Hard links keep using
+              space until the last copy is removed.
+            </Muted>
+          </Disclosure>
         </Stack>
       )}
     </Data>
@@ -54,55 +70,65 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
       },
       prompt,
     )
+  const periodField = (
+    <Field
+      label="Days to keep videos"
+      type="number"
+      value={days}
+      onValue={set}
+      min="1"
+      max="3650"
+      aria-invalid={invalid}
+      hint={
+        invalid
+          ? 'Enter a whole number from 1 to 3650.'
+          : purge
+            ? 'Includes videos you move to the bin manually. Deletion is permanent.'
+            : 'Automatic deletion is off.'
+      }
+    />
+  )
   const action = 'Save ' + (p.root === 'tv' ? 'TV settings' : 'film settings')
   return (
     <Section title={library}>
       <Stack>
         <Muted>
-          {p.path}/.arrtery-removed · {p.retained} recorded in bin · {p.scheduled} scheduled for deletion ·{' '}
-          {p.pending} pending
+          {[
+            p.path + '/.arrtery-removed',
+            p.retained && count(p.retained, 'video'),
+            p.scheduled && p.scheduled + ' scheduled for deletion',
+            p.pending && p.pending + ' pending',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </Muted>
         {p.problem && <Notice>{p.problem}</Notice>}
         <Toggle
           label="Move replaced videos to bin"
           checked={recycle}
           disabled={only && !p.recycle}
+          hint={recycle ? 'Scanned videos stay in place.' : undefined}
           onChange={move}
         />
-        <Muted>
-          Only videos filed by arrtery can move after an upgrade or a replacement you choose. Scanned copies
-          stay.
-        </Muted>
         <Toggle
           label="Permanently delete new bin entries"
           checked={purge}
           disabled={only && !p.purge}
           onChange={expire}
         />
-        <Field
-          label="Days to keep videos"
-          value={days}
-          onValue={set}
-          type="number"
-          min="1"
-          max="3650"
-          hint={
-            invalid
-              ? 'Enter a whole number from 1 to 3650.'
-              : purge
-                ? 'Permanent deletion applies to future moves, including videos you send to the bin.'
-                : 'Automatic deletion is off. Videos stay until you remove them.'
-          }
-        />
+        {purge || invalid ? (
+          periodField
+        ) : (
+          <Disclosure title={'Retention period · ' + count(period, 'day')}>{periodField}</Disclosure>
+        )}
         {changed && (p.scheduled > 0 || p.pending > 0) && (
-          <Notice>
-            Saving cancels pending moves and existing deletion dates. Files already in the bin stay there.
-          </Notice>
+          <Notice>Saving cancels pending moves and deletion dates. Binned videos stay.</Notice>
         )}
         <Row>
           {review ? (
             <ReviewButton
               label={action}
+              variant="primary"
               disabled={invalid || only || save.isPending}
               detail={[
                 'Library folder “' + p.path + '”.',
@@ -120,7 +146,7 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
             />
           ) : (
             <Button
-              variant="primary"
+              variant={changed ? 'primary' : 'outline'}
               disabled={!changed || invalid}
               busy={save.isPending}
               onClick={() =>

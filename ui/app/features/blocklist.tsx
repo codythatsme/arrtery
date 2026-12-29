@@ -3,7 +3,6 @@ import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { useDebounced, usePages, useWrite } from '../api/client'
 import {
-  Badge,
   Button,
   Confirm,
   Data,
@@ -37,6 +36,7 @@ export function ReleaseActions({
       <>
         <ReviewButton
           label="Download release"
+          variant="outline"
           detail="This replaces the current download. Earlier videos stay unless cleanup is enabled in Removed videos."
           run={download}
         />
@@ -45,10 +45,7 @@ export function ReleaseActions({
     )
   return (
     <Stack gap="sm">
-      <Muted>
-        Skip this upload for this title on every downloader, including any episodes in a pack. Other releases
-        stay available.
-      </Muted>
+      <Muted>Blocks the entire release, including all episodes in a pack.</Muted>
       <Field
         label="Reason (optional)"
         value={reason}
@@ -63,7 +60,7 @@ export function ReleaseActions({
           busy={block.isPending}
           onClick={() => block.mutate({ unit, offer, reason: reason.trim() || 'Unwanted release' })}
         >
-          Confirm block
+          Block this release
         </Button>
         <Button disabled={block.isPending} onClick={() => show(false)}>
           Cancel
@@ -79,7 +76,7 @@ export function Unblock({ id }: { id: number }) {
     <Confirm
       label="Unblock release"
       danger={false}
-      detail="Allow this release in future searches. Existing requests may download it. Retry limits still apply."
+      detail="Existing requests may download this release again. Retry limits still apply."
       run={() => remove.mutateAsync(undefined)}
     />
   )
@@ -90,10 +87,6 @@ export function Blocklist() {
   const list = usePages('blocklist', { words: useDebounced(words) })
   return (
     <Stack gap="lg">
-      <Muted>
-        These releases stay blocked for their title until you unblock them. Temporary download failures expire
-        separately.
-      </Muted>
       <Field
         label="Search blocked releases"
         type="search"
@@ -112,22 +105,24 @@ export function Blocklist() {
                 .flatMap((p) => p.blocks)
                 .map((b) => (
                   <Stack key={b.id} gap="sm">
-                    <Row>
-                      <Link to="/title/$id" params={{ id: String(b.title) }}>
-                        {b.name}
-                      </Link>
-                      <Badge tone="muted">
-                        {b.origin === 'owner'
-                          ? 'Blocked by you'
-                          : b.origin === 'arrtery'
-                            ? 'arrtery'
-                            : b.origin + ' · exact name'}
-                      </Badge>
-                    </Row>
+                    <Link to="/title/$id" params={{ id: String(b.title) }}>
+                      {b.name}
+                    </Link>
                     <Text strong>{b.release}</Text>
                     <Text>{b.reason}</Text>
                     <Muted>
-                      {[b.site, b.way, b.at ? date(b.at) : 'Date unknown'].filter(Boolean).join(' · ')}
+                      {[
+                        b.origin === 'owner'
+                          ? 'You'
+                          : b.origin === 'arrtery'
+                            ? 'arrtery'
+                            : b.origin + ' (exact name)',
+                        b.site,
+                        b.way,
+                        b.at ? date(b.at) : 'Date unknown',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </Muted>
                     <Row>
                       <Unblock id={b.id} />
