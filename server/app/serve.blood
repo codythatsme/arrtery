@@ -10,9 +10,8 @@ const STATE: u32 = 1
 const EVENTS: u32 = 2
 const DEV_ASK: u32 = 3
 const DEV_ASKED: u32 = 4
-const HOME: u32 = 10
 const ANYTHING: u32 = 45    // and four more: everything under /api that nobody else answers, for each method
-const FILES: u32 = 100      // and one more for each file of the app
+const FILES: u32 = 100      // one per static file, then one per browser route
 
 pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Pages } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -33,11 +32,15 @@ pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Page
             n += 1
         }
         upkeep_routes(mut b)?
-        b.add_with_plan(.Get, "/", HOME, .Worker {})?
         let id = FILES
         for name in site.files.keys_view() {
             b.add_with_plan(.Get, "/$name", id, .Worker {})?
             id += 1
+        }
+        b.add_with_plan(.Get, "/", id, .Worker {})?
+        for path in site.pages {
+            id += 1
+            b.add_with_plan(.Get, path, id, .Worker {})?
         }
         if development {
             b.add_with_plan(.Post, "/dev/ask", DEV_ASK, .Worker {})?
@@ -94,7 +97,7 @@ fn forged(req: http.Request) -> Option<http.Response> {
 
 /// What anybody may ask: how things stand, and to be let in. The app itself is no secret either, and a development
 /// build is a workbench.
-fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route == HOME || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
+fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
 pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { Imports, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -117,7 +120,7 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
                 PLAIN_IN => plain_sent(req, caller, cost)?
                 DEV_ASK => dev_requests.ask(req, asks)
                 DEV_ASKED => dev_requests.asked()?
-                _ => if route == HOME || route >= FILES { app_file(site, req) } else {
+                _ => if route >= FILES { app_file(site, req, route - FILES) } else {
                     sign_in_answers(route, req, caller, cost)?
                         ?? settings_answers(route, req, here)?
                         ?? library_answers(route, req, here.home)?
@@ -167,8 +170,8 @@ fn listen(conn: http.ConnId, caller: Caller, req: http.Request) -> http.Outcome 
     .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 20_000, write_timeout_ms: 30_000 } }
 }
 
-fn app_file(site: Site, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
-    let path = std.text.from_utf8_lossy(req.path())
+fn app_file(site: Site, req: http.Request, index: u32) -> http.Response needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let path = if index.to_u64() < site.files.len() { std.text.from_utf8_lossy(req.path()) } else { "/" }
     site.answer(path, req.header("Accept-Encoding") ?? "", req.header("If-None-Match") ?? "")
         ?? page(503, http.SafeHtml.raw_trusted("<h1>The app is not here.</h1><p>arrtery is running, but the files of its app are not beside it. Its log says where it looked.</p><p><a href=\"plain\">Sign in without it</a> to see how everything is.</p>"))
 }

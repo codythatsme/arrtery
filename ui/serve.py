@@ -15,6 +15,7 @@ import mimetypes
 import os
 import pathlib
 import queue
+import re
 import socketserver
 import sys
 import threading
@@ -139,6 +140,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     mock = None
     web = None
     scripts = []
+    pages = []
+    files = set()
     cut = False
 
     def log_message(self, *args):
@@ -185,7 +188,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = any
 
     def file(self, path):
-        name = urllib.parse.unquote(path).lstrip("/") or "index.html"
+        if self.command != "GET":
+            return self.send(405, b"method not allowed", "text/plain")
+        page = path == "/" or any(pattern.fullmatch(path) for pattern in self.pages)
+        name = "index.html" if page else urllib.parse.unquote(path[1:])
+        if name not in self.files:
+            return self.send(404, b"not here", "text/plain")
         place = (self.web / name).resolve()
         if self.web not in place.parents or not place.is_file():
             return self.send(404, b"not here", "text/plain")
@@ -561,7 +569,11 @@ def main():
     want = args.parse_args()
     Handler.web = want.web.resolve()
     made = Handler.web / "files.json"
-    Handler.scripts = json.loads(made.read_text())["scripts"] if made.exists() else []
+    listing = json.loads(made.read_text())
+    Handler.scripts = listing["scripts"]
+    Handler.files = {item["name"] for item in listing["files"]}
+    Handler.pages = [re.compile("/".join("[^/]+" if part.startswith("{") else re.escape(part)
+                                       for part in path.split("/"))) for path in listing["pages"]]
     Handler.mock = MockServer(want.fresh)
     Handler.cut = want.cut
     server = Server(("127.0.0.1", want.port), Handler)

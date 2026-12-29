@@ -85,7 +85,8 @@ def main() -> None:
         rows = list(pool.map(press, files))
     inline = ["sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
               for s in re.findall(r"<script[^>]*>(.*?)</script>", page, re.S) if s]
-    (made / "files.json").write_text(json.dumps({"made_from": made_from(), "scripts": inline, "files": rows}, indent=2) + "\n")
+    pages = json.loads((client / ".vite/pages.json").read_text())
+    (made / "files.json").write_text(json.dumps({"made_from": made_from(), "pages": pages, "scripts": inline, "files": rows}, indent=2) + "\n")
     shutil.rmtree(out, ignore_errors=True)
     made.rename(out)
     print(f"= {len(rows)} browser files in {out}")

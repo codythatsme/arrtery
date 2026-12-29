@@ -36,10 +36,10 @@ You need macOS 15 or newer on Apple silicon, or Linux, with Python 3.11 or newer
 
 Run `./dev setup ui` to install the pinned npm version and the dependencies in `ui/package-lock.json`. Run `./dev look` for example data or `./dev look --fresh` to start at setup.
 
-TanStack Start builds a static React app. Blood serves the files and owns the API. TanStack Router uses hash links so a bookmark or notification can open any screen through the same index page. Put routes in `ui/app/routes` and shared workflows in `ui/app/features`. The build generates the route tree.
+TanStack Start builds a static React app. Blood serves the files and owns the API. TanStack Router uses browser history. The build includes the page paths in `files.json` so Blood and the mock server can serve the app at bookmarks and notification links. Put routes in `ui/app/routes` and shared workflows in `ui/app/features`. The build generates the route tree.
 
 - Compose screens from `ui/app/design`. Add primitives, variants, responsive layouts and accessible interactions there. Define visual values in `design/tokens.css` for both themes.
-- Open `#/design-system` after setup to try the components in either theme. The page is unlisted. Add examples to `ui/app/design/catalogue.tsx` when you change a component. After building the UI, run `node ui/browser.mjs design` for full-page phone and desktop screenshots and open dialogs in `out/ui/`.
+- Open `/design-system` after setup to try the components in either theme. The page is unlisted. Add examples to `ui/app/design/catalogue.tsx` when you change a component. After building the UI, run `node ui/browser.mjs design` for full-page phone and desktop screenshots and open dialogs in `out/ui/`.
 - Define request and response schemas under `ui/app/api`. Use the shared TanStack Query hooks for reads, pagination and mutations. The event stream updates the query cache.
 - Run `./dev test ui` for API examples and design rules, and `./dev ui` for browser tests and screenshots. Use `./dev check` to check types and formatting.
 

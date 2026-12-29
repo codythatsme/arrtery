@@ -1,12 +1,12 @@
-/// The app, as ui/build.py leaves it: `files.json` names every file. Only what it names is ever served, so no address
-/// can lead out of the folder. All but index.html have a fingerprint in their name and may be kept for good.
+/// The build lists every page and file. Page parameters never form part of a file name.
 namespace app
 
-@derive(std.Json) struct Listing { scripts: Vec<str>, files: Vec<Listed> }
+@derive(std.Json) struct Listing { pages: Vec<str>, scripts: Vec<str>, files: Vec<Listed> }
 @derive(std.Json) struct Listed { name: str, forever: bool, br: Option<u64>, gz: Option<u64> }
 
 pub struct Site {
     folder: str
+    pages: Vec<str>
     files: Map<str, Listed>
     page: str       // a fingerprint of index.html, whose name has none
     policy: str
@@ -29,7 +29,7 @@ fn Site.of(folder: str, move listing: Listing, page: str) -> Site {
     let files: Map<str, Listed> = Map.new()
     for f in listing.files { files.insert(f.name.clone(), f.clone()) }
     Site {
-        folder: folder.clone(), files, page: page.clone()
+        folder: folder.clone(), pages: listing.pages, files, page: page.clone()
         // Rune writes its own styles, runs wasm, and draws from blobs. Nothing comes from anywhere else, and no other
         // page may put arrtery in a frame.
         policy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'$scripts; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
