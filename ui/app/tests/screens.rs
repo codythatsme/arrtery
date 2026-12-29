@@ -352,7 +352,15 @@ fn look_and_size_are_shown_in_gigabytes_and_kept() {
     see(&rt, "about 14 GB an hour");
     press(&mut rt, "button", "Continue");
     let put = sent(&stage, Method::Put).remove(0).body.unwrap();
-    assert_eq!(put, serde_json::json!({"tv": {"resolution": "4k", "size": "standard"}, "films": {"resolution": "1080p", "size": "best"}}));
+    assert_eq!(
+        put,
+        serde_json::json!({
+            "tv": {"resolution": "4k", "size": "standard"},
+            "films": {"resolution": "1080p", "size": "best"},
+            "exclude": {"full_disc": false, "remux": false, "three_d": false},
+            "resume_scores": 0
+        })
+    );
     see(&rt, "Subtitles");
 }
 
