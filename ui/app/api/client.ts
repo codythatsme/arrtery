@@ -21,11 +21,23 @@ import {
   type Result,
   type ResponseOf,
 } from './contract'
-import { Changed, Now, Wrong } from './schema'
+import { Changed, Now, Wrong, Impact } from './schema'
+import { forms, reviewable } from './operations'
+import { consent, promptFor, publicInput, type Prompt } from './review'
+
+// Revisions belong to the values that were shown. Query refreshes must never
+// silently rebase a draft on a different answer.
+const revisions = new WeakMap<object, string>()
+function revision(value: unknown) {
+  return typeof value === 'object' && value !== null ? revisions.get(value) : undefined
+}
 
 export function makeClient() {
   return new QueryClient({
-    defaultOptions: { queries: { staleTime: 15000, retry: false }, mutations: { retry: false, gcTime: 0 } },
+    defaultOptions: {
+      queries: { staleTime: 15000, retry: false, structuralSharing: false },
+      mutations: { retry: false, gcTime: 0 },
+    },
   })
 }
 type Values = NonNullable<Parameters<typeof url>[1]>
@@ -42,6 +54,7 @@ async function request(
   method = 'GET',
   body?: unknown,
   signal?: AbortSignal,
+  headers: Record<string, string> = {},
 ): Promise<unknown> {
   const timeout = AbortSignal.timeout(30000)
   let response
@@ -53,7 +66,11 @@ async function request(
       headers:
         method === 'GET'
           ? {}
-          : { 'X-Arrtery': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+          : {
+              'X-Arrtery': '1',
+              ...headers,
+              ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            },
       body: JSON.stringify(body),
     })
   } catch {
@@ -63,7 +80,13 @@ async function request(
   if (!response.ok) {
     const problem = Wrong.safeParse(value)
     if (problem.success) {
-      const { code, said } = problem.data.error
+      const { code, said, details } = problem.data.error
+      if (code === 'partial' && details) {
+        const removed = [...details.videos.map((id) => 'video ' + id), ...details.subtitles]
+        const names = removed.slice(0, 5).join(', ')
+        const rest = removed.length > 5 ? ' and ' + (removed.length - 5) + ' more' : ''
+        throw new ApiFailure(names ? said + ' Deleted ' + names + rest + '.' : said, code)
+      }
       if (code === 'signed_out') window.dispatchEvent(new Event('signed-out'))
       throw new ApiFailure(said, code)
     }
@@ -72,6 +95,14 @@ async function request(
   const result = z.safeParse(schema, value)
   if (!result.success)
     throw new ApiFailure('Unexpected response. Reload the app and check the server version.', 'shape')
+  const stamp = response.headers.get('X-Arrtery-Revision')
+  if (stamp && result.data && typeof result.data === 'object') {
+    revisions.set(result.data, stamp)
+    for (const key of ['connections', 'tags'] as const) {
+      const rows = (result.data as Record<string, unknown>)[key]
+      if (Array.isArray(rows)) for (const row of rows) revisions.set(row, stamp)
+    }
+  }
   return result.data
 }
 function get<K extends Read>(key: K, params?: Values, signal?: AbortSignal) {
@@ -80,10 +111,53 @@ function get<K extends Read>(key: K, params?: Values, signal?: AbortSignal) {
 export function send<K extends Write>(key: K, body: Body<K>, ...[params]: ArgumentsFor<K>) {
   return write(key, body, params)
 }
-function write<K extends Write>(key: K, body: Body<K>, params?: Values) {
+export function sendWith<K extends Write>(
+  prompt: Prompt | undefined,
+  key: K,
+  body: Body<K>,
+  ...[params]: ArgumentsFor<K>
+) {
+  return write(key, body, params, prompt)
+}
+
+function formFor(key: Write): Read | undefined {
+  return key in forms ? forms[key as keyof typeof forms] : undefined
+}
+function formParams(form: Read, params?: Values): Values {
+  return form.includes(':id') ? { id: params?.id } : {}
+}
+async function write<K extends Write>(
+  key: K,
+  body: Body<K>,
+  params?: Values,
+  prompt?: Prompt,
+  stamp?: string,
+) {
   const [method, path] = key.split(' ')
   const spec = writes[key]
-  return request(spec.result, url(path!, params), method, spec.body.parse(body)) as Promise<Result<K>>
+  const value = spec.body.parse(body)
+  const headers: Record<string, string> = {}
+  const form = formFor(key)
+  if (form) {
+    const expected = stamp ?? revision(await get(form, formParams(form, params)))
+    if (!expected) throw new ApiFailure('Reload the app before saving this change.', 'changed')
+    headers['X-Arrtery-Revision'] = expected
+  }
+  if (
+    reviewable.some((op) => op === key) &&
+    (key !== 'POST setup/import' || (value && 'action' in value && value.action === 'apply'))
+  ) {
+    const proposal = {
+      operation: key,
+      target: path!.includes(':id') ? String(params?.id) : '',
+      choice: params?.files ?? params?.then ?? '',
+      input: publicInput(key, value),
+    }
+    const report = (await request(Impact, '/api/reviews', 'POST', proposal, undefined, headers)) as Impact
+    if (report.review || prompt) await consent(report, prompt ?? promptFor(key))
+    if (report.review) headers['X-Arrtery-Review'] = report.review.id
+  }
+  return request(spec.result, url(path!, params), method, value, undefined, headers) as Promise<Result<K>>
 }
 export function useRead<K extends Read>(
   key: K,
@@ -104,31 +178,111 @@ export function usePages<K extends 'titles' | 'news' | 'plays'>(key: K, params?:
     getNextPageParam: (page) => page.next,
   })
 }
+type Action<T, V> = Omit<UseMutationResult<T, Error, V>, 'mutate' | 'mutateAsync' | 'variables'> & {
+  mutate: (value: V) => void
+  mutateAsync: (value: V, prompt?: Prompt) => Promise<T>
+}
 export function useAction<T, V = void>(
-  work: (value: V) => Promise<T>,
+  work: (value: V, prompt?: Prompt) => Promise<T>,
   success?: (result: T) => void,
   refresh = true,
 ) {
   const client = useQueryClient()
-  return useMutation({
-    mutationFn: work,
+  const action = useMutation({
+    mutationFn: ({ value, prompt }: { value: V; prompt?: Prompt }) => work(value, prompt),
     onSuccess: (result) => {
       success?.(result)
       if (refresh) void client.invalidateQueries()
     },
   })
+  return {
+    ...action,
+    mutate: (value: V) => action.mutate({ value }),
+    mutateAsync: (value: V, prompt?: Prompt) => action.mutateAsync({ value, prompt }),
+  }
 }
 export function useWrite<K extends Write>(
   key: K,
   ...args: [...ArgumentsFor<K>, success?: (result: Result<K>) => void, refresh?: boolean]
-): UseMutationResult<Result<K>, Error, Body<K>>
+): Action<Result<K>, Body<K>>
 export function useWrite<K extends Write>(
   key: K,
   params?: Values,
   success?: (result: Result<K>) => void,
   refresh = true,
 ) {
-  return useAction((body: Body<K>) => write(key, body, params), success, refresh)
+  const client = useQueryClient()
+  const form = formFor(key)
+  const shown = form ? client.getQueryData([form, formParams(form, params)]) : undefined
+  return useAction(
+    (body: Body<K>, prompt) => write(key, body, params, prompt, revision(shown)),
+    success,
+    refresh,
+  )
+}
+
+// An untouched form displays the latest query. The first edit pins the fields
+// and their shared revision together until the user saves or discards them.
+type SettingsEdit =
+  'PUT folders' | 'PUT quality' | 'PUT languages' | 'PUT advanced' | 'PUT address' | 'PUT backups'
+export function useSettingsDraft<K extends SettingsEdit, V extends object>(
+  shown: Result<K>,
+  key: K,
+  fields: V,
+  next?: () => void,
+) {
+  const client = useQueryClient()
+  const [draft, set] = useState<{ fields: V; stamp: string | undefined }>()
+  const stamp = draft?.stamp ?? revision(shown)
+  const value = draft?.fields ?? fields
+  const save = useAction(
+    (body: Body<K>) => write(key, body, {}, undefined, stamp),
+    (result) => {
+      client.setQueryData<Result<K>>([forms[key], {}], () => result)
+      set((active) => (active === draft ? undefined : active))
+      next?.()
+    },
+  )
+  function change(update: Partial<V>) {
+    save.reset()
+    set((active) => ({ fields: { ...(active?.fields ?? value), ...update }, stamp: active?.stamp ?? stamp }))
+  }
+  const conflict = save.error instanceof ApiFailure && save.error.code === 'changed'
+  const stale = draft && stamp !== revision(shown) && !save.isPending
+  function discard() {
+    set(undefined)
+    save.reset()
+    void client.invalidateQueries({ queryKey: [forms[key], {}] })
+  }
+  return {
+    value,
+    change,
+    save: {
+      ...save,
+      isSuccess: !draft && save.isSuccess && revision(save.data) === revision(shown),
+      discard: conflict || stale ? discard : undefined,
+    },
+  }
+}
+
+// A modal editor is mounted for one draft. It must keep the opening revision
+// even if the page behind it receives a newer version.
+export function useDraft<K extends keyof typeof forms>(
+  shown: object,
+  key: K,
+  params: Params<K>,
+  success?: (result: Result<K>) => void,
+  refresh = true,
+) {
+  const [stamp, setStamp] = useState(() => revision(shown))
+  return useAction(
+    (body: Body<K>, prompt) => write(key, body, params, prompt, stamp),
+    (result) => {
+      setStamp(revision(result))
+      success?.(result)
+    },
+    refresh,
+  )
 }
 export function useDebounced(value: string) {
   const [current, set] = useState(value)

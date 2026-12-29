@@ -35,21 +35,21 @@ Do not copy `arrtery.db` itself while arrtery runs: the newest of it is in a sec
 
 ## Putting one back
 
-Stop arrtery, put it back, start it:
+Stop the server and choose the destination explicitly. When the destination already has a database, check the impact and confirm at the prompt. For unattended use, first add `--preview --json`, then repeat with `--confirm REVIEW` using the returned `data.review.id`. If `data.review` is null, run the command without either flag.
 
 ```sh
 sudo systemctl stop arrtery             # a Mac: launchctl bootout gui/$(id -u)/arrtery
-arrtery restore ~/.arrtery/backups/arrtery-2026-12-25.db
+arrtery restore ~/.arrtery/backups/arrtery-2026-12-25.db --home ~/.arrtery
 sudo systemctl start arrtery            # a Mac: arrtery service install
 ```
 
 ```sh
 docker compose stop arrtery
-docker compose run --rm arrtery restore /config/backups/arrtery-2026-12-25.db
+docker compose run --rm arrtery restore /config/backups/arrtery-2026-12-25.db --home /config
 docker compose start arrtery
 ```
 
-On another machine it is the same, into an empty folder: `arrtery restore FILE` makes one. If your films are in another place there, choose the folders anew in Settings. arrtery finds out by itself that they are the same films.
+On another machine it is the same, into an empty folder. `arrtery restore FILE --home DIR` makes the folder if needed. If your films are in another place there, choose the folders anew in Settings. arrtery finds out by itself that they are the same films.
 
 - A backup of an earlier version is upgraded. The file itself stays as it is.
 - A file that is damaged, is no backup, or comes from a newer version than this one, is refused, and nothing is changed.
@@ -76,7 +76,9 @@ rm -r /tmp/try
 ## Forgotten passwords
 
 ```sh
-arrtery owner reset                     # docker exec arrtery arrtery owner reset
+arrtery owner reset --out new-password
+# In Docker
+docker exec -it arrtery arrtery owner reset --out /config/new-password
 ```
 
-It makes up a new password and says it once. Everybody is signed out. The keys of other programs go on working unless you add `--end-keys`.
+Review the account and session impact before confirming. The command generates a password into a new private file. Transfer it to your password manager and delete the file. To supply your own password use `--password-fd N` with a private input descriptor instead of `--out`. Everybody is signed out. Add `--end-keys` to revoke the other programs’ keys as well.

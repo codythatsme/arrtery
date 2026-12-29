@@ -1,0 +1,97 @@
+/// HTTP request projections. No network, files, prompts or provider logic here.
+namespace console
+
+fn target_id(c: Call, template: str) -> str {
+    if !template.contains(":id") { return "" }
+    if template.starts_with("units/") { return c.word("unit") }
+    if template.starts_with("tracks/") { return c.word("track") }
+    if template.starts_with("posters/") { return c.word("poster") }
+    c.word("id")
+}
+
+fn empty_or(c: Call, key: str) -> std.json.Value { if c.has(key) { c.get(key) } else { array([]) } }
+
+fn identity(c: Call) -> std.json.Value fails { Failure } {
+    let ids: Vec<std.json.Value> = []
+    let seen: Vec<str> = []
+    for value in rows(c.get("ids")) {
+        let p = std.text.split_once(value_text(value),":") ?? { fail invalid("ids","Use KEY:VALUE for a catalogue identity.") }
+        if seen.contains(p.before) { fail invalid("ids","Use each catalogue key once per title.") }
+        seen.push(p.before.clone())
+        ids.push(object([("key",string(p.before)),("value",string(p.after))]))
+    }
+    array(ids)
+}
+
+fn answer_for(c: Call) -> std.json.Value fails { Failure } {
+    match c.word("choice") {
+        "retry" | "removed" => object([("removed",boolean(c.word("choice") == "removed"))])
+        "continue" | "stop" => object([("go_on",boolean(c.word("choice") == "continue"))])
+        "unlock" => object([("password",boolean(true))])
+        "match" => object([("units",c.get("unit"))])
+        "ignore" => object([("never",boolean(true))])
+        _ => fail invalid("choice","Choose one of the answers in questions show.")
+    }
+}
+
+fn title_change(c: Call) -> std.json.Value fails { Failure } {
+    match c.leaf.path {
+        "titles add" | "recognition identify" => {
+            let a = named_values(c,["kind","monitor","season","early"])
+            a = put(a,"ids",identity(c)?)
+            if c.has("resolution") { a = put(a,"quality",named_values(c,["resolution","size"])) }
+            a
+        }
+        "titles monitor" => named_values(c,["monitor","season","unit","early"])
+        "titles quality" => object([("own",if c.on("inherit") { .Null } else { named_values(c,["resolution","size"]) })])
+        "titles languages" => object([("own",if c.on("inherit") { .Null } else { empty_or(c,"subtitle") })])
+        "titles tags" => object([("tags",empty_or(c,"tag")),("create",empty_or(c,"create"))])
+        "titles unmatch" => object([("path",c.get("folder"))])
+        "titles match" => {
+            if c.has("all") { return named_values(c,["all"]) }
+            let a = named_values(c,["name","unlisted"])
+            if c.on("ignore") { a = put(a,"never",boolean(true)) }
+            if c.has("unit") { a = put(a,"units",c.get("unit")) }
+            a
+        }
+        "recognition ignore" => put(named_values(c,["folder"]),"never",boolean(true))
+        "recognition pause" | "recognition resume" => object([("do",string(c.leaf.action))])
+        _ => fail broken_catalogue()
+    }
+}
+
+/// Construct only public arguments. A password marker is replaced immediately
+/// before the single write, after any decision has been made.
+fn public_body(c: Call, before: std.json.Value) -> std.json.Value fails { Failure } {
+    let path = c.leaf.path
+    if c.leaf.route.starts_with("DELETE ") { return .Null }
+    if path.starts_with("settings ") && c.leaf.route.starts_with("PUT ") { return change_settings(c,before)? }
+    if path.starts_with("titles ") || path.starts_with("recognition ") { return title_change(c)? }
+    match path {
+        "keys create" => object([("name",c.get("name")),("read_only",boolean(c.word("access") == "read-only"))])
+        "owner password" => object([("end_keys",boolean(c.on("end-keys")))])
+        "setup step" => object([("at",c.get("step"))])
+        "setup finish" => object([("at",string("done"))])
+        "settings folders create" => named_values(c,["path","names"])
+        "settings backups create" | "downloads another" => .Null
+        "settings updates install" => named_values(c,["version"])
+        "tags create" | "tags rename" => named_values(c,["name"])
+        "connections order" => named_values(c,["ids"])
+        "downloads start" => named_values(c,["unit","offer"])
+        "downloads file" | "downloads forget" | "suggestions accept" | "suggestions decline" | "subtitles reject" => {
+            let a = object([("do",string(c.leaf.action))])
+            if c.has("unit") { a = put(a,"units",c.get("unit")) }
+            a
+        }
+        "subtitles search" | "subtitles take" => {
+            let a = put(named_values(c,["language","foreign-only"]),"do",string(c.leaf.action))
+            if c.has("offer") { a = put(a,"id",c.get("offer")) }
+            a
+        }
+        "requests approve" | "requests decline" => put(named_values(c,["resolution","size","only"]),"do",string(c.leaf.action))
+        "people approval" => named_values(c,["approve"])
+        "people merge" => object([("same_as",c.get("into"))])
+        "questions answer" => answer_for(c)?
+        _ => fail broken_catalogue()
+    }
+}

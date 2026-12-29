@@ -1,5 +1,9 @@
 // Driven by tests/support/browser.blood. Only the test harness supplies these loopback addresses.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 async function told(mock, path = '', body, method = body ? 'POST' : 'GET') {
   const result = await fetch(mock + '/mock/' + path, {
@@ -102,6 +106,60 @@ async function saveLanguages(p, value) {
 }
 export const scenarios = {
   real: async (p) => p.see('Create owner account'),
+  terminal: async (p) => {
+    const home = mkdtempSync(join(tmpdir(), 'arrtery-browser-cli-'))
+    const exe = resolve(process.env.ARRTERY_BIN || join(import.meta.dirname, '../out/arrtery'))
+    function run(args, code = 0, input = '') {
+      const result = spawnSync(exe, [...args, '--server', p.base, '--json'], {
+        cwd: home,
+        env: { HOME: home, ARRTERY_CLIENT_HOME: join(home, 'cli') },
+        input,
+        encoding: 'utf8',
+        timeout: 10000,
+      })
+      assert.equal(result.status, code, args[0] + ' exit code')
+      return JSON.parse(result.stdout)
+    }
+    const quality = () => run(['settings', 'quality', 'show'])
+    try {
+      await p.signIn()
+      await p.goto('settings/quality')
+      run(['login', 'rowan', '--password-fd', '0'], 0, 'correct horse battery\n')
+      await p.loc('button', 'Use dark theme').waitFor()
+      run(['settings', 'theme', 'set', 'dark'])
+      await p.button('Use light theme')
+      await p.loc('button', 'Use dark theme').waitFor()
+      const { theme, browsers } = run(['settings', 'theme', 'show']).data
+      assert.equal(theme, 'dark')
+      assert.equal(browsers[0].theme, 'light')
+
+      const old = quality().meta.revision
+      await p.page.getByLabel('TV episode resolution').selectOption('4k')
+      await p.button('Save quality')
+      await p.see('Saved')
+      assert.equal(quality().data.tv.resolution, '4k')
+      const edit = ['settings', 'quality', 'set', '--films-resolution', '720p']
+      assert.equal(run([...edit, '--if-revision', old], 6).error.code, 'changed')
+
+      const size = p.page.getByLabel('TV episode file size')
+      await size.selectOption('small')
+      run(edit)
+      await p.see(/These settings changed elsewhere/)
+      assert.ok(await p.loc('button', 'Save quality').isDisabled())
+      assert.equal(await size.inputValue(), 'small')
+      const current = quality().data
+      assert.equal(current.films.resolution, '720p')
+      assert.notEqual(current.tv.size, 'small')
+      await p.button('Discard edits and reload')
+      const film = p.page.getByLabel('Film resolution')
+      await eventually('reloaded settings', async () => (await film.inputValue()) === '720p')
+      assert.equal(await size.inputValue(), current.tv.size)
+      run(['settings', 'quality', 'set', '--films-resolution', '1080p'])
+      await eventually('live updates on a clean form', async () => (await film.inputValue()) === '1080p')
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  },
   'first-half': async (p, mock) => {
     const { home, services } = await told(mock)
     await p.shoot('first-run-welcome')
@@ -139,7 +197,7 @@ export const scenarios = {
     await p.see('Step 7 of 7')
     await connect(p, 'opensubtitles', services.opensubtitles)
     await p.fill('Subtitle languages', 'en, nl')
-    await p.button('Finish setup')
+    await p.confirm('Finish setup')
     await p.see('Recently added')
     await told(mock, 'trouble', undefined, 'DELETE')
     await eventually(
@@ -241,15 +299,16 @@ export const scenarios = {
     await p.page.getByText('Film and TV catalogues').click()
     await configureFilms(p, mock)
     await p.button('Swap folders')
-    await p.page.getByLabel(/Forget matches/).check()
+    await p.see(/forget matches/)
     await p.button('Save and continue')
+    await p.button('Change library folders')
     for (const step of [3, 4, 5]) {
       await p.see('Step ' + step + ' of 7')
       await p.button('Continue')
     }
     await p.see('Step 6 of 7')
     await p.button('Save and continue')
-    await p.button('Finish setup')
+    await p.confirm('Finish setup')
     await eventually('all titles', async () => {
       const d = await p.api('overview')
       return d.films.count === 6 && d.shows.count === 2
@@ -291,7 +350,7 @@ export const scenarios = {
     await p.goto('settings/password')
     await p.fill('Current password', 'correct horse battery')
     await p.fill('New password', 'another sentence entirely')
-    await p.button('Change password')
+    await p.confirm('Change password')
     await p.see(/Password changed/)
     await p.button('Sign out')
     await p.see('Sign in')
@@ -354,6 +413,7 @@ export const scenarios = {
     await p.add('Harbour Nine', '2025')
     await p.goto('questions')
     await p.page.locator('section.panel .row button').first().click()
+    await p.button('Apply answer')
     await present(p, 'Harbour Nine')
     await told(mock, 'sab', { seconds: 1 })
     await p.add('Orbital Janitors')

@@ -1,6 +1,7 @@
+import { ReviewButton } from '../features/reviews'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useRead, usePages, useWrite, useAction, send } from '../api/client'
+import { useRead, usePages, useWrite, useAction, sendWith } from '../api/client'
 import type { UntrackedDownload, Download, Found } from '../api/schema'
 import {
   Link,
@@ -22,7 +23,6 @@ import {
   Notice,
   Modal,
   More,
-  Confirm,
   ErrorNote,
 } from '../design'
 import { duration, resolution } from '../format'
@@ -84,8 +84,8 @@ function Queue() {
   )
 }
 function Transfer({ x }: { x: Download }) {
-  const cancel = useAction((then: 'next' | 'stop') =>
-    send('DELETE downloads/:id', undefined, { id: x.id, then }),
+  const cancel = useAction((then: 'next' | 'stop', prompt) =>
+    sendWith(prompt, 'DELETE downloads/:id', undefined, { id: x.id, then }),
   )
   return (
     <Panel>
@@ -124,16 +124,16 @@ function Transfer({ x }: { x: Download }) {
               <Link to="/questions">Answer question</Link>
             </Button>
           )}
-          <Confirm
+          <ReviewButton
             label="Try next release"
             danger={false}
             detail="Cancel this download and try a different release."
-            run={() => cancel.mutateAsync('next')}
+            run={(prompt) => cancel.mutateAsync('next', prompt)}
           />
-          <Confirm
+          <ReviewButton
             label="Cancel download"
             detail="Cancel this download without searching for a replacement."
-            run={() => cancel.mutateAsync('stop')}
+            run={(prompt) => cancel.mutateAsync('stop', prompt)}
           />
         </Row>
       </Stack>
@@ -199,10 +199,10 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
             )}
             <ErrorNote error={save.error} />
           </Modal>
-          <Confirm
+          <ReviewButton
             label="Ignore download"
             detail="Leave this download in its folder and remove it from this list."
-            run={() => save.mutateAsync({ do: 'forget' })}
+            run={(prompt) => save.mutateAsync({ do: 'forget' }, prompt)}
           />
         </Row>
         <ErrorNote error={save.error} />
@@ -212,8 +212,8 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
 }
 function Suggestions() {
   const q = useRead('suggestions')
-  const save = useAction(({ id, accept }: { id: number; accept: boolean }) =>
-    send('POST suggestions/:id', { do: accept ? 'yes' : 'no' }, { id }),
+  const save = useAction(({ id, accept }: { id: number; accept: boolean }, prompt) =>
+    sendWith(prompt, 'POST suggestions/:id', { do: accept ? 'yes' : 'no' }, { id }),
   )
   return (
     <Data query={q}>
@@ -232,13 +232,13 @@ function Suggestions() {
                   </Muted>
                   <Text>{x.then.name}</Text>
                   <Row>
-                    <Confirm
+                    <ReviewButton
                       label="Replace copy"
                       detail={
                         'The following files will be permanently deleted after replacement. ' +
                         x.goes.join(', ')
                       }
-                      run={() => save.mutateAsync({ id: x.id, accept: true })}
+                      run={(prompt) => save.mutateAsync({ id: x.id, accept: true }, prompt)}
                     />
                     <Button onClick={() => save.mutate({ id: x.id, accept: false })}>Decline</Button>
                   </Row>

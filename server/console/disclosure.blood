@@ -1,0 +1,73 @@
+/// An upstream parser or provider can echo an input in an error or hint.
+/// Inspect the strings that reach the caller before rendering either format.
+namespace console
+
+fn echoes(line: str, private: str) -> bool {
+    if private.is_empty() || !line.contains(private) { return false }
+    // A short provider credential may be a single letter or digit. Match
+    // whole words in that case, so "a" does not hide "available".
+    if private.len() >= 8 { return true }
+    let bytes = std.bytes.of_str(line)
+    let needle = std.bytes.of_str(private)
+    let from = 0
+    while from < bytes.len() {
+        let start = std.bytes.find(bytes,from,bytes.len(),needle)
+        if start == bytes.len() { break }
+        let end = start + needle.len()
+        if (start == 0 || !std.text.is_ascii_alnum(bytes[start - 1])) &&
+            (end == bytes.len() || !std.text.is_ascii_alnum(bytes[end])) { return true }
+        from = start + 1
+    }
+    false
+}
+
+fn reflects(value: std.json.Value, secrets: Vec<str>) -> bool {
+    match value {
+        .Str { value: s } => return secrets.any({ private => echoes(s,private) })
+        .List { items } => {
+            for i in 0..items.len() { if reflects(items.get(i),secrets) { return true } }
+        }
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if secrets.any({ private => private.len() >= 12 && keys.get(i).contains(private) }) ||
+                    reflects(values.get(i),secrets) { return true }
+            }
+        }
+        _ => {}
+    }
+    false
+}
+
+fn private_inputs(client: Client, req: Wire) -> Vec<str> {
+    let all = req.hidden.clone()
+    if client.key { all.push(client.credential.clone()) }
+    else if (try std.text.split_once(client.credential,"=")) is .Ok(pair) { all.push(pair.after.clone()) }
+    if req.review != "" { all.push(req.review.clone()) }
+    if req.body.is_null() { return all }
+    let form = if req.path == "reviews" { at(req.body,"input") } else { req.body.clone() }
+    for key in ["password","new","test","key","ticket"] {
+        let value = text(form,key)
+        if value != "" { all.push(value) }
+    }
+    for choice in rows(at(form,"choices")) {
+        all.push(text(choice,"ticket"))
+        for link in rows(at(choice,"links")) { all.push(text(link,"key")) }
+    }
+    all
+}
+
+fn public_answer(client: Client, req: Wire, value: std.json.Value, stamp: str) -> bool {
+    let secrets = private_inputs(client,req)
+    if secrets.is_empty() { return true }
+    if secrets.any({ private => echoes(stamp,private) }) { return false }
+    // These handoffs are consumed by this client and never returned to the
+    // caller. Only inspect fields that can be passed through to the result.
+    match req.path {
+        "setup/import" => !reflects(omit(value,["ticket"]),secrets)
+        "connections/try" => !reflects(omit(value,["test"]),secrets)
+        "connections/door" => true
+        "keys" => if req.method == "POST" { !reflects(select(value,["id","name"]),secrets) } else { !reflects(value,secrets) }
+        "reviews" => !reflects(omit(value,["review"]),secrets)
+        _ => !reflects(value,secrets)
+    }
+}

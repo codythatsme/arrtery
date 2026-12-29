@@ -474,44 +474,86 @@ fn not_it(req: http.Request) -> http.Response needs { native.Db, LibrarySignals,
     answer(TitleCreated { id: n })
 }
 
-/// Files go first and the record of them last. Stopped in between, the title is still there and can be taken out again.
+@derive(std.Json) struct RemovedMedia {
+    title: u64
+    videos: Vec<u64> = []
+    subtitles: Vec<str> = []
+    removed_title: bool = false
+}
+@derive(std.Json) struct RemovalProblem { code: str, said: str, field: Option<str>, details: RemovedMedia }
+@derive(std.Json) struct IncompleteRemoval { error: RemovalProblem }
+
+fn interrupted_removal(removed: RemovedMedia, problem: str) -> http.Response needs { ChangeFeed } {
+    ChangeFeed.changed(["titles","title:${removed.title}","tags","overview","recognition","downloads","requests"])
+    let count = removed.videos.len() + removed.subtitles.len()
+    let state = if removed.removed_title { "The title was removed." } else { "Check the remaining files and the title before trying again." }
+    let said = "$problem ${count} media ${if count == 1 { "file was" } else { "files were" }} deleted. $state"
+    fresh(http.Response.json(409,IncompleteRemoval { error:RemovalProblem { code:"partial",said,field:.None,details:removed.clone() } }))
+}
+
+/// Files go first and the record of them last. Report exactly what was
+/// removed if the disk or the database stops us part way through.
 fn take_out(req: http.Request) -> http.Response needs { native.Db, DryRun, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs } fails { native.DbError, ApiError } {
     let id = id_in(req)?
     let how = asked_in(req)?.lookup("files") ?? "keep"
     if how != "keep" && how != "delete" { fail bad("files", "Expected \"keep\" or \"delete\"") }
     if how == "delete" { may_act("delete_files")? }
     let f = store.title_record(id)? ?? { fail no_title() }
-    if how == "delete" {
-        let paths: Map<str, str> = Map.new()
-        for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there { paths.insert(r.id.clone(), r.path.clone()) } }
-        for x in f.around.files { if !paths.contains(x.place.root) { fail ApiError { status: 409, code: "away", said: "Disk not connected. Reconnect it, or keep the files." } } }
-        for x in f.around.files { delete_video(paths.lookup(x.place.root) ?? "", x)? }
-        for p in store.captions_of(id)? { if paths.lookup(p.root) is .Some(top) && p.sound() { std.sys.Fs.remove("$top/${p.path}") ?? () } }
-        // Media servers are told at once: what they show cannot be played any more.
-        store.note_places(f.around.files.map({ x => x.place.clone() }), true, Now.seconds())?
-        for x in f.around.files { tidy_folders(paths.lookup(x.place.root) ?? "", core.folder_of(x.place.path)) }
+    let removed = RemovedMedia { title:id.n }
+    try {
+        if how == "delete" {
+            let paths: Map<str, str> = Map.new()
+            for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there { paths.insert(r.id.clone(), r.path.clone()) } }
+            for x in f.around.files { if !paths.contains(x.place.root) { fail ApiError { status: 409, code: "away", said: "Disk not connected. Reconnect it, or keep the files." } } }
+            let captions = store.captions_of(id)?
+            for x in f.around.files {
+                if delete_video(paths.lookup(x.place.root) ?? "", x)? { removed.videos.push(x.id.n) }
+            }
+            for p in captions {
+                if paths.lookup(p.root) is .Some(top) && p.sound() && delete_file("$top/${p.path}",.None)? {
+                    removed.subtitles.push(p.path.clone())
+                }
+            }
+            // Media servers are told at once. What they show cannot be played any more.
+            store.note_places(f.around.files.map({ x => x.place.clone() }), true, Now.seconds())?
+            for x in f.around.files { tidy_folders(paths.lookup(x.place.root) ?? "", core.folder_of(x.place.path)) }
+        }
+        let _ = store.remove_title(id, how == "keep", Now.seconds())?
+        removed.removed_title = true
+        let n = f.around.files.len()
+        let files = if n == 0 { "" } else { " · $n ${if n == 1 { "file" } else { "files" }} ${if how == "delete" { "deleted" } else { "kept" }}" }
+        store.tell([core.News { at: Now.seconds(), what: .LetGo, said: "You removed ${f.title.name.title}$files" }])?
+    } catch {
+        ApiError { status, code, said, field } => {
+            if removed.videos.is_empty() && removed.subtitles.is_empty() { fail ApiError { status, code, said, field } }
+            return interrupted_removal(removed,said)
+        }
+        native.DbError { why, said } => {
+            if !removed.removed_title && removed.videos.is_empty() && removed.subtitles.is_empty() { fail native.DbError { why, said } }
+            return interrupted_removal(removed,"Could not finish updating the library.")
+        }
     }
-    let _ = store.remove_title(id, how == "keep", Now.seconds())?
-    let n = f.around.files.len()
-    let files = if n == 0 { "" } else { " · $n ${if n == 1 { "file" } else { "files" }} ${if how == "delete" { "deleted" } else { "kept" }}" }
-    store.tell([core.News { at: Now.seconds(), what: .LetGo, said: "You removed ${f.title.name.title}$files" }])?
     LibrarySignals.wake(.Reader)
     ChangeFeed.changed(["titles", "title:${id.n}", "tags", "overview", "recognition", "downloads", "requests"])
     done()
 }
 /// Only the very file we know. Somebody may have put another in its place.
-fn delete_video(top: str, f: core.File) needs { std.sys.Fs } fails { ApiError } {
-    if top == "" || !f.place.sound() { return }
-    let path = "$top/${f.place.path}"
+fn delete_video(top: str, f: core.File) -> bool needs { std.sys.Fs } fails { ApiError } {
+    if top == "" || !f.place.sound() { return false }
+    delete_file("$top/${f.place.path}",.Some(f.bytes))?
+}
+fn delete_file(path: str, bytes: Option<u64>) -> bool needs { std.sys.Fs } fails { ApiError } {
     try {
-        if !std.sys.Fs.exists(path)? { return }
-        if follow(path)?.len != f.bytes { fail ApiError { status: 409, code: "changed", said: "${core.name_of(path)} was changed since. Stopped deleting." } }
+        if !std.sys.Fs.exists(path)? { return false }
+        if bytes is .Some(size) && follow(path)?.len != size { fail ApiError { status: 409, code: "changed", said: "${core.name_of(path)} was changed since. Stopped deleting." } }
         std.sys.Fs.remove(path)?
+        true
     } catch {
         std.sys.IoError { .. } => fail ApiError { status: 503, code: "disk", said: "Could not delete ${core.name_of(path)}. Check permissions and the disk." }
         _ => ?
     }
 }
+
 /// Folders with nothing left in them, up to the root and never the root.
 fn tidy_folders(top: str, folder: str) needs { std.sys.Fs } {
     let at = folder.clone()

@@ -1,7 +1,8 @@
+import { ReviewButton } from './reviews'
 import { count } from '../format'
 import { useState } from 'react'
 import { Folder, ArrowUp } from '../design/icons'
-import { useRead, useWrite, useDebounced, useAction, send } from '../api/client'
+import { useRead, useWrite, useSettingsDraft, useDebounced, useAction, send } from '../api/client'
 import type { Folders, Quality, Languages, Advanced, Address, Backups, DryRun } from '../api/schema'
 import {
   Row,
@@ -19,7 +20,6 @@ import {
   Data,
   ErrorNote,
   List,
-  Confirm,
   ChoiceBox,
   Disclosure,
 } from '../design'
@@ -99,31 +99,38 @@ export function Browse({ path, onChoose }: { path: string; onChoose: (path: stri
 }
 type Root = 'films' | 'tv'
 function Paths({ d, next }: { d: Folders } & Next) {
-  const [paths, set] = useState({ tv: d.tv?.path ?? '', films: d.films?.path ?? '' })
-  const [anew, replace] = useState<Root[]>([]),
-    [sure, confirm] = useState<Root[]>([])
-  const save = useWrite('PUT folders', {}, next)
+  const {
+    value: { paths, anew, sure },
+    change,
+    save,
+  } = useSettingsDraft(
+    d,
+    'PUT folders',
+    {
+      paths: { tv: d.tv?.path ?? '', films: d.films?.path ?? '' },
+      anew: [] as Root[],
+      sure: [] as Root[],
+    },
+    next,
+  )
   const unread = useAction((k: Root) =>
     send('POST questions/:id', { go_on: !d[k]?.unread?.go_on }, { id: 'b' + k }),
   )
   const changed = (['tv', 'films'] as const).some((k) => d[k] && paths[k] !== d[k].path)
-  const [approved, agree] = useState(false)
   return (
     <Form
       action={next ? 'Save and continue' : 'Save folders'}
       pending={save.isPending}
       saved={save.isSuccess}
+      discard={save.discard}
       error={save.error}
-      disabled={changed && !approved}
       submit={() =>
         save.mutate({ tv: paths.tv.trim() || null, films: paths.films.trim() || null, anew, sure })
       }
     >
       {(['films', 'tv'] as const).map((k) => {
         const apply = (p: string) => {
-          agree(false)
-          set({ ...paths, [k]: p })
-          save.reset()
+          change({ paths: { ...paths, [k]: p } })
         }
         const f = d[k]
         return (
@@ -157,14 +164,14 @@ function Paths({ d, next }: { d: Folders } & Next) {
               <ChoiceBox
                 label="This disk was replaced. Accept its current contents."
                 checked={anew.includes(k)}
-                onChange={(v) => replace(v ? [...anew, k] : anew.filter((x) => x !== k))}
+                onChange={(v) => change({ anew: v ? [...anew, k] : anew.filter((x) => x !== k) })}
               />
             )}
             <Disclosure title="Folder detection">
               <ChoiceBox
                 label="Trust this folder type even if detection disagrees"
                 checked={sure.includes(k)}
-                onChange={(v) => confirm(v ? [...sure, k] : sure.filter((x) => x !== k))}
+                onChange={(v) => change({ sure: v ? [...sure, k] : sure.filter((x) => x !== k) })}
               />
             </Disclosure>
           </Stack>
@@ -174,44 +181,52 @@ function Paths({ d, next }: { d: Folders } & Next) {
       <Row>
         <Button
           onClick={() => {
-            set({ tv: paths.films, films: paths.tv })
-            agree(false)
+            change({ paths: { tv: paths.films, films: paths.tv } })
           }}
         >
           Swap folders
         </Button>
       </Row>
       {changed && (
-        <ChoiceBox
-          label="Forget matches for files missing from the new folders. This cannot be undone."
-          checked={approved}
-          onChange={agree}
-        />
+        <Notice>
+          Saving will forget matches for files missing from the new folders. This cannot be undone.
+        </Notice>
       )}
     </Form>
   )
 }
 export function FoldersForm({ next }: Next) {
   const q = useRead('folders')
-  return <Data query={q}>{(d) => <Paths key={d.tv?.path + '|' + d.films?.path} d={d} next={next} />}</Data>
+  return <Data query={q}>{(d) => <Paths d={d} next={next} />}</Data>
 }
 function QualityFields({ d, next }: { d: Quality } & Next) {
-  const [tv, show] = useState(d.tv),
-    [films, film] = useState(d.films),
-    [exclude, set] = useState(d.exclude),
-    [resume, change] = useState(false)
-  const save = useWrite('PUT quality', {}, next)
+  const {
+    value: { tv, films, exclude, resume },
+    change,
+    save,
+  } = useSettingsDraft(
+    d,
+    'PUT quality',
+    {
+      tv: d.tv,
+      films: d.films,
+      exclude: d.exclude,
+      resume: false,
+    },
+    next,
+  )
   const held = d.holds.shows + d.holds.films
   return (
     <Form
       pending={save.isPending}
       error={save.error}
       saved={save.isSuccess}
+      discard={save.discard}
       action={next ? 'Save and continue' : 'Save quality'}
       submit={() => save.mutate({ tv, films, exclude, resume_scores: resume ? held : 0 })}
     >
-      <QualityPicker label="Film" value={films} onChange={film} choices={d.choices} />
-      <QualityPicker label="TV episode" value={tv} onChange={show} choices={d.choices} />
+      <QualityPicker label="Film" value={films} onChange={(films) => change({ films })} choices={d.choices} />
+      <QualityPicker label="TV episode" value={tv} onChange={(tv) => change({ tv })} choices={d.choices} />
       <Section title="Exclude releases">
         {(
           [
@@ -220,14 +235,19 @@ function QualityFields({ d, next }: { d: Quality } & Next) {
             ['three_d', '3D releases'],
           ] as const
         ).map(([k, label]) => (
-          <Toggle key={k} label={label} checked={exclude[k]} onChange={(v) => set({ ...exclude, [k]: v })} />
+          <Toggle
+            key={k}
+            label={label}
+            checked={exclude[k]}
+            onChange={(v) => change({ exclude: { ...exclude, [k]: v } })}
+          />
         ))}
       </Section>
       {held > 0 && (
         <ChoiceBox
           label={'Permanently resume ' + held + ' titles paused for custom format scores'}
           checked={resume}
-          onChange={change}
+          onChange={(resume) => change({ resume })}
         />
       )}
       {d.holds.other > 0 && <Muted>{d.holds.other} other paused titles need individual review.</Muted>}
@@ -239,8 +259,11 @@ export function QualityForm({ next }: Next) {
   return <Data query={q}>{(d) => <QualityFields d={d} next={next} />}</Data>
 }
 function LanguageFields({ d, next }: { d: Languages } & Next) {
-  const [input, type] = useState(d.subtitles.join(', ')),
-    [value, set] = useState(d)
+  const {
+    value: { input, value },
+    change,
+    save,
+  } = useSettingsDraft(d, 'PUT languages', { input: d.subtitles.join(', '), value: d }, next)
   const words = useDebounced(input),
     codes = splitWords(words)
   const outlook = useRead(
@@ -248,32 +271,32 @@ function LanguageFields({ d, next }: { d: Languages } & Next) {
     { subtitles: codes.join(','), foreign: value.foreign },
     !!codes.length,
   )
-  const save = useWrite('PUT languages', {}, next)
   return (
     <Form
       action={next ? 'Finish setup' : 'Save languages'}
       pending={save.isPending}
       error={save.error}
       saved={save.isSuccess}
+      discard={save.discard}
       submit={() => save.mutate({ ...value, subtitles: splitWords(input) })}
     >
       <Field
         label="Subtitle languages"
         hint="Use comma-separated codes (en, nl). Leave blank for none."
         value={input}
-        onValue={type}
+        onValue={(input) => change({ input })}
       />
       {!!codes.length && <Muted>{codes.map(languageName).join(' · ')}</Muted>}
       <Field
         label="Preferred audio language"
         placeholder="Any"
         value={value.sound ?? ''}
-        onValue={(sound) => set({ ...value, sound: sound || null })}
+        onValue={(sound) => change({ value: { ...value, sound: sound || null } })}
       />
       <Select
         label="Captions for deaf and hard of hearing viewers"
         value={value.sdh}
-        onValue={(sdh) => set({ ...value, sdh })}
+        onValue={(sdh) => change({ value: { ...value, sdh } })}
         options={[
           ['either', 'No preference'],
           ['rather', 'Prefer SDH'],
@@ -283,12 +306,12 @@ function LanguageFields({ d, next }: { d: Languages } & Next) {
       <Toggle
         label="Include foreign dialogue subtitles"
         checked={value.foreign}
-        onChange={(foreign) => set({ ...value, foreign })}
+        onChange={(foreign) => change({ value: { ...value, foreign } })}
       />
       <Toggle
         label="Only fetch subtitles for new videos"
         checked={value.only_new}
-        onChange={(only_new) => set({ ...value, only_new })}
+        onChange={(only_new) => change({ value: { ...value, only_new } })}
       />
       {!value.only_new && outlook.data?.said && <Muted>{outlook.data.said}</Muted>}
       <ErrorNote error={outlook.error} />
@@ -300,14 +323,20 @@ export function LanguageForm({ next }: Next) {
   return <Data query={q}>{(d) => <LanguageFields d={d} next={next} />}</Data>
 }
 export function AdvancedForm({ d }: { d: Advanced }) {
-  const [avoid, a] = useState(d.avoid.join(', ')),
-    [prefer, p] = useState(d.prefer.join(', ')),
-    [max, m] = useState(String(d.most_gb_per_hour ?? '')),
-    [replace, r] = useState(d.replace_by_itself)
-  const save = useWrite('PUT advanced')
+  const {
+    value: { avoid, prefer, max, replace },
+    change,
+    save,
+  } = useSettingsDraft(d, 'PUT advanced', {
+    avoid: d.avoid.join(', '),
+    prefer: d.prefer.join(', '),
+    max: String(d.most_gb_per_hour ?? ''),
+    replace: d.replace_by_itself,
+  })
   return (
     <Form
       saved={save.isSuccess}
+      discard={save.discard}
       pending={save.isPending}
       error={save.error}
       submit={() =>
@@ -319,53 +348,68 @@ export function AdvancedForm({ d }: { d: Advanced }) {
         })
       }
     >
-      <Field label="Excluded words" value={avoid} onValue={a} hint="Separate words with commas." />
-      <Field label="Preferred words" value={prefer} onValue={p} />
+      <Field
+        label="Excluded words"
+        value={avoid}
+        onValue={(avoid) => change({ avoid })}
+        hint="Separate words with commas."
+      />
+      <Field label="Preferred words" value={prefer} onValue={(prefer) => change({ prefer })} />
       <Field
         type="number"
         min="0"
         step="any"
         label="Maximum GB per hour"
         value={max}
-        onValue={m}
+        onValue={(max) => change({ max })}
         placeholder="No limit"
       />
-      <Toggle label="Automatically replace lower quality copies" checked={replace} onChange={r} />
+      <Toggle
+        label="Automatically replace lower quality copies"
+        checked={replace}
+        onChange={(replace) => change({ replace })}
+      />
       {replace && <Notice>Replaced files are permanently deleted.</Notice>}
     </Form>
   )
 }
 export function AddressForm({ d }: { d: Address }) {
-  const [value, set] = useState(d.address ?? ''),
-    [links, show] = useState(d.links)
-  const save = useWrite('PUT address')
+  const {
+    value: { value, links },
+    change,
+    save,
+  } = useSettingsDraft(d, 'PUT address', { value: d.address ?? '', links: d.links })
   return (
     <Form
       saved={save.isSuccess}
+      discard={save.discard}
       pending={save.isPending}
       error={save.error}
       submit={() => save.mutate({ address: value || null, links })}
     >
-      <Toggle label="Include links in messages" checked={links} onChange={show} />
+      <Toggle label="Include links in messages" checked={links} onChange={(links) => change({ links })} />
       <Field
         label="Public address"
         placeholder={d.seen ?? 'Automatic'}
         hint="Leave blank to use the address seen at sign-in."
         value={value}
-        onValue={set}
+        onValue={(value) => change({ value })}
       />
     </Form>
   )
 }
 export function BackupForm({ d }: { d: Backups }) {
-  const [folder, set] = useState(d.named ? d.folder : ''),
-    [keep, count] = useState(String(d.keep))
-  const save = useWrite('PUT backups'),
-    make = useWrite('POST backups')
+  const {
+    value: { folder, keep },
+    change,
+    save,
+  } = useSettingsDraft(d, 'PUT backups', { folder: d.named ? d.folder : '', keep: String(d.keep) })
+  const make = useWrite('POST backups')
   return (
     <Stack gap="lg">
       <Form
         saved={save.isSuccess}
+        discard={save.discard}
         pending={save.isPending}
         error={save.error}
         submit={() => save.mutate({ folder: folder || null, keep: Number(keep) })}
@@ -374,12 +418,19 @@ export function BackupForm({ d }: { d: Backups }) {
           label="Backup folder"
           hint="Leave blank to use the default folder."
           value={folder}
-          onValue={set}
+          onValue={(folder) => change({ folder })}
         />
         <Row>
-          <Browse path={folder} onChoose={set} />
+          <Browse path={folder} onChoose={(folder) => change({ folder })} />
         </Row>
-        <Field label="Daily backups to keep" type="number" min="1" required value={keep} onValue={count} />
+        <Field
+          label="Daily backups to keep"
+          type="number"
+          min="1"
+          required
+          value={keep}
+          onValue={(keep) => change({ keep })}
+        />
         <Muted>Older daily backups are deleted automatically. Manual backups stay.</Muted>
       </Form>
       <Section
@@ -422,10 +473,10 @@ export function DryRunForm({ d }: { d: DryRun }) {
       ) : (
         <Row>
           {d.only ? (
-            <Confirm
+            <ReviewButton
               label="Turn off dry run"
               detail="Start downloads and file changes immediately. Replacements can permanently delete files."
-              run={() => action.mutateAsync({ only: false, only_new: onlyNew })}
+              run={(prompt) => action.mutateAsync({ only: false, only_new: onlyNew }, prompt)}
             />
           ) : (
             <Button onClick={() => action.mutate({ only: true })}>Turn on dry run</Button>

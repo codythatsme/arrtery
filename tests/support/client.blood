@@ -33,7 +33,8 @@ fn Client.question(c: Client, method: str, path: str, body: Vec<u8>, own: Vec<(s
 }
 /// Asks and does not wait for the answer. Cookies that come with it are not kept.
 pub fn Client.begin(c: Client, method: str, path: str, body: str) -> Asking needs { Effects } {
-    begin_call(Server.port(), c.question(method, path, bytes_of(body), []))
+    let sent = bytes_of(body)
+    begin_call(Server.port(), c.question(method, path, sent, c.prepare(edit_at(method,path), sent)))
 }
 fn bytes_of(body: str) -> Vec<u8> needs { Effects } { if body == "" { [] } else { std.bytes.of_str(json(body).encode()) } }
 fn add_header(mut headers: Vec<(str, str)>, name: str, value: str) {
@@ -47,7 +48,12 @@ fn Client.keep_cookie(c: Client, set: str) needs { Effects } {
 }
 /// `body` is JSON as `json` reads it, or "" for none.
 pub fn Client.ask(c: Client, method: str, path: str, body: str) -> Answer needs { Effects } {
-    c.ask_with(method, path, bytes_of(body), [])
+    let edit = edit_at(method,path)
+    if (edit.operation is "POST connections" | "PUT connections/:id") && body != "" && json(body).has("part") {
+        return c.save_connection(edit,method,path,json(body))
+    }
+    let sent = bytes_of(body)
+    c.ask_with(method, path, sent, c.prepare(edit,sent))
 }
 /// The answer's JSON. Anything but a 2xx is wrong, in the server's own words.
 pub fn Client.api(c: Client, method: str, path: str, body: str) -> Json needs { Effects } {

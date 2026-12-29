@@ -185,7 +185,17 @@ export function Notice({ children, tone = 'warning' }: Content & { tone?: Tone }
   )
 }
 export function ErrorNote({ error }: { error: Error | null }) {
-  return error ? <Notice tone="danger">{error.message}</Notice> : null
+  if (!error || error.name === 'AbortError') return null
+  return (
+    <Notice tone="danger">
+      {error.message}
+      {'code' in error && error.code === 'changed' && (
+        <Button variant="link" onClick={() => location.reload()}>
+          Reload and discard edits
+        </Button>
+      )}
+    </Notice>
+  )
 }
 export function Empty({ title, children }: Content & { title: string }) {
   return (
@@ -381,6 +391,7 @@ export function Form({
   action = 'Save changes',
   disabled,
   saved,
+  discard,
 }: Content & {
   submit: () => void
   pending?: boolean
@@ -388,19 +399,33 @@ export function Form({
   action?: string
   disabled?: boolean
   saved?: boolean
+  discard?: () => void
 }) {
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        if (!pending && !disabled) submit()
+        if (!pending && !disabled && !discard) submit()
       }}
     >
       <Stack>
         {children}
-        <ErrorNote error={error ?? null} />
+        {discard ? (
+          <Notice>
+            <Stack gap="xs">
+              <span>These settings changed elsewhere. Your edits are still here.</span>
+              <Row>
+                <Button variant="outline" size="sm" onClick={discard}>
+                  Discard edits and reload
+                </Button>
+              </Row>
+            </Stack>
+          </Notice>
+        ) : (
+          <ErrorNote error={error ?? null} />
+        )}
         <Row>
-          <Button type="submit" variant="primary" busy={pending} disabled={disabled}>
+          <Button type="submit" variant="primary" busy={pending} disabled={disabled || !!discard}>
             {action}
           </Button>
           {saved && (
@@ -463,6 +488,15 @@ export function Modal({
     </Dialog.Root>
   )
 }
+export function InlineWarning({ label, detail, children }: Content & { label: string; detail: string }) {
+  const warning = useId()
+  return (
+    <div className="stack gap-sm" role="group" aria-label={label} aria-describedby={warning}>
+      <p id={warning}>{detail}</p>
+      {children}
+    </div>
+  )
+}
 export function Confirm({
   label,
   detail,
@@ -493,7 +527,6 @@ export function Confirm({
   }
   const inline = useContext(InlineConfirmations)
   const trigger = useRef<HTMLButtonElement>(null)
-  const warning = useId()
   function change(show: boolean) {
     if (pending) return
     fail(null)
@@ -525,10 +558,9 @@ export function Confirm({
           {label}
         </Button>
         {open && (
-          <div className="stack gap-sm" role="group" aria-label={label} aria-describedby={warning}>
-            <p id={warning}>{detail}</p>
+          <InlineWarning label={label} detail={detail}>
             {actions}
-          </div>
+          </InlineWarning>
         )}
       </>
     )

@@ -1,0 +1,91 @@
+namespace console
+
+fn subscribe(client: Client, millis: u64) -> native.Stream needs { native.C } fails { Failure } {
+    let headers = client.headers()
+    headers[0] = pair("Accept","text/event-stream")
+    native.open_stream(client.reach,"${client.base}/api/events",headers,millis) catch { _ => fail problem("unavailable","Cannot open the event stream. Check the server address.") }
+}
+
+fn read_events(client: Client, mut stream: native.Stream, mut frames: Frames, millis: u64, mut connected: bool, mut ended: bool) -> Vec<std.json.Value> needs { std.sys.Host, native.C } fails { Failure } {
+    let chunk = stream.read(millis) catch { _ => fail problem("unavailable","Lost the event stream. Check the server and refresh current state.") }
+    ended = chunk.ended
+    let r = chunk.response
+    if r.status == 0 { return [] }
+    if r.status != 200 { fail refusal(client,Wire { path:"events" },r) }
+    if !connected {
+        let content = std.text.lower((r.header("Content-Type") ?? "").split(";")[0].trim())
+        if content != "text/event-stream" { fail malformed() }
+        client.remember(r,false)?
+        frames.activity = now_ms()
+        connected = true
+    }
+    if !r.body.is_empty() { frames.activity = now_ms() }
+    if now_ms() - frames.activity >= 50_000 { ended = true }
+    let events = frames.accept(r.body)?
+    let secrets = private_inputs(client,Wire { path:"events" })
+    if events.any({ item => reflects(item,secrets) }) { fail malformed() }
+    if events.any({ e => text(e,"type") == "changed" && rows(at(at(e,"data"),"what")).any({ k => value_text(k) == "state" }) }) {
+        let state = exchange(client,Wire { path:"state?observe=true" })?.data
+        if !yes(state,"signed_in") { fail problem("signed_out","Access ended. Sign in again or check the key.") }
+    }
+    events
+}
+
+fn send_event(c: Call, e: std.json.Value) needs { std.sys.Stdio } fails { Failure } {
+    let line = if c.on("jsonl") { e.encode() } else if text(e,"type") == "gap" { "Connection lost. Fetch current state again." } else {
+        "${text(e,"type")}  ${describe(at(e,"data"))}"
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? { fail problem("output","Cannot write the event stream.") }
+}
+
+fn interrupted(signals: std.sys.SignalWatcher) needs { std.sys.Signals } fails { Failure } {
+    if (std.sys.Signals.try_recv(signals) ?? .None).is_some() { fail problem("interrupted","Stopped.") }
+}
+
+fn follow(c: Call, client: Client, signals: std.sys.SignalWatcher, mut seen: u64, mut started: bool) needs { std.sys.Host, native.C } fails { Failure } {
+    let stream = subscribe(client,client.remaining())?
+    defer native.close_stream(move stream)
+    let frames = Frames {}
+    let connected = false
+    let ended = false
+    while !ended && client.remaining() > 0 {
+        interrupted(signals)?
+        let batch = read_events(client,mut stream,mut frames,std.num.min(250,client.remaining()),mut connected,mut ended)?
+        if connected { started = true }
+        for event in batch {
+            send_event(c,event)?
+            seen += 1
+            if c.has("count") && seen >= c.num("count") { return }
+        }
+    }
+    if !connected && client.remaining() > 0 { fail problem("unavailable","Cannot reach the event stream. Check the address and service.") }
+}
+
+fn events(c: Call, client: Client) -> u8 needs { std.sys.Host, native.C } fails { Failure } {
+    let signals = std.sys.Signals.open([.Int,.Term]) catch { _ => fail problem("local","Cannot listen for stop signals.") }
+    defer std.sys.Signals.close(move signals) ?? ()
+    let target = client.clone()
+    let delay = 250u64
+    let seen = 0u64
+    let started = false
+    let gap = false
+    loop {
+        if !c.has("timeout") { target.until = now_ms() + 2_000_000_000 }
+        let was = seen
+        follow(c,target,signals,mut seen,mut started) catch { e => {
+            if !started || !delayed(e) { fail e }
+            if e.retry is .Some(s) { delay = std.num.max(delay,std.num.min(86_400,s)*1000) }
+        } }
+        if (c.has("count") && seen >= c.num("count")) || (c.has("timeout") && target.remaining() == 0) { return 0 }
+        if seen > was { gap = false; delay = 250 }
+        if !gap {
+            send_event(c,object([("type",string("gap")),("data",.Null)]))?
+            gap = true
+            seen += 1
+            if c.has("count") && seen >= c.num("count") { return 0 }
+        }
+        if (std.sys.Signals.wait(signals,.Some(std.num.min(delay,target.remaining())*1_000_000)) ?? .None).is_some() { return 130 }
+        if c.has("timeout") && target.remaining() == 0 { return 0 }
+        delay = std.num.min(5_000,delay*2)
+    }
+}

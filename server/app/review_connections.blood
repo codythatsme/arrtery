@@ -1,0 +1,90 @@
+/// Testing is the only connection operation that accepts provider credentials.
+/// A save names the exact result and can only change its name or policy.
+namespace app
+
+@derive(std.Json) struct SaveConnection { @std.Json(rename: "test") receipt: str, name: Option<str>, begin: Option<str> }
+
+fn tested_form(input: std.json.Value, target: str, caller: Caller, revision: str) -> Tested needs { native.Db, Now, Edits } fails { native.DbError, ApiError } {
+    for key in console.keys_of(input) {
+        if !(key is "test" | "name" | "begin") { fail bad(key, "Save a successful test. To change the settings, test them first.") }
+    }
+    let save = decode_form<SaveConnection>(input)?
+    let pass = Edits.tested(save.receipt, caller.who, Now.running()) ?? { fail test_gone() }
+    if pass.revision != revision { fail stale() }
+    let id: Option<u64> = if target == "" { .None } else { .Some(number_from(target) ?? { fail test_gone() }) }
+    if pass.form.id != id { fail test_gone() }
+    let name = (save.name ?? "").trim()
+    if !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Choose a name of up to 60 characters on one line.") }
+    if name.is_empty() {
+        if id is .Some(n) {
+            let previous = store.connection(n)? ?? { fail test_gone() }
+            name = previous.connection.name.clone()
+        } else { name = pass.result.name.clone() ?? call_it(pass.form, store.connections()?) }
+    }
+    pass.form.name = name
+    if save.begin is .Some(word) {
+        if !(pass.form.part.role is .Requests) { fail bad("begin", "Only watchlists have a starting policy.") }
+        if !(word is "usual" | "all" | "new" | "none") { fail bad("begin", "Choose usual, all, new or none.") }
+        pass.form.begin = .Some(core.WatchlistStart.from_text(word) ?? { fail bad("begin", "Choose a watchlist policy.") })
+    } else if id.is_none() && pass.result.list is .Some(list) && list.ask {
+        fail bad("begin", "Choose how to handle items already on this watchlist.")
+    }
+    pass
+}
+
+fn save_test(req: http.Request, target: str, caller: Caller) -> http.Response needs { native.Db, Edits, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
+    let input = body_of<std.json.Value>(req)?
+    let t = tested_form(input, target, caller, req.header(REVISION) ?? "")?.form
+    if !Edits.consume(console.text(input,"test"), caller.who, "tested", Now.running()) { fail test_gone() }
+    if t.id is .Some(id) { return reconnect(t, id)? }
+    connect(t)?
+}
+
+fn inspect_connection(p: Proposal, before: std.json.Value, caller: Caller, revision: str, mut out: Impact) -> bool needs { native.Db, Now, Edits, DryRun } fails { native.DbError, ApiError } {
+    let id = number_from(p.target) ?? 0
+    let old = console.rows(console.at(before, "connections")).find({ c => console.count(c,"id") == id }) ?? .Null
+    if p.target != "" && old.is_null() { fail ApiError { status: 404, code: "nothing", said: "No longer connected" } }
+    if p.operation == "DELETE connections/:id" {
+        let catalogue = console.text(old,"role") == "catalogue"
+        effect(mut out, if catalogue { "reset_catalogue" } else { "disconnect" }, console.select(old,["id","name","role","part"]))
+        explanation(mut out,"forget_credentials",if catalogue { "Reset the catalogue settings and keep it connected." } else { "Disconnect and forget the saved credentials." })
+        return true
+    }
+    let pass = tested_form(p.input, p.target, caller, revision)?
+    let t = pass.form
+    let confirm = false
+    let masked = console.json(shown(t.part,t.settings))
+    difference(mut out, "name", console.at(old,"name"), console.string(t.name))
+    let was = console.at(old,"settings")
+    if t.id is .Some(n) {
+        let previous = store.connection(n)? ?? { fail test_gone() }
+        for field in blanks(t.part, previous.settings.keys()) {
+            if !t.settings.contains(field.key) {
+                difference(mut out, "settings.${field.key}", console.at(was,field.key), .Null)
+                confirm = true
+            }
+        }
+        for field in blanks(t.part, t.settings.keys()) {
+            if field.of.leads && leads_to(field.of.key,t.settings.lookup(field.key) ?? "") != leads_to(field.of.key,previous.settings.lookup(field.key) ?? "") {
+                effect(mut out, "trust_change", console.object([("field",console.string(field.key))]))
+                confirm = true
+            }
+        }
+    }
+    difference(mut out, "settings", was, masked)
+    if t.part.role is .Downloader && waiting_for_one()? is .Some(waits) {
+        explanation(mut out, "begin_downloads", waits)
+        confirm = true
+    }
+    if pass.result.list is .Some(list) {
+        let begin = console.text(p.input,"begin")
+        let previous = console.at(old,"list")
+        effect(mut out, "watchlist", console.object([
+            ("begin", console.at(p.input,"begin")), ("previous",previous), ("at_test",console.json(list))
+        ]))
+        if begin is "all" | "usual" { confirm = true }
+        if begin == "" && t.id.is_none() { explanation(mut out,"limits","Large lists and large transfers start paused until you choose a policy.") }
+        out.deferred.push("The remote watchlist can change after the test. Current remote counts are unknown.")
+    }
+    confirm
+}

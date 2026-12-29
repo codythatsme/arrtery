@@ -160,7 +160,7 @@ fn back_up_now(home: str) -> http.Response needs { native.Db, DryRun, native.C, 
 
 const HOLDS_KEYS: str = "It contains the keys and passwords of your connections. Keep it private."
 
-fn backup_by_hand(home: str, to: Option<str>) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
+fn backup_by_hand(home: str, to: Option<str>) -> str needs { std.sys.Host, native.C } fails { StartupError } {
     its_folder(home)?
     let file = provide { native.Db.Open("$home/arrtery.db", .{ read_only: true, readers: 1 }), native.Disk.Real, Now.Of("") } {
         if !store.is_arrterys()? { fail StartupError { said: "$home/arrtery.db is not an arrtery database." } }
@@ -178,8 +178,8 @@ fn backup_by_hand(home: str, to: Option<str>) -> u8 needs { std.sys.Host, native
     }
     say("Backup written: $file (${size_said(file)})")
     say(HOLDS_KEYS)
-    say("Films and shows are not included. Restore: arrtery restore ${quoted(file)}")
-    0
+    say("Films and shows are not included. Restore: arrtery restore ${quoted(file)} --home ${quoted(home)} --preview")
+    file
 }
 fn follows_to_folder(path: str) -> bool needs { std.sys.Fs } { (try follow(path)) is .Ok(s) && s.kind == .Dir }
 fn without_slash(path: str) -> str { if path.len() > 1 && path.ends_with("/") { arrtery.cut(path, 0, path.len() - 1) } else { path.clone() } }
@@ -201,7 +201,7 @@ fn dry_run_in(db: str) -> Option<bool> needs { std.sys.Host, native.C } {
 }
 /// Puts one back. Everything is made ready and proven beside the old database before anything of that is touched, and what
 /// was there stays under another name.
-fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
+fn restore(home: str, file: str) -> Option<str> needs { std.sys.Host, native.C } fails { StartupError } {
     if !(std.sys.Fs.exists(file) ?? false) { fail StartupError { said: "$file not found." } }
     if std.sys.Fs.exists(home) ?? false { not_somebody_elses(home)? }
     let lock = take_home(home)?
@@ -240,7 +240,7 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
             match looked {
                 .Some(true) => if !looked_then { say("Dry run stays on. It was off in the backup.") }
                 .Some(false) => if looked_then { say("Dry run is on, as in the backup.") }
-                .None => if !looked_then { say("Could not read whether dry run was on. If it was, start arrtery with --only-look: otherwise it changes files again.") }
+                .None => if !looked_then { say("Could not read whether dry run was on. If it was, start arrtery with serve --only-look: otherwise it changes files again.") }
             }
             h
         }
@@ -254,8 +254,8 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         StartupError { said } => fail StartupError { said }
     }
     if aside != "" { say("The replaced database is in $aside. It contains your keys: delete it when no longer needed.") }
-    say("Done. Start arrtery.")
-    0
+    say("Done. Start it with arrtery serve.")
+    if aside == "" { .None } else { .Some(aside) }
 }
 
 /// Puts a database that is whole and ready in the place of the one that is there, and answers what that is called now, or
@@ -290,7 +290,7 @@ fn way_back(home: str) -> str needs { std.sys.Fs } {
     for e in std.sys.Fs.list(folder) ?? [] { if e.kind == .File && is_backup(e.name) { all.push(e.name.clone()) } }
     // The moment is in the name, so that the alphabet sorts them. One made by hand goes behind that of its day.
     all.sort()
-    let command = if all.try_pop() is .Some(name) { "Restore the newest backup: arrtery restore ${quoted("$folder/$name")} --home ${quoted(home)}" } else { "No backup in $folder. Restore another: arrtery restore FILE --home ${quoted(home)}" }
+    let command = if all.try_pop() is .Some(name) { "Restore the newest backup: arrtery restore ${quoted("$folder/$name")} --home ${quoted(home)} --preview" } else { "No backup in $folder. Restore another: arrtery restore FILE --home ${quoted(home)} --preview" }
     "Your library is not affected. $command There may be a newer one if you set another backup folder."
 }
 /// Whether there is no log beside a database. After arrtery was killed there is one, and a sound database takes it in when

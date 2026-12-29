@@ -1,0 +1,128 @@
+/// Browser filters and CLI filters go through the same endpoints. A cursor is
+/// opaque, even when one happens to look like a number.
+namespace console
+
+fn resource(c: Call, template: str) -> str fails { Failure } {
+    let path = template.clone()
+    if path.contains(":kind") { path = path.replace(":kind", segment(c.word("kind"))?) }
+    if path.contains(":key") { path = path.replace(":key", segment(c.word("key"))?) }
+    if path.contains(":id") {
+        path = path.replace(":id", segment(target_id(c, template))?)
+    }
+    path
+}
+
+fn query(c: Call, template: str) -> str fails { Failure } {
+    let path = resource(c, template)?
+    let args: Vec<str> = []
+    let include: Vec<str> = match template {
+        "titles" => ["words","kind","tag","status","sort","after"]
+        "find" => ["words","kind"]
+        "browse" => ["path"]
+        "plays" => ["who","title","kind","media-server","from","until","after"]
+        "plays/totals" => ["days","who"]
+        "news" => ["after"]
+        "units/:id/subtitles" => ["language","foreign-only"]
+        "languages/outlook" => ["foreign"]
+        _ => []
+    }
+    for key in include {
+        let wire = match key { "media-server" => "server", "foreign-only" => "foreign", _ => key.clone() }
+        if c.has(key) { args.push("$wire=${encode(c.word(key))}") }
+    }
+    if path == "state" { args.push("observe=true") }
+    if path == "requests" && c.leaf.path == "requests list" {
+        let state = c.option("state") ?? "asked"
+        if state != "all" { args.push("state=$state") }
+    }
+    if path == "languages/outlook" {
+        let codes = rows(c.get("subtitle")).map({ v => value_text(v) })
+        args.push("subtitles=${encode(std.text.join(codes, ","))}")
+    }
+    if args.is_empty() { path } else { "$path?${std.text.join(args, "&")}" }
+}
+
+fn one_of(v: std.json.Value, list: str, id: str) -> std.json.Value fails { Failure } {
+    let matches = rows(at(v, list)).filter({ item => value_text(at(item, "id")) == id })
+    if matches.len() == 0 { fail problem("nothing", "No matching item. List the current choices and use its ID.") }
+    if matches.len() != 1 { fail problem("conflict", "The identifier is ambiguous. List the current choices.") }
+    matches[0].clone()
+}
+
+fn answers(q: std.json.Value) -> Vec<str> {
+    match text(q, "kind") {
+        "downloads" | "files" => ["retry", "removed"]
+        "password" => ["unlock"]
+        "episode" | "name" => ["match", "ignore"]
+        "unread" => ["continue", "stop"]
+        "spoilt" => if text(q, "id") == "w0" { ["continue"] } else { ["continue", "stop"] }
+        _ => []
+    }
+}
+
+fn with_answers(q: std.json.Value) -> std.json.Value { put(q, "answers", json(answers(q))) }
+
+fn title_section(data: std.json.Value, section: str) -> std.json.Value {
+    let keys: Vec<str> = ["id","title","kind","year"]
+    match section {
+        "summary" => return omit(data, ["seasons","unit","folders","unsure","quality","languages","tags"])
+        "seasons" => keys.append_move(["seasons","unit"])
+        "files" => keys.append_move(["folders","unit","seasons","bytes"])
+        "matches" => keys.append_move(["folders","unsure","unit","seasons","ids"])
+        "quality" | "languages" | "tags" => keys.push(section.clone())
+        _ => return data.clone()
+    }
+    select(data, keys)
+}
+
+fn problems(data: std.json.Value) -> bool {
+    !at(at(data, "backups"), "problem").is_null() ||
+        rows(at(data, "connections")).any({ row => !at(row, "problem").is_null() }) ||
+        rows(at(data, "roots")).any({ row => !yes(row, "there") || !at(row, "problem").is_null() })
+}
+
+fn show(c: Call, data: std.json.Value) -> std.json.Value fails { Failure } {
+    match c.leaf.path {
+        "connections fields" => return one_of(data, "parts", c.word("part"))?
+        "connections show" => return one_of(data, "connections", c.word("id"))?
+        "requests show" => return one_of(data, "requests", c.word("id"))?
+        "questions show" => return with_answers(one_of(data, "questions", c.word("id"))?)
+        "questions list" => return put(data, "questions", array(rows(at(data, "questions")).map({ q => with_answers(q) })))
+        "connections types" | "connections list" => {
+            if c.has("role") {
+                let key = if c.leaf.path == "connections types" { "parts" } else { "connections" }
+                return put(data, key, array(rows(at(data, key)).filter({ item => text(item, "role") == c.word("role") })))
+            }
+        }
+        "titles show" => return title_section(data, c.word("section"))
+        "health" => if c.on("check") && problems(data) {
+            fail Failure { code: "unhealthy", said: "The server reports a problem.", details: data.clone() }
+        }
+        _ => {}
+    }
+    data.clone()
+}
+
+fn poster_identifier(value: str) -> bool {
+    if digits(value) { return true }
+    value.len() == 21 && value.starts_with("x") &&
+        std.bytes.of_str(value[1..]).all({ b => std.text.is_ascii_hexdigit(b) })
+}
+
+fn read_file(c: Call, client: Client) -> std.json.Value needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let poster = c.leaf.path == "titles poster"
+    if poster && !poster_identifier(c.word("poster")) { fail usage("Use the poster ID from the local image path.") }
+    let path = if poster { resource(c, "posters/:id")? } else { "licences.txt" }
+    let r = send(client, Wire { path })?
+    let format = std.text.lower((r.header("Content-Type") ?? "").split(";")[0].trim())
+    if poster {
+        let wrong = problem("unexpected","The server did not return a matching JPEG, PNG or WebP poster.")
+        let h = image.inspect(r.body,image.Caps { max_pixels:24_000_000 }) ?? { fail wrong }
+        if !(h.format is .Jpeg | .Png | .Webp) || h.format.mime() != format { fail wrong }
+        return put(save_file(c.word("out"),r.body)?,"media_type",string(format))
+    } else {
+        if !format.starts_with("text/plain") { fail malformed() }
+        if !c.has("out") { return object([("text", string(std.text.from_utf8(r.body) ?? { fail malformed() }))]) }
+    }
+    save_file(c.word("out"), r.body)?
+}

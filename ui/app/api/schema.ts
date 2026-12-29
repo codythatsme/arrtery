@@ -100,10 +100,17 @@ export const ServerState = z.object({
   version: z.string(),
   setup: Step,
   signed_in: z.boolean(),
+  access: z.enum(['anonymous', 'owner', 'full', 'read_only']),
   dry_run: z.boolean().nullable(),
   build: Build.nullable(),
 })
 export type ServerState = z.infer<typeof ServerState>
+
+export const Mode = z.enum(['system', 'light', 'dark'])
+export const Theme = z.object({
+  theme: Mode,
+  browsers: z.array(z.object({ id: z.string(), theme: Mode.nullable() })),
+})
 
 export const DryRun = z.object({
   only: z.boolean(),
@@ -217,7 +224,17 @@ export const OnList = z.object({
 })
 export type OnList = z.infer<typeof OnList>
 
+export const Receipt = z.object({ id: z.string().min(1), expires_in_s: z.number().int().positive() })
+export const Impact = z.object({
+  changes: z.array(z.object({ path: z.string(), before: z.unknown(), after: z.unknown() })),
+  effects: z.array(z.object({ kind: z.string() }).catchall(z.unknown())),
+  deferred: z.array(z.string()),
+  review: Receipt.nullable(),
+})
+export type Impact = z.infer<typeof Impact>
+
 export const Tried = z.object({
+  test: Receipt.nullable(),
   ok: z.boolean(),
   said: z.string(),
   hints: z.array(z.string()),
@@ -880,7 +897,14 @@ export type Keys = z.infer<typeof Keys>
 export const NewKey = z.object({ id: z.number(), name: z.string(), key: z.string() })
 export type NewKey = z.infer<typeof NewKey>
 
+export const RemovedMedia = z.object({
+  title: z.number(),
+  videos: z.array(z.number()),
+  subtitles: z.array(z.string()),
+  removed_title: z.boolean(),
+})
 export const ApiError = z.object({
+  details: RemovedMedia.optional(),
   code: z.string(),
   said: z.string(),
   field: z.string().nullable().optional(),

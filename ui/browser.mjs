@@ -211,7 +211,7 @@ const screens = [
     'password',
   ].map((k) => 'settings/' + k),
 ]
-async function review({ goto, shoot, page }, prefix) {
+async function review({ goto, shoot, page, button, base, context, see }, prefix) {
   for (const route of screens) {
     await goto(route)
     await shoot(prefix + '-' + (route.replaceAll('/', '-') || 'overview'))
@@ -225,6 +225,48 @@ async function review({ goto, shoot, page }, prefix) {
   await page.getByRole('button', { name: 'Edit tags' }).click()
   await page.getByRole('checkbox', { name: 'Family' }).waitFor()
   await shoot(prefix + '-title-tags')
+  await goto('settings/tags')
+  const family = page.locator('.list > div').filter({ hasText: 'Family' })
+  await button('Delete tag', family)
+  const dialog = page.getByRole('dialog')
+  await dialog.waitFor()
+  await shoot(prefix + '-review-removal')
+  await button('Cancel', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  await family.waitFor()
+
+  await goto('settings/folders')
+  await button('Swap folders')
+  await see(/forget matches/)
+  await shoot(prefix + '-folder-swap', { fullPage: true })
+  await button('Save folders')
+  const review = page.getByRole('dialog', { name: 'Change library folders?' })
+  await review.waitFor()
+  await shoot(prefix + '-review-folders')
+  await button('Cancel', review)
+  await review.waitFor({ state: 'hidden' })
+
+  // A second client changes one field while this form has an unsaved edit.
+  await goto('settings/quality')
+  const url = base + 'api/quality'
+  const previous = await context.request.get(url)
+  const { films, tv, exclude } = await previous.json()
+  const changed = tv.resolution === '4k' ? '1080p' : '4k'
+  const picker = page.getByLabel('TV episode resolution')
+  await picker.selectOption(changed)
+  const saved = await context.request.put(url, {
+    data: { tv, films, exclude: { ...exclude, remux: !exclude.remux }, resume_scores: 0 },
+    headers: { 'X-Arrtery': '1', 'X-Arrtery-Revision': previous.headers()['x-arrtery-revision'] },
+  })
+  assert.ok(saved.ok())
+  await button('Save quality')
+  await see(/These settings changed elsewhere/)
+  assert.ok(await page.getByRole('button', { name: 'Save quality' }).isDisabled())
+  assert.equal(await page.getByRole('button', { name: 'Reload and discard edits' }).count(), 0)
+  assert.equal(await picker.inputValue(), changed)
+  await shoot(prefix + '-settings-conflict', { fullPage: true })
+  await button('Discard edits and reload')
+  assert.equal(await picker.inputValue(), tv.resolution)
 }
 async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, prefix) {
   await see('Recently added')
@@ -384,6 +426,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await page.goBack()
   await see('Recently added')
   await button('Use dark theme')
+  await loc('button', 'Use light theme').waitFor()
   await page.reload()
   await loc('button', 'Use light theme').waitFor()
   await page.keyboard.press('Control+k')
@@ -428,7 +471,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await button('Sign in')
   await see('Wrong name or password')
 }
-async function seasons({ page, goto, button, loc, see, shoot }, prefix) {
+async function seasons({ page, goto, button, loc, see, shoot, confirm }, prefix) {
   await page.route('**/api/titles/12', async (route) => {
     const response = await route.fetch()
     const title = await response.json()
@@ -512,7 +555,7 @@ async function seasons({ page, goto, button, loc, see, shoot }, prefix) {
   await monitor.click()
   await season.getByRole('switch', { checked: true }).waitFor()
   await button(/Episode 6, Wick and Wire/)
-  await button('Stop monitoring episode')
+  await confirm('Stop monitoring episode')
   await button('7 of 8 monitored')
   if (prefix.startsWith('phone')) {
     await page.setViewportSize({ width: 320, height: 780 })
@@ -623,6 +666,8 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await page.getByLabel(/SABnzbd ·/).uncheck()
   await page.getByText('Review quality rules').scrollIntoViewIfNeeded()
   await shoot('setup-import')
+  await button('Turn on dry run to import')
+  await loc('button', 'Turn on dry run to import').waitFor({ state: 'hidden' })
   const apply = loc('button', 'Apply import')
   assert.ok(await apply.isDisabled())
   await page.getByLabel(/Keep 1 title paused/).check()
@@ -657,7 +702,7 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   assert.deepEqual(body.exclude, { full_disc: false, remux: false, three_d: false })
   assert.equal(body.resume_scores, 0)
   await see('Step 7 of 7')
-  await button('Finish setup')
+  await confirm('Finish setup')
   await see('Overview')
   await button('Open menu')
   await loc('link', 'Library').click()

@@ -34,8 +34,10 @@ test "it says which one it is, and what it was made from only to its owner" { pr
 test "help names every command" { provide { TestEnv.Set } {
     make_folder("arrtery-e2e-")
     let said = cli(["--help"], 0)
-    for word in ["version", "check", "backup", "restore", "owner", "service", "--home", "--port"] { assert said.contains(word) }
-    assert cli(["bakcup"], 2).contains("unexpected argument")
+    for word in ["version", "check", "backup", "restore", "owner", "service", "serve"] { assert said.contains(word) }
+    assert cli([], 0) == said
+    assert cli(["serve", "--help"], 0).contains("--port")
+    assert cli(["bakcup"], 2).contains("Unknown command")
 } }
 
 // ---- check
@@ -104,7 +106,7 @@ test "a database with another layout is left alone" { provide { TestEnv.Set } {
     let before = layout_and_owner()
     assert why_it_does_not_start([]).contains("arrtery.db is not a database arrtery can use. Nothing was changed.")
     assert is_wrong(cli(["check"], 1), "arrtery.db is not a database arrtery can use")
-    assert cli(["owner", "reset"], 1).contains("arrtery.db is not a database arrtery can use.")
+    assert cli(["owner", "reset", "--out", "${folder()}/new", "--preview"], 1).contains("arrtery.db is not a database arrtery can use.")
     assert layout_and_owner() == before
 } }
 fn layout_and_owner() -> Vec<str> needs { Effects } {
@@ -125,7 +127,7 @@ test "a database that is rubbish names the backup that is there" { provide { Tes
     for said in [cli(["check"], 1), why_it_does_not_start([])] {
         if !said.contains("damaged") || !said.contains("arrtery $line") { wrong("it should say that it is damaged, and to type \"arrtery $line\":\n$said") }
     }
-    let _ = cli(line.split(" "), 0)
+    let _ = approved_local(line.split(" "), 0)
     Server.start()
     after_a_restore()
     let _ = Server.stop()
@@ -145,10 +147,11 @@ fn after_a_restore() needs { Effects } {
 test "a new password for somebody at the machine" { provide { TestEnv.Set } {
     installed()
     let script = with_key(post("/api/keys", "{name: Doorbell}").text("key"))
-    let said = cli(["owner", "reset"], 0)
+    let said = approved_local(["owner", "reset", "--out", "${folder()}/new"], 0)
     assert said.contains("User name: rowan")
     assert said.contains("Doorbell")
-    let password = (said.split("New password:").get_cloned(1) ?? "").trim().split("\n")[0].trim()
+    let password = read_text("${folder()}/new").trim()
+    assert !said.contains(password)
     assert password.len() >= 20
     // Everybody is out at once, though it was running all the time.
     assert !get("/api/state").is("signed_in")
@@ -158,7 +161,7 @@ test "a new password for somebody at the machine" { provide { TestEnv.Set } {
     keeps_quiet(Server.tail(500), [password])
     assert news()[0].contains("Your password was reset on the server")
     // The keys can end with it.
-    let _ = cli(["owner", "reset", "--end-keys"], 0)
+    let _ = approved_local(["owner", "reset", "--out", "${folder()}/another", "--end-keys"], 0)
     let _ = script.refused(401, "GET", "/api/owner", "")
 } }
 
@@ -168,7 +171,7 @@ test "after a reset a page that was open hears nothing more" { provide { TestEnv
     let _ = old.post("/api/session", OWNER)
     let page = old.opens_a_page()
     let _ = eventually("the page to hear a bell", 10) { => hears_bell(page) }
-    assert !cli_with_input(["owner", "reset", "--stdin"], "a whole new sentence\n", 0).contains("a whole new sentence")
+    assert !cli_with_input(reviewed(["owner", "reset", "--password-fd", "0"]), "a whole new sentence\n", 0).contains("a whole new sentence")
     // Every second it looks who may still listen.
     rest(3000)
     let before = page.heard("changed").len()
@@ -180,17 +183,17 @@ test "after a reset a page that was open hears nothing more" { provide { TestEnv
 
 test "what will not do for a new password" { provide { TestEnv.Set } {
     arrtery()
-    assert cli(["owner", "reset"], 1).contains("No owner yet")
+    assert cli(["owner", "reset", "--out", "${folder()}/new", "--preview"], 1).contains("No owner yet")
     owner()
-    assert cli_with_input(["owner", "reset", "--stdin"], "short\n", 1).contains("At least 8")
+    assert cli_with_input(reviewed(["owner", "reset", "--password-fd", "0"]), "short\n", 1).contains("At least 8")
     assert get("/api/state").is("signed_in")
-    assert cli(["owner", "reset", "--home", folder()], 1).contains("No database in")
+    assert cli(["owner", "reset", "--out", "${folder()}/new", "--home", folder(), "--preview"], 1).contains("No database in")
 } }
 
 // ---- backup and restore
 
 fn backs_up(to: str, ends: i64) -> str needs { Effects } { cli(["backup", to.clone()], ends) }
-fn restores(from: str, ends: i64) -> str needs { Effects } { cli(["restore", from.clone()], ends) }
+fn restores(from: str, ends: i64) -> str needs { Effects } { approved_local(["restore", from.clone(), "--home", home()], ends) }
 
 /// All that arrtery says of itself, but for what moves on by itself.
 fn all_it_knows() -> Vec<(str, str)> needs { Effects } {
@@ -298,7 +301,7 @@ test "a backup can be put in place of a damaged database" { provide { TestEnv.Se
     let _ = backs_up(good, 0)
     Server.kill()
     for f in [database(), "${database()}-wal"] { make_nonsense_of(f) }
-    assert restores(good, 0).contains("start arrtery with --only-look")
+    assert restores(good, 0).contains("start arrtery with serve --only-look")
     Server.start()
     after_a_restore()
     let aside = "${home()}/${put_aside()[0]}"
@@ -314,12 +317,12 @@ test "a restore that is killed at any moment leaves one or the other" { provide 
     let _ = Server.stop()
     let seen: Vec<i64> = []
     let restore = std.sys.command(binary())
-    restore.args = ["restore", early]
     restore.env = .Some(around())
     // Thirty moments close together, and then later ones, until one comes after the end: that depends on the machine.
     let pause: i64 = 120
     for i in 0i64..50 {
         if i > 30 && seen.contains(0) { break }
+        restore.args = reviewed(["restore", early.clone(), "--home", home()])
         let _ = TestEnv.begin("restore", restore, "${folder()}/restore.log")
         if i < 30 { rest(4 * i) } else { rest(pause); pause = pause * 6 / 5 }
         TestEnv.end("restore")
@@ -404,7 +407,11 @@ fn backups_snag() -> Json needs { Effects } { get("/api/health").at("backups/pro
 
 // ---- service. Everything goes into a folder of the test's own. Nothing is started, and nobody asks launchd or systemd
 
-fn service_says(words: str, typed: str, ends: i64) -> str needs { Effects } { cli_with_input("service $words".split(" "), typed, ends) }
+fn service_says(words: str, ends: i64) -> str needs { Effects } {
+    let args = "service $words".split(" ")
+    if words.starts_with("status") || words.contains("--preview") || words.contains("--help") { return cli(args, ends) }
+    approved_local(args, ends)
+}
 
 test "the service keeps Dry run whether set by option or environment" { provide { TestEnv.Set } {
     make_folder("arrtery-e2e-")
@@ -412,7 +419,7 @@ test "the service keeps Dry run whether set by option or environment" { provide 
         let top = "${folder()}/root-$env"
         if env { Server.env("ARRTERY_ONLY_LOOK", "true") }
         let option = if env { "" } else { " --only-look" }
-        let _ = service_says("install --root $top --yes$option", "", 0)
+        let _ = service_says("install --root $top$option", 0)
         let file = service_file(top)
         if file.ends_with(".plist") {
             let c = std.sys.command("plutil")
@@ -428,45 +435,45 @@ test "the service keeps Dry run whether set by option or environment" { provide 
 test "a service is shown first and then written" { provide { TestEnv.Set } {
     make_folder("arrtery-e2e-")
     let top = "${folder()}/root"
-    let shown = service_says("install --show --root $top", "", 0)
-    assert shown.contains("Would write $top")
+    let shown = service_says("install --preview --root $top", 0)
+    assert shown.contains("$top")
     // Where it listens is said first.
-    assert shown.contains("reachable from your network")
+    assert shown.contains("ExecStart") || shown.contains("ProgramArguments")
     assert !exists(top)
-    assert service_says("install --root $top", "n\n", 1).contains("Cancelled")
+    assert cli(["service", "install", "--root", top.clone()], 6).contains("--preview")
     assert !exists(top)
-    assert service_says("status --root $top", "", 1).contains("Not installed")
-    assert service_says("install --root $top --port 5000", "y\n", 0).contains("Written, not started")
+    assert service_says("status --root $top", 1).contains("Not installed")
+    assert service_says("install --root $top --port 5000", 0).contains("Written, not started")
     let program = std.sys.Fs.resolve(binary()) ?? ""
     let file = service_file(top)
     if file.ends_with(".plist") {
         let c = std.sys.command("plutil")
         c.args = ["-convert", "json", "-o", "-", file.clone()]
         let p = json(run_well(c))
-        assert p.rows("ProgramArguments", "") == [program, "--home", home(), "--port", "5000"]
+        assert p.rows("ProgramArguments", "") == [program, "serve", "--home", home(), "--port", "5000"]
         assert p.is("KeepAlive") && p.is("RunAtLoad")
     } else {
-        assert read_text(file).contains("ExecStart=\"$program\" --home \"${home()}\" --port 5000\n")
+        assert read_text(file).contains("ExecStart=\"$program\" serve --home \"${home()}\" --port 5000\n")
         assert !read_text(file).contains("User=root")
     }
-    assert service_says("status --root $top", "", 0).contains("Installed: ")
-    let _ = service_says("remove --root $top --yes", "", 0)
+    assert service_says("status --root $top", 0).contains("Installed: ")
+    let _ = service_says("remove --root $top", 0)
     assert !exists(file)
     // It goes along, whether it was typed or is in the environment.
     for typed in [true, false] {
         Server.env("ARRTERY_ADDRESS", if typed { "192.0.2.1" } else { "127.0.0.1" })
-        let said = service_says("install --root $top --yes${if typed { " --address 127.0.0.1" } else { "" }}", "", 0)
+        let said = service_says("install --root $top${if typed { " --address 127.0.0.1" } else { "" }}", 0)
         assert said.contains("only reachable from this machine")
         let written = read_text(service_file(top))
         assert written.contains("--address \"127.0.0.1\"") || written.contains("<string>--address</string>") && written.contains("<string>127.0.0.1</string>")
     }
-    assert service_says("install --root $top --yes --address home", "", 1).contains("is not a valid listen address")
+    assert service_says("install --root $top --address home", 1).contains("is not a valid listen address")
     // What it names it takes.
-    let page = service_says("install --help", "", 0)
+    let page = service_says("install --help", 0)
     assert page.contains("--address")
     assert !page.contains("--web")
-    let _ = service_says("remove --root $top --yes", "", 0)
-    assert service_says("remove --root $top", "", 0).contains("Not installed")
+    let _ = service_says("remove --root $top", 0)
+    assert service_says("remove --root $top", 0).contains("Not installed")
 } }
 /// The only one it has written.
 fn service_file(top: str) -> str needs { Effects } {
