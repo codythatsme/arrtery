@@ -1,0 +1,108 @@
+/// Follow the identifiers a search actually returned, using a second session
+/// to verify what was written. No title or file ID is known in advance.
+namespace tests
+
+test "terminal library follows catalogue results through posters and title edits" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    knows_films()
+    let matches = cli_data(["search","moth","--kind","show","--wait"])
+    let moth = matches.at("found/[title=The Moth Department]")
+    assert !matches.is("looking") && moth.is_null("id")
+    let key = "${moth.text("ids/0/key")}:${moth.text("ids/0/value")}"
+    let whole = cli_data(["titles","lookup","show",key.clone()])
+    assert same(whole.rows("seasons","number | units"),["1 | 8","2 | 8"])
+    let _ = eventually("the catalogue image",20) { => found_moth().said("poster").starts_with("/api/posters/x") }
+    let image = name_of(found_moth().text("poster"))
+    let at = "${folder()}/poster"
+    let poster = cli_data(["titles","poster",image.clone(),"--out",at.clone()])
+    assert poster.text("media_type").starts_with("image/") && size_of(at) > 0
+    let _ = result_of(["titles","poster",image.clone(),"--out",at.clone()],"",2)
+    let _ = result_of(["titles","poster","../other","--out",at.clone()],"",2)
+    let made = result_of(["titles","add","show",key.clone(),"--monitor","season","--season","2"],"",0)
+    let id = made.text("data/id")
+    assert made.text("next/0/3") == id
+    let _ = eventually("episodes",20) { => one(made.num("data/id")).is("seasons") }
+    let seasons = cli_data(["titles","show",id.clone(),"--section","seasons"])
+    assert !seasons.has("folders") && seasons.len("seasons") == 2
+    assert same(seasons_are(seasons),["2: wanted","1: unwanted"])
+    let _ = cli_data(reviewed(["titles","monitor",id.clone(),"none"]))
+    assert one(made.num("data/id")).text("monitor") == "none"
+    let _ = cli_data(["titles","quality",id.clone(),"--resolution","4k","--size","small"])
+    assert one(made.num("data/id")).is("quality/own")
+    let _ = cli_data(["titles","quality",id.clone(),"--inherit"])
+    assert !one(made.num("data/id")).is("quality/own")
+    let _ = cli_data(["titles","languages",id.clone(),"--no-subtitles"])
+    let own = cli_data(["titles","show",id.clone(),"--section","languages"])
+    assert own.is("languages/own") && own.len("languages/subtitles") == 0
+    let _ = cli_data(["titles","languages",id.clone(),"--inherit"])
+    assert !one(made.num("data/id")).is("languages/own")
+    no_strangers()
+} }
+
+test "terminal library assigns and removes tags without removing the files" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    knows_films()
+    let _ = shelve(films(),"[copperwing, two-moons]","film")
+    let _ = choose_folders()
+    let _ = settled()
+    let id = title("Copperwing").text("id")
+    let _ = cli_data(["tags","create","Weekend"])
+    let tag = cli_data(["tags","list"]).text("tags/0/id")
+    let _ = cli_data(["titles","tags",id.clone(),"--tag",tag.clone(),"--create","Family"])
+    assert title("Copperwing").rows("tags","name") == ["Family","Weekend"]
+    let _ = cli_data(["tags","rename",tag.clone(),"Saturdays"])
+    assert cli_data(["titles","list","--tag",tag.clone()]).text("titles/0/id") == id
+    let _ = cli_data(reviewed(["tags","remove",tag.clone()]))
+    assert title("Copperwing").rows("tags","name") == ["Family"]
+    let before = on_disk(films())
+    let preview = cli_data(["titles","remove",id.clone(),"--files","keep","--preview"])
+    assert preview.text("effects/0/action") == "keep" && preview.len("effects/0/files") == 1
+    let receipt = preview.text("review/id")
+    let _ = result_of(["titles","remove",id.clone(),"--files","delete","--confirm",receipt.clone()],"",6)
+    let _ = cli_data(["titles","remove",id.clone(),"--files","keep","--confirm",receipt.clone()])
+    assert title("Copperwing") == .Null && on_disk(films()) == before
+    let other = title("Two Moons over Kessel").text("id")
+    let _ = cli_data(reviewed(["titles","remove",other,"--files","delete"]))
+    assert on_disk(films()).len() == before.len() - 1
+    no_strangers()
+} }
+
+test "terminal library reports a partial removal when the second video changed" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    knows_films()
+    let _ = shelve(tv(),"[kettle-and-co]","show")
+    let _ = choose_folders()
+    let _ = settled()
+    let id = title("Kettle & Co.").text("id")
+    let ask: Vec<str> = ["titles","remove",id.clone(),"--files","delete"]
+    let preview = cli_data(["titles","remove",id.clone(),"--files","delete","--preview"])
+    let videos = preview.all("effects/0/files")
+    assert videos.len() > 1
+    let first = "${tv()}/${videos[0].text("path")}"
+    let second = put_file(tv(),videos[1].text("path"),777)
+    assert exists(first)
+    ask.append_move(["--confirm",preview.text("review/id")])
+    let failed = result_of(ask,"",9).at("error")
+    assert failed.text("code") == "partial" && failed.text("details/title") == id
+    assert failed.len("details/videos") == 1 && failed.text("details/videos/0") == videos[0].text("id")
+    assert !failed.is("details/removed_title") && title("Kettle & Co.").is("id")
+    assert !exists(first) && size_of(second) == 777
+    no_strangers()
+} }
+
+test "terminal library respects the fixed dry run even at preview" { provide { TestEnv.Set } {
+    Server.env("ARRTERY_ONLY_LOOK","true")
+    browser_and_terminal()
+    knows_films()
+    let _ = shelve(films(),"[copperwing]","film")
+    let _ = choose_folders()
+    let _ = settled()
+    assert cli_data(["settings","dry-run","show"]).is("fixed")
+    let _ = result_of(["settings","dry-run","off","--preview"],"",4)
+    let id = title("Copperwing").text("id")
+    let before = on_disk(films())
+    let refused = result_of(["titles","remove",id.clone(),"--files","delete","--preview"],"",4)
+    assert refused.text("error/code") == "dry_run" && on_disk(films()) == before
+    assert title("Copperwing").text("id") == id
+    no_strangers()
+} }

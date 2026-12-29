@@ -118,7 +118,7 @@ Signed-out public status succeeds. A supplied credential that the server rejects
 - For unattended login use `arrtery login Robin --password-fd 0 --json` with a private input stream. `setup owner` accepts the same option. To change a password use `owner password` with separate `--password-fd` and `--new-password-fd` descriptors.
 - For a single call use `--key-file FILE` or `--key-fd N`. A supplied key takes precedence over the session. An explicit `--server` is required to send a key outside loopback. A refusal never falls back to another credential.
 - Use descriptor 0 for stdin, or inherited descriptors numbered 3 and above. Each input consumes one line. Use a different descriptor for each secret, and keep stdin free when using `--input -`. Keep credentials out of arguments, URLs, public input and logs.
-- `arrtery keys create Monitor --access read-only --out FILE` creates a new private file. `--out-fd N` accepts a writable inherited descriptor. The result gives the ID, name and access. The key only goes to the private destination. Grant `full` only after reviewing the effects.
+- `arrtery keys create Monitor --access read-only --out FILE` creates a new private file. `--out-fd N` accepts a writable inherited descriptor. For descriptor output use a separate pipe, socket or private regular file. Standard streams and terminal devices are refused. The result gives the ID, name and access. The key only goes to the private destination. Grant `full` only after reviewing the effects.
 - Client state lives in `ARRTERY_CLIENT_HOME`, otherwise `$XDG_STATE_HOME/arrtery` or `~/.local/state/arrtery`. Docker uses `/config/cli`. Use a private directory owned by this user (0700) with private files (0600). Session files are scoped to the server and base path. Pending references are also scoped to the login. Database backups exclude client state.
 
 ## Preview and consent
@@ -204,11 +204,22 @@ For the full result shape inspect `data.output_schema` in that command’s `--he
 | 9 | Some work completed or the answer was lost. Reconcile state before another write. |
 | 130 | Interrupted. Check the state of any accepted work. |
 
+When a key creation reply is lost, the client checks for matching new keys if the server is reachable within the deadline. Inspect `error.details.possible_key_ids` and `arrtery keys list`. A concurrent client could also have created a key with the same name and access. Revoke only keys you have identified.
+
+If a title removal stops after deleting media, `partial` includes the title ID, deleted video IDs and subtitle paths, and whether the title record was removed. Inspect the remaining files before deciding what to do next.
+
+### Local reports
+
+- `version --json` separates the packaged build from runtime details. A development build has `build: null`.
+- `check --json` returns the location, server address, whether it responded, a problem count and graded findings. Use `--alive` for a single probe. On failure the same report is in `error.details`.
+- `backup --json` returns the actual path, byte count when available, and a reminder that the file holds credentials. `restore --json` includes the path of the database it set aside in `previous`, or null for a new location.
+- `service status --json` reports the service file, whether it is installed and whether it is running. With `--root` it inspects staged files and leaves `running` null. Installation and removal report whether they were staged.
+
 ### Observing work
 
 - `--wait` observes the completion condition printed in the command’s help. The default budget for a finite call is 30 seconds. Set `--timeout SECONDS` to change it. A wait never repeats the mutation. Check the last observation on timeout.
 - `arrtery events --jsonl` streams `changed` and `playing` with a `data` object. Re-fetch the named resources after a change. A `gap` with null data means the connection was lost and a new snapshot is needed. The stream ignores heartbeats, backs off on reconnect, and stops on lost access. Use `--count N` or `--timeout SECONDS` to bound it.
-- `titles poster ID --out FILE` and `licences --out FILE` publish new files and report metadata. Use `--out -` without JSON for non-secret bytes on stdout.
+- `titles poster ID --out FILE` and `licences --out FILE` publish new files and report metadata. Take the final segment of the server’s poster path as the ID. Keep the `x` prefix on catalogue posters. The returned `media_type` identifies JPEG, PNG or WebP. Use `--out -` without JSON for non-secret bytes on stdout.
 
 ## Implementation contract
 

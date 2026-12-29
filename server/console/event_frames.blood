@@ -9,7 +9,9 @@ fn finish_frame(mut f: Frames, mut found: Vec<std.json.Value>) fails { Failure }
         let data = std.json.Value.parse(f.data) ?? { fail malformed() }
         let key = if f.kind == "changed" { "what" } else { "playbacks" }
         if !at(data,key).is_array() || !unique_keys(data) { fail malformed() }
-        found.push(object([("type",string(f.kind)),("data",select(data,[key]))]))
+        let event = object([("type",string(f.kind)),("data",select(data,[key]))])
+        if !shape(event,literal(result_schema("events"))) { fail malformed() }
+        found.push(event)
     }
     f.kind = ""
     f.data = ""
