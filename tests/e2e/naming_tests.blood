@@ -1,0 +1,21 @@
+namespace tests
+
+test "file naming validates settings, files a new film and leaves existing files in place" { provide { TestEnv.Set } {
+    fetching()
+    let defaults = get("/api/naming")
+    if defaults != example("naming.json", []) { wrong("File name defaults differ from the API examples") }
+    let settings = defaults.with("{films: {folder: title, year: false, resolution: false, separator: dash}}")
+    let bad = settings.encode().replace("\"dash\"", "\"../other\"")
+    let _ = refused(400, "PUT", "/api/naming", bad)
+    if get("/api/naming") != defaults { wrong("Invalid separator changed naming") }
+    if put("/api/naming", settings.encode()) != settings { wrong("Cannot save file names") }
+    Server.restart()
+    if get("/api/naming") != settings { wrong("Restart lost file names") }
+    let _ = ready(ask_for("copperwing"), "")
+    finished_downloads()
+    if on_disk(films()) != ["Copperwing/Copperwing.mkv"] { wrong("Film did not follow the saved folder and file choices") }
+    let _ = put("/api/naming", defaults.encode())
+    let _ = look_again()
+    if on_disk(films()) != ["Copperwing/Copperwing.mkv"] { wrong("Changing naming moved an existing film") }
+    no_strangers()
+} }

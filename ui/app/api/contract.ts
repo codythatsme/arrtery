@@ -71,6 +71,7 @@ export const reads = {
   browse: s.Browse,
   parts: s.Parts,
   connections: s.Connections,
+  naming: s.FileNaming,
   quality: s.Quality,
   languages: s.Languages,
   'languages/outlook': s.Outlook,
@@ -131,6 +132,7 @@ export const writes = {
   'POST connections/try': action(connection.extend({ id: id.optional() }), s.Tried),
   'POST connections/door': action(z.object({ part: text }), s.Door),
   'POST connections/door/:ticket': action(empty, s.Passed),
+  'PUT naming': action(s.FileNaming, s.FileNaming),
   'PUT quality': action(
     s.Quality.pick({ tv: true, films: true, exclude: true }).extend({ resume_scores: z.number() }),
     s.Quality,

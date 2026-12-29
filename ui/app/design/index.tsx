@@ -167,6 +167,14 @@ export function Section({ title, actions, children }: Content & { title: ReactNo
     </section>
   )
 }
+export function PathExample({ label, path }: { label: string; path: string }) {
+  return (
+    <output className="path-example" aria-label={label}>
+      <span className="muted">{label}</span>
+      <code>{path}</code>
+    </output>
+  )
+}
 export function Text({ children, strong, small }: Content & { strong?: boolean; small?: boolean }) {
   return <span className={clsx('text', { strong, caption: small })}>{children}</span>
 }
