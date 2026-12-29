@@ -84,9 +84,10 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
       await button(label, page.getByRole('dialog').last())
     }
     const goto = async (route) => {
-      await page.goto(base + '#/' + route)
-      await page.reload()
+      const response = await page.goto(base + route)
+      assert.equal(response?.status(), 200, 'Direct navigation to /' + route)
       await ready()
+      assert.equal(new URL(page.url()).hash, '')
     }
     const ready = async () => {
       await page.locator('h1,h2').first().waitFor()
@@ -142,10 +143,10 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
       const link = page.getByRole('link').filter({ hasText: title })
       await (year ? link.filter({ hasText: year }) : link).first().click()
       await button('Add to library')
-      await page.waitForURL(/#\/title\/\d+/)
+      await page.waitForURL((url) => /^\/title\/\d+$/.test(url.pathname))
       await ready()
     }
-    await page.goto(base + '#/' + at)
+    await page.goto(base + at)
     await run({
       page,
       context,
@@ -267,7 +268,12 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
 }
 async function examples({ page, goto, button, loc, see, fill, confirm, section, add, base, context }) {
   await see('Recently added')
-  await loc('link', /Salt and Satellites/).click()
+  const film = loc('link', /Salt and Satellites/)
+  assert.equal(await film.getAttribute('href'), '/title/14')
+  await film.click()
+  await see('Change quality')
+  assert.equal(page.url(), base + 'title/14')
+  assert.ok((await page.reload())?.ok())
   await see('Change quality')
   assert.equal(await page.title(), 'Salt and Satellites · arrtery')
   await button('Choose release')
@@ -276,6 +282,12 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await button('Subtitles')
   await see('Search again')
   await page.keyboard.press('Escape')
+  await page.goBack()
+  await see('Recently added')
+  assert.equal(page.url(), base)
+  await page.goForward()
+  await see('Change quality')
+  assert.equal(page.url(), base + 'title/14')
   await page.goBack()
   await see('Recently added')
   await button('Use dark theme')
