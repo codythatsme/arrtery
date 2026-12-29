@@ -194,16 +194,25 @@ export type Write = keyof typeof writes
 export type Body<K extends Write> = z.input<(typeof writes)[K]['body']>
 export type Result<K extends Write> = z.output<(typeof writes)[K]['result']>
 export type ResponseOf<K extends Read> = z.output<(typeof reads)[K]>
-type ParametersByEndpoint = {
+export type ParametersByEndpoint = {
   state: { observe?: boolean }
   'languages/outlook': { subtitles: string; foreign: boolean }
   browse: { path: string }
-  titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string }
+  titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string; after?: string }
   find: { words: string; kind?: string }
   'find/:kind/:key': { kind: string; key: string }
   'units/:id/subtitles': { id: number; language?: string; foreign?: boolean }
   'plays/totals': { days?: string; who?: string }
-  plays: { who?: string; title?: number }
+  plays: {
+    who?: string
+    title?: number
+    kind?: string
+    server?: number
+    from?: number
+    until?: number
+    after?: string
+  }
+  news: { after?: string }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }
   'DELETE titles/:id': { id: number; files: 'keep' | 'delete' }
