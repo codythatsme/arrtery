@@ -290,7 +290,7 @@ export function useDebounced(value: string) {
     const timer = setTimeout(() => set(value), 230)
     return () => clearTimeout(timer)
   }, [value])
-  return current.trim()
+  return value.trim() ? current.trim() : ''
 }
 export function useEvents(signedIn: boolean) {
   const client = useQueryClient()

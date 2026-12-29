@@ -96,11 +96,11 @@ fn look_for_newest() needs { native.Db, arrtery.Web, Now, ChangeFeed } fails { n
         let a = arrtery.Web.send(arrtery.WebRequest { url: NEWEST, changes: false, headers: [arrtery.Pair { key: "Accept", value: "application/vnd.github+json" }, arrtery.Pair { key: "User-Agent", value: "arrtery/$VERSION" }], wait_ms: 20_000, most: 2_000_000 })?
         match a.status {
             200 => {
-                let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail arrtery.Problem { cause: .Unclear, said: "GitHub answered something else than a release." } }
+                let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail arrtery.Problem { cause: .Unclear, said: "Invalid release information from GitHub. Check for updates again later." } }
                 let r = doc.root()
                 let (tag, link) = (arrtery.text(r, "tag_name"), arrtery.text(r, "html_url"))
                 // It is shown to be pressed, so it leads to where arrtery is made and nowhere else.
-                if numbers_of(tag) is .None || !link.starts_with("https://github.com/$MADE_AT/") { fail arrtery.Problem { cause: .Unclear, said: "GitHub answered something else than a release." } }
+                if numbers_of(tag) is .None || !link.starts_with("https://github.com/$MADE_AT/") { fail arrtery.Problem { cause: .Unclear, said: "Invalid release information from GitHub. Check for updates again later." } }
                 let out = (std.time.parse_rfc3339(arrtery.text(r, "published_at")) ?? std.time.Timestamp { ns: 0 }).ns / 1_000_000_000
                 store.heard_of(if tag.starts_with("v") { arrtery.cut(tag, 1, tag.len()) } else { tag }, link, std.num.max(out, 0).to_u64(), now)?
             }

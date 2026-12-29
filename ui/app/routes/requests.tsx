@@ -22,6 +22,7 @@ import {
 import { bytes, date, kindName } from '../features/media'
 import { OptionalQuality } from '../features/choices'
 export const Route = createFileRoute('/requests')({ component: Requests })
+const states: Record<string, string> = { asked: 'Pending', approved: 'Approved', declined: 'Declined' }
 function Requests() {
   const [state, set] = useState('asked')
   const q = useRead('requests', { state })
@@ -34,28 +35,23 @@ function Requests() {
           label="Status"
           value={state}
           onValue={set}
-          options={[
-            ['asked', 'Pending'],
-            ['approved', 'Approved'],
-            ['declined', 'Declined'],
-            ['', 'All requests'],
-          ]}
+          options={[...Object.entries(states), ['', 'All requests']]}
         />
       }
     >
       <Data query={q}>
         {(d) =>
           d.requests.length ? (
-            d.requests.map((item) => <Review item={item} key={item.id} />)
+            d.requests.map((item) => <Review item={item} key={item.id} showStatus={!state} />)
           ) : (
-            <Empty title="No requests here" />
+            <Empty title={state ? 'No ' + states[state]?.toLowerCase() + ' requests' : 'No requests'} />
           )
         }
       </Data>
     </Page>
   )
 }
-function Review({ item: x }: { item: Request }) {
+function Review({ item: x, showStatus }: { item: Request; showStatus: boolean }) {
   const action = useWrite('POST requests/:id', { id: x.id })
   const [quality, choose] = useState<Choice | null>(null),
     [only, set] = useState<'' | 'new' | 'latest'>('')
@@ -68,13 +64,14 @@ function Review({ item: x }: { item: Request }) {
             <Avatar name={x.who.name} />
             <Text strong>{x.who.name}</Text>
             <Muted>
-              {date(x.at)} · {x.state === 'asked' ? 'Pending' : x.state}
+              {date(x.at)}
+              {showStatus && ' · ' + states[x.state]}
             </Muted>
           </Row>
           <Text strong>
             {x.title.title} · {kindName(x.title.kind)} {x.title.year}
           </Text>
-          <Text>{x.about}</Text>
+          {x.about && <Text>{x.about}</Text>}
           <Muted>{[x.label, x.much, bytes(x.about_bytes)].filter(Boolean).join(' · ')}</Muted>
           {x.state !== 'approved' && (
             <>
@@ -95,7 +92,6 @@ function Review({ item: x }: { item: Request }) {
               </Disclosure>
               <Row>
                 <Button
-                  variant="primary"
                   busy={action.isPending}
                   onClick={() => action.mutate({ do: 'approve', only: only || undefined, ...quality })}
                 >

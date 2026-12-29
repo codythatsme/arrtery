@@ -121,7 +121,7 @@ fn outlook(req: http.Request) -> http.Response needs { native.Db, Roots, Now } f
     let per_day: Option<u64> = .None
     for c in sites { if store.allowance(c.id.n, now)? is .Some(a) { per_day = .Some((per_day ?? 0) + a.per_day) } }
     let o = store.opened_so_far()?
-    let said = if files == 0 { "" } else if sites.is_empty() { "No subtitle source" } else { core.how_long(texts, per_day ?? 0) }
+    let said = if files == 0 { "" } else if sites.is_empty() { "No subtitle source" } else { "Subtitle downloads · ${core.how_long(texts, per_day ?? 0)}" }
     answer(OutlookSaid { files, texts, unseen: o.files - std.num.min(o.files, o.opened), per_day, said })
 }
 
@@ -137,7 +137,7 @@ fn shown_in(req: http.Request) -> Shown needs { native.Db } fails { native.DbErr
     let unit = core.UnitId { n: number_from(req.param(0) ?? "") ?? 0 }
     let t = store.title_of(unit)? ?? { fail nobody }
     let f = store.title_record(t)? ?? { fail nobody }
-    let file = best_file(f.around.files, unit) ?? { fail ApiError { status: 409, code: "no_file", said: "No file yet" } }
+    let file = best_file(f.around.files, unit) ?? { fail ApiError { status: 409, code: "no_file", said: "No video file available" } }
     Shown { title: f, unit, file }
 }
 fn need_in(language: Option<str>, foreign: bool, s: Shown) -> core.Need needs { native.Db, DryRun } fails { native.DbError, ApiError } {
@@ -229,7 +229,7 @@ fn say_of_track(req: http.Request) -> http.Response needs { native.Db, native.Di
     may_act("remove_subtitles")?
     if body_of<TrackAsked>(req)?.what != "wrong" { fail bad("do", "Unknown action") }
     let id = number_from(req.param(0) ?? "") ?? 0
-    let p = store.placed_track(id)? ?? { fail if store.is_track(id)? { ApiError { status: 422, code: "not_ours", said: "Not added by arrtery. Remove the file yourself." } } else { ApiError { status: 404, code: "nothing", said: "Already gone" } } }
+    let p = store.placed_track(id)? ?? { fail if store.is_track(id)? { ApiError { status: 422, code: "not_ours", said: "These subtitles were added outside arrtery. Remove the file manually." } } else { ApiError { status: 404, code: "nothing", said: "Subtitles already removed" } } }
     let now = Now.seconds()
     // Remembered first: whatever happens next, these do not come back.
     store.spurn(p.file, core.RejectedSubtitle { source: p.source, key: p.key.clone(), said: "Marked wrong" })?
@@ -237,7 +237,7 @@ fn say_of_track(req: http.Request) -> http.Response needs { native.Db, native.Di
         arrtery.Problem { said, .. } => fail ApiError { status: 503, code: "disk", said }
         _ => ?
     }
-    if !gone { fail ApiError { status: 422, code: "not_ours", said: "Changed since. Remove the file yourself." } }
+    if !gone { fail ApiError { status: 422, code: "not_ours", said: "The subtitle file has changed. Remove it manually." } }
     store.say_of_text(store.SubtitleAnswer { file: p.file, need: p.need.clone(), word: .Search, at: now })?
     SubtitleOffers.hurry()
     if store.title_with(p.file)? is .Some(t) { ChangeFeed.changed(["title:${t.n}"]) }
