@@ -507,6 +507,18 @@ test "videos of somebody's own are one answer" { provide { TestEnv.Set } {
     assert same(asked_names(), ["Nobody Knows This One (1931).mkv"])
 } }
 
+test "season monitoring is independent of files already in the library" { provide { TestEnv.Set } {
+    small_collection()
+    let id = title("Kettle & Co.").num("id")
+    monitor(id, "{monitor: all}")
+    assert unit(id, "1x01").is("monitored")
+    monitor(id, "{monitor: none, season: 1}")
+    assert unit(id, "1x01").show("status | monitored") == "here | false"
+    assert unit(id, "2x01").is("monitored")
+    monitor(id, "{monitor: season, season: 1}")
+    assert unit(id, "1x01").show("status | monitored") == "here | true"
+} }
+
 test "moved, new and gone" { provide { TestEnv.Set } {
     small_collection()
     let k = title("Kettle & Co.")
@@ -519,6 +531,7 @@ test "moved, new and gone" { provide { TestEnv.Set } {
     assert after.text("id") == k.text("id")
     assert same(unit_states(after), unit_states(k))
     assert title("Copperwing").show("status | said") == "suspect | File not found on the last scan"
+    assert !title("Copperwing").is("unit/folder_unavailable")
     for _ in 0..3 { sweep("1d") }
     assert title("Copperwing").show("status | here") == "unwanted | 0"
     assert news_with("removed from its folder").len() == 1
@@ -534,6 +547,7 @@ test "a disk that is away takes nothing with it" { provide { TestEnv.Set } {
     advance_clock("1d")
     let _ = eventually("the film to be missed", 20) { => title("Copperwing").text("status") == "suspect" }
     assert title("Copperwing").text("said") == "Folder unavailable"
+    assert title("Copperwing").is("unit/folder_unavailable")
     for _ in 0..4 { advance_clock("1d") }
     never("a film to be forgotten", 1) { => titles("?kind=film").len() != 3 }
     assert recognition().num("known") == 24 + 3

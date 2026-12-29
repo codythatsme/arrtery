@@ -87,7 +87,7 @@ Title details show `monitor: selected` for a show following imported choices, in
 
 A unit's `file` says where it is (`path`, as arrtery sees it) and what is in it: `tracks`, inside the file or beside it. `pictures` are subtitles that are drawn, and `ours` those that arrtery put there. `lacks` are the subtitles it should have and has not, with why (`said`) and `next_try`. It is empty while nobody has looked into the file.
 
-An episode that is not out is `not_out` whether or not anybody asked for it.
+Each unit reports whether it is `monitored`, even when it already has a file or has yet to air. For a `suspect` unit, `folder_unavailable` distinguishes an inaccessible library folder from a file missing on the last scan. Stopping a season turns off monitoring for its current episodes and keeps existing files.
 
 A title's `monitor` reads back as `all`, `new`, `none`, or `some` when only seasons or episodes were asked for. A copy whose sharpness nobody knows has the resolution `unknown`.
 
