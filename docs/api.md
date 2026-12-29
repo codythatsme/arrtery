@@ -39,6 +39,16 @@ A ready preview groups `omissions` by `kind` (`title`, `site` or `downloader`) a
 
 Title details show `monitor: selected` for a show following imported choices, including between seasons. Quality includes an `allowed` list of resolution labels and a `hold` reason, both empty without restrictions. Saving a new quality replaces those rules. The resolution inputs for quality are `sd`, `720p`, `1080p` and `4k`.
 
+## Call timing
+
+In **Activity**, choose **Failed** and expand an operation. Follow **Job** to see what happened to a download, **Title activity** to include other searches and requests, or **Previous attempt** to inspect an earlier failure. **Show new activity** refreshes the list without interrupting an open investigation. An event link such as `/activity?event=46` opens that event directly. The page also accepts `title`, `job`, `trace` and `action` references. Playback has its own **Watch history** page.
+
+`GET /api/traces/{id}` requires a signed-in owner session. Pass the event’s `run:` trace ID as a single URL-encoded path segment. The [response](../contract/trace.json) contains `trace` or null when unavailable. The parent is the operation in Activity. Each call’s position starting at 1 is its span number within the trace. Offsets and durations use the same monotonic clock in milliseconds. HTTP status is null for a transport failure. `cause` is a category, `retry_at` is the earliest retry time reported by the connection (Unix seconds or null), and `previous` identifies a prior failed attempt when known.
+
+This covers search site queries, feeds and release fetches, plus downloader submissions, file listings, removals and failing or recovering polls. Calls show the method, status or failure category and timing. Addresses, headers, query strings, bodies and raw error messages are excluded. An operation may finish without any HTTP calls.
+
+Only the latest 256 completed operations with diagnostics and up to 32 calls per operation are kept in memory. `omitted` counts additional calls. Restarting clears call details. Repeated failures of a downloader poll with the same cause are summarized at most every 15 minutes until recovery. The event history retains the operation, duration, outcome and local references. Requests to Activity never trace themselves.
+
 ## Settings
 
 | | | |
