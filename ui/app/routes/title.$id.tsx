@@ -27,8 +27,9 @@ import {
   Disclosure,
   Empty,
 } from '../design'
-import { bytes, kindName, StatusTag } from '../features/media'
-import { OptionalQuality, splitWords, languageName } from '../features/choices'
+import { count, duration, resolution } from '../format'
+import { bytes, kindName, statuses, StatusTag } from '../features/media'
+import { OptionalQuality, splitWords, languageName, sizeNames } from '../features/choices'
 import { Video, Matches } from '../features/units'
 export const Route = createFileRoute('/title/$id')({ component: Title })
 function Title() {
@@ -53,7 +54,9 @@ function Details({ t }: { t: TitleDetail }) {
   return (
     <Page
       title={t.title}
-      subtitle={[kindName(t.kind), t.year, t.minutes + ' min', bytes(t.bytes)].filter(Boolean).join(' · ')}
+      subtitle={[kindName(t.kind), t.year, t.minutes && duration(t.minutes), t.bytes && bytes(t.bytes)]
+        .filter(Boolean)
+        .join(' · ')}
       actions={
         <Button asChild>
           <Link to="/library">View library</Link>
@@ -63,18 +66,30 @@ function Details({ t }: { t: TitleDetail }) {
       <Grid kind="detail">
         <Poster item={t} />
         <Stack>
-          <Row>
-            <StatusTag status={t.status} />
-            <Muted>{t.said}</Muted>
-          </Row>
-          <Text>{t.about}</Text>
+          {t.kind === 'show' && (t.status === 'suspect' || t.status === 'here') && t.said ? (
+            t.status === 'suspect' ? (
+              <Notice>{t.said}</Notice>
+            ) : (
+              <Text strong>{t.said}</Text>
+            )
+          ) : (
+            <Row>
+              <StatusTag status={t.status} />
+              {t.said && <Muted>{t.said}</Muted>}
+            </Row>
+          )}
+          {t.about && <Text>{t.about}</Text>}
           <TitleTags title={t} />
           <Muted>
-            {t.quality.resolution} · {t.quality.size} ·{' '}
-            {t.languages.subtitles.map(languageName).join(', ') || 'No subtitles'}
+            {resolution(t.quality.resolution)} · {sizeNames[t.quality.size]} ·{' '}
+            {t.languages.subtitles.length
+              ? t.languages.subtitles.map(languageName).join(', ') + ' subtitles'
+              : 'No subtitles'}
           </Muted>
           {t.quality.hold && <Notice>{t.quality.hold}</Notice>}
-          {!!t.quality.allowed.length && <Text>Allowed resolutions · {t.quality.allowed.join(', ')}</Text>}
+          {!!t.quality.allowed.length && (
+            <Text>Allowed resolutions · {t.quality.allowed.map(resolution).join(', ')}</Text>
+          )}
           {!!t.asked_by.length && <Text>Requested by {t.asked_by.join(', ')}</Text>}
           <Text strong>
             {t.monitor === 'none'
@@ -102,7 +117,7 @@ function Details({ t }: { t: TitleDetail }) {
             )}
             {t.status === 'not_out' && t.kind === 'film' && (
               <Button onClick={() => monitor.mutate({ monitor: 'all', early: true })}>
-                Look before release
+                Search before release
               </Button>
             )}
             {t.monitor !== 'none' && (
@@ -129,7 +144,12 @@ function Details({ t }: { t: TitleDetail }) {
       {t.seasons.map((s, index) => (
         <Panel key={s.number}>
           <Disclosure
-            title={'Season ' + s.number + ' · ' + s.here + ' of ' + s.of + ' available'}
+            title={
+              (s.number ? 'Season ' + s.number : 'Specials') +
+              (s.of
+                ? ' · ' + s.units.filter((u) => u.status === 'here').length + ' of ' + s.of + ' available'
+                : '')
+            }
             open={index === 0}
           >
             <Row>
@@ -138,6 +158,7 @@ function Details({ t }: { t: TitleDetail }) {
               </Button>
               <Confirm
                 label="Stop monitoring season"
+                danger={false}
                 detail="This cancels outstanding downloads for this season."
                 run={() => monitor.mutateAsync({ monitor: 'none', season: s.number })}
               />
@@ -146,13 +167,7 @@ function Details({ t }: { t: TitleDetail }) {
               {s.units.map((u) => (
                 <Disclosure
                   key={u.id}
-                  title={
-                    (u.episode ?? 'Extra') +
-                    ' · ' +
-                    u.title +
-                    ' · ' +
-                    (u.file ? 'Available' : u.status.replace('_', ' '))
-                  }
+                  title={[u.episode ?? 'Extra', u.title, statuses[u.status]].join(' · ')}
                 >
                   <Video t={t} u={u} />
                 </Disclosure>
@@ -167,10 +182,11 @@ function Details({ t }: { t: TitleDetail }) {
             {t.folders.map((f) => (
               <Row key={f.path} spread>
                 <Muted>
-                  {f.path} · {f.videos} videos
+                  {f.path} · {count(f.videos, 'video')}
                 </Muted>
                 <Confirm
                   label="Change match"
+                  danger={false}
                   detail="Remove this folder from the title and choose the correct match in Recognition."
                   run={() => unmatch.mutateAsync({ path: f.path })}
                 />

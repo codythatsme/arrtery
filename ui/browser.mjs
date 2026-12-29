@@ -393,8 +393,29 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await add('The Moth Department')
   await see(/Monitoring (all|selected|new) episodes/)
   await goto('library')
-  await fill('Filter library', 'moth')
+  await fill('Filter by title', 'blue comet')
+  await see('No matching titles')
+  await button('Clear filters')
+  assert.equal(await page.getByLabel('Filter by title').inputValue(), '')
   await loc('link', /The Moth Department/).waitFor()
+  await fill('Filter by title', 'moth')
+  await loc('link', /The Moth Department/).waitFor()
+  await page.route('**/api/titles/12', async (route) => {
+    const response = await route.fetch()
+    const title = await response.json()
+    const episode = title.seasons[0].units[0]
+    assert.ok(episode.file)
+    episode.status = 'suspect'
+    episode.said = 'File not found on the last scan'
+    title.status = 'suspect'
+    title.said = '12 of 17 available, 1 in progress, 1 episode with an unavailable file, 3 upcoming'
+    await route.fulfill({ response, json: title })
+  })
+  await goto('title/12')
+  await see('Season 2 · 3 of 8 available')
+  const missing = page.locator('summary').filter({ hasText: 'File unavailable' })
+  await missing.click()
+  await see(/File not found on the last scan/)
   await goto('activity')
   await confirm('Cancel download', section('The Lantern Keepers'))
   await page.getByText(/The.Lantern.Keepers.S02E05/).waitFor({ state: 'hidden' })
@@ -467,7 +488,7 @@ async function tags({ page, context, base, api, goto, button, fill, see, loc, co
   await goto('library')
   const filter = loc('combobox', 'Tags')
   await filter.selectOption({ label: 'Meadow' })
-  await see('1 title · 1 available')
+  await see('1 title · 1 with files')
   const sorted = page.waitForResponse((r) => {
     const url = new URL(r.url())
     return (
@@ -561,7 +582,7 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await see('Overview')
   await button('Open menu')
   await loc('link', 'Library').click()
-  await see('Filter library')
+  await see('Filter by title')
 }
 async function interrupted({ loc, see }) {
   // Chromium can retry an interrupted preload before showing the fallback.
