@@ -209,7 +209,7 @@ const screens = [
     'password',
   ].map((k) => 'settings/' + k),
 ]
-async function review({ goto, shoot, page }, prefix) {
+async function review({ goto, shoot, page, button, base, context, see }, prefix) {
   for (const route of screens) {
     await goto(route)
     await shoot(prefix + '-' + (route.replaceAll('/', '-') || 'overview'))
@@ -223,6 +223,37 @@ async function review({ goto, shoot, page }, prefix) {
   await page.getByRole('button', { name: 'Edit tags' }).click()
   await page.getByRole('checkbox', { name: 'Family' }).waitFor()
   await shoot(prefix + '-title-tags')
+  await goto('settings/tags')
+  const family = page.locator('.list > div').filter({ hasText: 'Family' })
+  await button('Delete tag', family)
+  const dialog = page.getByRole('dialog')
+  await dialog.waitFor()
+  await shoot(prefix + '-review-removal')
+  await button('Cancel', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  await family.waitFor()
+
+  // A second client changes one field while this form has an unsaved edit.
+  await goto('settings/quality')
+  const url = base + 'api/quality'
+  const previous = await context.request.get(url)
+  const { films, tv, exclude } = await previous.json()
+  const changed = tv.resolution === '4k' ? '1080p' : '4k'
+  const picker = page.getByLabel('TV shows resolution')
+  await picker.selectOption(changed)
+  const saved = await context.request.put(url, {
+    data: { tv, films, exclude: { ...exclude, remux: !exclude.remux }, resume_scores: 0 },
+    headers: { 'X-Arrtery': '1', 'X-Arrtery-Revision': previous.headers()['x-arrtery-revision'] },
+  })
+  assert.ok(saved.ok())
+  await button('Save quality')
+  await see(/These settings changed elsewhere/)
+  assert.ok(await page.getByRole('button', { name: 'Save quality' }).isDisabled())
+  assert.equal(await page.getByRole('button', { name: 'Reload and discard edits' }).count(), 0)
+  assert.equal(await picker.inputValue(), changed)
+  await shoot(prefix + '-settings-conflict', { fullPage: true })
+  await button('Discard edits and reload')
+  assert.equal(await picker.inputValue(), tv.resolution)
 }
 async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, prefix) {
   await see('Recently added')
@@ -554,7 +585,7 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   assert.deepEqual(body.exclude, { full_disc: false, remux: false, three_d: false })
   assert.equal(body.resume_scores, 0)
   await see('Step 7 of 7')
-  await button('Finish setup')
+  await confirm('Finish setup')
   await see('Overview')
   await button('Open menu')
   await loc('link', 'Library').click()

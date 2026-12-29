@@ -48,6 +48,8 @@ function describe(value: unknown): string {
   return String(value)
 }
 function label(name: string) {
+  if (name === 'id') return 'ID'
+  if (name === 'affected_titles') return 'Affected title IDs'
   return name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ').replaceAll('.', ' / ')
 }
 
@@ -110,14 +112,20 @@ export function ReviewDialog() {
             </Muted>
           </Stack>
         ))}
-        {report.effects.map(({ kind, said, ...details }, i) => (
-          <Stack gap="xs" key={i}>
-            <Text strong>{typeof said === 'string' ? said : label(kind)}</Text>
-            {Object.entries(details).map(([name, value]) => (
-              <Detail key={name} name={name} value={value} />
-            ))}
-          </Stack>
-        ))}
+        {report.effects.map(({ kind, said, ...details }, i) =>
+          kind === 'remove_tag' && Array.isArray(details.affected_titles) ? (
+            details.affected_titles.length > 0 && (
+              <Detail key={i} name="affected_titles" value={details.affected_titles} />
+            )
+          ) : (
+            <Stack gap="xs" key={i}>
+              <Text strong>{typeof said === 'string' ? said : label(kind)}</Text>
+              {Object.entries(details).map(([name, value]) => (
+                <Detail key={name} name={name} value={value} />
+              ))}
+            </Stack>
+          ),
+        )}
         {report.deferred.map((note) => (
           <Muted key={note}>{note}</Muted>
         ))}

@@ -197,26 +197,12 @@ function Details({ t }: { t: TitleDetail }) {
   )
 }
 function Preferences({ t }: { t: TitleDetail }) {
-  const [choice, choose] = useState<Choice | null>(t.quality.own ? t.quality : null)
-  const [own, setOwn] = useState(t.languages.own),
-    [languages, set] = useState(t.languages.subtitles.join(', '))
   const [open, show] = useState(false),
     [subs, showSubs] = useState(false)
-  const quality = useDraft(t, 'PUT titles/:id/quality', { id: t.id }, () => show(false)),
-    captions = useDraft(t, 'PUT titles/:id/languages', { id: t.id }, () => showSubs(false))
   return (
     <Row>
       <Modal title="Video quality" open={open} onOpenChange={show} trigger={<Button>Change quality</Button>}>
-        <Form
-          pending={quality.isPending}
-          error={quality.error}
-          submit={() => quality.mutate({ own: choice })}
-        >
-          <OptionalQuality kind={t.kind} value={choice} onChange={choose} />
-          {(t.quality.hold || !!t.quality.allowed.length) && (
-            <Notice>Saving replaces imported quality rules.</Notice>
-          )}
-        </Form>
+        <EditQuality t={t} done={() => show(false)} />
       </Modal>
       <Modal
         title="Subtitle languages"
@@ -224,22 +210,44 @@ function Preferences({ t }: { t: TitleDetail }) {
         onOpenChange={showSubs}
         trigger={<Button>Change languages</Button>}
       >
-        <Form
-          pending={captions.isPending}
-          error={captions.error}
-          submit={() => captions.mutate({ own: own ? splitWords(languages) : null })}
-        >
-          <Toggle label="Custom subtitle languages" checked={own} onChange={setOwn} />
-          {own && (
-            <Field
-              label="Language codes"
-              value={languages}
-              onValue={set}
-              hint="Separate codes with commas. Leave blank for no subtitles."
-            />
-          )}
-        </Form>
+        <EditLanguages t={t} done={() => showSubs(false)} />
       </Modal>
     </Row>
+  )
+}
+
+type PreferenceEditor = { t: TitleDetail; done: () => void }
+function EditQuality({ t, done }: PreferenceEditor) {
+  const [choice, choose] = useState<Choice | null>(t.quality.own ? t.quality : null)
+  const quality = useDraft(t, 'PUT titles/:id/quality', { id: t.id }, done)
+  return (
+    <Form pending={quality.isPending} error={quality.error} submit={() => quality.mutate({ own: choice })}>
+      <OptionalQuality kind={t.kind} value={choice} onChange={choose} />
+      {(t.quality.hold || !!t.quality.allowed.length) && (
+        <Notice>Saving replaces imported quality rules.</Notice>
+      )}
+    </Form>
+  )
+}
+function EditLanguages({ t, done }: PreferenceEditor) {
+  const [own, setOwn] = useState(t.languages.own),
+    [languages, set] = useState(t.languages.subtitles.join(', '))
+  const captions = useDraft(t, 'PUT titles/:id/languages', { id: t.id }, done)
+  return (
+    <Form
+      pending={captions.isPending}
+      error={captions.error}
+      submit={() => captions.mutate({ own: own ? splitWords(languages) : null })}
+    >
+      <Toggle label="Custom subtitle languages" checked={own} onChange={setOwn} />
+      {own && (
+        <Field
+          label="Language codes"
+          value={languages}
+          onValue={set}
+          hint="Separate codes with commas. Leave blank for no subtitles."
+        />
+      )}
+    </Form>
   )
 }

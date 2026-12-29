@@ -363,6 +363,7 @@ export function Form({
   action = 'Save changes',
   disabled,
   saved,
+  discard,
 }: Content & {
   submit: () => void
   pending?: boolean
@@ -370,19 +371,33 @@ export function Form({
   action?: string
   disabled?: boolean
   saved?: boolean
+  discard?: () => void
 }) {
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        if (!pending && !disabled) submit()
+        if (!pending && !disabled && !discard) submit()
       }}
     >
       <Stack>
         {children}
-        <ErrorNote error={error ?? null} />
+        {discard ? (
+          <Notice>
+            <Stack gap="xs">
+              <span>These settings changed elsewhere. Your edits are still here.</span>
+              <Row>
+                <Button variant="outline" size="sm" onClick={discard}>
+                  Discard edits and reload
+                </Button>
+              </Row>
+            </Stack>
+          </Notice>
+        ) : (
+          <ErrorNote error={error ?? null} />
+        )}
         <Row>
-          <Button type="submit" variant="primary" busy={pending} disabled={disabled}>
+          <Button type="submit" variant="primary" busy={pending} disabled={disabled || !!discard}>
             {action}
           </Button>
           {saved && (
