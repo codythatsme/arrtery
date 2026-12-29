@@ -10,6 +10,7 @@ namespace app
     titles: Vec<ImportSummary> = []
     profiles: Vec<ImportProfile> = []
     links: Vec<ImportLink> = []
+    notifications: Vec<ImportNotification> = []
     omissions: Vec<ImportOmission> = []
     conflicts: u64 = 0
 }
@@ -42,6 +43,7 @@ struct Imported {
     preview: ImportPreview = ImportPreview {}
     shows: Vec<store.ImportTitle> = []
     links: Vec<store.ImportConnection> = []
+    notifications: Vec<store.ImportConnection> = []
 }
 
 /// Rejected connections can have credentials even when disabled. Only show a
@@ -84,7 +86,7 @@ fn source_address(input: str) -> Option<str> {
 fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
     let version = if s.app == "prowlarr" { "v1" } else { "v3" }
     let r = arrtery.Web.send(arrtery.WebRequest {
-        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: 67_108_864
+        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: if path == "notification" { 1_048_576 } else { 67_108_864 }
         headers: [arrtery.Pair { key: "X-Api-Key", value: s.key.clone() }]
     }) catch { _ => fail bad("address", "Could not reach the app. Check its address and port.") }
     if r.status == 401 || r.status == 403 { fail bad("key", "Access denied. Check the API key under Settings, General.") }
@@ -505,5 +507,7 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         count += 1
     }
     out.clients(s.read("downloadclient")?, s.key)
+    if (try s.read("notification")) is .Ok(entries) { out.notifications_from(entries, s.key) }
+    else { out.skip("notification", "Could not read notifications (1 MiB limit)", "Notifications") }
     out
 }

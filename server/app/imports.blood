@@ -94,6 +94,7 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports,
     stop_future: Vec<u64>
     relaxed: Vec<u64>
     links: Vec<UseLink>
+    notifications: Vec<u64> = []
 }
 @derive(std.Json) struct UseLink { index: u64, address: str, key: str, folder: str }
 fn preview_of(ticket: str, session: i64) -> ImportSlot needs { Imports, Now } fails { ApiError } {
@@ -175,6 +176,11 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
                 }
                 titles.push(t)
             }
+        }
+        if choice.notifications.len() > MAX_NOTIFICATIONS { fail bad("notifications", "Choose destinations from this preview.") }
+        for index in choice.notifications {
+            let draft = slot.data.notifications.get_cloned(index) ?? { fail bad("notifications", "Choose a destination from this preview.") }
+            links.push(draft)
         }
         for selected in choice.links {
             let link = slot.data.links.get_cloned(selected.index) ?? { fail bad("links", "Choose a connection from this preview.") }

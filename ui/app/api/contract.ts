@@ -25,6 +25,7 @@ export const importChoice = z.object({
   paused: ids,
   stop_future: ids,
   relaxed: ids,
+  notifications: z.array(z.number().int().nonnegative()).optional(),
   links: z.array(z.object({ index: z.number(), address: text, key: text, folder: text })),
 })
 export type ImportChoice = z.infer<typeof importChoice>

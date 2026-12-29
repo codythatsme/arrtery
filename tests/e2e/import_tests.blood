@@ -147,3 +147,30 @@ test "import searches and downloads directly with the indexer manager offline" {
     if !asked_since("setup-source", "", since).is_empty() { wrong("Import used the manager after preview") }
     no_strangers()
 } }
+
+test "notification import saves only reviewed paused destinations, never sends and rejects invented selections" { provide { TestEnv.Set } {
+    library()
+    let shows = read_setup_preview("sonarr")
+    let films = read_setup_preview("radarr")
+    if !connected().is_empty() || !asked("hook", "").is_empty() { wrong("Preview wrote to a destination") }
+    for p in [shows.clone(), films.clone()] {
+        if p.all("notifications").len() != 2 || p.encode().contains("mock-private") { wrong("Preview exposed secrets or offered an unsupported service") }
+        if p.text("notifications/0/events/0") != "Queued with downloader" || p.text("notifications/1/origin") != mock_address() { wrong("Missing event mapping or HTTP origin") }
+    }
+    let a = import_choice(shows, "", "[]").replace("links: []", "links: [], notifications: [0, 1]")
+    let b = import_choice(films, "", "[]").replace("links: []", "links: [], notifications: [0]")
+    let body = "{action: apply, choices: [$a, $b]}"
+    let _ = refused(400, "POST", IMPORT_PATH, body)
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = refused(400, "POST", IMPORT_PATH, body.replace("[0, 1]", "[0, 9]"))
+    if !connected().is_empty() { wrong("Invalid selection was partly applied") }
+    if post(IMPORT_PATH, body).num("conflicts") != 1 { wrong("Duplicate was not reported") }
+    Server.restart()
+    let links = connected()
+    if links.len() != 2 || !links.all({ l => l.text("settings/paused") == "true" }) { wrong("Destinations must be paused") }
+    if links[0].text("settings/events") != "download.queued,import.completed" || !links[1].is("settings/address/set") { wrong("Missing settings") }
+    let id = links[0].num("id")
+    let _ = refused(400, "PUT", "/api/connections/$id", "{part: webhook, settings: {kind: discord, paused: false}}")
+    if db_number(sql"SELECT count(*) FROM subscription") != 0 || !asked("hook", "").is_empty() { wrong("Imported destinations went live") }
+    no_strangers()
+} }

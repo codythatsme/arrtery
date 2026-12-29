@@ -26,7 +26,8 @@ pub struct ImportTitle {
     allowed: Vec<str>
     hold: str
 }
-pub struct ImportConnection { part: str, name: str, settings: Map<str, str> }
+pub struct ImportConnection { part: str, name: str, settings: Map<str, str>, draft: bool = false }
+@derive(sql.Row) struct SavedLink { name: str, settings: str }
 
 /// Only an actual release date can make an imported request. Estimates, unknown dates and renumbered episodes wait.
 fn episode_key(season: u32, episode: u32) -> u64 { season.to_u64() * 4_294_967_296 + episode.to_u64() }
@@ -113,11 +114,13 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
         }
         for link in links {
             let exists = false
-            for text in tx.column<str>(sql"SELECT settings FROM connection WHERE part = ${link.part}")? {
-                let kept = doc_of<Map<str, str>>(text, "connection")?
-                if kept.lookup("address") == link.settings.lookup("address") {
-                    if kept != link.settings { skipped += 1 }
+            for row in tx.rows<SavedLink>(sql"SELECT name, settings FROM connection WHERE part = ${link.part}")? {
+                let kept = doc_of<Map<str, str>>(row.settings, "connection")?
+                let same = kept.contains("address") && kept.lookup("address") == link.settings.lookup("address")
+                if same || (link.draft && std.text.lower(row.name) == std.text.lower(link.name)) {
+                    if kept != link.settings || link.draft { skipped += 1 }
                     exists = true
+                    break
                 }
             }
             if exists { continue }
