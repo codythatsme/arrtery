@@ -32,7 +32,7 @@ fn edit_at(method: str, path: str) -> Edit {
     Edit {}
 }
 
-fn Json.only_fields(input: Json, keys: [str]) -> Json {
+pub fn Json.only_fields(input: Json, keys: [str]) -> Json {
     let (named,values): (Vec<str>, Vec<Json>) = ([],[])
     for k in keys {
         if input.find(k) is .Some(x) { named.push(k.clone()); values.push(x.clone()) }
@@ -81,7 +81,11 @@ fn Client.save_connection(c: Client, edit: Edit, method: str, path: str, input: 
     let testing = input.only_fields(["part","settings","ticket","id"])
     if edit.target != "" { testing = testing.with("{id:${edit.target}}") }
     let tried = c.ask("POST","/api/connections/try",testing.encode())
-    if tried.status != 200 || !tried.json().has("test/id") { return tried }
+    if tried.status != 200 { return tried }
+    if !tried.json().has("test/id") {
+        wrong("Cannot save ${input.text("part")} after a failed test. Check the mock provider.")
+        return tried
+    }
     let data = tried.json()
     let save = input.only_fields(["begin","name"]).with("{test:${quoted(data.text("test/id"))}}")
     if !save.has("begin") && edit.target == "" && data.has("list/ask") && data.is("list/ask") { save = save.with("{begin:usual}") }
