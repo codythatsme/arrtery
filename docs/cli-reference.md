@@ -1835,7 +1835,8 @@ arrtery titles remove ID --files FILES [options]
 
 Remove a title from the library
 Access    Owner session or full key
-Review    Removes the record. Delete also removes media files.
+Review    Removes the title. Bin moves videos to the library bin. Delete
+          permanently removes them.
 
   ID                        Library title ID · Required
   --files FILES             keep, bin, delete · Keep videos, move to the bin or
@@ -1900,7 +1901,7 @@ Access    Owner session
 
   ID                        Trace ID · Required
 
-Example   arrtery activity trace 7
+Example   arrtery activity trace run:1
 
 Common options
   --json                    Emit one JSON result and never prompt

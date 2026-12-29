@@ -89,7 +89,7 @@ source <(arrtery completion zsh)
 arrtery completion fish | source
 ```
 
-The scripts only request offline candidates. For example, `arrtery completion suggest -- titles remove 14 --files` lists `keep` and `delete`.
+The scripts only request offline candidates. For example, `arrtery completion suggest -- titles remove 14 --files` lists `keep`, `bin` and `delete`.
 
 ### Arguments and input
 
