@@ -21,7 +21,7 @@ test "each of the eight has its moment, and says why" {
     assert status(t, a_unit(t, 9, .Unknown), a, JAN) == Status { is: .NotOut, said: "No release date" }
     assert status(t, e, a, JAN).is == .Wanted
     a.downloads = [Download { units: [e.id], ..a_plain_download("p", 0, src(1)) }]
-    assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Next" }
+    assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Waiting for downloader" }
     a.downloads = [a_live([e.id], .Some(.Working { doing: "Fetching" }))]
     assert status(t, e, a, JAN) == Status { is: .Fetching, said: "Fetching, 25%" }
     a.downloads = [a_live([e.id], .Some(.Done))]
@@ -29,10 +29,10 @@ test "each of the eight has its moment, and says why" {
     a.files = [a_file(1, [e.id], .P1080)]
     assert status(t, e, a, JAN) == Status { is: .Here, said: "In library, 1080p" }
     a.files[0].absent = .Some(Absence { since: JAN, looks: 1 })
-    assert status(t, e, a, JAN).is == .Suspect
+    assert status(t, e, a, JAN) == Status { is: .Suspect, said: "File not found on the last scan" }
     a.files[0].absent = .None
     a.away = ["tv"]
-    assert status(t, e, a, JAN) == Status { is: .Suspect, said: "Folder missing" }
+    assert status(t, e, a, JAN) == Status { is: .Suspect, said: "Folder unavailable" }
 }
 test "trouble on the way is said, and so is what the owner can do about it" {
     let t = a_show(1)
@@ -45,10 +45,10 @@ test "trouble on the way is said, and so is what the owner can do about it" {
     a.downloads[0].untold = true
     assert status(t, e, a, JAN).said == "Trying your password" && questions(a.downloads).is_empty()
     a.downloads[0].absent = 1
-    assert status(t, e, a, JAN).said == "Gone from Downloader, checking again"
+    assert status(t, e, a, JAN).said == "Download not listed by Downloader, checking again"
     a.downloads[0].absent = 3
     a.downloads[0].together = true
-    assert status(t, e, a, JAN).said == "Vanished from Downloader"
+    assert status(t, e, a, JAN).said == "Download missing from Downloader"
     a.downloads = [a_live([e.id], .Some(.Done))]
     a.downloads[0].last_problem = .Some(problem(.Storage, "The library does not exist"))
     assert status(t, e, a, JAN) == Status { is: .Filing, said: "Downloaded, waiting: The library does not exist" }
@@ -59,11 +59,11 @@ test "what is wanted and not found says when it will be tried again" {
     let a = around(t)
     a.search_records = [SearchRecord { unit: e.id, looked: JAN, tries: 4 }]
     let s = status(t, e, a, JAN + 5)
-    assert s.is == .Wanted && s.said == "None available" && s.next_try is .Some(n) && n > JAN + 3 * HOUR
+    assert s.is == .Wanted && s.said == "No releases found" && s.next_try is .Some(n) && n > JAN + 3 * HOUR
     a.search_records[0].found = 3
     assert status(t, e, a, JAN + 5).said == "3 copies found, all rejected"
     a.search_records[0].asks = 1
-    assert status(t, e, a, JAN + 5).said == "Found, needs your answer"
+    assert status(t, e, a, JAN + 5).said == "Release needs review"
     // A download that came to nothing since then is a reason to look at once.
     a.tried = [Tried { units: [e.id], ..a_try(.Bad { fault_kind: .Missing }, "k", 1, JAN + 3) }]
     assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Searching", next_try: .Some(JAN + 5) }
@@ -81,7 +81,7 @@ test "a download that is over says nothing about the unit; of two that are not, 
     a.downloads = [a_live([e.id], .Some(.Waiting { on: problem(.Turn, "Others go first.") })), a_live([e.id], .Some(.Working { doing: "Fetching" }))]
     assert status(t, e, a, JAN).is == .Fetching
 }
-test "what is out of sight is not looked for" {
+test "unavailable files do not trigger another download" {
     let t = a_show(1)
     let units: Vec<Unit> = [an_episode(t, 1, 1), an_episode(t, 1, 2), an_episode(t, 1, 3), a_unit(t, 9, .At { secs: JAN + DAY })]
     let a = around(t)
@@ -94,18 +94,40 @@ test "what is out of sight is not looked for" {
     assert needed(t, units, a, JAN + 5).is_empty()
     assert needed(t, units, a, JAN + 9 * HOUR) == [u(103)]
 }
+test "show summaries distinguish unavailable files from upcoming episodes and missing downloads" {
+    let t = a_show(1)
+    let a = around(t)
+    let units: Vec<Unit> = []
+    for i in 1..40u32 {
+        let e = an_episode(t, 1, i)
+        if i <= 35 {
+            a.files.push(a_file(i.to_u64(), [e.id], .P1080))
+        } else {
+            e.out = .At { secs: JAN + DAY }
+        }
+        units.push(move e)
+    }
+    a.away = ["tv"]
+    let s = summary(t, units, a, JAN)
+    assert s.is == .Suspect && s.said == "35 episodes with unavailable files, 4 upcoming"
+    assert s.here == 0 && s.wanted == 0 && needed(t, units, a, JAN).is_empty()
+    a.away = []
+    a.files[0].absent = .Some(Absence { since: JAN, looks: 1 })
+    assert summary(t, units, a, JAN).said == "34 of 39 available, 1 episode with an unavailable file, 4 upcoming"
+}
 test "a show is as its episodes are" {
     let t = a_show(1)
     let units: Vec<Unit> = [an_episode(t, 0, 1), an_episode(t, 1, 1), an_episode(t, 1, 2), an_episode(t, 1, 3)]
     let a = around(t)
     a.files = [a_file(1, [u(101)], .P1080), a_file(2, [u(102)], .P1080)]
     let s = summary(t, units, a, JAN)
-    assert s.is == .Wanted && s.units == 3 && s.here == 2 && s.said == "2 of 3 here, 1 missing"
+    assert s.is == .Wanted && s.units == 3 && s.here == 2 && s.said == "2 of 3 available, 1 missing"
     a.downloads = [a_live([u(103)], .Some(.Working { doing: "Fetching" }))]
-    assert summary(t, units, a, JAN).is == .Fetching
+    let moving = summary(t, units, a, JAN)
+    assert moving.is == .Fetching && moving.said == "2 of 3 available, 1 in progress"
     a.files.push(a_file(3, [u(103)], .P1080))
     let all = summary(t, units, a, JAN)
-    assert all.is == .Here && all.said == "3 of 3 here"
+    assert all.is == .Here && all.said == "3 of 3 available"
     a.files[0].absent = .Some(Absence { since: 5, looks: 1 })
     assert summary(t, units, a, JAN).is == .Suspect
     assert summary(t, [], a, JAN).said == "No episodes yet"
@@ -118,7 +140,7 @@ test "a file that waits to be put in its place says what for" {
     let a = around(t)
     a.filing = [x.id]
     a.downloads = [a_live([x.id], .Some(.Done))]
-    assert status(t, x, a, JAN) == Status { is: .Filing, said: "Filing" }
+    assert status(t, x, a, JAN) == Status { is: .Filing, said: "Importing" }
     a.downloads[0].last_problem = .Some(problem(.Storage, "Disk is full"))
     assert status(t, x, a, JAN) == Status { is: .Filing, said: "Downloaded, waiting: Disk is full" }
 }
@@ -221,6 +243,6 @@ test "a copy the owner chose is waited for, and nothing else is fetched in its p
 test "of looking for another copy it is said what came of it" {
     let t = a_show(1)
     let e = an_episode(t, 1, 1)
-    let a = TitleState { files: [a_file(1, [e.id], .P1080)], again: [e.id], search_records: [SearchRecord { unit: e.id, looked: JAN, found: 1, said: "SD, yours is 1080p" }] }
-    assert status(t, e, a, JAN).said == "In library · no other copy fits · SD, yours is 1080p"
+    let a = TitleState { files: [a_file(1, [e.id], .P1080)], again: [e.id], search_records: [SearchRecord { unit: e.id, looked: JAN, found: 1, said: "SD, current file is 1080p" }] }
+    assert status(t, e, a, JAN).said == "In library · no matching replacement · SD, current file is 1080p"
 }
