@@ -496,7 +496,9 @@ export function TabSet({ items }: { items: readonly [string, ReactNode][] }) {
 export function Poster({
   item,
   size = 'full',
+  fallback = <Clapperboard />,
 }: {
+  fallback?: ReactNode
   item: { title: string; poster: string | null }
   size?: 'full' | 'sm' | 'md' | 'lg'
 }) {
@@ -506,7 +508,7 @@ export function Poster({
       {item.poster && item.poster !== bad && item.poster.startsWith('/api/posters/') ? (
         <img src={item.poster} alt="" loading="lazy" onError={() => setBad(item.poster)} />
       ) : (
-        <Clapperboard />
+        fallback
       )}
     </span>
   )

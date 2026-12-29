@@ -1,3 +1,4 @@
+import { useLocation } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { LogOut } from '../design/icons'
 import { useQueryClient } from '@tanstack/react-query'
@@ -92,6 +93,7 @@ function Shell({ state, children, logout }: { state: ServerState; children: Reac
   )
 }
 export function Gate({ children }: { children: ReactNode }) {
+  const catalogue = useLocation({ select: (s) => s.pathname === '/design-system' })
   const query = useRead('state')
   const offline = useEvents(!!query.data?.signed_in)
   const client = useQueryClient()
@@ -107,6 +109,7 @@ export function Gate({ children }: { children: ReactNode }) {
       <Data query={query}>
         {(state) => {
           if (!state.signed_in) return <Login create={state.setup === 'owner'} />
+          if (catalogue && state.setup === 'done') return children
           const content = (
             <>
               <ErrorNote error={logout.error} />

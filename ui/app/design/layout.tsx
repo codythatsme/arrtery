@@ -5,6 +5,27 @@ import { Menu, Search, Sun, Moon, LogOut, Plus } from 'lucide-react'
 import { Brand, Button, IconButton, Modal, Row, Avatar, Stack, Muted, Text } from '.'
 import { NavIcon, type NavSymbol } from './navigation'
 
+export function ThemeButton() {
+  const [dark, theme] = useState(() =>
+    localStorage.getItem('theme')
+      ? localStorage.getItem('theme') === 'dark'
+      : matchMedia('(prefers-color-scheme: dark)').matches,
+  )
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  }, [dark])
+  return (
+    <IconButton
+      label={dark ? 'Use light theme' : 'Use dark theme'}
+      icon={dark ? Sun : Moon}
+      onClick={() => {
+        localStorage.setItem('theme', dark ? 'light' : 'dark')
+        theme(!dark)
+      }}
+    />
+  )
+}
+
 type Destination = NonNullable<LinkProps['to']>
 export type NavEntry = { to: Destination; label: string; icon: NavSymbol; count?: number }
 export function Frame({
@@ -25,14 +46,6 @@ export function Frame({
   const [menu, setMenu] = useState(false),
     [find, setFind] = useState(false)
   const path = useLocation({ select: (s) => s.pathname })
-  const [dark, theme] = useState(() =>
-    localStorage.getItem('theme')
-      ? localStorage.getItem('theme') === 'dark'
-      : matchMedia('(prefers-color-scheme: dark)').matches,
-  )
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-  }, [dark])
   useEffect(() => {
     setFind(false)
     setMenu(false)
@@ -117,14 +130,7 @@ export function Frame({
             {search}
           </Modal>
           <Row nowrap>
-            <IconButton
-              label={dark ? 'Use light theme' : 'Use dark theme'}
-              icon={dark ? Sun : Moon}
-              onClick={() => {
-                localStorage.setItem('theme', dark ? 'light' : 'dark')
-                theme(!dark)
-              }}
-            />
+            <ThemeButton />
             <Button variant="primary" asChild>
               <Link to="/add" aria-label="Add title">
                 <Plus />
