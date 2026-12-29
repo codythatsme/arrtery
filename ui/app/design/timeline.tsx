@@ -34,7 +34,7 @@ export function TimelineEntry({
         <time dateTime={time.toISOString()}>{time.toLocaleTimeString(undefined, { hour12: false })}</time>
         <span className="timeline-summary">
           <span className="strong">{label}</span>
-          <span className="muted">{meta}</span>
+          {meta && <span className="muted">{meta}</span>}
         </span>
         {outcome}
         <ChevronDown aria-hidden />

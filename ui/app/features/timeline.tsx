@@ -136,8 +136,12 @@ export function Timeline(target: ActivityTarget) {
             ...Object.entries(outcomes).map(([id, [name]]) => [id, name] as const),
           ]}
         />
-        <Button aria-expanded={expanded} onClick={() => show(!expanded)}>
-          {expanded ? 'Hide filters' : 'Filters'}
+        <Button
+          aria-expanded={expanded}
+          variant={expanded ? 'soft' : 'outline'}
+          onClick={() => show(!expanded)}
+        >
+          Filters
         </Button>
       </TimelineTools>
       {expanded && (
@@ -196,29 +200,25 @@ export function Timeline(target: ActivityTarget) {
           </Stack>
         </Panel>
       )}
-      <Row spread>
-        <Muted>
-          {[
-            f.source && (sources[f.source] ?? f.source),
-            f.action,
-            f.period === 'custom'
-              ? [f.from, f.to].filter(Boolean).join(' – ')
-              : f.period && periods.find(([id]) => id === f.period)?.[1],
-            ...fields.map(([key, label]) => f[key] && label + ' ' + f[key]),
-          ]
-            .filter(Boolean)
-            .join(' · ') || 'App activity and imported events'}
-        </Muted>
-        {filtered ? (
+      {filtered && (
+        <Row spread>
+          <Muted>
+            {[
+              f.source && (sources[f.source] ?? f.source),
+              f.action,
+              f.period === 'custom'
+                ? [f.from, f.to].filter(Boolean).join(' – ')
+                : f.period && periods.find(([id]) => id === f.period)?.[1],
+              ...fields.map(([key, label]) => f[key] && label + ' ' + f[key]),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Muted>
           <Button size="sm" variant="link" onClick={() => related({})}>
             Clear filters
           </Button>
-        ) : (
-          <Button asChild variant="link" size="sm">
-            <Link to="/watching">Watch history</Link>
-          </Button>
-        )}
-      </Row>
+        </Row>
+      )}
       {typeof params === 'string' ? (
         <Notice>{params}</Notice>
       ) : (
@@ -277,7 +277,6 @@ function WindowOfEvents({
           <Button variant={changed ? 'primary' : 'outline'} onClick={showLatest}>
             {changed ? 'Show new activity' : 'Back to latest'}
           </Button>
-          {before && <Button onClick={() => move(cursors.slice(0, -1))}>Newer events</Button>}
         </Row>
       )}
       <Data query={query}>
@@ -289,12 +288,8 @@ function WindowOfEvents({
                   const day = new Date(e.at * 1000)
                   const [status, tone] = outcomes[e.outcome]
                   const meta = [
-                    e.historical
-                      ? 'Imported from ' + (sources[e.source] ?? e.source)
-                      : (sources[e.source] ?? e.source),
+                    e.historical && 'Imported from ' + (sources[e.source] ?? e.source),
                     e.duration_ms != null && elapsed(e.duration_ms),
-                    e.title && 'Title #' + e.title,
-                    e.job,
                   ]
                     .filter(Boolean)
                     .join(' · ')
@@ -309,7 +304,13 @@ function WindowOfEvents({
                         at={e.at}
                         label={e.said}
                         meta={meta}
-                        outcome={<Badge tone={tone}>{status}</Badge>}
+                        outcome={
+                          e.outcome === 'failure' || e.outcome === 'pending' ? (
+                            <Badge tone={tone}>{status}</Badge>
+                          ) : (
+                            <Muted>{status}</Muted>
+                          )
+                        }
                       >
                         <EventDetails event={e} related={related} />
                       </TimelineEntry>
@@ -317,13 +318,17 @@ function WindowOfEvents({
                   )
                 })}
               </Stack>
-              <Row spread>
-                <Muted>Page {cursors.length + 1}</Muted>
-                <Row>
-                  {before && <Button onClick={() => move(cursors.slice(0, -1))}>Newer events</Button>}
-                  {page.next && <Button onClick={() => move([...cursors, page.next!])}>Older events</Button>}
+              {(before || page.next) && (
+                <Row spread>
+                  <Muted>Page {cursors.length + 1}</Muted>
+                  <Row>
+                    {before && <Button onClick={() => move(cursors.slice(0, -1))}>Newer events</Button>}
+                    {page.next && (
+                      <Button onClick={() => move([...cursors, page.next!])}>Older events</Button>
+                    )}
+                  </Row>
                 </Row>
-              </Row>
+              )}
             </Stack>
           ) : (
             <Empty title={filtered ? 'No matching activity' : 'No activity yet'}>
@@ -343,47 +348,49 @@ function WindowOfEvents({
 function EventDetails({ event: e, related }: { event: HistoryEvent; related: Change }) {
   return (
     <Stack>
-      <Row>
-        <Button asChild size="sm" variant="link">
-          <Link to="/activity" search={{ event: e.id }}>
-            Event #{e.id}
-          </Link>
-        </Button>
-        <Text>{date(e.at)}</Text>
-        <Button size="sm" variant="link" onClick={() => related({ action: e.action })}>
-          {e.action}
-        </Button>
-      </Row>
-      {e.historical && <Muted>Imported record only. No actions or alerts were triggered.</Muted>}
+      <Disclosure title="Event details" open={!e.trace && !e.title && !e.job ? true : undefined}>
+        <Row>
+          <Button asChild size="sm" variant="link">
+            <Link to="/activity" search={{ event: e.id }}>
+              Event #{e.id}
+            </Link>
+          </Button>
+          <Text>{date(e.at)}</Text>
+          <Button size="sm" variant="link" onClick={() => related({ action: e.action })}>
+            {e.action}
+          </Button>
+          {e.title && (
+            <Button variant="link" size="sm" onClick={() => related({ title: e.title! })}>
+              Title activity · #{e.title}
+            </Button>
+          )}
+          {e.trace && e.trace !== e.job && (
+            <Button variant="link" size="sm" onClick={() => related({ trace: e.trace })}>
+              Trace · {e.trace}
+            </Button>
+          )}
+          {!e.historical && e.action.startsWith('download.') && (
+            <Button variant="link" size="sm" asChild>
+              <Link to="/activity" search={{ view: 'downloads' }}>
+                View downloads
+              </Link>
+            </Button>
+          )}
+        </Row>
+        {e.historical && <Muted>Imported record only. No actions or alerts were triggered.</Muted>}
+      </Disclosure>
       {e.trace.startsWith('run:') && <Calls event={e} related={related} />}
       <Row>
         {e.title && (
-          <>
-            <Button size="sm" asChild>
-              <Link to="/title/$id" params={{ id: String(e.title) }}>
-                Open title
-              </Link>
-            </Button>
-            <Button size="sm" onClick={() => related({ title: e.title! })}>
-              Title activity
-            </Button>
-          </>
+          <Button size="sm" asChild>
+            <Link to="/title/$id" params={{ id: String(e.title) }}>
+              Open title
+            </Link>
+          </Button>
         )}
         {e.job && !e.historical && (
           <Button size="sm" onClick={() => related({ job: e.job })}>
             Job · {e.job}
-          </Button>
-        )}
-        {e.trace && e.trace !== e.job && (
-          <Button size="sm" onClick={() => related({ trace: e.trace })}>
-            Trace · {e.trace}
-          </Button>
-        )}
-        {!e.historical && e.action.startsWith('download.') && (
-          <Button size="sm" asChild>
-            <Link to="/activity" search={{ view: 'downloads' }}>
-              View downloads
-            </Link>
           </Button>
         )}
         {e.action === 'question.raised' && (
