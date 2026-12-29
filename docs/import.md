@@ -8,7 +8,7 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 
 ## Reviewing the import
 
-1. Select the original folder and enter its path on this machine under **Local folder**. Choose whether to import monitoring, upcoming releases and assigned resolutions. Choose **Skip library** to import only connections.
+1. Select the original folder and enter its path on this machine under **Local folder**. Choose whether to import monitoring, upcoming releases and assigned resolutions. Choose **Skip library** to import only naming settings or connections.
 2. Open a title to review its seasons, exceptions, missing releases and quality restrictions. Partial shows come first. For a long list, use **Filter titles** or show only titles with missing releases. Review the skipped items grouped by reason.
 3. Select each site or downloader you want. Check the account, credentials and finished folder. Enter a replacement credential for a masked key or a changed address.
 4. Choose **Apply import** and confirm. This turns on dry run and saves the approved choices together. Check the folders before continuing setup.
@@ -20,7 +20,18 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 - **Search sites** connect to each site’s own API in Prowlarr priority order. The Prowlarr key reads the preview only. For each selected site, arrtery keeps the site’s own address and key. If the key is hidden, copy it from your account at the site or turn that site off. The connections work independently of Prowlarr. Disabled, tagged, search-restricted and duplicate sites are skipped. Sites that rely on a specific adapter, custom search parameters, downloader routing or an unsupported API path are also skipped. Proxy, cookie and quota settings do not transfer. Check the selected sites in dry run before retiring Prowlarr, especially if other apps still use it.
 - **Downloaders** support SABnzbd, qBittorrent and Transmission. Matching endpoints and accounts appear once. Masked credentials must be entered again. When the downloader address changes, enter its credential again for that address. SABnzbd and qBittorrent use a separate `arrtery` category. Check the finished folder and permissions when the two machines use different paths. No queue or download history is transferred.
 - **Quality** uses the allowed items of each assigned profile. The last recognized enabled resolution is preferred, and candidates outside the allowed set are rejected. SD, 720p, 1080p and 4K work the same way. Existing files stay in place. Size comes from the library default at import. A detected unsupported rule, such as a WEB-only profile, custom format scores, language restrictions or an upgrade cutoff, pauses downloads for affected titles. Check the profile details and warnings in the preview. You can also change an individual title’s quality later. Source rankings, cutoffs, editions, custom scores and per-source size ranges are not reproduced.
-- **Other settings** such as notifications, accounts, playback history, subscriptions, blocklists, renaming, deletion, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
+- **Other settings** such as notifications, accounts, playback history, subscriptions, blocklists, deletion, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
+
+## File names
+
+Open **Preview file names and differences**. Check each proposed path and the list of supported choices. Select **Import TV naming** or **Import film naming** to use those choices for new downloads across the corresponding library, even if you skip the titles. Both options start off. Each library keeps any saved naming settings. You can edit [file names](file-names.md) after setup.
+
+The preview still reads the library before you choose what to apply. The limits are 20,000 titles and 250,000 episodes per app. Naming adds one read of `GET /api/v3/config/naming` per app, limited to 64 KiB and 1,024 bytes per format. A missing or unusable format leaves that part at the arrtery default. A failed read leaves the rest of the import available. The preview never displays the source format text.
+
+- [Sonarr naming](https://wiki.servarr.com/sonarr/settings#episode-naming) can supply series title, year, TVDB or IMDb folder ID, common season and specials folders, and standard files with `S{season:00}E{episode:00}`, optional series and episode titles and quality. Daily, anime, per-show folder choices and numeric multi-episode styles do not transfer.
+- [Radarr naming](https://wiki.servarr.com/radarr/settings#movie-naming) can supply film title, release year, TMDB or IMDb folder ID and optional quality.
+- Standard file names can use dashes, spaces or dots. Quality maps to measured resolution alone. Clean titles use arrtery’s punctuation rules. When renaming is off, the inactive file format is skipped. Arrtery still names new downloads.
+- Unsupported formats are skipped as a whole for that component. These include custom formats, release groups, editions, media details, arbitrary text and original file names. Rules for punctuation, automatic renaming and folder maintenance stay in the source app.
 
 ## Custom format scores
 
