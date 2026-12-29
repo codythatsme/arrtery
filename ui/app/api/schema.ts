@@ -954,6 +954,16 @@ export const ImportLink = z.object({
 })
 export type ImportLink = z.infer<typeof ImportLink>
 
+export const ImportNotification = z.object({
+  name: z.string(),
+  service: z.string(),
+  origin: z.string(),
+  events: z.array(z.string()),
+  needs_key: z.boolean(),
+  skipped: z.array(z.string()),
+})
+export type ImportNotification = z.infer<typeof ImportNotification>
+
 export const ImportOmission = z.object({ kind: z.string(), reason: z.string(), names: z.array(z.string()) })
 export type ImportOmission = z.infer<typeof ImportOmission>
 
@@ -966,6 +976,7 @@ export const ImportPreview = z.object({
   titles: z.array(ImportSummary),
   profiles: z.array(ImportProfile),
   links: z.array(ImportLink),
+  notifications: z.array(ImportNotification),
   omissions: z.array(ImportOmission),
   conflicts: z.number(),
 })

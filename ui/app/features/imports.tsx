@@ -160,7 +160,9 @@ export function Imports() {
   )
   const busy = restoring || !!pending || start.isPending || discard.isPending || apply.isPending
   const needsReview = plans.some((p) => !p.reviewed && heldCount(p.preview.titles, p.choice) > 0)
-  const empty = plans.some(({ choice }) => !choice.root && !choice.links.length)
+  const empty = plans.some(
+    ({ choice }) => !choice.root && !choice.links.length && !choice.notifications?.length,
+  )
   const missing = plans.some(
     ({ preview, choice }) =>
       choice.links.some((l) => (preview.links[l.index]?.needs_key || !!l.address) && !l.key) ||
@@ -489,6 +491,36 @@ function Review({
           </Stack>
         )
       })}
+      {!!p.notifications.length && (
+        <Stack gap="sm">
+          <Text strong>Notifications</Text>
+          <Muted>
+            Destinations start paused. Event choices apply to your whole library. In Settings, add missing
+            credentials, turn off Pause notifications, then test and save. Headers and message templates stay
+            in the source app.
+          </Muted>
+          {p.notifications.map((item, index) => {
+            const selected = c.notifications ?? []
+            return (
+              <Stack key={index} gap="sm">
+                <ChoiceBox
+                  label={item.name + ' · ' + item.service}
+                  checked={selected.includes(index)}
+                  onChange={(on) =>
+                    set({ notifications: on ? [...selected, index] : selected.filter((n) => n !== index) })
+                  }
+                />
+                <Text>{item.events.join(' · ')}</Text>
+                <Muted>
+                  {item.origin ||
+                    (item.needs_key ? 'Enter address and key after setup' : 'Enter address after setup')}
+                </Muted>
+                {!!item.skipped.length && <Muted>Skipped · {item.skipped.join(', ')}</Muted>}
+              </Stack>
+            )
+          })}
+        </Stack>
+      )}
       {p.omissions.map((o, i) => (
         <Disclosure title={o.reason + ' · ' + o.names.length + ' skipped'} key={i}>
           <Omissions names={o.names} />

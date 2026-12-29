@@ -36,6 +36,14 @@ class SetupSource:
             return as_json([dict(id=1, label="Rainy days" if app == "sonarr" else "Weekend"),
                             dict(id=2, label="Family" if app == "sonarr" else "family"),
                             dict(id=3, label="Unused")])
+        if path == "api/v3/notification":
+            return as_json([
+                dict(id=1, name="Projection room", implementation="Discord", tags=[], onGrab=True,
+                     onDownload=True, onHealthIssue=True, fields=[dict(name="webHookUrl", value="mock-private-path")]),
+                dict(id=2, name="Arrivals", implementation="Webhook", tags=[], onUpgrade=True, onRename=True,
+                     fields=[dict(name="method", value="POST"), dict(name="url", value=r.base, privacy="normal")]),
+                dict(id=3, name="Watch", implementation="CustomScript", tags=[], onDownload=True),
+            ])
         if path == "api/v3/downloadclient":
             return as_json([dict(name="News", implementation="Sabnzbd", enable=True, tags=[], fields=[
                 dict(name="host", value="127.0.0.1"), dict(name="port", value=int(self.mock.base.rsplit(":", 1)[1])),
