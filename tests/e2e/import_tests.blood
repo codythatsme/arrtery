@@ -17,7 +17,7 @@ fn read_setup_preview(app: str) -> Json needs { Effects } {
 }
 fn import_choice(p: Json, local: str, links: str) -> str needs { Effects } {
     let root = if local == "" { "" } else { p.text("roots/0") }
-    "{ticket: '${p.text("ticket")}', root: '$root', local: '$local', tracking: true, quality: true, upcoming: true, missing: [], paused: [], stop_future: [], relaxed: [], links: $links}"
+    "{ticket: '${p.text("ticket")}', root: '$root', local: '$local', tracking: true, quality: true, naming: false, upcoming: true, missing: [], paused: [], stop_future: [], relaxed: [], links: $links}"
 }
 
 test "import previews are private, dry run is required and individual quality survives a restart" { provide { TestEnv.Set } {
@@ -48,6 +48,7 @@ test "import previews are private, dry run is required and individual quality su
     let _ = refused(400, "POST", IMPORT_PATH, body)
     Server.restart()
     if !get("/api/dry-run").is("only") || connected().len() != 2 || titles("").len() != 5 { wrong("Import did not survive restart") }
+    if get("/api/naming") != example("naming.json", []) { wrong("Import changed file names without consent") }
     for item in movies.all("titles") {
         let movie = title(item.text("name"))
         if movie.text("quality/allowed/0") != item.text("resolution") || movie.text("monitor") != "none" { wrong("Changed resolution or requested an old film") }

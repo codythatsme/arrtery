@@ -7,6 +7,7 @@ export {
   Clock,
   Download,
   FileQuestionMark,
+  FilePenLine,
   FileVideo,
   FlaskConical,
   Folder,

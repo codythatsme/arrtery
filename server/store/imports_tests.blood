@@ -59,3 +59,18 @@ test "activity history links existing titles by catalogue identity without repla
         assert !follows_import(t)?
     } }
 }
+
+test "file naming import is independent by kind and never overwrites later local choices" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let tv = ImportedNames { series: .Some(core.SeriesNames { season: "short" }) }
+        assert import_setup([], [], [], NOW, [], tv)? == .Some(0)
+        assert import_setup([], [], [], NOW, [], tv)? == .Some(0)
+        let both = ImportedNames { series: .Some(core.SeriesNames {}), films: .Some(core.FilmNames { year: false }) }
+        assert import_setup([], [], [], NOW, [], both)? == .Some(1)
+        assert naming()?.series.season == "short" && !naming()?.films.year
+        set_naming(core.FileNaming {})?
+        assert import_setup([], [], [], NOW, [], tv)? == .Some(1)
+        assert naming()? == core.FileNaming {}
+    } }
+}

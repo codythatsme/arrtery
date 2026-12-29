@@ -60,6 +60,7 @@ class MockServer:
         self.folders = example("folders.empty.json" if fresh else "folders.json")
         self.made = {}      # folders that somebody made here, by the one they are in
         self.requests = example("requests.json")["requests"]
+        self.naming = example("naming.json")
         self.quality = example("quality.json")
         self.languages = dict(example("languages.json"), subtitles=["en"]) if fresh else example("languages.json")
         self.advanced = example("advanced.json")
@@ -328,6 +329,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 page["history"]["first"] += SINCE
             if action in ("find", "read"):
                 ticket = ask["app"]
+                if ticket == "radarr":
+                    page["naming"] = dict(films=dict(folder="tmdb", year=True, resolution=False, separator="dash"), series=None,
+                                          included=["Film folders", "Film files"], notes=["Clean titles use arrtery’s punctuation rules."])
+                if ticket == "prowlarr":
+                    page["naming"] = None
                 if action == "find":
                     page.update(addresses=["http://media.example"])
                 w.imports[ticket] = dict(page, ticket=ticket)
@@ -339,6 +345,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action == "discard":
                 w.imports.pop(ask.get("ticket"), None)
                 return self.json(dict(page, state="discarded"))
+            for choice in ask["choices"]:
+                if choice["naming"]:
+                    proposal = w.imports[choice["ticket"]]["naming"]
+                    for kind in ("series", "films"):
+                        if proposal[kind]:
+                            w.naming[kind] = proposal[kind]
             w.imports.clear()
             return self.json(dict(page, state="applied"))
         if bits == ["setup", "step"]:
@@ -361,6 +373,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 w.keys = [k for k in w.keys if str(k["id"]) != bits[1]]
                 return self.json({})
             return self.json({"keys": w.keys})
+        if bits == ["naming"]:
+            if way == "PUT":
+                w.naming = ask
+            return self.json(w.naming)
         if bits == ["advanced"]:
             if way == "PUT":
                 w.advanced = ask
