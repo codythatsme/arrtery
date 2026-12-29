@@ -87,3 +87,14 @@ pub fn history(f: HistoryFilter, most: u64) -> Vec<HistoryEvent> needs { native.
     }
     native.rows<HistoryEvent>(sql"SELECT 1 AS v, id, at, action, outcome, source, said, title, job, trace, duration_ms, external_id IS NOT NULL AS historical FROM event WHERE $fits ORDER BY at DESC, id DESC LIMIT $most")?
 }
+
+/// Keep titles searchable after removal, without storing a file or release name.
+fn title_event(mut tx: native.Tx, action: core.Action, title: u64, job: str, at: u64, pending: bool = false) needs { native.Db } fails { native.DbError } {
+    let k = action.kind()
+    let name = tx.value<str>(sql"SELECT coalesce((SELECT f.name FROM title t JOIN ${shown_facts()} WHERE t.id = $title), '')")?
+    let label = if action == .RequestCreated { if pending { "Approval needed" } else { "New request" } } else { k.label.clone() }
+    let _ = record_event(mut tx, Event {
+        at, action: k.name.clone(), outcome: if pending { "pending" } else { k.outcome.clone() }, title: .Some(title)
+        said: if name == "" { "$label · title $title" } else { "$label · $name" }, job: job.clone(), trace: job.clone()
+    })?
+}

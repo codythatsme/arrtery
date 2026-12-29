@@ -44,8 +44,10 @@ fn open_download(o: core.Download, payload: arrtery.Payload, beside: Vec<core.Do
 fn save_download(o: core.Download, news: Vec<core.News>) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let (stage, how) = stage_words(o.stage)
+        let .Some(was) = tx.first<PreviousDownload>(sql"SELECT stage, json_array_length(rest, '$$.refused') AS refused, coalesce(json_extract(rest, '$$.last_problem.cause'), '') AS trouble FROM download WHERE id = ${o.id.n} AND rev = ${o.rev}")? else { return false }
         let done = tx.run(sql"UPDATE download SET rev = rev + 1, title = ${o.title.n}, downloader = ${o.downloader.n}, source = ${o.source.n}, stage = $stage, how = $how, post = ${o.post}, season = ${o.season}, crew = ${o.group}, resolution = ${resolution_word(o.resolution)}, urgency = ${urgency_word(o.urgency)}, bytes = ${signed(o.bytes)}, made = ${signed(o.made)}, ended = ${signed(o.ended)}, rest = ${std.json.encode(download_doc(o))} WHERE id = ${o.id.n} AND rev = ${o.rev} AND stage <> 'closed'")?
         if done.changed == 0 { return false }
+        download_events(mut tx, o, was)?
         // What was in the payload is not needed any more, and it can be large.
         // When only its downloader is gone, that may be here again tomorrow.
         if !o.is_open() && (o.stage != .Closed { how: .Unplaced }) { tx.run(sql"DELETE FROM payload WHERE download = ${o.id.n}")? }
@@ -153,4 +155,23 @@ fn add_news(mut tx: native.Tx, news: Vec<core.News>) needs { native.Db } fails {
         let title: Option<u64> = if n.title is .Some(t) { .Some(t.n) } else { .None }
         tx.run(sql"INSERT INTO news(at, what, said, title, units) VALUES (${n.at}, ${what_word(n.what)}, ${n.said}, $title, ${ids_text(n.units)})")?
     }
+}
+
+/// Only transitions that survive the revision check may be announced. The downloader can report the same job
+/// hundreds of times, and a stalled import may be retried until the disk is back.
+@derive(sql.Row) struct PreviousDownload { stage: str, refused: u64, trouble: str }
+fn download_events(mut tx: native.Tx, o: core.Download, was: PreviousDownload) needs { native.Db } fails { native.DbError } {
+    let job = "download:${o.id.n}"
+    let at = std.num.max(o.made, o.looked)
+    if was.stage == "asked" && o.stage == .Held && !o.is_adopted() { title_event(mut tx, .DownloadQueued, o.title.n, job, at)? }
+    let blocked = o.stage == .Held && o.last_problem is .Some(p) && p.cause is .Storage | .Supply && was.trouble != cause_word(p.cause)
+    if o.refused.len() > was.refused || blocked { title_event(mut tx, .ImportFailed, o.title.n, job, at)? }
+    if was.stage is "leaving" | "closed" { return }
+    let how = match o.stage { .Leaving { how } => how, .Closed { how } => how, _ => return }
+    let action: core.Action = match how {
+        .Filed => .DownloadCompleted
+        .Bad { .. } | .Stalled | .Unplaced => .DownloadFailed
+        .Removed | .Beaten | .Cancelled | .Excused => .DownloadCancelled
+    }
+    title_event(mut tx, action, o.title.n, job, o.ended)?
 }

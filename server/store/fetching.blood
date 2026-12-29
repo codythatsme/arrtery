@@ -202,7 +202,8 @@ pub fn suggest(s: Suggested) -> bool needs { native.Db } fails { native.DbError 
         for r in tx.rows<SaidRow>(sql"SELECT units, resolution, answer FROM suggestion WHERE title = ${s.title.n} AND (answer IS NULL OR answer = 0)")? {
             if r.settles(s)? { return false }
         }
-        tx.run(sql"INSERT INTO suggestion(title, units, source, offer, resolution, why, made, instead) VALUES (${s.title.n}, ${ids_text(s.units)}, ${s.source.n}, ${offer_text(s.offer)}, ${resolution_word(s.resolution)}, ${s.why}, ${s.made}, ${std.json.encode(old_docs(s.instead))})")?
+        let made = tx.run(sql"INSERT INTO suggestion(title, units, source, offer, resolution, why, made, instead) VALUES (${s.title.n}, ${ids_text(s.units)}, ${s.source.n}, ${offer_text(s.offer)}, ${resolution_word(s.resolution)}, ${s.why}, ${s.made}, ${std.json.encode(old_docs(s.instead))})")?
+        title_event(mut tx, .UpgradeSuggested, s.title.n, "upgrade:${made.id}", s.made)?
         true
     }?
 }
@@ -217,6 +218,7 @@ pub fn answer_suggestion(id: u64, yes: bool, now: u64) -> Option<core.TitleId> n
     native.write { mut tx =>
         let .Some(r) = tx.first<SuggestedRow>(sql"SELECT id, title, units, source, offer, resolution, why, made, instead FROM suggestion WHERE id = $id AND answer IS NULL")? else { return .None }
         tx.run(sql"UPDATE suggestion SET answer = $yes, answered = $now WHERE id = $id")?
+        title_event(mut tx, if yes { .UpgradeAccepted } else { .UpgradeDeclined }, r.title, "upgrade:$id", now)?
         if yes { tx.run(sql"INSERT INTO pick(title, units, source, offer, instead, at) VALUES (${r.title}, ${r.units}, ${r.source}, ${r.offer}, ${r.instead}, $now)")? }
         Option.Some(core.TitleId { n: r.title })
     }?
