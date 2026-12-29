@@ -280,6 +280,21 @@ export const Outlook = z.object({
 })
 export type Outlook = z.infer<typeof Outlook>
 
+export const CleanupPlan = z.object({
+  root: z.enum(['tv', 'films']),
+  path: z.string(),
+  revision: z.number().int().nonnegative(),
+  recycle: z.boolean(),
+  purge: z.boolean(),
+  days: z.number().int().min(1).max(3650),
+  pending: z.number(),
+  retained: z.number(),
+  scheduled: z.number(),
+  problem: z.string(),
+})
+export type CleanupPlan = z.infer<typeof CleanupPlan>
+export const Cleanup = z.object({ libraries: z.array(CleanupPlan) })
+
 export const Advanced = z.object({
   avoid: z.array(z.string()),
   prefer: z.array(z.string()),

@@ -72,16 +72,17 @@ test "a film in 4k is never traded for less" { provide { TestEnv.Set } {
     assert listed(on_disk(films())) == listed([IN_4K])
 } }
 
-test "what goes is said before and after" { provide { TestEnv.Set } {
+test "removed videos exclude scanned copies even after accepting an upgrade" { provide { TestEnv.Set } {
     fetching()
     uploads_are("slow-thunder", 0, "{}")
     has_on_the_shelf([IN_720])
+    let _ = put("/api/cleanup", film_plan())
     comes_out("1080p", "NEW", "6400000000")
     let s = eventually("a suggestion", 30) { => suggestions() }
     assert s[0].show("goes | said") == "${listed([name_of(IN_720)])} | "
     let _ = post("/api/suggestions/${s[0].text("id")}", "{do: yes}")
-    let _ = eventually("the new one to be there instead", 40) { => on_disk(films()) == [IN_1080] }
-    let _ = eventually("the news to say what was deleted", 20) { => news_with("replaced and deleted “${name_of(IN_720)}”") }
+    let _ = eventually("the two copies to be there", 40) { => on_disk(films()) == [IN_1080, IN_720] }
+    let _ = eventually("the news to say what was superseded", 20) { => news_with("superseded “${name_of(IN_720)}”") }
 } }
 
 test "another copy is not a lesser one and the owner may still pick it" { provide { TestEnv.Set } {

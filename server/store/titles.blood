@@ -292,6 +292,8 @@ pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Pl
             if keep { leave_file(mut tx, f, now)? }
         }
         for p in tx.rows<PlaceRow>(sql"SELECT t.root, t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.path IS NOT NULL")? { out.push(arrtery.Place { root: p.root.clone(), path: p.path.clone() }) }
+        tx.run(sql"DELETE FROM placed_subtitle WHERE file IN (SELECT id FROM file WHERE title = ${title.n})")?
+        tx.run(sql"DELETE FROM removed_video WHERE moved = 0 AND file IN (SELECT id FROM file WHERE title = ${title.n})")?
         tx.run(sql"DELETE FROM file WHERE title = ${title.n}")?
         for id in tx.column<u64>(sql"SELECT id FROM unmatched_folder WHERE title = ${title.n}")? { tx.run(sql"UPDATE unmatched_folder SET title = NULL, asked = NULL, left = $now WHERE id = $id")? }
         for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE title = ${title.n} AND stage IN ('asked', 'held')")? {
@@ -406,22 +408,6 @@ pub fn left_folders(root: str) -> Vec<str> needs { native.Db } fails { native.Db
     for f in native.column<str>(sql"SELECT DISTINCT folder FROM unmatched_folder WHERE root = $root AND left IS NOT NULL AND instr(folder, '/') > 0")? {
         let top = f.split("/")[0].clone()
         if !out.contains(top) { out.push(top) }
-    }
-    out
-}
-/// The subtitles that can only be about this title's videos, and may go with them. Those whose name says something more
-/// are left out: they may be about another video that lies there.
-pub fn captions_of(title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbError } {
-    native.read { mut tx => captions_in(mut tx, title)? }?
-}
-fn captions_in(mut tx: native.Tx, title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbError } {
-    let out: Vec<arrtery.Place> = []
-    for root in tx.column<str>(sql"SELECT DISTINCT root FROM file WHERE title = ${title.n}")? {
-        let mine = tx.column<str>(sql"SELECT t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.root = $root AND t.path IS NOT NULL")?
-        if mine.is_empty() { continue }
-        let all = root_files(mut tx, root)?
-        all.append_move(videos_unknown(mut tx, sql"root = $root")?)
-        for c in core.captions_beside(all, mine) { if c.sure && all.any({ f => f.id == c.file && f.title == title }) { out.push(arrtery.Place { root: root.clone(), path: c.path.clone() }) } }
     }
     out
 }

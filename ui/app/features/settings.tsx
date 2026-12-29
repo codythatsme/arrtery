@@ -1,3 +1,4 @@
+import { CleanupSettings } from './cleanup'
 import { TagSettings } from './tags'
 import { Connections } from './connections'
 import {
@@ -15,6 +16,7 @@ import { useRead } from '../api/client'
 import {
   Cable,
   Folder,
+  FolderX,
   SlidersHorizontal,
   Subtitles,
   Tags,
@@ -50,6 +52,7 @@ export const settings = {
     ['tags', 'Tags', Tags, TagSettings],
     ['quality', 'Video quality', FileVideo, QualityForm],
     ['languages', 'Audio and subtitles', Subtitles, LanguageForm],
+    ['cleanup', 'Removed videos', FolderX, CleanupSettings],
     ['advanced', 'Release rules', SlidersHorizontal, Advanced],
   ],
   Access: [

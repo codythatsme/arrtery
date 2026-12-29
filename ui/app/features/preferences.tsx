@@ -330,8 +330,10 @@ export function AdvancedForm({ d }: { d: Advanced }) {
         onValue={m}
         placeholder="No limit"
       />
-      <Toggle label="Automatically replace lower quality copies" checked={replace} onChange={r} />
-      {replace && <Notice>Replaced files are permanently deleted.</Notice>}
+      <Toggle label="Automatically download better copies" checked={replace} onChange={r} />
+      {replace && (
+        <Notice>Current videos stay in the library unless you enable cleanup in Removed videos.</Notice>
+      )}
     </Form>
   )
 }
@@ -424,7 +426,7 @@ export function DryRunForm({ d }: { d: DryRun }) {
           {d.only ? (
             <Confirm
               label="Turn off dry run"
-              detail="Start downloads and file changes immediately. Replacements can permanently delete files."
+              detail="Start downloads and file changes immediately. Any scheduled permanent deletions will resume."
               run={() => action.mutateAsync({ only: false, only_new: onlyNew })}
             />
           ) : (
