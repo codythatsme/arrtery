@@ -91,9 +91,12 @@ fn problem_of(c: store.SavedConnection) -> Option<ProblemSaid> {
     match c.connection.problem { .Some(s) => .Some(problem_said(s)), .None => .None }
 }
 
-pub fn connections() -> http.Response needs { native.Db } fails { native.DbError } { 
+pub fn connections() -> http.Response needs { native.Db } fails { native.DbError } {
     let begun = store.lists_begun()?
-    answer(Connections { connections: store.connections()?.map({ c => said(c, begun) }) })
+    let saved = store.connections()?
+    let visible = Connections { connections: saved.map({ c => said(c, begun) }) }
+    let stamp = connection_stamp(console.json(visible),saved)?
+    answer(visible).with_added_header(REVISION,stamp)
 }
 
 fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { native.DbError } {

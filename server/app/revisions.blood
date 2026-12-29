@@ -48,9 +48,9 @@ fn canonical(v: std.json.Value) -> str {
 
 /// The client never learns a hash of just a secret. Use the server's private
 /// keying material and include all entered values, even masked credentials.
-fn connection_stamp(data: std.json.Value) -> str needs { native.Db } fails { native.DbError } {
+fn connection_stamp(data: std.json.Value, records: Vec<store.SavedConnection>) -> str needs { native.Db } fails { native.DbError } {
     let form = ""
-    for saved in store.connections()? {
+    for saved in records {
         let c = saved.connection
         form.push("${c.id.n}:${std.json.encode(c.part)}:${std.json.encode(c.name)}:${canonical(console.json(saved.settings))}\n")
     }
@@ -79,7 +79,7 @@ fn title_stamp(data: std.json.Value) -> str {
 fn form_stamp(key: str, data: std.json.Value) -> str needs { native.Db } fails { native.DbError } {
     if key == "" || data.is_null() { return "" }
     let state = match key {
-        "connections" => connection_stamp(data)?
+        "connections" => return connection_stamp(data,store.connections()?)?
         "titles/:id" => title_stamp(data)
         "quality" => console.select(data, ["tv","films","exclude","holds"]).encode()
         "tags" => console.array(console.rows(console.at(data,"tags")).map({ t => console.select(t, ["id","name"]) })).encode()
@@ -89,23 +89,48 @@ fn form_stamp(key: str, data: std.json.Value) -> str needs { native.Db } fails {
     console.digest("$key\n$state")
 }
 
-fn write_key(operation: str, id: str) -> str {
-    if operation.starts_with("GET ") || operation == "POST connections/try" { return "" }
-    let key = editable_form(operation)
-    if key != "" { return if key.contains(":id") { "$key/$id" } else { key } }
+/// Reserve every form this operation can replace, atomically. Distinct
+/// titles can be edited at once. An add by catalogue ID can affect an
+/// existing title, and an import can replace several settings together.
+fn write_keys(operation: str, id: str, req: http.Request) -> Vec<str> {
+    if operation == "" || operation.starts_with("GET ") || operation == "POST connections/try" { return [] }
     match operation {
-        "POST keys" | "DELETE keys/:id" | "PUT owner" => "keys"
-        "POST setup/step" | "POST setup/import" => "setup"
-        "POST titles" => "titles"
-        "POST updates" => "updates"
-        _ => if operation != "" { "$operation/$id" } else { "" }
+        "POST keys" | "DELETE keys/:id" => return ["keys"]
+        "PUT owner" => return ["keys","connections"]
+        "POST setup/step" => return ["setup"]
+        "POST setup/import" => {
+            let body = std.json.decode_value_bytes(req.body_bytes(),24) ?? .Null
+            if console.text(body,"action") == "apply" { return ["setup","dry-run","folders","connections","quality","tags","titles"] }
+            return ["setup"]
+        }
+        "POST titles" | "POST recognition/:id" => return ["titles"]
+        "POST updates" => return ["updates"]
+        "POST tags" => return ["tags"]
+        "PUT tags/:id" | "DELETE tags/:id" => return ["tags","titles"]
+        "PUT requesters/:id" | "POST requests/:id" => return ["requesters","titles"]
+        "PUT titles/:id/tags" => return ["title/$id","tags"]
+        "PUT folders" | "PUT quality" | "PUT languages" => return [editable_form(operation),"titles"]
+        _ => {}
     }
+    let key = editable_form(operation)
+    if key == "titles/:id" { return ["title/$id"] }
+    if key != "" { return [key] }
+    ["$operation/$id"]
 }
 
 fn attach_stamp(move r: http.Response, operation: str, target: str, here: ServerContext) -> http.Response needs { Forms } fails { native.DbError, ApiError } {
     let key = editable_form(operation)
-    if key == "" || operation == "DELETE titles/:id" { return r }
-    let data = if operation.starts_with("GET ") || operation == "PUT $key" { answer_value(r) } else { form_now(key, target, here)? }
+    if key == "" || (operation is "DELETE titles/:id" | "GET connections") { return r }
+    let data = if operation.starts_with("GET ") || operation == "PUT $key" { answer_value(r) } else {
+        form_now(key,target,here) catch {
+            // Returning its last folder to recognition can remove the title.
+            ApiError { status, code, said, field } => {
+                if operation == "POST titles/:id/not-it" && status == 404 { return r }
+                fail ApiError { status, code, said, field }
+            }
+            _ => ?
+        }
+    }
     let revision = form_stamp(key, data)?
     if revision.is_empty() { return r }
     (move r).with_added_header(REVISION, revision)

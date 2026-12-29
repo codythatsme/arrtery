@@ -73,8 +73,32 @@ fn can_review(p: Proposal, caller: Caller) fails { ApiError } {
     if !console.unique_keys(p.input) || (!p.input.is_null() && !p.input.is_object()) { fail bad("input", "Use one JSON object with unique keys.") }
 }
 
-fn inspect_change(p: Proposal, caller: Caller, here: ServerContext, expected: str) -> Inspected needs { ReviewServices } fails { native.DbError, ApiError } {
+/// A preview must give the same refusal as the eventual action, without
+/// logging a refused write. The handlers still check again at the effect.
+fn dry_operation(p: Proposal) -> str {
+    let action = console.text(p.input,"do")
+    match p.operation {
+        "DELETE titles/:id" => if p.choice == "delete" { "delete_files" } else { "" }
+        "POST downloads" => "download"
+        "POST units/:id/another" => "replace_copy"
+        "DELETE downloads/:id" => "cancel_download"
+        "POST untracked-downloads/:id" => if action == "file" { "file_download" } else { "" }
+        "POST suggestions/:id" => if action == "yes" { "accept_upgrade" } else { "" }
+        "POST units/:id/subtitles" => "request_subtitles"
+        "POST tracks/:id" => "remove_subtitles"
+        _ => ""
+    }
+}
+
+fn inspect_change(p: Proposal, caller: Caller, here: ServerContext, expected: str, applying: bool) -> Inspected needs { ReviewServices } fails { native.DbError, ApiError } {
     can_review(p, caller)?
+    if DryRun.only() {
+        let blocked = dry_operation(p)
+        if blocked != "" {
+            if applying { may_act(blocked)? }
+            fail dry_refusal()
+        }
+    }
     let form = editable_form(p.operation)
     let before = form_now(form, p.target, here)?
     let revision = form_stamp(form, before)?
@@ -95,7 +119,7 @@ fn inspect_change(p: Proposal, caller: Caller, here: ServerContext, expected: st
 fn preview(req: http.Request, caller: Caller, here: ServerContext) -> http.Response needs { ReviewServices } fails { native.DbError, ApiError } {
     let proposal = body_of<Proposal>(req)?
     proposal.input = public_input(proposal.operation, proposal.input)
-    let checked = inspect_change(proposal, caller, here, req.header(REVISION) ?? "")?
+    let checked = inspect_change(proposal, caller, here, req.header(REVISION) ?? "", false)?
     if checked.required { checked.impact.review = .Some(receipt(caller, checked.binding, .None)?) }
     let result = answer(checked.impact)
     if checked.revision == "" { return result }
@@ -115,7 +139,7 @@ fn check_change(req: http.Request, op: str, target: str, caller: Caller, here: S
     let choice = if op == "DELETE titles/:id" { asked_in(req)?.lookup("files") ?? "keep" }
         else if op == "DELETE downloads/:id" { asked_in(req)?.lookup("then") ?? "next" } else { "" }
     let proposal = Proposal { operation: op.clone(), target: target.clone(), choice, input: public_input(op, value) }
-    let checked = inspect_change(proposal, caller, here, expected)?
+    let checked = inspect_change(proposal, caller, here, expected, true)?
     let reference = req.header(REVIEW) ?? ""
     if reference != "" {
         if !Edits.consume(reference, caller.who, checked.binding, Now.running()) { fail stale_review() }
