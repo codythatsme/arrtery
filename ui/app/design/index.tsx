@@ -1,3 +1,4 @@
+import { Print, type Illustration } from './illustrations'
 import { useEffect, useState, useId, type ReactNode, type ComponentProps, type ReactElement } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Switch from '@radix-ui/react-switch'
@@ -511,28 +512,24 @@ export function Poster({
   )
 }
 export function Metric({
-  icon: Icon,
+  subject,
   label,
   value,
   detail,
-  tone = 'brand',
 }: {
-  icon: LucideIcon
+  subject: Illustration
   label: string
   value: string
   detail: string
-  tone?: Tone
 }) {
   return (
     <div className="metric">
-      <span className={'swatch ' + tone}>
-        <Icon />
-      </span>
       <div>
         <Muted>{label}</Muted>
         <strong>{value}</strong>
         <Muted>{detail}</Muted>
       </div>
+      <Print subject={subject} />
     </div>
   )
 }

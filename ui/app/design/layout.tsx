@@ -1,11 +1,12 @@
 import { useState, useEffect, type ReactNode } from 'react'
 import tmdb from '../assets/tmdb.svg?url'
 import { Link, useLocation, type LinkProps } from '@tanstack/react-router'
-import { Menu, Search, Sun, Moon, LogOut, Plus, type LucideIcon } from 'lucide-react'
-import { Brand, Button, IconButton, Modal, Row, Avatar, Stack, Muted, Text, Badge } from '.'
+import { Menu, Search, Sun, Moon, LogOut, Plus } from 'lucide-react'
+import { Brand, Button, IconButton, Modal, Row, Avatar, Stack, Muted, Text } from '.'
+import { NavIcon, type NavSymbol } from './navigation'
 
 type Destination = NonNullable<LinkProps['to']>
-export type NavEntry = { to: Destination; label: string; icon: LucideIcon; count?: number }
+export type NavEntry = { to: Destination; label: string; icon: NavSymbol; count?: number }
 export function Frame({
   groups,
   owner,
@@ -52,11 +53,11 @@ export function Frame({
       {Object.entries(groups).map(([group, links]) => (
         <div key={group} className="group">
           <span>{group}</span>
-          {links.map(({ to, icon: Icon, label, count }) => (
+          {links.map(({ to, icon, label, count }) => (
             <Link key={label} to={to} activeOptions={{ exact: to === '/' }} onClick={() => setMenu(false)}>
-              <Icon />
+              <NavIcon name={icon} />
               {label}
-              {!!count && <Badge>{count}</Badge>}
+              {!!count && <span className="nav-count">{count}</span>}
             </Link>
           ))}
         </div>

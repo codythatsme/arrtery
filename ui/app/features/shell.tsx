@@ -1,16 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import {
-  BookOpen,
-  LayoutDashboard,
-  Inbox,
-  MonitorPlay,
-  Settings,
-  Activity,
-  HeartPulse,
-  ScanSearch,
-  MessageCircleQuestion,
-  LogOut,
-} from '../design/icons'
+import { LogOut } from '../design/icons'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Data,
@@ -77,24 +66,24 @@ function Shell({ state, children, logout }: { state: ServerState; children: Reac
       search={<SearchTitles />}
       groups={{
         Browse: [
-          { to: '/', label: 'Overview', icon: LayoutDashboard },
-          { to: '/library', label: 'Library', icon: BookOpen },
-          { to: '/watching', label: 'Watch history', icon: MonitorPlay },
+          { to: '/', label: 'Overview', icon: 'overview' },
+          { to: '/library', label: 'Library', icon: 'library' },
+          { to: '/watching', label: 'Watch history', icon: 'watching' },
         ],
         Manage: [
-          { to: '/activity', label: 'Activity', icon: Activity, count: downloads.data?.now.length },
-          { to: '/requests', label: 'Requests', icon: Inbox, count: requests.data?.requests.length },
+          { to: '/activity', label: 'Activity', icon: 'activity', count: downloads.data?.now.length },
+          { to: '/requests', label: 'Requests', icon: 'requests', count: requests.data?.requests.length },
           {
             to: '/questions',
             label: 'Questions',
-            icon: MessageCircleQuestion,
+            icon: 'questions',
             count: questions.data?.questions.length,
           },
-          { to: '/recognition', label: 'Recognition', icon: ScanSearch, count: scan.data?.titles },
+          { to: '/recognition', label: 'Recognition', icon: 'recognition', count: scan.data?.titles },
         ],
         System: [
-          { to: '/health', label: 'Health', icon: HeartPulse },
-          { to: '/settings', label: 'Settings', icon: Settings },
+          { to: '/health', label: 'Health', icon: 'health' },
+          { to: '/settings', label: 'Settings', icon: 'settings' },
         ],
       }}
     >
