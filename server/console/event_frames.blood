@@ -1,0 +1,52 @@
+/// Keep a partial line as bytes, including a possibly split UTF-8 character.
+/// A disconnect drops the incomplete event with the rest of the connection.
+namespace console
+
+struct Frames { activity: u64 = 0, line: Vec<u8> = [], kind: str = "", data: str = "", size: u64 = 0 }
+
+fn finish_frame(mut f: Frames, mut found: Vec<std.json.Value>) fails { Failure } {
+    if f.kind is "changed" | "playing" && f.data != "" {
+        let data = std.json.Value.parse(f.data) ?? { fail malformed() }
+        let key = if f.kind == "changed" { "what" } else { "playbacks" }
+        if !at(data,key).is_array() || !unique_keys(data) { fail malformed() }
+        found.push(object([("type",string(f.kind)),("data",select(data,[key]))]))
+    }
+    f.kind = ""
+    f.data = ""
+    f.size = 0
+}
+
+fn Frames.accept(mut f: Frames, bytes: [u8]) -> Vec<std.json.Value> fails { Failure } {
+    let found: Vec<std.json.Value> = []
+    for b in bytes {
+        f.size += 1
+        if f.size > 1_048_576 { fail problem("unexpected","Event too large. Refresh with a new snapshot.") }
+        if b != 10 {
+            if b != 13 { f.line.push(b) }
+            continue
+        }
+        if f.line.is_empty() { finish_frame(mut f,mut found)?; continue }
+        let line = std.text.from_utf8(f.line) ?? { fail malformed() }
+        f.line.clear()
+        let field = std.text.split_once(line,":") ?? continue
+        let value = if field.after.starts_with(" ") { arrtery.cut(field.after,1,field.after.len()) } else { field.after.clone() }
+        if field.before == "event" { f.kind = value }
+        else if field.before == "data" {
+            if f.data != "" { f.data.push("\n") }
+            f.data.push(value)
+        }
+    }
+    found
+}
+
+fn related_event(c: Call, e: std.json.Value) -> bool {
+    if text(e,"type") != "changed" { return false }
+    let key = match c.leaf.path {
+        "search" => "find"
+        "recognition show" => "recognition"
+        "downloads offers" => "offers:${c.word("unit")}"
+        "subtitles list" => "subtitles:${c.word("unit")}"
+        _ => "updates"
+    }
+    rows(at(at(e,"data"),"what")).any({ v => value_text(v) == key })
+}

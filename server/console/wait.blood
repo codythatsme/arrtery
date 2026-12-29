@@ -37,13 +37,39 @@ fn delayed(e: Failure) -> bool {
 }
 
 fn observed_read(c: Call, client: Client, first: Reply, path: str) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+    if !keep_waiting(c,first.data)? { return first.clone() }
+    // An event can close the wait early. A bounded re-read also covers a
+    // change between the first answer and subscription, or a server restart.
     let latest = first.clone()
+    let stream = subscribe(client,client.remaining())?
+    defer native.close_stream(move stream)
+    let frames = Frames {}
+    let connected = false
+    let ended = false
     let delay = 200u64
+    let retry = false
     while keep_waiting(c,latest.data)? {
-        pause(client,delay,latest.data)?
+        let budget = client.remaining()
+        if budget == 0 { fail timed_out(latest.data) }
+        let until = now_ms() + std.num.min(delay,budget)
+        while !ended && !retry {
+            let now = now_ms()
+            if now >= until { break }
+            let notice = read_events(client,mut stream,mut frames,until-now,mut connected,mut ended) catch { e => {
+                if e.status == 401 || e.status == 403 { fail e }
+                ended = true
+                break
+            } }
+            if notice.any({ event => related_event(c,event) }) { break }
+        }
+        let now = now_ms()
+        if (ended || retry) && now < until { pause(client,until-now,latest.data)? }
+        if client.remaining() == 0 { fail timed_out(latest.data) }
+        retry = false
         delay = std.num.min(2_000,delay*2)
         let fresh = exchange(client,Wire { path:path.clone() }) catch { e => {
             if !delayed(e) { fail e }
+            retry = true
             if e.retry is .Some(s) { delay = std.num.max(delay,std.num.min(s,86_400)*1000) }
             continue
         } }
