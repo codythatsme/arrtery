@@ -1,0 +1,41 @@
+/// A single live GET. The linear handle never escapes its owner and each
+/// read releases the bytes it copied before asking for more.
+namespace native
+
+pub linear struct Stream { priv h: u64, priv pause: u64, priv status: u32, priv closed: bool }
+
+pub fn open_stream(reach: Reach, url: str, headers: Vec<arrtery.Pair>, wait_ms: u64) -> Stream needs { C } fails { arrtery.Problem } {
+    let ask = arrtery.WebRequest {
+        method:"GET",url:url.clone(),headers:headers.clone(),body:[],wait_ms,
+        redirects:false, changes:false, most:1_048_576
+    }
+    Stream { h:begin_web(reach,"",ask,2_000_000_000)?,pause:1,status:0,closed:false }
+}
+
+pub fn close_stream(move s: Stream) needs { C } {
+    let Stream { h, .. } = move s
+    C.web_free(h)
+}
+
+pub struct Chunk { response: arrtery.WebResponse, ended: bool }
+
+pub fn Stream.read(mut s: Stream, millis: u64) -> Chunk needs { C, std.sys.Clock, std.sys.Poll } fails { arrtery.Problem } {
+    if s.closed { fail unusable("Stream closed") }
+    let h = s.h
+    let headers: Vec<arrtery.Pair> = []
+    let end = std.sys.Clock.now() + std.num.min(1000,millis) * 1_000_000
+    loop {
+        s.closed = C.web_step(h).to_i64() != NOT_YET
+        if s.status == 0 {
+            s.status = C.web_live_status(h).to_u32()
+            if s.status != 0 { headers = read_headers(std.text.from_utf8_lossy(part(h,0))) }
+        }
+        let none: Vec<u8> = []
+        let now = std.sys.Clock.now()
+        if s.closed || !headers.is_empty() || C.web_part(h,1,mut none) > 0 || now >= end { break }
+        wait_for_web(h,mut s.pause,end-now)?
+    }
+    let body = part(h,1)
+    C.web_drain(h)
+    Chunk { response:arrtery.WebResponse { status:s.status,headers,body },ended:s.closed }
+}

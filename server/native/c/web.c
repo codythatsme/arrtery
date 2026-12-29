@@ -622,6 +622,19 @@ int64_t nwb_rest_ms(uint64_t h) {
     return ms;
 }
 
+/* A stream can be inspected between steps. Expose only complete response
+   headers and let the caller recycle the bounded body buffer after a copy. */
+int32_t nwb_live_status(uint64_t h) {
+    request *r = R(h);
+    if (!r->on.easy) return (int32_t)r->of.status;
+    pile *p = &r->of.head;
+    if (p->len < 4 || memcmp(p->p + p->len - 4, "\r\n\r\n", 4)) return 0;
+    long code = 0;
+    curl_easy_getinfo(r->on.easy, CURLINFO_RESPONSE_CODE, &code);
+    return code < 200 ? 0 : (int32_t)code;
+}
+void nwb_drain(uint64_t h) { A(h)->body.len = 0; }
+
 int32_t nwb_sent(uint64_t h) { return A(h)->sent > 0; }
 int32_t nwb_why(uint64_t h) { return A(h)->why; }
 int32_t nwb_code(uint64_t h) { return A(h)->code; }
