@@ -15,6 +15,8 @@ Open an issue and say what you would like to *do*, before how it should look. Tw
 - **Simple first.** Somebody who has never run a server has to get along. What only some people need goes behind *More*, and nothing is asked that a good default could answer.
 - **At the edges, extensions.** A new site, client or service is an [extension](docs/extensions.md) and changes nothing else.
 
+When proposing a feature, describe how an agent would discover it, use it and check the result. The [CLI proposal](docs/cli.md) maps those steps to the same actions people have in the app.
+
 ## One command
 
 You need macOS 15 or newer on Apple silicon, or Linux, with Python 3.11 or newer, Node 22.18 or newer, and clang 16 or newer.
