@@ -106,10 +106,10 @@ test "what came from a site is looked at before it is believed" { provide { Test
     let _ = known()
     let _ = subtitle_site()
     comes(SLOW, ["$SLOW 1080p.de.srt"])
-    let _ = eventually("the page to say that none of the four was any good", 20) { => film_file("Copperwing").rows("lacks", "said").filter({ s => s.contains("Rejected from") }).len() == 4 }
+    let _ = eventually("the page to say that none of the four was any good", 20) { => film_file("Copperwing").rows("lacks", "said").filter({ s => s.contains(" rejected · ") }).len() == 4 }
     for (name, language, why) in [
-        ("Copperwing", "nl", "Language is Spanish"), ("Copperwing", "es", "End after "), ("Copperwing", "de", "Only advertisements"), ("Copperwing", "fr", "did not send subtitles"),
-        ("Slow Thunder", "nl", "longer than yours"), ("Slow Thunder", "es", "Split in two parts"), ("Slow Thunder", "fr", "no longer has these"),
+        ("Copperwing", "nl", "Language is Spanish"), ("Copperwing", "es", "Subtitles end after "), ("Copperwing", "de", "Only advertisements"), ("Copperwing", "fr", "did not send subtitles"),
+        ("Slow Thunder", "nl", "longer than the video"), ("Slow Thunder", "es", "Split in two parts"), ("Slow Thunder", "fr", "no longer has these"),
     ] {
         let said = eventually("a word about $language of $name", 20) { => why_none(name, language) }
         if !said.contains(why) { wrong("of $language for $name it says \"$said\", and not \"$why\"") }
@@ -133,7 +133,7 @@ test "when somebody has uploaded some at last" { provide { TestEnv.Set } {
     everybody_reads("nl")
     let _ = known()
     let _ = subtitle_site()
-    let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "nl") == "None at OpenSubtitles yet" }
+    let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "nl") == "No subtitles found on OpenSubtitles" }
     // It was here before arrtery, so it can wait for a week. A film that came tonight cannot.
     assert film_file("Copperwing").num("lacks/0/next_try") > mock_now() + 6 * 86_400
     let _ = mock_set("subtitles", "{all: 1, trouble: fine}")
@@ -311,7 +311,7 @@ test "what another language would mean" { provide { TestEnv.Set } {
     let o = get("/api/languages/outlook?subtitles=nl")
     assert o.num("per_day") == 20
     // Some sixty films at fifteen a day, because five are kept for what comes tonight.
-    assert o.text("said").starts_with("about 5 days at 20 a day")
+    assert o.text("said").starts_with("Subtitle downloads · about 5 days (daily limit 20)")
     // Only for what is new: then what is here is left alone, and says so.
     let _ = put("/api/languages", "{subtitles: [nl], sound: null, only_new: true}")
     let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "nl").contains("Not searched, older file") }
@@ -464,7 +464,7 @@ test "a film that came a moment ago and another copy of it" { provide { TestEnv.
     // The site knows this very file, whatever it is called.
     let u = unit(id, "").num("id")
     let _ = eventually("the list", 20) { => get("/api/units/$u/subtitles?language=nl").all("found") }
-    assert get("/api/units/$u/subtitles?language=nl").at("found/0").show("verdict | said") == "here | For this exact file"
+    assert get("/api/units/$u/subtitles?language=nl").at("found/0").show("verdict | said") == "here | Exact file match"
     assert fetched() == 1
     // Another copy that runs just as long is cut alike, so what was made for the first one goes with it.
     posts_of("copperwing", "{words: repack, sites: newznab}")
@@ -490,7 +490,7 @@ test "nobody has any subtitles yet on the first evening" { provide { TestEnv.Set
     let _ = ready(id, "")
     let _ = eventually("a first look", 90) { => unit(id, "").is("file/lacks/0/next_try") }
     let x = unit(id, "").at("file/lacks/0")
-    assert x.text("said") == "None at OpenSubtitles yet"
+    assert x.text("said") == "No subtitles found on OpenSubtitles"
     // Somebody is making them just now, so it is worth looking again tonight.
     assert x.num("next_try") < mock_now() + 2 * 3600
     spoil("copperwing", "nl", "fine")
