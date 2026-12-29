@@ -1,0 +1,82 @@
+namespace console
+
+fn check_sources(c: Call) fails { Failure } {
+    if c.has("key-fd") && c.has("key-file") { fail usage("Choose one API key source.") }
+    if c.has("confirm") && c.has("preview") { fail usage("Replace --preview with --confirm REVIEW after checking the effects.") }
+    if c.has("confirm") && !c.leaf.common.contains("review") { fail usage("This command takes no review.") }
+    if c.word("out") == "-" && (c.on("json") || !(c.leaf.path is "titles poster" | "licences")) {
+        fail usage("Choose a new file. Standard output is reserved for results.")
+    }
+    if c.word("url-out") == "-" { fail usage("Choose a private file for the sign-in link.") }
+    let used: Vec<u64> = []
+    if c.word("input") == "-" { used.push(0) }
+    for f in c.leaf.options {
+        if !c.has(f.name) || f.kind != "fd" { continue }
+        let n = c.num(f.name)
+        if n == 1 || n == 2 || n > 2_147_483_647 || (n == 0 && f.name == "out-fd") || used.contains(n) {
+            fail invalid(f.name, "Use a separate inherited descriptor for each input or output. Use 0 only for standard input.")
+        }
+        used.push(n)
+    }
+    let names: Vec<str> = []
+    for b in rows(c.get("secret-fd")) {
+        let pair = std.text.split_once(value_text(b), "=") ?? { fail usage("Use --secret-fd FIELD=N.") }
+        let n = std.num.parse_u64(pair.after) ?? { fail usage("Invalid descriptor.") }
+        if n == 1 || n == 2 || n > 2_147_483_647 || used.contains(n) || names.contains(pair.before) {
+            fail usage("Use one field and a separate inherited descriptor per secret.")
+        }
+        used.push(n)
+        names.push(pair.before.clone())
+    }
+}
+
+fn validate(c: Call) fails { Failure } {
+    let d = c.leaf
+    let path = d.path
+    let bulk = c.has("all") && d.input_kind == "matches"
+    for f in d.args {
+        if f.required && !c.has(f.name) { fail invalid(f.name, "Missing ${f.value}. Try arrtery $path --help.") }
+    }
+    for f in d.options {
+        if f.required && !c.has(f.name) && !bulk { fail invalid(f.name, "Missing --${f.name}. Try arrtery $path --help.") }
+    }
+    for rule in d.only {
+        let names = rule.split(" ")
+        if names.filter({ k => c.has(k) }).len() > 1 { fail usage("Do not combine ${std.text.join(names, " and ")}.") }
+    }
+    if !bulk {
+        for rule in d.one {
+            let names = rule.split(" ")
+            if names.filter({ k => c.has(k) }).len() != 1 { fail usage("Choose exactly one of ${std.text.join(names, ", ")}.") }
+        }
+    }
+    if path.starts_with("settings ") && path.ends_with(" set") && !d.args.any({ f => c.has(f.name) }) && !d.options.any({ f => !f.control && c.has(f.name) }) {
+        fail usage("Choose at least one field to change. Try arrtery $path --help.")
+    }
+    if c.on("foreign-only") && !c.has("language") { fail usage("--foreign-only requires --language.") }
+    if c.has("ids") && d.route != "POST connections/order" && c.get("ids").len() > 10 { fail usage("Use at most ten catalogue identities.") }
+    if path is "titles monitor" | "titles add" {
+        let mode = c.word("monitor")
+        if (mode == "season" && !c.has("season")) || (mode == "unit" && !c.has("unit")) ||
+            (c.has("season") && !(mode is "season" | "none")) || (c.has("unit") && !(mode is "unit" | "none")) {
+            fail usage("Choose the season or unit for this monitoring mode. Only none allows an optional selector.")
+        }
+        if c.has("resolution") != c.has("size") { fail usage("Choose --resolution and --size together.") }
+    }
+    if path == "titles tags" {
+        let n = c.get("create").len() + c.get("tag").len()
+        if (n == 0 && !c.on("clear")) || n > 256 { fail usage("Choose 1–256 tags or --clear.") }
+    }
+    if path == "settings theme set" && c.word("theme") == "inherit" && !c.has("browser") { fail usage("Only a browser can inherit a theme.") }
+    if path == "setup import apply" && !c.has("choices") { fail usage("Use --input FILE with the choices from setup import draft.") }
+    if path == "connections test" && c.has("choice") && !c.has("sign-in") { fail usage("--choice requires --sign-in REF.") }
+    if path == "questions answer" {
+        if (c.word("choice") == "match") != c.has("unit") { fail usage("Provide one or more --unit IDs only when matching.") }
+        if c.word("choice") != "unlock" && c.has("password-fd") { fail usage("Use --password-fd only when unlocking.") }
+    }
+    if path == "settings folders set" {
+        for k in rows(c.get("clear")) {
+            if c.has(value_text(k)) { fail usage("Do not set and clear the same folder.") }
+        }
+    }
+}
