@@ -44,7 +44,7 @@ test "Gotify gets its key in a header, and an empty message says at least its su
     }
 }
 test "a program of one's own gets everything as it is" {
-    assert told(config([("address", "http://192.0.2.7:9000/films")]), note(), post("http://192.0.2.7:9000/films", "{\"from\":\"arrtery\",\"subject\":\"Marrow & <Tin>\",\"words\":\"It can be \\\"watched\\\".\",\"weight\":\"urgent\",\"link\":\"http://192.0.2.10:4747/titles/12\"}", 204, "")) == ""
+    assert told(config([("address", "http://192.0.2.7:9000/films")]), note(), post("http://192.0.2.7:9000/films", "{\"v\":1,\"from\":\"arrtery\",\"event\":\"test\",\"id\":\"\",\"subject\":\"Marrow & <Tin>\",\"words\":\"It can be \\\"watched\\\".\",\"weight\":\"urgent\",\"link\":\"http://192.0.2.10:4747/titles/12\",\"events\":[]}", 204, "")) == ""
 }
 
 fn refused_with(status: u32, answer: str) -> str { told(config([("address", "https://discord.example/api/webhooks/1/s3cret")]), note(), arrtery.Exchange { method: "POST", url: "https://discord.example/api/webhooks/1/s3cret?wait=true", status, answer: std.bytes.of_str(answer) }) }
@@ -67,4 +67,26 @@ test "a long story is cut before anybody refuses it" {
     let n = 0u64
     for _ in cut(std.text.repeat("é", 5_000), 4_000).chars() { n += 1 }
     assert n == 4_000
+}
+
+test "custom HTTP notification templates escape once and requests do not follow redirects" {
+    let k = config([("address", "https://relay.example/inbox"), ("kind", "other"), ("headers", r#"{"X-Room":"green","Authorization":"Bearer invented"}"#), ("body", r#"{"text":"{{title}} / {{event}}","data":{"click":"{{link}}"},"urgent":false}"#)])
+    let message = arrtery.Message { subject: "\"{{link}}\n\\", delivery: "delivery-8", ..note() }
+    let req = prepare(k, message)?
+    assert !req.redirects && req.wait_ms == 15_000 && req.headers.contains(pair("X-Room", "green")) && req.headers.contains(pair("Idempotency-Key", "delivery-8"))
+    let data = std.json.decode_bytes<std.json.Value>(req.body)?
+    assert data.get_view("text") is .Some(v) && v.as_str() == .Some("${message.subject} / test")
+    assert data.get_view("urgent") is .Some(v) && v.as_bool() == .Some(false)
+    assert refused_with(307, "").contains("final address")
+}
+test "custom HTTP notification validation refuses unsafe headers, addresses and placeholders" {
+    for h in [r#"{"host":"other.example"}"#, r#"{"Connection":"keep-alive"}"#, r#"{"X":"a\r\nHost: b"}"#, r#"{"X":"one","x":"two"}"#, r#"{"Content-Length":"5"}"#, r#"{"Authorization":"abc"}"#, r#"{"bad name":"a"}"#] {
+        assert (try validate(config([("address", "https://relay.example/"), ("key", "demo"), ("headers", h.clone())]).settings)) is .Err(_)
+    }
+    for address in ["https://u:p@relay.example", "file:///tmp/test", "https://", "https://relay.example/#x", "https://relay.example\nx"] {
+        assert (try validate(config([("address", address.clone())]).settings)) is .Err(_)
+    }
+    for body in ["[]", "bad", r#"{"text":"{{titel}}"}"#, r#"{"text":"{{title}"}"#] {
+        assert (try render(body, note())) is .Err(_)
+    }
 }

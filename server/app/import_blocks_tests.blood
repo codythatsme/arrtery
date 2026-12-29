@@ -1,0 +1,68 @@
+namespace app
+
+fn block_movie() -> Imported fails { std.json.Bad, ApiError } {
+    let data = Imported { preview: ImportPreview { roots: ["/films"] } }
+    let title = std.json.decode<std.json.Value>(r#"{"id":7,"title":"One Light","tmdbId":8,"year":2024,"rootFolderPath":"/films"}"#)?
+    data.add_title(title, [], [], .Film, 1, "", Map.new())?
+    data
+}
+
+test "release blocklist validates episode references without expanding a pack into a series rule" {
+    let x = BlockIndex {}
+    x.index_episodes(1, std.json.decode<Vec<std.json.Value>>(r#"[{"id":4,"seasonNumber":1,"episodeNumber":5},{"id":7,"seasonNumber":1,"episodeNumber":6}]"#)?)
+    let v = std.json.decode<std.json.Value>(r#"{"episodeIds":[4,7]}"#)?
+    assert x.fits_episodes(1, v, parse.read("Low.Water.S01E05E06.720p.WEB-LANE"))
+    assert x.fits_episodes(1, v, parse.read("Low.Water.S01.720p.WEB-LANE"))
+    assert !x.fits_episodes(1, v, parse.read("Low.Water.S02.720p.WEB-LANE"))
+    assert !x.fits_episodes(2, v, parse.read("Low.Water.S01.720p.WEB-LANE"))
+    assert !x.fits_episodes(1, v, parse.read("Low.Water.S01E05.720p.WEB-LANE"))
+}
+
+test "release blocklist excludes ambiguous identities, links and credentials and preserves protocol scope" {
+    let data = block_movie()?
+    let x = BlockIndex {}
+    x.index_titles(data)
+    let s = SourceApp { app: "radarr", address: "http://films.example", key: "mock-input" }
+    let text = r#"{"movieId":7,"movie":{"tmdbId":8},"sourceTitle":"One.Light.2024.1080p.WEB-WIND","protocol":"torrent","message":"Damaged archive https://hidden.example/","date":"2023-03-04T05:06:07Z","indexer":"mock-input"}"#
+    let v = std.json.decode<std.json.Value>(text)?
+    let b = block_entry(v, s, data, x, TODAY)?
+    assert b.site.is_empty() && b.reason == "Damaged" && b.at == .Some(1_677_906_367)
+    assert !std.json.encode(b).contains("hidden") && !std.json.encode(b).contains(s.key)
+    let stored = b.for_title(s.app)
+    assert stored.marks.contains(core.named_release("application/x-bittorrent", b.release))
+    assert stored.marks.contains(core.named_release("x-scheme-handler/magnet", b.release))
+    assert !stored.marks.contains(core.named_release("application/x-nzb", b.release))
+    for other in [text.replace("One.Light", "Two.Lights"), text.replace("torrent", "unknown"), text.replace("WIND", s.key), text.replace("WIND", "https://hidden.example"), text.replace(":8", ":9"), text.replace("2024", "2004"), text.replace(b.release, "One Light")] {
+        let item = std.json.decode<std.json.Value>(other)?
+        assert (try block_entry(item, s, data, x, TODAY)) is .Err(_)
+    }
+    let _ = x.ambiguous.insert(7)
+    assert (try block_entry(v, s, data, x, TODAY)) is .Err(_)
+}
+
+fn block_page(page: u64, body: str) -> arrtery.Exchange {
+    arrtery.Exchange { url: "http://films.example/api/v3/blocklist?page=$page&pageSize=100&sortKey=id&sortDirection=ascending", answer: std.bytes.of_str(body) }
+}
+test "release blocklist discards changing, repeated and oversized pages and only uses bounded reads" {
+    let data = block_movie()?
+    let x = BlockIndex {}
+    x.index_titles(data)
+    let s = SourceApp { app: "radarr", address: "http://films.example", key: "mock-input" }
+    let page = r#"{"totalRecords":2,"page":1,"pageSize":1,"records":[{"id":1,"movieId":7,"protocol":"usenet","sourceTitle":"One.Light.2024.1080p.WEB-WIND"}]}"#
+    let next = page.replace("\"page\":1", "\"page\":2")
+    for last in [next.clone(), next.replace("Records\":2", "Records\":3"), "{}", "null"] {
+        provide { arrtery.Web.Canned([block_page(1, page), block_page(2, last)]), Imports.Kept, Now.At(TODAY) } {
+            Imports.begin("test", 1, "radarr", TODAY)
+            assert (try read_blocks(s, "test", data, x)) is .Err(_)
+            assert arrtery.Canned.unmet().is_empty() && arrtery.Canned.asks().all({ q => !q.changes && !q.redirects && q.wait_ms == 15_000 })
+        }
+    }
+    provide { arrtery.Web.Canned([block_page(1, page.replace("Records\":2", "Records\":5001"))]), Imports.Kept, Now.At(TODAY) } {
+        Imports.begin("test", 1, "radarr", TODAY)
+        assert (try read_blocks(s, "test", data, x)) is .Err(e) && e.said.contains("5,000")
+    }
+}
+
+test "release blocklist import preview follows the API example" {
+    provide { std.sys.Host } { assert holds<ImportPreview>("import.json")? }
+}

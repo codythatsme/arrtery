@@ -1,0 +1,137 @@
+/// Translate known formats into native choices. Source text, including unknown token names, stays out of the preview.
+namespace app
+
+@derive(std.Json) struct NamingPreview {
+    films: Option<core.FilmNames> = .None
+    series: Option<core.SeriesNames> = .None
+    included: Vec<str> = []
+    notes: Vec<str> = []
+}
+
+fn NamingPreview.note(mut p: NamingPreview, message: str) -> () {
+    if !p.notes.contains(message) { p.notes.push(message.clone()) }
+}
+
+fn read_naming(kind: arrtery.Kind, bytes: Vec<u8>, titles: Vec<std.json.Value>) -> NamingPreview {
+    let missing = NamingPreview { notes: ["Could not read naming settings. Check file names in Settings after setup."] }
+    let v = std.json.decode_bytes<std.json.Value>(bytes) ?? { return missing }
+    if !v.is_object() { return missing }
+    let film = kind == .Film
+    let p = NamingPreview {}
+    let f = core.FilmNames {}
+    let s = core.SeriesNames {}
+    let folder = format_in(v, if film { "movieFolderFormat" } else { "seriesFolderFormat" }, mut p)
+    if folder_style(folder, film) is .Some(style) {
+        if film { f.folder = style.clone() } else { s.folder = style.clone() }
+        p.included.push(if film { "Film folders" } else { "Series folders" })
+    } else { p.note("Missing or unsupported title folder format. New folders use the title and year.") }
+    if !film {
+        let season = format_in(v, "seasonFolderFormat", mut p)
+        let style = match season {
+            "season {season:00}" => "padded"
+            "season {season}" | "season {season:0}" => "plain"
+            "s{season:00}" => "short"
+            "{season:00}" => "number"
+            _ => ""
+        }
+        if style != "" {
+            s.season = style.clone()
+            p.included.push("Season folders")
+        } else { p.note("Missing or unsupported season format. New seasons use Season 01.") }
+        let specials = format_in(v, "specialsFolderFormat", mut p)
+        if specials == "specials" || (style != "" && season == specials) {
+            s.specials = specials == "specials"
+            p.included.push("Specials")
+        } else { p.note("Missing or unsupported specials format. Specials follow the season format.") }
+        if titles.any({ t => t.get_view("seasonFolder") is .Some(x) && x.as_bool() == .Some(false) }) {
+            p.note("Per-show folder choices stay in Sonarr. Existing season folders are reused.")
+        }
+        if v.get_view("multiEpisodeStyle").is_some() { p.note("Multiple episodes use a range such as S01E02-E03.") }
+        if v.get_view("dailyEpisodeFormat").is_some() || v.get_view("animeEpisodeFormat").is_some() {
+            p.note("Daily and anime formats stay in Sonarr. All shows use the same episode numbers.")
+        }
+    }
+    let rename = if film { "renameMovies" } else { "renameEpisodes" }
+    let enabled: Option<bool> = if v.get_view(rename) is .Some(x) { x.as_bool() } else { .None }
+    if enabled == .Some(true) {
+        let file = format_in(v, if film { "standardMovieFormat" } else { "standardEpisodeFormat" }, mut p)
+        if file_style(file, film, mut f, mut s) {
+            p.included.push(if film { "Film files" } else { "Episode files" })
+            if file.contains("{quality}") { p.note("Quality adds the measured resolution only. Source and revision labels are omitted.") }
+        } else { p.note("Missing or unsupported file format. New files use arrtery’s default names.") }
+    } else if enabled == .Some(false) {
+        p.note("Renaming is off in the source app. Arrtery names new downloads and skips the inactive file format.")
+    } else { p.note("Unknown renaming preference. The file format was skipped.") }
+    if !p.included.is_empty() {
+        if film { p.films = .Some(f) } else { p.series = .Some(s) }
+        p.note("Arrtery handles punctuation and unsafe characters. Existing files and folders keep their names.")
+    }
+    p
+}
+
+/// Canonicalize documented variants only. Strip no unknown token or literal to force a match.
+fn format_in(v: std.json.Value, field: str, mut p: NamingPreview) -> str {
+    let .Some(x) = v.get_view(field) else { return "" }
+    let raw = x.as_str() ?? ""
+    if raw.len() > 1024 || !one_line(raw) || raw.contains("/") || raw.contains("\\") { return "" }
+    let a = std.text.lower(raw.trim())
+    if a.contains("{quality}") { return "" }
+    if a.contains("cleantitle") { p.note("Clean titles use arrtery’s punctuation rules.") }
+    if a.contains("mediainfo") || a.contains("custom format") || a.contains("edition") || a.contains("release group") {
+        p.note("Formats with codec, custom format, edition or release group tokens are skipped.")
+    }
+    if a.contains("original") || a.contains("absolute") || a.contains("air-date") {
+        p.note("Original names, absolute numbers and air dates are unsupported.")
+    }
+    a.replace("cleantitle", "title").replace("{series.title}", "{series title}").replace("{series.titleyear}", "{series titleyear}")
+        .replace("{movie.title}", "{movie title}").replace("{episode.title}", "{episode title}").replace("{release.year}", "{release year}")
+        .replace("{series titleyear}", "{series title} ({series year})").replace("{(release year)}", "({release year})")
+        .replace("{quality full}", "{quality}").replace("{quality title}", "{quality}").replace("{[quality full]}", "[{quality}]").replace("{[quality title]}", "[{quality}]")
+}
+
+fn folder_style(format: str, film: bool) -> Option<str> {
+    let name = if film { "{movie title}" } else { "{series title}" }
+    let year = if film { "({release year})" } else { "({series year})" }
+    if format == name { return .Some("title") }
+    if format == "$name $year" { return .Some("year") }
+    for id in ["imdb", if film { "tmdb" } else { "tvdb" }] {
+        let tag = "$id-{${id}id}"
+        if format == "$name $year {$tag}" || format == "$name $year [$tag]" { return .Some(id.clone()) }
+    }
+    .None
+}
+
+/// Match the complete shape, including the season and episode pair. A duplicate, missing or unfamiliar token
+/// invalidates just this component, leaving a usable folder choice intact.
+fn file_style(format: str, film: bool, mut f: core.FilmNames, mut s: core.SeriesNames) -> bool {
+    for (separator, gap) in [("dash", " - "), ("space", " "), ("dot", ".")] {
+        let quality = false
+        let rest = format.clone()
+        for tail in ["$gap{quality}", "$gap[{quality}]", " [{quality}]", " {quality}"] {
+            if film && gap != " " && tail == " {quality}" { continue }
+            if rest.ends_with(tail) {
+                quality = true
+                rest = arrtery.cut(rest, 0, rest.len() - tail.len())
+                break
+            }
+        }
+        if film {
+            if rest != "{movie title}" && rest != "{movie title} ({release year})" && rest != "{movie title}.{release year}" { continue }
+            f.year = rest != "{movie title}"
+            f.resolution = quality
+            f.separator = if rest.contains("}.{") { "dot" } else { separator.clone() }
+            return true
+        }
+        let episode = rest.ends_with("$gap{episode title}")
+        if episode { rest = arrtery.cut(rest, 0, rest.len() - "$gap{episode title}".len()) }
+        let pair = "s{season:00}e{episode:00}"
+        let prefix = if rest == pair { "none" } else if rest == "{series title}$gap$pair" { "title" }
+            else if rest == "{series title} ({series year})$gap$pair" { "year" } else { continue }
+        s.prefix = prefix
+        s.episode_title = episode
+        s.resolution = quality
+        s.separator = separator.clone()
+        return true
+    }
+    false
+}

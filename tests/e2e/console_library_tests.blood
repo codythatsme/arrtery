@@ -67,7 +67,7 @@ test "terminal library assigns and removes tags without removing the files" { pr
     no_strangers()
 } }
 
-test "terminal library reports a partial removal when the second video changed" { provide { TestEnv.Set } {
+test "terminal library checks every video before deleting the first" { provide { TestEnv.Set } {
     browser_and_terminal()
     knows_films()
     let _ = shelve(tv(),"[kettle-and-co]","show")
@@ -82,11 +82,11 @@ test "terminal library reports a partial removal when the second video changed" 
     let second = put_file(tv(),videos[1].text("path"),777)
     assert exists(first)
     ask.append_move(["--confirm",preview.text("review/id")])
-    let failed = result_of(ask,"",9).at("error")
-    assert failed.text("code") == "partial" && failed.text("details/title") == id
-    assert failed.len("details/videos") == 1 && failed.text("details/videos/0") == videos[0].text("id")
-    assert !failed.is("details/removed_title") && title("Kettle & Co.").is("id")
-    assert !exists(first) && size_of(second) == 777
+    let failed = result_of(ask,"",6).at("error")
+    // The scanner can invalidate the review before the disk check runs.
+    assert failed.text("code") is "stale_review" | "changed"
+    assert title("Kettle & Co.").is("id")
+    assert exists(first) && size_of(second) == 777
     no_strangers()
 } }
 

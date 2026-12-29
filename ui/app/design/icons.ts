@@ -1,5 +1,6 @@
 export {
   ArrowUp,
+  Ban,
   Cable,
   CalendarDays,
   Check,
@@ -7,6 +8,7 @@ export {
   Clock,
   Download,
   FileQuestionMark,
+  FilePenLine,
   FileVideo,
   FlaskConical,
   Folder,

@@ -162,9 +162,57 @@ const queries: QueryExamples = {
     ],
     { who: '9', title: '7', kind: 'show', server: '4', from: '0', until: '20', after: cursor },
   ],
+  history: [
+    'activity list',
+    [
+      '--action',
+      'import.failed',
+      '--outcome',
+      'failure',
+      '--source',
+      'sonarr',
+      '--title',
+      '12',
+      '--job',
+      'job:3',
+      '--trace',
+      'run:1',
+      '--id',
+      '2',
+      '--q',
+      phrase,
+      '--since',
+      '0',
+      '--until',
+      '230',
+      '--before',
+      cursor,
+      '--limit',
+      '50',
+    ],
+    {
+      action: 'import.failed',
+      outcome: 'failure',
+      source: 'sonarr',
+      title: '12',
+      job: 'job:3',
+      trace: 'run:1',
+      id: '2',
+      q: phrase,
+      since: '0',
+      until: '230',
+      before: cursor,
+      limit: '50',
+    },
+  ],
+  blocklist: ['blocklist list', ['--words', phrase, '--after', cursor], { words: phrase, after: cursor }],
   news: ['news', ['--after', cursor], { after: cursor }],
   requests: ['requests list', ['--state', 'declined'], { state: 'declined' }],
-  'DELETE titles/:id': ['titles remove', ['14', '--files', 'delete'], { files: 'delete' }],
+  'DELETE titles/:id': [
+    'titles remove',
+    ['14', '--files', 'bin', '--revision', '0'],
+    { files: 'bin', revision: '0' },
+  ],
   'DELETE downloads/:id': ['downloads cancel', ['abc', '--then', 'stop'], { then: 'stop' }],
 }
 const errors: string[] = []
@@ -661,13 +709,23 @@ try {
     same(expected, wire.startsWith('DELETE ') ? wire : 'GET ' + wire, 'query on the wrong endpoint')
     query = undefined
   }
-  const read = await run('setup import read')
+  const read = await run('setup import read', [
+    'sonarr',
+    '--address',
+    'http://media.example',
+    '--secret-fd',
+    'key=3',
+    '--history',
+    '--blocklist',
+    '--wait',
+  ])
   await run('setup import list')
   if (read?.ref) {
     await run('setup import show', [read.ref, '--section', 'titles', '--page', '1'])
     await run('setup import draft', [read.ref, '--out', 'choices.json'])
     const path = join(work, 'choices.json')
     const draft = JSON.parse(readFileSync(path, 'utf8'))
+    draft.choices[0].retention_days = 14
     draft.choices[0].links.push({ index: 0, address: 'https://provider.example', folder: '/shared' })
     writeFileSync(path, JSON.stringify(draft))
     await run('setup import apply', ['--input', 'choices.json', '--secret-fd', 'links.0.0.key=3'])

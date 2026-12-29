@@ -11,18 +11,20 @@ const EVENTS: u32 = 2
 const DEV_ASK: u32 = 3
 const DEV_ASKED: u32 = 4
 const ANYTHING: u32 = 45    // and four more: everything under /api that nobody else answers, for each method
-const FILES: u32 = 104      // one per static file, then one per browser route
+const FILES: u32 = 1000      // one per static file, then one per browser route
 
 pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Pages } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/api/state", STATE, .Worker {})?
         b.add_with_plan(.Get, "/api/events", EVENTS, .Worker {})?
+        b.add_with_plan(.Get, "/api/history", HISTORY, SHORT)?
         sign_in_routes(mut b)?
         settings_routes(mut b)?
         b.add_with_plan(.Post, "/api/setup/import", IMPORT, SHORT)?
         b.add_with_plan(.Post, "/api/reviews", REVIEWS, .Worker { max_bytes: .Some(131_072) })?
         library_routes(mut b)?
         activity_routes(mut b)?
+        b.add_with_plan(.Get, "/api/traces/{id}", TRACE_DETAIL, SHORT)?
         people_routes(mut b)?
         totals_routes(mut b)?
         address_routes(mut b)?
@@ -101,7 +103,7 @@ fn forged(req: http.Request) -> Option<http.Response> {
 /// build is a workbench.
 fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
-pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { Edits, Imports, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { Edits, RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
@@ -136,16 +138,22 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
                     if caller is .Some(c) && c.session.is_some() && (asked_in(req)?.get("observe") ?? "") != "true" { note_address(req)? }
                     state(caller, here.build)?
                 }
+                HISTORY => if caller is .Some(c) && c.session.is_some() { event_page(req)? } else { refuse(403, "owner", "Sign in to see activity.") }
                 THEME => answer(theme_settings()?)
                 SET_THEME => set_theme(req)?
                 IMPORT => import_answer(req, caller, imports)?
                 PLAIN => plain_page(caller, here.build)?
                 PLAIN_IN => plain_sent(req, caller, cost)?
+                TRACE_DETAIL => if caller is .Some(c) && c.session.is_some() {
+                    let id = ""
+                    std.enc.push_percent_decode_lossy(mut id, req.param(0) ?? "")
+                    answer(TraceAnswer { trace: CallTraces.get(id) })
+                } else { refuse(403, "owner", "Sign in to see call details.") }
                 DEV_ASK => dev_requests.ask(req, asks)
                 DEV_ASKED => dev_requests.asked()?
                 _ => if route >= FILES { app_file(site, req, route - FILES) } else {
                     sign_in_answers(route, req, caller, cost)?
-                        ?? settings_answers(route, req, here)?
+                        ?? settings_answers(route, req, here, caller is .Some(c) && c.session.is_some())?
                         ?? library_answers(route, req, here.home)?
                         ?? activity_answers(route, req)?
                         ?? people_answers(route, req)?

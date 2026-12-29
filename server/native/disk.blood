@@ -32,7 +32,11 @@ pub fn DiskError.problem(t: DiskError) -> arrtery.Problem {
 /// A file that is open for reading. `bytes`: how large it was then.
 @derive(Copy) pub struct Reading { priv h: i64, bytes: u64 }
 
+/// One recorded regular file. A target names a new entry inside the private bin.
+pub struct MediaChange { top: str, dev: u64, ino: u64, path: str, stamp: str, target: str = "", purge: bool = false }
+
 pub shareable service Disk {
+    fn media(change: MediaChange) fails { DiskError }
     /// What arrtery may still write there, and the size of the disk.
     fn room(path: str) -> DiskSpace fails { DiskError }
     /// Whether arrtery could put something in this folder, going by its permissions. Nothing is written to find out.
@@ -115,6 +119,7 @@ pub layer Disk.Real: Disk needs { C } {
     fn settle(path: str) fails { DiskError } { real_settle(path)? }
     fn folder(path: str) -> bool fails { DiskError } { real_folder(path)? }
     fn fit(path: str) fails { DiskError } { real_fit(path)? }
+    fn media(change: MediaChange) fails { DiskError } { real_media(change)? }
     fn remove(path: str) -> bool fails { DiskError } { real_remove(path)? }
     fn read_begin(path: str, follow: bool, pieces: bool) -> Reading fails { DiskError } { real_read_begin(path, follow, pieces)? }
     fn read_some(r: Reading, at: u64, n: u64) -> Vec<u8> fails { DiskError } { real_read_some(r, at, n)? }
@@ -147,6 +152,7 @@ pub layer Disk.Mock(top: str): Disk, Drives needs { C } {
     fn settle(path: str) {}
     fn folder(path: str) -> bool fails { DiskError } { real_folder(path)? }
     fn fit(path: str) fails { DiskError } { real_fit(path)? }
+    fn media(change: MediaChange) fails { DiskError } { real_media(change)? }
     fn remove(path: str) -> bool fails { DiskError } { real_remove(path)? }
     fn read_begin(path: str, follow: bool, pieces: bool) -> Reading fails { DiskError } { real_read_begin(path, follow, pieces)? }
     fn read_some(r: Reading, at: u64, n: u64) -> Vec<u8> fails { DiskError } { real_read_some(r, at, n)? }
@@ -225,6 +231,11 @@ priv fn real_folder(path: str) -> bool needs { C } fails { DiskError } {
 }
 priv fn real_fit(path: str) needs { C } fails { DiskError } {
     provide { std.mem.Arena } { check(C.disk_fit(c_path(path)?), path)? }
+}
+priv fn real_media(c: MediaChange) needs { C } fails { DiskError } {
+    provide { std.mem.Arena } {
+        check(C.disk_media(c_path(c.top)?, c.dev, c.ino, c_path(c.path)?, c_path(c.stamp)?, c_path(c.target)?, if c.purge { 1 } else { 0 }), "a library file")?
+    }
 }
 priv fn real_remove(path: str) -> bool needs { C } fails { DiskError } {
     provide { std.mem.Arena } {

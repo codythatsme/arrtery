@@ -50,12 +50,19 @@ pub fn keep_stock(id: str) needs { Stocking } {
             // Whatever changes from here on is for the next time.
             store.gone_through(id)?
             let began = Now.running()
+            let start = std.sys.Clock.now()
+            let trace = "scan:$id:${Now.seconds()}"
+            scan_event(id, .ScanStarted, trace, .None)?
             let whole = go_through(r) { =>
                 try {
                     serve_folder_checks(r, mut top)?
                     ""
                 } catch { native.DbError { said, .. } => said }
-            }?
+            } catch { problem => {
+                let _ = try scan_event(id, .ScanFailed, trace, .Some((std.sys.Clock.now() - start) / 1_000_000))
+                fail problem
+            } }
+            if LibrarySignals.open() { scan_event(id, if whole { .ScanCompleted } else { .ScanFailed }, trace, .Some((std.sys.Clock.now() - start) / 1_000_000))? }
             if !whole { continue }
             FolderChecks.swept(id)
             last = .Some((r.path.clone(), Now.running()))
@@ -144,4 +151,9 @@ fn stock_some(r: store.Root, some: Vec<core.Entry>) needs { native.Db, LibrarySi
     if store.stock_early(id, some, Now.seconds())? == 0 { return }
     ChangeFeed.changed(["recognition"])
     LibrarySignals.wake(.Reader)
+}
+
+fn scan_event(id: str, action: core.Action, trace: str, duration: Option<u64>) needs { Now, native.Db } fails { native.DbError } {
+    let k = action.kind()
+    let _ = store.record_operation(store.Event { at: Now.seconds(), action: k.name.clone(), outcome: k.outcome.clone(), said: "${k.label} · ${what_is_in(id)}", job: "scan:$id", trace: trace.clone(), duration_ms: duration })?
 }

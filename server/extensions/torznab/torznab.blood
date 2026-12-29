@@ -46,11 +46,14 @@ fn item_of(r: sites.Raw) -> Option<sites.Item> {
     if bytes == 0 { bytes = r.length }
     if bytes == 0 { bytes = sites.number(sites.attr(r.more, "size")) }
     let seeders = sites.attr(r.attrs, "seeders").trim()
+    let prints: Vec<str> = if torrents.read_magnet(magnet) is .Some(t) {
+        if hash != "" && t.v1 != "" && t.v1 != hash { [] } else { t.prints() }
+    } else if hash != "" { ["btih:$hash"] } else { [] }
     let keep: Vec<arrtery.Pair> = []
     for (key, value) in [(LINK, link.clone()), (MAGNET, magnet), (HASH, hash.clone()), (BYTES, "$bytes")] { if value != "" { keep.push(arrtery.Pair { key: key.clone(), value: value.trim() }) } }
     keep.append_cloned(owed(r).extras())
     let offer = arrtery.Offer {
-        key: key_of(r, title, hash), title, kind: if link == "" { torrents.MAGNET.clone() } else { torrents.FILE.clone() }, bytes, posted: sites.moment(r.date)
+        key: key_of(r, title, hash), title, prints, kind: if link == "" { torrents.MAGNET.clone() } else { torrents.FILE.clone() }, bytes, posted: sites.moment(r.date)
         copies: if seeders != "" && seeders.byte(0) >= '0' && seeders.byte(0) <= '9' { .Some(sites.number(seeders)) } else { .None }, notes: notes_of(r)
     }
     .Some(sites.Item { offer, ids: r.ids(), keep })

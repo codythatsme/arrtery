@@ -223,6 +223,8 @@ command('setup import read', 'POST setup/import', 'Read a private import preview
   args: [app],
   options: [
     arg(text('address', 'App URL with any base path')),
+    flag('history', 'Preview activity history'),
+    flag('blocklist', 'Preview blocked releases'),
     arg({ ...binding, help: 'Read the app key from key=N. Use key=0 for stdin.' }),
   ],
   action: 'read',
@@ -299,6 +301,43 @@ command('settings folders create', 'POST browse', 'Create subfolders on the serv
   args: [arg(text('path', 'Parent folder')), arg(repeat(text('names', 'Subfolder names')))],
   example: '/media films tv',
   check: 'settings folders show',
+})
+command('settings naming show', 'GET naming', 'Show naming rules for new downloads')
+command('settings naming set', 'PUT naming', 'Change file and folder names for future downloads', {
+  read: 'naming',
+  check: 'settings naming show',
+  options: [
+    pick('film-folder', ['title', 'year', 'imdb', 'tmdb'], 'Film folder format', { key: 'films.folder' }),
+    bool('film-year', 'Include the film year', 'films.year'),
+    bool('film-resolution', 'Include film resolution', 'films.resolution'),
+    pick('film-separator', ['dash', 'dot', 'space'], 'Film name separator', { key: 'films.separator' }),
+    pick('series-folder', ['title', 'year', 'imdb', 'tvdb'], 'Show folder format', { key: 'series.folder' }),
+    pick('season', ['padded', 'plain', 'short', 'number', 'none'], 'Season folder format', {
+      key: 'series.season',
+    }),
+    bool('specials', 'Give specials their own folder', 'series.specials'),
+    pick('prefix', ['year', 'title', 'none'], 'Episode name prefix', { key: 'series.prefix' }),
+    bool('episode-title', 'Include episode titles', 'series.episode_title'),
+    bool('episode-resolution', 'Include episode resolution', 'series.resolution'),
+    pick('episode-separator', ['dash', 'dot', 'space'], 'Episode name separator', {
+      key: 'series.separator',
+    }),
+    pick('multi', ['range', 'repeat'], 'Episode numbers in a multi-episode file', { key: 'series.multi' }),
+  ],
+  example: '--season short',
+})
+command('settings cleanup show', 'GET cleanup', 'Show the bin and retention policy for each library')
+command('settings cleanup set', 'PUT cleanup', 'Change how replaced videos are kept in one library', {
+  read: 'cleanup',
+  check: 'settings cleanup show',
+  review: 'Moving replaced videos and permanently deleting future bin entries require review.',
+  args: [arg(pick('root', roots, 'Library'))],
+  options: [
+    bool('recycle', 'Move replaced videos to the bin'),
+    bool('purge', 'Delete new bin entries permanently when due'),
+    field('days', 'integer', 'Days to keep new bin entries', { min: 1, max: 3650 }),
+  ],
+  example: 'tv --days 30 --recycle true --preview',
 })
 command('settings quality show', 'GET quality', 'Show quality choices, size estimates and holds')
 command('settings quality set', 'PUT quality', 'Change only the quality fields you name', {
@@ -633,10 +672,46 @@ command('titles unmatch', 'POST titles/:id/not-it', 'Send a folder back to recog
 })
 command('titles remove', 'DELETE titles/:id', 'Remove a title from the library', {
   ...byTitle,
-  options: [arg(pick('files', ['keep', 'delete'], 'Keep or permanently delete the media'))],
-  review: 'Removes the record. Delete also removes media files.',
+  options: [
+    arg(pick('files', ['keep', 'bin', 'delete'], 'Keep videos, move to the bin or delete permanently')),
+    field('revision', 'integer', 'Cleanup revision from settings cleanup show, required for bin', { min: 0 }),
+  ],
+  review: 'Removes the title. Bin moves videos to the library bin. Delete permanently removes them.',
   check: 'titles list',
   example: '14 --files keep --preview',
+})
+command('activity list', 'GET history', 'Search the timeline of operations and imported events', {
+  access: 'owner',
+  options: [
+    text('action', 'Action code'),
+    text('outcome', 'Outcome'),
+    text('source', 'Event source'),
+    id('title', 'Title ID'),
+    text('job', 'Job ID'),
+    text('trace', 'Trace ID'),
+    id('id', 'Event ID'),
+    text('q', 'Search text'),
+    ...['since', 'until'].map((k) => field(k, 'integer', 'Unix time', { min: 0 })),
+    text('before', 'Next page cursor'),
+    field('limit', 'integer', 'Page size', { min: 1, max: 200 }),
+  ],
+})
+command('activity trace', 'GET traces/:id', 'Show timings of calls in a trace', {
+  access: 'owner',
+  args: [arg(text('id', 'Trace ID'))],
+  example: 'run:1',
+})
+command('blocklist list', 'GET blocklist', 'Search blocked releases by name or reason', {
+  options: [words, cursor],
+})
+command('blocklist add', 'POST blocklist', 'Block a release for one title', {
+  args: [...unit, arg(text('offer', 'Release offer ID'))],
+  options: [text('reason', 'Why this release should be skipped')],
+  check: 'blocklist list',
+})
+command('blocklist remove', 'DELETE blocklist/:id', 'Allow a blocked release again', {
+  args: item,
+  check: 'blocklist list',
 })
 command('tags list', 'GET tags', 'Show tag IDs and title counts')
 command('tags create', 'POST tags', 'Create a tag', { args: [name], check: 'tags list' })

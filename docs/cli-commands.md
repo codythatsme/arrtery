@@ -31,7 +31,7 @@ Use the normal settings and connection commands during setup. `status` shows whe
 | Command after `setup import` | Action and result |
 |---|---|
 | `find APP [--address HOST] [--wait]` | `find` starts discovery. Return a reference and any candidate addresses. |
-| `read APP --address URL --secret-fd key=N [--wait]` | `read` starts an import preview using the supplied connection. |
+| `read APP --address URL --secret-fd key=N [--history] [--blocklist] [--wait]` | `read` starts an import preview using the supplied connection. |
 | `show REF [--wait]` | `poll` reports `reading`, `ready` or `failed`. Waiting stops at ready or failed. A failed import exits 1. Include roots, omissions, warnings, title IDs, profiles, links and required credentials. |
 | `discard REF` or `discard --all` | `discard` forgets one preview or explicitly clears this session’s previews. |
 | `apply --input FILE` | `apply` submits one to three choices, one per app. Require `settings dry-run on` first. Return the number of conflicts skipped and consume the previews on success. Dry run stays on. |
@@ -45,12 +45,15 @@ Use the normal settings and connection commands during setup. `status` shows whe
   "choices": [{
     "ref":"im4", "root":"/media/tv", "local":"/media/tv",
     "tracking":true, "quality":true, "upcoming":true,
+    "naming":false, "blocks":[], "history":false, "notifications":[],
     "missing":[], "paused":[], "stop_future":[], "relaxed":[], "links":[]
   }]
 }
 ```
 
-Each choice needs a root with a local path, at least one link, or both. Each link takes a zero-based `index`. Downloaders also allow `address` and `folder` overrides. Require a new key for `needs_key` or an address override. Supply it separately as `--secret-fd links.0.2.key=3` for choice 0, link index 2. No key in the document. The client sends empty strings for unchanged link fields. Keep only IDs and non-secret choices when resuming. Re-fetch the preview and re-enter connection overrides. Expired references need a fresh read.
+Choose at least one library, connection, notification destination, naming policy or activity history per app. For Sonarr and Radarr, request history and blocked releases when reading the preview, then choose what to apply. `history` includes all folders. `blocks` holds **one-based** positions in the preview for the selected folder. `notifications` holds **zero-based** destination indexes. Imported destinations start paused. Set `retention_days` to the offered period to save it with a verified library folder. Cleanup stays off.
+
+A selected root needs a local path. Each link takes a zero-based `index`. Downloaders also allow `address` and `folder` overrides. Require a new key for `needs_key` or an address override. Supply it separately as `--secret-fd links.0.2.key=3` for choice 0, link index 2. No key in the document. The client sends empty strings for unchanged link fields. Keep only IDs and non-secret choices when resuming. Re-fetch the preview and re-enter connection overrides. Expired references need a fresh read.
 
 Follow the [review rules](../ui/app/features/import-review.ts). Check selected IDs against the chosen root, monitoring and allowed resolutions. Let a caller include a whole profile group by using the IDs from `--section quality` in `relaxed`. The apply preview counts missing releases requested, titles with transferable or skipped tags and titles that will remain paused, with the affected IDs. Confirming accepts those holds. Changes to the root, profiles or exceptions invalidate the review.
 
@@ -58,6 +61,10 @@ Follow the [review rules](../ui/app/features/import-review.ts). Check selected I
 
 | Operation | Command | Behaviour |
 |---|---|---|
+| `GET /api/naming` | `settings naming show` | Film and episode naming choices. |
+| `PUT /api/naming` | `settings naming set` | Update naming for new downloads. Existing files keep their paths. |
+| `GET /api/cleanup` | `settings cleanup show` | Per-library bin policy, revision, retained videos and scheduled deletions. |
+| `PUT /api/cleanup` | `settings cleanup set DIR` | Choose `films` or `tv`. **Review** before enabling moves or permanent deletion, or changing an active deletion period. |
 | `GET /api/folders` | `settings folders show` | Both paths, space, counting, unavailable disks, unreadable folders and previous decisions. |
 | `PUT /api/folders` | `settings folders set` | `--films PATH`, `--tv PATH`, `--clear ROOT`, `--swap`, `--replaced ROOT` (`anew`) and `--trust-type ROOT` (`sure`). Submit both roots together. **Review** before changing an existing root, accepting a disk or overriding detection. |
 | `GET /api/browse` | `settings folders browse [PATH]` | Browse the server’s filesystem, starting at its configured media location. Return parent and children. |
@@ -88,7 +95,7 @@ Follow the [review rules](../ui/app/features/import-review.ts). Check selected I
 |---|---|---|
 | `GET /api/parts` | `connections types [--role ROLE]` and `connections fields PART` | Show available and unavailable parts, reasons, descriptions, credits, sign-in support, choices and field schema. |
 | `GET /api/connections` | `connections list [--role ROLE]` and `connections show ID` | Preserve priority order. Separate entered values from discovered suggestions, stored-secret markers, problems, hints and watchlist history. |
-| `POST /api/connections/try` | `connections test --part PART [FIELD=VALUE…]` or `connections test --id ID [FIELD=VALUE…]` | Test a new or edited form without saving. A notifier sends a test message. Return warnings, estimated work, any suggested name and a short-lived test ID on success. |
+| `POST /api/connections/try` | `connections test --part PART [FIELD=VALUE…]` or `connections test --id ID [FIELD=VALUE…]` | Test a new or edited form without saving. A notifier sends a test message unless dry run is on. Return warnings, estimated work, any suggested name and a short-lived test ID on success. |
 | `POST /api/connections` | `connections add PART --tested REF` | Save a tested new connection. Return the saved ID. An identical connection may return the existing ID. **Review** for queued work or a watchlist decision as below. |
 | `PUT /api/connections/{id}` | `connections set ID --tested REF` | Save the tested edit to that connection. **Review** for removal, a trust change, queued work or a watchlist decision as below. |
 | `POST /api/connections/order` | `connections order ID…` | Require every ID of one role exactly once, in desired order. Submit the collection revision. |
@@ -121,7 +128,7 @@ Surface `list.ask` and `waits` from the test. Require `--begin` when asked. Expl
 | `PUT /api/titles/{id}/tags` | `titles tags ID` | Replace the set with repeated `--tag ID` and `--create NAME` in one operation, or explicitly `--clear`. Limit 256. |
 | `POST /api/titles/{id}/match` | `titles match ID --name NAME` | Choose repeated `--unit ID`, `--ignore` or `--unlisted`. Also accept a batch via `--input FILE`. **Review** permanent ignores and rematches. |
 | `POST /api/titles/{id}/not-it` | `titles unmatch ID --folder PATH` | **Review.** Return the folder to recognition and report the new question ID. |
-| `DELETE /api/titles/{id}` | `titles remove ID --files keep` or `titles remove ID --files delete` | **Review** both. Name affected files and distinguish removing the record from deleting media. |
+| `DELETE /api/titles/{id}` | `titles remove ID --files keep`, `--files bin --revision N` or `--files delete` | **Review** all three. Keep videos, move them to the bin using the current cleanup revision, or delete them permanently. Check the reported files after any partial failure. |
 | `GET /api/tags` | `tags list` | Names, IDs and title counts. |
 | `POST /api/tags` | `tags create NAME` | Apply the same case-insensitive uniqueness and length rules. |
 | `PUT /api/tags/{id}` | `tags rename ID NAME` | Rename everywhere. |
@@ -149,13 +156,16 @@ Use the exact `name` from [unresolved videos](../contract/title.unsure.json) for
 | Operation | Command | Behaviour |
 |---|---|---|
 | `GET /api/downloads` | `downloads list` | **Read.** Active items, speed, estimates, blocked questions, upcoming work and overflow count. Here `next` is a list of upcoming items. |
+| `GET /api/blocklist` | `blocklist list [--words WORDS] [--after CURSOR]` | Search blocked releases by title, release, site or reason. |
+| `POST /api/blocklist` | `blocklist add UNIT OFFER [--reason REASON]` | Block a release for one title. |
+| `DELETE /api/blocklist/{id}` | `blocklist remove ID` | Allow the release and its known aliases again. |
 | `GET /api/units/{id}/offers` | `downloads offers UNIT [--wait]` | Show offers, verdicts and reasons. May trigger a search. Wait for `looking=false`. |
 | `POST /api/downloads` | `downloads start UNIT --offer OFFER` | **Review.** Taking a particular offer can override the verdict, displace a download or replace an existing file. |
-| `POST /api/units/{id}/another` | `downloads another UNIT` | **Review.** Set aside this copy and seek another. An existing file stays until a suitable replacement arrives. |
-| `DELETE /api/downloads/{id}` | `downloads cancel ID --then next` or `downloads cancel ID --then stop` | **Review.** Require the choice between trying another release and also stopping the search. |
+| `POST /api/units/{id}/another` | `downloads another UNIT` | **Review.** Block the known release and seek another. The existing file stays unless cleanup applies after replacement. |
+| `DELETE /api/downloads/{id}` | `downloads cancel ID --then next` or `downloads cancel ID --then stop` | **Review.** Block the release and choose whether to try another or stop searching. |
 | `GET /api/untracked-downloads` | `downloads untracked` | Show possible matches, suggested search text and whether filing is possible. |
 | `POST /api/untracked-downloads/{id}` | `downloads file ID [--unit ID]` or `downloads forget ID` | Repeat unit IDs to resolve ambiguity. Filing copies the download. **Review** for forgetting it, which leaves the source alone. |
-| `GET /api/suggestions` | `suggestions list` | Show current and proposed copies, reasons and files to be removed. |
+| `GET /api/suggestions` | `suggestions list` | Show current and proposed copies, reasons and files affected by cleanup. |
 | `POST /api/suggestions/{id}` | `suggestions accept ID` or `suggestions decline ID` | Send `yes` or `no`. **Review** replacement before accepting. |
 | `GET /api/units/{id}/subtitles` | `subtitles list UNIT [--language CODE] [--foreign-only] [--wait]` | Show candidates and verdicts. Default to a missing language. May use provider quota. Wait for `looking=false`. |
 | `POST /api/units/{id}/subtitles` | `subtitles search UNIT [--language CODE]` or `subtitles take UNIT OFFER --language CODE` | Force a search or choose a specific result. **Review** for `take`. Show any subtitles it replaces. |
@@ -190,6 +200,8 @@ Use the exact `name` from [unresolved videos](../contract/title.unsure.json) for
 | `GET /api/plays` | `watching list` | **Read.** `--who ID`, `--title ID`, `--kind KIND`, `--media-server ID`, `--from SECONDS`, `--until SECONDS` and `--after CURSOR`. Map the media server ID to the `server` query. Use Unix time. |
 | `GET /api/plays/totals` | `watching totals [--days N] [--who ID]` | **Read.** 1–366 days, default 28. Include days without plays, leading people and titles. |
 | `GET /api/people` | `people list` | **Read.** Playback counts and minutes. Person IDs are shared with requesters. |
+| `GET /api/history` | `activity list` | **Session.** Search by text, action, source, outcome, title, job, trace or time range. Use `--before` for older events. |
+| `GET /api/traces/{id}` | `activity trace ID` | **Session.** Pass a trace ID from Activity to inspect call timings and retries while diagnostics are available. |
 | `GET /api/news` | `news [--after CURSOR]` | **Read.** Activity history, newest first. |
 | `GET /api/health` | `health [--check]` | **Read.** Connections, storage and backup problems. `--check` exits 1 on trouble and includes the health report. |
 | `GET /api/events` | `events [--jsonl] [--count N] [--timeout SECONDS]` | **Read.** Stream changes, playback snapshots and reconnect gaps. No replay guarantee. |

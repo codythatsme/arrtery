@@ -5,7 +5,7 @@ namespace store
 fn topic_word(t: core.Topic) -> str {
     match t {
         // A `Word` is told to the same people, and `extent` says that it is one.
-        .Needs | .Word => "needs"
+        .Activity | .Needs | .Word => "needs"
         .Asked => "asked"
         .Ready => "ready"
     }
@@ -22,33 +22,20 @@ fn add_notice(mut tx: native.Tx, key: str, topic: core.Topic, what: str, part: s
     put_notice(mut tx, key, core.Notice { worth: topic, what: what.clone(), part: part.clone(), who: who.clone(), at, place: place.clone() })?
 }
 fn put_notice(mut tx: native.Tx, key: str, n: core.Notice) needs { native.Db } fails { native.DbError } {
-    let _ = tx.run(sql"INSERT OR IGNORE INTO notice(key, topic, what, part, who, at, extent, place) VALUES ($key, ${topic_word(n.worth)}, ${n.what}, ${n.part}, ${n.who}, ${n.at}, ${extent_word(n)}, ${n.place})")?
-}
-
-@derive(sql.Row) struct NoticeRow { id: u64, topic: str, what: str, part: str, who: str, at: u64, key: str, extent: str, place: str }
-/// What a messenger has not told yet. One that is new begins with what comes from now on. What has settled itself
-/// meanwhile is not worth a message any more: somebody said yes, or no.
-pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { native.DbError } {
-    if native.value<u64>(sql"SELECT count(*) FROM notified WHERE connection = $connection")? == 0 {
-        native.write { mut tx =>
-            // While there was nobody to tell, nobody has looked at what came.
-            if tx.value<u64>(sql"SELECT count(*) FROM notified")? == 0 {
-                set_within(mut tx, FILES_TOLD, "${tx.value<u64>(sql"SELECT coalesce(max(id), 0) FROM file")?}")?
-                set_within(mut tx, QUESTIONS_TOLD, "${tx.value<u64>(sql"SELECT coalesce(max(id), 0) FROM news")?}")?
-            }
-            tx.run(sql"INSERT OR IGNORE INTO notified(connection, upto) SELECT id, (SELECT coalesce(max(id), 0) FROM notice) FROM connection WHERE id = $connection")?
-        }?
-        return []
+    if tx.value<u64>(sql"SELECT count(*) FROM notice WHERE key = $key")? > 0 { return }
+    let id = if n.worth == .Asked {
+        let job = key.replace(" ", ":")
+        tx.value<u64>(sql"SELECT id FROM event WHERE job <> '' AND job = $job AND action = 'request.created' AND external_id IS NULL ORDER BY id DESC LIMIT 1")?
+    } else {
+        let action: core.Action = if n.worth == .Ready { .Ready } else if key.starts_with("question ") { .Question } else if key.starts_with("folder ") { .FolderProblem } else { .ConnectionProblem }
+        let k = action.kind()
+        let title: Option<u64> = if n.place.starts_with("title/") { .Some(std.num.parse_u64(n.place[6..]) ?? 0) } else { .None }
+        let job = if title is .Some(t) { "title:$t" } else { "" }
+        insert_event(mut tx, "arrtery", .None, Event { at: n.at, title, job, action: k.name.clone(), outcome: k.outcome.clone(), said: if action == .Ready { "${k.label} · ${n.what}" } else { n.what.clone() } })?
     }
-    native.rows<NoticeRow>(sql"SELECT id, topic, what, part, who, at, key, extent, place FROM notice n WHERE id > (SELECT upto FROM notified WHERE connection = $connection) AND (topic <> 'asked' OR EXISTS (SELECT 1 FROM request w WHERE 'request ' || w.id = n.key AND w.answer = 'asked')) ORDER BY id LIMIT 500")?.map({ r => core.Notice { id: r.id, worth: if r.extent == "word" { .Word } else { topic_of(r.topic) }, what: r.what.clone(), part: r.part.clone(), extent: match r.extent { "first" => .First, "all" => .All, _ => .One }, who: r.who.clone(), at: r.at, place: r.place.clone() } })
+    if id == 0 { return }
+    let _ = tx.run(sql"INSERT INTO notice(id, key, topic, what, part, who, at, extent, place) VALUES ($id, $key, ${topic_word(n.worth)}, ${event_line(n.what)}, ${event_line(n.part)}, ${event_line(n.who)}, ${n.at}, ${extent_word(n)}, ${n.place})")?
 }
-/// Said before a message is sent: should arrtery end in between, it is lost and not doubled.
-pub fn notified(connection: u64, upto: u64) needs { native.Db } fails { native.DbError } { let _ = native.run(sql"UPDATE notified SET upto = $upto WHERE connection = $connection")? }
-/// How far it got.
-pub fn notified_upto(connection: u64) -> u64 needs { native.Db } fails { native.DbError } { native.value<u64>(sql"SELECT coalesce((SELECT upto FROM notified WHERE connection = $connection), 0)")? }
-
-/// Whether anybody would be told. If not, nothing is written down for them.
-pub fn has_listener() -> bool needs { native.Db } fails { native.DbError } { native.value<u64>(sql"SELECT count(*) FROM notified")? > 0 }
 
 /// arrtery needs the owner, about `key`, or `.Word`: there is something to know, and nothing to do.
 pub fn note_need(key: str, worth: core.Topic, said: str, place: str, now: u64) needs { native.Db } fails { native.DbError } {
@@ -115,7 +102,16 @@ pub fn note_questions(first_day: bool, now: u64) needs { native.Db } fails { nat
     let upto = std.num.parse_u64(setting(QUESTIONS_TOLD)? ?? "") ?? { set(QUESTIONS_TOLD, "$last")?; return }
     if last <= upto { return }
     native.write { mut tx =>
-        if !first_day { for l in tx.rows<Line>(sql"SELECT id, at, what, said, title FROM news WHERE id > $upto AND what = 'question' ORDER BY id LIMIT 50")? { add_notice(mut tx, "question ${l.id}", .Needs, l.said, "", "", "questions", now)? } }
-        set_within(mut tx, QUESTIONS_TOLD, "$last")?
+        let end = last
+        if !first_day {
+            let rows = tx.rows<Line>(sql"SELECT id, at, what, said, title FROM news WHERE id > $upto AND id <= $last AND what = 'question' ORDER BY id LIMIT 50")?
+            for l in rows {
+                // The full question can contain a release name or local path. Keep it in the app.
+                let text = if l.title is .Some(t) && card_in(mut tx, t)? is .Some(c) { "Review ${c.name} under Questions" } else { "Open Questions to review a file" }
+                add_notice(mut tx, "question ${l.id}", .Needs, text, "", "", "questions", now)?
+            }
+            if rows.len() == 50 { end = rows[49].id }
+        }
+        set_within(mut tx, QUESTIONS_TOLD, "$end")?
     }?
 }

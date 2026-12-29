@@ -1,0 +1,85 @@
+/// Active exclusions. The ledger records outcomes separately so undo never edits what happened.
+namespace store
+
+pub struct ReleaseBlock {
+    post: str
+    kind: str
+    reason: str
+    origin: str
+    at: Option<u64>
+    marks: Vec<str>
+    site: str = ""
+}
+@derive(sql.Row) struct MarkRow { mark: str, id: u64, reason: str }
+
+pub fn blocklist(title: core.TitleId) -> core.Blocklist needs { native.Db } fails { native.DbError } {
+    let out = core.Blocklist {}
+    for r in native.rows<MarkRow>(sql"SELECT m.mark, b.id, b.reason FROM release_mark m JOIN release_block b ON m.block = b.id WHERE m.title = ${title.n}")? {
+        out.by_mark.insert(r.mark.clone(), core.Block { id: r.id, reason: r.reason.clone() })
+    }
+    out
+}
+fn blocked_in(mut tx: native.Tx, title: u64, marks: Vec<str>) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    if marks.is_empty() { return .None }
+    tx.column<u64>(sql"SELECT block FROM release_mark WHERE title = $title AND mark IN ${sql.list(marks)} ORDER BY block LIMIT 1")?.get_cloned(0)
+}
+fn blocked_offer(mut tx: native.Tx, title: u64, source: u64, offer: arrtery.Offer) -> bool needs { native.Db } fails { native.DbError } {
+    let marks = core.offer_marks(core.ConnectionId { n: source }, offer)
+    marks.push(core.named_release(offer.kind, offer.title))
+    blocked_in(mut tx, title, marks)?.is_some()
+}
+fn add_block(mut tx: native.Tx, title: u64, b: ReleaseBlock) -> u64 needs { native.Db } fails { native.DbError } {
+    let id = blocked_in(mut tx, title, b.marks)? ?? tx.value<u64>(sql"INSERT INTO release_block(title, post, kind, reason, origin, at, site) VALUES ($title, ${b.post}, ${b.kind}, ${b.reason}, ${b.origin}, ${b.at}, ${b.site}) RETURNING id")?
+    for mark in b.marks {
+        tx.run(sql"INSERT OR IGNORE INTO release_mark(title, mark, block) VALUES ($title, $mark, $id)")?
+    }
+    id
+}
+fn remember_alias(title: core.TitleId, block: u64, mark: str) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"INSERT OR IGNORE INTO release_mark(title, mark, block) SELECT title, $mark, id FROM release_block WHERE title = ${title.n} AND id = $block")?
+}
+fn block_for_end(mut tx: native.Tx, t: core.Tried, post: str, kind: str) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    if !t.end.permanent() || t.prints.is_empty() { return .None }
+    let id = add_block(mut tx, t.title.n, ReleaseBlock {
+        post: core.release_label(post, "Release name hidden"), kind: kind.clone(), reason: t.end.said(), origin: "arrtery", at: .Some(t.at), marks: core.release_marks(t.prints)
+    })?
+    clear_blocked(mut tx, t.title.n)?
+    .Some(id)
+}
+
+/// The owner blocked a listing. A pick that was waiting for this exact copy must not come back on undo.
+pub fn block_release(title: core.TitleId, b: ReleaseBlock) -> bool needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if b.marks.is_empty() || !tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM title WHERE id = ${title.n} AND removed IS NULL)")? { return false }
+        let _ = add_block(mut tx, title.n, b)?
+        tx.run(sql"UPDATE search_record SET looked = 0, would = 0, said = '' WHERE would > 0 AND unit IN (SELECT id FROM unit WHERE title = ${title.n})")?
+        clear_blocked(mut tx, title.n)?
+        true
+    }?
+}
+@derive(sql.Row) struct PendingOffer { id: u64, source: u64, offer: str }
+
+fn clear_blocked(mut tx: native.Tx, title: u64) needs { native.Db } fails { native.DbError } {
+    for r in tx.rows<PendingOffer>(sql"SELECT id, source, offer FROM pick WHERE title = $title")? {
+        if blocked_offer(mut tx, title, r.source, offer_in(r.offer)?)? { tx.run(sql"DELETE FROM pick WHERE id = ${r.id}")? }
+    }
+    for r in tx.rows<PendingOffer>(sql"SELECT id, source, offer FROM suggestion WHERE title = $title AND answer IS NULL")? {
+        if blocked_offer(mut tx, title, r.source, offer_in(r.offer)?)? { tx.run(sql"DELETE FROM suggestion WHERE id = ${r.id}")? }
+    }
+}
+
+pub fn unblock_release(id: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx => tx.column<u64>(sql"DELETE FROM release_block WHERE id = $id RETURNING title")?.get_cloned(0) }?
+}
+
+@derive(sql.Row) pub struct BlockRow {
+    id: u64, title: u64, name: str, post: str, kind: str, reason: str, origin: str, at: Option<u64>, site: str
+}
+pub fn blocked_releases(q: str, before: u64, limit: u64) -> Vec<BlockRow> needs { native.Db } fails { native.DbError } {
+    native.rows<BlockRow>(sql"SELECT b.id, b.title, coalesce(f.name, '') AS name, b.post, b.kind, b.reason, b.origin, b.at, b.site
+        FROM release_block b JOIN title t ON t.id = b.title LEFT JOIN ${shown_facts()}
+        WHERE t.removed IS NULL AND b.id < $before AND ($q = '' OR instr(lower(b.post), lower($q)) > 0
+            OR instr(lower(f.name), lower($q)) > 0 OR instr(lower(b.reason), lower($q)) > 0
+            OR instr(lower(b.origin), lower($q)) > 0 OR instr(lower(b.site), lower($q)) > 0)
+        ORDER BY b.id DESC LIMIT $limit")?
+}

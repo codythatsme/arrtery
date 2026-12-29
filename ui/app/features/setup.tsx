@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ReviewButton } from './reviews'
 import { Step, type ServerState } from '../api/schema'
 import { useWrite } from '../api/client'
@@ -18,6 +19,25 @@ import { Connections } from './connections'
 import { FoldersForm, LanguageForm, QualityForm } from './preferences'
 import { DryRun } from './settings'
 import { Imports } from './imports'
+
+function FolderSetup({ next }: { next: () => void }) {
+  const [importing, setImporting] = useState(false)
+  return (
+    <>
+      <Panel>
+        <Disclosure title="Import from Sonarr, Radarr or Prowlarr" onOpenChange={setImporting}>
+          <Imports />
+        </Disclosure>
+      </Panel>
+      <Panel>
+        <FoldersForm next={next} secondary={importing} />
+      </Panel>
+      <Disclosure title="Film and TV catalogues">
+        <Connections role="catalogue" />
+      </Disclosure>
+    </>
+  )
+}
 
 export function Setup({ state }: { state: ServerState }) {
   const step = state.setup,
@@ -43,21 +63,7 @@ export function Setup({ state }: { state: ServerState }) {
         <Connections role={step} />
       ) : (
         <Section title={title}>
-          {step === 'folders' && (
-            <>
-              <Panel>
-                <Disclosure title="Import from Sonarr, Radarr or Prowlarr">
-                  <Imports />
-                </Disclosure>
-              </Panel>
-              <Panel>
-                <FoldersForm next={next} />
-              </Panel>
-              <Disclosure title="Film and TV catalogues">
-                <Connections role="catalogue" />
-              </Disclosure>
-            </>
-          )}
+          {step === 'folders' && <FolderSetup next={next} />}
           {step === 'quality' && (
             <Panel>
               <QualityForm next={next} />

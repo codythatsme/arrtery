@@ -1,0 +1,47 @@
+namespace store
+
+/// Identifiers from the same source snapshot, never a source title ID mistaken for a local one.
+pub struct ImportedEvent {
+    source: str
+    external_id: str
+    item: u64
+    kind: arrtery.Kind
+    ids: Vec<arrtery.Pair>
+    event: Event
+}
+
+// All identifiers with local matches must agree. A title with a different value for the same key is ambiguous.
+fn history_title(mut tx: native.Tx, row: ImportedEvent) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    let found = titled_by(mut tx, row.kind, row.ids)? ?? { return .None }
+    for p in row.ids {
+        if tx.value<u64>(sql"SELECT EXISTS(SELECT 1 FROM ident i JOIN title t ON t.id = i.title WHERE t.kind = ${kind_word(row.kind)}
+            AND i.key = ${p.key} AND ((i.title = ${found.n} AND i.value <> ${p.value}) OR (i.title <> ${found.n} AND i.value = ${p.value})))")? != 0 { return .None }
+    }
+    tx.column<u64>(sql"SELECT id FROM title WHERE id = ${found.n} AND removed IS NULL")?.get_cloned(0)
+}
+
+/// Only take a name from the matched library record. Preserve the event's own description if it is unsafe.
+fn activity_name(id: u64) -> sql.Query {
+    sql"SELECT coalesce((SELECT f.name FROM title t JOIN ${shown_facts()} WHERE t.id = $id), '')"
+}
+fn with_name(said: str, name: str) -> str {
+    if name == "" || name.len() > 200 || name.contains("/") || name.contains("=") || name.contains("?") || name.contains("@") || event_line(name) != name { return said.clone() }
+    "$said · $name"
+}
+pub fn operation_summary(said: str, title: u64) -> str needs { native.Db } fails { native.DbError } {
+    with_name(said, native.value<str>(activity_name(title))?)
+}
+
+fn import_activity(mut tx: native.Tx, rows: Vec<ImportedEvent>) needs { native.Db } fails { native.DbError } {
+    let matches: Map<str, (Option<u64>, str)> = Map.new()
+    for row in rows {
+        let key = "${row.source}:${row.item}"
+        if !matches.contains(key) {
+            let title = history_title(mut tx, row)?
+            let name = if title is .Some(n) { tx.value<str>(activity_name(n))? } else { "" }
+            matches.insert(key.clone(), (title, name))
+        }
+        let (title, name) = matches.get_cloned(key) ?? (.None, "")
+        let _ = import_event(mut tx, row.source, row.external_id, Event { title, said: with_name(row.event.said, name), ..row.event.clone() })?
+    }
+}

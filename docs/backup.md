@@ -53,6 +53,7 @@ On another machine it is the same, into an empty folder. `arrtery restore FILE -
 
 - A backup of an earlier version is upgraded. The file itself stays as it is.
 - A file that is damaged, is no backup, or comes from a newer version than this one, is refused, and nothing is changed.
+- Restoring turns off automatic removal of replaced videos and cancels pending moves and deletion dates. Review **Settings → Removed videos** before enabling either action. Media files and bin contents stay on their disks.
 - What was there before is not deleted. It stays beside the new one as `arrtery-replaced-….db`, and can be put back the same way.
 - You sign in with the password you had when the backup was made. Every browser is signed out, so that a lost phone which you shut out since then does not get back in.
 - Keys of other programs work again that you had when the backup was made, also those you ended since. It names them, and Settings ends them.

@@ -1,7 +1,7 @@
 import { ReviewButton } from '../features/reviews'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useRead, usePages, useWrite, useAction, sendWith } from '../api/client'
+import { useRead, useWrite, useAction, sendWith } from '../api/client'
 import type { UntrackedDownload, Download, Found } from '../api/schema'
 import {
   Link,
@@ -22,23 +22,36 @@ import {
   Empty,
   Notice,
   Modal,
-  More,
   ErrorNote,
 } from '../design'
 import { duration, resolution } from '../format'
 import { date, bytes, TitleLink, TitleRow, SearchTitles } from '../features/media'
 import { UnitsPicker } from '../features/choices'
 import { names } from '../features/units'
-export const Route = createFileRoute('/activity')({ component: Activity })
+import { Timeline } from '../features/timeline'
+import { activityTarget, type ActivityTarget } from '../features/activity-filter'
+
+const views = ['Timeline', 'Downloads', 'Untracked', 'Upgrades']
+export const Route = createFileRoute('/activity')({
+  component: Activity,
+  validateSearch: (q: Record<string, unknown>): ActivityTarget & { view?: string } => ({
+    view: views.find((v) => v.toLowerCase() === q.view)?.toLowerCase(),
+    ...activityTarget(q),
+  }),
+})
 function Activity() {
+  const { view, ...target } = Route.useSearch()
+  const navigate = Route.useNavigate()
   return (
     <Page title="Activity">
       <TabSet
+        value={views.find((v) => v.toLowerCase() === view) ?? 'Timeline'}
+        onChange={(v) => void navigate({ search: v === 'Timeline' ? {} : { view: v.toLowerCase() } })}
         items={[
+          ['Timeline', <Timeline key={JSON.stringify(target)} {...target} />],
           ['Downloads', <Queue />],
           ['Untracked', <Untracked />],
           ['Upgrades', <Suggestions />],
-          ['History', <History />],
         ]}
       />
     </Page>
@@ -119,6 +132,11 @@ function Transfer({ x }: { x: Download }) {
         </Row>
         {x.problem && <Notice>{x.problem.said}</Notice>}
         <Row>
+          <Button asChild variant="link">
+            <Link to="/activity" search={{ title: x.title.id }}>
+              View timeline
+            </Link>
+          </Button>
           {x.question && (
             <Button asChild>
               <Link to="/questions">Answer question</Link>
@@ -127,12 +145,13 @@ function Transfer({ x }: { x: Download }) {
           <ReviewButton
             label="Try next release"
             danger={false}
-            detail="Cancel this download and try a different release."
+            detail="Cancel this download, block this release and try another."
             run={(prompt) => cancel.mutateAsync('next', prompt)}
           />
           <ReviewButton
+            variant="outline"
             label="Cancel download"
-            detail="Cancel this download without searching for a replacement."
+            detail="Block this release and stop searching for a replacement."
             run={(prompt) => cancel.mutateAsync('stop', prompt)}
           />
         </Row>
@@ -235,7 +254,7 @@ function Suggestions() {
                     <ReviewButton
                       label="Replace copy"
                       detail={
-                        'The following files will be permanently deleted after replacement. ' +
+                        'Download the upgrade. Earlier videos stay unless cleanup is enabled in Removed videos. Current copies include ' +
                         x.goes.join(', ')
                       }
                       run={(prompt) => save.mutateAsync({ id: x.id, accept: true }, prompt)}
@@ -250,38 +269,6 @@ function Suggestions() {
           <Empty title="No upgrades to review" />
         )
       }
-    </Data>
-  )
-}
-function History() {
-  const q = usePages('news')
-  return (
-    <Data query={q}>
-      {({ pages }) => (
-        <Stack>
-          <List>
-            {pages
-              .flatMap((p) => p.news)
-              .map((x) => {
-                const content = (
-                  <Stack key={x.id} gap="xs">
-                    <Text>{x.said}</Text>
-                    <Muted>{date(x.at)}</Muted>
-                  </Stack>
-                )
-                return x.title ? (
-                  <Link key={x.id} to="/title/$id" params={{ id: String(x.title) }}>
-                    {content}
-                  </Link>
-                ) : (
-                  content
-                )
-              })}
-          </List>
-          {!pages[0]?.news.length && <Empty title="No recent activity" />}
-          <More query={q} />
-        </Stack>
-      )}
     </Data>
   )
 }

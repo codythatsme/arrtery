@@ -11,9 +11,11 @@ pub fn parts() -> Vec<arrtery.Part> {
             }
             arrtery.Setting { key: "kind", label: "Service", input: arrtery.choice([
                 ("auto", "Tell by the address"), ("discord", "Discord"), ("slack", "Slack, Mattermost or similar")
-                ("ntfy", "ntfy"), ("gotify", "Gotify"), ("other", "Something else")
+                ("ntfy", "ntfy"), ("gotify", "Gotify"), ("other", "Custom HTTP")
             ]) }
-            arrtery.Setting { key: "key", label: "Key", help: "Gotify: application token. ntfy: access token, if protected.", input: .Secret }
+            arrtery.Setting { key: "key", label: "Key", help: "Gotify application token or optional bearer token for ntfy and HTTP.", input: .Secret }
+            arrtery.Setting { key: "headers", label: "HTTP headers", help: "Optional JSON object. Use text values only.", input: .Secret }
+            arrtery.Setting { key: "body", label: "JSON template", help: "Optional. Use {{event}}, {{title}}, {{message}}, {{link}} or {{id}} in text.", input: .Secret }
         ]
     }]
 }
@@ -21,9 +23,12 @@ pub fn parts() -> Vec<arrtery.Part> {
 pub layer Webhook(config: arrtery.PartConfig): arrtery.Notifier needs { arrtery.Web } {
     fn tell(note: arrtery.Message) -> () fails { arrtery.Problem } {
         let address = config.setting("address").trim()
-        if !address.starts_with("https://") && !address.starts_with("http://") { fail problem(.Setup, "Enter an address that begins with https://") }
+        let req = prepare(config, note)?
         let kind = kind_of(config.setting("kind"), address)
-        let a = arrtery.Web.send(letter(kind, address, config.setting("key").trim(), note)?)?
+        let a = arrtery.Web.send(req) catch { p => {
+            if p.cause is .Stopping | .Paused { fail p }
+            fail problem(p.cause, "Cannot reach the notification service. Check its address and certificate.")
+        } }
         if a.status < 200 || a.status > 299 { fail refusal(kind, a.status) }
         // An address that has moved answers a POST by sending us on, and what is there then says a friendly hello.
         // Nobody got the message.
@@ -59,7 +64,8 @@ fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem
 fn refusal(kind: Kind, status: u32) -> arrtery.Problem {
     let who = name(kind)
     match status {
-        401 | 403 => problem(.Login, if kind is .Gotify | .Ntfy { "$who rejects this token" } else { "That address no longer works. Create a new one at $who." })
+        301 | 302 | 303 | 307 | 308 => problem(.Setup, "The service redirected the message. Enter the final address.")
+        401 | 403 => problem(.Login, if kind == .Plain { "Access denied. Check the address, key and authorization headers." } else if kind is .Gotify | .Ntfy { "$who rejects this token" } else { "That address no longer works. Create a new one at $who." })
         404 | 410 => problem(.Setup, "Unknown address. Create a new one at $who.")
         429 => problem(.Offline, "$who is limiting messages, retrying")
         _ => if status >= 500 { problem(.Offline, "$who has a problem (error $status)") } else { problem(.Unclear, "$who refused the message ($status)") }
@@ -86,7 +92,9 @@ fn arrived(kind: Kind, a: arrtery.WebResponse) -> bool {
 @derive(std.Json) struct Extras { @std.Json(rename: "client::notification") notification: Tap }
 @derive(std.Json) struct Tap { click: Option<Click> }
 @derive(std.Json) struct Click { url: str }
-@derive(std.Json) struct Plain { from: str = "arrtery", subject: str, words: str, weight: str, link: str }
+@derive(std.Json) struct Plain {
+    v: u64 = 1, from: str = "arrtery", event: str, id: str, subject: str, words: str, weight: str, link: str, events: Vec<arrtery.MessageEvent>
+}
 
 fn letter(kind: Kind, address: str, key: str, note: arrtery.Message) -> arrtery.WebRequest fails { arrtery.Problem } {
     let link: Option<str> = if note.link.is_empty() { .None } else { .Some(note.link.clone()) }
@@ -122,10 +130,10 @@ fn letter(kind: Kind, address: str, key: str, note: arrtery.Message) -> arrtery.
         }
         .Plain => {
             if !key.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer $key" }) }
-            (address.clone(), std.json.encode(Plain { subject: note.subject.clone(), words: note.words.clone(), weight: match note.weight { .Quiet => "quiet", .Normal => "normal", .Urgent => "urgent" }, link: note.link.clone() }))
+            (address.clone(), std.json.encode(Plain { event: action_of(note), id: note.delivery.clone(), events: note.events.clone(), subject: note.subject.clone(), words: note.words.clone(), weight: match note.weight { .Quiet => "quiet", .Normal => "normal", .Urgent => "urgent" }, link: note.link.clone() }))
         }
     }
-    arrtery.WebRequest { method: "POST", url, headers, body: std.bytes.of_str(body) }
+    arrtery.WebRequest { method: "POST", redirects: false, wait_ms: 15_000, most: 65_536, url, headers, body: std.bytes.of_str(body) }
 }
 
 /// Slack takes these three for signs of its own: https://docs.slack.dev/messaging/formatting-message-text

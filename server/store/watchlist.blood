@@ -230,6 +230,7 @@ fn settle_watchlist_item(mut tx: native.Tx, key: str, name: arrtery.Name, leads:
     let request = tx.value<u64>(sql"INSERT INTO request(title, who, part, answer, at, key, back) VALUES (${id.n}, ${r.who}, ${if from_now { "new" } else { "all" }}, ${answer_word(answer)}, $at, $key, $back) RETURNING id")?
     tx.run(sql"UPDATE watchlist_item SET standing = 'taken', request = $request, made = $made, verdict = CASE WHEN verdict = 'removed' THEN '' ELSE verdict END WHERE key = $key")?
     if !out.titles.contains(id.n) { out.titles.push(id.n) }
+    if approval != .No { title_event(mut tx, .RequestCreated, id.n, "request:$request", now, approval == .Ask)? }
     if approval == .Yes { out.granted += 1 }
     if approval == .Ask { out.asked += 1 }
     if approval != .No { lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), approval, request, kept_away: approval == .Yes && !back, from_now }) }
@@ -252,6 +253,7 @@ fn take_back(mut tx: native.Tx, key: str, now: u64, mut out: WatchlistReport) ne
     }
     let name = if card_in(mut tx, w.title)? is .Some(c) { c.name.clone() } else { r.name.clone() }
     tx.run(sql"DELETE FROM request WHERE id = $request")?
+    if w.answer != "declined" { title_event(mut tx, .RequestWithdrawn, w.title, "request:$request", now)? }
     if !out.titles.contains(w.title) { out.titles.push(w.title) }
     // The owner was asked about it, and finds nothing there any more to say yes to.
     if w.answer == "asked" {
@@ -377,7 +379,9 @@ fn approve_in(mut tx: native.Tx, request: u64, now: u64) -> Option<u64> needs { 
     if w.answer == "approved" { return .Some(w.title) }
     // It counts from now on: what was given up meanwhile is asked for again.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${w.title}")? + 1)
-    tx.run(sql"UPDATE request SET answer = 'approved', at = $at, back = 1 WHERE id = $request OR (title = ${w.title} AND answer = 'asked' AND part = ${w.part} AND (${w.part} IN ('all', 'new') OR season IS ${w.season}))")?
+    for id in tx.column<u64>(sql"UPDATE request SET answer = 'approved', at = $at, back = 1 WHERE id = $request OR (title = ${w.title} AND answer = 'asked' AND part = ${w.part} AND (${w.part} IN ('all', 'new') OR season IS ${w.season})) RETURNING id")? {
+        title_event(mut tx, .RequestApproved, w.title, "request:$id", now)?
+    }
     forget_taken_out(mut tx, core.TitleId { n: w.title })?
     tx.run(sql"UPDATE watchlist_item SET verdict = '' WHERE request IN (SELECT id FROM request WHERE title = ${w.title} AND answer = 'approved')")?
     .Some(w.title)
@@ -398,6 +402,7 @@ pub fn decline(request: u64, now: u64) -> Option<u64> needs { native.Db } fails 
         let titles = tx.column<u64>(sql"SELECT title FROM request WHERE id = $request")?
         let new = tx.run(sql"UPDATE request SET answer = 'declined' WHERE id = $request AND answer <> 'declined'")?.changed > 0
         tx.run(sql"UPDATE watchlist_item SET verdict = 'declined' WHERE request = $request")?
+        if new && titles.get_cloned(0) is .Some(t) { title_event(mut tx, .RequestDeclined, t, "request:$request", now)? }
         if new && titles.get_cloned(0) is .Some(t) && card_in(mut tx, t)? is .Some(c) { add_news(mut tx, [core.News { at: now, what: .Answered, said: "You declined ${c.name}", title: .Some(core.TitleId { n: t }) }])? }
         titles.get_cloned(0)
     }?

@@ -1,0 +1,66 @@
+namespace app
+
+const BLOCKLIST: u32 = 130
+const BLOCK_RELEASE: u32 = 131
+const UNBLOCK_RELEASE: u32 = 132
+
+@derive(std.Json) struct BlocksSaid { blocks: Vec<BlockSaid>, next: Option<str> }
+@derive(std.Json) struct BlockSaid {
+    id: u64, title: u64, name: str, release: str, reason: str, origin: str, way: str, site: str, at: Option<u64>
+}
+@derive(std.Json) struct BlockAsked { unit: u64, offer: str, reason: str }
+
+fn review_blocks(req: http.Request) -> http.Response needs { native.Db } fails { native.DbError, ApiError } {
+    let q = asked_in(req)?
+    let words = (q.lookup("words") ?? "").trim()
+    if words.len() > 512 || !one_line(words) { fail bad("words", "Shorten your search.") }
+    let before = number_from(q.lookup("after") ?? "$LARGEST_NUMBER") ?? { fail bad("after", "Invalid page. Start the search again.") }
+    let rows = store.blocked_releases(words, before, 51)?
+    let more = rows.len() > 50
+    rows.truncate(50)
+    let blocks = rows.map({ r => BlockSaid {
+        id: r.id, title: r.title, name: core.release_label(r.name, "Library title"), release: core.release_label(r.post, "Release name hidden")
+        reason: r.reason.clone(), origin: r.origin.clone(), at: r.at, way: way_of(r.kind), site: r.site.clone()
+    } })
+    answer(BlocksSaid { next: if more { .Some("${rows[49].id}") } else { .None }, blocks })
+}
+
+fn release_blocked() -> ApiError { ApiError { status: 409, code: "blocked", said: "This release is blocked. Unblock it first.", field: "offer" } }
+
+fn change_blocks(route: u32, req: http.Request) -> http.Response needs { Asking } fails { native.DbError, ApiError } {
+    let title = if route == UNBLOCK_RELEASE {
+        let id = number_from(req.param(0) ?? "") ?? { fail bad("id", "Choose a blocked release.") }
+        store.unblock_release(id)? ?? { fail ApiError { status: 404, code: "nothing", said: "Already unblocked. Refresh the list." } }
+    } else {
+        let p = body_of<BlockAsked>(req)?
+        let unit = core.UnitId { n: p.unit }
+        let reason = p.reason.trim()
+        if reason.len() > 160 || core.release_label(reason, "") == "" { fail bad("reason", "Enter a short reason without links or private details.") }
+        let gone = ApiError { status: 409, code: "gone", said: "Release no longer available. Search again.", field: "offer" }
+        let t = store.title_of(unit)? ?? { fail gone }
+        let f = store.title_record(t)? ?? { fail gone }
+        let now = Now.seconds()
+        let o = OfferCache.of(t.n, now).find({ o => offer_id(o.source, o.offer.key) == p.offer }) ?? { fail gone }
+        let read = matcher_of(f)?.read(o.offer.title, o.offer.posted)
+        if !read.units.contains(unit) || read.sure is .No { .. } { fail gone }
+        let all = store.connections()?
+        let site = all.find({ c => is_source(c) && c.connection.id == o.source }) ?? { fail gone }
+        let marks = core.offer_marks(o.source, o.offer)
+        // A previous attempt can establish identity across sites, even when the listing cannot.
+        let print = core.offer_print(o.source, o.offer.key)
+        for x in f.around.tried {
+            if x.prints.contains(print) { for mark in core.release_marks(x.prints) { if !marks.contains(mark) { marks.push(mark.clone()) } } }
+        }
+        for x in f.around.downloads { if x.prints.contains(print) { marks.append_move(core.release_marks(x.prints)) } }
+        let block = store.ReleaseBlock {
+            post: core.release_label(o.offer.title, "Release name hidden"), kind: o.offer.kind.clone(), reason, origin: "owner",
+            at: .Some(now), marks, site: core.release_label(site.connection.name, "")
+        }
+        if !store.block_release(t, block)? { fail gone }
+        t.n
+    }
+    OfferCache.freshen(title)
+    TaskSignals.wake(SEEK_NOW)
+    ChangeFeed.changed(["blocklist", "title:$title", "titles", "downloads", "suggestions"])
+    done()
+}

@@ -26,7 +26,7 @@ export const Role = z.enum([
 ])
 export type Role = z.infer<typeof Role>
 
-export const Input = z.enum(['text', 'secret', 'number', 'switch', 'choice'])
+export const Input = z.enum(['text', 'secret', 'number', 'switch', 'choice', 'events'])
 export type Input = z.infer<typeof Input>
 
 export const Status = z.enum([
@@ -296,6 +296,40 @@ export const Outlook = z.object({
   said: z.string(),
 })
 export type Outlook = z.infer<typeof Outlook>
+
+const separator = z.enum(['dash', 'space', 'dot'])
+export const FilmNames = z.object({
+  folder: z.enum(['title', 'year', 'tmdb', 'imdb']),
+  year: z.boolean(),
+  resolution: z.boolean(),
+  separator,
+})
+export const SeriesNames = z.object({
+  folder: z.enum(['title', 'year', 'tvdb', 'imdb']),
+  season: z.enum(['padded', 'plain', 'short', 'number', 'none']),
+  specials: z.boolean(),
+  prefix: z.enum(['year', 'title', 'none']),
+  episode_title: z.boolean(),
+  resolution: z.boolean(),
+  separator,
+  multi: z.enum(['range', 'repeat']),
+})
+export const FileNaming = z.object({ films: FilmNames, series: SeriesNames })
+export type FileNaming = z.infer<typeof FileNaming>
+export const CleanupPlan = z.object({
+  root: z.enum(['tv', 'films']),
+  path: z.string(),
+  revision: z.number().int().nonnegative(),
+  recycle: z.boolean(),
+  purge: z.boolean(),
+  days: z.number().int().min(1).max(3650),
+  pending: z.number(),
+  retained: z.number(),
+  scheduled: z.number(),
+  problem: z.string(),
+})
+export type CleanupPlan = z.infer<typeof CleanupPlan>
+export const Cleanup = z.object({ libraries: z.array(CleanupPlan) })
 
 export const Advanced = z.object({
   avoid: z.array(z.string()),
@@ -782,6 +816,24 @@ export const Item = z.object({
 })
 export type Item = z.infer<typeof Item>
 
+export const HistoryEvent = z.object({
+  v: z.literal(1),
+  id: z.number(),
+  at: z.number(),
+  action: z.string(),
+  outcome: z.enum(['started', 'success', 'failure', 'pending', 'cancelled', 'info']),
+  source: z.string(),
+  said: z.string(),
+  title: z.number().nullable(),
+  job: z.string(),
+  trace: z.string(),
+  duration_ms: z.number().nullable(),
+  historical: z.boolean(),
+})
+export type HistoryEvent = z.infer<typeof HistoryEvent>
+export const History = z.object({ events: z.array(HistoryEvent), next: z.string().nullable() })
+export type History = z.infer<typeof History>
+
 export const News = z.object({ news: z.array(Item), next: z.string().nullable() })
 export type News = z.infer<typeof News>
 
@@ -848,7 +900,25 @@ export type FoundWhole = z.infer<typeof FoundWhole>
 export const Asked = z.object({ id: z.number() })
 export type Asked = z.infer<typeof Asked>
 
+export const Blocklist = z.object({
+  blocks: z.array(
+    z.object({
+      id: z.number(),
+      title: z.number(),
+      name: z.string(),
+      release: z.string(),
+      origin: z.string(),
+      reason: z.string(),
+      at: z.number().nullable(),
+      site: z.string(),
+      way: z.string(),
+    }),
+  ),
+  next: z.string().nullable(),
+})
+
 export const Offer = z.object({
+  block: z.number().nullable(),
   id: z.string(),
   name: z.string(),
   resolution: Resolution.nullable(),
@@ -856,7 +926,7 @@ export const Offer = z.object({
   posted: z.number().nullable(),
   source: z.string(),
   way: z.string().nullable(),
-  verdict: Verdict,
+  verdict: Verdict.or(z.literal('blocked')),
   said: z.string(),
 })
 export type Offer = z.infer<typeof Offer>
@@ -960,10 +1030,21 @@ export const ImportLink = z.object({
 })
 export type ImportLink = z.infer<typeof ImportLink>
 
+export const ImportNotification = z.object({
+  name: z.string(),
+  service: z.string(),
+  origin: z.string(),
+  events: z.array(z.string()),
+  needs_key: z.boolean(),
+  skipped: z.array(z.string()),
+})
+export type ImportNotification = z.infer<typeof ImportNotification>
+
 export const ImportOmission = z.object({ kind: z.string(), reason: z.string(), names: z.array(z.string()) })
 export type ImportOmission = z.infer<typeof ImportOmission>
 
 export const ImportPreview = z.object({
+  retention: z.object({ days: z.number().int().min(1).max(3650).nullable(), note: z.string() }).nullable(),
   ticket: z.string(),
   state: z.string(),
   message: z.string(),
@@ -971,8 +1052,63 @@ export const ImportPreview = z.object({
   roots: z.array(z.string()),
   titles: z.array(ImportSummary),
   profiles: z.array(ImportProfile),
+  naming: z
+    .object({
+      films: FilmNames.nullable(),
+      series: SeriesNames.nullable(),
+      included: z.array(z.string()),
+      notes: z.array(z.string()),
+    })
+    .nullable(),
   links: z.array(ImportLink),
+  notifications: z.array(ImportNotification),
   omissions: z.array(ImportOmission),
+  history: z
+    .object({
+      total: z.number(),
+      ready: z.number(),
+      skipped: z.number(),
+      duplicates: z.number(),
+      older: z.number(),
+      first: z.number(),
+      last: z.number(),
+      failures: z.number(),
+      message: z.string(),
+    })
+    .nullable(),
+  blocks: z.array(
+    z.object({
+      title: z.number(),
+      release: z.string(),
+      reason: z.string(),
+      at: z.number().nullable(),
+      way: z.string(),
+      site: z.string(),
+    }),
+  ),
+  block_notice: z.string(),
   conflicts: z.number(),
 })
 export type ImportPreview = z.infer<typeof ImportPreview>
+
+const TimedCall = z.object({
+  offset_ms: z.number(),
+  duration_ms: z.number(),
+  method: z.string(),
+  status: z.number().nullable(),
+  cause: z.string(),
+})
+export const TraceAnswer = z.object({
+  trace: z
+    .object({
+      id: z.string(),
+      connection: z.number(),
+      attempt: z.number(),
+      previous: z.string(),
+      cause: z.string(),
+      retry_at: z.number().nullable(),
+      calls: z.array(TimedCall),
+      omitted: z.number(),
+    })
+    .nullable(),
+})

@@ -105,6 +105,13 @@ export function Stack({
 }: Content & { as?: 'span' | 'div'; gap?: 'none' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' }) {
   return <Element className={clsx('stack', 'gap-' + gap)}>{children}</Element>
 }
+export function Alternative() {
+  return (
+    <div className="method-divider">
+      <Muted>or</Muted>
+    </div>
+  )
+}
 export function Row({
   children,
   spread,
@@ -165,6 +172,14 @@ export function Section({ title, actions, children }: Content & { title: ReactNo
       </Row>
       {children}
     </section>
+  )
+}
+export function PathExample({ label, path }: { label: string; path: string }) {
+  return (
+    <output className="path-example" aria-label={label}>
+      <span className="muted">{label}</span>
+      <code>{path}</code>
+    </output>
   )
 }
 export function Text({ children, strong, small }: Content & { strong?: boolean; small?: boolean }) {
@@ -389,6 +404,7 @@ export function Form({
   pending,
   error,
   action = 'Save changes',
+  secondary,
   disabled,
   saved,
   discard,
@@ -397,6 +413,7 @@ export function Form({
   pending?: boolean
   error?: Error | null
   action?: string
+  secondary?: boolean
   disabled?: boolean
   saved?: boolean
   discard?: () => void
@@ -425,7 +442,12 @@ export function Form({
           <ErrorNote error={error ?? null} />
         )}
         <Row>
-          <Button type="submit" variant="primary" busy={pending} disabled={disabled || !!discard}>
+          <Button
+            type="submit"
+            variant={secondary ? 'outline' : 'primary'}
+            busy={pending}
+            disabled={disabled || !!discard}
+          >
             {action}
           </Button>
           {saved && (
@@ -584,9 +606,17 @@ export function Meter({ label, value, max }: { label: string; value: number; max
     </Progress.Root>
   )
 }
-export function TabSet({ items }: { items: readonly [string, ReactNode][] }) {
+export function TabSet({
+  items,
+  value,
+  onChange,
+}: {
+  items: readonly [string, ReactNode][]
+  value?: string
+  onChange?: (value: string) => void
+}) {
   return (
-    <Tabs.Root defaultValue={items[0]?.[0]}>
+    <Tabs.Root value={value} onValueChange={onChange} defaultValue={items[0]?.[0]}>
       <Tabs.List className="tabs">
         {items.map(([label]) => (
           <Tabs.Trigger key={label} value={label}>
@@ -672,9 +702,14 @@ export function Chart({ days }: { days: { day: string; minutes: number; plays: n
     </div>
   )
 }
-export function Disclosure({ title, children, open }: Content & { title: ReactNode; open?: boolean }) {
+export function Disclosure({
+  title,
+  children,
+  open,
+  onOpenChange,
+}: Content & { title: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   return (
-    <details open={open}>
+    <details open={open} onToggle={onOpenChange ? (e) => onOpenChange(e.currentTarget.open) : undefined}>
       <summary>{title}</summary>
       <Stack>{children}</Stack>
     </details>

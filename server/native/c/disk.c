@@ -114,13 +114,10 @@ int32_t ndk_rename(const char *from, const char *to, int32_t over) {
     if (!syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE)) return 0;
 #endif
     if (!unsupported(errno)) return bad(errno);
-    /* A disk that cannot do it in one step: some network shares, FAT. A second name and then one less is as safe;
-       where that is impossible too, looking first is the best there is. */
+    /* A second name also claims the destination exclusively. A plain rename could overwrite a racing file. */
     int e = second_name(from, to);
     if (!e) return unlink(from) ? bad(errno) : 0;
-    struct stat s;
-    if (e == EEXIST || !lstat(to, &s)) return bad(EEXIST);
-    return rename(from, to) ? bad(errno) : 0;
+    return bad(e);
 }
 
 /* 0 or an errno. */
@@ -153,6 +150,86 @@ int32_t ndk_settle(const char *path) {
     if (fd < 0) return bad(errno);
     int e = settle(fd);
     close(fd);
+    return e ? bad(e) : 0;
+}
+
+/* Media removal is narrower than ordinary filing. Pin every parent, refuse links
+   and check the identity again relative to the very directory we will change. */
+static int descend(int fd, const char *path) {
+    char *copy = strdup(path), *rest = copy, *part;
+    if (!copy) { close(fd); errno = ENOMEM; return -1; }
+    while ((part = strsep(&rest, "/"))) {
+        int next = !*part || !strcmp(part, ".") || !strcmp(part, "..") ? (errno = EINVAL, -1) :
+            openat(fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int e = errno;
+        close(fd);
+        fd = next;
+        if (fd < 0) { errno = e; break; }
+    }
+    free(copy);
+    return fd;
+}
+
+static int same_media(const struct stat *s, const char *stamp) {
+#ifdef __APPLE__
+    struct timespec m = s->st_mtimespec, c = s->st_ctimespec;
+#else
+    struct timespec m = s->st_mtim, c = s->st_ctim;
+#endif
+    char actual[160];
+    if (!S_ISREG(s->st_mode) || !s->st_ino || m.tv_sec < 0 || c.tv_sec < 0) return 0;
+    snprintf(actual, sizeof actual, "%llu/%llu/%llu/%llu/%llu", (unsigned long long)s->st_dev,
+        (unsigned long long)s->st_ino, (unsigned long long)s->st_size,
+        m.tv_sec * 1000000000ULL + m.tv_nsec, c.tv_sec * 1000000000ULL + c.tv_nsec);
+    return !strcmp(actual, stamp);
+}
+
+/* A nonempty target means move to the private bin. Removal inside the bin is
+   possible only for a single recorded name. Never emulate an exclusive rename. */
+int32_t ndk_media(const char *top, uint64_t dev, uint64_t ino, const char *path, const char *stamp, const char *target, int32_t purge) {
+    if (*top != '/' || !*path || *path == '/' || strchr(target, '/') || (purge && (*target || strchr(path, '/')))) return bad(EINVAL);
+    int root = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0) return bad(errno);
+    root = descend(root, top + 1);
+    if (root < 0) return bad(errno);
+    int e = 0, dir = -1, bin = -1;
+    char *copy = NULL;
+    struct stat s;
+    if (fstat(root, &s) || (uint64_t)s.st_dev != dev || (uint64_t)s.st_ino != ino) { e = CHANGED; goto done; }
+    if (*target || purge) {
+        if (*target && !mkdirat(root, ".arrtery-removed", 0700)) {
+            if ((e = settle(root))) goto done;
+        } else if (*target && errno != EEXIST) { e = errno; goto done; }
+        bin = openat(root, ".arrtery-removed", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (bin < 0 || fstat(bin, &s)) { e = errno; goto done; }
+        if (s.st_uid != geteuid() || (s.st_mode & 0077) || (uint64_t)s.st_dev != dev) { e = EPERM; goto done; }
+    }
+    copy = strdup(path);
+    if (!copy) { e = ENOMEM; goto done; }
+    char *name = strrchr(copy, '/');
+    dir = dup(purge ? bin : root);
+    if (dir < 0) { e = errno; goto done; }
+    if (name) {
+        *name++ = 0;
+        dir = descend(dir, copy);
+        if (dir < 0) { e = errno; goto done; }
+    } else name = copy;
+    if (fstatat(dir, name, &s, AT_SYMLINK_NOFOLLOW)) { e = errno; goto done; }
+    if ((uint64_t)s.st_dev != dev || !same_media(&s, stamp)) { e = CHANGED; goto done; }
+    if (*target) {
+#ifdef __APPLE__
+        if (renameatx_np(dir, name, bin, target, RENAME_EXCL)) { e = errno; goto done; }
+#else
+        if (syscall(SYS_renameat2, dir, name, bin, target, RENAME_NOREPLACE)) { e = errno; goto done; }
+#endif
+        if ((e = settle(bin))) goto done;
+    } else if (unlinkat(dir, name, 0)) { e = errno; goto done; }
+    e = settle(dir);
+done:
+    free(copy);
+    if (dir >= 0) close(dir);
+    if (bin >= 0) close(bin);
+    close(root);
     return e ? bad(e) : 0;
 }
 

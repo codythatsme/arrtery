@@ -7,6 +7,7 @@ import type { TitleDetail, Choice } from '../api/schema'
 import {
   Link,
   Button,
+  Disclosure,
   Data,
   Grid,
   Page,
@@ -48,8 +49,15 @@ function Details({ t }: { t: TitleDetail }) {
     t.monitor === 'all' &&
     !t.seasons.some((s) => s.number !== 0 && s.units.some((u) => u.listed && !u.monitored))
   const monitor = useWrite('POST titles/:id/monitor', { id })
+  const only = useRead('state').data?.dry_run
+  const plan = useRead('cleanup').data?.libraries.find((p) => p.root === (t.kind === 'film' ? 'films' : 'tv'))
   const remove = useAction(
-    (files: 'keep' | 'delete', prompt) => sendWith(prompt, 'DELETE titles/:id', undefined, { id, files }),
+    (files: 'keep' | 'bin' | 'delete', prompt) =>
+      sendWith(prompt, 'DELETE titles/:id', undefined, {
+        id,
+        files,
+        ...(files === 'bin' && plan ? { revision: plan.revision } : {}),
+      }),
     () => void navigate({ to: '/library' }),
   )
   const unmatch = useWrite('POST titles/:id/not-it', { id }, () => void navigate({ to: '/recognition' }))
@@ -60,9 +68,16 @@ function Details({ t }: { t: TitleDetail }) {
         .filter(Boolean)
         .join(' · ')}
       actions={
-        <Button asChild>
-          <Link to="/library">View library</Link>
-        </Button>
+        <Row>
+          <Button asChild>
+            <Link to="/activity" search={{ title: t.id }}>
+              View activity
+            </Link>
+          </Button>
+          <Button asChild>
+            <Link to="/library">View library</Link>
+          </Button>
+        </Row>
       }
     >
       <Grid kind="detail">
@@ -163,20 +178,40 @@ function Details({ t }: { t: TitleDetail }) {
           </List>
         </Section>
       )}
-      <Section title="Remove title">
+      <Disclosure title="Remove title">
+        {only && <Muted>Dry run keeps videos on disk. Turn it off to move or delete them.</Muted>}
         <Row>
           <ReviewButton
+            variant="outline"
             label="Remove from library"
             detail="Stop monitoring and remove this title. Keep its files."
             run={(prompt) => remove.mutateAsync('keep', prompt)}
           />
           <ReviewButton
-            label="Delete title and files"
-            detail="Permanently delete all files for this title. This cannot be undone."
+            variant="outline"
+            label="Move videos to bin"
+            key={plan && plan.path + plan.revision}
+            disabled={!!only || !plan}
+            detail={
+              plan
+                ? 'Move videos to ' +
+                  plan.path +
+                  '/.arrtery-removed. Subtitles stay. ' +
+                  (plan.purge
+                    ? 'Permanent deletion after ' + count(plan.days, 'day') + ' cannot be undone.'
+                    : 'Videos stay in the bin indefinitely.')
+                : ''
+            }
+            run={(prompt) => remove.mutateAsync('bin', prompt)}
+          />
+          <ReviewButton
+            label="Delete videos permanently"
+            disabled={!!only}
+            detail="Permanently delete all videos for this title, including scanned copies. This skips the bin. Subtitles stay."
             run={(prompt) => remove.mutateAsync('delete', prompt)}
           />
         </Row>
-      </Section>
+      </Disclosure>
     </Page>
   )
 }

@@ -1,6 +1,8 @@
 /// The addresses under "Settings" in docs/api.md, and who answers them.
 namespace app
 
+const NAMING: u32 = 110
+const SET_NAMING: u32 = 111
 const QUALITY: u32 = 56
 const SET_QUALITY: u32 = 57
 const LANGUAGES: u32 = 58
@@ -42,10 +44,14 @@ fn settings_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(.Post, "/api/connections/door/{ticket}", THROUGH_DOOR, SHORT)?
     b.add_with_plan(.Put, "/api/connections/{id}", RECONNECT, SHORT)?
     b.add_with_plan(.Delete, "/api/connections/{id}", DISCONNECT, SHORT)?
+    b.add_with_plan(.Get, "/api/naming", NAMING, SHORT)?
+    b.add_with_plan(.Put, "/api/naming", SET_NAMING, SHORT)?
     b.add_with_plan(.Get, "/api/quality", QUALITY, SHORT)?
     b.add_with_plan(.Put, "/api/quality", SET_QUALITY, SHORT)?
     b.add_with_plan(.Get, "/api/languages", LANGUAGES, SHORT)?
     b.add_with_plan(.Put, "/api/languages", SET_LANGUAGES, SHORT)?
+    b.add_with_plan(.Get, "/api/cleanup", CLEANUP, SHORT)?
+    b.add_with_plan(.Put, "/api/cleanup", SET_CLEANUP, SHORT)?
     b.add_with_plan(.Get, "/api/advanced", ADVANCED, SHORT)?
     b.add_with_plan(.Put, "/api/advanced", SET_ADVANCED, SHORT)?
 }
@@ -56,7 +62,7 @@ fn settings_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 pub struct ServerContext { home: str, mock: str, media: str, build: BuildSaid, installation: Option<Installation>, how_to_update: str, release_key: str }
 
 /// `.None`: that address is not one of ours.
-fn settings_answers(route: u32, req: http.Request, here: ServerContext) -> Option<http.Response> needs { native.Db, native.Disk, SubtitleOffers, Roots, LibrarySignals, TaskSignals, ChangeFeed, PendingSignIns, CrashGuard, Now, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError } {
+fn settings_answers(route: u32, req: http.Request, here: ServerContext, owner: bool) -> Option<http.Response> needs { RemovalGate, native.Db, native.Disk, SubtitleOffers, Roots, LibrarySignals, TaskSignals, ChangeFeed, PendingSignIns, CrashGuard, Now, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError } {
     match route {
         FOLDERS => .Some(folders()?)
         CHOOSE_FOLDERS => .Some(choose_folders(req, here.home)?)
@@ -67,12 +73,16 @@ fn settings_answers(route: u32, req: http.Request, here: ServerContext) -> Optio
         HEALTH => .Some(health()?)
         PARTS => .Some(parts())
         CONNECTIONS_LIST => .Some(connections()?)
-        DISCONNECT => .Some(disconnect(req, here.home)?)
-        PUT_IN_ORDER => .Some(put_in_order(req)?)
+        DISCONNECT => .Some(disconnect(req, here.home, owner)?)
+        PUT_IN_ORDER => .Some(put_in_order(req, owner)?)
+        NAMING => .Some(answer(store.naming()?))
+        SET_NAMING => .Some(set_naming(req)?)
         QUALITY => .Some(quality()?)
         SET_QUALITY => .Some(set_quality(req)?)
         LANGUAGES => .Some(languages()?)
         SET_LANGUAGES => .Some(set_languages(req)?)
+        CLEANUP => .Some(cleanup_settings()?)
+        SET_CLEANUP => .Some(set_cleanup(req)?)
         ADVANCED => .Some(advanced()?)
         SET_ADVANCED => .Some(set_advanced(req)?)
         _ => .None
