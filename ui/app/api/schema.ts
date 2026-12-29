@@ -955,6 +955,7 @@ export const ImportOmission = z.object({ kind: z.string(), reason: z.string(), n
 export type ImportOmission = z.infer<typeof ImportOmission>
 
 export const ImportPreview = z.object({
+  retention: z.object({ days: z.number().int().min(1).max(3650).nullable(), note: z.string() }).nullable(),
   ticket: z.string(),
   state: z.string(),
   message: z.string(),

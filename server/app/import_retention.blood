@@ -1,0 +1,32 @@
+/// Only a bounded, inactive duration can cross the installation boundary.
+/// A source path is untrusted text, never a local path, a job or part of a response.
+namespace app
+
+@derive(std.Json) struct ImportRetention { days: Option<u64> = .None, note: str }
+fn SourceApp.retention(s: SourceApp) -> ImportRetention needs { arrtery.Web } {
+    let r = s.fetch("config/mediamanagement", 65_536) catch { _ => return ImportRetention { note: "Couldn’t read recycling settings. Check them in the source app." } }
+    retention_in(r.body)
+}
+fn retention_in(body: [u8]) -> ImportRetention {
+    let unknown = ImportRetention { note: "Missing or unsupported recycling settings. Choose a period in Settings." }
+    let d = std.json.Doc.parse_bytes(body) catch { _ => return unknown }
+    let v = d.root()
+    if !v.is_object() { return unknown }
+    let fields = v.fields()
+    let (bins, periods) = (0u64, 0u64)
+    while fields.next(v) is .Some(f) {
+        if f.key_eq("recycleBin") { bins += 1 }
+        if f.key_eq("recycleBinCleanupDays") { periods += 1 }
+    }
+    if bins != 1 || periods != 1 { return unknown }
+    let bin = v.get("recycleBin") ?? { return unknown }
+    let name = bin.as_str() ?? ""
+    if name.trim().is_empty() { return ImportRetention { note: "No recycling folder configured. Nothing to import." } }
+    if !one_line(name) || name.len() > 4096 || name.contains("://") || name.contains("\0") { return unknown }
+    let n = v.get("recycleBinCleanupDays") ?? { return unknown }
+    if !n.is_number() { return unknown }
+    let days = n.as_u64() ?? { return unknown }
+    if days == 0 { return ImportRetention { note: "The source reports zero days. Cleanup stays off. Choose a positive period in Settings." } }
+    if days > 3650 { return unknown }
+    ImportRetention { days: .Some(days), note: "Only the period is saved. The source folder and its contents stay untouched. Automatic cleanup stays off." }
+}
