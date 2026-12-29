@@ -31,10 +31,15 @@ import pins     # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 README = """arrtery {version}
 
-Start it        ./arrtery
+List commands   ./arrtery --help
+Start it        ./arrtery serve
 Open it         http://localhost:4747, within the first hour, and make it yours
 As a service    ./arrtery service install
-Everything else ./arrtery --help
+Check access    ./arrtery status --json
+Explore         ./arrtery help --search subtitles
+Shell setup     ./arrtery completion bash  (also zsh and fish)
+Remote use      ./arrtery status --server https://media.example --json
+Guide           https://github.com/{repo}/blob/main/docs/cli.md
 
 https://github.com/{repo}
 """
