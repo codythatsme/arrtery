@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import {
   BookOpen,
   LayoutDashboard,
@@ -15,6 +15,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   Data,
   DesignProvider,
+  Loading,
   ErrorNote,
   Field,
   Form,
@@ -28,7 +29,9 @@ import { Frame, Welcome } from '../design/layout'
 import { useRead, useWrite, useEvents } from '../api/client'
 import type { ServerState } from '../api/schema'
 import { SearchTitles } from './media'
-import { Setup } from './setup'
+import { clearImports } from './import-storage'
+
+const Setup = lazy(() => import('./setup').then(({ Setup }) => ({ default: Setup })))
 
 function Login({ create }: { create: boolean }) {
   const login = useWrite(create ? 'POST setup/owner' : 'POST session')
@@ -103,6 +106,10 @@ export function Gate({ children }: { children: ReactNode }) {
   const query = useRead('state')
   const offline = useEvents(!!query.data?.signed_in)
   const client = useQueryClient()
+  const finished = query.data?.setup === 'done' || query.data?.signed_in === false
+  useEffect(() => {
+    if (finished) clearImports()
+  }, [finished])
   const logout = useWrite('DELETE session', {}, () => {
     client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'state' })
   })
@@ -126,7 +133,9 @@ export function Gate({ children }: { children: ReactNode }) {
           ) : (
             <Welcome wide>
               <Stack>
-                <Setup state={state} />
+                <Suspense fallback={<Loading />}>
+                  <Setup state={state} />
+                </Suspense>
                 <Button variant="ghost" onClick={() => logout.mutate(undefined)}>
                   <LogOut />
                   Sign out

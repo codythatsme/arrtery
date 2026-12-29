@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
-import { Kind, type FoundWhole, type Choice } from '../api/schema'
+import { Kind, type Asked, type FoundWhole, type Choice } from '../api/schema'
 import { Data, Page, Stack, Grid, Poster, Text, Form, Select, ChoiceBox, Empty, Panel } from '../design'
 import { kindName, TitleLink } from '../features/media'
 import { OptionalQuality } from '../features/choices'
@@ -25,7 +25,7 @@ function Add({ d }: { d: FoundWhole }) {
   const save = useWrite(
     'POST titles',
     {},
-    ({ id }) => void navigate({ to: '/title/$id', params: { id: String(id) } }),
+    ({ id }: Asked) => void navigate({ to: '/title/$id', params: { id: String(id) } }),
   )
   return (
     <Page

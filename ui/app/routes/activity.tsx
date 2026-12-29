@@ -154,7 +154,7 @@ function Untracked() {
 }
 function UntrackedItem({ x }: { x: UntrackedDownload }) {
   const [found, set] = useState<Found | null>(null)
-  const title = useRead('titles/:id', { id: found?.id }, !!found?.id)
+  const title = useRead('titles/:id', { id: found?.id ?? 0 }, !!found?.id)
   const save = useWrite('POST untracked-downloads/:id', { id: x.id })
   return (
     <Panel>

@@ -20,6 +20,7 @@ import {
   Form,
 } from '../design'
 import { Browse } from './preferences'
+import { saveImports, loadImports } from './import-storage'
 
 type App = 'sonarr' | 'radarr' | 'prowlarr'
 type Plan = { app: App; preview: ImportPreview; choice: ImportChoice }
@@ -54,11 +55,42 @@ export function Imports() {
   const [app, choose] = useState<App>('sonarr'),
     [address, set] = useState(''),
     [key, edit] = useState('')
+  const [stored] = useState(loadImports)
+  const [restoring, setRestoring] = useState(stored.length > 0)
   const [plans, update] = useState<Plan[]>([]),
     [suggestions, list] = useState<string[]>([])
   const [message, say] = useState('')
   const [pending, wait] = useState<{ app: App; find: boolean; ticket: string }>()
   const [failure, fail] = useState<Error | null>(null)
+  useEffect(() => {
+    if (!stored.length) return
+    let stopped = false
+    const restore = async () => {
+      const results = await Promise.allSettled(
+        stored.map(async (plan) => ({
+          ...plan,
+          preview: await poll(plan.choice.ticket),
+        })),
+      )
+      if (stopped) return
+      const restored = results.flatMap((result) =>
+        result.status === 'fulfilled' && result.value.preview.state === 'ready' ? [result.value] : [],
+      )
+      if (restored.length !== stored.length)
+        say('Some previews could not be restored. Read them again to continue.')
+      else if (restored.some((p) => p.choice.links.length))
+        say('Re-enter any custom connection settings before applying.')
+      update(restored)
+      setRestoring(false)
+    }
+    void restore()
+    return () => {
+      stopped = true
+    }
+  }, [stored])
+  useEffect(() => {
+    if (!restoring) saveImports(plans)
+  }, [restoring, plans])
   const start = useAction(
     async (input: Start) => ({ ...(await send('POST setup/import', input)), find: input.action === 'find' }),
     (p) => {
@@ -120,7 +152,7 @@ export function Imports() {
       update([])
     },
   )
-  const busy = !!pending || start.isPending
+  const busy = restoring || !!pending || start.isPending || discard.isPending || apply.isPending
   const missing = plans.some(
     ({ preview, choice }) =>
       choice.links.some((l) => (preview.links[l.index]?.needs_key || !!l.address) && !l.key) ||
@@ -129,6 +161,7 @@ export function Imports() {
   return (
     <Stack>
       <Muted>Preview connections and titles before importing. Nothing is applied until you confirm.</Muted>
+      {restoring && <Muted>Restoring previews…</Muted>}
       <Form
         pending={busy}
         action="Read preview"
