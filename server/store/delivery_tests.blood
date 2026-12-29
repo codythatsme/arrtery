@@ -1,0 +1,85 @@
+namespace store
+
+fn subscribed(events: str) -> Map<str, str> {
+    let settings: Map<str, str> = Map.new()
+    settings.insert("events", events.clone())
+    settings
+}
+
+test "notification delivery is atomic, selective, reset on edit and never replays history" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let failed = Event { action: "import.failed", outcome: "failure", at: 11, said: "Import failed" }
+        assert record_operation(failed)?
+        let settings = subscribed("import.failed,request.created,request.pending")
+        let bell = connect("bell", "Desk", settings, 12, true)?
+        let other = connect("bell", "Study", subscribed("request.pending"), 12, true)?
+        assert untold(bell)?.is_empty()
+        native.write { mut tx => assert import_event(mut tx, "example", "12", failed)? }?
+        assert record_operation(Event { action: "download.poll", ..failed.clone() })?
+        let rollback = try native.write { mut tx =>
+            let _ = record_event(mut tx, failed)?
+            tx.run(sql"INSERT INTO no_such_table VALUES (1)")?
+        }
+        assert rollback is .Err(_) && untold(bell)?.is_empty()
+        let list = linked("list")?
+        let person = somebody("q", "Neve")
+        let items: Vec<arrtery.WatchlistItem> = [
+            a_film_watchlist_item("a", person, "Lantern", "31")
+            a_film_watchlist_item("b", arrtery.Person { own: true, ..somebody("o", "Rain") }, "Tin Kite", "32")
+        ]
+        let _ = heed(list, "list", items, TV, NOW)?
+        assert untold(bell)?.len() == 2 && untold(other)?.len() == 1
+        let _ = decline(asked_for("asked")?[0].id, NOW + 1)?
+        assert untold(bell)?.len() == 2 && untold(other)?.is_empty()
+        assert record_operation(failed)?
+        assert untold(bell)?.len() == 3
+        reconnect(bell, "Desk", subscribed("request.pending"), 13, true)?
+        assert untold(bell)?.is_empty() && !prepare_delivery(bell, settings, 1, 10, arrtery.Message { subject: "Old", words: "" })?
+    } }
+}
+
+test "notification delivery keeps the exact batch and retry across a restart" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-delivery-")?
+        defer t.close()?
+        let id = 0u64
+        let failed = Event { action: "import.failed", outcome: "failure", at: 11, said: "Import failed" }
+        provide { native.Db.Open(t.join("a.db")?, .{}) } {
+            lay_out()?
+            let settings = subscribed("import.failed")
+            id = connect("bell", "Desk", settings, 10, true)?
+            assert record_operation(failed)?
+            let all = untold(id)?
+            let note = core.one_note(all, "")
+            note.delivery = "desk-1"
+            assert prepare_delivery(id, settings, all[0].id, 999, note)?
+            retry_delivery(id, all[0].id, 30)?
+            assert record_operation(failed)?
+        }
+        provide { native.Db.Open(t.join("a.db")?, .{}) } {
+            assert pending(id)? is .Some(_)
+            let batch = pending(id)? ?? return
+            let note = std.json.decode<arrtery.Message>(batch.message)?
+            assert batch.attempts == 1 && batch.retry == 30 && note.delivery == "desk-1" && note.events.len() == 1
+            notified(id, batch.upto)?
+            assert pending(id)? is .None && untold(id)?.len() == 1
+            discard_deliveries()?
+            assert untold(id)?.is_empty()
+        }
+    }
+}
+
+test "notification questions page through a burst without exporting file names" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let bell = connect("bell", "Desk", subscribed("question.raised"), 1, true)?
+        let rows: Vec<core.News> = []
+        for i in 1u64..=52 { rows.push(core.News { at: i, what: .Question, said: "Private-$i.mkv" }) }
+        tell(rows)?
+        note_questions(false, 60)?
+        note_questions(false, 61)?
+        let waiting = untold(bell)?
+        assert waiting.len() == 52 && waiting.all({ n => !n.what.contains("Private") })
+    } }
+}

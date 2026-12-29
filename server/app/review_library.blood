@@ -70,13 +70,17 @@ fn inspect_titles(p: Proposal, before: std.json.Value, mut out: Impact) -> bool 
         }
     }
     if p.operation == "DELETE titles/:id" {
-        if !(p.choice is "keep" | "delete") { fail bad("files","Choose keep or delete.") }
+        if !(p.choice is "keep" | "delete" | "bin") { fail bad("files","Choose keep, bin or delete.") }
         let files = f.around.files.map({ x => media_for_review(x) })
-        let captions = store.captions_of(id)?.map({ x => x.path.clone() })
+        let captions: Vec<str> = []
+        if p.choice == "bin" {
+            let policy = store.cleanup()?.find({ x => x.root == store.root_of(f.title.name.kind) }) ?? { fail changed_video() }
+            effect(mut out, "retention", console.json(policy))
+        }
         effect(mut out,"remove_title",console.object([("title",console.select(data,["id","title","year"])), ("action",console.string(p.choice)),
             ("files",console.array(files)), ("subtitles",console.json(captions)), ("folders",console.at(data,"folders"))]))
-        explanation(mut out,"media",if p.choice == "delete" { "Delete these media files permanently." } else { "Keep the files on disk." })
-        if p.choice == "delete" { out.deferred.push("Check that the disks are connected before deleting files.") }
+        explanation(mut out,"media",if p.choice == "delete" { "Delete the videos permanently. Subtitles stay." } else if p.choice == "bin" { "Move videos to the library bin. Subtitles stay." } else { "Keep the files on disk." })
+        if p.choice != "keep" { out.deferred.push("Check that the disks are connected before removing videos.") }
         return true
     }
     if p.operation == "POST titles/:id/not-it" {

@@ -196,7 +196,7 @@ pub fn make_owner(req: http.Request, cost: HashCost) -> http.Response needs { na
         fail ApiError { status: 403, code: "too_late", said: "Setup is open for an hour after arrtery starts. Restart it to continue." }
     }
     let name = b.name.trim()
-    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Enter a name") }
+    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Enter a username") }
     let why = weak(b.password, name)
     if !why.is_empty() { fail ApiError { status: 422, code: "weak_password", said: why, field: "password" } }
     store.make_owner(name, hash_password(b.password, random_bytes(16)?, cost), Now.seconds()) catch {
@@ -240,7 +240,7 @@ fn sign_in_with(req: http.Request, b: NameAndPassword, cost: HashCost) -> http.R
     let right = fits(b.password, owner.password)
     if !right || std.text.lower(core.nfc(who.name)) != std.text.lower(core.nfc(owner.name)) {
         LoginLimits.wrong(who, Now.running())
-        fail ApiError { status: 401, code: "wrong_password", said: "Wrong name or password", field: "password" }
+        fail ApiError { status: 401, code: "wrong_password", said: "Wrong username or password", field: "password" }
     }
     LoginLimits.right(who)
     if is_dated(owner.password, cost) { store.set_password(hash_password(b.password, random_bytes(16)?, cost))? }

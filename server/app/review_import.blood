@@ -24,7 +24,20 @@ fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> boo
         let preview = slot.data.preview
         if preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
         apps.push(slot.app.clone())
-        if c.root == "" && links.is_empty() { fail bad("choices","Choose a root, a connection or both.") }
+        if c.root == "" && links.is_empty() && c.notifications.is_empty() && !c.naming && c.history != .Some(true) { fail bad("choices","Choose at least one item to import.") }
+        if c.naming && preview.naming.is_none() { fail bad("naming","Read the naming preview again.") }
+        if c.history == .Some(true) && preview.history.is_none() { fail bad("history","Preview activity history first.") }
+        if c.retention_days is .Some(days) && (c.root == "" || !(preview.retention is .Some(r) && r.days == .Some(days))) { fail bad("retention_days","Review the period for this library.") }
+        let seen_blocks: Vec<u64> = []
+        for position in c.blocks {
+            if position == 0 || position > preview.blocks.len() || seen_blocks.contains(position) { fail bad("blocks","Select each block once from this preview.") }
+            seen_blocks.push(position)
+        }
+        let destinations: Vec<u64> = []
+        for index in c.notifications {
+            if index >= preview.notifications.len() || destinations.contains(index) { fail bad("notifications","Review each destination once.") }
+            destinations.push(index)
+        }
         if c.root != "" {
             let name = if slot.app == "sonarr" { "tv" } else { "films" }
             if !preview.roots.contains(c.root) { fail bad("root", "Choose the original folder.") }
@@ -87,6 +100,9 @@ fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> boo
             ("held",console.json(held)), ("paused",console.json(paused)), ("with_tags",console.json(tagged)),
             ("skipped_tags",console.json(skipped)), ("links",console.array(connections)), ("dry_run",console.boolean(true)),
             ("tracking",console.boolean(c.tracking)), ("quality",console.boolean(c.quality)), ("upcoming",console.boolean(c.upcoming)),
+            ("naming",console.boolean(c.naming)), ("retention_days",console.json(c.retention_days)),
+            ("history",console.boolean(c.history ?? false)), ("blocks",console.json(c.blocks)),
+            ("paused_destinations",console.json(c.notifications)),
             ("relaxed",console.json(c.relaxed)), ("stop_future",console.json(c.stop_future))
         ]))
     }

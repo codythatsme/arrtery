@@ -98,7 +98,8 @@ export function Browse({ path, onChoose }: { path: string; onChoose: (path: stri
   )
 }
 type Root = 'films' | 'tv'
-function Paths({ d, next }: { d: Folders } & Next) {
+type FolderOptions = Next & { secondary?: boolean }
+function Paths({ d, next, secondary }: { d: Folders } & FolderOptions) {
   const {
     value: { paths, anew, sure },
     change,
@@ -120,6 +121,7 @@ function Paths({ d, next }: { d: Folders } & Next) {
   return (
     <Form
       action={next ? 'Save and continue' : 'Save folders'}
+      secondary={secondary}
       pending={save.isPending}
       saved={save.isSuccess}
       discard={save.discard}
@@ -195,9 +197,9 @@ function Paths({ d, next }: { d: Folders } & Next) {
     </Form>
   )
 }
-export function FoldersForm({ next }: Next) {
+export function FoldersForm(options: FolderOptions) {
   const q = useRead('folders')
-  return <Data query={q}>{(d) => <Paths d={d} next={next} />}</Data>
+  return <Data query={q}>{(d) => <Paths d={d} {...options} />}</Data>
 }
 function QualityFields({ d, next }: { d: Quality } & Next) {
   const {
@@ -365,11 +367,13 @@ export function AdvancedForm({ d }: { d: Advanced }) {
         placeholder="No limit"
       />
       <Toggle
-        label="Automatically replace lower quality copies"
+        label="Automatically download better copies"
         checked={replace}
         onChange={(replace) => change({ replace })}
       />
-      {replace && <Notice>Replaced files are permanently deleted.</Notice>}
+      {replace && (
+        <Notice>Current videos stay in the library unless you enable cleanup in Removed videos.</Notice>
+      )}
     </Form>
   )
 }
@@ -475,7 +479,7 @@ export function DryRunForm({ d }: { d: DryRun }) {
           {d.only ? (
             <ReviewButton
               label="Turn off dry run"
-              detail="Start downloads and file changes immediately. Replacements can permanently delete files."
+              detail="Start downloads and file changes immediately. Any scheduled permanent deletions will resume."
               run={(prompt) => action.mutateAsync({ only: false, only_new: onlyNew }, prompt)}
             />
           ) : (

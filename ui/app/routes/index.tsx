@@ -179,7 +179,7 @@ function Home() {
                 title="Downloads"
                 actions={
                   <Button asChild variant="link">
-                    <Link to="/activity">
+                    <Link to="/activity" search={{ view: 'downloads' }}>
                       View activity <ChevronRight />
                     </Link>
                   </Button>

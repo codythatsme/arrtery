@@ -16,7 +16,7 @@ pub struct NewTitle {
 pub fn add_title(n: NewTitle, now: u64) -> core.TitleId needs { native.Db } fails { native.DbError } {
     native.write { mut tx => add_title_in(mut tx, n, now)? }?
 }
-fn add_title_in(mut tx: native.Tx, n: NewTitle, now: u64) -> core.TitleId needs { native.Db } fails { native.DbError } {
+fn add_title_in(mut tx: native.Tx, n: NewTitle, now: u64, imported: bool = false) -> core.TitleId needs { native.Db } fails { native.DbError } {
     if titled_by(mut tx, n.kind, n.ids)? is .Some(t) {
         if !n.from_watchlist { forget_taken_out(mut tx, t)? }
         // Taken out a while ago and wanted again.
@@ -31,6 +31,7 @@ fn add_title_in(mut tx: native.Tx, n: NewTitle, now: u64) -> core.TitleId needs 
     for p in n.ids { tx.run(sql"INSERT OR IGNORE INTO ident(title, catalogue, key, value) VALUES ($id, '', ${p.key}, ${p.value})")? }
     if n.kind == .Film { tx.run(sql"INSERT INTO unit(title) VALUES ($id)")? }
     if !n.from_watchlist { forget_taken_out(mut tx, core.TitleId { n: id })? }
+    if !imported { title_event(mut tx, .LibraryAdded, id, "title:$id", now)? }
     core.TitleId { n: id }
 }
 

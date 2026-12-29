@@ -5,6 +5,19 @@ fn inspect_setting(key: str, before: std.json.Value, input: std.json.Value, mut 
     let after = input.clone()
     let confirm = false
     match key {
+        "naming" => { out.deferred.push("Apply these names to future downloads only.") }
+        "cleanup" => {
+            let a = decode_form<CleanupTyped>(input)?
+            let plan = store.cleanup()?.find({ x => x.root == a.root }) ?? { fail changed_video() }
+            if a.path != plan.path || a.revision != plan.revision { fail changed_video() }
+            if a.days < 1 || a.days > 3650 { fail bad("days","Choose 1 to 3650 days.") }
+            old = console.select(console.json(plan),["root","path","revision","days","recycle","purge"])
+            after = console.omit(input,["reviewed"])
+            confirm = (a.recycle && !plan.recycle) || (a.purge && (!plan.purge || a.days != plan.days))
+            if a.recycle { explanation(mut out,"move_replaced","Move replaced videos filed by arrtery to the library bin.") }
+            if a.purge { explanation(mut out,"purge","Permanently delete new bin entries after ${a.days} days.") }
+            if plan.scheduled > 0 || plan.pending > 0 { explanation(mut out, "cancel_cleanup","Changing the policy cancels pending moves and current deletion dates.") }
+        }
         "folders" => {
             for root in ROOTS {
                 let folder = console.at(before, root)
@@ -63,7 +76,7 @@ fn inspect_setting(key: str, before: std.json.Value, input: std.json.Value, mut 
             }
             if typed.replace_by_itself && !console.yes(old,"replace_by_itself") {
                 confirm = true
-                explanation(mut out, "replace_files", "A better copy can automatically replace and delete the current file.")
+                explanation(mut out, "replace_files", "A better copy can replace the current video. The library cleanup policy controls what happens to the previous copy.")
             }
         }
         "dry-run" => {

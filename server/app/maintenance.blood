@@ -5,7 +5,7 @@ namespace app
 const UPKEEP: str = "upkeep"
 
 /// Runs until arrtery stops.
-pub fn look_after_itself(home: str, development: bool) needs { native.Db, DryRun, native.C, native.Disk, arrtery.Web, TaskSignals, ChangeFeed, Pages, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+pub fn look_after_itself(home: str, development: bool) needs { RemovalGate, Roots, native.Db, DryRun, native.C, native.Disk, arrtery.Web, TaskSignals, ChangeFeed, Pages, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     while TaskSignals.open() {
         try {
             // Nobody lives here yet.
@@ -13,6 +13,7 @@ pub fn look_after_itself(home: str, development: bool) needs { native.Db, DryRun
                 for who in Pages.listening() { if !still_in(who)? { Pages.leave(who) } }
                 let p = store.backup_plan()?
                 if backup_due(p, Now.seconds()) { back_up(home, p)? }
+                clean_media()?
                 if updates_due(store.updates()?, Now.seconds()) { look_for_newest()? }
             }
         } catch { native.DbError { said, .. } => log_error("Maintenance failed: $said") }

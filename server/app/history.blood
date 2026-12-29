@@ -1,0 +1,32 @@
+namespace app
+
+const HISTORY: u32 = 10
+@derive(std.Json) struct EventPage { events: Vec<store.HistoryEvent>, next: Option<str> }
+
+fn history_number(q: Map<str, str>, key: str) -> Option<u64> fails { ApiError } {
+    let .Some(s) = q.lookup(key) else { return .None }
+    .Some(number_from(s) ?? { fail bad(key, "Enter a whole number.") })
+}
+fn event_page(req: http.Request) -> http.Response needs { native.Db } fails { native.DbError, ApiError } {
+    let q = asked_in(req)?
+    let limit = history_number(q, "limit")? ?? 50
+    if limit < 1 || limit > 200 { fail bad("limit", "Choose between 1 and 200 events.") }
+    let before: Option<(u64, u64)> = .None
+    if q.lookup("before") is .Some(s) {
+        let parts = s.split(":")
+        let wrong = bad("before", "Invalid page. Start again with the latest events.")
+        if parts.len() != 2 { fail wrong }
+        before = .Some((number_from(parts[0]) ?? { fail wrong }, number_from(parts[1]) ?? { fail wrong }))
+    }
+    for key in ["action", "outcome", "source", "job", "trace", "q"] {
+        if (q.lookup(key) ?? "").len() > 128 { fail bad(key, "Shorten this filter to 128 bytes.") }
+    }
+    let events = store.history(store.HistoryFilter {
+        id: history_number(q, "id")?, title: history_number(q, "title")?, since: history_number(q, "since")? ?? 0
+        until: history_number(q, "until")?, before, action: q.lookup("action") ?? "", outcome: q.lookup("outcome") ?? ""
+        source: q.lookup("source") ?? "", job: q.lookup("job") ?? "", trace: q.lookup("trace") ?? "", q: q.lookup("q") ?? ""
+    }, limit + 1)?
+    let next: Option<str> = if events.len() > limit && events.get_view(limit - 1) is .Some(e) { .Some("${e.at}:${e.id}") } else { .None }
+    events.truncate(limit)
+    answer(EventPage { events, next })
+}

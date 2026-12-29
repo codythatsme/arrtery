@@ -201,7 +201,9 @@ const screens = [
     'tags',
     'languages',
     'quality',
+    'naming',
     'advanced',
+    'cleanup',
     'address',
     'backups',
     'about',
@@ -216,7 +218,7 @@ async function review({ goto, shoot, page, button, base, context, see }, prefix)
     await goto(route)
     await shoot(prefix + '-' + (route.replaceAll('/', '-') || 'overview'))
   }
-  for (const tab of ['Untracked', 'Upgrades', 'History']) {
+  for (const tab of ['Downloads', 'Untracked', 'Upgrades']) {
     await goto('activity')
     await page.getByRole('tab', { name: tab }).click()
     await shoot(prefix + '-' + tab)
@@ -267,6 +269,82 @@ async function review({ goto, shoot, page, button, base, context, see }, prefix)
   await shoot(prefix + '-settings-conflict', { fullPage: true })
   await button('Discard edits and reload')
   assert.equal(await picker.inputValue(), tv.resolution)
+}
+async function reviewActivity({ goto, page, shoot, button, see, fill, loc }, prefix) {
+  await page.clock.install()
+  await goto('activity')
+  await see('Queued with downloader · Salt and Satellites')
+  await shoot(prefix + '-timeline')
+  await button(/Send to downloader.*attempt 2/)
+  await see(/POST 503/)
+  await shoot(prefix + '-calls')
+  await page.route(
+    '**/api/history?limit=40',
+    async (route) => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.events.unshift({ ...data.events[0], id: 47, said: 'Another attempt' })
+      await route.fulfill({ response, json: data })
+    },
+    { times: 1 },
+  )
+  await page.clock.fastForward(16000)
+  await see('Show new activity')
+  assert.equal(await page.getByText('Another attempt').count(), 0)
+  await see(/POST 503/)
+  await button('Show new activity')
+  await see('Another attempt')
+  await button('Previous attempt')
+  await see(/Call details have expired/)
+  await button('Clear filters')
+  await button('Older events')
+  await see('Page 2')
+  await button('Back to latest')
+  await fill('Search activity', 'no matching record')
+  await see('No matching activity')
+  await button('Clear filters')
+  await button('Filters')
+  await loc('combobox', /Source/).selectOption('sonarr')
+  await see('Renamed file · Series #9 · The Lantern Keepers')
+  await loc('button', /Send to downloader/).waitFor({ state: 'hidden' })
+  await shoot(prefix + '-activity-filters')
+  await goto('activity?event=46')
+  await see(/POST 503/)
+  await button('Job · download:7')
+  await see('Queued with downloader · Salt and Satellites')
+  await loc('button', /Renamed file/).waitFor({ state: 'hidden' })
+  assert.equal(new URL(page.url()).searchParams.get('job'), 'download:7')
+  await page.goBack()
+  await see(/POST 503/)
+  await loc('tab', 'Downloads').click()
+  await see('Cancel download')
+  await shoot(prefix + '-activity-downloads')
+  await page.route('**/api/history?limit=40', (route) => route.abort(), { times: 1 })
+  await goto('activity')
+  await see(/Cannot reach arrtery/)
+  await button('Try again')
+  await see('Queued with downloader · Salt and Satellites')
+  await goto('title/12')
+  await shoot(prefix + '-activity-title')
+  await loc('link', 'View activity').click()
+  await see('Download imported · The Lantern Keepers')
+  assert.equal(new URL(page.url()).searchParams.get('title'), '12')
+}
+async function reviewActivityImport({ page, create, fill, button, see, shoot }, prefix) {
+  await create()
+  await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await page.getByLabel(/Preview activity history/).check()
+  await button('Read preview')
+  await see('Sonarr preview')
+  await page.getByText('Sonarr preview').scrollIntoViewIfNeeded()
+  await page.getByLabel('Import activity from all folders').check()
+  await page.getByRole('combobox', { name: /Original folder/ }).selectOption('')
+  await button('Turn on dry run to import')
+  await page.getByRole('button', { name: 'Turn on dry run to import' }).waitFor({ state: 'hidden' })
+  assert.ok(await page.getByRole('button', { name: 'Apply import' }).isEnabled())
+  await shoot(prefix + '-activity-import', { fullPage: true })
 }
 async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, prefix) {
   await see('Recently added')
@@ -444,6 +522,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await fill('Filter by title', 'moth')
   await loc('link', /The Moth Department/).waitFor()
   await goto('activity')
+  await loc('tab', 'Downloads').click()
   await confirm('Cancel download', section('The Lantern Keepers'))
   await page.getByText(/The.Lantern.Keepers.S02E05/).waitFor({ state: 'hidden' })
   await goto('requests')
@@ -469,7 +548,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await fill('Username', 'Robin')
   await fill('Password', 'wrong')
   await button('Sign in')
-  await see('Wrong name or password')
+  await see('Wrong username or password')
 }
 async function seasons({ page, goto, button, loc, see, shoot, confirm }, prefix) {
   await page.route('**/api/titles/12', async (route) => {
@@ -640,19 +719,164 @@ async function tags({ page, context, base, api, goto, button, fill, see, loc, co
   await row.waitFor({ state: 'hidden' })
   assert.ok(!(await api('tags')).tags.some((t) => t.name === 'Friends'))
 }
-async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
-  await shoot('setup-owner')
+async function naming({ page, goto, see, shoot, button, api, loc }, prefix) {
+  await goto('settings/naming')
+  await see('Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv')
+  await page.getByLabel('Film folder').selectOption('tmdb')
+  await loc('switch', 'Include resolution').click()
+  await see('Paper Lanterns (2024) {tmdb-900044}/Paper Lanterns (2024).mkv')
+  await shoot(prefix + '-film-names', { fullPage: true })
+  await loc('tab', 'TV shows').click()
+  await page.getByLabel('Season folder').selectOption('short')
+  await loc('switch', 'Put season 0 in Specials').click()
+  await page.getByLabel('Multiple episodes').selectOption('repeat')
+  await page.getByLabel('Start episode names with').selectOption('none')
+  await see('Harbour Lights (2021)/S01/S01E02E03 - Low Water + The Beacon.mkv')
+  await see('Harbour Lights (2021)/Specials/S00E01 - First Light.mkv')
+  await shoot(prefix + '-tv-names', { fullPage: true })
+  await button('Save file names')
+  await see('Saved')
+  const saved = await api('naming')
+  assert.equal(saved.series.prefix, 'none')
+  assert.equal(saved.films.folder, 'tmdb')
+  await button('Reset TV names')
+  await see('Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv')
+  assert.equal((await api('naming')).series.prefix, 'none')
+}
+async function namingImport({ page, create, fill, button, see, shoot, confirm, api }, prefix) {
   await create()
-  await shoot('setup-folders')
   await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
   await fill('Server address', 'http://media.example')
   await fill('Source API key', 'example')
   await button('Read preview')
   await see('Sonarr preview')
+  const choice = page.getByLabel('Import TV naming')
+  assert.equal(await choice.isChecked(), false)
+  await page.getByLabel('Original folder').selectOption('')
+  await page.getByText('Preview file names and differences').click()
+  await see('Harbour Lights/Specials/Harbour Lights - S00E01 - First Light.mkv')
+  await choice.check()
+  await choice.scrollIntoViewIfNeeded()
+  await shoot(prefix + '-import-names', { fullPage: true })
+  await button('Turn on dry run to import')
+  await page.getByRole('button', { name: 'Turn on dry run to import' }).waitFor({ state: 'hidden' })
+  await confirm('Apply import')
+  await see(/Import complete/)
+  assert.equal((await api('naming')).series.season, 'short')
+}
+async function reviewLibrarySettings({ goto, page, loc, button, fill, see, shoot }, prefix) {
+  await goto('settings/connections')
+  await button('Add destination')
+  const dialog = page.getByRole('dialog')
+  const preset = loc('combobox', /Event preset/, dialog)
+  const requests = loc('combobox', /New requests/, dialog)
+  assert.equal(await requests.inputValue(), 'request.pending')
+  await preset.selectOption('request.ready')
+  assert.equal(await requests.inputValue(), '')
+  await dialog.getByText(/Requests ·/).click()
+  await dialog.getByLabel('Ready to watch').uncheck()
+  await see('Choose at least one event.')
+  assert.ok(await loc('button', 'Send test message', dialog).isDisabled())
+  await requests.selectOption('request.created')
+  assert.equal(await preset.inputValue(), '')
+  await preset.selectOption({ label: 'Problems only' })
+  assert.equal(await requests.inputValue(), '')
+  await loc('combobox', /Service/, dialog).selectOption('other')
+  await see('JSON template')
+  await shoot(prefix + '-notification-events')
+  await page.keyboard.press('Escape')
+  await goto('settings/cleanup')
+  const purge = loc('switch', 'Permanently delete new bin entries')
+  assert.equal(await purge.getAttribute('aria-checked'), 'false')
+  await purge.click()
+  await fill('Days to keep videos', '0')
+  await see('Enter a whole number from 1 to 3650.')
+  assert.ok(await loc('button', 'Save TV settings').isDisabled())
+  await fill('Days to keep videos', '14')
+  await see(/Deletion is permanent/)
+  assert.ok(await loc('button', 'Save TV settings').isEnabled())
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await shoot(prefix + '-removed-videos', { fullPage: true })
+}
+async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, prefix) {
+  await goto('title/14')
+  await button('Choose release')
+  await button('Block release')
+  assert.equal(await page.getByRole('dialog').count(), 1)
+  await fill('Reason (optional)', 'Commentary only')
+  await shoot(prefix + '-confirm-block')
+  await button('Block this release')
+  await see('Commentary only')
+  await shoot(prefix + '-blocked-offer')
+  await goto('settings/blocklist')
+  await see('Commentary only')
+  await shoot(prefix + '-blocklist')
+  await fill('Search blocked releases', 'commentary')
+  await page.getByText('Wrong audio').waitFor({ state: 'hidden' })
+  await confirm('Unblock release')
+  await see('No matching releases')
+  await goto('activity')
+  await page.getByRole('tab', { name: 'Downloads' }).click()
+  await button('Cancel download')
+  await see('Block this release and stop searching for a replacement.')
+  await shoot(prefix + '-cancel-release')
+}
+
+async function reviewBlockImport({ create, page, fill, button, see, shoot }, prefix) {
+  await create()
+  const open = () => page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+  await open()
+  const preview = page.getByLabel(/Preview blocked releases/)
+  assert.equal(await preview.isChecked(), false)
+  await preview.check()
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await button('Read preview')
+  await see('Sonarr preview')
+  await page.getByText('Blocked releases · 0 of 2 selected').click()
+  const release = page.getByLabel(/Harbour.Lights.S04E03/)
+  await release.check()
+  await page.getByLabel('Filter blocked releases').evaluate((e) => e.scrollIntoView({ block: 'center' }))
+  await shoot(prefix + '-import-blocks')
+  await page.reload()
+  await open()
+  await page.getByText('Blocked releases · 1 of 2 selected').click()
+  assert.ok(await release.isChecked())
+}
+
+async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
+  await shoot('setup-owner')
+  await create()
+  await shoot('setup-folders')
+  await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+  assert.ok(await loc('button', 'Read preview').isDisabled())
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await page.getByLabel(/Preview activity history/).check()
+  await button('Read preview')
+  await see('Sonarr preview')
+  assert.ok(await page.getByLabel('Server address').isHidden())
+  await page.getByText('Preview another app').click()
+  await loc('combobox', /Source app/).selectOption('prowlarr')
+  assert.equal(await page.getByLabel(/Preview activity history/).count(), 0)
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await button('Read preview')
+  await see('Prowlarr preview')
+  await page.getByLabel(/Example Index ·/).check()
+  await see('Site API key')
+  assert.equal(await page.getByLabel(/Original folder/).count(), 1)
+  await page.getByRole('button', { name: 'Discard', exact: true }).last().click()
+  await page.getByText('Prowlarr preview').waitFor({ state: 'hidden' })
+  assert.equal(await page.getByLabel('Import activity from all folders').isChecked(), false)
+  await page.getByLabel('Import activity from all folders').check()
   await page.getByText(/Harbour Lights ·/).click()
   await see(/1 with tags/)
   await see('Tags will transfer with this title.')
   await page.getByLabel('Request missing releases').check()
+  const destination = page.getByLabel(/Screening room ·/)
+  assert.ok(!(await destination.isChecked()))
+  await destination.check()
   await page.getByLabel(/SABnzbd ·/).check()
   await fill('Override address', 'http://other.example')
   await fill('Required credential', 'fixture value')
@@ -660,6 +884,8 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
   await page.getByText(/Harbour Lights ·/).click()
   assert.ok(await page.getByLabel('Request missing releases').isChecked())
+  assert.ok(await destination.isChecked())
+  assert.ok(await page.getByLabel('Import activity from all folders').isChecked())
   assert.equal(await page.getByLabel('Source API key').inputValue(), '')
   assert.equal(await page.getByLabel('Override address').inputValue(), '')
   assert.equal(await page.getByLabel('Replacement credential').inputValue(), '')
@@ -670,18 +896,26 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await loc('button', 'Turn on dry run to import').waitFor({ state: 'hidden' })
   const apply = loc('button', 'Apply import')
   assert.ok(await apply.isDisabled())
-  await page.getByLabel(/Keep 1 title paused/).check()
+  await page.getByLabel(/Keep new downloads paused for 1 title/).check()
   assert.ok(await apply.isEnabled())
-  await page.getByLabel(/Use resolution only/).check()
-  await page.getByLabel(/Use resolution only/).uncheck()
+  await page.getByLabel(/Allow downloads without these rules/).check()
+  await page.getByLabel(/Allow downloads without these rules/).uncheck()
   assert.ok(await apply.isDisabled())
-  await page.getByLabel(/Keep 1 title paused/).check()
+  await page.getByLabel(/Keep new downloads paused for 1 title/).check()
   await confirm('Apply import')
   await see(/Import complete/)
   await fill('Films folder', '/media/films')
   await fill('TV shows folder', '/media/tv')
   await button('Save and continue')
   await see('Step 3 of 7')
+  await button('Add Plex')
+  assert.ok(await loc('button', 'Connect').isDisabled())
+  await button('Enter server details manually')
+  await fill('Address', 'http://media.example')
+  assert.ok(await loc('button', 'Connect').isDisabled())
+  await button('Change sign-in method')
+  await see('Sign in with Plex')
+  await page.keyboard.press('Escape')
   await button('Continue')
   await see('Step 4 of 7')
   await button(/^Add Newznab/i)
@@ -732,13 +966,53 @@ try {
   } else {
     for (const name of args.length
       ? args
-      : ['examples', 'tags', 'setup', 'interrupted', 'basic', 'sheets', 'seasons', 'screens', 'design']) {
-      if (name === 'screens' || name === 'design' || name === 'seasons') {
-        const capture = { design: reviewDesign, screens: review, seasons }[name]
+      : [
+          'examples',
+          'tags',
+          'setup',
+          'interrupted',
+          'basic',
+          'sheets',
+          'seasons',
+          'screens',
+          'design',
+          'activity',
+          'naming',
+          'blocklist',
+          'library-settings',
+        ]) {
+      if (
+        name === 'library-settings' ||
+        name === 'blocklist' ||
+        name === 'naming' ||
+        name === 'activity' ||
+        name === 'screens' ||
+        name === 'design' ||
+        name === 'seasons'
+      ) {
+        const capture = {
+          design: reviewDesign,
+          screens: review,
+          seasons,
+          'library-settings': reviewLibrarySettings,
+          blocklist: reviewBlocks,
+          naming,
+          activity: reviewActivity,
+        }[name]
         for (const [device, viewport] of Object.entries({ desktop, phone }))
           for (const colorScheme of ['light', 'dark']) {
             const prefix = device + '-' + colorScheme
             await visit(prefix, (p) => capture(p, prefix), { viewport, colorScheme })
+            if (name === 'activity')
+              await visit(prefix + '-import', (p) => reviewActivityImport(p, prefix), {
+                viewport,
+                colorScheme,
+                fresh: true,
+              })
+            if (name === 'naming')
+              await visit(prefix, (p) => namingImport(p, prefix), { viewport, colorScheme, fresh: true })
+            if (name === 'blocklist')
+              await visit(prefix, (p) => reviewBlockImport(p, prefix), { fresh: true, viewport, colorScheme })
           }
       } else {
         assert.ok(Object.hasOwn(examplesOnly, name), name)

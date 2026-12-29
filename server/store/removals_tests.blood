@@ -1,0 +1,59 @@
+namespace store
+
+test "removed videos journal verifies coverage, survives retries and forgets stale work" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+        furnish()?
+        let root = Root { id: "tv", path: "/library/tv", mark: "mine" }
+        set_roots([root.clone()], false, 1)?
+        assert set_cleanup("tv", root.path, root.mark, 0, true, true, 1)?
+        let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return assert false }
+        let first = a_filing(o.n, 1, "old.mkv")
+        let .Some(x) = first.file else { return assert false }
+        first.replaces = []
+        first.file = .Some(core.File { stamp: "old", absent: .None, ..x.clone() })
+        core.Library.begin([first.clone()], [])?
+        assert core.Library.finish(first)?
+        let old = core.Library.room(x.title)?.files[0].clone()
+        let fresh = a_filing(o.n, 1, "new.mkv")
+        fresh.replaces = [old.clone(), old.clone()]
+        fresh.file = .Some(core.File { stamp: "new", place: fresh.to.clone(), absent: .None, ..x.clone() })
+        core.Library.begin([fresh.clone()], [])?
+        assert core.Library.finish(fresh)? && core.Library.finish(fresh)?
+        let jobs = removal_work(50)?
+        assert jobs.len() == 1 && current_removal(jobs[0])?
+        let job = jobs[0].clone()
+        assert successor(job)?.is_some()
+        let _ = native.run(sql"INSERT INTO file_unit(file, at, unit) VALUES (${old.id.n}, 1, 2)")?
+        assert successor(job)?.is_none()
+        postponed(job, 50, "disk")?
+        assert removal_work(51)?.is_empty() && removal_work(3650)?.len() == 1
+        let _ = settle_restored([])?
+        assert !current_removal(job)? && removal_work(3651)?.is_empty()
+        assert !cleanup()?[0].purge && !cleanup()?[0].recycle
+        assert set_cleanup("tv", root.path, root.mark, cleanup()?[0].revision, true, true, 7)?
+        set_roots([Root { path: "/different", ..root.clone() }], false, 3651)?
+        assert !current_removal(job)? && removal_work(3651)?.is_empty()
+        assert !cleanup()?[0].purge && !cleanup()?[0].recycle
+    } }
+}
+
+test "removed videos recovered after an interrupted move never get a deadline" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        furnish()?
+        let root = Root { id: "tv", path: "/library/shows", mark: "this disk" }
+        set_roots([root.clone()], false, 1)?
+        assert set_cleanup("tv", root.path, root.mark, 0, false, true, 7)?
+        let id = put(core.TitleId { n: 1 }, 1, "old.mkv")?
+        let _ = native.run(sql"UPDATE file SET stamp = 'first' WHERE id = $id")?
+        let f = files_in_root("tv")?[0].clone()
+        let .Some(m) = request_removal(f)? else { return assert false }
+        assert removal_work(2)?.is_empty() && current_removal(m)?
+        // No automatic resumption of a manual action. Its retry finds the move already on disk.
+        let .Some(again) = request_removal(f)? else { return assert false }
+        assert again.file == m.file && cleanup()?[0].pending == 1
+        moved_to_bin(again, "after", 3, false)?
+        moved_to_bin(again, "after", 4, true)?
+        assert expired_media(900000)?.is_empty() && cleanup()?[0].retained == 1
+        assert files_in_root("tv")?.is_empty()
+    } }
+}

@@ -62,13 +62,16 @@ class MockServer:
         self.folders = example("folders.empty.json" if fresh else "folders.json")
         self.made = {}      # folders that somebody made here, by the one they are in
         self.requests = example("requests.json")["requests"]
+        self.naming = example("naming.json")
         self.quality = example("quality.json")
         self.languages = dict(example("languages.json"), subtitles=["en"]) if fresh else example("languages.json")
         self.advanced = example("advanced.json")
+        self.cleanup = example("cleanup.json")
         self.backups = example("backups.none.json" if fresh else "backups.json")
         self.updates = example("updates.json")
         self.people = example("requesters.json")["requesters"]
         self.keys = example("keys.json")["keys"]
+        self.blocks = example("blocklist.json")["blocks"]
         self.downloads = example("downloads.json")
         self.untracked_downloads = example("untracked-downloads.json")["untracked_downloads"]
         self.suggestions = example("suggestions.json")["suggestions"]
@@ -329,6 +332,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         effects.append({"kind": "change_folder", "root": root, "path": path, "videos": old and old["videos"],
                                         "replaced": replaced, "trust_type": trust})
                 deferred.append("Check the disk, detected media type and write access when saving.")
+            if op == "PUT cleanup" and data.get("reviewed"):
+                effects.append({"kind": "cleanup", "root": data["root"], "recycle": data["recycle"], "purge": data["purge"], "days": data["days"]})
             if op == "DELETE tags/:id":
                 tag = int(ask["target"])
                 ids = [title for title, assigned in w.assigned.items() if tag in assigned]
@@ -364,8 +369,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits == ["setup", "import"]:
             action = ask["action"]
             page = example("import.json")
+            if not ask.get("history") or ask.get("app") not in ("sonarr", "radarr"):
+                page["history"] = None
+            else:
+                page["history"]["first"] += SINCE
             if action in ("find", "read"):
                 ticket = ask["app"]
+                if ticket == "radarr":
+                    page["roots"] = ["/media/films"]
+                    page["titles"][0].update(name="Paper Lanterns", root="/media/films", seasons=[], present=1,
+                                             future=False, missing=0, upcoming=0)
+                    page["blocks"][0]["release"] = "Paper.Lanterns.2024.1080p.WEB-GULL"
+                    page["blocks"][1]["release"] = "Paper.Lanterns.2024.720p.WEB-SAIL"
+                    page["naming"] = dict(films=dict(folder="tmdb", year=True, resolution=False, separator="dash"), series=None,
+                                          included=["Film folders", "Film files"], notes=["Clean titles use arrtery’s punctuation rules."])
+                if ticket == "prowlarr":
+                    page.update(roots=[], titles=[], profiles=[], notifications=[], naming=None, retention=None,
+                                omissions=[], links=[dict(part="newznab", name="Example Index", user="", category="",
+                                                          address="https://index.example", needs_key=True)])
+                if not ask.get("blocklist") or ticket == "prowlarr":
+                    page.update(blocks=[], block_notice="")
                 if action == "find":
                     page.update(addresses=["http://media.example"])
                 w.imports[ticket] = dict(page, ticket=ticket)
@@ -377,6 +400,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action == "discard":
                 w.imports.pop(ask.get("ticket"), None)
                 return self.json(dict(page, state="discarded"))
+            for choice in ask["choices"]:
+                if choice["naming"]:
+                    proposal = w.imports[choice["ticket"]]["naming"]
+                    for kind in ("series", "films"):
+                        if proposal[kind]:
+                            w.naming[kind] = proposal[kind]
             w.imports.clear()
             return self.json(dict(page, state="applied"))
         if bits == ["setup", "step"]:
@@ -399,6 +428,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 w.keys = [k for k in w.keys if str(k["id"]) != bits[1]]
                 return self.json({})
             return self.json({"keys": w.keys})
+        if bits == ["naming"]:
+            if way == "PUT":
+                w.naming = ask
+            return self.json(w.naming)
+        if bits == ["cleanup"]:
+            if way == "PUT":
+                for library in w.cleanup["libraries"]:
+                    if library["root"] == ask["root"]:
+                        library.update(recycle=ask["recycle"], purge=ask["purge"], days=ask["days"],
+                                       revision=library["revision"] + 1, scheduled=0)
+            return self.json(w.cleanup)
         if bits == ["advanced"]:
             if way == "PUT":
                 w.advanced = ask
@@ -577,8 +617,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(example("outlook.json") if set(known) - {"en", ""} else {"files": 0, "texts": 0, "unseen": 0, "per_day": 20, "said": ""})
         if bits[0] == "tracks":
             return self.json({})
+        if bits[0] == "blocklist":
+            if way == "GET":
+                words = query.get("words", "").casefold()
+                return self.json(dict(blocks=[b for b in w.blocks if any(words in str(v).casefold() for v in b.values())], next=None))
+            if way == "DELETE":
+                w.blocks = [b for b in w.blocks if b["id"] != int(bits[1])]
+            else:
+                o = next(x for x in example("offers.json")["offers"] if x["id"] == ask["offer"])
+                w.blocks.insert(0, dict(id=max((b["id"] for b in w.blocks), default=0) + 1, title=31, name="Moth Season",
+                                        release=o["name"], reason=ask["reason"], origin="owner", at=int(time.time()), way=o["way"], site=o["source"]))
+            return self.json({})
         if bits[0] == "units":
-            return self.json(dict(example("offers.json"), unit=int(bits[1])) if way == "GET" else {})
+            page = example("offers.json")
+            for o in page["offers"]:
+                block = next((b for b in w.blocks if b["release"] == o["name"]), None)
+                if block:
+                    o.update(block=block["id"], verdict="blocked", said=block["reason"])
+                elif o["block"]:
+                    o.update(block=None, verdict="no", said="Cam recording")
+            return self.json(dict(page, unit=int(bits[1])) if way == "GET" else {})
         if bits == ["downloads"] and way == "POST":
             return self.json({})
         if bits[0] == "posters":
@@ -622,6 +680,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 for x in few:
                     x["minutes"] = round(x["minutes"] * part)
             return self.json(dict(all, people=mine, minutes=sum(p["minutes"] for p in mine), plays=sum(p["plays"] for p in mine)))
+        if bits[0] == "traces":
+            page = example("trace.json")
+            page["trace"]["retry_at"] += SINCE
+            return self.json(page if urllib.parse.unquote(bits[-1]) == page["trace"]["id"] else dict(trace=None))
+        if bits == ["history"]:
+            base = example("history.json")["events"][0]
+            rows = [
+                dict(base, id=46, at=1798130600 + SINCE, action="download.submit", outcome="failure", duration_ms=1085,
+                     said="Send to downloader · connection #2 · offline · attempt 2 · Salt and Satellites", trace="run:reed"),
+                dict(base, id=45, at=1798130597 + SINCE, action="import.completed", said="Download imported · The Lantern Keepers",
+                     title=12, trace="download:6", job="download:6"),
+                dict(base, id=44, at=1798130544 + SINCE, action="scan.completed", duration_ms=5320, title=None,
+                     said="Scan completed · TV shows", job="scan:tv", trace="scan:tv:1"),
+                dict(base, id=43, at=1798130500 + SINCE, action="download.submit", outcome="failure", duration_ms=75,
+                     said="Send to downloader · connection #2 · offline · Salt and Satellites", trace="run:brook"),
+                dict(base, said="Queued with downloader · Salt and Satellites"),
+                dict(base, id=41, at=1798130398 + SINCE, action="request.created", outcome="pending", title=12,
+                     said="Approval needed · The Lantern Keepers", job="request:8", trace="request:8"),
+                dict(base, id=40, at=1798022210 + SINCE, source="sonarr", historical=True, action="file.renamed",
+                     said="Renamed file · Series #9 · The Lantern Keepers", title=12, job="sonarr:20", trace=""),
+            ]
+            rows.extend(dict(base, id=i, at=1798022210 + SINCE - 900 * i, source="radarr", historical=True, title=None,
+                             said="Grabbed release · Movie #7", job=f"radarr:{i}", trace="") for i in range(1,40))
+            before = tuple(map(int, query.get("before", "253402300799:1").split(":")))
+            exact = ("source", "action", "outcome", "job", "trace", "title", "id")
+            rows = [r for r in rows if not any(k in query and query[k] != str(r[k]) for k in exact)
+                    and (r["at"], r["id"]) < before
+                    and int(query.get("since", 0)) <= r["at"] < int(query.get("until", 253402300799))
+                    and query.get("q", "").lower() in " ".join(r[k] for k in ("said", "source", "action", "job", "trace")).lower()]
+            limit = int(query.get("limit", 50))
+            cursor = "{at}:{id}".format(**rows[limit - 1]) if len(rows) > limit else None
+            return self.json(dict(events=rows[:limit], next=cursor))
         if bits == ["news"] and "after" in query:
             return self.json({"news": [], "next": None})
         for row in example("index.json"):
@@ -661,11 +751,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         was = next((c for c in w.connected if bits and str(c["id"]) == bits[0]), None)
         part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
         secret = {s["key"] for s in part["settings"] if s["input"] == "secret"}
-        settings = {k: {"set": True} if k in secret else v for k, v in ask["settings"].items()}
+        settings = {k: {"set": True} if k in secret else v for k, v in ask["settings"].items() if v is not None}
         if ask.get("ticket"):
             settings["token"] = {"set": True}
         if was:
-            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret}, **settings}, problem=None, name=ask.get("name") or was["name"])
+            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret and k not in ask["settings"]}, **settings}, problem=None, name=ask.get("name") or was["name"])
             return self.json(was)
         new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": ask.get("name") or part["name"], "role": part["role"], "settings": settings, "problem": None, "hints": [], "found": {}, "list": None}
         w.connected.append(new)

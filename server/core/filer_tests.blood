@@ -9,6 +9,7 @@ struct House {
     tracks: Vec<Track> = []
     filings: Vec<Filing> = []
     title: Title
+    naming: FileNaming = FileNaming {}
     units: Vec<Unit>
     needed: Vec<UnitId> = []
     probe: Probe = Probe { length_ms: 2_580_000, width: 1920, height: 1080 }
@@ -102,7 +103,6 @@ priv fn House.carry(mut h: House, from: arrtery.Place, to: arrtery.Place, over: 
 fn House.finish(mut h: House, f: Filing) -> () {
     for x in mut h.filings { if x.to == f.to && x.download == f.download { x.done = true } }
     if f.file is .Some(file) {
-        h.films.retain({ x => !f.replaces.any({ r => r.id == x.id }) })
         h.films.push(File { id: FileId { n: 100 + h.next }, ..file.clone() })
     }
     if f.captions is .Some(t) {
@@ -178,7 +178,7 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
     fn room(title: TitleId) -> TitleFiles {
         std.sync.Shared.with_mutex(s) { mut h => {
             let root = if h.title.name.kind == .Film { "films" } else { "tv" }
-            TitleFiles { title: h.title.clone(), units: h.units.clone(), files: h.films.clone(), needed: h.needed.clone(), home: home_for(h.title, root, "", []), measured: h.measured.clone(), again: h.again.clone() }
+            TitleFiles { title: h.title.clone(), units: h.units.clone(), files: h.films.clone(), needed: h.needed.clone(), naming: h.naming.clone(), home: home_for(h.title, root, "", [], h.naming), measured: h.measured.clone(), again: h.again.clone() }
         } }
     }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> { std.sync.Shared.with_mutex(s) { mut h => {
@@ -195,12 +195,12 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
             h.filings.append_cloned(all)
         } }
     }
-    fn finish(filing: Filing, stays: bool) -> bool fails { arrtery.Problem } {
+    fn finish(filing: Filing) -> bool fails { arrtery.Problem } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
         if stop { fail off() }
         std.sync.Shared.with_mutex(s) { mut h => {
             let fine = h.is_welcome()
-            if h.removed.is_some() || (!fine && !stays) { return false }
+            if h.removed.is_some() || !fine { return false }
             h.finish(filing)
             true
         } }
@@ -532,12 +532,12 @@ fn a_house_with(path: str, units: Vec<UnitId>) -> House {
 fn House.better(h: House, units: Vec<UnitId>) -> Download { Download { replaces: true, instead: h.films.map({ f => f.as_old() }), ..a_download(units) } }
 const NAME: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E01 - Part 1.mkv"
 
-test "a better copy takes the place of the old one, whatever the old one was called" {
+test "filing a better copy always keeps the old name and record" {
     for old in [NAME, "Harbour/old name.avi"] {
         let h = a_house_with(old, [u(101)])
         h.put("done", "job/H.S01E01.mkv", 2 * GIG)
         assert h.take(h.better([u(101)]), "job", place("done", "job"), true, .None) is .Took { .. }
-        assert h.at_root("tv") == [NAME] && h.films.len() == 1 && h.films[0].bytes == 2 * GIG
+        assert h.at_root("tv").len() == 2 && h.at_root("tv").contains(old) && h.films.len() == 2 && h.films[1].bytes == 2 * GIG
     }
 }
 test "a better copy of the very same size is moved, not taken for the old one" {
@@ -546,7 +546,8 @@ test "a better copy of the very same size is moved, not taken for the old one" {
         h.put("done", "job/H.S01E01.mkv", 700_000_000)
         let new = h.thing(place("done", "job/H.S01E01.mkv")) ?? Thing { at: place("", ""), bytes: 0, holds: 0 }
         assert h.take(Download { bytes: 0, ..h.better([u(101)]) }, "job", place("done", "job"), may_move, .None) is .Took { .. }
-        assert h.thing(place("tv", NAME)) is .Some(t) && t.holds == new.holds
+        assert h.thing(place("tv", NAME)) is .Some(t) && t.holds != new.holds
+        assert h.thing(h.films[1].place) is .Some(t) && t.holds == new.holds
     }
 }
 test "a file that the owner put in the place of the old one is neither written over nor deleted" {
@@ -570,6 +571,8 @@ test "what the owner says is something else is not deleted, though a copy that w
         if early {
             assert h.take(o, "job", place("done", "job"), may_move, .Some(1)) is .Stuck { .. }
             h.films = []
+            // The disowned video is waiting for a new match. A retry checks the whole folder again.
+            h.asked = [place("tv", old)]
         } else { h.disowns = true }
         let r = h.take(o, "job", place("done", "job"), may_move, .None)
         assert r is .Took { units, gone, .. } && units == [u(101)] && gone == []
@@ -709,16 +712,16 @@ fn a_film_of(minutes: u64, resolution: Resolution, speaks: str) -> Probe {
 fn House.takes_film(mut h: House, o: Download) -> Outcome { h.take(o, "job.mkv", place("done", "job.mkv"), true, .None) }
 const NEW_FILM: str = "Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv"
 
-test "only the file that was named goes, and never one that is sharper than what came" {
+test "only the file that was named is superseded, and never a sharper one" {
     let (h, o) = a_house_of_films([.P720, .K4], [1])
     assert h.takes_film(o) is .Took { gone, .. } && gone == ["720p 0.mkv"]
-    assert h.at_root("films") == ["Paper Lanterns (2024)/4K 1.mkv", NEW_FILM] && h.films.len() == 2
+    assert h.at_root("films") == ["Paper Lanterns (2024)/4K 1.mkv", "Paper Lanterns (2024)/720p 0.mkv", NEW_FILM] && h.films.len() == 3
     // Named by a mistake of ours, or found to be 4K only after it was named.
     let (k, p) = a_house_of_films([.K4], [1])
     assert k.takes_film(p) is .Took { gone, .. } && gone.is_empty() && k.at_root("films").len() == 2
     // The owner saw what it is, and picked another.
     let (m, q) = a_house_of_films([.K4], [1])
-    assert m.takes_film(Download { chosen: true, ..q }) is .Took { gone, .. } && gone == ["4K 0.mkv"] && m.at_root("films") == [NEW_FILM]
+    assert m.takes_film(Download { chosen: true, ..q }) is .Took { gone, .. } && gone == ["4K 0.mkv"] && m.at_root("films").contains(NEW_FILM) && m.at_root("films").len() == 2
     // Nothing was named, as when the copy that is there came after the download.
     let (n, r) = a_house_of_films([.P720], [])
     assert n.takes_film(r) is .Took { gone, .. } && gone.is_empty() && n.at_root("films").len() == 2
@@ -734,7 +737,7 @@ test "two episodes in one file leave the better copy of the other alone" {
     h.probe.length_ms = 86 * MIN
     let o = Download { replaces: true, instead: [h.films[0].as_old()], holds: 2, ..a_download([u(101)]) }
     assert h.take(o, "job", place("done", "job"), true, .None) is .Took { gone, .. } && gone == ["E1.mkv"]
-    assert h.at_root("tv").contains("E2.mkv") && !h.at_root("tv").contains("E1.mkv") && h.films.len() == 2
+    assert h.at_root("tv").contains("E2.mkv") && h.at_root("tv").contains("E1.mkv") && h.films.len() == 3
 }
 test "what is here is a better witness than two fakes that run equally long" {
     let (h, o) = a_house_of_films([.P720], [1])
@@ -785,17 +788,14 @@ test "what the owner stops while it is being brought here does not stay, wheneve
         h.stopped = asked
         let _ = h.take(a_download([u(101)]), "job", place("done", "job"), may_move, .None)
         assert "$asked ${h.at_root("tv")} ${h.films.len()} ${h.filings.len()}" == "$asked [] 0 0"
-        // One that was to take the place of another: the old one stays and the new one goes. Once the old one is gone the
-        // new one stays, and the books say so. The same when it had to be written over the old one.
+        // Cancellation never costs the old copy.
         for old in ["old name.avi", NAME] {
             let k = a_house_with(old, [u(101)])
             k.put("done", "job/H.S01E01.mkv", 2 * GIG)
             k.stopped = asked
             let _ = k.take(k.better([u(101)]), "job", place("done", "job"), may_move, .None)
-            let new = asked == 2 || (asked == 1 && old == NAME)
-            let there: Vec<str> = [if new { NAME.clone() } else { old.clone() }]
-            assert "$asked $old ${k.at_root("tv")}" == "$asked $old $there"
-            assert k.films.len() == 1 && k.films[0].bytes == (if new { 2 * GIG } else { 700_000_000 }) && k.films[0].place.path == (if new { NAME } else { old })
+            assert k.at_root("tv") == [old.clone()]
+            assert k.films.len() == 1 && k.films[0].bytes == 700_000_000 && k.films[0].place.path == old
         }
     } }
 }
@@ -807,7 +807,7 @@ test "what comes for a title that was taken out meanwhile goes with its files, a
         k.leaves = .Some(keep)
         let _ = k.take(k.better([u(101)]), "job", place("done", "job"), false, .None)
         // Nobody who kept their film is left without one, and nobody who deleted it finds it again.
-        assert "$keep $asked $old ${k.at_root("tv").is_empty()}" == "$keep $asked $old ${!keep}" && k.at_root("tv").len() < 2 && k.films.is_empty()
+        assert "$keep $asked $old ${k.at_root("tv").is_empty()}" == "$keep $asked $old ${!keep}" && (!keep || k.at_root("tv").contains(old)) && k.films.is_empty()
     } } }
 }
 
@@ -826,7 +826,7 @@ test "half a film never takes the place of a whole one, also when the books do n
         // The owner picked it. They hear what is the matter with it, and get it when they pick the very same one again.
         let picked = Download { post: "three", chosen: true, ..o.clone() }
         assert h.takes_film(picked) is .Bad { .. } && h.films[0].id.n == 1
-        assert h.takes_film(picked) is .Took { gone, .. } && gone == ["720p 0.mkv"] && h.at_root("films") == [NEW_FILM]
+        assert h.takes_film(picked) is .Took { gone, .. } && gone == ["720p 0.mkv"] && h.at_root("films").contains(NEW_FILM) && h.at_root("films").len() == 2
     }
 }
 test "a copy that nobody here understands does not take the place of one that they do" {
@@ -859,7 +859,7 @@ test "the copy that the owner picked last is the one that stays, whatever was st
     h.films[0].download = .Some(DownloadId { n: 3 })
     let last = Download { chosen: true, replaces: false, instead: [], ..o }
     let k = h.clone()
-    assert k.takes_film(Download { rivals: [DownloadId { n: 3 }], ..last.clone() }) is .Took { units, gone, .. } && units == [u(1)] && gone == ["1080p 0.mkv"] && k.at_root("films") == [NEW_FILM]
+    assert k.takes_film(Download { rivals: [DownloadId { n: 3 }], ..last.clone() }) is .Took { units, gone, .. } && units == [u(1)] && gone == ["1080p 0.mkv"] && k.at_root("films").contains(NEW_FILM) && k.at_root("films").len() == 2
     // One that was there when they picked and was not named stays beside it.
     assert h.takes_film(last) is .Took { units, gone, .. } && units == [u(1)] && gone.is_empty() && h.at_root("films").len() == 2
 }
@@ -972,4 +972,22 @@ test "what was only written down is thought through again: somebody may have bro
     assert h.take(o, "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(103)]
     assert h.at_root("tv") == ["Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E03 - Part 3.mkv", "Harbour Lights/S01E02.mkv"]
     assert h.filings.len() == 1 && h.filings[0].done
+}
+
+test "file naming follows a collision with subtitles and matching artwork and notes" {
+    let h = a_house()
+    h.naming.series = SeriesNames { folder: "title", season: "none", prefix: "none", episode_title: false }
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    h.put("done", "job/H.S01E01.en.forced.sdh.srt", 4)
+    h.put("done", "job/H.S01E01.nfo", 5)
+    h.put("done", "job/H.S01E01-thumb.jpg", 6)
+    h.put("done", "job/H.S01E02.nfo", 7)
+    h.put("done", "job/extra/H.S01E01.nfo", 8)
+    h.put("done", "job/H.S01E01.exe", 9)
+    h.guest = .Some(Thing { at: place("tv", "Harbour Lights/S01E01.mkv"), bytes: 66, holds: 3 })
+    let o = a_download([u(101)])
+    assert h.take(o, "job", place("done", "job"), true, .None) is .Took { .. }
+    assert h.at_root("tv") == ["Harbour Lights/S01E01 (2)-thumb.jpg", "Harbour Lights/S01E01 (2).en.forced.sdh.srt", "Harbour Lights/S01E01 (2).mkv", "Harbour Lights/S01E01 (2).nfo", "Harbour Lights/S01E01.mkv"]
+    assert h.at_root("done") == ["job/H.S01E01.exe", "job/H.S01E02.nfo", "job/extra/H.S01E01.nfo"]
+    assert h.tracks.len() == 1 && h.tracks[0].file == h.films[0].id
 }

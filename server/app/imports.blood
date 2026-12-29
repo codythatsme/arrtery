@@ -2,12 +2,12 @@
 namespace app
 
 const IMPORT: u32 = 89
-struct ImportJob { ticket: str, source: SourceApp, find: bool }
+struct ImportJob { ticket: str, source: SourceApp, find: bool, history: bool }
 struct ImportSlot { ticket: str, session: i64, app: str, expires: u64, data: Imported }
 
 shareable service Imports {
     fn begin(ticket: str, session: i64, app: str, now: u64)
-    fn progress(ticket: str, count: u64, total: u64, now: u64) -> bool
+    fn progress(ticket: str, message: str, now: u64) -> bool
     fn finish(ticket: str, data: Imported)
     fn read(ticket: str, session: i64, now: u64) -> Option<ImportSlot>
     fn discard(ticket: str, session: i64)
@@ -25,12 +25,12 @@ layer Imports.Kept: Imports {
             all.push(ImportSlot { ticket: ticket.clone(), session, app: app.clone(), expires: now + 3600, data: Imported { preview: ImportPreview { state: "reading", ticket: ticket.clone() } } })
         }
     }
-    fn progress(ticket: str, count: u64, total: u64, now: u64) -> bool {
+    fn progress(ticket: str, message: str, now: u64) -> bool {
         slots.with { mut all =>
             let active = false
             for x in mut all {
                 if x.ticket == ticket && x.expires > now {
-                    x.data.preview.message = "Reading title ${count + 1} of $total"
+                    x.data.preview.message = message.clone()
                     active = true
                 }
             }
@@ -56,7 +56,7 @@ layer Imports.Kept: Imports {
     fn expire(now: u64) { slots.with { mut all => all.retain({ s => s.expires > now }) } }
 }
 
-fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Edits, Imports, Now, arrtery.Web } {
+fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Edits, Imports, Now, arrtery.Web, std.sys.Clock } {
     loop {
         Imports.expire(Now.running())
         Edits.expire(Now.running())
@@ -65,11 +65,17 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Edits, I
             .Err(.Timeout) => continue
             _ => break
         }
-        if !Imports.progress(job.ticket, 0, 1, Now.running()) { continue }
+        if !Imports.progress(job.ticket, "Reading preview", Now.running()) { continue }
         let data = if job.find { discover(job.source.app, job.source.address, mock) } else if !mock.is_empty() && !job.source.address.starts_with("$mock/") {
             Imported { preview: ImportPreview { state: "failed", message: "Development imports use the mock server." } }
         } else {
             read_import(job.source, job.ticket) catch { e => Imported { preview: ImportPreview { state: "failed", message: e.said.clone() } } }
+        }
+        if job.history && data.preview.state == "ready" {
+            data.history = provide { TimeLimited(std.sys.Clock.now() + 60_000_000_000) } {
+                read_history(job.source, job.ticket) ?? HistoryRead { preview: HistoryPreview { message: history_unavailable().said } }
+            }
+            data.preview.history = .Some(data.history.preview.clone())
         }
         Imports.finish(job.ticket, data)
     }
@@ -77,31 +83,38 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Edits, I
 
 @derive(std.Json) struct ImportInput {
     action: str
+    blocklist: Option<bool>
     app: Option<str>
     address: Option<str>
     key: Option<str>
     ticket: Option<str>
     choices: Option<Vec<ImportChoice>>
+    history: Option<bool>
 }
 @derive(std.Json) struct ImportChoice {
     ticket: str
     root: str
     local: str
+    history: Option<bool>
     tracking: bool
     upcoming: bool
     quality: bool
+    naming: bool
     missing: Vec<u64>
     paused: Vec<u64>
     stop_future: Vec<u64>
     relaxed: Vec<u64>
+    retention_days: Option<u64>
+    blocks: Vec<u64>
     links: Vec<UseLink>
+    notifications: Vec<u64> = []
 }
 @derive(std.Json) struct UseLink { index: u64, address: str, key: str, folder: str }
 fn preview_of(ticket: str, session: i64) -> ImportSlot needs { Imports, Now } fails { ApiError } {
     Imports.read(ticket, session, Now.running()) ?? { fail bad("ticket", "This preview expired. Connect the app again.") }
 }
 
-fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, ChangeFeed, std.sys.Random } fails { ApiError, native.DbError } {
+fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed, std.sys.Random } fails { ApiError, native.DbError } {
     let .Some(c) = caller else { fail bad("", "Sign in to set up arrtery.") }
     let session = c.session ?? { fail ApiError { status: 403, code: "owner", said: "Sign in to import." } }
     if store.setup()? == "done" { fail bad("", "Setup has finished.") }
@@ -128,26 +141,48 @@ fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Chan
     }
     let next = random_text(18)?
     Imports.begin(next, session, app, Now.running())
-    let source = SourceApp { app, address, key: if find { "" } else { key } }
-    if queue.try_send(ImportJob { ticket: next.clone(), source, find }) is .Err(_) {
+    let source = SourceApp { app, address, blocklist: input.blocklist ?? false, key: if find { "" } else { key } }
+    let history = !find && source.app != "prowlarr" && input.history == .Some(true)
+    if queue.try_send(ImportJob { ticket: next.clone(), source, find, history }) is .Err(_) {
         Imports.discard(next, session)
         fail bad("", "Another preview is running. Try again shortly.")
     }
     answer(ImportPreview { state: "reading", ticket: next })
 }
 
-fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, ChangeFeed } fails { ApiError, native.DbError } {
+fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed } fails { ApiError, native.DbError } {
     if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
     if choices.is_empty() || choices.len() > 3 { fail bad("choices", "Choose what to import.") }
     let titles: Vec<store.ImportTitle> = []
     let links: Vec<store.ImportConnection> = []
     let roots: Vec<arrtery.Pair> = []
     let apps: Vec<str> = []
+    let activity: Vec<store.ImportedEvent> = []
+    let names = store.ImportedNames {}
+    let retention: Vec<store.ImportRetention> = []
     let q = store.quality()?
     for choice in choices {
         let slot = preview_of(choice.ticket, session)?
         if slot.data.preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
         apps.push(slot.app.clone())
+        if choice.history == .Some(true) { activity.append_move(historical_events(slot)?) }
+        if choice.naming {
+            let .Some(p) = slot.data.preview.naming else { fail bad("naming", "Read the naming preview again.") }
+            if slot.app == "radarr" && p.films.is_some() { names.films = p.films.clone() }
+            else if slot.app == "sonarr" && p.series.is_some() { names.series = p.series.clone() }
+            else { fail bad("naming", "No supported file names in this preview. Turn off naming and try again.") }
+        }
+        if choice.retention_days is .Some(days) {
+            if choice.root.is_empty() || !(slot.data.preview.retention is .Some(p) && p.days == .Some(days)) { fail bad("retention_days", "Select a supported period from this library preview.") }
+            let root = if slot.app == "sonarr" { "tv" } else { "films" }
+            let check = bad("local", "Check the local library folder or skip the retention period.")
+            let r = store.root(root)? ?? { fail check }
+            // Setup may be read-only. Verify the selected local root without writing a marker or touching a source path.
+            if choice.local != r.path || r.path == "/" || (std.sys.Fs.resolve(r.path) ?? "") != r.path || !((try std.sys.Fs.stat(r.path)) is .Ok(s) && s.kind == .Dir) || (r.mark != "" && read_mark(r.path) != r.mark) { fail check }
+            if Roots.seen(root, r.path) is .Some(x) && !x.there { fail check }
+            retention.push(store.ImportRetention { root, days })
+        }
+        let blocks = chosen_blocks(choice, slot)?
         if !choice.root.is_empty() {
             if !slot.data.preview.roots.contains(choice.root) { fail bad("root", "Choose the original folder.") }
             let kind = if slot.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
@@ -156,6 +191,7 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
                 let row = slot.data.preview.titles.get_view(i) ?? continue
                 if row.root != choice.root { continue }
                 let t = slot.data.shows.get_cloned(i) ?? continue
+                t.blocks = blocks.get_cloned(i) ?? []
                 if !choice.tracking { t.selection = .None }
                 else if t.selection is .Some(s) {
                     let on = row.monitored && !choice.paused.contains(row.id)
@@ -176,6 +212,11 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
                 }
                 titles.push(t)
             }
+        }
+        if choice.notifications.len() > MAX_NOTIFICATIONS { fail bad("notifications", "Choose destinations from this preview.") }
+        for index in choice.notifications {
+            let draft = slot.data.notifications.get_cloned(index) ?? { fail bad("notifications", "Choose a destination from this preview.") }
+            links.push(draft)
         }
         for selected in choice.links {
             let link = slot.data.links.get_cloned(selected.index) ?? { fail bad("links", "Choose a connection from this preview.") }
@@ -201,10 +242,10 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
             links.push(link)
         }
     }
-    let skipped = store.import_setup(titles, links, roots, Now.seconds())? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
+    let skipped = store.import_setup(titles, links, roots, Now.seconds(), activity, names, retention)? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
     Imports.discard("", session)
     LibrarySignals.wake(.Reader)
     LibrarySignals.wake(.Painter)
-    ChangeFeed.changed(["state", "connections", "titles", "tags", "requests", "overview", "quality"])
+    ChangeFeed.changed(["state", "connections", "titles", "tags", "blocklist", "requests", "overview", "quality", "naming", "cleanup"])
     answer(ImportPreview { state: "applied", conflicts: skipped })
 }

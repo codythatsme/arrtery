@@ -1,0 +1,49 @@
+namespace store
+
+test "event history separates imports, pages through ties, and rolls back with work" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let e = Event { at: 25, action: "download.queued", outcome: "success", title: .Some(4), job: "download:2", trace: "run:2", said: "Queued\nSilver Orchard" }
+        assert record_operation(e)?
+        assert !record_operation(Event { job: "https://bad.invalid", ..e.clone() })?
+        native.write { mut tx =>
+            assert import_event(mut tx, "example", "9", e)?
+            assert !import_event(mut tx, "example", "9", e)?
+            assert !import_event(mut tx, "arrtery", "9", e)?
+            assert record_event(mut tx, Event { at: 24, said: "https://bad.invalid", ..e.clone() })?
+        }?
+        let failed = try native.write { mut tx =>
+            let _ = record_event(mut tx, e)?
+            tx.run(sql"INSERT INTO no_such_table VALUES (1)")?
+        }
+        assert failed is .Err(_)
+        let all = history(HistoryFilter {}, 4)?
+        assert all.len() == 3 && all[0].historical && !all[1].historical && all[2].said == "Details withheld"
+        assert history(HistoryFilter { before: .Some((25, all[0].id)), job: "download:2", title: .Some(4), trace: "run:2", q: "ORCHARD", since: 25 }, 3)? == [all[1].clone()]
+        assert history(HistoryFilter { source: "example", until: .Some(25) }, 3)?.is_empty()
+        native.write { mut tx => trim_events(mut tx, 1)? }?
+        assert history(HistoryFilter {}, 4)?.len() == 2
+    } }
+}
+
+test "event history records queue acceptance and import failures only on a new transition" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        furnish()?
+        let id = open_download(a_download(1, "one"), a_payload("one"), [], [])? ?? return
+        let d = get_download(id)? ?? return
+        assert history(HistoryFilter {}, 10)?.is_empty()
+        let held = core.Download { stage: .Held, looked: 10, ..d.clone() }
+        assert save_download(held, [])? && !save_download(held, [])?
+        let bad = arrtery.Problem { cause: .Storage, said: "Cannot open /private/example" }
+        let blocked = core.Download { rev: held.rev + 1, last_problem: .Some(bad), ..held.clone() }
+        assert save_download(blocked, [])?
+        assert save_download(core.Download { rev: blocked.rev + 1, ..blocked.clone() }, [])?
+        let all = history(HistoryFilter { job: "download:${id.n}" }, 10)?
+        assert all.map({ e => e.action.clone() }) == ["import.failed", "download.queued"]
+        assert !all[0].said.contains("private")
+        let done = arrtery.Job { id: "1", title: "Release", state: .Done }
+        let missing = core.Download { rev: blocked.rev + 2, job: .Some(done), last_problem: .Some(arrtery.Problem { cause: .Setup, said: "Check the output folder" }), ..blocked.clone() }
+        assert save_download(missing, [])?
+        assert history(HistoryFilter { action: "import.failed" }, 10)?.len() == 2
+    } }
+}

@@ -23,7 +23,7 @@ fn wake_seekers(what: [str]) needs { TaskSignals } {
 }
 
 /// Runs until `TaskSignals.close`.
-pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, native.Disk, Outside, Fetching, FileMoves, FolderChecks, CrashGuard, Roots, ChangeFeed, Now, FaultInjection, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+pub fn fetch_things(home: str, development: bool) needs { CallTraces, native.C, native.Db, native.Disk, Outside, Fetching, FileMoves, FolderChecks, CrashGuard, Roots, ChangeFeed, Now, FaultInjection, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     provide { DownloadFolders.Remembered, Disk.Rooted(development), CrashGuardedDisk, store.DbDownloads, store.DbLibrary, Names.Read, NamedLedger, NamedLibrary, core.Filer.Filing } {
         scope {
             let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -74,7 +74,7 @@ fn hire(known: Vec<u64>) -> Vec<store.SavedConnection> needs { native.Db, core.D
 }
 
 /// Begins again whenever its settings change, and ends when it is not connected any more.
-fn keep_source(id: u64, home: str, development: bool) needs { native.Db, Outside, Fetching, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+fn keep_source(id: u64, home: str, development: bool) needs { CallTraces, native.Db, Outside, Fetching, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let on = true
     while on && TaskSignals.open() {
         try { on = keep_source_once(id, home, development)? } catch {
@@ -85,13 +85,13 @@ fn keep_source(id: u64, home: str, development: bool) needs { native.Db, Outside
         }
     }
 }
-fn keep_source_once(id: u64, home: str, development: bool) -> bool needs { native.Db, Outside, Fetching, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError, arrtery.Problem } {
+fn keep_source_once(id: u64, home: str, development: bool) -> bool needs { CallTraces, native.Db, Outside, Fetching, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError, arrtery.Problem } {
     let .Some(c) = store.connection(id)? else { return false }
     let config = config_for(c.connection.part, c.settings, home)?
-    provide { OnTheClock } { hold_source(c, config, development)? }
+    provide { OnTheClock(id, config.me) } { hold_source(c, config, development)? }
     true
 }
-fn keep_downloader(id: u64, home: str, development: bool) needs { native.C, native.Db, native.Disk, Outside, Fetching, FileMoves, CrashGuard, ChangeFeed, Now, DownloadFolders, FaultInjection, core.Filer, core.DownloadStore, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+fn keep_downloader(id: u64, home: str, development: bool) needs { CallTraces, native.C, native.Db, native.Disk, Outside, Fetching, FileMoves, CrashGuard, ChangeFeed, Now, DownloadFolders, FaultInjection, core.Filer, core.DownloadStore, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let on = true
     while on && TaskSignals.open() {
         try { on = keep_downloader_once(id, home, development)? } catch {
@@ -104,9 +104,9 @@ fn keep_downloader(id: u64, home: str, development: bool) needs { native.C, nati
     DownloaderStates.gone(id)
     clear_up([id], home)
 }
-fn keep_downloader_once(id: u64, home: str, development: bool) -> bool needs { native.C, native.Db, native.Disk, Outside, Fetching, FileMoves, CrashGuard, ChangeFeed, Now, DownloadFolders, FaultInjection, core.Filer, core.DownloadStore, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError, arrtery.Problem } {
+fn keep_downloader_once(id: u64, home: str, development: bool) -> bool needs { CallTraces, native.C, native.Db, native.Disk, Outside, Fetching, FileMoves, CrashGuard, ChangeFeed, Now, DownloadFolders, FaultInjection, core.Filer, core.DownloadStore, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError, arrtery.Problem } {
     let .Some(c) = store.connection(id)? else { return false }
     let config = arrtery.PartConfig { who: "$id", ..config_for(c.connection.part, c.settings, home)? }
-    provide { OnTheClock } { hold_downloader(c, config, home, development)? }
+    provide { OnTheClock(id, config.me) } { hold_downloader(c, config, home, development)? }
     true
 }

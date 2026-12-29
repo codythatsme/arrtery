@@ -1,0 +1,26 @@
+namespace app
+
+test "file naming import translates only supported components and reports approximations" {
+    let film = read_naming(.Film, std.bytes.of_str(r#"{"renameMovies":true,"movieFolderFormat":"{Movie CleanTitle} ({Release Year}) {tmdb-{TmdbId}}","standardMovieFormat":"{Movie Title}"}"#), [])
+    assert film.films == .Some(core.FilmNames { folder: "tmdb", year: false, resolution: false })
+    assert film.series is .None && film.included.len() == 2
+    let series = read_naming(.Show, std.bytes.of_str(r#"{"seriesFolderFormat":"{Series TitleYear} [imdb-{ImdbId}]","renameEpisodes":true,"standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode CleanTitle} [{Quality Full}]","seasonFolderFormat":"Season {season}","specialsFolderFormat":"Specials","multiEpisodeStyle":3,"animeEpisodeFormat":"private"}"#), [])
+    assert series.series == .Some(core.SeriesNames { folder: "imdb", season: "plain", specials: true, prefix: "title", resolution: true })
+    let mixed = read_naming(.Show, std.bytes.of_str(r#"{"renameEpisodes":true,"standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}"}"#), [])
+    assert mixed.series == .Some(core.SeriesNames { prefix: "title", resolution: true })
+    let dots = read_naming(.Film, std.bytes.of_str(r#"{"renameMovies":true,"standardMovieFormat":"{Movie.Title}.{Release.Year}.{Quality Title}"}"#), [])
+    assert dots.films == .Some(core.FilmNames { separator: "dot" })
+    assert series.films is .None && series.included.len() == 4
+    assert series.notes.any({ x => x.contains("measured resolution") }) && !std.json.encode(series).contains("private")
+}
+
+test "file naming import never echoes arbitrary formats or trusts an inactive option" {
+    for raw in ["", "null", "[]", "{}", r#"{"renameMovies":true,"movieFolderFormat":"../{Movie Title}","standardMovieFormat":"{Movie Title} {Movie Title}"}"#,
+        r#"{"renameMovies":"true","standardMovieFormat":"{Movie Title}"}"#, r#"{"renameMovies":false,"standardMovieFormat":"{Movie Title}"}"#] {
+        let p = read_naming(.Film, std.bytes.of_str(raw), [])
+        assert p.films is .None && p.series is .None && p.included.is_empty() && !p.notes.is_empty()
+    }
+    let partial = read_naming(.Show, std.bytes.of_str(r#"{"renameEpisodes":true,"seriesFolderFormat":"{Series Title}","standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Custom Format:private-value}","specialsFolderFormat":"hidden-value","customColonReplacementFormat":"secret-value"}"#), [])
+    assert partial.series == .Some(core.SeriesNames { folder: "title" }) && partial.included == ["Series folders"]
+    assert partial.notes.any({ x => x.contains("custom format") }) && !std.json.encode(partial).contains("-value")
+}

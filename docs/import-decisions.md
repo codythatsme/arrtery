@@ -5,6 +5,7 @@
 | Keep imports in the Library folders step | Add a separate migration wizard | One preview per source brings folder, tracking, quality and connection choices together. The remaining setup steps still work independently. |
 | Use an explicit Find server button | Scan automatically or always require manual entry | The owner can enter an address directly or check a suggested destination before entering a key. |
 | Keep the preview in the signed-in session | Upload database files or save source credentials in settings | A one-time import needs no enduring access to library managers. |
+| Review exact release names per title and method | Match by similar names or apply all blocks automatically | Public blocklists lack payload fingerprints. Even an exact name can identify more than one upload across sites. |
 | Offer titles alone and tracking separately | Import all monitored gaps or only files on disk | A missing file says nothing about whether someone wants it downloaded. |
 | Preserve each assigned resolution set | Toggle individual resolutions or infer intent from the file | A strict limit must survive a change to the library default. |
 | Pause unmatched rules on affected titles | Relax them silently or block the whole import | An owner can review a group while other titles stay independent. |
@@ -20,6 +21,7 @@
 | Separate upcoming releases, new seasons and older gaps | Translate a tracked series into a whole-show request | Older gaps are opt-in per title and new seasons follow the original rule. |
 | Require a matching episode number and date and skip packs | Trust numbering alone or accept a pack and discard extras later | An ambiguous or oversized download consumes disk space before filing can correct it. |
 | Keep explicit selections on catalogue refresh | Save a one-time list or poll the source indefinitely | New episodes can arrive in eligible seasons without reactivating skipped episodes. |
+| Offer one inactive retention period per selected library | Adopt the source bin and deletion policy | A remote path can name unrelated local files. Zero days is ambiguous. Moving replacements and expiring new entries each need a local review. |
 | Preserve local edits and skip conflicts | Replace existing settings or merge requests automatically | An existing request or different login can have consequences outside setup. |
 | Allow a different downloader address and ask for the credential again | Guess a container hostname, forward the original secret automatically, or require manual setup from scratch | A loopback or container address can resolve to another service from arrtery’s machine. |
 | Add title search on long lists and a missing-only view | Rely on paging through every title | A specific long-running show should be easy to check even in a large library. |

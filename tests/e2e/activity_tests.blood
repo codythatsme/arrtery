@@ -1,0 +1,31 @@
+namespace tests
+
+test "activity traces link a downloader call to its title and job without exposing request data" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for("copperwing")
+    let _ = ready(id, "")
+    let events = get("/api/history?title=$id&action=download.submit&q=copperwing")
+    let op = events.at("events/0")
+    let trace = op.text("trace")
+    if !trace.starts_with("run:") || !op.text("job").starts_with("download:") || op.is_null("duration_ms") { wrong("Missing operation identifiers or duration") }
+    let path = "/api/traces/${trace.replace(":", "%3A")}"
+    let details = get(path)
+    if details.text("trace/id") != trace || details.num("trace/attempt") != 1 { wrong("Did not find the recorded trace") }
+    if !is_own() && details.all("trace/calls").is_empty() { wrong("Downloader calls are missing") }
+    for c in details.all("trace/calls") {
+        if c.num("duration_ms") + c.num("offset_ms") > op.num("duration_ms") || c.text("method") == "" { wrong("Call outside its operation") }
+    }
+    for unsafe in ["http:", "apikey", "password", "url", "body", "headers", "Copperwing."] {
+        if details.encode().contains(unsafe) { wrong("Call details contain unapproved fields") }
+    }
+    let linked = get("/api/history?job=${op.text("job")}")
+    if linked.all("events").len() < 2 { wrong("Expected the other actions for this job") }
+    for read in ["true", "false"] {
+        let key = with_key(post("/api/keys", "{name: screen-$read, read_only: $read}").text("key"))
+        let _ = key.refused(403, "GET", path, "")
+        let _ = key.refused(403, "GET", "/api/history", "")
+    }
+    Server.restart()
+    if !get(path).is_null("trace") || get("/api/history?trace=$trace").all("events").len() != 1 { wrong("Only call details should expire at restart") }
+    no_strangers()
+} }

@@ -47,13 +47,19 @@ fn change_settings(c: Call, before: std.json.Value) -> std.json.Value fails { Fa
             if c.has("replaced") { out = put(out, "anew", c.get("replaced")) }
             if c.has("trust-type") { out = put(out, "sure", c.get("trust-type")) }
         }
-        "quality" => {
+        "quality" | "naming" => {
             for f in c.leaf.options {
                 if !c.has(f.name) || f.control || f.name == "resume-scores" { continue }
                 let pair = std.text.split_once(f.key, ".") ?? { fail broken_catalogue() }
                 out = put(out, pair.before, put(at(out, pair.before), pair.after, c.get(f.name)))
             }
-            out = put(out, "resume_scores", number(c.num("resume-scores")))
+            if key == "quality" { out = put(out, "resume_scores", number(c.num("resume-scores"))) }
+        }
+        "cleanup" => {
+            let current = rows(at(before,"libraries")).find({ l => text(l,"root") == c.word("root") }) ?? { fail invalid("root","Choose a configured library.") }
+            out = select(current,["root","path","revision","days","recycle","purge"])
+            for field in ["recycle","purge","days"] { if c.has(field) { out = put(out,field,c.get(field)) } }
+            out = put(out,"reviewed",boolean(true))
         }
         "languages" => {
             out = append_list(c, out, "subtitle", "no-subtitles", "subtitles")

@@ -43,6 +43,7 @@ namespace store
     units: Vec<u64>
     place: PlaceDoc
     bytes: u64
+    stamp: str
     resolution: Option<str>
     length_ms: u64
     credits_ms: u64
@@ -62,7 +63,6 @@ namespace store
     file: Option<FileDoc>
     captions: Option<TrackDoc>
     of: str
-    over: bool
     replaces: Vec<FileDoc>
     probe: Option<ProbeDoc>
 }
@@ -272,6 +272,7 @@ fn olds_in(text: str) -> Vec<core.ReplacedFile> fails { native.DbError } { olds_
     bytes: i64
     made: i64
     ended: i64
+    blocked_by: Option<u64>
     rest: str
 }
 fn DownloadRow.download(r: DownloadRow) -> core.Download fails { native.DbError } {
@@ -285,11 +286,17 @@ fn DownloadRow.download(r: DownloadRow) -> core.Download fails { native.DbError 
         chosen: d.chosen, begun: d.begun, goes_by: text_or_none(d.goes_by), instead: olds_of(d.instead), rivals: if d.rivals is .Some(x) { x.map({ n => core.DownloadId { n } }) } else { [] }
     }
 }
-@derive(sql.Row) struct NotedRow { title: u64, downloader: Option<u64>, season: Option<u32>, crew: str, how: str, at: i64, prints: str, units: str, filled: str }
+fn DownloadRow.settled(r: DownloadRow, o: core.Download) -> Option<core.Tried> {
+    let t = o.tried()?
+    .Some(core.Tried { released: t.end.permanent() && r.blocked_by.is_none(), ..t })
+}
+@derive(sql.Row) struct NotedRow { blocked_by: Option<u64>, post: str, kind: str, title: u64, downloader: Option<u64>, season: Option<u32>, crew: str, how: str, at: i64, prints: str, units: str, filled: str }
 fn NotedRow.tried(r: NotedRow) -> core.Tried fails { native.DbError } {
+    let end = end_of(r.how)?
     core.Tried {
+        post: r.post.clone(), kind: r.kind.clone(), released: end.permanent() && r.blocked_by.is_none(),
         title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, filled: unit_ids_in(r.filled)?, prints: doc_of<Vec<str>>(r.prints, "the prints of a post")?,
-        downloader: if r.downloader is .Some(n) { .Some(core.ConnectionId { n }) } else { .None }, season: r.season, group: r.crew.clone(), end: end_of(r.how)?, at: unsigned(r.at),
+        downloader: if r.downloader is .Some(n) { .Some(core.ConnectionId { n }) } else { .None }, season: r.season, group: r.crew.clone(), end, at: unsigned(r.at),
     }
 }
 
@@ -309,13 +316,13 @@ fn ProbeDoc.probe(d: ProbeDoc) -> core.Probe {
 }
 fn file_doc(f: core.File) -> FileDoc {
     FileDoc {
-        id: f.id.n, title: f.title.n, units: f.units.map({ u => u.n }), place: place_doc(f.place), bytes: f.bytes, resolution: resolution_word(f.resolution), length_ms: f.length_ms, credits_ms: f.credits_ms, post: f.post.clone(),
+        id: f.id.n, title: f.title.n, units: f.units.map({ u => u.n }), place: place_doc(f.place), bytes: f.bytes, stamp: f.stamp.clone(), resolution: resolution_word(f.resolution), length_ms: f.length_ms, credits_ms: f.credits_ms, post: f.post.clone(),
         crew: f.group.clone(), repack: f.repack, download: if f.download is .Some(o) { .Some(o.n) } else { .None }, added: f.added, absent: if f.absent is .Some(a) { .Some(AbsenceDoc { since: a.since, looks: a.looks }) } else { .None },
     }
 }
 fn FileDoc.file(d: FileDoc) -> core.File {
     core.File {
-        id: core.FileId { n: d.id }, title: core.TitleId { n: d.title }, units: unit_ids(d.units), place: d.place.place(), bytes: d.bytes, resolution: resolution_of(d.resolution), length_ms: d.length_ms, credits_ms: d.credits_ms, post: d.post.clone(),
+        id: core.FileId { n: d.id }, title: core.TitleId { n: d.title }, units: unit_ids(d.units), place: d.place.place(), bytes: d.bytes, stamp: d.stamp.clone(), resolution: resolution_of(d.resolution), length_ms: d.length_ms, credits_ms: d.credits_ms, post: d.post.clone(),
         group: d.crew.clone(), repack: d.repack, download: if d.download is .Some(n) { .Some(core.DownloadId { n }) } else { .None }, added: d.added, absent: if d.absent is .Some(a) { .Some(core.Absence { since: a.since, looks: a.looks }) } else { .None },
     }
 }

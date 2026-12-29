@@ -9,9 +9,15 @@ namespace app
     roots: Vec<str> = []
     titles: Vec<ImportSummary> = []
     profiles: Vec<ImportProfile> = []
+    naming: Option<NamingPreview> = .None
     links: Vec<ImportLink> = []
+    notifications: Vec<ImportNotification> = []
     omissions: Vec<ImportOmission> = []
+    history: Option<HistoryPreview> = .None
     conflicts: u64 = 0
+    retention: Option<ImportRetention> = .None
+    blocks: Vec<ImportBlock> = []
+    block_notice: str = ""
 }
 @derive(std.Json) struct ImportProfile { id: u64, details: Vec<str> = [] }
 @derive(std.Json) struct ImportOmission { kind: str, reason: str, names: Vec<str> }
@@ -41,7 +47,9 @@ namespace app
 struct Imported {
     preview: ImportPreview = ImportPreview {}
     shows: Vec<store.ImportTitle> = []
+    history: HistoryRead = HistoryRead {}
     links: Vec<store.ImportConnection> = []
+    notifications: Vec<store.ImportConnection> = []
 }
 
 /// Rejected connections can have credentials even when disabled. Only show a
@@ -73,7 +81,7 @@ fn ImportSummary.warn(mut row: ImportSummary, reason: str) -> () {
     if !row.warnings.contains(reason) { row.warnings.push(reason.clone()) }
 }
 
-struct SourceApp { app: str, address: str, key: str }
+struct SourceApp { app: str, address: str, key: str, blocklist: bool = false }
 fn source_address(input: str) -> Option<str> {
     let a = arrtery.address(input, "")
     if input.contains("?") || input.contains("#") || a.contains("@") || a.contains("\\") || a.contains(" ") || !one_line(a) || a.len() > 500 { return .None }
@@ -81,15 +89,19 @@ fn source_address(input: str) -> Option<str> {
     let host = arrtery.cut(a, ((a.find("://") ?? 0) + 3), a.len()).split("/").get_cloned(0)?
     if host.is_empty() || host.starts_with(":") { .None } else { .Some(a) }
 }
-fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
+fn SourceApp.get(s: SourceApp, path: str, most: u64) -> arrtery.WebResponse needs { arrtery.Web } fails { ApiError } {
     let version = if s.app == "prowlarr" { "v1" } else { "v3" }
     let r = arrtery.Web.send(arrtery.WebRequest {
-        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: 67_108_864
+        url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: if path == "notification" { 1_048_576 } else { most }
         headers: [arrtery.Pair { key: "X-Api-Key", value: s.key.clone() }]
     }) catch { _ => fail bad("address", "Could not reach the app. Check its address and port.") }
     if r.status == 401 || r.status == 403 { fail bad("key", "Access denied. Check the API key under Settings, General.") }
     if r.status >= 300 && r.status < 400 { fail bad("address", "The app redirected the request. Enter its final address.") }
     if r.status != 200 { fail bad("address", "Could not read $path (HTTP ${r.status}). Check the app address.") }
+    r
+}
+fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
+    let r = s.get(path, 67_108_864)?
     std.json.decode_bytes<Vec<std.json.Value>>(r.body) catch { _ => fail bad("address", "Unexpected answer. Check the app and its base path.") }
 }
 
@@ -222,7 +234,7 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
     if foreign > 0 { ids.push(arrtery.Pair { key: which, value: "$foreign" }) }
     let imdb = field_text(v, "imdbId")
     if imdb.starts_with("tt") && imdb.len() < 24 && imdb.len() > 2 && std.text.skip_bytes(imdb, 2, { c => std.text.is_ascii_digit(c) }) == imdb.len() { ids.push(arrtery.Pair { key: "imdb", value: imdb }) }
-    if id == 0 || ids.is_empty() || name.trim().is_empty() || !one_line(name) || name.len() > 500 || root.is_empty() || !result.preview.roots.contains(root) {
+    if id == 0 || ids.is_empty() || name.trim().is_empty() || !one_line(name) || name.len() > 500 || (!source_key.is_empty() && name.contains(source_key)) || root.is_empty() || !result.preview.roots.contains(root) {
         let why = if ids.is_empty() { "Missing identifier" }
             else if root.is_empty() || !result.preview.roots.contains(root) { "Unknown folder" }
             else { "Invalid title" }
@@ -479,9 +491,10 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         return out
     }
     let kind = if s.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
+    out.preview.retention = .Some(s.retention())
     for root in s.read("rootfolder")? {
         let path = field_text(root, "path")
-        if !path.is_empty() && one_line(path) && path.len() <= 4096 { out.preview.roots.push(path) }
+        if !path.is_empty() && one_line(path) && path.len() <= 4096 && !path.contains("://") && !path.contains(s.key) && !out.preview.roots.contains(path) { out.preview.roots.push(path) }
     }
     let profiles = s.read("qualityprofile")?
     let titles = s.read(if kind == .Show { "series" } else { "movie" })?
@@ -493,17 +506,38 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
     let count = 0u64
     let total = 0u64
     let seen: Map<u64, bool> = Map.new()
+    let index = BlockIndex {}
     for v in titles {
         let id = field_n(v, "id")
         if id == 0 || seen.contains(id) { fail bad("address", "Incomplete library. Try connecting again.") }
         seen.insert(id, true)
-        if !Imports.progress(ticket, count, titles.len(), Now.running()) { fail bad("ticket", "Import cancelled.") }
+        if !Imports.progress(ticket, "Reading title ${count + 1} of ${titles.len()}", Now.running()) { fail bad("ticket", "Import cancelled.") }
         let episodes = if kind == .Show { s.read("episode?seriesId=$id")? } else { [] }
         total += episodes.len()
         if total > 250_000 { fail bad("address", "Too many episodes to import in one pass.") }
         out.add_title(v, episodes, profiles, kind, now, s.key, labels)?
+        if s.blocklist && kind == .Show { index.index_episodes(id, episodes) }
         count += 1
     }
     out.clients(s.read("downloadclient")?, s.key)
+    if (try s.read("notification")) is .Ok(entries) { out.notifications_from(entries, s.key) }
+    else { out.skip("notification", "Could not read notifications (1 MiB limit)", "Notifications") }
+    // One optional settings read for the whole library. A failed lookup must leave other choices available.
+    let config = if (try s.get("config/naming", 65_536)) is .Ok(r) { r.body.clone() } else { [] }
+    out.preview.naming = .Some(read_naming(kind, config, titles))
+    if s.blocklist {
+        index.index_titles(out)
+        let review = match (try read_blocks(s, ticket, out, index)) {
+            .Ok(r) => r.clone()
+            .Err(e) => { out.preview.block_notice = e.said.clone(); return out }
+        }
+        let notes: Vec<str> = []
+        if review.duplicates == 1 { notes.push("1 duplicate entry combined") }
+        else if review.duplicates > 1 { notes.push("${review.duplicates} duplicate entries combined") }
+        for why in review.skipped.keys_view() { notes.push("$why · ${review.skipped.get_cloned(why) ?? 0} skipped") }
+        if review.rows.is_empty() && notes.is_empty() { notes.push("No blocked releases found.") }
+        out.preview.blocks = review.rows.clone()
+        out.preview.block_notice = std.text.join(notes, ". ")
+    }
     out
 }

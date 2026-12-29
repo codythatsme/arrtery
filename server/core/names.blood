@@ -1,8 +1,42 @@
-/// What files and folders are called. One scheme, safe on every filesystem:
+/// What files and folders are called. The defaults for new arrivals:
 ///
 ///     Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv
 ///     Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv
 namespace core
+
+/// Owners choose which parts to include. No setting supplies a path, extension or literal text.
+@derive(std.Json, Eq, Show) pub struct FilmNames {
+    folder: str = "year"
+    year: bool = true
+    resolution: bool = true
+    separator: str = "dash"
+}
+@derive(std.Json, Eq, Show) pub struct SeriesNames {
+    folder: str = "year"
+    season: str = "padded"
+    specials: bool = false
+    prefix: str = "year"
+    episode_title: bool = true
+    resolution: bool = false
+    separator: str = "dash"
+    multi: str = "range"
+}
+@derive(std.Json, Eq, Show) pub struct FileNaming {
+    films: FilmNames = FilmNames {}
+    series: SeriesNames = SeriesNames {}
+}
+
+pub fn FileNaming.invalid(n: FileNaming) -> str {
+    if !(n.films.folder is "title" | "year" | "tmdb" | "imdb") { return "films.folder" }
+    if !(n.films.separator is "dash" | "space" | "dot") { return "films.separator" }
+    let s = n.series
+    if !(s.folder is "title" | "year" | "tvdb" | "imdb") { return "series.folder" }
+    if !(s.season is "padded" | "plain" | "short" | "number" | "none") { return "series.season" }
+    if !(s.prefix is "year" | "title" | "none") { return "series.prefix" }
+    if !(s.separator is "dash" | "space" | "dot") { return "series.separator" }
+    if !(s.multi is "range" | "repeat") { return "series.multi" }
+    ""
+}
 
 /// Most filesystems stop at 255 bytes for one name. The rest is kept for an ending such as ".en.forced.srt" and
 /// for whatever a half-written copy is called.
@@ -51,7 +85,10 @@ fn safe_within(text: str, most: u64) -> str {
     while to > from && (out.byte(to - 1) == 46 || out.byte(to - 1) == 32) { to -= 1 }
     let name = nfc(out[from..to].clone())
     if name == "" { return "Untitled" }
-    if !is_device(name) { return name }
+    protect_device(name)
+}
+fn protect_device(name: str) -> str {
+    if !is_device(name) { return name.clone() }
     let stem = std.text.split(name, ".")[0].clone()
     "${stem}_${name[stem.len()..]}"
 }
@@ -61,15 +98,17 @@ fn is_hidden(c: u32) -> bool {
 }
 /// Names Windows keeps for itself, whatever follows the first dot.
 fn is_device(name: str) -> bool {
-    let stem = std.text.upper(std.text.split(name, ".")[0])
+    let stem = std.text.upper(std.text.split(name, ".")[0].trim())
     let known: Vec<str> = ["CON", "PRN", "AUX", "NUL"]
-    if known.contains(std.text.trim(stem)) { return true }
+    if known.contains(stem) { return true }
+    for digit in ["¹", "²", "³"] { if stem == "COM$digit" || stem == "LPT$digit" { return true } }
     stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.byte(3) >= 49 && stem.byte(3) <= 57
 }
 
-/// "Paper Lanterns (2024)", which begins the name of every folder and file of a title.
-pub fn titled(t: Title) -> str {
+/// "Paper Lanterns (2024)". Reserve room for the year even when the title is long.
+pub fn titled(t: Title, year: bool = true) -> str {
     let name = safe_within(t.name.title, LONGEST_TITLE)
+    if !year { return name }
     let .Some(y) = t.name.year else { return name }
     if name.ends_with("($y)") { name } else { "$name ($y)" }
 }
@@ -77,10 +116,18 @@ pub fn titled(t: Title) -> str {
 /// Where a title's files will live. `taken` are the folders other titles have there. Asked once: the answer is
 /// kept as `Title.home`, so that a title that gets a new name does not leave half its files behind. `within`: the drawer in
 /// which it has something already, so that what comes for a film among the children's stays among them.
-pub fn home_for(t: Title, root: str, within: str, taken: Vec<str>) -> arrtery.Place {
-    let name = titled(t)
+pub fn home_for(t: Title, root: str, within: str, taken: Vec<str>, naming: FileNaming = FileNaming {}) -> arrtery.Place {
+    let style = if t.name.kind == .Film { naming.films.folder.clone() } else { naming.series.folder.clone() }
+    let name = titled(t, style != "title")
+    if style is "tmdb" | "tvdb" | "imdb" {
+        let ids = t.name.ids.filter({ p => p.key == style })
+        if ids.len() == 1 && id_in("$style-${ids[0].value}") == .Some(ids[0].clone()) {
+            name.push(" {$style-${ids[0].value}}")
+        }
+    }
     if within != "" { name = "$within/$name" }
-    let others = taken.map({ x => std.text.lower(nfc(x)) })
+    let others: Set<str> = Set.new()
+    for x in taken { let _ = others.insert(std.text.lower(nfc(x))) }
     let path = name.clone()
     let n: u64 = 2
     while others.contains(std.text.lower(nfc(path))) {
@@ -111,10 +158,10 @@ pub fn may_be_home(c: TitleNames, folder: str) -> bool {
     let name = name_of(folder)
     season_in_front(name) is .None && !(parse.read(name).says is .Seasons { .. } | .Episodes { .. } | .Days(_))
 }
-/// Where in the folder of a show the next episode of a season goes: to the others of that season, or else into "Season 01".
+/// Where in the folder of a show the next episode of a season goes: to the others of that season, or else by preference.
 /// Some people have "Season 1" or "Book 1 - Water" and some have none, and nobody wants one season in two folders. `files`:
 /// those that can be seen.
-pub fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>) -> str {
+pub fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>, names: SeriesNames = SeriesNames {}) -> str {
     let halls: Vec<(str, u64)> = []
     for f in files {
         let folder = folder_of(f.place.path)
@@ -122,7 +169,15 @@ pub fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>)
         if f.units.is_empty() || !f.units.all({ u => units.any({ x => x.id == u && x.season() == .Some(season) }) }) { continue }
         if halls.find_index({ h => h.0 == folder }) is .Some(i) { halls[i].1 += 1 } else { halls.push((folder, 1)) }
     }
-    let (best, most): (str, u64) = ("$home/Season ${two(season)}", 0)
+    let fresh = if names.season == "none" { home.clone() }
+        else if season == 0 && names.specials { "$home/Specials" }
+        else { match names.season {
+            "short" => "$home/S${two(season)}"
+            "plain" => "$home/Season $season"
+            "number" => "$home/${two(season)}"
+            _ => "$home/Season ${two(season)}"
+        } }
+    let (best, most): (str, u64) = (fresh, 0)
     for h in halls { if h.1 > most && (h.0 == home || holds_season(name_of(h.0), season, h.1)) { best = h.0.clone(); most = h.1 } }
     best
 }
@@ -138,24 +193,44 @@ fn holds_season(folder: str, season: u32, many: u64) -> bool {
 }
 
 /// What a file holding these units is called, without its ending. `copy`: 2 for a second file of the same name.
-pub fn stem_for(t: Title, units: Vec<Unit>, resolution: Option<Resolution>, copy: u64) -> str {
+pub fn stem_for(t: Title, units: Vec<Unit>, resolution: Option<Resolution>, copy: u64, naming: FileNaming = FileNaming {}) -> str {
+    let film = t.name.kind == .Film
+    let f = naming.films
+    let s = naming.series
+    let separator = if film { f.separator.clone() } else { s.separator.clone() }
+    let gap = match separator { "dot" => ".", "space" => " ", _ => " - " }
     let again = if copy > 1 { " ($copy)" } else { "" }
-    if t.name.kind == .Film || units.is_empty() {
-        let l = if resolution is .Some(l) { " - ${l.text()}" } else { "" }
-        return "${titled(t)}$l$again"
+    let sharp = if resolution is .Some(l) && (if film { f.resolution } else { s.resolution }) { "$gap${l.text()}" } else { "" }
+    let name = if film { titled(t, f.year) } else {
+        let numbers = labels(units, s.multi == "repeat")
+        if numbers == "" { titled(t) }
+        else if s.prefix == "none" { numbers }
+        else { "${titled(t, s.prefix == "year")}$gap$numbers" }
     }
-    let name = "${titled(t)} - ${labels(units)}"
-    let words = std.text.join(units.map({ x => x.name.clone() }).filter({ x => x != "" }), " + ")
-    let room = LONGEST - std.num.min(LONGEST, name.len() + again.len() + 3)
-    if words != "" && room > 12 { name = "$name - ${safe_within(words, room)}" }
+    // Never shorten the numbers, the measured resolution or the collision suffix to fit a long episode title.
+    let room = LONGEST - std.num.min(LONGEST, name.len() + sharp.len() + again.len() + gap.len())
+    if !film && s.episode_title && room > 12 {
+        let words = ""
+        for u in units {
+            let part = u.name.trim()
+            if part == "" { continue }
+            if words != "" { words.push(" + ") }
+            words.push(part)
+            if words.len() >= room { break }
+        }
+        if words != "" { name.push("$gap${safe_within(words, room)}") }
+    }
+    name.push(sharp)
+    if separator == "dot" { name = protect_device(name.replace(" ", ".")) }
     "$name$again"
 }
-/// "S01E02", "S01E02-E04" for a run, "S01E02 S01E07" for anything else.
-fn labels(units: Vec<Unit>) -> str {
+
+/// A range never implies episodes the file lacks. An exceptionally long list keeps its first number and count.
+fn labels(units: Vec<Unit>, repeat: bool = false) -> str {
     if units.len() == 1 { return units[0].label() }
     let numbers: Vec<Number> = []
     for x in units { if x.number(.Aired) is .Some(n) { numbers.push(n.clone()) } }
-    if numbers.len() == units.len() {
+    if !numbers.is_empty() && numbers.len() == units.len() {
         numbers.sort_by({ (a: Number, b: Number) -> Ordering => {
             let o = a.season.cmp(b.season)
             if o != .Equal { return o }
@@ -165,9 +240,18 @@ fn labels(units: Vec<Unit>) -> str {
         for i in 1..numbers.len() {
             if numbers[i].season != numbers[0].season || numbers[i].episode - std.num.min(numbers[i].episode, numbers[i - 1].episode) != 1 { run = false }
         }
-        if run { return "S${two(numbers[0].season)}E${two(numbers[0].episode)}-E${two(numbers[numbers.len() - 1].episode)}" }
+        if run {
+            let start = "S${two(numbers[0].season)}"
+            if repeat && numbers.len() <= 12 {
+                let list = "$start${std.text.join(numbers.map({ n => "E${two(n.episode)}" }), "")}"
+                if list.len() <= 40 { return list }
+            }
+            return "${start}E${two(numbers[0].episode)}-E${two(numbers[numbers.len() - 1].episode)}"
+        }
     }
-    std.text.join(units.map({ x => x.label() }), " ")
+    let parts = units.map({ x => x.label() }).filter({ x => x != "" })
+    let list = std.text.join(parts, " ")
+    if list.len() > 40 { "${parts[0]} + ${parts.len() - 1} more" } else { list }
 }
 
 /// "mkv" of "a/b.MKV". Empty when there is none.

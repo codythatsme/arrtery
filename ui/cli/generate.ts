@@ -306,6 +306,7 @@ function input(c: Entry) {
   }
   if (c.path === 'titles tags')
     clauses.push({ anyOf: ['tag', 'create', 'clear'].map((key) => ({ required: [key] })) })
+  if (c.path === 'titles remove') requiresValue('files', 'bin', 'revision')
   if (c.path === 'settings theme set') requiresValue('theme', 'inherit', 'browser')
   if (c.path === 'questions answer') {
     requiresValue('choice', 'match', 'unit')
@@ -472,6 +473,8 @@ const descriptions: Record<string, string> = {
   keys: 'Manage API keys',
   titles: 'Browse and manage films and shows',
   settings: 'Change library, server and appearance preferences',
+  activity: 'Inspect the activity timeline and trace calls',
+  blocklist: 'Manage blocked releases',
   tags: 'Organise titles with labels',
   people: 'Manage requesters and inspect viewing activity',
   watching: 'Inspect viewing activity and history',

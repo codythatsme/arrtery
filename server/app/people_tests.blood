@@ -2,22 +2,20 @@ namespace app
 
 test "every answer about people has the shape of its example" {
     provide { std.sys.Host } {
-        assert holds<NowSaid>("now.json")? && holds<PlaysSaid>("plays.json")? && holds<PeopleSaid>("people.json")?
+        assert holds<EventPage>("history.json")? && holds<NowSaid>("now.json")? && holds<PlaysSaid>("plays.json")? && holds<PeopleSaid>("people.json")?
         assert holds<RequestsSaid>("requests.json")? && holds<RequestersSaid>("requesters.json")?
     }
 }
 
 test "what somebody wants to be told" {
     let of = what_to_tell()
-    assert of.input is .Choice { options: all } && all.len() == 4
-    let settings: Map<str, str> = Map.new()
-    assert what_it_hears(settings) == core.NoticeFilter {}
-    settings.insert(TELL.clone(), "problems")
-    assert what_it_hears(settings) == core.NoticeFilter { asked: false, ready: false }
-    settings.insert(TELL.clone(), "ready")
-    assert what_it_hears(settings) == core.NoticeFilter { asked: false, needs: false }
+    let .Choice { options } = of.input else { assert false; return }
+    assert valid_events(core.DEFAULT_EVENTS, options)
+    assert valid_events("request.created,import.failed", options)
+    assert !valid_events("request.created,request.created", options)
+    assert !valid_events("download.poll", options)
     // Every messenger asks it, whoever made it, and nobody else does.
-    for p in every_part() { assert p.settings.any({ s => s.key == TELL }) == (p.role is .Notifier) }
+    for p in every_part() { assert p.settings.any({ s => s.key == EVENTS_SETTING }) == (p.role is .Notifier) }
 }
 
 test "who is watching is remembered for each server, and goes with it" {
@@ -63,4 +61,18 @@ test "a film that is watched for an hour is written down once a minute, and not 
             assert p.len() == 1 && !p[0].on && p[0].watched_ms == 719 * 5_000 && ActiveStreams.on_air().is_empty()
         }
     } }
+}
+
+test "notification settings hide credentials and never reuse them at a different path" {
+    let part = part_of("webhook") ?? { assert false; return }
+    let fields = std.json.decode<Map<str, std.json.Value>>(r#"{"address":"https://notify.example/a","kind":"other","headers":"{\"X-Group\":\"mock-private\"}","body":"{\"title\":\"{{title}}\"}"}"#)?
+    let kept = checked(part, fields, .None, [])?
+    let text = std.json.encode(shown(part, kept))
+    assert !text.contains("notify.example") && !text.contains("mock-private") && !text.contains("title")
+    let update = std.json.decode<Map<str, std.json.Value>>(r#"{"address":"https://notify.example/b","kind":"other"}"#)?
+    assert (try checked(part, update, .Some(kept.clone()), [])) is .Err(_)
+    update.insert("headers", .Null)
+    update.insert("body", .Null)
+    let clean = checked(part, update, .Some(kept.clone()), [])?
+    assert !clean.contains("headers") && !clean.contains("body")
 }

@@ -50,6 +50,8 @@ test "a watchlist item waits for a yes, once, and the owner's own does not" {
         // Looked at again it says nothing, and nothing is written.
         assert heed(list, "plex.watchlist", all, TV, NOW + 60)? == WatchlistReport {}
         assert said()?.len() == 2
+        let requests = history(HistoryFilter { action: "request.created" }, 5)?
+        assert requests.map({ e => e.outcome.clone() }) == ["pending", "success"]
         let waiting = asked_for("asked")?
         assert waiting.len() == 1 && waiting[0].name == "Noor" && waiting[0].part == "all"
         // The library has only what somebody said yes to.
@@ -57,6 +59,7 @@ test "a watchlist item waits for a yes, once, and the owner's own does not" {
         let own = core.Choice { resolution: .K4, size: .Small }
         assert approve(waiting[0].id, .Some(own), .None, NOW + 100)? is .Some(c) && c.name == "Salt Water"
         assert cards(.None, "", .Name)?.len() == 2 && asked_for("asked")?.is_empty() && title_record(core.TitleId { n: waiting[0].title })? is .Some(f) && f.title.choice == .Some(own)
+        assert history(HistoryFilter { job: requests[0].job.clone() }, 3)?.map({ e => e.action.clone() }) == ["request.approved", "request.created"]
         assert approve(999, .None, .None, NOW)? is .None && decline(999, NOW)? is .None
         assert askers_of([list])? == [Asker { id: waiting[0].who, name: "Noor", trusted: false, through: "$list", asked: 1 }]
     } }
@@ -351,8 +354,8 @@ test "what is filed, replaced and put there by hand is told" {
         let .Some(o) = core.DownloadStore.open(core.Download { title: t, ..a_download(1, "p") }, a_payload("p"), [], [])? else { return }
         let a = core.Filing { replaces: files_in_root("tv")?.filter({ f => f.place.path.ends_with("E01.mkv") }), ..a_filing(o.n, 1, "Harbour Lights/S01E01 - 1080p.mkv") }
         core.Library.begin([a.clone()], [])?
-        core.Library.finish(a, false)?
-        assert to_tell(server)?.map({ x => (x.path.clone(), x.gone) }) == [("Harbour Lights/S01E02.mkv", false), ("Harbour Lights/S01E01.mkv", true), ("Harbour Lights/S01E01 - 1080p.mkv", false)]
+        core.Library.finish(a)?
+        assert to_tell(server)?.map({ x => (x.path.clone(), x.gone) }) == [("Harbour Lights/S01E02.mkv", false), ("Harbour Lights/S01E01 - 1080p.mkv", false)]
     } }
 }
 
@@ -361,13 +364,14 @@ test "what is filed, replaced and put there by hand is told" {
 test "a messenger hears of each thing once, and only from the day it was connected" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
-        let (list, bell) = (linked("plex.watchlist")?, linked("webhook")?)
+        let list = linked("plex.watchlist")?
         let noor = somebody("n", "Noor")
         let _ = heed(list, "plex.watchlist", [a_film_watchlist_item("1", noor, "Before", "30")], TV, NOW)?
         // It was asked for, and came, while there was nobody to tell.
         native.run(sql"INSERT INTO root(id, path, known, came) VALUES ('tv', '/tv', '/tv', 0)")?
         let before = approve(asked_for("asked")?[0].id, .None, .None, NOW)? ?? return
         let _ = put(core.TitleId { n: before.id }, native.value<u64>(sql"SELECT min(id) FROM unit WHERE title = ${before.id}")?, "before.mkv")?
+        let bell = connect("webhook", "Bell", Map.new(), NOW, true)?
         assert untold(bell)?.is_empty() && !note_ready(NOW)? && untold(bell)?.is_empty()
         let _ = heed(list, "plex.watchlist", [a_film_watchlist_item("1", noor, "Before", "30"), a_film_watchlist_item("2", noor, "Moth Season", "31"), a_film_watchlist_item("3", noor, "Salt Water", "32")], TV, NOW + 10)?
         assert untold(bell)?.map({ n => (n.who.clone(), n.what.clone()) }) == [("Noor", "Moth Season"), ("Noor", "Salt Water")]
@@ -401,7 +405,7 @@ fn told_now(c: u64) -> Vec<str> needs { native.Db } fails { native.DbError } {
 test "of a back catalogue a messenger hears of the first episode and of the last, and of a new episode each time" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
-        let c = linked("webhook")?
+        let c = connect("webhook", "Bell", Map.new(), NOW, true)?
         assert untold(c)?.is_empty() && monitor_title(t, .Season { season: 1 }, NOW)?
         let _ = set_roots([Root { id: "tv", path: "/tv", mark: "x" }], false, 1)?
         let mine = title_record(t)? ?? return

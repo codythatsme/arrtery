@@ -21,12 +21,15 @@ namespace store
 pub struct ImportTitle {
     name: NewTitle
     tags: Vec<str> = []
+    blocks: Vec<ReleaseBlock> = []
     selection: Option<Selection>
     choice: Option<core.Choice>
     allowed: Vec<str>
     hold: str
 }
-pub struct ImportConnection { part: str, name: str, settings: Map<str, str> }
+pub struct ImportRetention { root: str, days: u64 }
+pub struct ImportConnection { part: str, name: str, settings: Map<str, str>, draft: bool = false }
+@derive(sql.Row) struct SavedLink { name: str, settings: str }
 
 /// Only an actual release date can make an imported request. Estimates, unknown dates and renumbered episodes wait.
 fn episode_key(season: u32, episode: u32) -> u64 { season.to_u64() * 4_294_967_296 + episode.to_u64() }
@@ -74,14 +77,21 @@ pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { nativ
 }
 
 /// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
-pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, activity: Vec<ImportedEvent> = [], names: ImportedNames = ImportedNames {}, retention: Vec<ImportRetention> = []) -> Option<u64> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'setup' AND value = 'done'")? > 0 { return .None }
         for r in roots {
             if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${r.key} AND path = ${r.value}")? == 0 { return .None }
         }
         set_within(mut tx, "only look", "yes")?
-        let skipped = 0u64
+        let skipped = import_names(mut tx, names)?
+        for item in retention {
+            let included = false
+            for root in roots { if root.key == item.root { included = true } }
+            if !included || item.days == 0 || item.days > 3650 { continue }
+            // This saves a number only. A local choice, including an explicit off, always wins.
+            if tx.run(sql"UPDATE root SET days = ${item.days}, cleanup_rev = 1 WHERE id = ${item.root} AND cleanup_rev = 0 AND recycle = 0 AND purge = 0")?.changed == 0 { skipped += 1 }
+        }
         let ids: Vec<u64> = []
         for row in titles {
             let n = row.name
@@ -100,8 +110,12 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
                     continue
                 }
             }
-            let t = add_title_in(mut tx, n, now)?
+            let t = add_title_in(mut tx, n, now, true)?
             attach_tags(mut tx, t.n, row.tags)?
+            for b in row.blocks {
+                if blocked_in(mut tx, t.n, b.marks)?.is_some() { continue }
+                let _ = add_block(mut tx, t.n, b)?
+            }
             let selection: Option<str> = if row.selection is .Some(s) { .Some(std.json.encode(s)) } else { .None }
             let resolution: Option<str> = if row.choice is .Some(c) { .Some(c.resolution.text()) } else { .None }
             let size: Option<str> = if row.choice is .Some(c) { .Some(c.size.text()) } else { .None }
@@ -113,17 +127,20 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
         }
         for link in links {
             let exists = false
-            for text in tx.column<str>(sql"SELECT settings FROM connection WHERE part = ${link.part}")? {
-                let kept = doc_of<Map<str, str>>(text, "connection")?
-                if kept.lookup("address") == link.settings.lookup("address") {
-                    if kept != link.settings { skipped += 1 }
+            for row in tx.rows<SavedLink>(sql"SELECT name, settings FROM connection WHERE part = ${link.part}")? {
+                let kept = doc_of<Map<str, str>>(row.settings, "connection")?
+                let same = kept.contains("address") && kept.lookup("address") == link.settings.lookup("address")
+                if same || (link.draft && std.text.lower(row.name) == std.text.lower(link.name)) {
+                    if kept != link.settings || link.draft { skipped += 1 }
                     exists = true
+                    break
                 }
             }
             if exists { continue }
             let settings = std.json.encode(link.settings)
             tx.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT ${link.part}, ${link.name}, $settings, coalesce(max(place), 0) + 1, $now FROM connection")?
         }
+        import_activity(mut tx, activity)?
         .Some(skipped)
     }?
 }

@@ -1,0 +1,93 @@
+/// Only the supported notification flags and a service preset cross into arrtery.
+/// Never store a source's request headers, scripts or message templates.
+namespace app
+
+@derive(std.Json) struct ImportNotification {
+    name: str, service: str, events: Vec<str>, origin: str = "", needs_key: bool = false, skipped: Vec<str> = []
+}
+
+const MAX_NOTIFICATIONS: u64 = 64
+
+fn notification_actions(v: std.json.Value) -> Vec<core.Action> {
+    let actions: Vec<core.Action> = []
+    if field_on(v, "onGrab") { actions.push(.DownloadQueued) }
+    if field_on(v, "onDownload") || field_on(v, "onImportComplete") { actions.push(.ImportCompleted) }
+    if field_on(v, "onUpgrade") { actions.push(.UpgradeCompleted) }
+    if field_on(v, "onRename") { actions.push(.FileMoved) }
+    if field_on(v, "onSeriesAdd") || field_on(v, "onMovieAdded") { actions.push(.LibraryAdded) }
+    if field_on(v, "onSeriesDelete") || field_on(v, "onMovieDelete") { actions.push(.LibraryRemoved) }
+    if field_on(v, "onEpisodeFileDelete") || field_on(v, "onMovieFileDelete") { actions.push(.FileRemoved) }
+    actions
+}
+
+/// Only a bare, public origin explicitly marked normal is safe to show. Treat other addresses
+/// (including every webhook path) as credentials. Re-enter those after setup.
+fn notification_origin(v: std.json.Value, key: str) -> str {
+    let origin = ""
+    for f in field_list(v, "fields") {
+        let name = std.text.lower(field_text(f, "name"))
+        if name == "method" { continue }
+        if field_text(f, "privacy") != "normal" || name != "url" || origin != "" { return "" }
+        let url = field_text(f, "value")
+        if !url.starts_with("https://") && !url.starts_with("http://") { return "" }
+        origin = source_address(url) ?? return ""
+        if origin.contains("*") || (!key.is_empty() && origin.contains(key)) || origin.split("/").len() != 3 { return "" }
+    }
+    origin
+}
+
+fn Imported.notifications_from(mut a: Imported, entries: Vec<std.json.Value>, key: str) {
+    if entries.len() > MAX_NOTIFICATIONS {
+        a.skip("notification", "Only the first $MAX_NOTIFICATIONS destinations were reviewed", "${entries.len() - MAX_NOTIFICATIONS} more destinations")
+    }
+    for i in 0..std.num.min(entries.len(), MAX_NOTIFICATIONS) {
+        let v = entries[i]
+        let label = import_label(v, "Notification", key)
+        if std.text.char_count(label) > 60 { label = "Notification #${field_n(v, "id")}" }
+        let (kind, service) = match std.text.lower(field_text(v, "implementation")) {
+            "webhook" => ("other", "Custom HTTP")
+            "discord" => ("discord", "Discord")
+            "slack" => ("slack", "Slack")
+            "gotify" => ("gotify", "Gotify")
+            _ => {
+                a.skip("notification", "Unsupported notification service", label)
+                continue
+            }
+        }
+        if restricted_by_tags(v) || (v.get_view("enable").is_some() && !field_on(v, "enable")) {
+            a.skip("notification", "Disabled or restricted by tags", label)
+            continue
+        }
+        if kind == "other" && (!import_field(v, "username").is_empty() || !import_field(v, "password").is_empty()) {
+            a.skip("notification", "Configure HTTP authentication manually", label)
+            continue
+        }
+        if kind == "other" && !(std.text.lower(import_field(v, "method")) is "" | "post") {
+            a.skip("notification", "Only HTTP POST is supported", label)
+            continue
+        }
+        let actions = notification_actions(v)
+        if actions.is_empty() {
+            a.skip("notification", "No matching events selected", label)
+            continue
+        }
+        let origin = if kind == "other" { notification_origin(v, key) } else { "" }
+        if a.preview.notifications.any({ n => std.text.lower(n.name) == std.text.lower(label) || (origin != "" && n.origin == origin) }) {
+            a.skip("notification", "Duplicate destination name or address", label)
+            continue
+        }
+        let skipped: Vec<str> = []
+        for (flag, what) in [("onHealthIssue", "Health issues"), ("onHealthRestored", "Health restored"),
+            ("onManualInteractionRequired", "Manual intervention"), ("onApplicationUpdate", "Application updates"),
+            ("onEpisodeFileDeleteForUpgrade", "Deletion during upgrades"), ("onMovieFileDeleteForUpgrade", "Deletion during upgrades")] {
+            if field_on(v, flag) && !skipped.contains(what) { skipped.push(what.clone()) }
+        }
+        let settings: Map<str, str> = Map.new()
+        settings.insert("kind", kind.clone())
+        settings.insert("paused", "true")
+        settings.insert(EVENTS_SETTING.clone(), std.text.join(actions.map({ action => action.kind().name }), ","))
+        if origin != "" { settings.insert("address", origin.clone()) }
+        a.notifications.push(store.ImportConnection { part: "webhook", name: label.clone(), settings, draft: true })
+        a.preview.notifications.push(ImportNotification { name: label.clone(), service: service.clone(), events: actions.map({ action => action.kind().label }), origin, needs_key: kind == "gotify", skipped })
+    }
+}

@@ -2,13 +2,13 @@ namespace tests
 
 const IMPORT_PATH: str = "/api/setup/import"
 
-fn read_setup_preview(app: str) -> Json needs { Effects } {
+fn read_setup_preview(app: str, blocklist: bool = false, history: bool = false) -> Json needs { Effects } {
     let scan = post(IMPORT_PATH, "{action: find, app: $app}").text("ticket")
     let find = "{action: poll, ticket: '$scan'}"
     let _ = eventually("discover $app", 30) { => post(IMPORT_PATH, find).text("state") != "reading" }
     let address = post(IMPORT_PATH, find).text("addresses/0")
     if address != "${mock_address()}/setup-source/$app" { wrong("Discovery did not find the mock app") }
-    let ticket = post(IMPORT_PATH, "{action: read, app: $app, address: '$address', key: mock-preview}").text("ticket")
+    let ticket = post(IMPORT_PATH, "{action: read, app: $app, address: '$address', key: mock-preview, blocklist: $blocklist, history: $history}").text("ticket")
     let ask = "{action: poll, ticket: '$ticket'}"
     let _ = eventually("$app preview", 30) { => post(IMPORT_PATH, ask).text("state") != "reading" }
     let p = post(IMPORT_PATH, ask)
@@ -17,7 +17,7 @@ fn read_setup_preview(app: str) -> Json needs { Effects } {
 }
 fn import_choice(p: Json, local: str, links: str) -> str needs { Effects } {
     let root = if local == "" { "" } else { p.text("roots/0") }
-    "{ticket: '${p.text("ticket")}', root: '$root', local: '$local', tracking: true, quality: true, upcoming: true, missing: [], paused: [], stop_future: [], relaxed: [], links: $links}"
+    "{ticket: '${p.text("ticket")}', root: '$root', local: '$local', tracking: true, quality: true, naming: false, upcoming: true, missing: [], paused: [], stop_future: [], relaxed: [], blocks: [], links: $links}"
 }
 
 test "import previews are private, dry run is required and individual quality survives a restart" { provide { TestEnv.Set } {
@@ -48,6 +48,7 @@ test "import previews are private, dry run is required and individual quality su
     let _ = refused(400, "POST", IMPORT_PATH, body)
     Server.restart()
     if !get("/api/dry-run").is("only") || connected().len() != 2 || titles("").len() != 5 { wrong("Import did not survive restart") }
+    if get("/api/naming") != example("naming.json", []) { wrong("Import changed file names without consent") }
     for item in movies.all("titles") {
         let movie = title(item.text("name"))
         if movie.text("quality/allowed/0") != item.text("resolution") || movie.text("monitor") != "none" { wrong("Changed resolution or requested an old film") }
@@ -145,5 +146,112 @@ test "import searches and downloads directly with the indexer manager offline" {
     let _ = ready(ask_for("copperwing"), "")
     let _ = ready(ask_for("slow-thunder"), "")
     if !asked_since("setup-source", "", since).is_empty() { wrong("Import used the manager after preview") }
+    no_strangers()
+} }
+
+test "notification import saves only reviewed paused destinations, never sends and rejects invented selections" { provide { TestEnv.Set } {
+    library()
+    let shows = read_setup_preview("sonarr")
+    let films = read_setup_preview("radarr")
+    if !connected().is_empty() || !asked("hook", "").is_empty() { wrong("Preview wrote to a destination") }
+    for p in [shows.clone(), films.clone()] {
+        if p.all("notifications").len() != 2 || p.encode().contains("mock-private") { wrong("Preview exposed secrets or offered an unsupported service") }
+        if p.text("notifications/0/events/0") != "Queued with downloader" || p.text("notifications/1/origin") != mock_address() { wrong("Missing event mapping or HTTP origin") }
+    }
+    let a = import_choice(shows, "", "[]").replace("links: []", "links: [], notifications: [0, 1]")
+    let b = import_choice(films, "", "[]").replace("links: []", "links: [], notifications: [0]")
+    let body = "{action: apply, choices: [$a, $b]}"
+    let _ = refused(400, "POST", IMPORT_PATH, body)
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = refused(400, "POST", IMPORT_PATH, body.replace("[0, 1]", "[0, 9]"))
+    if !connected().is_empty() { wrong("Invalid selection was partly applied") }
+    if post(IMPORT_PATH, body).num("conflicts") != 1 { wrong("Duplicate was not reported") }
+    Server.restart()
+    let links = connected()
+    if links.len() != 2 || !links.all({ l => l.text("settings/paused") == "true" }) { wrong("Destinations must be paused") }
+    if links[0].text("settings/events") != "download.queued,import.completed" || !links[1].is("settings/address/set") { wrong("Missing settings") }
+    let id = links[0].num("id")
+    let _ = refused(400, "PUT", "/api/connections/$id", "{part: webhook, settings: {kind: discord, paused: false}}")
+    if db_number(sql"SELECT count(*) FROM subscription") != 0 || !asked("hook", "").is_empty() { wrong("Imported destinations went live") }
+    no_strangers()
+} }
+
+fn activity_preview(app: str) -> Json needs { Effects } {
+    let ticket = post(IMPORT_PATH, "{action: read, app: $app, address: '${mock_address()}/setup-source/$app', key: mock-preview, history: true}").text("ticket")
+    let ask = "{action: poll, ticket: '$ticket'}"
+    let _ = eventually("read both pages of $app history", 30) { => post(IMPORT_PATH, ask).text("state") != "reading" }
+    let p = post(IMPORT_PATH, ask)
+    if p.num("history/total") != 206 || p.num("history/ready") != 203 || p.num("history/duplicates") != 1 || p.num("history/skipped") != 2 || p.num("history/failures") != 1 { wrong("Unexpected activity preview for $app") }
+    if p.encode().contains("private-") { wrong("The preview exposed source details") }
+    p
+}
+
+test "activity history is optional, paged, silent and linked only to known titles" { provide { TestEnv.Set } {
+    arrtery()
+    let _ = refused(401, "GET", "/api/history", "")
+    owner()
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = choose_folders()
+    let unreviewed = import_choice(read_setup_preview("sonarr"), "", "[]").replace("tracking: true", "history: true, tracking: false")
+    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [$unreviewed]}")
+    let a = import_choice(activity_preview("sonarr"), tv(), "[]").replace("tracking: true", "history: true, tracking: false")
+    let b = import_choice(activity_preview("radarr"), "", "[]").replace("tracking: true", "history: true, tracking: false")
+    if !get("/api/history?source=sonarr").all("events").is_empty() { wrong("Preview saved events") }
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$a, $b]}")
+    let show = title("The Moth Department")
+    if show.text("monitor") != "none" || titles("").len() != 1 { wrong("History changed tracking or added a film") }
+    let failed = get("/api/history?source=sonarr&outcome=failure&q=moth")
+    if failed.num("events/0/title") != show.num("id") || !failed.is("events/0/historical") || failed.text("events/0/job") != "sonarr:201" { wrong("Lost the source, job or title association") }
+    let next = get("/api/history?source=radarr&limit=200").text("next")
+    if next == "" || get("/api/history?source=radarr&before=$next").all("events").len() != 3 { wrong("Activity paging lost events with equal timestamps") }
+    let again = import_choice(activity_preview("radarr"), "", "[]").replace("tracking: true", "history: true, tracking: false")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$again]}")
+    Server.restart()
+    let old = get("/api/history?source=radarr&outcome=failure")
+    if old.all("events").len() != 1 || old.is("events/0/title") || old.encode().contains("private-") || old.num("events/0/at") != 1_586_682_000 { wrong("Expected one redacted event at its original time without a local title") }
+    if !get("/api/downloads").all("now").is_empty() || get("/api/news").encode().contains("Download failed") { wrong("Replayed old failures") }
+    for a in asked("setup-source", "") { if a.text("method") != "GET" { wrong("Import wrote to its source") } }
+    no_strangers()
+} }
+
+test "removed videos import only the chosen periods with cleanup off" { provide { TestEnv.Set } {
+    library()
+    let shows = read_setup_preview("sonarr")
+    let movies = read_setup_preview("radarr")
+    if shows.num("retention/days") != 14 || movies.num("retention/days") != 45 { wrong("Missing retention periods") }
+    if movies.encode().contains("/source/old-copies") || shows.encode().contains("/source/old-copies") { wrong("Exposed a source folder") }
+    let a = import_choice(shows, tv(), "[]").replace("tracking: true", "tracking: false, retention_days: 14")
+    let b = import_choice(movies, films(), "[]").replace("tracking: true", "tracking: false, retention_days: 45")
+    let both = "{action: apply, choices: [$a, $b]}"
+    let _ = refused(400, "POST", IMPORT_PATH, both)
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = refused(400, "POST", IMPORT_PATH, both)
+    let _ = choose_folders()
+    let _ = refused(400, "POST", IMPORT_PATH, both.replace("retention_days: 14", "retention_days: 0"))
+    let _ = refused(400, "POST", IMPORT_PATH, both.replace("retention_days: 45", "retention_days: 3"))
+    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [$a, $a]}")
+    let _ = put("/api/cleanup", "{root: films, path: '${films()}', revision: 0, recycle: false, purge: false, days: 90, reviewed: false}")
+    if post(IMPORT_PATH, both).num("conflicts") != 1 { wrong("A local choice was overwritten") }
+    let p = get("/api/cleanup")
+    if p.num("libraries/0/days") != 14 || p.num("libraries/1/days") != 90 { wrong("Updated the wrong periods") }
+    for item in p.all("libraries") { if item.is("recycle") || item.is("purge") { wrong("Cleanup enabled by import") } }
+    if exists("${tv()}/.arrtery-removed") || !get("/api/dry-run").is("only") { wrong("Import left dry run or touched the bin") }
+    no_strangers()
+} }
+
+test "one setup import keeps naming, cleanup, blocks, notifications and activity together" { provide { TestEnv.Set } {
+    library()
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = choose_folders()
+    let p = read_setup_preview("sonarr", true, true)
+    let choice = import_choice(p, tv(), "[]").replace("naming: false", "naming: true, retention_days: 14, history: true, notifications: [0]").replace("blocks: []", "blocks: [1]")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$choice]}")
+    Server.restart()
+    if get("/api/naming").at("series") != p.at("naming/series") { wrong("Missing series naming choices") }
+    let cleanup = get("/api/cleanup")
+    if cleanup.num("libraries/0/days") != 14 || cleanup.is("libraries/0/recycle") || cleanup.is("libraries/0/purge") { wrong("Expected an inactive retention period") }
+    if get("/api/blocklist").text("blocks/0/release") != p.text("blocks/0/release") { wrong("Lost the selected release block") }
+    if get("/api/history?source=sonarr").all("events").is_empty() { wrong("Missing history") }
+    if connected().len() != 1 || connected()[0].text("settings/paused") != "true" || !asked("hook", "").is_empty() { wrong("Expected one silent destination") }
     no_strangers()
 } }

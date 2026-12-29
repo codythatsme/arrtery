@@ -1,11 +1,13 @@
 import { ReviewButton, ReviewContent, useReview } from './reviews'
 import { useState } from 'react'
+import { ReleaseActions, Unblock } from './blocklist'
 import { useRead, useWrite } from '../api/client'
 import { day, duration, resolution } from '../format'
 import type { Unit, Season, TitleDetail, Verdict } from '../api/schema'
 import {
   Row,
   Stack,
+  Field,
   Text,
   Muted,
   Panel,
@@ -55,43 +57,64 @@ const verdicts: Record<Verdict, string> = {
 }
 
 function Offers({ id }: { id: number }) {
+  const [filter, search] = useState('')
   const offers = useRead('units/:id/offers', { id })
   const take = useWrite('POST downloads')
   return (
     <Data query={offers}>
-      {(d) => (
-        <Stack>
-          {d.looking && <Muted>Checking sources…</Muted>}
-          {d.problem && <Notice>{d.problem.said}</Notice>}
-          {!d.looking && !d.problem && !d.offers.length && <Empty title="No releases found" />}
-          <List>
-            {d.offers.map((o) => (
-              <Stack key={o.id} gap="sm">
-                <Row>
-                  {o.verdict !== 'fine' && (
-                    <Badge tone={o.verdict === 'no' ? 'warning' : 'muted'}>{verdicts[o.verdict]}</Badge>
-                  )}
-                  <Muted>
-                    {[o.source, resolution(o.resolution), bytes(o.bytes), o.way].filter(Boolean).join(' · ')}
-                  </Muted>
-                </Row>
-                <Text strong>{o.name}</Text>
-                {o.verdict !== 'coming' && o.verdict !== 'here' && o.said && <Muted>{o.said}</Muted>}
-                {o.verdict !== 'here' && o.verdict !== 'coming' && (
+      {(d) => {
+        const term = filter.trim().toLowerCase()
+        const visible = term
+          ? d.offers.filter((o) => [o.name, o.source, o.said].join(' ').toLowerCase().includes(term))
+          : d.offers
+        return (
+          <Stack>
+            {d.looking && <Muted>Checking sources…</Muted>}
+            {d.problem && <Notice>{d.problem.said}</Notice>}
+            {!d.looking && !d.problem && !d.offers.length && <Empty title="No releases found" />}
+            {(d.offers.length > 5 || filter) && (
+              <Field label="Filter releases" type="search" value={filter} onValue={search} />
+            )}
+            {term && !d.looking && !d.problem && d.offers.length > 0 && !visible.length && (
+              <Empty title="No matching releases" />
+            )}
+            <List>
+              {visible.map((o) => (
+                <Stack key={o.id} gap="sm">
                   <Row>
-                    <ReviewButton
-                      label="Download release"
-                      detail="This replaces the current download and may delete the existing file after import."
-                      run={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
-                    />
+                    {o.verdict !== 'fine' && (
+                      <Badge tone={o.verdict === 'no' || o.block ? 'warning' : 'muted'}>
+                        {o.verdict === 'blocked' ? 'Blocked' : verdicts[o.verdict]}
+                      </Badge>
+                    )}
+                    <Muted>
+                      {[o.source, resolution(o.resolution), bytes(o.bytes), o.way]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Muted>
                   </Row>
-                )}
-              </Stack>
-            ))}
-          </List>
-          {take.isSuccess && <Notice tone="success">Download requested.</Notice>}
-        </Stack>
-      )}
+                  <Text strong>{o.name}</Text>
+                  {o.verdict !== 'coming' && o.verdict !== 'here' && o.said && <Muted>{o.said}</Muted>}
+                  {o.verdict !== 'here' && o.verdict !== 'coming' && (
+                    <Row>
+                      {o.block ? (
+                        <Unblock id={o.block} />
+                      ) : (
+                        <ReleaseActions
+                          unit={id}
+                          offer={o.id}
+                          download={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
+                        />
+                      )}
+                    </Row>
+                  )}
+                </Stack>
+              ))}
+            </List>
+            {take.isSuccess && <Notice tone="success">Download requested.</Notice>}
+          </Stack>
+        )
+      }}
     </Data>
   )
 }
@@ -298,7 +321,7 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
   const replace = file && u.listed && (
     <ReviewButton
       label="Find another copy"
-      detail="The current file will be permanently deleted once a replacement of equal or higher resolution is imported."
+      detail="Look for an equal or higher resolution. The current video stays unless cleanup is enabled in Removed videos."
       run={(prompt) => another.mutateAsync(undefined, prompt)}
     />
   )

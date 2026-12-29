@@ -40,6 +40,10 @@ priv const SCHEMA: str = "
         id TEXT PRIMARY KEY,                    -- 'films' or 'tv'
         path TEXT NOT NULL,
         mark TEXT NOT NULL DEFAULT '',          -- what is in the small file we left at its top. '': we never left one
+        cleanup_rev INTEGER NOT NULL DEFAULT 0,
+        recycle INTEGER NOT NULL DEFAULT 0,
+        purge INTEGER NOT NULL DEFAULT 0,
+        days INTEGER NOT NULL DEFAULT 30 CHECK (days BETWEEN 1 AND 3650),
         swept INTEGER NOT NULL DEFAULT 0,       -- when it was last gone through to the end
         away TEXT NOT NULL DEFAULT '',          -- why nothing there was believed the last time
         since INTEGER NOT NULL DEFAULT 0,       -- when that began, or ended
@@ -343,6 +347,7 @@ priv const SCHEMA: str = "
         root TEXT NOT NULL,
         path TEXT NOT NULL,                     -- as the disk spells it
         bytes INTEGER NOT NULL,
+        stamp TEXT NOT NULL DEFAULT '',
         resolution TEXT,
         length_ms INTEGER NOT NULL DEFAULT 0,
         credits_ms INTEGER NOT NULL DEFAULT 0,
@@ -357,6 +362,26 @@ priv const SCHEMA: str = "
     ) STRICT;
     CREATE INDEX file_title ON file(title);
     CREATE INDEX file_added ON file(added);
+
+    -- One intent per original video, independent of the lifetime of its title.
+    -- Only a recorded successful move can acquire a deadline.
+    CREATE TABLE removed_video(
+        file INTEGER PRIMARY KEY,
+        root TEXT NOT NULL,
+        top TEXT NOT NULL,
+        mark TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        original TEXT NOT NULL,
+        stamp TEXT NOT NULL,
+        replacement INTEGER NOT NULL,          -- 0 for an explicit move
+        moved INTEGER NOT NULL DEFAULT 0,
+        due INTEGER NOT NULL DEFAULT 0,
+        retry INTEGER NOT NULL DEFAULT 0,
+        trouble TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+    CREATE INDEX removed_due ON removed_video(due, retry) WHERE due > 0;
+    CREATE INDEX removed_waiting ON removed_video(retry) WHERE moved = 0 AND replacement > 0;
+    CREATE INDEX removed_root ON removed_video(root, moved);
 
     CREATE TABLE file_unit(
         file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
@@ -603,6 +628,26 @@ priv const SCHEMA: str = "
     -- When the owner said to go on with a unit, though so many copies of it were no good.
     CREATE TABLE retry_override(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
 
+    -- An active block is independent of the lifetime of a downloader or search site.
+    CREATE TABLE release_block(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        post TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        at INTEGER,
+        site TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX release_block_title ON release_block(title);
+    CREATE TABLE release_mark(
+        title INTEGER NOT NULL,
+        mark TEXT NOT NULL,
+        block INTEGER NOT NULL REFERENCES release_block(id) ON DELETE CASCADE,
+        PRIMARY KEY (title, mark)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX release_mark_block ON release_mark(block);
+
     -- The ledger. A download's number is never used twice, not even when the database was put back to an older day.
     CREATE TABLE counter(name TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
     CREATE TABLE download(
@@ -621,8 +666,10 @@ priv const SCHEMA: str = "
         bytes INTEGER NOT NULL,
         made INTEGER NOT NULL,
         ended INTEGER NOT NULL,
+        blocked_by INTEGER REFERENCES release_block(id) ON DELETE SET NULL,
         rest TEXT NOT NULL                      -- all else, which nobody looks for: see DownloadDoc
     ) STRICT;
+    CREATE INDEX download_block ON download(blocked_by) WHERE blocked_by IS NOT NULL;
     CREATE INDEX download_running ON download(id) WHERE stage <> 'closed';
     CREATE INDEX download_title ON download(title);
     -- How the last downloads at a downloader ended, and what of all of them was no good.
@@ -645,9 +692,13 @@ priv const SCHEMA: str = "
         how TEXT NOT NULL,
         at INTEGER NOT NULL,
         prints TEXT NOT NULL,
+        blocked_by INTEGER REFERENCES release_block(id) ON DELETE SET NULL,
+        post TEXT NOT NULL,
+        kind TEXT NOT NULL,
         units TEXT NOT NULL,
         filled TEXT NOT NULL
     ) STRICT;
+    CREATE INDEX rejected_post_block ON rejected_post(blocked_by) WHERE blocked_by IS NOT NULL;
     CREATE INDEX rejected_post_title ON rejected_post(title);
 
     CREATE TABLE filing(
@@ -707,6 +758,7 @@ priv const SCHEMA: str = "
         root TEXT NOT NULL,
         path TEXT NOT NULL,
         bytes INTEGER NOT NULL,
+        stamp TEXT NOT NULL DEFAULT '',
         unmatched_folder INTEGER NOT NULL REFERENCES unmatched_folder(id) ON DELETE CASCADE,
         PRIMARY KEY (root, path)
     ) STRICT, WITHOUT ROWID;
@@ -831,6 +883,31 @@ priv const SCHEMA: str = "
 
     -- ---- what happened, and what is worth telling
 
+    -- Sequence is commit order. A history import keeps its own time, but can never be a live event.
+    CREATE TABLE event(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        source TEXT NOT NULL,
+        external_id TEXT,
+        title INTEGER,
+        job TEXT NOT NULL,
+        trace TEXT NOT NULL,
+        duration_ms INTEGER,
+        said TEXT NOT NULL
+    ) STRICT;
+    CREATE UNIQUE INDEX event_import ON event(source, external_id) WHERE external_id IS NOT NULL;
+    CREATE INDEX event_time ON event(at, id);
+    CREATE INDEX event_action ON event(action, at, id);
+    CREATE INDEX event_title ON event(title, at, id) WHERE title IS NOT NULL;
+    CREATE INDEX event_job ON event(job, at, id) WHERE job <> '';
+    CREATE INDEX event_trace ON event(trace, at, id) WHERE trace <> '';
+    CREATE INDEX event_source ON event(source, at, id);
+    CREATE INDEX event_outcome ON event(outcome, at, id);
+    CREATE INDEX event_live ON event(id) WHERE external_id IS NULL;
+    CREATE INDEX event_past ON event(at, id) WHERE external_id IS NOT NULL;
+
     CREATE TABLE news(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         at INTEGER NOT NULL,
@@ -842,7 +919,7 @@ priv const SCHEMA: str = "
 
     -- What is worth telling somebody who is not looking. `key` is what it is about, so that nothing is told twice.
     CREATE TABLE notice(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id INTEGER PRIMARY KEY REFERENCES event(id) ON DELETE CASCADE,
         key TEXT NOT NULL UNIQUE,
         topic TEXT NOT NULL CHECK (topic IN ('needs', 'asked', 'ready')),
         what TEXT NOT NULL,
@@ -853,10 +930,32 @@ priv const SCHEMA: str = "
         extent TEXT NOT NULL DEFAULT '',
         place TEXT NOT NULL DEFAULT ''          -- where in the app it is, for the link in a message
     ) STRICT;
-    CREATE TABLE notified(
+    -- Match once, at commit. A subscription change cannot replay history. Each destination has
+    -- its own queue and at most one frozen message, retried unchanged until acknowledged or stale.
+    CREATE TABLE subscription(
+        action TEXT NOT NULL,
+        connection INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        PRIMARY KEY(action, connection)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE delivery(
+        connection INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        event INTEGER NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+        PRIMARY KEY(connection, event)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX delivery_event ON delivery(event);
+    CREATE TABLE dispatch(
         connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
-        upto INTEGER NOT NULL
+        upto INTEGER NOT NULL,
+        expires INTEGER NOT NULL,
+        message TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        retry INTEGER NOT NULL DEFAULT 0
     ) STRICT;
+    CREATE TRIGGER queue_event AFTER INSERT ON event WHEN NEW.external_id IS NULL BEGIN
+        INSERT INTO delivery(connection, event)
+        SELECT DISTINCT connection, NEW.id FROM subscription WHERE action = NEW.action
+            OR (NEW.action = 'request.created' AND NEW.outcome = 'pending' AND action = 'request.pending');
+    END;
 
     -- ---- what a title's status is worked out from moves its `changed` on. Its units, names and numbers are written together
     -- with its facts, and the units of a file together with the file, so those need no triggers of their own.
@@ -873,6 +972,8 @@ priv const SCHEMA: str = "
     CREATE TRIGGER request_out AFTER DELETE ON request BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
     CREATE TRIGGER download_in AFTER INSERT ON download BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER download_new AFTER UPDATE ON download BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER block_in AFTER INSERT ON release_block BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER block_out AFTER DELETE ON release_block BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
     CREATE TRIGGER noted_in AFTER INSERT ON rejected_post BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER filing_in AFTER INSERT ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM download WHERE id = NEW.download); END;
     CREATE TRIGGER filing_new AFTER UPDATE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM download WHERE id = NEW.download); END;

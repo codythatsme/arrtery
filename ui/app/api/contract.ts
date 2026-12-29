@@ -10,7 +10,7 @@ const text = z.string()
 const login = z.object({ name: text, password: text })
 const connection = z.object({
   part: text,
-  settings: z.record(text, text),
+  settings: z.record(text, text.nullable()),
   ticket: text.optional(),
 })
 const testedConnection = z.strictObject({
@@ -22,20 +22,32 @@ export const importChoice = z.object({
   ticket: text,
   root: text,
   local: text,
+  history: flag.optional(),
   tracking: flag,
   quality: flag,
+  naming: flag,
   upcoming: flag,
   missing: ids,
   paused: ids,
   stop_future: ids,
   relaxed: ids,
+  notifications: z.array(z.number().int().nonnegative()).optional(),
+  retention_days: z.number().int().min(1).max(3650).optional(),
+  blocks: ids,
   links: z.array(z.object({ index: z.number(), address: text, key: text, folder: text })),
 })
 export type ImportChoice = z.infer<typeof importChoice>
 export const application = z.enum(['sonarr', 'radarr', 'prowlarr'])
 const preview = z.discriminatedUnion('action', [
   z.object({ action: z.literal('find'), app: application, address: text.optional() }),
-  z.object({ action: z.literal('read'), app: application, address: text, key: text }),
+  z.object({
+    action: z.literal('read'),
+    app: application,
+    address: text,
+    key: text,
+    history: flag.optional(),
+    blocklist: flag.optional(),
+  }),
   z.object({ action: z.literal('poll'), ticket: text }),
   z.object({ action: z.literal('discard'), ticket: text.optional() }),
   z.object({ action: z.literal('apply'), choices: z.array(importChoice) }),
@@ -76,10 +88,12 @@ export const reads = {
   browse: s.Browse,
   parts: s.Parts,
   connections: s.Connections,
+  naming: s.FileNaming,
   quality: s.Quality,
   languages: s.Languages,
   'languages/outlook': s.Outlook,
   advanced: s.Advanced,
+  cleanup: s.Cleanup,
   address: s.Address,
   'dry-run': s.DryRun,
   backups: s.Backups,
@@ -93,6 +107,8 @@ export const reads = {
   'titles/:id': s.TitleDetail,
   'units/:id/offers': s.Offers,
   'units/:id/subtitles': s.Subtitles,
+  'traces/:id': s.TraceAnswer,
+  blocklist: s.Blocklist,
   downloads: s.Downloads,
   'untracked-downloads': s.UntrackedDownloads,
   suggestions: s.Suggestions,
@@ -104,6 +120,7 @@ export const reads = {
   people: s.People,
   'plays/totals': s.PlayTotals,
   overview: s.Overview,
+  history: s.History,
   news: s.News,
 }
 function action<B extends z.ZodType, R extends z.ZodType>(body: B, result: R) {
@@ -140,11 +157,18 @@ export const writes = {
   'POST connections/try': action(connection.extend({ id: id.optional() }), s.Tried),
   'POST connections/door': action(z.object({ part: text }), s.Door),
   'POST connections/door/:ticket': action(empty, s.Passed),
+  'PUT naming': action(s.FileNaming, s.FileNaming),
   'PUT quality': action(
     s.Quality.pick({ tv: true, films: true, exclude: true }).extend({ resume_scores: z.number() }),
     s.Quality,
   ),
   'PUT languages': action(s.Languages, s.Languages),
+  'PUT cleanup': action(
+    s.CleanupPlan.omit({ pending: true, retained: true, scheduled: true, problem: true }).extend({
+      reviewed: flag,
+    }),
+    s.Cleanup,
+  ),
   'PUT advanced': action(s.Advanced, s.Advanced),
   'PUT theme': action(
     z.object({ theme: z.enum([...s.Mode.options, 'inherit']), browser: text.optional() }),
@@ -162,6 +186,8 @@ export const writes = {
     identity.extend({ ...monitor.omit({ unit: true }).shape, quality: s.Choice.optional() }),
     s.Asked,
   ),
+  'POST blocklist': action(z.object({ unit: id, offer: text, reason: text }), s.Done),
+  'DELETE blocklist/:id': action(empty, s.Done),
   'POST tags': action(z.object({ name: text }), s.Done),
   'PUT tags/:id': action(z.object({ name: text }), s.Done),
   'DELETE tags/:id': action(empty, s.Done),
@@ -203,6 +229,22 @@ export type ParametersByEndpoint = {
   'find/:kind/:key': { kind: string; key: string }
   'units/:id/subtitles': { id: number; language?: string; foreign?: boolean }
   'plays/totals': { days?: string; who?: string }
+  history: {
+    action?: string
+    outcome?: string
+    source?: string
+    title?: number
+    job?: string
+    trace?: string
+    id?: number
+    q?: string
+    since?: number
+    until?: number
+    before?: string
+    limit?: number
+  }
+  blocklist: { words?: string; after?: string }
+  'traces/:id': { id: string }
   plays: {
     who?: string
     title?: number
@@ -215,7 +257,7 @@ export type ParametersByEndpoint = {
   news: { after?: string }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }
-  'DELETE titles/:id': { id: number; files: 'keep' | 'delete' }
+  'DELETE titles/:id': { id: number; files: 'keep' | 'bin' | 'delete'; revision?: number }
   'DELETE downloads/:id': { id: string; then: 'next' | 'stop' }
   'POST questions/:id': { id: string }
   'POST untracked-downloads/:id': { id: string }

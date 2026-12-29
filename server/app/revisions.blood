@@ -13,6 +13,8 @@ fn answer_value(r: http.Response) -> std.json.Value {
 
 fn form_now(key: str, target: str, here: ServerContext) -> std.json.Value needs { Forms } fails { native.DbError, ApiError } {
     match key {
+        "naming" => console.json(store.naming()?)
+        "cleanup" => answer_value(cleanup_settings()?)
         "quality" => answer_value(quality()?)
         "languages" => answer_value(languages()?)
         "advanced" => answer_value(advanced()?)
@@ -82,6 +84,7 @@ fn form_stamp(key: str, data: std.json.Value) -> str needs { native.Db } fails {
         "connections" => return connection_stamp(data,store.connections()?)?
         "titles/:id" => title_stamp(data)
         "quality" => console.select(data, ["tv","films","exclude","holds"]).encode()
+        "cleanup" => console.array(console.rows(console.at(data,"libraries")).map({ p => console.select(p, ["root","path","revision","days","recycle","purge"]) })).encode()
         "tags" => console.array(console.rows(console.at(data,"tags")).map({ t => console.select(t, ["id","name"]) })).encode()
         "requesters" => console.array(console.rows(console.at(data,"requesters")).map({ p => console.select(p, ["id","name","approve"]) })).encode()
         _ => console.editable(key, data).encode()
@@ -100,7 +103,7 @@ fn write_keys(operation: str, id: str, req: http.Request) -> Vec<str> {
         "POST setup/step" => return ["setup"]
         "POST setup/import" => {
             let body = std.json.decode_value_bytes(req.body_bytes(),24) ?? .Null
-            if console.text(body,"action") == "apply" { return ["setup","dry-run","folders","connections","quality","tags","titles"] }
+            if console.text(body,"action") == "apply" { return ["setup","dry-run","folders","connections","quality","tags","titles","naming","cleanup"] }
             return ["setup"]
         }
         "POST titles" | "POST recognition/:id" => return ["titles"]

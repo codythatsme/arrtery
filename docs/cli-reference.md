@@ -298,6 +298,8 @@ Wait      Discovery or reading finishes.
   APP                       sonarr, radarr, prowlarr · Application to import
                             from · Required
   --address ADDRESS         App URL with any base path · Required
+  --history                 Preview activity history
+  --blocklist               Preview blocked releases
   --secret-fd FIELD=N…      Read the app key from key=N. Use key=0 for stdin. ·
                             Required
   --wait                    Wait for completion until the deadline
@@ -529,6 +531,117 @@ Access    Owner session or full key
 
 Example   arrtery settings folders create /media films tv
 Check     arrtery settings folders show
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## settings naming show
+
+```text
+arrtery settings naming show [options]
+
+Show naming rules for new downloads
+Access    Owner session or full key
+
+
+Example   arrtery settings naming show
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+```
+
+## settings naming set
+
+```text
+arrtery settings naming set [options]
+
+Change file and folder names for future downloads
+Access    Owner session or full key
+
+  --film-folder FILM_FOLDER  title, year, imdb, tmdb · Film folder format
+  --film-year BOOL          true or false · Include the film year
+  --film-resolution BOOL    true or false · Include film resolution
+  --film-separator FILM_SEPARATOR  dash, dot, space · Film name separator
+  --series-folder SERIES_FOLDER  title, year, imdb, tvdb · Show folder format
+  --season SEASON           padded, plain, short, number, none · Season folder
+                            format
+  --specials BOOL           true or false · Give specials their own folder
+  --prefix PREFIX           year, title, none · Episode name prefix
+  --episode-title BOOL      true or false · Include episode titles
+  --episode-resolution BOOL  true or false · Include episode resolution
+  --episode-separator EPISODE_SEPARATOR  dash, dot, space · Episode name
+                                         separator
+  --multi MULTI             range, repeat · Episode numbers in a multi-episode
+                            file
+  --preview                 Show effects without applying them
+  --if-revision REVISION    Require the revision returned by the previous read
+
+Example   arrtery settings naming set --season short
+Check     arrtery settings naming show
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## settings cleanup show
+
+```text
+arrtery settings cleanup show [options]
+
+Show the bin and retention policy for each library
+Access    Owner session or full key
+
+
+Example   arrtery settings cleanup show
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+```
+
+## settings cleanup set
+
+```text
+arrtery settings cleanup set DIR [options]
+
+Change how replaced videos are kept in one library
+Access    Owner session or full key
+Review    Moving replaced videos and permanently deleting future bin entries
+          require review.
+
+  DIR                       films, tv · Library · Required
+  --recycle BOOL            true or false · Move replaced videos to the bin
+  --purge BOOL              true or false · Delete new bin entries permanently
+                            when due
+  --days N                  Days to keep new bin entries · 1–3650
+  --preview                 Show effects without applying them
+  --confirm REVIEW          Accept this exact preview using its review ID
+  --if-revision REVISION    Require the revision returned by the previous read
+
+Example   arrtery settings cleanup set tv --days 30 --recycle true --preview
+Check     arrtery settings cleanup show
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -1722,17 +1835,143 @@ arrtery titles remove ID --files FILES [options]
 
 Remove a title from the library
 Access    Owner session or full key
-Review    Removes the record. Delete also removes media files.
+Review    Removes the title. Bin moves videos to the library bin. Delete
+          permanently removes them.
 
   ID                        Library title ID · Required
-  --files FILES             keep, delete · Keep or permanently delete the media
-                            · Required
+  --files FILES             keep, bin, delete · Keep videos, move to the bin or
+                            delete permanently · Required
+  --revision N              Cleanup revision from settings cleanup show,
+                            required for bin · Minimum 0
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
   --if-revision REVISION    Require the revision returned by the previous read
 
 Example   arrtery titles remove 14 --files keep --preview
 Check     arrtery titles list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## activity list
+
+```text
+arrtery activity list [options]
+
+Search the timeline of operations and imported events
+Access    Owner session
+
+  --action ACTION           Action code
+  --outcome OUTCOME         Outcome
+  --source SOURCE           Event source
+  --title TITLE             Title ID
+  --job JOB                 Job ID
+  --trace TRACE             Trace ID
+  --id ID                   Event ID
+  --q Q                     Search text
+  --since N                 Unix time · Minimum 0
+  --until N                 Unix time · Minimum 0
+  --before BEFORE           Next page cursor
+  --limit N                 Page size · 1–200
+
+Example   arrtery activity list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## activity trace
+
+```text
+arrtery activity trace ID [options]
+
+Show timings of calls in a trace
+Access    Owner session
+
+  ID                        Trace ID · Required
+
+Example   arrtery activity trace run:1
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## blocklist list
+
+```text
+arrtery blocklist list [options]
+
+Search blocked releases by name or reason
+Access    Owner session or full key
+
+  --words WORDS             Match words in the name
+  --after CURSOR            Next cursor from the previous page with the same
+                            filters
+
+Example   arrtery blocklist list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## blocklist add
+
+```text
+arrtery blocklist add UNIT OFFER [options]
+
+Block a release for one title
+Access    Owner session or full key
+
+  UNIT                      Film or episode ID · Required
+  OFFER                     Release offer ID · Required
+  --reason REASON           Why this release should be skipped
+
+Example   arrtery blocklist add 1 of7
+Check     arrtery blocklist list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## blocklist remove
+
+```text
+arrtery blocklist remove ID [options]
+
+Allow a blocked release again
+Access    Owner session or full key
+
+  ID                        Item ID · Required
+
+Example   arrtery blocklist remove 7
+Check     arrtery blocklist list
 
 Common options
   --json                    Emit one JSON result and never prompt

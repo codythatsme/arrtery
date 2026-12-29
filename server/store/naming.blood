@@ -1,0 +1,40 @@
+namespace store
+
+/// One setting per library so a setup import from either app cannot replace the other library's choices.
+pub fn naming() -> core.FileNaming needs { native.Db } fails { native.DbError } {
+    let names = core.FileNaming { films: kept<core.FilmNames>("film names")? ?? core.FilmNames {}, series: kept<core.SeriesNames>("series names")? ?? core.SeriesNames {} }
+    if names.invalid() != "" { fail garbled("file names") }
+    names
+}
+
+pub fn set_naming(names: core.FileNaming) needs { native.Db } fails { native.DbError } {
+    if names.invalid() != "" { fail garbled("file names") }
+    native.write { mut tx =>
+        set_within(mut tx, "film names", std.json.encode(names.films))?
+        set_within(mut tx, "series names", std.json.encode(names.series))?
+    }?
+}
+
+pub struct ImportedNames {
+    films: Option<core.FilmNames> = .None
+    series: Option<core.SeriesNames> = .None
+}
+
+/// Never overwrite a local choice, even if it arrived after the preview. Applying the same choice is harmless.
+fn import_names(mut tx: native.Tx, names: ImportedNames) -> u64 needs { native.Db } fails { native.DbError } {
+    let skipped = 0u64
+    if names.films is .Some(f) {
+        if (core.FileNaming { films: f.clone() }).invalid() != "" { fail garbled("film names") }
+        skipped += accept_names(mut tx, "film names", std.json.encode(f))?
+    }
+    if names.series is .Some(s) {
+        if (core.FileNaming { series: s.clone() }).invalid() != "" { fail garbled("series names") }
+        skipped += accept_names(mut tx, "series names", std.json.encode(s))?
+    }
+    skipped
+}
+fn accept_names(mut tx: native.Tx, key: str, value: str) -> u64 needs { native.Db } fails { native.DbError } {
+    let rows = tx.column<str>(sql"SELECT value FROM setting WHERE name = $key")?
+    if rows.is_empty() { set_within(mut tx, key, value)?; return 0 }
+    if rows[0] == value { 0 } else { 1 }
+}

@@ -43,7 +43,7 @@ fn lay_in(mut tx: native.Tx, title: core.TitleId, l: EpisodeAssignment, now: u64
             if l.unlisted.any({ x => x.path == p.path }) { out.unlisted.push(p.path.clone()) } else { out.moved.push(p.path.clone()) }
             continue
         }
-        for v in tx.rows<VideoRow>(sql"SELECT f.unmatched_folder, f.root, f.path, f.bytes FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.title = ${title.n} AND n.left IS NULL AND f.path = ${p.path}")? {
+        for v in tx.rows<VideoRow>(sql"SELECT f.unmatched_folder, f.root, f.path, f.bytes, f.stamp FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.title = ${title.n} AND n.left IS NULL AND f.path = ${p.path}")? {
             place_video(mut tx, title, v, p.units, now)?
             let folder = core.folder_of(v.path)
             if !folders.contains(folder) { folders.push(folder) }
@@ -139,5 +139,5 @@ fn wonder_about(mut tx: native.Tx, title: u64, f: core.File) needs { native.Db }
     let id = if had.get_cloned(0) is .Some(n) { n } else {
         tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found, title) VALUES (${f.place.root}, $folder, ${if tx.value<u64>(sql"SELECT count(*) FROM unmatched_folder WHERE root = ${f.place.root} AND folder = $folder AND name = ''")? == 0 { "" } else { f.place.path }}, ${f.added}, $title) ON CONFLICT(root, folder, name) DO UPDATE SET title = excluded.title, left = NULL RETURNING id")?
     }
-    let _ = tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_file(root, path, bytes, unmatched_folder) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, $id)")?
+    let _ = tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_file(root, path, bytes, stamp, unmatched_folder) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, ${f.stamp}, $id)")?
 }
