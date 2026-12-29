@@ -11,7 +11,7 @@ fn read_events(client: Client, mut stream: native.Stream, mut frames: Frames, mi
     ended = chunk.ended
     let r = chunk.response
     if r.status == 0 { return [] }
-    if r.status != 200 { fail refusal(r) }
+    if r.status != 200 { fail refusal(client,Wire { path:"events" },r) }
     if !connected {
         let content = std.text.lower((r.header("Content-Type") ?? "").split(";")[0].trim())
         if content != "text/event-stream" { fail malformed() }
@@ -22,6 +22,8 @@ fn read_events(client: Client, mut stream: native.Stream, mut frames: Frames, mi
     if !r.body.is_empty() { frames.activity = now_ms() }
     if now_ms() - frames.activity >= 50_000 { ended = true }
     let events = frames.accept(r.body)?
+    let secrets = private_inputs(client,Wire { path:"events" })
+    if events.any({ item => reflects(item,secrets) }) { fail malformed() }
     if events.any({ e => text(e,"type") == "changed" && rows(at(at(e,"data"),"what")).any({ k => value_text(k) == "state" }) }) {
         let state = exchange(client,Wire { path:"state?observe=true" })?.data
         if !yes(state,"signed_in") { fail problem("signed_out","Access ended. Sign in again or check the key.") }
