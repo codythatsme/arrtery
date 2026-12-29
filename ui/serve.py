@@ -376,10 +376,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action in ("find", "read"):
                 ticket = ask["app"]
                 if ticket == "radarr":
+                    page["roots"] = ["/media/films"]
+                    page["titles"][0].update(name="Paper Lanterns", root="/media/films", seasons=[], present=1,
+                                             future=False, missing=0, upcoming=0)
+                    page["blocks"][0]["release"] = "Paper.Lanterns.2024.1080p.WEB-GULL"
+                    page["blocks"][1]["release"] = "Paper.Lanterns.2024.720p.WEB-SAIL"
                     page["naming"] = dict(films=dict(folder="tmdb", year=True, resolution=False, separator="dash"), series=None,
                                           included=["Film folders", "Film files"], notes=["Clean titles use arrtery’s punctuation rules."])
                 if ticket == "prowlarr":
-                    page["naming"] = None
+                    page.update(roots=[], titles=[], profiles=[], notifications=[], naming=None, retention=None,
+                                omissions=[], links=[dict(part="newznab", name="Example Index", user="", category="",
+                                                          address="https://index.example", needs_key=True)])
                 if not ask.get("blocklist") or ticket == "prowlarr":
                     page.update(blocks=[], block_notice="")
                 if action == "find":

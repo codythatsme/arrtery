@@ -4,6 +4,7 @@ import { useRead, useWrite, useDraft, useAction, send, sendWith } from '../api/c
 import type { Part, Connection, Role, Settings, Passed } from '../api/schema'
 import type { Body } from '../api/contract'
 import {
+  Alternative,
   Panel,
   Section,
   Stack,
@@ -167,6 +168,7 @@ export function ConnectionForm({
   done: () => void
 }) {
   const notifier = part.role === 'notifier'
+  const dryRun = useRead('state').data?.dry_run
   const chooseMethod = !c && part.role === 'media_server' && part.sign_in
   const [manual, setManual] = useState(false)
   const [fields, setFields] = useState<Record<string, string>>(() => ({
@@ -248,6 +250,23 @@ export function ConnectionForm({
     save.reset()
   }
   const custom = fields.kind === 'other'
+  const addressHelp: Record<string, string> = {
+    discord: 'Copy the webhook URL from Channel settings → Integrations.',
+    slack: 'Paste the incoming webhook URL.',
+    ntfy: 'Include the topic in the URL.',
+    gotify: 'Use the server URL.',
+    other: 'JSON POST URL. Redirects are blocked.',
+  }
+  const hints: Record<string, string> = {
+    address: addressHelp[fields.kind ?? ''] ?? 'Webhook URL or server address',
+    key:
+      fields.kind === 'gotify'
+        ? 'Application token'
+        : custom || fields.kind === 'ntfy'
+          ? 'Optional bearer token'
+          : 'Only Gotify requires a key.',
+    headers: 'Optional JSON object with text values.',
+  }
   const examples: Record<string, string> = {
     headers: '{"X-Channel":"films"}',
     body: '{"text":"{{title}} — {{message}}"}',
@@ -265,17 +284,21 @@ export function ConnectionForm({
   }
   return (
     <Stack>
-      <Muted>{part.about}</Muted>
+      {part.about && !notifier && <Muted>{part.about}</Muted>}
       {part.sign_in && (
         <Stack>
           {manual ? null : !start.data ? (
             <>
-              <Button busy={start.isPending} onClick={() => start.mutate({ part: part.id })}>
+              <Button
+                variant="primary"
+                busy={start.isPending}
+                onClick={() => start.mutate({ part: part.id })}
+              >
                 Sign in with {part.name}
               </Button>
               {chooseMethod && (
                 <>
-                  <Muted>or</Muted>
+                  <Alternative />
                   <Button
                     disabled={start.isPending}
                     onClick={() => {
@@ -303,7 +326,7 @@ export function ConnectionForm({
           )}
           <ErrorNote error={start.error ?? error} />
           {chooseMethod && (manual || start.data) && !error && (
-            <Button disabled={test.isPending || save.isPending} onClick={resetMethod}>
+            <Button variant="link" disabled={test.isPending || save.isPending} onClick={resetMethod}>
               Change sign-in method
             </Button>
           )}
@@ -405,11 +428,7 @@ export function ConnectionForm({
                       <Field
                         key={k}
                         label={f.label}
-                        hint={
-                          notifier && custom && k === 'address'
-                            ? 'Full URL for a JSON POST. Redirects are blocked.'
-                            : f.help
-                        }
+                        hint={notifier ? (hints[k] ?? f.help) : f.help}
                         required={
                           (f.needed || (notifier && k === 'key' && fields.kind === 'gotify')) && !stored
                         }
@@ -482,8 +501,12 @@ export function ConnectionForm({
                 ]}
               />
             )}
-            {notifier && (
-              <Muted>Testing sends one message, even if paused. Dry run only checks the settings.</Muted>
+            {notifier && (dryRun || fields.paused === 'true') && (
+              <Muted>
+                {dryRun
+                  ? 'Dry run checks settings without sending a message.'
+                  : 'Test messages are sent even when paused.'}
+              </Muted>
             )}
             <Row>
               <Button
@@ -491,7 +514,7 @@ export function ConnectionForm({
                 busy={test.isPending}
                 onClick={() => test.mutate({ ...body, id: c?.id })}
               >
-                {notifier ? 'Send test message' : 'Test connection'}
+                {notifier ? (dryRun ? 'Check settings' : 'Send test message') : 'Test connection'}
               </Button>
             </Row>
             <ErrorNote error={test.error} />
@@ -515,6 +538,7 @@ export function ConnectionForm({
       {c && (
         <Row>
           <ReviewButton
+            variant="link"
             label={part.role === 'catalogue' ? 'Reset catalogue' : 'Disconnect'}
             detail="Remove saved connection settings and credentials. This cannot be undone."
             run={(prompt) => remove.mutateAsync(c.id, prompt)}

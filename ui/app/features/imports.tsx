@@ -105,8 +105,11 @@ export function Imports() {
     (p) => {
       say('')
       fail(null)
-      edit('')
-      includeHistory(false)
+      if (!p.find) {
+        edit('')
+        includeHistory(false)
+        includeBlocks(false)
+      }
       wait({ app, find: p.find, ticket: p.ticket })
     },
     false,
@@ -189,74 +192,87 @@ export function Imports() {
       choice.links.some((l) => (preview.links[l.index]?.needs_key || !!l.address) && !l.key) ||
       (!!choice.root && !choice.local.trim()),
   )
-  return (
-    <Stack>
-      <Muted>Review what to import. Nothing is applied until you confirm.</Muted>
-      {restoring && <Muted>Restoring previews…</Muted>}
-      <Form
-        pending={busy}
-        action="Read preview"
-        error={start.error ?? failure}
-        submit={() =>
-          start.mutate({
-            action: 'read',
-            app,
-            address,
-            key,
-            history,
-            blocklist: app !== 'prowlarr' && blocklist,
-          })
-        }
-      >
-        <Select
-          label="Source app"
-          disabled={busy}
-          value={app}
-          onValue={(v) => {
-            choose(v)
-            includeHistory(false)
-            includeBlocks(false)
-            edit('')
-            set('')
-            list([])
-          }}
-          options={apps}
-        />
-        {app !== 'prowlarr' && (
+  const sourceForm = (
+    <Form
+      pending={busy}
+      action="Read preview"
+      secondary={plans.length > 0}
+      disabled={!address.trim() || !key.trim()}
+      error={start.error ?? failure}
+      submit={() =>
+        start.mutate({
+          action: 'read',
+          app,
+          address,
+          key,
+          history,
+          blocklist: app !== 'prowlarr' && blocklist,
+        })
+      }
+    >
+      <Select
+        label="Source app"
+        disabled={busy}
+        value={app}
+        onValue={(v) => {
+          choose(v)
+          includeHistory(false)
+          includeBlocks(false)
+          edit('')
+          set('')
+          list([])
+        }}
+        options={apps}
+      />
+      <Field label="Server address" required value={address} onValue={set} />
+      <Row>
+        <Button disabled={busy} onClick={() => start.mutate({ action: 'find', app, address })}>
+          Find server
+        </Button>
+        {suggestions.map((v) => (
+          <Button key={v} onClick={() => set(v)}>
+            {v}
+          </Button>
+        ))}
+      </Row>
+      <Field
+        label="Source API key"
+        type="password"
+        value={key}
+        required
+        onValue={edit}
+        autoComplete="off"
+        hint={apps.find(([id]) => id === app)?.[1] + ' → Settings → General'}
+      />
+      {app !== 'prowlarr' && (
+        <Stack gap="sm">
           <ChoiceBox
             label="Preview blocked releases (up to 5,000)"
             checked={blocklist}
             onChange={includeBlocks}
             disabled={busy}
           />
-        )}
-        <Field label="Server address" required value={address} onValue={set} />
-        <Row>
-          <Button disabled={busy} onClick={() => start.mutate({ action: 'find', app, address })}>
-            Find server
-          </Button>
-          {suggestions.map((v) => (
-            <Button key={v} onClick={() => set(v)}>
-              {v}
-            </Button>
-          ))}
-        </Row>
-        <Field
-          label="Source API key"
-          type="password"
-          value={key}
-          required
-          onValue={edit}
-          autoComplete="off"
-        />
-        {app !== 'prowlarr' && (
           <ChoiceBox
+            disabled={busy}
             label="Preview activity history (latest 5,000 events)"
             checked={history}
             onChange={includeHistory}
           />
-        )}
-      </Form>
+        </Stack>
+      )}
+    </Form>
+  )
+  return (
+    <Stack>
+      {restoring ? (
+        <Muted>Restoring previews…</Muted>
+      ) : plans.length ? (
+        <Disclosure key={plans.map((p) => p.choice.ticket).join(',')} title="Preview another app">
+          {sourceForm}
+        </Disclosure>
+      ) : (
+        sourceForm
+      )}
       {message && <Notice>{message}</Notice>}
       {plans.map((p) => (
         <Review
@@ -271,16 +287,17 @@ export function Imports() {
       {empty && <Notice>Choose at least one item in each preview or discard it.</Notice>}
       <ErrorNote error={discard.error ?? apply.error ?? enable.error ?? dry.error} />
       {plans.length > 0 && !dry.data?.only && (
-        <Button busy={enable.isPending} onClick={() => enable.mutate({ only: true })}>
+        <Button variant="primary" busy={enable.isPending} onClick={() => enable.mutate({ only: true })}>
           Turn on dry run to import
         </Button>
       )}
       {plans.length > 0 && (
         <ReviewButton
           label="Apply import"
+          variant="primary"
           disabled={!dry.data?.only || busy || missing || needsReview || empty || unverified}
           danger={false}
-          detail={`This saves your choices and clears all previews. Cleanup stays off. ${plans.some((p) => p.choice.blocks.length) ? 'Selected release names will be blocked across sites. ' : ''}You can’t undo this import.`}
+          detail={`Save these choices and clear all previews. Cleanup stays off. ${plans.some((p) => p.choice.blocks.length) ? 'Selected release names will be blocked across sites. ' : ''}You can’t undo this import.`}
           run={(prompt) => apply.mutateAsync(undefined, prompt)}
         />
       )}
@@ -337,55 +354,61 @@ function Review({
       title={apps.find(([id]) => id === app)?.[1] + ' preview'}
       actions={<Button onClick={remove}>Discard</Button>}
     >
-      {p.history && (
-        <Stack gap="xs">
-          <Text strong>Activity history</Text>
-          {p.history.message ? (
-            <Notice>{p.history.message}</Notice>
-          ) : (
-            <>
-              <Muted>
-                {p.history.ready.toLocaleString()} of {p.history.total.toLocaleString()} events available
-                {!!p.history.ready && ` · ${date(p.history.first)} to ${date(p.history.last)}`}
-              </Muted>
+      {p.history &&
+        (p.history.message ? (
+          <Notice>{p.history.message}</Notice>
+        ) : (
+          <Stack gap="xs">
+            {!!p.history.ready && (
+              <ChoiceBox
+                label="Import activity from all folders"
+                checked={!!c.history}
+                onChange={(history) => set({ history })}
+              />
+            )}
+            <Disclosure
+              title={
+                p.history.ready.toLocaleString() +
+                ' of ' +
+                p.history.total.toLocaleString() +
+                ' events available'
+              }
+            >
+              {!!p.history.ready && (
+                <Muted>
+                  {date(p.history.first)} to {date(p.history.last)}
+                </Muted>
+              )}
               <Muted>
                 {count(p.history.failures, 'failed download')} · {p.history.skipped} unsupported or invalid ·{' '}
                 {count(p.history.duplicates, 'duplicate')} · {p.history.older} beyond the limit
               </Muted>
-              {!!p.history.ready && (
-                <>
-                  <ChoiceBox
-                    label="Import activity from all folders"
-                    checked={!!c.history}
-                    onChange={(history) => set({ history })}
-                  />
-                  <Muted>
-                    Links events to matching titles where possible. Skips saved events. No downloads,
-                    monitoring changes or alerts. To import only activity, skip the library and connections.
-                  </Muted>
-                </>
-              )}
-            </>
-          )}
-        </Stack>
-      )}
+              <Muted>
+                Only new events are added. They link to matching titles without starting downloads or sending
+                alerts.
+              </Muted>
+            </Disclosure>
+          </Stack>
+        ))}
       {p.naming && (
         <Stack gap="sm">
           {p.naming.included.length > 0 && (
-            <>
-              <ChoiceBox
-                label={app === 'sonarr' ? 'Import TV naming' : 'Import film naming'}
-                checked={c.naming}
-                onChange={(naming) => set({ naming })}
-              />
-              <Muted>{p.naming.included.join(' · ')}</Muted>
-              <Muted>Applies to new downloads across the library. Saved naming choices take priority.</Muted>
-            </>
+            <ChoiceBox
+              label={app === 'sonarr' ? 'Import TV naming' : 'Import film naming'}
+              checked={c.naming}
+              onChange={(naming) => set({ naming })}
+            />
           )}
           <Disclosure
             title={p.naming.included.length ? 'Preview file names and differences' : 'File names skipped'}
           >
             <Stack gap="sm">
+              {!!p.naming.included.length && (
+                <>
+                  <Muted>{p.naming.included.join(' · ')}</Muted>
+                  <Muted>Applies to new downloads. Saved naming choices take priority.</Muted>
+                </>
+              )}
               <Examples films={p.naming.films ?? undefined} series={p.naming.series ?? undefined} />
               {p.naming.notes.map((note) => (
                 <Muted key={note}>{note}</Muted>
@@ -442,14 +465,13 @@ function Review({
                       }
                     />
                   )}
-                  <Muted>{p.retention.note}</Muted>
+                  {p.retention.days === null && <Muted>{p.retention.note}</Muted>}
                   {c.retention_days &&
                     (verified ? (
-                      <Muted>Local bin · {c.local}/.arrtery-removed</Muted>
+                      <Muted>Cleanup stays off. Bin folder · {c.local}/.arrtery-removed</Muted>
                     ) : (
                       <Notice>
-                        Check the disk and save this path below with Save and continue. Choose Back to return
-                        here, or clear this choice to skip the period.
+                        Save this folder below, then go Back to finish importing. Cleanup stays off.
                       </Notice>
                     ))}
                 </Stack>
@@ -484,12 +506,6 @@ function Review({
               )}
               {c.quality && groups.size > 0 && (
                 <Section title="Review quality rules">
-                  <Notice>
-                    {held > 0
-                      ? `New downloads paused for ${held} of ${selected.length} selected ${selected.length === 1 ? 'title' : 'titles'}.`
-                      : 'New downloads allowed without the skipped rules.'}{' '}
-                    Existing files stay in place.
-                  </Notice>
                   {[...groups].map(([key, group]) => {
                     const first = group[0]!
                     const details = p.profiles.find((profile) => profile.id === first.profile_id)?.details
@@ -527,7 +543,7 @@ function Review({
                   )}
                 </Section>
               )}
-              {c.tracking && (
+              {c.tracking && totalMissing > 0 && (
                 <Muted>
                   {totalMissing} missing {totalMissing === 1 ? 'release' : 'releases'} requested. Existing
                   files stay in place.
@@ -544,14 +560,16 @@ function Review({
                   }}
                 />
               )}
-              <Toggle
-                label="Only show titles with missing releases"
-                checked={onlyMissing}
-                onChange={(v) => {
-                  filter(v)
-                  go(0)
-                }}
-              />
+              {selected.length > 1 && (
+                <Toggle
+                  label="Only show titles with missing releases"
+                  checked={onlyMissing}
+                  onChange={(v) => {
+                    filter(v)
+                    go(0)
+                  }}
+                />
+              )}
               {!visible.length && <Muted>No matching titles</Muted>}
               {visible.slice(page * pageSize, (page + 1) * pageSize).map((t) => (
                 <Disclosure key={t.id} title={t.name + ' · ' + t.missing + ' missing'}>
@@ -564,9 +582,7 @@ function Review({
                       exceptions
                     </Muted>
                   ))}
-                  {t.warnings.map((w) => (
-                    <Notice key={w}>{w}</Notice>
-                  ))}
+                  {t.warnings.length > 0 && <Muted>Skipped rules · {t.warnings.join(' · ')}</Muted>}
                   {t.tagged && <Muted>Tags will transfer with this title.</Muted>}
                   {t.skipped_tags && <Notice>Some tags are unavailable. Add them after import.</Notice>}
                   {c.tracking && t.monitored && (
@@ -581,7 +597,12 @@ function Review({
                   {c.quality &&
                     !!t.warnings.length &&
                     !!t.allowed.length &&
-                    option('relaxed', t.id, 'Ignore unsupported rules and use resolution only')}
+                    option(
+                      'relaxed',
+                      t.id,
+                      'Allow downloads for this title without the skipped rules · keep ' +
+                        t.allowed.map(resolution).join(', '),
+                    )}
                 </Disclosure>
               ))}
               <Pagination page={page} go={go} total={visible.length} />
@@ -619,9 +640,7 @@ function Review({
             />
             {link && (
               <>
-                <Muted>
-                  {l.user} {l.category}
-                </Muted>
+                {(l.user || l.category) && <Muted>{[l.user, l.category].filter(Boolean).join(' · ')}</Muted>}
                 {app !== 'prowlarr' && (
                   <>
                     <Field
@@ -637,7 +656,21 @@ function Review({
                   </>
                 )}
                 <Field
-                  label={l.needs_key || link.address ? 'Required credential' : 'Replacement credential'}
+                  label={
+                    app === 'prowlarr'
+                      ? l.needs_key
+                        ? 'Site API key'
+                        : 'Replace site API key (optional)'
+                      : l.needs_key || link.address
+                        ? 'Required credential'
+                        : 'Replacement credential'
+                  }
+                  required={l.needs_key || !!link.address}
+                  hint={
+                    app === 'prowlarr' && l.needs_key
+                      ? 'Copy this key from your account at ' + l.name + '.'
+                      : undefined
+                  }
                   type="password"
                   value={link.key}
                   onValue={(key) => edit({ key })}
@@ -650,11 +683,7 @@ function Review({
       {!!p.notifications.length && (
         <Stack gap="sm">
           <Text strong>Notifications</Text>
-          <Muted>
-            Destinations start paused. Event choices apply to your whole library. In Settings, add missing
-            credentials, turn off Pause notifications, then test and save. Headers and message templates stay
-            in the source app.
-          </Muted>
+          <Muted>Destinations start paused. Test and enable them in Settings.</Muted>
           {p.notifications.map((item, index) => {
             const selected = c.notifications ?? []
             return (
@@ -666,12 +695,16 @@ function Review({
                     set({ notifications: on ? [...selected, index] : selected.filter((n) => n !== index) })
                   }
                 />
-                <Text>{item.events.join(' · ')}</Text>
-                <Muted>
-                  {item.origin ||
-                    (item.needs_key ? 'Enter address and key after setup' : 'Enter address after setup')}
-                </Muted>
-                {!!item.skipped.length && <Muted>Skipped · {item.skipped.join(', ')}</Muted>}
+                {selected.includes(index) && (
+                  <>
+                    <Text>All folders · {item.events.join(' · ')}</Text>
+                    <Muted>
+                      {item.origin ||
+                        (item.needs_key ? 'Enter address and key after setup' : 'Enter address after setup')}
+                    </Muted>
+                    {!!item.skipped.length && <Muted>Skipped · {item.skipped.join(', ')}</Muted>}
+                  </>
+                )}
               </Stack>
             )
           })}
@@ -680,6 +713,7 @@ function Review({
       {app !== 'prowlarr' && (
         <Disclosure title="Other settings not imported">
           <Muted>Import lists, scripts and user accounts stay in the source app.</Muted>
+          {!!p.notifications.length && <Muted>Enter custom headers and message templates separately.</Muted>}
           <Muted>
             Import search sites from Prowlarr. Connect media servers and subtitle services separately.
           </Muted>
@@ -755,10 +789,7 @@ function ReviewBlocks({
   const visible = filtered.slice(page * pageSize, (page + 1) * pageSize)
   return (
     <Disclosure title={`Blocked releases · ${ids.length} of ${releases.length} selected`}>
-      <Notice>
-        Select only releases you recognize. These names can be reused. Each selection blocks the exact name
-        and download method for this title across all sites.
-      </Notice>
+      <Notice>Blocks this exact release name and download method for this title on every site.</Notice>
       <Field
         label="Filter blocked releases"
         type="search"

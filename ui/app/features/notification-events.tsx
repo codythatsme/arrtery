@@ -1,5 +1,5 @@
 import type { ChoiceOption } from '../api/schema'
-import { Button, ChoiceBox, Disclosure, Muted, Notice, Row, Select, Stack, Text } from '../design'
+import { ChoiceBox, Disclosure, Muted, Notice, Select, Stack } from '../design'
 
 export const usualEvents =
   'request.pending,request.ready,import.failed,question.raised,connection.problem,folder.problem'
@@ -36,20 +36,23 @@ export function NotificationEvents({
     if (add) selected.add(add)
     change([...selected].join(','))
   }
+  const presets = [
+    [usualEvents, 'Default events'],
+    [problems.join(','), 'Problems only'],
+    ['request.ready', 'Ready requests only'],
+  ] as const
+  const current = presets.find(([ids]) => {
+    const events = ids.split(',')
+    return events.length === selected.size && events.every((id) => selected.has(id))
+  })
   return (
     <Stack gap="sm">
-      <Text strong>Send notifications for</Text>
-      <Row>
-        <Button size="sm" onClick={() => change(usualEvents)}>
-          Use defaults
-        </Button>
-        <Button size="sm" onClick={() => change(problems.join(','))}>
-          Problems only
-        </Button>
-        <Button size="sm" onClick={() => change('request.ready')}>
-          Ready only
-        </Button>
-      </Row>
+      <Select
+        label="Event preset"
+        options={current ? presets : [['', 'Custom events'], ...presets]}
+        value={current?.[0] ?? ''}
+        onValue={change}
+      />
       <Select
         label="New requests"
         value={requests.find((id) => selected.has(id)) ?? ''}
@@ -66,7 +69,7 @@ export function NotificationEvents({
         )
         const count = choices.filter((o) => selected.has(o.id)).length
         return (
-          <Disclosure key={group} title={group + ' · ' + count + ' selected'}>
+          <Disclosure key={group} title={count ? group + ' · ' + count + ' selected' : group}>
             {choices.map((o) => (
               <ChoiceBox
                 key={o.id}
@@ -79,9 +82,7 @@ export function NotificationEvents({
         )
       })}
       {!selected.size && <Notice>Choose at least one event.</Notice>}
-      <Muted>
-        Arrtery groups events after 90 seconds of quiet. Messages can include titles and requester names.
-      </Muted>
+      <Muted>Messages may include titles and requester names.</Muted>
     </Stack>
   )
 }

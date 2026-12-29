@@ -12,7 +12,7 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 2. Open a title to review its seasons, exceptions, missing releases and quality restrictions. Partial shows come first. For a long list, use **Filter titles** or show only titles with missing releases. Review the skipped items grouped by reason.
 3. Select each site or downloader you want. Check the account, credentials and finished folder. Enter a replacement credential for a masked key or a changed address.
 4. Select each notification destination you want. Review its events and any missing settings.
-5. Choose **Apply import** and confirm. This turns on dry run and saves the approved choices together. Check the folders before continuing setup.
+5. Use **Preview another app** to add more sources. Turn on dry run, choose **Apply import** and confirm. This saves the approved choices together. Check the folders before continuing setup.
 
 ## What carries over
 
@@ -28,7 +28,7 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 
 ## Activity history
 
-Select **Preview activity history** before reading Sonarr or Radarr. Review the dates and counts, then choose **Import activity from all folders** to include those events. To bring across only history, choose **Skip library** and leave connections unchecked. If a page fails or the source changes during the preview, retry the preview or continue without history.
+Select **Preview activity history** before reading Sonarr or Radarr. Expand the event count to review dates and skipped records, then choose **Import activity from all folders** to include those events. To bring across only history, choose **Skip library** and leave connections unchecked. If a page fails or the source changes during the preview, retry the preview or continue without history.
 
 Arrtery reads up to the latest 5,000 records per app. Supported events include grabs, imports, download failures, ignored downloads, file deletions and renames. Unknown events, missing or invalid dates, future dates and unusable event IDs are skipped. History is labelled by source in **Activity**. It never starts a download, changes monitoring, adds an incident or sends an alert. Playback stays in **Watch history**.
 

@@ -98,7 +98,8 @@ export function Browse({ path, onChoose }: { path: string; onChoose: (path: stri
   )
 }
 type Root = 'films' | 'tv'
-function Paths({ d, next }: { d: Folders } & Next) {
+type FolderOptions = Next & { secondary?: boolean }
+function Paths({ d, next, secondary }: { d: Folders } & FolderOptions) {
   const {
     value: { paths, anew, sure },
     change,
@@ -120,6 +121,7 @@ function Paths({ d, next }: { d: Folders } & Next) {
   return (
     <Form
       action={next ? 'Save and continue' : 'Save folders'}
+      secondary={secondary}
       pending={save.isPending}
       saved={save.isSuccess}
       discard={save.discard}
@@ -195,9 +197,9 @@ function Paths({ d, next }: { d: Folders } & Next) {
     </Form>
   )
 }
-export function FoldersForm({ next }: Next) {
+export function FoldersForm(options: FolderOptions) {
   const q = useRead('folders')
-  return <Data query={q}>{(d) => <Paths d={d} next={next} />}</Data>
+  return <Data query={q}>{(d) => <Paths d={d} {...options} />}</Data>
 }
 function QualityFields({ d, next }: { d: Quality } & Next) {
   const {
