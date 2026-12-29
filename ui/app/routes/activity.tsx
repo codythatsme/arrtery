@@ -253,7 +253,7 @@ function Suggestions() {
                     <Confirm
                       label="Replace copy"
                       detail={
-                        'The following files will be permanently deleted after replacement. ' +
+                        'Download the upgrade. Earlier videos stay unless cleanup is enabled in Removed videos. Current copies include ' +
                         x.goes.join(', ')
                       }
                       run={() => save.mutateAsync({ id: x.id, accept: true })}

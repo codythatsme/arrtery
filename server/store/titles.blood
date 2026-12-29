@@ -29,7 +29,7 @@ pub struct TitleRecord {
 @derive(Copy, sql.Row) struct UnitRow { id: u64, title: u64, let_go: Option<u64>, unlisted: bool, season: Option<u32>, episode: Option<u32> }
 @derive(sql.Row) struct UnitFactsRow { unit: u64, title: u64, catalogue: str, name: str, airs: str, minutes: u32 }
 @derive(sql.Row) struct NumberRow { title: u64, unit: u64, catalogue: str, by: str, season: u32, episode: u32 }
-@derive(sql.Row) struct FileRow { id: u64, title: u64, root: str, path: str, bytes: u64, resolution: Option<str>, length_ms: u64, credits_ms: u64, post: str, crew: str, repack: u32, brought_by: Option<u64>, added: u64, absent_since: Option<u64>, absent_looks: u32 }
+@derive(sql.Row) struct FileRow { id: u64, title: u64, root: str, path: str, bytes: u64, stamp: str, resolution: Option<str>, length_ms: u64, credits_ms: u64, post: str, crew: str, repack: u32, brought_by: Option<u64>, added: u64, absent_since: Option<u64>, absent_looks: u32 }
 @derive(Copy, sql.Row) struct FileUnitRow { file: u64, unit: u64 }
 @derive(sql.Row) struct RequestRow { id: u64, title: u64, who: u64, part: str, season: Option<u32>, unit: Option<u64>, answer: str, at: u64, key: str, early: bool, back: bool }
 @derive(sql.Row) struct SearchRecordRow { unit: u64, title: u64, looked: u64, tries: u32, found: u32, asks: u32, said: str, until: u64, turn: bool, would: u64 }
@@ -193,10 +193,10 @@ fn read_files(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<T
 fn files_where(mut tx: native.Tx, cond: sql.Query) -> Vec<core.File> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.File> = []
     let place: Map<u64, u64> = Map.new()
-    for r in tx.rows<FileRow>(sql"SELECT f.id, f.title, f.root, f.path, f.bytes, f.resolution, f.length_ms, f.credits_ms, f.post, f.crew, f.repack, f.brought_by, f.added, f.absent_since, f.absent_looks FROM file f WHERE $cond ORDER BY f.id")? {
+    for r in tx.rows<FileRow>(sql"SELECT f.id, f.title, f.root, f.path, f.bytes, f.stamp, f.resolution, f.length_ms, f.credits_ms, f.post, f.crew, f.repack, f.brought_by, f.added, f.absent_since, f.absent_looks FROM file f WHERE $cond ORDER BY f.id")? {
         place.insert(r.id, out.len())
         out.push(core.File {
-            id: core.FileId { n: r.id }, title: core.TitleId { n: r.title }, units: [], place: arrtery.Place { root: r.root.clone(), path: r.path.clone() }, bytes: r.bytes, resolution: resolution_of(r.resolution), length_ms: r.length_ms, credits_ms: r.credits_ms,
+            id: core.FileId { n: r.id }, title: core.TitleId { n: r.title }, units: [], place: arrtery.Place { root: r.root.clone(), path: r.path.clone() }, bytes: r.bytes, stamp: r.stamp.clone(), resolution: resolution_of(r.resolution), length_ms: r.length_ms, credits_ms: r.credits_ms,
             post: r.post.clone(), group: r.crew.clone(), repack: r.repack, download: if r.brought_by is .Some(n) { .Some(core.DownloadId { n }) } else { .None }, added: r.added,
             absent: if r.absent_since is .Some(since) { .Some(core.Absence { since, looks: r.absent_looks }) } else { .None },
         })
@@ -292,6 +292,8 @@ pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Pl
             if keep { leave_file(mut tx, f, now)? }
         }
         for p in tx.rows<PlaceRow>(sql"SELECT t.root, t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.path IS NOT NULL")? { out.push(arrtery.Place { root: p.root.clone(), path: p.path.clone() }) }
+        tx.run(sql"DELETE FROM placed_subtitle WHERE file IN (SELECT id FROM file WHERE title = ${title.n})")?
+        tx.run(sql"DELETE FROM removed_video WHERE moved = 0 AND file IN (SELECT id FROM file WHERE title = ${title.n})")?
         tx.run(sql"DELETE FROM file WHERE title = ${title.n}")?
         for id in tx.column<u64>(sql"SELECT id FROM unmatched_folder WHERE title = ${title.n}")? { tx.run(sql"UPDATE unmatched_folder SET title = NULL, asked = NULL, left = $now WHERE id = $id")? }
         for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE title = ${title.n} AND stage IN ('asked', 'held')")? {
@@ -308,7 +310,7 @@ pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Pl
 /// Its video stays where it is, and is nobody's.
 fn leave_file(mut tx: native.Tx, f: core.File, now: u64) needs { native.Db } fails { native.DbError } {
     let id = tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found, left) VALUES (${f.place.root}, ${f.place.path}, '', $now, $now) ON CONFLICT(root, folder, name) DO UPDATE SET left = excluded.left RETURNING id")?
-    let _ = tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_file(root, path, bytes, unmatched_folder) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, $id)")?
+    let _ = tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_file(root, path, bytes, stamp, unmatched_folder) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, ${f.stamp}, $id)")?
 }
 /// Forgets the titles that were taken out and have nothing running any more. Answers the names of their pictures.
 pub fn purge_removed() -> Vec<str> needs { native.Db } fails { native.DbError } {
@@ -326,7 +328,7 @@ pub fn look_again(root: str, folder: str) needs { native.Db } fails { native.DbE
     if folder == "" { return }
     native.write { mut tx =>
         let (from, to) = ("$folder/", "${folder}0")
-        let alone = tx.rows<VideoRow>(sql"SELECT f.unmatched_folder, f.root, f.path, f.bytes FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.root = $root AND n.left IS NOT NULL AND n.folder = f.path AND n.folder >= $from AND n.folder < $to")?
+        let alone = tx.rows<VideoRow>(sql"SELECT f.unmatched_folder, f.root, f.path, f.bytes, f.stamp FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.root = $root AND n.left IS NOT NULL AND n.folder = f.path AND n.folder >= $from AND n.folder < $to")?
         for b in core.video_groups_of(kind_of_root(root), alone.map({ v => core.Entry { path: v.path.clone(), bytes: v.bytes } })) {
             if b.videos.is_empty() { continue }
             let since = tx.value<u64>(sql"SELECT min(found) FROM unmatched_folder WHERE root = $root AND folder IN ${sql.list(b.videos.map({ v => v.path.clone() }))}")?
@@ -416,22 +418,6 @@ pub fn left_folders(root: str) -> Vec<str> needs { native.Db } fails { native.Db
     for f in native.column<str>(sql"SELECT DISTINCT folder FROM unmatched_folder WHERE root = $root AND left IS NOT NULL AND instr(folder, '/') > 0")? {
         let top = f.split("/")[0].clone()
         if !out.contains(top) { out.push(top) }
-    }
-    out
-}
-/// The subtitles that can only be about this title's videos, and may go with them. Those whose name says something more
-/// are left out: they may be about another video that lies there.
-pub fn captions_of(title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbError } {
-    native.read { mut tx => captions_in(mut tx, title)? }?
-}
-fn captions_in(mut tx: native.Tx, title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbError } {
-    let out: Vec<arrtery.Place> = []
-    for root in tx.column<str>(sql"SELECT DISTINCT root FROM file WHERE title = ${title.n}")? {
-        let mine = tx.column<str>(sql"SELECT t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.root = $root AND t.path IS NOT NULL")?
-        if mine.is_empty() { continue }
-        let all = root_files(mut tx, root)?
-        all.append_move(videos_unknown(mut tx, sql"root = $root")?)
-        for c in core.captions_beside(all, mine) { if c.sure && all.any({ f => f.id == c.file && f.title == title }) { out.push(arrtery.Place { root: root.clone(), path: c.path.clone() }) } }
     }
     out
 }

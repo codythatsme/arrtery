@@ -1,0 +1,166 @@
+/// A private bin in each library. No directory walk, fallback delete or cross-device copy.
+namespace app
+
+const BIN: str = ".arrtery-removed"
+const CLEANUP: u32 = 112
+const SET_CLEANUP: u32 = 113
+const RETRY_REMOVAL: str = "Check the library disk, permissions and removed files. Cleanup will retry in an hour."
+
+/// Keep policy and folder edits out of the gap between checking a record and changing its name.
+/// Never make a request wait for a stuck drive.
+shareable service RemovalGate {
+    fn enter() -> bool
+    fn leave()
+}
+layer RemovalGate.Shared: RemovalGate {
+    let busy: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    fn enter() -> bool { !busy.swap(true, .SeqCst) }
+    fn leave() { busy.store(false, .SeqCst) }
+}
+fn begin_removal() needs { RemovalGate } fails { ApiError } {
+    if !RemovalGate.enter() { fail ApiError { status: 409, code: "busy", said: "A library change is in progress. Try again shortly." } }
+}
+
+@derive(std.Json) struct CleanupSaid { libraries: Vec<store.Cleanup> }
+@derive(std.Json) struct CleanupTyped { root: str, path: str, revision: u64, recycle: bool, purge: bool, days: u64, reviewed: bool }
+fn cleanup_settings() -> http.Response needs { native.Db } fails { native.DbError } {
+    answer(CleanupSaid { libraries: store.cleanup()? })
+}
+fn set_cleanup(req: http.Request) -> http.Response needs { native.Db, RemovalGate, DryRun, Roots, ChangeFeed, std.sys.Fs } fails { native.DbError, ApiError } {
+    let a = body_of<CleanupTyped>(req)?
+    if a.days < 1 || a.days > 3650 { fail bad("days", "Choose 1 to 3650 days.") }
+    begin_removal()?
+    defer RemovalGate.leave()
+    let changed = ApiError { status: 409, code: "changed", said: "The folder or cleanup settings changed. Reload and review them again." }
+    let r = store.root(a.root)? ?? { fail changed }
+    let before = store.cleanup()?.find({ p => p.root == a.root }) ?? { fail changed }
+    if r.path != a.path || before.revision != a.revision { fail changed }
+    if a.recycle == before.recycle && a.purge == before.purge && a.days == before.days { return cleanup_settings()? }
+    if (a.recycle && !before.recycle) || (a.purge && (!before.purge || a.days != before.days)) {
+        if !a.reviewed { fail bad("reviewed", "Review which videos will move and when deletion is permanent.") }
+        may_act("enable_cleanup")?
+        let _ = checked_disk(r)?
+    }
+    if !store.set_cleanup(a.root, a.path, r.mark, a.revision, a.recycle, a.purge, a.days)? { fail changed }
+    ChangeFeed.changed(["cleanup", "dry-run"])
+    cleanup_settings()?
+}
+
+fn checked_disk(r: store.Root) -> std.sys.Stat needs { Roots, std.sys.Fs } fails { ApiError } {
+    let away = ApiError { status: 409, code: "away", said: "Reconnect the original, writable library disk or keep the files." }
+    if r.path == "/" || r.mark == "" || !(Roots.seen(r.id, r.path) is .Some(s) && s.there && s.writable) { fail away }
+    let top = std.sys.Fs.stat(r.path) catch { _ => fail away }
+    if top.kind != .Dir || top.inode == 0 || (std.sys.Fs.resolve(r.path) ?? "") != r.path || read_mark(r.path) != r.mark { fail away }
+    top
+}
+fn changed_video() -> ApiError { ApiError { status: 409, code: "changed", said: "A file changed or is shared. Check the folder and keep the files if unsure." } }
+fn known_media(top: str, path: str, stamp: str) -> std.sys.Stat needs { std.sys.Fs } fails { ApiError } {
+    let full = joined(top, path)
+    if stamp == "" || path.contains("\0") || !(arrtery.Place { root: "", path: path.clone() }).sound() || (std.sys.Fs.resolve(full) ?? "") != full { fail changed_video() }
+    let s = std.sys.Fs.stat(full) catch { _ => fail changed_video() }
+    if file_stamp(s) != stamp { fail changed_video() }
+    s
+}
+fn change_media(c: native.MediaChange) needs { native.Disk, DryRun } fails { ApiError } {
+    may_act("remove_video")?
+    native.Disk.media(c) catch { _ => fail ApiError { status: 409, code: "disk", said: "Stopped removing files. Check permissions and the disk, then retry. Earlier moves may already be in .arrtery-removed." } }
+}
+fn moved_stamp(r: store.Removal) -> str needs { std.sys.Fs } fails { ApiError } {
+    let full = "${r.top}/$BIN/${r.name()}"
+    let s = std.sys.Fs.stat(full) catch { _ => fail changed_video() }
+    let stamp = file_stamp(s)
+    // A rename changes ctime, but not inode, length or modification time.
+    if stamp == "" || !r.stamp.starts_with("${s.dev}/${s.inode}/${s.len}/${s.modified.ns}/") || (std.sys.Fs.resolve(full) ?? "") != full { fail changed_video() }
+    stamp
+}
+bundle Removing = { native.Db, native.Disk, Roots, DryRun, Now, std.sys.Fs }
+fn move_to_bin(r: store.Removal, top: std.sys.Stat) needs { Removing } fails { native.DbError, ApiError } {
+    if r.moved != 0 || !store.current_removal(r)? { fail changed_video() }
+    let full = joined(r.top, r.original)
+    if (try std.sys.Fs.stat(full)) is .Err(e) && e.kind == .NotFound {
+        // The rename may have committed before the process stopped. Never arm an entry we merely found.
+        store.moved_to_bin(r, moved_stamp(r)?, Now.seconds(), false)?
+        return
+    }
+    let _ = known_media(r.top, r.original, r.stamp)?
+    change_media(native.MediaChange { top: r.top.clone(), dev: top.dev, ino: top.inode, path: r.original.clone(), stamp: r.stamp.clone(), target: r.name() })?
+    store.moved_to_bin(r, moved_stamp(r)?, Now.seconds(), true)?
+}
+fn process_removal(r: store.Removal) needs { Removing } fails { native.DbError, ApiError } {
+    let root = store.root(r.root)? ?? { fail changed_video() }
+    let top = checked_disk(root)?
+    if !store.current_removal(r)? { fail changed_video() }
+    if r.moved == 0 {
+        let next = store.successor(r)? ?? {
+            // A manual edit or later filing superseded this plan.
+            store.end_removal(r, Now.seconds(), false)?
+            return
+        }
+        let _ = known_media(r.top, next.path, next.stamp)?
+        move_to_bin(r, top)?
+        return
+    }
+    if r.due == 0 || Now.seconds() < r.due { return }
+    let path = "$BIN/${r.name()}"
+    if (try std.sys.Fs.stat(joined(r.top, path))) is .Err(e) && e.kind == .NotFound {
+        // Already purged, or someone recovered it by hand. Never look for it elsewhere.
+        store.end_removal(r, Now.seconds(), false)?
+        return
+    }
+    let _ = known_media(r.top, path, r.stamp)?
+    change_media(native.MediaChange { top: r.top.clone(), dev: top.dev, ino: top.inode, path: r.name(), stamp: r.stamp.clone(), purge: true })?
+    store.end_removal(r, Now.seconds(), true)?
+}
+fn clean_media() needs { Removing, RemovalGate, ChangeFeed } fails { native.DbError } {
+    if DryRun.only() { return }
+    let work = store.removal_work(Now.seconds())?
+    work.append_move(store.expired_media(Now.seconds())?)
+    for r in work {
+        if DryRun.only() || !RemovalGate.enter() { return }
+        defer RemovalGate.leave()
+        try { process_removal(r)? } catch {
+            ApiError { .. } => store.postponed(r, Now.seconds(), RETRY_REMOVAL)?
+            _ => ?
+        }
+        ChangeFeed.changed(["cleanup", "titles", "news", "overview"])
+    }
+}
+
+/// A title removal is a separate choice. Check the whole selection before the first change.
+/// A missing file can be the result of an earlier partial attempt. Never chase a moved name.
+fn remove_videos(files: Vec<core.File>, bin: bool) needs { Removing } fails { native.DbError, ApiError } {
+    let roots = store.roots()?
+    let seen: Map<str, bool> = Map.new()
+    let selected: Vec<native.MediaChange> = []
+    for f in files {
+        let r = roots.find({ x => x.id == f.place.root }) ?? { fail changed_video() }
+        let top = checked_disk(r)?
+        let path = joined(r.path, f.place.path)
+        if !f.place.sound() || f.place.path.contains("\0") || f.stamp == "" || seen.contains(path) || seen.contains(f.stamp) || f.place.path.starts_with("$BIN/") { fail changed_video() }
+        seen.insert(path.clone(), true)
+        seen.insert(f.stamp.clone(), true)
+        if !((try std.sys.Fs.stat(path)) is .Err(e) && e.kind == .NotFound) {
+            let _ = known_media(r.path, f.place.path, f.stamp)?
+        }
+        selected.push(native.MediaChange { top: r.path.clone(), dev: top.dev, ino: top.inode, path: f.place.path.clone(), stamp: f.stamp.clone() })
+    }
+    for i in 0..files.len() {
+        let f = files[i]
+        let c = selected[i]
+        let r = roots.find({ x => x.id == f.place.root }) ?? { fail changed_video() }
+        let top = checked_disk(r)?
+        if top.dev != c.dev || top.inode != c.ino { fail changed_video() }
+        if bin {
+            let v = store.request_removal(f)? ?? { fail changed_video() }
+            try { move_to_bin(v, top)? } catch {
+                ApiError { .. } => {
+                    store.postponed(v, Now.seconds(), "Check the bin and retry the title removal, or keep the remaining files.")?
+                    fail ApiError { status: 409, code: "changed", said: "Check the disk and .arrtery-removed, then retry. Earlier moves may already have finished." }
+                }
+                _ => ?
+            }
+        } else if !((try std.sys.Fs.stat(joined(c.top, c.path))) is .Err(e) && e.kind == .NotFound) {
+            change_media(c)?
+        }
+    }
+}

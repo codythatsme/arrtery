@@ -299,6 +299,20 @@ export const SeriesNames = z.object({
 })
 export const FileNaming = z.object({ films: FilmNames, series: SeriesNames })
 export type FileNaming = z.infer<typeof FileNaming>
+export const CleanupPlan = z.object({
+  root: z.enum(['tv', 'films']),
+  path: z.string(),
+  revision: z.number().int().nonnegative(),
+  recycle: z.boolean(),
+  purge: z.boolean(),
+  days: z.number().int().min(1).max(3650),
+  pending: z.number(),
+  retained: z.number(),
+  scheduled: z.number(),
+  problem: z.string(),
+})
+export type CleanupPlan = z.infer<typeof CleanupPlan>
+export const Cleanup = z.object({ libraries: z.array(CleanupPlan) })
 
 export const Advanced = z.object({
   avoid: z.array(z.string()),
@@ -988,6 +1002,7 @@ export const ImportOmission = z.object({ kind: z.string(), reason: z.string(), n
 export type ImportOmission = z.infer<typeof ImportOmission>
 
 export const ImportPreview = z.object({
+  retention: z.object({ days: z.number().int().min(1).max(3650).nullable(), note: z.string() }).nullable(),
   ticket: z.string(),
   state: z.string(),
   message: z.string(),

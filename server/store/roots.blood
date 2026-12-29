@@ -24,6 +24,7 @@ pub fn set_roots(all: Vec<Root>, clean: bool, now: u64) needs { native.Db } fail
 fn end_others(mut tx: native.Tx, but: Vec<Root>, now: u64) needs { native.Db } fails { native.DbError } {
     for id in tx.column<str>(sql"SELECT id FROM root")? {
         if but.any({ r => r.id == id }) { continue }
+        disarm(mut tx, id)?
         forget_root(mut tx, id, now)?
         tx.run(sql"DELETE FROM root WHERE id = $id")?
         tx.run(sql"DELETE FROM unreadable_folder WHERE root = $id")?
@@ -35,6 +36,9 @@ fn set_root(mut tx: native.Tx, r: Root, clean: bool, now: u64) needs { native.Db
     tx.run(sql"INSERT INTO root(id, path, mark) VALUES (${r.id}, ${r.path}, ${r.mark}) ON CONFLICT(id) DO UPDATE SET path = excluded.path, mark = excluded.mark")?
     let .Some(w) = was else { return }
     if w.path == r.path && w.mark == r.mark { return }
+    disarm(mut tx, r.id)?
+    // Moving or replacing a root never transfers permission to remove media.
+    tx.run(sql"UPDATE root SET cleanup_rev = cleanup_rev + 1, recycle = 0, purge = 0 WHERE id = ${r.id}")?
     if r.mark != "" && r.mark == w.mark {
         tx.run(sql"UPDATE root SET known = path, away = '' WHERE id = ${r.id} AND known <> ''")?
         tx.run(sql"DELETE FROM unreadable_folder WHERE root = ${r.id}")?

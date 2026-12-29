@@ -64,6 +64,7 @@ class MockServer:
         self.quality = example("quality.json")
         self.languages = dict(example("languages.json"), subtitles=["en"]) if fresh else example("languages.json")
         self.advanced = example("advanced.json")
+        self.cleanup = example("cleanup.json")
         self.backups = example("backups.none.json" if fresh else "backups.json")
         self.updates = example("updates.json")
         self.people = example("requesters.json")["requesters"]
@@ -377,6 +378,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if way == "PUT":
                 w.naming = ask
             return self.json(w.naming)
+        if bits == ["cleanup"]:
+            if way == "PUT":
+                for library in w.cleanup["libraries"]:
+                    if library["root"] == ask["root"]:
+                        library.update(recycle=ask["recycle"], purge=ask["purge"], days=ask["days"],
+                                       revision=library["revision"] + 1, scheduled=0)
+            return self.json(w.cleanup)
         if bits == ["advanced"]:
             if way == "PUT":
                 w.advanced = ask

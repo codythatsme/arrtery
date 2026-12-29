@@ -15,6 +15,7 @@ namespace app
     omissions: Vec<ImportOmission> = []
     history: Option<HistoryPreview> = .None
     conflicts: u64 = 0
+    retention: Option<ImportRetention> = .None
 }
 @derive(std.Json) struct ImportProfile { id: u64, details: Vec<str> = [] }
 @derive(std.Json) struct ImportOmission { kind: str, reason: str, names: Vec<str> }
@@ -488,9 +489,10 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         return out
     }
     let kind = if s.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
+    out.preview.retention = .Some(s.retention())
     for root in s.read("rootfolder")? {
         let path = field_text(root, "path")
-        if !path.is_empty() && one_line(path) && path.len() <= 4096 { out.preview.roots.push(path) }
+        if !path.is_empty() && one_line(path) && path.len() <= 4096 && !path.contains("://") && !path.contains(s.key) && !out.preview.roots.contains(path) { out.preview.roots.push(path) }
     }
     let profiles = s.read("qualityprofile")?
     let titles = s.read(if kind == .Show { "series" } else { "movie" })?

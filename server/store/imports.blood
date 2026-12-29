@@ -26,6 +26,7 @@ pub struct ImportTitle {
     allowed: Vec<str>
     hold: str
 }
+pub struct ImportRetention { root: str, days: u64 }
 pub struct ImportConnection { part: str, name: str, settings: Map<str, str>, draft: bool = false }
 @derive(sql.Row) struct SavedLink { name: str, settings: str }
 
@@ -75,7 +76,7 @@ pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { nativ
 }
 
 /// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
-pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, activity: Vec<ImportedEvent> = [], names: ImportedNames = ImportedNames {}) -> Option<u64> needs { native.Db } fails { native.DbError } {
+pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, activity: Vec<ImportedEvent> = [], names: ImportedNames = ImportedNames {}, retention: Vec<ImportRetention> = []) -> Option<u64> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'setup' AND value = 'done'")? > 0 { return .None }
         for r in roots {
@@ -83,6 +84,13 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
         }
         set_within(mut tx, "only look", "yes")?
         let skipped = import_names(mut tx, names)?
+        for item in retention {
+            let included = false
+            for root in roots { if root.key == item.root { included = true } }
+            if !included || item.days == 0 || item.days > 3650 { continue }
+            // This saves a number only. A local choice, including an explicit off, always wins.
+            if tx.run(sql"UPDATE root SET days = ${item.days}, cleanup_rev = 1 WHERE id = ${item.root} AND cleanup_rev = 0 AND recycle = 0 AND purge = 0")?.changed == 0 { skipped += 1 }
+        }
         let ids: Vec<u64> = []
         for row in titles {
             let n = row.name

@@ -6,8 +6,8 @@ pub layer DbLibrary: core.Library needs { native.Db } {
     fn here(units: Vec<core.UnitId>) -> Vec<core.Arrived> fails { arrtery.Problem } { here_of(units) catch { t => fail t.problem() } }
     fn filings(download: core.DownloadId, payload: str) -> Vec<core.Filing> fails { arrtery.Problem } { filings_of(download, payload) catch { t => fail t.problem() } }
     fn begin(all: Vec<core.Filing>, instead: Vec<core.Filing>) -> () fails { arrtery.Problem } { begin_filings(all, instead) catch { t => fail t.problem() } }
-    fn finish(filing: core.Filing, stays: bool) -> bool fails { arrtery.Problem } { finish_filing(filing, stays) catch { t => fail t.problem() } }
-    fn is_welcome(download: core.DownloadId) -> bool fails { arrtery.Problem } { native.value<bool>(welcome(download, false)) catch { t => fail t.problem() } }
+    fn finish(filing: core.Filing) -> bool fails { arrtery.Problem } { finish_filing(filing) catch { t => fail t.problem() } }
+    fn is_welcome(download: core.DownloadId) -> bool fails { arrtery.Problem } { native.value<bool>(welcome(download)) catch { t => fail t.problem() } }
     fn knows(at: arrtery.Place) -> bool fails { arrtery.Problem } {
         native.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file WHERE root = ${at.root} AND path = ${at.path}) OR EXISTS (SELECT 1 FROM unmatched_folder_file WHERE root = ${at.root} AND path = ${at.path})") catch { t => fail t.problem() }
     }
@@ -32,14 +32,14 @@ fn FilingRow.filing(r: FilingRow) -> core.Filing fails { native.DbError } {
     core.Filing {
         download: core.DownloadId { n: r.download }, payload: r.payload.clone(), from: d.from.place(), to: to.clone(), bytes: d.bytes, may_move: d.may_move, file: if d.file is .Some(f) { .Some(f.file()) } else { .None },
         captions: if d.captions is .Some(c) { .Some(core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: 0 }, kind: track_of(c.kind), language: c.language.clone(), beside: .Some(to), for_sdh: c.for_sdh, foreign_only: c.foreign_only }) } else { .None },
-        of: d.of.clone(), over: d.over, replaces: d.replaces.map({ f => f.file() }), done: r.done, probe: if d.probe is .Some(p) { .Some(p.probe()) } else { .None },
+        of: d.of.clone(), replaces: d.replaces.map({ f => f.file() }), done: r.done, probe: if d.probe is .Some(p) { .Some(p.probe()) } else { .None },
     }
 }
 fn filing_doc(f: core.Filing) -> FilingDoc {
     FilingDoc {
         from: place_doc(f.from), bytes: f.bytes, may_move: f.may_move, file: if f.file is .Some(x) { .Some(file_doc(x)) } else { .None },
         captions: if f.captions is .Some(c) { .Some(TrackDoc { language: c.language.clone(), kind: track_word(c.kind), for_sdh: c.for_sdh, foreign_only: c.foreign_only, pictures: .None }) } else { .None },
-        of: f.of.clone(), over: f.over, replaces: f.replaces.map({ x => file_doc(x) }), probe: if f.probe is .Some(p) { .Some(probe_doc(p)) } else { .None },
+        of: f.of.clone(), replaces: f.replaces.map({ x => file_doc(x) }), probe: if f.probe is .Some(p) { .Some(probe_doc(p)) } else { .None },
     }
 }
 
@@ -149,20 +149,17 @@ pub fn gives_way(at: arrtery.Place) -> bool needs { native.Db } fails { native.D
     } }
     coming.is_empty()
 }
-/// `anyway`: also what nobody wants any more, as long as its title is there.
-fn welcome(download: core.DownloadId, anyway: bool) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM download o JOIN title t ON t.id = o.title WHERE o.id = ${download.n} AND t.removed IS NULL AND ($anyway OR NOT (o.stage IN ('leaving', 'closed') AND o.how IN ('cancelled', 'beaten'))))" }
-fn finish_filing(f: core.Filing, stays: bool) -> bool needs { native.Db } fails { native.DbError } {
+fn welcome(download: core.DownloadId) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM download o JOIN title t ON t.id = o.title WHERE o.id = ${download.n} AND t.removed IS NULL AND (NOT (o.stage IN ('leaving', 'closed') AND o.how IN ('cancelled', 'beaten'))))" }
+fn finish_filing(f: core.Filing) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         // Asked in the same step: between a look and this somebody may have taken the title out.
-        if !tx.value<bool>(welcome(f.download, stays))? { return false }
+        if !tx.value<bool>(welcome(f.download))? { return false }
         // With what it did replace in the end, for whoever tells people after we were stopped.
         let done = tx.run(sql"UPDATE filing SET done = 1, rest = ${std.json.encode(filing_doc(f))} WHERE download = ${f.download.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")?
         // Told twice, after we were stopped at a bad moment, it is still one file.
         if done.changed == 0 { return true }
-        for old in f.replaces { tx.run(sql"DELETE FROM file WHERE id = ${old.id.n} AND title = ${old.title.n}")? }
         // Media servers hear of it, whatever happens after this.
         let at = if f.file is .Some(x) { x.added } else { tx.value<u64>(sql"SELECT coalesce((SELECT added FROM file WHERE root = ${f.to.root} AND path = ${f.of}), 0)")? }
-        places_changed(mut tx, f.replaces.map({ x => x.place.clone() }), true, at)?
         places_changed(mut tx, [if f.file is .Some(_) { f.to.clone() } else { arrtery.Place { root: f.to.root.clone(), path: f.of.clone() } }], false, at)?
         if f.file is .Some(file) {
             // Whoever swept the root between the move and now may have met it already.
@@ -170,6 +167,7 @@ fn finish_filing(f: core.Filing, stays: bool) -> bool needs { native.Db } fails 
             tidy_unmatched_folders(mut tx)?
             tx.run(sql"DELETE FROM file WHERE root = ${f.to.root} AND path = ${f.to.path}")?
             let id = put_file(mut tx, core.File { place: f.to.clone(), ..file.clone() })?
+            for old in f.replaces { queue_replacement(mut tx, old, file, id)? }
             if f.probe is .Some(p) { put_inside(mut tx, id, f.bytes, p, file.added)? }
             keep_numbers(mut tx, file.title.n, f.to.path, file.units)?
             number_units(mut tx, file.title.n)?
@@ -188,7 +186,7 @@ fn finish_filing(f: core.Filing, stays: bool) -> bool needs { native.Db } fails 
 /// Adds a file with its units, and answers its number.
 fn put_file(mut tx: native.Tx, f: core.File) -> u64 needs { native.Db } fails { native.DbError } {
     let by: Option<u64> = if f.download is .Some(o) { .Some(o.n) } else { .None }
-    let id = tx.value<u64>(sql"INSERT INTO file(title, root, path, bytes, resolution, length_ms, credits_ms, post, crew, repack, brought_by, added) VALUES (${f.title.n}, ${f.place.root}, ${f.place.path}, ${f.bytes}, ${resolution_word(f.resolution)}, ${f.length_ms}, ${f.credits_ms}, ${f.post}, ${f.group}, ${f.repack}, $by, ${f.added}) RETURNING id")?
+    let id = tx.value<u64>(sql"INSERT INTO file(title, root, path, bytes, stamp, resolution, length_ms, credits_ms, post, crew, repack, brought_by, added) VALUES (${f.title.n}, ${f.place.root}, ${f.place.path}, ${f.bytes}, ${f.stamp}, ${resolution_word(f.resolution)}, ${f.length_ms}, ${f.credits_ms}, ${f.post}, ${f.group}, ${f.repack}, $by, ${f.added}) RETURNING id")?
     for i in 0..f.units.len() { tx.run(sql"INSERT INTO file_unit(file, at, unit) VALUES ($id, $i, ${f.units[i].n})")? }
     id
 }
