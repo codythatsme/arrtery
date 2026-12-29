@@ -36,8 +36,17 @@ int32_t ndk_private_dir(const char *path, int32_t create) {
 
 int32_t ndk_terminal(void) { return isatty(STDIN_FILENO) && isatty(STDERR_FILENO); }
 int32_t ndk_output(int32_t fd) {
+    if (fd < 3) return 0;
     int flags = fcntl(fd, F_GETFL);
-    return fd >= 3 && flags >= 0 && (flags & O_ACCMODE) != O_RDONLY && !isatty(fd);
+    struct stat out, standard;
+    if (flags < 0 || (flags & O_ACCMODE) == O_RDONLY || fstat(fd, &out)) return 0;
+    if (!S_ISFIFO(out.st_mode) && !S_ISSOCK(out.st_mode) && !owned(fd, 0)) return 0;
+    /* A shell redirection such as 3>&1 must not mix a key into a JSON answer. */
+    for (int i = 0; i < 3; i++) {
+        if (out.st_ino && !fstat(i, &standard) &&
+            out.st_dev == standard.st_dev && out.st_ino == standard.st_ino) return 0;
+    }
+    return 1;
 }
 
 static int64_t now_ms(void) {
@@ -136,18 +145,19 @@ static int send_all(int fd, const uint8_t *data, size_t n) {
     return 0;
 }
 
+static int reserved(int fd, const char *path) {
+    struct stat held, named;
+    return !fstat(fd, &held) && !lstat(path, &named) &&
+        held.st_dev == named.st_dev && held.st_ino == named.st_ino;
+}
+
 int32_t ndk_deliver(int32_t fd, const char *path, const uint8_t *data, size_t n) {
     if (fd < 3) return -1;
-    int rc = n ? send_all(fd, data, n) : -1;
-    if (*path) {
-        if (rc == 0 && fsync(fd)) rc = -1;
-        if (rc) {
-            struct stat held, named;
-            if (!fstat(fd, &held) && !lstat(path, &named) && held.st_dev == named.st_dev && held.st_ino == named.st_ino)
-                unlink(path);
-        }
-        if (close(fd)) rc = -1;
-    }
+    if (!*path) return n && ndk_output(fd) ? send_all(fd, data, n) : -1;
+    int rc = n && owned(fd, 0) && reserved(fd, path) ? send_all(fd, data, n) : -1;
+    if (!rc && (fsync(fd) || !reserved(fd, path))) rc = -1;
+    if (rc && reserved(fd, path)) unlink(path);
+    if (close(fd)) rc = -1;
     return rc;
 }
 

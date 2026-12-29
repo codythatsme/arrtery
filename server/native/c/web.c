@@ -383,7 +383,7 @@ typedef struct {
     uint8_t *body;
     size_t lines_len, size;
     int64_t until;
-    int with_body, stranger, ask_who, hop, redirects;
+    int with_body, stranger, ask_who, hop, redirects, changes;
     origin at;
     /* What runs now, or 0. */
     handles on;
@@ -459,7 +459,9 @@ static void begin_hop(request *r) {
     SET(CURLOPT_USERAGENT, "arrtery");
     SET(CURLOPT_HTTPHEADER, r->headers);
     /* One that is open already was opened for somebody else, who may have been allowed to. */
-    if (c->outsider) SET(CURLOPT_FRESH_CONNECT, 1L);
+    /* On a reused socket curl can resend even a POST after the peer closes
+       without an answer. The peer may already have applied that change. */
+    if (c->outsider || r->changes) SET(CURLOPT_FRESH_CONNECT, 1L);
     SET(CURLOPT_OPENSOCKETFUNCTION, nwb_on_socket);
     SET(CURLOPT_OPENSOCKETDATA, c);
     SET(CURLOPT_HEADERFUNCTION, on_head);
@@ -546,12 +548,13 @@ void nwb_free(uint64_t h) {
 /* Begins a request, to go on with until it is over, then to ask about and to free. 0 when memory ran out. */
 uint64_t nwb_begin(const char *method, const char *url, const uint8_t *lines, size_t lines_len, const uint8_t *body,
                    size_t size, int64_t wait_ms, uint64_t most, int32_t here_only, const char *trust, const char *pin,
-                   int32_t ask_who, int32_t redirects) {
+                   int32_t ask_who, int32_t redirects, int32_t changes) {
     nwb_start_once();
     request *r = calloc(1, sizeof *r);
     if (!r) return 0;
     call *c = &r->of;
     r->redirects = redirects;
+    r->changes = changes;
     c->here_only = here_only;
     c->head.most = HEAD_MOST;
     c->body.most = most;
