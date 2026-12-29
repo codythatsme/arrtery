@@ -61,3 +61,21 @@ test "command catalogue input is typed and closed at every depth" {
     let batch = with_input(match_call, std.bytes.of_str("{\"id\":1,\"all\":[{\"name\":\"film.mkv\",\"units\":[1]}]}"))?
     assert batch.num("id") == 1 && batch.get("all").len() == 1
 }
+
+test "command catalogue completions follow nested commands, choices and used flags offline" {
+    assert candidates([])?.contains("settings")
+    assert candidates(["--json","settings"])?.contains("quality")
+    assert candidates(["--server","https://media.example","settings","quality"])?.contains("set")
+    assert candidates(["titles","remove","4","--files"])? == ["keep","delete"]
+    assert candidates(["settings","advanced","set","--auto-replace"])? == ["true","false"]
+    assert candidates(["titles","add"])?.contains("film")
+    assert !candidates(["events"])?.contains("--json")
+    let after = candidates(["settings","quality","set","--films-size","best","--preview"])?
+    assert after.contains("--tv-size") && !after.contains("--input") && !after.contains("--confirm") && !after.contains("--films-size")
+    let suggested = completion(invoked(["completion","suggest","--","settings","quality","set","--json"])?)?
+    assert suggested.contains("--films-size") && !suggested.contains("--json")
+    for shell in ["bash","zsh","fish"] {
+        let lines = completion(invoked(["completion",shell.clone()])?)?
+        assert lines.any({ s => s.contains("arrtery completion suggest --") })
+    }
+}

@@ -1475,7 +1475,7 @@ Access    Owner session or API key, including read-only
   POSTER                    Poster ID, not a URL · Required
   --out FILE                Write a new file without overwriting an existing one · Required
 
-Example   arrtery titles poster 1 --out poster.jpg
+Example   arrtery titles poster 1 --out poster.webp
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -2775,6 +2775,25 @@ Access    Local operating-system user
 
 
 Example   arrtery version
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+```
+
+## completion
+
+```text
+arrtery completion SHELL [WORD…] [options]
+
+Print a shell completion script or list possible next words
+Access    Local operating-system user
+
+  SHELL                     bash, zsh, fish, suggest · Shell name, or suggest for a list · Required
+  WORD…                     For suggest, supply previous words after --
+Load this script in your shell. Suggestions use offline help and never query your server.
+
+Example   arrtery completion bash
 
 Common options
   --json                    Emit one JSON result and never prompt

@@ -562,7 +562,7 @@ command('titles show', 'GET titles/:id', 'Show a library title or one section', 
 command('titles poster', 'GET posters/:id', 'Save a poster from its local image path', {
   args: [arg(text('poster', 'Poster ID, not a URL'))],
   options: [arg(file)],
-  example: '1 --out poster.jpg',
+  example: '1 --out poster.webp',
 })
 command('titles add', 'POST titles', 'Add a title by catalogue identity', {
   args: identity,
@@ -858,6 +858,14 @@ machine('serve', 'Start the server in the foreground', {
   example: '--only-look',
 })
 machine('version', 'Show this executable’s version and build information')
+machine('completion', 'Print a shell completion script or list possible next words', {
+  args: [
+    control(arg(pick('shell', ['bash', 'zsh', 'fish', 'suggest'], 'Shell name, or suggest for a list'))),
+    control(repeat(text('word', 'For suggest, supply previous words after --'))),
+  ],
+  example: 'bash',
+  notes: 'Load this script in your shell. Suggestions use offline help and never query your server.',
+})
 machine('check', 'Inspect the local installation', {
   options: [home, port, flag('alive', 'Only check that the server responds')],
 })
