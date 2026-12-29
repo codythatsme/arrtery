@@ -728,7 +728,7 @@ async function naming({ page, goto, see, shoot, button, api, loc }, prefix) {
   await shoot(prefix + '-film-names', { fullPage: true })
   await loc('tab', 'TV shows').click()
   await page.getByLabel('Season folder').selectOption('short')
-  await loc('switch', 'Use a Specials folder for season 0').click()
+  await loc('switch', 'Put season 0 in Specials').click()
   await page.getByLabel('Multiple episodes').selectOption('repeat')
   await page.getByLabel('Start episode names with').selectOption('none')
   await see('Harbour Lights (2021)/S01/S01E02E03 - Low Water + The Beacon.mkv')
@@ -764,6 +764,40 @@ async function namingImport({ page, create, fill, button, see, shoot, confirm, a
   await see(/Import complete/)
   assert.equal((await api('naming')).series.season, 'short')
 }
+async function reviewLibrarySettings({ goto, page, loc, button, fill, see, shoot }, prefix) {
+  await goto('settings/connections')
+  await button('Add destination')
+  const dialog = page.getByRole('dialog')
+  const preset = loc('combobox', /Event preset/, dialog)
+  const requests = loc('combobox', /New requests/, dialog)
+  assert.equal(await requests.inputValue(), 'request.pending')
+  await preset.selectOption('request.ready')
+  assert.equal(await requests.inputValue(), '')
+  await dialog.getByText(/Requests ·/).click()
+  await dialog.getByLabel('Ready to watch').uncheck()
+  await see('Choose at least one event.')
+  assert.ok(await loc('button', 'Send test message', dialog).isDisabled())
+  await requests.selectOption('request.created')
+  assert.equal(await preset.inputValue(), '')
+  await preset.selectOption({ label: 'Problems only' })
+  assert.equal(await requests.inputValue(), '')
+  await loc('combobox', /Service/, dialog).selectOption('other')
+  await see('JSON template')
+  await shoot(prefix + '-notification-events')
+  await page.keyboard.press('Escape')
+  await goto('settings/cleanup')
+  const purge = loc('switch', 'Permanently delete new bin entries')
+  assert.equal(await purge.getAttribute('aria-checked'), 'false')
+  await purge.click()
+  await fill('Days to keep videos', '0')
+  await see('Enter a whole number from 1 to 3650.')
+  assert.ok(await loc('button', 'Save TV settings').isDisabled())
+  await fill('Days to keep videos', '14')
+  await see(/Deletion is permanent/)
+  assert.ok(await loc('button', 'Save TV settings').isEnabled())
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await shoot(prefix + '-removed-videos', { fullPage: true })
+}
 async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, prefix) {
   await goto('title/14')
   await button('Choose release')
@@ -771,7 +805,7 @@ async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, p
   assert.equal(await page.getByRole('dialog').count(), 1)
   await fill('Reason (optional)', 'Commentary only')
   await shoot(prefix + '-confirm-block')
-  await button('Confirm block')
+  await button('Block this release')
   await see('Commentary only')
   await shoot(prefix + '-blocked-offer')
   await goto('settings/blocklist')
@@ -784,7 +818,7 @@ async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, p
   await goto('activity')
   await page.getByRole('tab', { name: 'Downloads' }).click()
   await button('Cancel download')
-  await see('Cancel this download and block this release. Stop searching for a replacement.')
+  await see('Block this release and stop searching for a replacement.')
   await shoot(prefix + '-cancel-release')
 }
 
@@ -815,11 +849,25 @@ async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await create()
   await shoot('setup-folders')
   await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+  assert.ok(await loc('button', 'Read preview').isDisabled())
   await fill('Server address', 'http://media.example')
   await fill('Source API key', 'example')
   await page.getByLabel(/Preview activity history/).check()
   await button('Read preview')
   await see('Sonarr preview')
+  assert.ok(await page.getByLabel('Server address').isHidden())
+  await page.getByText('Preview another app').click()
+  await loc('combobox', /Source app/).selectOption('prowlarr')
+  assert.equal(await page.getByLabel(/Preview activity history/).count(), 0)
+  await fill('Server address', 'http://media.example')
+  await fill('Source API key', 'example')
+  await button('Read preview')
+  await see('Prowlarr preview')
+  await page.getByLabel(/Example Index ·/).check()
+  await see('Site API key')
+  assert.equal(await page.getByLabel(/Original folder/).count(), 1)
+  await page.getByRole('button', { name: 'Discard', exact: true }).last().click()
+  await page.getByText('Prowlarr preview').waitFor({ state: 'hidden' })
   assert.equal(await page.getByLabel('Import activity from all folders').isChecked(), false)
   await page.getByLabel('Import activity from all folders').check()
   await page.getByText(/Harbour Lights ·/).click()
@@ -931,8 +979,10 @@ try {
           'activity',
           'naming',
           'blocklist',
+          'library-settings',
         ]) {
       if (
+        name === 'library-settings' ||
         name === 'blocklist' ||
         name === 'naming' ||
         name === 'activity' ||
@@ -944,6 +994,7 @@ try {
           design: reviewDesign,
           screens: review,
           seasons,
+          'library-settings': reviewLibrarySettings,
           blocklist: reviewBlocks,
           naming,
           activity: reviewActivity,
