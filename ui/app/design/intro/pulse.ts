@@ -12,6 +12,7 @@ import {
   mix,
   out,
   picture,
+  play,
   tau,
   type Frame,
   type Scene,
@@ -23,9 +24,9 @@ export const duration = 9.6
 // Pull through the lit fibres into a single title. The other films fly
 // past the camera and the heartbeat draws the one in front down to a point.
 function feature({ c, w, h, time: t }: Frame, posters: HTMLImageElement) {
-  const open = out(4.08, 4.77, t)
+  const open = out(4.08, 4.689, t)
   const spiral = ease(4.23, 5.9, t)
-  const collapse = ease(5.57, 6.19, t)
+  const collapse = ease(5.838, 6.223, t)
   const energy = ease(4.03, 5.1, t) * (1 - collapse)
   const span = Math.hypot(w, h)
   const size = Math.min(h * 0.522, w * 0.616) * (open + 0.12 * spiral) * (1 - collapse)
@@ -62,9 +63,9 @@ function feature({ c, w, h, time: t }: Frame, posters: HTMLImageElement) {
     c.scale(open, 1)
     c.rotate((1 - open) * -0.4)
     poster(c, posters, 0, size, '#ff5c51')
-    const ready = ease(4.62, 4.94, t)
+    const ready = ease(4.416, 4.716, t) * (1 - ease(5.759, 6.02, t))
     if (ready > 0) {
-      const n = Math.max(14, s * 0.022)
+      const n = Math.max(14, s * 0.024)
       c.translate(0, size / 2 + n * (2.2 + 0.4 * (1 - ready)))
       c.scale(ready, ready)
       c.beginPath()
@@ -88,7 +89,7 @@ function feature({ c, w, h, time: t }: Frame, posters: HTMLImageElement) {
 
 // The converging posters leave one point of light. It becomes the aperture
 // in the closing title on the downbeat.
-function reveal({ c, w, h, time: t }: Frame) {
+function reveal({ c, w, h, time: t }: Frame, ruby: HTMLImageElement) {
   const show = out(6.83, 7.63, t)
   const world = Math.hypot(w, h)
   const aperture = 1 - ease(5.29, 6.18, t)
@@ -99,7 +100,7 @@ function reveal({ c, w, h, time: t }: Frame) {
   c.save()
   c.translate(w / 2, h / 2)
   c.globalCompositeOperation = 'lighter'
-  const energy = ease(5.74, 6.05, t) * (1 - ease(7.12, 7.68, t))
+  const energy = ease(5.956, 6.149, t) * (1 - ease(7.12, 7.68, t))
   const white = close ** 7
   c.globalAlpha = energy
   if (energy > 0) {
@@ -131,14 +132,26 @@ function reveal({ c, w, h, time: t }: Frame) {
     c.globalAlpha = show
     c.globalCompositeOperation = 'source-over'
     c.scale(scale * mix(0.56, 1, show), scale * mix(0.56, 1, show))
-    lettering(c, 'arrtery', 0, -size * 0.17, size, '#ffffff', 735, -0.078)
+    const icon = size * 0.83
+    const rise = out(6.84, 7.435, t)
+    c.save()
+    c.translate(0, -size * 1.046 * rise)
+    c.rotate((rise - 1) * 0.42)
+    c.drawImage(ruby, -icon / 2, -icon / 2, icon, icon)
+    c.scale(icon / 64, icon / 64)
+    c.translate(-32, -32)
+    c.fillStyle = '#ffffff'
+    c.fill(play)
+    c.restore()
+    c.globalAlpha = ease(7.022, 7.38, t)
+    lettering(c, 'arrtery', 0, size * 0.043, size, '#ffffff', 735, -0.078)
     const tagline = ease(7.27, 7.77, t)
     c.globalAlpha = tagline
     lettering(
       c,
       'From watchlist to living room.',
       0,
-      size * (0.67 + 0.095 * (1 - tagline)),
+      size * (0.846 + 0.095 * (1 - tagline)),
       Math.max(15, size * 0.174),
       '#fff5f6',
       470,
@@ -161,8 +174,8 @@ export async function prepare(): Promise<Scene> {
       if (t > 1.37 && t <= 5.57) current(f, posters)
       if (t > 1.55) burst(c, w, h, t - 1.55)
       if (t < 4.35) glass(f, empty, ruby)
-      if (t > 4.08 && t < 6.2) feature(f, posters)
-      if (t > 5.74) reveal(f)
+      if (t > 4.08 && t < 6.224) feature(f, posters)
+      if (t > 5.74) reveal(f, ruby)
       if (t > 6.83) burst(c, w, h, (t - 6.83) * 0.84)
     },
   }

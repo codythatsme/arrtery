@@ -37,7 +37,8 @@ export function current({ c, w, h, time: t, x, y }: Frame, posters: HTMLImageEle
   for (const [index, stop] of stops.entries()) {
     const side = index < 3 ? -1 : 1
     const lane = (index % 3) - 1
-    const start = 1.4 + ((index * 7) % 5) * 0.073
+    // Search → download → library. The players answer on the next beat.
+    const start = [2.07, 1.92, 2.145, 1.74, 1.568, 1.396][index]!
     const front = out(start, start + 1.8, t)
     if (front <= 0) continue
     const drift = Math.sin(t * 1.2 + index) * 0.021
@@ -98,15 +99,36 @@ export function current({ c, w, h, time: t, x, y }: Frame, posters: HTMLImageEle
       c.stroke()
       c.lineWidth = 0.85 * unit
     }
-    const lit = out(start + 0.3, start + 0.91, t)
+    const arrival = start + 0.31
+    const lit = out(arrival, arrival + 0.534, t)
+    const answer = 3.022 + (start - 1.396) * 0.592
+    // Each newly stocked title sends a pulse home on its own filament.
+    const send = fraction(start, arrival, t)
+    const receive = fraction(answer, answer + 0.643, t)
+    if (send < 1 || (receive > 0 && receive < 1)) {
+      const progress = send < 1 ? send : 1 - receive ** 1.65
+      const [ax, ay] = at(progress)
+      const [bx, by] = at(Math.max(0, progress - (send < 1 ? 0.12 : -0.118)))
+      c.globalAlpha = alpha
+      halo(c, ax, ay, short * 0.123, stop.color + 'cc')
+      halo(c, ax, ay, short * 0.039, stop.color)
+      c.strokeStyle = stop.color + 'a8'
+      c.lineCap = 'round'
+      c.lineWidth = 3.9 * unit
+      c.beginPath()
+      c.moveTo(ax, ay)
+      c.lineTo(bx, by)
+      c.stroke()
+      disc(c, ax, ay, short * 0.0055, '#ffeacc')
+    }
     if (lit === 0) continue
     const flash = (1 - lit) * lit * 4
-    const r = short * (vertical ? 0.06 : 0.048) * lit
+    const r = short * (vertical ? 0.063 : 0.049) * lit
     c.save()
     c.translate(dx, dy)
     if (vertical) c.rotate(-Math.PI / 2)
     c.rotate(-spin * 0.54)
-    const flip = ease(3.07 + 0.082 * index, 3.53 + 0.082 * index, t)
+    const flip = ease(answer, answer + 0.449, t)
     c.save()
     c.scale(1 - flip, 1 - flip)
     halo(c, 0, 0, r * (4 + flash), stop.color + '82')
@@ -204,6 +226,10 @@ export function atmosphere({ c, w, h, time, idle, x, y }: Frame) {
     halo(c, -0.25 * w, 0, L * 0.53, '#d400325f')
     halo(c, 0.31 * w, -h * 0.04, L * 0.46, '#151ddb60')
     halo(c, 0, s * 0.28, s * 0.69, '#e0002431')
+  }
+  if (close === 1) {
+    c.restore()
+    return
   }
   // Glints and dust move in depth. The perspective speeds up as the lens opens.
   const clock = idle * 0.012 + t * 0.009 + open * 0.07 * t + 1.7 * rush
