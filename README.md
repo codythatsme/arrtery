@@ -50,6 +50,19 @@ or with Docker, from [an example](docker/compose.yaml) that has a media server i
 - [https](docs/https.md): for phones, and from outside
 - [Backups](docs/backup.md): made by themselves, every day
 
+## Use the command line
+
+The installer includes the server and client in one executable. Run `arrtery serve` to start the server, or point the client at a running installation with `--server URL`. In Docker use `docker exec arrtery arrtery status --json`.
+
+```sh
+arrtery status --json
+arrtery help --search subtitles
+arrtery settings quality set --help --json
+arrtery settings quality set --films-resolution 4k --preview --json
+```
+
+A signed-in owner or a full-access key can inspect and edit settings. [Start here](docs/cli.md) for login, reviews, and scripting. The [command reference](docs/cli-reference.md) lists every action.
+
 ## Try it without connecting anything
 
 You need Python 3.11 or newer and Node 22.18 or newer. `./dev setup` says what else is missing.
