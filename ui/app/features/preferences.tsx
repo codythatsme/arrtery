@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Folder, ArrowUp } from 'lucide-react'
+import { Folder, ArrowUp } from '../design/icons'
 import { useRead, useWrite, useDebounced, useAction, send } from '../api/client'
 import type { Folders, Quality, Languages, Advanced, Address, Backups, DryRun } from '../api/schema'
 import {

@@ -1,8 +1,9 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useRead, usePages, useWrite, useAction, send } from '../api/client'
 import type { UntrackedDownload, Download, Found } from '../api/schema'
 import {
+  Link,
   Page,
   Stack,
   Row,

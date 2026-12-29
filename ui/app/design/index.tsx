@@ -9,6 +9,12 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { clsx } from 'clsx'
 import { Check, ChevronDown, CircleAlert, Clapperboard, LoaderCircle, X, type LucideIcon } from 'lucide-react'
 import mark from '../../../assets/icon.svg?url'
+import { createLink } from '@tanstack/react-router'
+
+function Anchor(props: ComponentProps<'a'>) {
+  return <a {...props} />
+}
+export const Link = createLink(Anchor)
 
 type Content = { children?: ReactNode }
 type Tone = 'brand' | 'success' | 'warning' | 'muted' | 'danger' | 'blue'
