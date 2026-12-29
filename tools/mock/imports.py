@@ -49,6 +49,14 @@ class SetupSource:
             return as_json(dict(page=page, pageSize=200, totalRecords=206, records=rows))
         if path == "api/v3/rootfolder":
             return as_json([dict(path=root)])
+        if path == "api/v3/config/naming":
+            if app == "radarr":
+                return as_json(dict(renameMovies=True, movieFolderFormat="{Movie CleanTitle} ({Release Year}) {tmdb-{TmdbId}}",
+                                    standardMovieFormat="{Movie Title} ({Release Year})"))
+            return as_json(dict(renameEpisodes=True, seriesFolderFormat="{Series Title}",
+                                standardEpisodeFormat="{Series Title} - S{season:00}E{episode:00} - {Episode Title}",
+                                seasonFolderFormat="S{season:00}", specialsFolderFormat="Specials",
+                                dailyEpisodeFormat="{Series Title} {Air-Date}", multiEpisodeStyle=3))
         if path == "api/v3/tag":
             return as_json([dict(id=1, label="Rainy days" if app == "sonarr" else "Weekend"),
                             dict(id=2, label="Family" if app == "sonarr" else "family"),

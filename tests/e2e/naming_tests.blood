@@ -1,0 +1,50 @@
+namespace tests
+
+test "file naming validates settings, files a new film and leaves existing files in place" { provide { TestEnv.Set } {
+    fetching()
+    let defaults = get("/api/naming")
+    if defaults != example("naming.json", []) { wrong("File name defaults differ from the API examples") }
+    let settings = defaults.with("{films: {folder: title, year: false, resolution: false, separator: dash}}")
+    let bad = settings.encode().replace("\"dash\"", "\"../other\"")
+    let _ = refused(400, "PUT", "/api/naming", bad)
+    let _ = refused(400, "PUT", "/api/naming", "{}")
+    if get("/api/naming") != defaults { wrong("Invalid separator changed naming") }
+    if put("/api/naming", settings.encode()) != settings { wrong("Cannot save file names") }
+    let incomplete = settings.with("{series: {folder: year}}")
+    let _ = refused(400, "PUT", "/api/naming", incomplete.encode())
+    Server.restart()
+    if get("/api/naming") != settings { wrong("Restart lost file names") }
+    let _ = ready(ask_for("copperwing"), "")
+    finished_downloads()
+    if on_disk(films()) != ["Copperwing/Copperwing.mkv"] { wrong("Film did not follow the saved folder and file choices") }
+    let _ = put("/api/naming", defaults.encode())
+    let _ = look_again()
+    if on_disk(films()) != ["Copperwing/Copperwing.mkv"] { wrong("Changing naming moved an existing film") }
+    no_strangers()
+} }
+
+test "file naming imports are optional, private, independent and protected by dry run" { provide { TestEnv.Set } {
+    owned()
+    let defaults = get("/api/naming")
+    let tv = read_setup_preview("sonarr")
+    let film = read_setup_preview("radarr")
+    if tv.text("naming/series/season") != "short" || !tv.is("naming/series/specials") || film.text("naming/films/folder") != "tmdb" { wrong("Preview lost naming settings") }
+    if get("/api/naming") != defaults || tv.encode().contains("season:00") || film.encode().contains("Movie CleanTitle") { wrong("Preview leaked formats or changed names") }
+    let a = import_choice(tv, "", "[]").replace("naming: false", "naming: true")
+    let b = import_choice(film, "", "[]").replace("naming: false", "naming: true")
+    let choose = "{action: apply, choices: [$a, $b]}"
+    let _ = refused(400, "POST", IMPORT_PATH, choose)
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [$a, $a]}")
+    let _ = post(IMPORT_PATH, choose)
+    Server.restart()
+    let names = get("/api/naming")
+    if names.at("series") != tv.at("naming/series") || names.at("films") != film.at("naming/films") { wrong("Naming transfer differed from the preview") }
+    if !get("/api/dry-run").is("only") || !titles("").is_empty() || !connected().is_empty() { wrong("Naming-only import changed library or connections") }
+    let _ = put("/api/naming", defaults.encode())
+    let again = read_setup_preview("radarr")
+    let choice = import_choice(again, "", "[]").replace("naming: false", "naming: true")
+    if post(IMPORT_PATH, "{action: apply, choices: [$choice]}").num("conflicts") != 1 || get("/api/naming") != defaults { wrong("Import replaced a local naming choice") }
+    for r in asked("setup-source", "") { if r.text("method") != "GET" { wrong("Naming import wrote to the source") } }
+    no_strangers()
+} }

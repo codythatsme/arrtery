@@ -280,6 +280,26 @@ export const Outlook = z.object({
 })
 export type Outlook = z.infer<typeof Outlook>
 
+const separator = z.enum(['dash', 'space', 'dot'])
+export const FilmNames = z.object({
+  folder: z.enum(['title', 'year', 'tmdb', 'imdb']),
+  year: z.boolean(),
+  resolution: z.boolean(),
+  separator,
+})
+export const SeriesNames = z.object({
+  folder: z.enum(['title', 'year', 'tvdb', 'imdb']),
+  season: z.enum(['padded', 'plain', 'short', 'number', 'none']),
+  specials: z.boolean(),
+  prefix: z.enum(['year', 'title', 'none']),
+  episode_title: z.boolean(),
+  resolution: z.boolean(),
+  separator,
+  multi: z.enum(['range', 'repeat']),
+})
+export const FileNaming = z.object({ films: FilmNames, series: SeriesNames })
+export type FileNaming = z.infer<typeof FileNaming>
+
 export const Advanced = z.object({
   avoid: z.array(z.string()),
   prefer: z.array(z.string()),
@@ -975,6 +995,14 @@ export const ImportPreview = z.object({
   roots: z.array(z.string()),
   titles: z.array(ImportSummary),
   profiles: z.array(ImportProfile),
+  naming: z
+    .object({
+      films: FilmNames.nullable(),
+      series: SeriesNames.nullable(),
+      included: z.array(z.string()),
+      notes: z.array(z.string()),
+    })
+    .nullable(),
   links: z.array(ImportLink),
   notifications: z.array(ImportNotification),
   omissions: z.array(ImportOmission),

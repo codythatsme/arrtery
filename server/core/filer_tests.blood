@@ -9,6 +9,7 @@ struct House {
     tracks: Vec<Track> = []
     filings: Vec<Filing> = []
     title: Title
+    naming: FileNaming = FileNaming {}
     units: Vec<Unit>
     needed: Vec<UnitId> = []
     probe: Probe = Probe { length_ms: 2_580_000, width: 1920, height: 1080 }
@@ -178,7 +179,7 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
     fn room(title: TitleId) -> TitleFiles {
         std.sync.Shared.with_mutex(s) { mut h => {
             let root = if h.title.name.kind == .Film { "films" } else { "tv" }
-            TitleFiles { title: h.title.clone(), units: h.units.clone(), files: h.films.clone(), needed: h.needed.clone(), home: home_for(h.title, root, "", []), measured: h.measured.clone(), again: h.again.clone() }
+            TitleFiles { title: h.title.clone(), units: h.units.clone(), files: h.films.clone(), needed: h.needed.clone(), naming: h.naming.clone(), home: home_for(h.title, root, "", [], h.naming), measured: h.measured.clone(), again: h.again.clone() }
         } }
     }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> { std.sync.Shared.with_mutex(s) { mut h => {
@@ -972,4 +973,22 @@ test "what was only written down is thought through again: somebody may have bro
     assert h.take(o, "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(103)]
     assert h.at_root("tv") == ["Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E03 - Part 3.mkv", "Harbour Lights/S01E02.mkv"]
     assert h.filings.len() == 1 && h.filings[0].done
+}
+
+test "file naming follows a collision with subtitles and matching artwork and notes" {
+    let h = a_house()
+    h.naming.series = SeriesNames { folder: "title", season: "none", prefix: "none", episode_title: false }
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    h.put("done", "job/H.S01E01.en.forced.sdh.srt", 4)
+    h.put("done", "job/H.S01E01.nfo", 5)
+    h.put("done", "job/H.S01E01-thumb.jpg", 6)
+    h.put("done", "job/H.S01E02.nfo", 7)
+    h.put("done", "job/extra/H.S01E01.nfo", 8)
+    h.put("done", "job/H.S01E01.exe", 9)
+    h.guest = .Some(Thing { at: place("tv", "Harbour Lights/S01E01.mkv"), bytes: 66, holds: 3 })
+    let o = a_download([u(101)])
+    assert h.take(o, "job", place("done", "job"), true, .None) is .Took { .. }
+    assert h.at_root("tv") == ["Harbour Lights/S01E01 (2)-thumb.jpg", "Harbour Lights/S01E01 (2).en.forced.sdh.srt", "Harbour Lights/S01E01 (2).mkv", "Harbour Lights/S01E01 (2).nfo", "Harbour Lights/S01E01.mkv"]
+    assert h.at_root("done") == ["job/H.S01E01.exe", "job/H.S01E02.nfo", "job/extra/H.S01E01.nfo"]
+    assert h.tracks.len() == 1 && h.tracks[0].file == h.films[0].id
 }

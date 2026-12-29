@@ -9,6 +9,7 @@ namespace app
     roots: Vec<str> = []
     titles: Vec<ImportSummary> = []
     profiles: Vec<ImportProfile> = []
+    naming: Option<NamingPreview> = .None
     links: Vec<ImportLink> = []
     notifications: Vec<ImportNotification> = []
     omissions: Vec<ImportOmission> = []
@@ -515,5 +516,8 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
     out.clients(s.read("downloadclient")?, s.key)
     if (try s.read("notification")) is .Ok(entries) { out.notifications_from(entries, s.key) }
     else { out.skip("notification", "Could not read notifications (1 MiB limit)", "Notifications") }
+    // One optional settings read for the whole library. A failed lookup must leave other choices available.
+    let config = if (try s.get("config/naming", 65_536)) is .Ok(r) { r.body.clone() } else { [] }
+    out.preview.naming = .Some(read_naming(kind, config, titles))
     out
 }

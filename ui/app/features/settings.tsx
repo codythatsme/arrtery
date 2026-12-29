@@ -1,3 +1,4 @@
+import { NamingForm } from './naming'
 import { TagSettings } from './tags'
 import { Connections } from './connections'
 import {
@@ -18,6 +19,7 @@ import {
   SlidersHorizontal,
   Subtitles,
   Tags,
+  FilePenLine,
   FileVideo,
   Globe,
   HardDrive,
@@ -47,6 +49,7 @@ export function DryRun() {
 export const settings = {
   Library: [
     ['folders', 'Library folders', Folder, FoldersForm],
+    ['naming', 'File names', FilePenLine, NamingForm],
     ['tags', 'Tags', Tags, TagSettings],
     ['quality', 'Video quality', FileVideo, QualityForm],
     ['languages', 'Audio and subtitles', Subtitles, LanguageForm],

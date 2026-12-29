@@ -52,10 +52,10 @@ pub struct Filing {
     to: arrtery.Place
     bytes: u64
     may_move: bool
-    file: Option<File> = .None            // the record it will have. `.None`: these are subtitles
+    file: Option<File> = .None            // the record it will have. `.None`: a sidecar
     captions: Option<Track> = .None       // `beside` is `to`; `file` is filled in when their video has its number
     probe: Option<Probe> = .None          // what opening it showed, so that nobody has to again
-    of: str = ""                          // for subtitles: the path of the video they go with
+    of: str = ""                          // for sidecars: the path of the video they go with
     over: bool = false                    // the file it replaces is there already, and may be written over
     replaces: Vec<File> = []              // records that end when this one begins
     done: bool = false
@@ -68,6 +68,7 @@ pub struct TitleFiles {
     files: Vec<File>
     needed: Vec<UnitId>                   // units that would be welcome, besides those of the download
     home: arrtery.Place
+    naming: FileNaming = FileNaming {}
     measured: Vec<Measured> = []          // copies of it that were refused for how long they run, or for less than what is here
     again: Vec<UnitId> = []               // these are here, and the owner wants another copy of them
     sound: str = ""                       // the language people here want to hear. Empty: the one it was made in
@@ -180,7 +181,7 @@ fn think_again(mut begun: Vec<Filing>) needs { Disk, Library } fails { arrtery.P
     for f in begun {
         if f.done || f.file is .None || Disk.stat(f.from)? is .None || Disk.stat(f.to)? is .Some(_) { continue }
         gone.push(f.clone())
-        for c in begun { if !c.done && c.captions.is_some() && c.of == f.to.path && Disk.stat(c.from)? is .Some(_) { gone.push(c.clone()) } }
+        for c in begun { if !c.done && c.of == f.to.path && Disk.stat(c.from)? is .Some(_) { gone.push(c.clone()) } }
     }
     if gone.is_empty() { return }
     Library.begin([], gone)?
@@ -285,9 +286,38 @@ fn plan_filing(o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place
         let bytes = if seen.find({ e => e.path == c.path }) is .Some(e) { e.bytes } else { 0 }
         all.push(Filing { download: o.id, payload: name.clone(), from: inside(at, c.path), to, bytes, may_move, captions: .Some(track), of: v.to.path.clone() })
     }
+    if !is_single(seen) { plan_sidecars(mut all, at, pieces)? }
     if all.len() > 0 { Library.begin(all, [])? }
     all
 }
+/// Only small, unambiguous companions in the same directory as the original video. The tail is from a
+/// closed list. Neither a download's other papers nor a similarly named video's artwork belongs here.
+fn plan_sidecars(mut all: Vec<Filing>, at: arrtery.Place, pieces: Vec<Piece>) needs { Disk } fails { arrtery.Problem } {
+    let videos: Map<str, u64> = Map.new()
+    for p in pieces {
+        if !is_video(p.path) { continue }
+        let stem = without_ending(p.path)
+        videos.insert(stem.clone(), (videos.get_cloned(stem) ?? 0) + 1)
+    }
+    for p in pieces {
+        let e = ending(p.path)
+        if !(e is "nfo" | "jpg" | "jpeg" | "png" | "webp") || p.bytes == 0 || p.bytes > 16_777_216 { continue }
+        let base = without_ending(p.path)
+        for tag in ["", "-thumb", "-poster", "-fanart"] {
+            if !base.ends_with(tag) || (e == "nfo" && tag != "") { continue }
+            let stem = arrtery.cut(base, 0, base.len() - tag.len())
+            if !videos.contains(stem) { continue }
+            if videos.get_cloned(stem) != .Some(1) { break }
+            let source = inside(at, stem)
+            let .Some(v) = all.find({ f => f.file.is_some() && without_ending(f.from.path) == source.path }) else { break }
+            let to = arrtery.Place { root: v.to.root.clone(), path: "${without_ending(v.to.path)}$tag.$e" }
+            if all.any({ f => same_place(f.to, to) }) || Disk.stat(to)? is .Some(_) { break }
+            all.push(Filing { download: v.download, payload: v.payload.clone(), from: inside(at, p.path), to, bytes: p.bytes, may_move: v.may_move, of: v.to.path.clone() })
+            break
+        }
+    }
+}
+
 /// Another program may have given the folder of this title another name since it was gone through last. Then nothing is put into
 /// a new one that has the old name, or the title lies in two from then on. The next look finds out where it went. When its files
 /// were missed by one already they are gone, and the folder is made again.
@@ -377,10 +407,13 @@ fn inside(at: arrtery.Place, path: str) -> arrtery.Place {
 /// The first name nobody else has. The place of the file it replaces is as good as free, while that is what is there.
 fn free_place(room: TitleFiles, others: Vec<Filing>, units: Vec<Unit>, resolution: Option<Resolution>, e: str, replaces: Vec<File>) -> (arrtery.Place, bool) needs { Disk } fails { arrtery.Problem } {
     let folder = room.home.path.clone()
-    if room.title.name.kind == .Show && units.len() > 0 { folder = season_folder(folder, units[0].season() ?? 0, room.files.filter({ f => f.place.root == room.home.root && !f.suspect() }), room.units) }
+    if room.title.name.kind == .Show && units.len() > 0 { folder = season_folder(folder, units[0].season() ?? 0, room.files.filter({ f => f.place.root == room.home.root && !f.suspect() }), room.units, room.naming.series) }
     for n in 1u64..=99 {
-        let to = arrtery.Place { root: room.home.root.clone(), path: "$folder/${stem_for(room.title, units, resolution, n)}.$e" }
-        if others.any({ f => same_place(f.to, to) }) { continue }
+        let to = arrtery.Place { root: room.home.root.clone(), path: "$folder/${stem_for(room.title, units, resolution, n, room.naming)}.$e" }
+        // Players pair subtitles and artwork by stem, even across different video extensions.
+        let key = std.text.lower(nfc(without_ending(to.path)))
+        if others.any({ f => f.file.is_some() && f.to.root == to.root && std.text.lower(nfc(without_ending(f.to.path))) == key }) { continue }
+        if room.files.any({ f => f.place.root == to.root && !f.suspect() && !same_place(f.place, to) && std.text.lower(nfc(without_ending(f.place.path))) == key && !replaces.any({ r => r.id == f.id }) }) { continue }
         let .Some(there) = Disk.stat(to)? else { return (to, false) }
         if replaces.any({ f => is_that(f, to, there) }) { return (to, true) }
     }
@@ -405,8 +438,8 @@ fn carry_out(mut all: Vec<Filing>, mut h: FilingResult) -> bool needs { Disk, Li
     let lost: Vec<str> = []
     for i in 0..all.len() {
         if !all[i].done {
-            // Subtitles for a video that never came have nowhere to go.
-            let bereft = all[i].captions.is_some() && lost.contains(all[i].of)
+            // Sidecars for a video that never came have nowhere to go.
+            let bereft = !all[i].of.is_empty() && lost.contains(all[i].of)
             if bereft || !settle_in(mut all, i, mut h.gone)? {
                 Library.give_up(all[i])?
                 lost.push(all[i].to.path.clone())
@@ -425,12 +458,16 @@ fn settle_in(mut all: Vec<Filing>, i: u64, mut gone: Vec<str>) -> bool needs { D
         match carry(all[i], mut gone)? {
             .Here => { return true }
             .Gone => { return false }
-            .Taken => elsewhere(mut all, i)?
+            .Taken => {
+                // Artwork and notes have one exact name. Leave the owner's copy in place.
+                if all[i].file is .None && all[i].captions is .None { return false }
+                elsewhere(mut all, i)?
+            }
         }
     }
     fail arrtery.Problem { cause: .Storage, said: "Another program keeps writing to the same place" }
 }
-/// Another place for one filing, and for the subtitles that go with it.
+/// Another place for one filing, and for the sidecars that go with it.
 fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails { arrtery.Problem } {
     let old = all[i].clone()
     if old.captions is .Some(c) {
@@ -450,10 +487,15 @@ fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails {
     let gone: Vec<Filing> = [old.clone()]
     for k in 0..all.len() {
         if all[k].done || all[k].of != old.to.path { continue }
-        let .Some(c) = all[k].captions else { continue }
         let was = all[k].clone()
-        let beside = free_beside(to, tail_of(was, c), all)?
-        all[k] = Filing { to: beside.clone(), of: to.path.clone(), captions: .Some(Track { beside: .Some(beside), ..c.clone() }), ..was.clone() }
+        if was.captions is .Some(c) {
+            let beside = free_beside(to, tail_of(was, c), all)?
+            all[k] = Filing { to: beside.clone(), of: to.path.clone(), captions: .Some(Track { beside: .Some(beside), ..c.clone() }), ..was.clone() }
+        } else {
+            let tail = arrtery.cut(was.to.path, without_ending(was.of).len(), was.to.path.len())
+            all[k].to = arrtery.Place { root: to.root.clone(), path: "${without_ending(to.path)}$tail" }
+            all[k].of = to.path.clone()
+        }
         new.push(all[k].clone())
         gone.push(move was)
     }

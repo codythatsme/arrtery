@@ -23,7 +23,7 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 - **Quality** uses the allowed items of each assigned profile. The last recognized enabled resolution is preferred, and candidates outside the allowed set are rejected. SD, 720p, 1080p and 4K work the same way. Existing files stay in place. Size comes from the library default at import. A detected unsupported rule, such as a WEB-only profile, custom format scores, language restrictions or an upgrade cutoff, pauses downloads for affected titles. Check the profile details and warnings in the preview. You can also change an individual title’s quality later. Source rankings, cutoffs, editions, custom scores and per-source size ranges are not reproduced.
 - **Notifications** from Sonarr and Radarr can become paused Discord, Slack, Gotify or custom HTTP destinations. Review up to 64 per app (1 MiB response limit). The preview shows matching events for grabs, imports, upgrades, renames, title additions and removals and file removals. Import and import-complete flags share one selection. Choices apply to the whole arrtery library. Health and application events, manual intervention and deletion during an upgrade have no direct match.
 - Arrtery skips scripts, disabled or tag-restricted destinations, unsupported methods or accounts, and destinations with no matching events. Existing names and addresses take precedence. Only a bare HTTP origin explicitly marked public can transfer. Webhook paths, headers, templates and credentials stay behind. Open [Notifications](notifications.md) in Settings, enter missing addresses and tokens, turn off **Pause notifications**, test and save. Reading and applying a preview never contacts a destination.
-- **Other settings** such as accounts, playback history, blocklists, renaming, deletion, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
+- **Other settings** such as accounts, playback history, blocklists, deletion, subtitle and media server settings do not transfer. Review existing restrictions before switching on automation.
 
 ## Activity history
 
@@ -32,6 +32,17 @@ Select **Preview activity history** before reading Sonarr or Radarr. Review the 
 Arrtery reads up to the latest 5,000 records per app. Supported events include grabs, imports, download failures, ignored downloads, file deletions and renames. Unknown events, missing or invalid dates, future dates and unusable event IDs are skipped. History is labelled by source in **Activity**. It never starts a download, changes monitoring, adds an incident or sends an alert. Playback stays in **Watch history**.
 
 Events link to matching library titles by catalogue ID. Missing, removed or conflicting titles leave an unlinked event. Reusing the same app address skips saved event IDs. Changing the address can import the same events twice. Release names, file paths, error text and downloader identifiers from history are discarded.
+
+## File names
+
+Open **Preview file names and differences**. Check each proposed path and the list of supported choices. Select **Import TV naming** or **Import film naming** to use those choices for new downloads across the corresponding library, even if you skip the titles. Both options start off. Each library keeps any saved naming settings. You can edit [file names](file-names.md) after setup.
+
+The preview still reads the library before you choose what to apply. The limits are 20,000 titles and 250,000 episodes per app. Naming adds one read of `GET /api/v3/config/naming` per app, limited to 64 KiB and 1,024 bytes per format. A missing or unusable format leaves that part at the arrtery default. A failed read leaves the rest of the import available. The preview never displays the source format text.
+
+- [Sonarr naming](https://wiki.servarr.com/sonarr/settings#episode-naming) can supply series title, year, TVDB or IMDb folder ID, common season and specials folders, and standard files with `S{season:00}E{episode:00}`, optional series and episode titles and quality. Daily, anime, per-show folder choices and numeric multi-episode styles do not transfer.
+- [Radarr naming](https://wiki.servarr.com/radarr/settings#movie-naming) can supply film title, release year, TMDB or IMDb folder ID and optional quality.
+- Standard file names can use dashes, spaces or dots. Quality maps to measured resolution alone. Clean titles use arrtery’s punctuation rules. When renaming is off, the inactive file format is skipped. Arrtery still names new downloads.
+- Unsupported formats are skipped as a whole for that component. These include custom formats, release groups, editions, media details, arbitrary text and original file names. Rules for punctuation, automatic renaming and folder maintenance stay in the source app.
 
 ## Custom format scores
 
