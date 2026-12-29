@@ -20,6 +20,7 @@ export const importChoice = z.object({
   local: text,
   tracking: flag,
   quality: flag,
+  naming: flag,
   upcoming: flag,
   missing: ids,
   paused: ids,

@@ -325,6 +325,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             page = example("import.json")
             if action in ("find", "read"):
                 ticket = ask["app"]
+                if ticket == "radarr":
+                    page["naming"] = dict(films=dict(folder="tmdb", year=True, resolution=False, separator="dash"), series=None,
+                                          included=["Film folders", "Film files"], notes=["Clean titles use arrtery’s punctuation rules."])
+                if ticket == "prowlarr":
+                    page["naming"] = None
                 if action == "find":
                     page.update(addresses=["http://media.example"])
                 w.imports[ticket] = dict(page, ticket=ticket)
@@ -336,6 +341,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action == "discard":
                 w.imports.pop(ask.get("ticket"), None)
                 return self.json(dict(page, state="discarded"))
+            for choice in ask["choices"]:
+                if choice["naming"]:
+                    proposal = w.imports[choice["ticket"]]["naming"]
+                    for kind in ("series", "films"):
+                        if proposal[kind]:
+                            w.naming[kind] = proposal[kind]
             w.imports.clear()
             return self.json(dict(page, state="applied"))
         if bits == ["setup", "step"]:

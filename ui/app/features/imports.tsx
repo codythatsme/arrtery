@@ -22,6 +22,7 @@ import {
 } from '../design'
 import { resolution } from '../format'
 import { Browse } from './preferences'
+import { Examples } from './naming'
 import { saveImports, loadImports } from './import-storage'
 
 type App = 'sonarr' | 'radarr' | 'prowlarr'
@@ -44,6 +45,7 @@ function plan(app: App, p: ImportPreview): Plan {
       local: root,
       tracking: true,
       quality: true,
+      naming: false,
       upcoming: true,
       missing: [],
       paused: [],
@@ -160,7 +162,7 @@ export function Imports() {
   )
   const busy = restoring || !!pending || start.isPending || discard.isPending || apply.isPending
   const needsReview = plans.some((p) => !p.reviewed && heldCount(p.preview.titles, p.choice) > 0)
-  const empty = plans.some(({ choice }) => !choice.root && !choice.links.length)
+  const empty = plans.some(({ choice }) => !choice.root && !choice.links.length && !choice.naming)
   const missing = plans.some(
     ({ preview, choice }) =>
       choice.links.some((l) => (preview.links[l.index]?.needs_key || !!l.address) && !l.key) ||
@@ -168,7 +170,9 @@ export function Imports() {
   )
   return (
     <Stack>
-      <Muted>Preview connections and titles before importing. Nothing is applied until you confirm.</Muted>
+      <Muted>
+        Preview titles, file names and connections before importing. Nothing is applied until you confirm.
+      </Muted>
       {restoring && <Muted>Restoring previews…</Muted>}
       <Form
         pending={busy}
@@ -219,16 +223,14 @@ export function Imports() {
           }
         />
       ))}
-      {empty && (
-        <Notice>Select a folder or connection in each preview, or discard the unused preview.</Notice>
-      )}
+      {empty && <Notice>Choose a folder, file names or a connection in each preview, or discard it.</Notice>}
       <ErrorNote error={discard.error ?? apply.error} />
       {plans.length > 0 && (
         <Confirm
           label="Apply import"
           disabled={busy || missing || needsReview || empty}
           danger={false}
-          detail="This turns on dry run, imports the selected titles, saves the connections and clears all previews. You can’t undo this import."
+          detail="This turns on dry run, saves your selections and clears all previews. You can’t undo this import."
           run={() => apply.mutateAsync()}
         />
       )}
@@ -283,6 +285,31 @@ function Review({
       title={apps.find(([id]) => id === app)?.[1] + ' preview'}
       actions={<Button onClick={remove}>Discard</Button>}
     >
+      {p.naming && (
+        <Stack gap="sm">
+          {p.naming.included.length > 0 && (
+            <>
+              <ChoiceBox
+                label={app === 'sonarr' ? 'Import TV naming' : 'Import film naming'}
+                checked={c.naming}
+                onChange={(naming) => set({ naming })}
+              />
+              <Muted>{p.naming.included.join(' · ')}</Muted>
+              <Muted>Applies to new downloads across the library. Saved naming choices take priority.</Muted>
+            </>
+          )}
+          <Disclosure
+            title={p.naming.included.length ? 'Preview file names and differences' : 'File names skipped'}
+          >
+            <Stack gap="sm">
+              <Examples films={p.naming.films ?? undefined} series={p.naming.series ?? undefined} />
+              {p.naming.notes.map((note) => (
+                <Muted key={note}>{note}</Muted>
+              ))}
+            </Stack>
+          </Disclosure>
+        </Stack>
+      )}
       {!!p.roots.length && (
         <>
           <Select
