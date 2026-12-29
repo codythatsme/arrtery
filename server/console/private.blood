@@ -34,7 +34,7 @@ pub fn password(c: Call, key: str, prompt: str) -> str needs { native.C, std.sys
 
 pub fn agreed(c: Call, summary: str) -> bool needs { native.C, std.sys.Stdio } {
     if c.batch() || !native.terminal() || c.word("input") == "-" { return false }
-    std.sys.Stdio.eprintln(safe(summary))
+    for line in summary.split("\n") { std.sys.Stdio.eprintln(safe(line)) }
     std.sys.Stdio.write_err_bytes(std.bytes.of_str("Continue? [y/N] ")) ?? ()
     let bytes = native.input_bytes("", 0, .Answer, 32, 30_000) ?? { return false }
     std.text.lower(std.text.from_utf8_lossy(bytes).trim()) is "y" | "yes"
@@ -133,6 +133,11 @@ pub fn Vault.keep(v: Vault, kind: str, value: std.json.Value, lifetime: u64) -> 
     let random = std.sys.Random.bytes(10) ?? { fail vault_error() }
     let id = "$kind${std.enc.hex_str(random)}"
     let pending = Pending { kind: kind.clone(), expires: seconds() + lifetime, value: value.clone() }
+    // A preview need never be used. Reap expired references even when their
+    // command is never run again.
+    for old in v.ids("")? {
+        let _ = try v.pending(arrtery.cut(old,0,2),old)
+    }
     v.save(id, std.json.encode(pending))?
     id
 }
@@ -168,5 +173,7 @@ fn Vault.ids(v: Vault, kind: str) -> Vec<str> needs { native.C, std.sys.Fs } fai
 
 fn Vault.clear(v: Vault) needs { native.C, std.sys.Fs } fails { Failure } {
     for id in v.ids("")? { let _ = v.consume(id) }
-    let _ = native.forget(v.file("session"))
+    if v.load("session")? is .Some(cookie) && digest(cookie) == v.scope {
+        let _ = native.forget(v.file("session"))
+    }
 }

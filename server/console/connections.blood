@@ -39,7 +39,7 @@ fn begin_sign_in(c: Call, client: Client) -> std.json.Value needs { std.sys.Host
 
 fn poll_sign_in(client: Client, id: str, saved: std.json.Value) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
     let ticket = segment(text(saved,"ticket"))?
-    let progress = exchange(client,Wire { method:"POST",path:"connections/door/$ticket",observing:true }) catch { e => {
+    let progress = exchange(client,Wire { method:"POST",path:"connections/door/$ticket",observing:true,hidden:[text(saved,"ticket")] }) catch { e => {
         if e.code == "door_gone" { let _ = client.store.consume(id) }
         fail e
     } }
@@ -71,12 +71,15 @@ fn test_connection(c: Call, client: Client, before: Reply) -> std.json.Value nee
         body = put(body,"ticket",at(session,"ticket"))
     }
     let fields = form_fields(c,part,saved,earned)?
+    let hidden: Vec<str> = []
     for item in rows(c.get("secret-fd")) {
         let (key,fd) = binding_for(item)?
-        fields = put(fields,key,string(line_at(fd,"")?))
+        let value = line_at(fd,"")?
+        fields = put(fields,key,string(value))
+        hidden.push(value)
     }
     body = put(body,"settings",fields)
-    let result = exchange(client,Wire { method:"POST",path:"connections/try",body,revision:before.revision.clone() })?.data
+    let result = exchange(client,Wire { method:"POST",path:"connections/try",body,hidden,revision:before.revision.clone() })?.data
     let public = select(result,["ok","said","hints","field","list","waits","name"])
     if !yes(result,"ok") { fail Failure { code:"test_failed",said:text(public,"said"),field:text(public,"field"),details:public } }
     let receipt = at(result,"test")

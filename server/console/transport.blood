@@ -119,11 +119,12 @@ struct Wire {
     revision: str = ""
     review: str = ""
     observing: bool = false
+    hidden: Vec<str> = []
 }
 
 struct Reply { data: std.json.Value, revision: str = "" }
 
-fn refusal(r: arrtery.WebResponse) -> Failure {
+fn refusal(client: Client, req: Wire, r: arrtery.WebResponse) -> Failure {
     let status = r.status.to_u64()
     let body = std.json.decode_value_bytes(r.body, 24) ?? .Null
     let error = at(body, "error")
@@ -131,6 +132,12 @@ fn refusal(r: arrtery.WebResponse) -> Failure {
     let reason = text(error, "said")
     let message = if status >= 300 && status < 400 { "The server redirected the request. Set --server to its final address." } else { "The server returned HTTP $status." }
     let retry: Option<u64> = try std.num.parse_u64(r.header("Retry-After") ?? "")
+    if status >= 500 && req.method != "GET" && !req.observing && (code == "" || reason == "") {
+        return Failure { code:"outcome_unknown",said:"The server may have applied the change before the error. Check current state.",status,retry }
+    }
+    if reflects(error,private_inputs(client,req)) || status < 400 {
+        return Failure { code:"http",said:message,status,retry }
+    }
     Failure { code: if code == "" { "http" } else { code }, said: if reason == "" { message } else { reason },
         field: text(error, "field"), status, retry, details: at(error, "details") }
 }
@@ -162,9 +169,16 @@ fn send(client: Client, req: Wire) -> arrtery.WebResponse needs { native.C, std.
             fail problem("unavailable", "Cannot reach arrtery. Check the address, certificate and service status.")
         }
     }
-    if reply.status < 200 || reply.status >= 300 { fail refusal(reply) }
+    if reply.status < 200 || reply.status >= 300 { fail refusal(client,req,reply) }
     if req.path != "licences.txt" && !(req.path == "session" && method == "DELETE") {
-        client.remember(reply, method == "POST" && (req.path is "session" | "setup/owner"))?
+        let login = method == "POST" && (req.path is "session" | "setup/owner")
+        client.remember(reply,login) catch { e => {
+            if login {
+                fail problem("partial","Sign-in succeeded but the session was not saved. Check the server URL and client directory, then use arrtery login.")
+            }
+            if changes { fail problem("outcome_unknown","The server accepted the change but the session could not be saved. Inspect current state.") }
+            fail e
+        } }
     }
     reply
 }
@@ -176,5 +190,10 @@ fn exchange(client: Client, req: Wire) -> Reply needs { native.C, std.sys.Clock,
         if req.method != "GET" && !req.observing { fail problem("outcome_unknown", "Unreadable reply to a change. Check current state.") }
         fail malformed()
     }
-    Reply { data: value, revision: r.header("X-Arrtery-Revision") ?? "" }
+    let revision = r.header("X-Arrtery-Revision") ?? ""
+    if !public_answer(client,req,value,revision) {
+        if req.method != "GET" && !req.observing { fail problem("outcome_unknown","The server returned private input in a public field. Check current state.") }
+        fail malformed()
+    }
+    Reply { data:value, revision }
 }

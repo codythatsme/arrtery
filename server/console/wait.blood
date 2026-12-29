@@ -84,7 +84,13 @@ fn observe_sign_in(c: Call, client: Client) -> std.json.Value needs { std.sys.Ho
     let last = poll_sign_in(client,id,saved)?
     while keep_waiting(c,last)? {
         pause(client,2_000,last)?
-        last = poll_sign_in(client,id,saved) catch { e => { if delayed(e) { continue }; fail e } }
+        last = poll_sign_in(client,id,saved) catch { e => {
+            if delayed(e) {
+                if e.retry is .Some(s) { pause(client,std.num.min(s,86_400)*1000,last)? }
+                continue
+            }
+            fail e
+        } }
     }
     last
 }
