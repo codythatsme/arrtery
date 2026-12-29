@@ -43,7 +43,7 @@ def a_page(folder, version):
     """The least that arrtery serves as its app."""
     folder.mkdir(parents=True)
     (folder / "index.html").write_text("<!doctype html><title>arrtery {}</title>".format(version))
-    (folder / "files.json").write_text(json.dumps({"scripts": [], "files": [{"name": "index.html", "forever": False, "br": None, "gz": None}]}))
+    (folder / "files.json").write_text(json.dumps({"pages": [], "scripts": [], "files": [{"name": "index.html", "forever": False, "br": None, "gz": None}]}))
 
 
 def pack(version, program, folder=None, page=a_page):

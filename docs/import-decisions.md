@@ -2,14 +2,14 @@
 
 | Decision | Alternatives considered | Reason |
 | --- | --- | --- |
-| Keep the seven setup steps and open details within them | Add a migration wizard or a single import page | People can mix imported and manual settings, or skip a service. |
-| Start discovery when Import is pressed | Separate Find button, scan a subnet or always require manual entry | Checking the local machine and last connected host keeps discovery quick. The owner sees the destination before entering a key. |
+| Keep imports in the Library folders step | Add a separate migration wizard | One preview per source brings folder, tracking, quality and connection choices together. The remaining setup steps still work independently. |
+| Use an explicit Find server button | Scan automatically or always require manual entry | The owner can enter an address directly or check a suggested destination before entering a key. |
 | Keep the preview in the signed-in session | Upload database files or save source credentials in settings | A one-time import needs no enduring access to library managers. |
 | Offer titles alone and tracking separately | Import all monitored gaps or only files on disk | A missing file says nothing about whether someone wants it downloaded. |
 | Preserve each assigned resolution set | Toggle individual resolutions or infer intent from the file | A strict limit must survive a change to the library default. |
 | Pause unmatched rules on affected titles | Relax them silently or block the whole import | An owner can review a group while other titles stay independent. |
 | Use read-only API previews with a one-hour lifetime | Direct database import, a saved export, or continuous sync | A snapshot can be discarded, keeps source credentials temporary and leaves the running apps alone. |
-| Turn on dry run when confirming the first import | Wait until the end or rely on a warning | A library scan can begin as soon as a folder is chosen. Dry run also remains on when the owner discards the plan. |
+| Turn on dry run before applying an import | Rely on a warning | The imported settings take effect with downloads paused. A failed attempt leaves dry run enabled. |
 | Confirm one folder per media kind | Combine roots, move files, or guess a path mapping | arrtery has one active root per kind. The review counts titles that would be left out. |
 | Import direct site addresses and site keys in priority order | Use manager feeds or require manual recreation | Searches and downloads must still work with the source app offline. Ask only for unavailable keys. Sites needing adapters stay out of the import. |
 | Skip restricted connections | Enable all tagged or manual-only sites or invent equivalent routing | A broader connection could search a service the owner had restricted. |
@@ -33,23 +33,23 @@
 | Group skipped items by their first blocking reason and list names beneath it | Counts alone, an explanation under each row, or a warning panel above the choices | People can identify each missing item without reading the same explanation repeatedly. |
 | Fall back to the source ID for unsafe names | Omit the item entirely or show the original name | The count remains accurate without displaying credentials or malformed text. |
 | Show six names in long groups, then pages of 25 | Render every title, or show only a count | A short preview leaves room for exclusions. Paging keeps the rest available even for very large libraries. |
-| Keep a missing site key visible in the review and put optional changes under Edit selection | Always show the switches and every field, or hide all fields in a separate editor | People can resolve a required field without opening the editor. |
+| Show credentials and folder settings for selected connections | Move editing to a separate screen | People see which values are missing and where the credential will go. |
 | Separate sites switched off during setup from disabled sites in Prowlarr | Merge both into a disabled group | Only the first group can be turned back on here. |
-| Offer manual setup when every connection is excluded | Leave a disabled confirmation button with a zero count | The reasons stay visible and the next action works. |
+| Allow an empty preview to be discarded | Apply an empty selection | People can continue with manual setup after reviewing why connections were excluded. |
 | Show every detected restriction on a profile together | Show one warning at a time or repeat warnings per title | An owner can see all the rules that would be relaxed before accepting a simpler choice. |
-| Make Import details optional on Ready | Require a separate confirmation step or show every detail on Ready | A combined review is available without lengthening the normal setup flow. |
-| Use Skip tracking and Include tracking | Call the first choice Titles only or turn off all quality preferences with tracking | Quality remains an independent choice for each library. |
-| Count upcoming releases, new seasons and older gaps separately | Use one tracked total or one switch for every missing release | A person can follow new episodes without requesting years of earlier ones. |
+| Confirm import on the same screen as the selections | Add a final summary step | Changes remain visible until the owner confirms them. |
+| Use separate switches for monitoring and quality | Bundle both choices | Quality remains an independent choice for each library. |
+| Count upcoming releases and older gaps per title | Use one tracked total | Following new episodes does not require ordering older gaps. |
 | Keep a different local folder when the original folder changes | Always copy the new source path or clear the local field | The server can have a different mount point. Both paths appear together in the review. |
 | Name the downloader settings and say whether a fresh login is needed | Show the credential or label every connection as ready | The owner can check what will be saved without exposing a secret or implying the login was tested. |
-| Discard a hidden replacement login when confirming the original address | Keep the last typed value even after hiding its field | The submitted settings must agree with the review. A masked source login still requires a replacement. |
+| Clear a replacement credential when the address changes | Keep the last typed value | A credential must only be sent to its intended destination. |
 | Show resolutions under the profile name and identify unsupported rules separately | Label the whole profile as skipped or group only by resolution | The same profile can supply a usable resolution while its source or scoring rules need review. |
 
 ## Walkthrough revisions
 
 | Decision | Alternatives considered | Reason |
 | --- | --- | --- |
-| Show the address and key prompt in Folders after discovery | A separate connection page, or a success tick after a ping | Discovery cannot establish permission to read the library. Show a tick once the preview is accepted. |
-| Use the imported folder by default and offer Change | Always ask for the path or assume identical mounts | Common setups need no typing. A different mount and a rejected path remain recoverable. |
-| Show three affected profile names on Quality and all groups in preferences | Totals only, or every rule on the first screen | The owner can identify a profile quickly. Larger score lists expand on demand. |
+| Show the address and key prompt together | Hide the key prompt until discovery succeeds | People can connect directly when discovery is unavailable. |
+| Fill in the local path from the source and keep it editable | Always require a new path | A different mount can be selected without changing the source. |
+| Group affected titles by profile and rule in the preview | Summarize all unmatched preferences in one count | People can review each restriction and explicitly keep affected titles paused. |
 | Keep the subtitle form visible after connection | Replace it with a separate success page or advance automatically | An owner can check the account and edit it. A change requires a fresh connection check. |

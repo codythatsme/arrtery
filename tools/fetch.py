@@ -110,32 +110,17 @@ def packages():
     subprocess.run([sys.executable, str(ROOT / "tools" / "slot.py"), "--alone", "blood", "pkg", "fetch"], cwd=ROOT, env=env, check=True, stdout=sys.stderr)
 
 
-def bindgen():
-    """The pinned wasm-bindgen, for ui/build.py."""
-    host = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl"}[MACHINE]
-    name = "wasm-bindgen-{}-{}".format(pins.BINDGEN, host)
+def ui():
+    """Install exactly the packages in the browser lockfile, including on systems shipping Node alone."""
+    name = "npm-" + pins.NPM
 
     def unpack(part):
-        data = download("https://github.com/wasm-bindgen/wasm-bindgen/releases/download/{}/{}.tar.gz".format(pins.BINDGEN, name), pins.BINDGEN_SHA256[MACHINE])
+        data = download("https://registry.npmjs.org/npm/-/{}.tgz".format(name), pins.NPM_SHA256)
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-            (part / "wasm-bindgen").write_bytes(tar.extractfile(name + "/wasm-bindgen").read())
-        (part / "wasm-bindgen").chmod(0o755)
-    return place(name, unpack) / "wasm-bindgen"
+            tar.extractall(part, filter="data")
 
-
-def rust():
-    rustup = shutil.which("rustup") or str(pathlib.Path.home() / ".cargo" / "bin" / "rustup")
-    if not os.path.exists(rustup):
-        sys.exit("Rust is missing. Install rustup from https://rustup.rs and run ./dev setup again.")
-    pin = (ROOT / "ui" / "rust-toolchain.toml").read_text()
-    channel = re.search(r'channel\s*=\s*"([^"]+)"', pin).group(1)
-    listed = lambda key: re.findall(r'"([^"]+)"', (re.search(key + r"\s*=\s*\[(.*?)\]", pin, re.S) or [None, ""])[1])
-    have = subprocess.run([rustup, "run", channel, "cargo", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    installed = subprocess.run([rustup, "target", "list", "--installed", "--toolchain", channel], capture_output=True, text=True).stdout.split() if have else []
-    if not have or any(t not in installed for t in listed("targets")):
-        extra = [x for c in listed("components") for x in ("-c", c)] + [x for t in listed("targets") for x in ("-t", t)]
-        subprocess.run([rustup, "toolchain", "install", channel, "--profile", "minimal"] + extra, check=True, stdout=sys.stderr)
-    return "rust " + channel
+    npm = place(name, unpack) / "package" / "bin" / "npm-cli.js"
+    subprocess.run(["node", str(npm), "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=ROOT / "ui", check=True)
 
 
 def apt_names(release="/etc/os-release"):
@@ -171,13 +156,13 @@ def system():
             missing.append("libraries for the app's tests and the headless browser: sudo apt-get install " + " ".join(lacks))
     node = shutil.which("node")
     said = subprocess.run([node, "--version"], capture_output=True, text=True).stdout if node else ""
-    if int((re.match(r"v(\d+)", said) or [0, 0])[1]) < 22:
-        missing.append("Node 22 or newer, which drives the browser in ./dev ui: " + ("brew install node" if MACHINE == "macos-arm64" else "https://nodejs.org/en/download"))
+    if tuple(map(int, re.findall(r"\d+", said)[:2])) < (22, 18):
+        missing.append("Node 22.18 or newer: " + ("brew install node" if MACHINE == "macos-arm64" else "https://nodejs.org/en/download"))
     if missing:
         sys.exit("Please install:\n  " + "\n  ".join(missing))
 
 
-ALL = {"system": system, "blood": blood, "packages": packages, "rust": rust, "bindgen": bindgen, "chrome": chrome}
+ALL = {"system": system, "blood": blood, "packages": packages, "ui": ui, "chrome": chrome}
 ONLY_WHEN_ASKED = {"apt": apt}
 
 

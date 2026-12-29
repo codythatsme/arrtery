@@ -4,17 +4,18 @@ namespace tests
 
 const END_TO_END: [str; 4] = ["tests/e2e/dying_tests.blood", "tests/e2e/fetching_tests.blood", "tests/e2e/lid_tests.blood", "tests/support/stage_tests.blood"]
 
-/// The least that ./dev needs. Its Blood and its Cargo are always content, unless `blood_says` was called.
+/// The least that ./dev needs. Its Blood and its Node are always content, unless `blood_says` was called.
 fn small_repository() needs { Effects } {
     begin_alone()
     for f in ["dev", "tools/unit.py", "tools/e2e.py", "tools/slot.py", "tools/fetch.py", "tools/pins.py"] {
         mkdir(folder_of("${folder()}/repo/$f"))
         copy("${root()}/$f", "${folder()}/repo/$f")
     }
-    for f in ["tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "ui/shots.py", "tools/pack.py", "tools/next_release.py"] {
+    for f in ["tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "tools/pack.py", "tools/next_release.py"] {
         mkdir(folder_of("${folder()}/repo/$f"))
         write_text("${folder()}/repo/$f", "")
     }
+    mkdir("${folder()}/repo/ui/node_modules/.bin")
     write_text("${folder()}/repo/ui/build.py", "import os\nos.makedirs('out/web', exist_ok=True)\nopen('out/web/index.html', 'w').close()\n")
     write_text("${folder()}/repo/tools/rules.py", "import sys\nprint('pins' if '--list' in sys.argv else 'ok   pins')\n")
     for f in END_TO_END {
@@ -33,12 +34,13 @@ case \" $$* \" in
     echo 'ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0' ;;
 esac
 ")
-    cargo_says("5 passed; 0 failed; 0 ignored")
+    for name in ["tsc", "prettier"] { write_program("${folder()}/repo/ui/node_modules/.bin/$name", "#!/bin/sh\nexit 0\n") }
+    ui_says("5", "0")
 }
-fn cargo_says(said: str) needs { Effects } { write_program("${folder()}/home/.cargo/bin/cargo", "#!/bin/sh\n[ \"$$1\" = test ] && echo 'test result: ok. $said; 0 measured'\nexit 0\n") }
+fn ui_says(passed: str, skipped: str) needs { Effects } { write_program("${folder()}/home/.blood/bin/node", "#!/bin/sh\necho '# pass $passed'\necho '# skipped $skipped'\n") }
 /// A few lines of shell that Blood runs when it is to test tests/<target>.
 fn blood_says(target: str, script: str) needs { Effects } { write_text("${folder()}/home/says-$target", script) }
-fn around_dev() -> Vec<(str, str)> needs { Effects } { [("HOME", "${folder()}/home"), ("CARGO_TARGET_DIR", "${folder()}/target"), ("ARRTERY_STRICT", ""), ("ARRTERY_BIN", ""), ("ARRTERY_USENET", ""), ("ARRTERY_MACHINE", "")] }
+fn around_dev() -> Vec<(str, str)> needs { Effects } { [("HOME", "${folder()}/home"), ("ARRTERY_STRICT", ""), ("ARRTERY_BIN", ""), ("ARRTERY_USENET", ""), ("ARRTERY_MACHINE", "")] }
 fn dev(words: [str]) -> Ran needs { Effects } {
     let all: Vec<str> = ["${folder()}/repo/dev"]
     for w in words { all.push(w.clone()) }
@@ -92,7 +94,7 @@ test "verify runs everything, and tests only what it built" { provide { TestEnv.
     around.push(("ARRTERY_BIN", "/somebody/elses"))
     let r = run(program(["${folder()}/repo/dev", "verify"], around))
     if r.code != 0 { wrong(r.said()) }
-    for part in ["blood-check", "blood-lint", "rule-pins", "rust-lint", "build-server", "build-ui", "build-release", "build-next", "pack", "blood-test", "rust-test", "tools-test", "mock-test", "e2e-one", "e2e-two", "e2e-own", "e2e-release", "kill-test", "ui-played", "ui-drawn"] {
+    for part in ["blood-check", "blood-lint", "rule-pins", "ui-types", "ui-format", "build-server", "build-ui", "build-release", "build-next", "pack", "blood-test", "ui-test", "tools-test", "mock-test", "e2e-one", "e2e-two", "e2e-own", "e2e-release", "kill-test", "ui-played"] {
         if !told_of(r, "ok", part) { wrong("nothing is said of $part:\n${r.said()}") }
     }
     assert !r.said().contains("skip")
@@ -175,13 +177,13 @@ test "every file that is tested with our own engine is there" { provide { TestEn
 
 test "verify lets nothing be skipped in silence" { provide { TestEnv.Set } {
     small_repository()
-    cargo_says("3 passed; 0 failed; 2 ignored")
+    ui_says("3", "2")
     let r = dev_ends(["verify"], 1)
-    assert told_of(r, "FAIL", "rust-test") && r.said().contains("2 were skipped")
+    assert told_of(r, "FAIL", "ui-test") && r.said().contains("2 were skipped")
     // Somebody who is in dry run at one part is told, and that is all.
-    let one = dev_ends(["test", "rust"], 0)
+    let one = dev_ends(["test", "ui"], 0)
     assert one.said().contains("2 SKIPPED")
-    cargo_says("5 passed; 0 failed; 0 ignored")
+    ui_says("5", "0")
     blood_says("mock", "echo 'ok listed=0 picked=8 executed=7 passed=7 failed=0 skipped=1 refused=0'")
     let two = dev_ends(["verify"], 1)
     assert told_of(two, "FAIL", "mock-test") && two.said().contains("1 were skipped")
