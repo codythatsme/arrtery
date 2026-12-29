@@ -6,6 +6,15 @@ fn find_for_review(data: std.json.Value, collection: str, target: str) -> std.js
     }
 }
 
+fn history_for_review(before: std.json.Value, id: u64, removing: bool) -> std.json.Value needs { native.Db } fails { native.DbError, ApiError } {
+    let who = store.history_person(id)? ?? { fail ApiError { status:404,code:"nothing",said:"No such person." } }
+    if who.owner && removing { fail bad("same_as","The owner must stay. Choose the owner as the person to keep.") }
+    let summary = console.rows(console.at(before,"requesters")).find({ p => console.count(p,"id") == id }) ?? console.object([
+        ("id",console.number(who.id)), ("name",console.string(who.name))
+    ])
+    console.put(summary,"owner",console.boolean(who.owner))
+}
+
 fn media_for_review(x: core.File) -> std.json.Value {
     console.object([("id",console.number(x.id.n)),("root",console.string(x.place.root)),("path",console.string(x.place.path)),
         ("bytes",console.number(x.bytes)),("units",console.json(x.units.map({ u => u.n })))])
@@ -100,14 +109,17 @@ fn inspect_library(p: Proposal, before: std.json.Value, mut out: Impact) -> bool
             explanation(mut out,"keep","Keep the titles and their media files.")
         }
         "PUT requesters/:id" => {
-            let who = find_for_review(before,"requesters",p.target)?
             let a = decode_form<SetRequester>(p.input)?
             if a.same_as is .Some(to) {
-                let into = find_for_review(before,"requesters","$to")?
-                if to == console.count(who,"id") { fail bad("same_as","Choose a different person.") }
+                if a.approve.is_some() { fail bad("approve","Choose either an approval policy or a merge.") }
+                let from = number_from(p.target) ?? { fail ApiError { status:404,code:"nothing",said:"No such person." } }
+                if to == from { fail bad("same_as","Choose a different person.") }
+                let who = history_for_review(before,from,true)?
+                let into = history_for_review(before,to,false)?
                 effect(mut out,"merge_history",console.object([("remove",who),("into",into)]))
                 return true
             }
+            let who = find_for_review(before,"requesters",p.target)?
             if a.approve != .Some("always") { return false }
             effect(mut out,"approve_including_pending",who)
         }
