@@ -81,7 +81,9 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
         .waitFor({ timeout })
     const confirm = async (label, root) => {
       await button(label, root)
-      await button(label, page.getByRole('dialog').last())
+      // A server preview can resolve after the original button becomes busy.
+      // In an open drawer the first dialog still contains that same label.
+      await button(label, page.getByRole('dialog', { name: label + '?', exact: true }))
     }
     const goto = async (route) => {
       const response = await page.goto(base + route)
@@ -232,6 +234,17 @@ async function review({ goto, shoot, page, button, base, context, see }, prefix)
   await button('Cancel', dialog)
   await dialog.waitFor({ state: 'hidden' })
   await family.waitFor()
+
+  await goto('settings/folders')
+  await button('Swap folders')
+  await see(/forget matches/)
+  await shoot(prefix + '-folder-swap', { fullPage: true })
+  await button('Save folders')
+  const review = page.getByRole('dialog', { name: 'Change library folders?' })
+  await review.waitFor()
+  await shoot(prefix + '-review-folders')
+  await button('Cancel', review)
+  await review.waitFor({ state: 'hidden' })
 
   // A second client changes one field while this form has an unsaved edit.
   await goto('settings/quality')

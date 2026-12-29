@@ -63,5 +63,9 @@ const subjects: Partial<Record<Write, string>> = {
   'POST setup/step': 'Finish setup',
 }
 export function promptFor(key: Write): Prompt {
-  return { label: subjects[key] ?? 'Apply change', detail: 'Check what will change before continuing.' }
+  const detail =
+    key === 'PUT folders'
+      ? 'Saving can permanently forget matches for files missing from the selected folders.'
+      : 'Check what will change before continuing.'
+  return { label: subjects[key] ?? 'Apply change', detail }
 }
