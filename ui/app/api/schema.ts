@@ -949,6 +949,19 @@ export const ImportPreview = z.object({
   profiles: z.array(ImportProfile),
   links: z.array(ImportLink),
   omissions: z.array(ImportOmission),
+  history: z
+    .object({
+      total: z.number(),
+      ready: z.number(),
+      skipped: z.number(),
+      duplicates: z.number(),
+      older: z.number(),
+      first: z.number(),
+      last: z.number(),
+      failures: z.number(),
+      message: z.string(),
+    })
+    .nullable(),
   conflicts: z.number(),
 })
 export type ImportPreview = z.infer<typeof ImportPreview>
