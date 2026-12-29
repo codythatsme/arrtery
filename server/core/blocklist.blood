@@ -1,0 +1,64 @@
+/// A decision about one release of one title. It has no effect on requests, scores or retry clocks.
+namespace core
+
+@derive(Eq, Show) pub struct Block { id: u64, reason: str }
+
+/// A source's key and a payload's fingerprints are private, even where a site puts a link in its key.
+pub fn release_mark(print: str) -> str { std.enc.hex_32(std.crypto.sha256(print)) }
+/// Only for a name rule explicitly approved during setup. Never add this to a download's prints.
+pub fn named_release(kind: str, name: str) -> str { release_mark("name:$kind\n$name") }
+
+pub fn release_marks(prints: Vec<str>) -> Vec<str> {
+    prints.filter({ p => !p.is_empty() }).map({ p => release_mark(p) })
+}
+pub fn offer_marks(source: ConnectionId, o: arrtery.Offer) -> Vec<str> {
+    let marks = release_marks(o.prints)
+    marks.push(release_mark(offer_print(source, o.key)))
+    marks
+}
+
+pub struct Blocklist {
+    by_mark: Map<str, Block> = Map.new()
+}
+pub fn Blocklist.matching(l: Blocklist, source: ConnectionId, o: arrtery.Offer) -> Option<Block> {
+    if l.by_mark.is_empty() { return .None }
+    for m in offer_marks(source, o) {
+        if l.by_mark.get_cloned(m) is .Some(b) { return .Some(b) }
+    }
+    l.by_mark.get_cloned(named_release(o.kind, o.title))
+}
+fn Blocklist.opened(l: Blocklist, p: arrtery.Payload) -> Option<Block> {
+    if l.by_mark.is_empty() { return .None }
+    for m in release_marks(p.prints) {
+        if l.by_mark.get_cloned(m) is .Some(b) { return .Some(b) }
+    }
+    .None
+}
+
+/// Only these outcomes rule out the release on every downloader until the owner unblocks it.
+pub fn End.permanent(e: End) -> bool {
+    match e {
+        .Cancelled | .Removed => true
+        .Bad { fault_kind } => fault_kind is .Damaged | .Locked | .Unfit
+        _ => false
+    }
+}
+
+/// Never echo an address, account, long opaque identifier or control characters in release metadata.
+pub fn release_label(text: str, fallback: str) -> str {
+    if text.is_empty() || text.len() > 512 { return fallback.clone() }
+    let small = std.text.lower(text)
+    if small.replace(": ", " ").contains(":") { return fallback.clone() }
+    for token in ["/", "\\", "@", "=", "?", "%", "apikey", "passkey", "password", "token:", "www.", "bearer ", "api_key", "api-key"] {
+        if small.contains(token) { return fallback.clone() }
+    }
+    let (n, hex) = (0u64, 0u64)
+    for c in std.bytes.of_str(text) {
+        if c < 32 || c == 127 { return fallback.clone() }
+        if std.text.is_ascii_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102) { hex += 1 }
+        else if c != 45 { hex = 0 }
+        if std.text.is_ascii_alnum(c) { n += 1 } else { n = 0 }
+        if n >= 32 || hex >= 32 { return fallback.clone() }
+    }
+    text.clone()
+}

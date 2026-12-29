@@ -216,10 +216,10 @@ fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<
     for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
         let o = r.download()?
-        if o.tried() is .Some(t) { out[i].around.tried.push(t.clone()) }
+        if r.settled(o) is .Some(t) { out[i].around.tried.push(t.clone()) }
         if o.is_open() { out[i].around.downloads.push(o) }
     }
-    for r in tx.rows<NotedRow>(sql"SELECT title, downloader, season, crew, how, at, prints, units, filled FROM rejected_post WHERE ${among(sql"title", which)} ORDER BY id")? {
+    for r in tx.rows<NotedRow>(sql"SELECT blocked_by, post, kind, title, downloader, season, crew, how, at, prints, units, filled FROM rejected_post WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.tried.push(r.tried()?)
     }

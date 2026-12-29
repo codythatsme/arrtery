@@ -1,0 +1,64 @@
+namespace store
+
+test "release blocklist undo keeps permanent outcomes and removes every alias even while closing" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+        furnish()?
+        let o = a_download(1, "copy")
+        let .Some(id) = core.DownloadStore.open(o, a_payload("copy"), [], [])? else { return assert false }
+        let .Some(d) = core.DownloadStore.get(id)? else { return assert false }
+        let how = core.End.Bad { fault_kind: .Damaged }
+        d.ended = 20
+        d.stage = .Leaving { how }
+        assert core.DownloadStore.save(d, [])?
+        let rows = blocked_releases("Some.Post", 999, 5)?
+        assert rows.len() == 1 && rows[0].reason == "Damaged"
+        core.DownloadStore.alias_block(o.title, rows[0].id, core.release_mark("elsewhere"))?
+        assert blocklist(o.title)?.by_mark.len() == 2
+        assert unblock_release(rows[0].id)? == .Some(1)
+        d.stage = .Closed { how }
+        d.rev += 1
+        assert core.DownloadStore.save(d, [])?
+        assert blocklist(o.title)?.by_mark.is_empty()
+        let past = core.DownloadStore.tried(o.title)?
+        assert past.len() == 1 && past[0].released && past[0].end == how && !past[0].rules_out(o.prints, o.downloader, o.units, 21)
+        assert core.DownloadStore.open(o, a_payload("copy"), [], [])?.is_some()
+    } }
+}
+
+test "release blocklist keeps temporary faults out and lets the owner lift a rejected post" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+        furnish()?
+        let o = a_download(1, "post")
+        let t = core.Tried { title: o.title, post: o.post.clone(), units: o.units.clone(), prints: o.prints.clone(), at: 20, end: .Stalled }
+        core.DownloadStore.note(t)?
+        assert blocklist(o.title)?.by_mark.is_empty()
+        t.end = .Bad { fault_kind: .Unfit }
+        core.DownloadStore.note(t)?
+        let l = blocklist(o.title)?
+        let .Some(b) = l.by_mark.get_cloned(core.release_mark("post")) else { return assert false }
+        assert unblock_release(b.id)?.is_some()
+        let past = core.DownloadStore.tried(o.title)?
+        assert past.len() == 2 && past[0].rules_out(o.prints, o.downloader, o.units, 21) && past[1].released
+    } }
+}
+
+test "release blocklist pages keep their place when a block is added or removed" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+        furnish()?
+        let t = core.TitleId { n: 1 }
+        for i in 1u64..=53 {
+            assert block_release(t, ReleaseBlock {
+                post: "Low.Water.S01E01.1080p-Gale.$i", kind: "test", origin: "owner", reason: "Commentary", at: .None, marks: [core.release_mark("$i")]
+            })?
+        }
+        let first = blocked_releases("gale", 999, 51)?
+        assert first.len() == 51 && first[0].id == 53
+        let after = first[49].id
+        assert unblock_release(after)?.is_some()
+        assert block_release(t, ReleaseBlock {
+            post: "Low.Water.S01E01.1080p-Gale.54", kind: "test", origin: "owner", reason: "Commentary", at: .None, marks: [core.release_mark("54")]
+        })?
+        let next = blocked_releases("gale", after, 51)?
+        assert next.len() == 3 && next[0].id == first[50].id && next[2].id == 1
+    } }
+}
