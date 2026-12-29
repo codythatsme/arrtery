@@ -1,21 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { usePages, useDebounced } from '../api/client'
-import {
-  Button,
-  Data,
-  Empty,
-  Field,
-  Grid,
-  Grow,
-  More,
-  Muted,
-  Notice,
-  Page,
-  Row,
-  Select,
-  Stack,
-} from '../design'
+import { Button, Data, Empty, Field, Grid, More, Muted, Notice, Page, Row, Select, Stack } from '../design'
 import { Cover, StatusTag, statuses } from '../features/media'
 export const Route = createFileRoute('/library')({ component: Library })
 function Library() {
@@ -34,16 +20,15 @@ function Library() {
         </Button>
       }
     >
-      <Row>
-        <Grow>
-          <Field
-            label="Filter library"
-            type="search"
-            placeholder="Filter by title…"
-            value={filter}
-            onValue={set}
-          />
-        </Grow>
+      <Grid kind="filters">
+        <Field
+          label="Filter library"
+          type="search"
+          placeholder="Filter by title…"
+          value={filter}
+          onValue={set}
+        />
+
         <Select
           label="Type"
           value={kind}
@@ -70,7 +55,7 @@ function Library() {
             ['year', 'Year'],
           ]}
         />
-      </Row>
+      </Grid>
       <Data query={query}>
         {({ pages }) => {
           const first = pages[0]!

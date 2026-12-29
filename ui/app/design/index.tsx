@@ -1,4 +1,4 @@
-import { useState, useId, type ReactNode, type ComponentProps, type ReactElement } from 'react'
+import { useEffect, useState, useId, type ReactNode, type ComponentProps, type ReactElement } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Switch from '@radix-ui/react-switch'
 import * as Progress from '@radix-ui/react-progress'
@@ -97,7 +97,7 @@ export function Grow({ children }: Content) {
 export function Grid({
   children,
   kind = 'pair',
-}: Content & { kind?: 'pair' | 'posters' | 'tiles' | 'summary' | 'detail' | 'split' }) {
+}: Content & { kind?: 'pair' | 'posters' | 'tiles' | 'summary' | 'detail' | 'split' | 'filters' }) {
   return <div className={'grid ' + kind}>{children}</div>
 }
 export function Panel({ children, flush = false }: Content & { flush?: boolean }) {
@@ -113,6 +113,12 @@ export function Page({
   children,
   narrow,
 }: Content & { title: string; subtitle?: ReactNode; actions?: ReactNode; narrow?: boolean }) {
+  useEffect(() => {
+    document.title = title === 'Overview' ? 'arrtery' : title + ' · arrtery'
+    return () => {
+      document.title = 'arrtery'
+    }
+  }, [title])
   return (
     <div className={clsx('page', { narrow })}>
       <Row spread>
@@ -165,6 +171,25 @@ export function Empty({ title, children }: Content & { title: string }) {
     </div>
   )
 }
+export function Startup() {
+  return (
+    <div className="startup">
+      <Brand />
+      <Loading />
+      <Muted>
+        If this takes too long,{' '}
+        <a className="link" href="/">
+          reload arrtery
+        </a>{' '}
+        or{' '}
+        <a className="link" href="/plain">
+          use basic mode
+        </a>
+        .
+      </Muted>
+    </div>
+  )
+}
 export function Loading() {
   return (
     <div className="loading" role="status">
@@ -208,8 +233,9 @@ export function Field({
   const id = useId()
   return (
     <label className="field">
-      <span>{label}</span>
+      <span id={id + '-label'}>{label}</span>
       <input
+        aria-labelledby={id + '-label'}
         aria-describedby={hint ? id : undefined}
         {...props}
         onChange={(e) => onValue?.(e.target.value)}

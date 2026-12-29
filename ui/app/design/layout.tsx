@@ -1,4 +1,5 @@
 import { useState, useEffect, type ReactNode } from 'react'
+import tmdb from '../assets/tmdb.svg?url'
 import { Link, useLocation, type LinkProps } from '@tanstack/react-router'
 import { Menu, Search, Sun, Moon, LogOut, Plus, type LucideIcon } from 'lucide-react'
 import { Brand, Button, IconButton, Modal, Row, Avatar, Stack, Muted, Text, Badge } from '.'
@@ -108,7 +109,7 @@ export function Frame({
               <button className="search">
                 <Search />
                 <span>Search films and shows</span>
-                <kbd>⌘ K</kbd>
+                <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>
               </button>
             }
           >
@@ -159,5 +160,24 @@ export function External({ href, children }: { href: string; children: ReactNode
     </a>
   ) : (
     <>{children}</>
+  )
+}
+
+export function Credit({
+  provider,
+  href,
+  children,
+}: {
+  provider: string
+  href: string
+  children: ReactNode
+}) {
+  return (
+    <External href={href}>
+      <Stack gap="sm">
+        {provider === 'tmdb' && <img className="provider-logo" src={tmdb} alt="TMDB" />}
+        {children}
+      </Stack>
+    </External>
   )
 }

@@ -73,16 +73,28 @@ function Details({ t }: { t: TitleDetail }) {
           {t.quality.hold && <Notice>{t.quality.hold}</Notice>}
           {!!t.quality.allowed.length && <Text>Allowed resolutions · {t.quality.allowed.join(', ')}</Text>}
           {!!t.asked_by.length && <Text>Requested by {t.asked_by.join(', ')}</Text>}
-          <Text strong>Monitoring · {t.monitor}</Text>
+          <Text strong>
+            {t.monitor === 'none'
+              ? 'Monitoring off'
+              : t.kind === 'film'
+                ? 'Monitoring on'
+                : t.monitor === 'all'
+                  ? 'Monitoring all episodes'
+                  : t.monitor === 'new'
+                    ? 'Monitoring new episodes'
+                    : 'Monitoring selected episodes'}
+          </Text>
           <Row>
-            <Button
-              variant="primary"
-              busy={monitor.isPending}
-              onClick={() => monitor.mutate({ monitor: 'all' })}
-            >
-              {t.kind === 'film' ? 'Monitor film' : 'Monitor all episodes'}
-            </Button>
-            {t.kind === 'show' && (
+            {t.monitor !== 'all' && (
+              <Button
+                variant="primary"
+                busy={monitor.isPending}
+                onClick={() => monitor.mutate({ monitor: 'all' })}
+              >
+                {t.kind === 'film' ? 'Monitor film' : 'Monitor all episodes'}
+              </Button>
+            )}
+            {t.kind === 'show' && t.monitor !== 'new' && (
               <Button onClick={() => monitor.mutate({ monitor: 'new' })}>Monitor new episodes</Button>
             )}
             {t.status === 'not_out' && t.kind === 'film' && (
@@ -93,6 +105,7 @@ function Details({ t }: { t: TitleDetail }) {
             {t.monitor !== 'none' && (
               <Confirm
                 label="Stop monitoring"
+                danger={false}
                 detail="This cancels outstanding downloads for this title."
                 run={() => monitor.mutateAsync({ monitor: 'none' })}
               />
