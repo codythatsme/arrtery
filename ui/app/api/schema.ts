@@ -765,6 +765,24 @@ export const Item = z.object({
 })
 export type Item = z.infer<typeof Item>
 
+export const HistoryEvent = z.object({
+  v: z.literal(1),
+  id: z.number(),
+  at: z.number(),
+  action: z.string(),
+  outcome: z.enum(['started', 'success', 'failure', 'pending', 'cancelled', 'info']),
+  source: z.string(),
+  said: z.string(),
+  title: z.number().nullable(),
+  job: z.string(),
+  trace: z.string(),
+  duration_ms: z.number().nullable(),
+  historical: z.boolean(),
+})
+export type HistoryEvent = z.infer<typeof HistoryEvent>
+export const History = z.object({ events: z.array(HistoryEvent), next: z.string().nullable() })
+export type History = z.infer<typeof History>
+
 export const News = z.object({ news: z.array(Item), next: z.string().nullable() })
 export type News = z.infer<typeof News>
 
