@@ -42,7 +42,7 @@ const preview = z.discriminatedUnion('action', [
 ])
 const root = z.enum(['tv', 'films'])
 const identity = z.object({ kind: s.Kind, ids: z.array(s.Pair) })
-const ignore = z.object({ never: z.literal(true), folder: flag.optional() })
+const ignore = z.object({ never: z.literal(true) })
 const monitor = z.object({
   monitor: z.enum(['all', 'new', 'none', 'season', 'unit']),
   unit: id.optional(),
@@ -157,7 +157,7 @@ export const writes = {
   'PUT updates': action(z.object({ tell: flag }), s.Updates),
   'POST updates': action(z.object({ version: text }), s.Updates),
   'POST recognition': action(z.object({ do: z.enum(['stop', 'go']) }), s.Done),
-  'POST recognition/:id': action(z.union([identity, ignore]), s.Done),
+  'POST recognition/:id': action(z.union([identity, ignore.extend({ folder: flag.optional() })]), s.Done),
   'POST titles': action(
     identity.extend({ ...monitor.omit({ unit: true }).shape, quality: s.Choice.optional() }),
     s.Asked,
