@@ -287,9 +287,12 @@ test "the site is down for a day" { provide { TestEnv.Set } {
 test "the media server is gone from the beginning" { provide { TestEnv.Set } {
     let l = begin_crash_run(Household { seconds: 4 }, ["en"])
     servers_look()
+    let checked = post("/api/connections/try", form_of("plex", "{}").encode())
+    assert checked.is("ok") && checked.has("test/id")
+    // It goes away after the test, before the connection is saved. Delivery
+    // must survive a crash even though the first scan has never succeeded.
     trouble("plex", "how: away")
-    let plex = connect("plex", "{}")
-    // It was never there yet, and arrtery ends before it could be asked at all. That it is to be told is written down.
+    let plex = post("/api/connections", "{test:${quoted(checked.text("test/id"))}}").num("id")
     Server.kill()
     assert "${db_texts(sql"SELECT CAST(connection AS TEXT) FROM server_state")}" == "[$plex]"
     Server.restart()
