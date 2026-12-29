@@ -15,11 +15,13 @@ export const languageName = (code: string) => {
     return code
   }
 }
+export const sizeNames = { small: 'Small', standard: 'Standard', best: 'Best' }
+
 export function QualityPicker({
   value,
   onChange,
   choices,
-  label = 'Quality',
+  label,
 }: {
   value: Choice
   onChange: (v: Choice) => void
@@ -31,7 +33,7 @@ export function QualityPicker({
     <Stack gap="sm">
       <Grid kind="split">
         <Select
-          label={label + ' resolution'}
+          label={label ? label + ' resolution' : 'Resolution'}
           value={value.resolution}
           onValue={(resolution) => onChange({ ...value, resolution })}
           options={[
@@ -42,14 +44,10 @@ export function QualityPicker({
           ]}
         />
         <Select
-          label={label + ' size'}
+          label={label ? label + ' file size' : 'File size'}
           value={value.size}
           onValue={(v) => onChange({ ...value, size: v })}
-          options={[
-            ['small', 'Small'],
-            ['standard', 'Standard'],
-            ['best', 'Best'],
-          ]}
+          options={(['small', 'standard', 'best'] as const).map((size) => [size, sizeNames[size]] as const)}
         />
       </Grid>
       {size && <Muted>About {size.gb_per_hour} GB per hour</Muted>}
@@ -85,7 +83,9 @@ export function UnitsPicker({
   action,
   onSave,
   initial = [],
+  inline = false,
 }: {
+  inline?: boolean
   items: UnitName[]
   action: string
   onSave: (ids: number[]) => Promise<unknown>
@@ -106,18 +106,22 @@ export function UnitsPicker({
       wait(false)
     }
   }
+  const form = (
+    <Form pending={pending} error={error} disabled={!chosen.length} action={action} submit={submit}>
+      {items.map((i) => (
+        <ChoiceBox
+          key={i.unit}
+          label={[i.label, i.title, i.here ? 'Available' : ''].filter(Boolean).join(' · ')}
+          checked={chosen.includes(i.unit)}
+          onChange={(on) => select(on ? [...chosen, i.unit] : chosen.filter((id) => id !== i.unit))}
+        />
+      ))}
+    </Form>
+  )
+  if (inline) return form
   return (
     <Modal open={open} onOpenChange={set} title="Select episodes" trigger={<Button>{action}</Button>}>
-      <Form pending={pending} error={error} disabled={!chosen.length} action={action} submit={submit}>
-        {items.map((i) => (
-          <ChoiceBox
-            key={i.unit}
-            label={[i.label, i.title, i.here ? 'Available' : ''].filter(Boolean).join(' · ')}
-            checked={chosen.includes(i.unit)}
-            onChange={(on) => select(on ? [...chosen, i.unit] : chosen.filter((id) => id !== i.unit))}
-          />
-        ))}
-      </Form>
+      {form}
     </Modal>
   )
 }

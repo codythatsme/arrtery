@@ -14,7 +14,7 @@ import {
   Modal,
   Confirm,
 } from '../design'
-import { Connections, roles } from './connections'
+import { Connections } from './connections'
 import { FoldersForm, LanguageForm, QualityForm } from './preferences'
 import { DryRun } from './settings'
 import { Imports } from './imports'
@@ -28,13 +28,7 @@ export function Setup({ state }: { state: ServerState }) {
   const next = () => go(steps[index + 1] ?? 'done')
   const back = steps[index - 1]
   const connect = step === 'media_server' || step === 'source' || step === 'downloader'
-  const title = connect
-    ? roles[step]
-    : step === 'folders'
-      ? 'Library folders'
-      : step === 'quality'
-        ? 'Video quality'
-        : 'Subtitles'
+  const title = step === 'folders' ? 'Library folders' : step === 'quality' ? 'Video quality' : 'Subtitles'
   return (
     <Stack key={step}>
       <Row spread>
@@ -45,37 +39,40 @@ export function Setup({ state }: { state: ServerState }) {
       </Row>
       <Meter label="Setup progress" value={index + 1} max={7} />
       {state.dry_run && <Notice>Dry run is on. Files and downloads will stay unchanged.</Notice>}
-      <Section title={title}>
-        {step === 'folders' && (
-          <>
-            <Panel>
-              <Disclosure title="Import from Sonarr, Radarr or Prowlarr">
-                <Imports />
+      {connect ? (
+        <Connections role={step} />
+      ) : (
+        <Section title={title}>
+          {step === 'folders' && (
+            <>
+              <Panel>
+                <Disclosure title="Import from Sonarr, Radarr or Prowlarr">
+                  <Imports />
+                </Disclosure>
+              </Panel>
+              <Panel>
+                <FoldersForm next={next} />
+              </Panel>
+              <Disclosure title="Film and TV catalogues">
+                <Connections role="catalogue" />
               </Disclosure>
-            </Panel>
+            </>
+          )}
+          {step === 'quality' && (
             <Panel>
-              <FoldersForm next={next} />
+              <QualityForm next={next} />
             </Panel>
-            <Disclosure title="Film and TV catalogues">
-              <Connections role="catalogue" />
-            </Disclosure>
-          </>
-        )}
-        {connect && <Connections role={step} />}
-        {step === 'quality' && (
-          <Panel>
-            <QualityForm next={next} />
-          </Panel>
-        )}
-        {step === 'subtitles' && (
-          <>
-            <Connections role="subtitles" />
-            <Panel>
-              <LanguageForm next={next} />
-            </Panel>
-          </>
-        )}
-      </Section>
+          )}
+          {step === 'subtitles' && (
+            <>
+              <Connections role="subtitles" />
+              <Panel>
+                <LanguageForm next={next} />
+              </Panel>
+            </>
+          )}
+        </Section>
+      )}
       <ErrorNote error={advance.error} />
       <Row spread>
         {back && back !== 'owner' && <Button onClick={() => go(back)}>Back</Button>}

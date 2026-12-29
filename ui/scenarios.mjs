@@ -33,7 +33,7 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
   assert.ok(part, id)
   if (edit)
     await p.button(
-      'Edit',
+      /^Edit /,
       p.page
         .locator('.row')
         .filter({ hasText: part.name, has: p.page.getByText('Edit', { exact: true }) })
@@ -68,7 +68,7 @@ async function requests(p, custom) {
   if (custom) {
     await film.getByText('Download options').click()
     await film.getByLabel('Custom quality').check()
-    await film.getByLabel('Quality resolution').selectOption('4k')
+    await film.getByLabel('Resolution').selectOption('4k')
   }
   await p.button('Approve', film)
   await film.waitFor({ state: 'hidden' })
@@ -164,7 +164,7 @@ export const scenarios = {
     await p.loc('link', /Kettle & Co/).click()
     await p.confirm('Ignore video')
     await p.goto('settings/quality')
-    await p.page.getByLabel('TV shows size').selectOption('small')
+    await p.page.getByLabel('TV episode file size').selectOption('small')
     await p.button('Save quality')
     await p.see('Saved')
     await p.button('Sign out')
@@ -272,16 +272,16 @@ export const scenarios = {
       .locator('.row')
       .filter({ hasText: services.newznab.address, hasNotText: services.newznab2.address })
       .last()
-    await p.button('Edit', existing)
+    await p.button(/^Edit /, existing)
     await p.confirm('Disconnect')
     await p.page.getByRole('dialog').waitFor({ state: 'hidden' })
     await p.goto('settings/quality')
-    await p.page.getByLabel('TV shows resolution').selectOption('4k')
+    await p.page.getByLabel('TV episode resolution').selectOption('4k')
     await p.button('Save quality')
     await p.see('Saved')
     await saveLanguages(p, 'en, fr')
     await p.goto('settings/advanced')
-    await p.fill('Avoid words', 'screener')
+    await p.fill('Excluded words', 'screener')
     await p.button('Save changes')
     await p.see('Saved')
     await p.goto('settings/keys')
@@ -322,7 +322,7 @@ export const scenarios = {
     await told(mock, 'sab', { seconds: 1 })
     await present(p, 'Copperwing')
     await p.button(
-      'Edit',
+      /^Edit /,
       p.page
         .locator('.row')
         .filter({ hasText: 'SABnzbd', has: p.page.getByText('Edit', { exact: true }) })

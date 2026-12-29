@@ -20,6 +20,7 @@ import {
   Confirm,
   Form,
 } from '../design'
+import { resolution } from '../format'
 import { Browse } from './preferences'
 import { saveImports, loadImports } from './import-storage'
 
@@ -227,7 +228,7 @@ export function Imports() {
           label="Apply import"
           disabled={busy || missing || needsReview || empty}
           danger={false}
-          detail="Turn on dry run, import selected titles and save these connections. This consumes all previews and cannot be undone."
+          detail="This turns on dry run, imports the selected titles, saves the connections and clears all previews. You can’t undo this import."
           run={() => apply.mutateAsync()}
         />
       )}
@@ -361,7 +362,7 @@ function Review({
                         )}
                         {first.allowed.length > 0 && (
                           <ChoiceBox
-                            label={'Use resolution only · ' + first.allowed.join(', ')}
+                            label={'Use resolution only · ' + first.allowed.map(resolution).join(', ')}
                             checked={group.every((t) => relaxed.has(t.id))}
                             onChange={(on) => set({ relaxed: setGroup(c.relaxed, group, on) })}
                           />
