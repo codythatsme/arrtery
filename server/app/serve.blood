@@ -11,7 +11,7 @@ const EVENTS: u32 = 2
 const DEV_ASK: u32 = 3
 const DEV_ASKED: u32 = 4
 const ANYTHING: u32 = 45    // and four more: everything under /api that nobody else answers, for each method
-const FILES: u32 = 100      // one per static file, then one per browser route
+const FILES: u32 = 104      // one per static file, then one per browser route
 
 pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Pages } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -25,6 +25,7 @@ pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Page
         people_routes(mut b)?
         totals_routes(mut b)?
         address_routes(mut b)?
+        theme_routes(mut b)?
         subtitle_routes(mut b)?
         let n = ANYTHING
         for method in [http.Method.Get, .Post, .Put, .Delete, .Patch] {
@@ -112,9 +113,11 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
             if route == EVENTS && caller is .Some(c) { return listen(meta.conn_id, c, req)? }
             let r = match route {
                 STATE => {
-                    if caller is .Some(c) && c.session.is_some() { note_address(req)? }
+                    if caller is .Some(c) && c.session.is_some() && (asked_in(req)?.get("observe") ?? "") != "true" { note_address(req)? }
                     state(caller, here.build)?
                 }
+                THEME => answer(theme_settings()?)
+                SET_THEME => set_theme(req)?
                 IMPORT => import_answer(req, caller, imports)?
                 PLAIN => plain_page(caller, here.build)?
                 PLAIN_IN => plain_sent(req, caller, cost)?
