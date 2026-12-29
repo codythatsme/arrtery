@@ -24,13 +24,12 @@ import {
   Confirm,
   ErrorNote,
   List,
-  Disclosure,
   Empty,
 } from '../design'
 import { count, duration, resolution } from '../format'
-import { bytes, kindName, statuses, StatusTag } from '../features/media'
+import { bytes, kindName, StatusTag } from '../features/media'
 import { OptionalQuality, splitWords, languageName, sizeNames } from '../features/choices'
-import { Video, Matches } from '../features/units'
+import { Video, Matches, Seasons } from '../features/units'
 export const Route = createFileRoute('/title/$id')({ component: Title })
 function Title() {
   const id = Number(Route.useParams().id)
@@ -45,6 +44,9 @@ function Title() {
 function Details({ t }: { t: TitleDetail }) {
   const navigate = useNavigate(),
     id = t.id
+  const monitoringAll =
+    t.monitor === 'all' &&
+    !t.seasons.some((s) => s.number !== 0 && s.units.some((u) => u.listed && !u.monitored))
   const monitor = useWrite('POST titles/:id/monitor', { id })
   const remove = useAction(
     (files: 'keep' | 'delete') => send('DELETE titles/:id', undefined, { id, files }),
@@ -96,14 +98,14 @@ function Details({ t }: { t: TitleDetail }) {
               ? 'Monitoring off'
               : t.kind === 'film'
                 ? 'Monitoring on'
-                : t.monitor === 'all'
+                : monitoringAll
                   ? 'Monitoring all episodes'
                   : t.monitor === 'new'
                     ? 'Monitoring new episodes'
                     : 'Monitoring selected episodes'}
           </Text>
           <Row>
-            {t.monitor !== 'all' && (
+            {!monitoringAll && (
               <Button
                 variant="primary"
                 busy={monitor.isPending}
@@ -141,41 +143,7 @@ function Details({ t }: { t: TitleDetail }) {
           </Section>
         </Panel>
       )}
-      {t.seasons.map((s, index) => (
-        <Panel key={s.number}>
-          <Disclosure
-            title={
-              (s.number ? 'Season ' + s.number : 'Specials') +
-              (s.of
-                ? ' · ' + s.units.filter((u) => u.status === 'here').length + ' of ' + s.of + ' available'
-                : '')
-            }
-            open={index === 0}
-          >
-            <Row>
-              <Button onClick={() => monitor.mutate({ monitor: 'season', season: s.number })}>
-                Monitor season
-              </Button>
-              <Confirm
-                label="Stop monitoring season"
-                danger={false}
-                detail="This cancels outstanding downloads for this season."
-                run={() => monitor.mutateAsync({ monitor: 'none', season: s.number })}
-              />
-            </Row>
-            <List>
-              {s.units.map((u) => (
-                <Disclosure
-                  key={u.id}
-                  title={[u.episode ?? 'Extra', u.title, statuses[u.status]].join(' · ')}
-                >
-                  <Video t={t} u={u} />
-                </Disclosure>
-              ))}
-            </List>
-          </Disclosure>
-        </Panel>
-      ))}
+      <Seasons t={t} />
       {!!t.folders.length && (
         <Section title="Folders">
           <List>
