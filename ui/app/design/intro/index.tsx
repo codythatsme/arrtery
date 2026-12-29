@@ -5,6 +5,7 @@ import './intro.css'
 
 const cuts = {
   pulse: { title: 'First Pulse', prompt: 'Press play', load: () => import('./pulse') },
+  ticket: { title: 'Admit One', prompt: 'Tear ticket', load: () => import('./ticket') },
 }
 export type Edition = keyof typeof cuts
 export const editions = Object.keys(cuts) as Edition[]
