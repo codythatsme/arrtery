@@ -44,3 +44,19 @@ test "release exclusions save separately from lifting score-only pauses" {
         assert f.title.hold.is_empty() && f.title.allowed == ["720p"] && f.title.choice is .Some(c) && c.resolution == .P720
     } }
 }
+
+test "file naming saves both choices and keeps allocated homes" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        assert naming()? == core.FileNaming {}
+        let t = add_title(new_show(), NOW)?
+        let before = room_of(t)?
+        let names = core.FileNaming { films: core.FilmNames { resolution: false }, series: core.SeriesNames { folder: "title", season: "none" } }
+        set_naming(names)?
+        let after = room_of(t)?
+        assert after.home == before.home && after.naming == names
+        let invalid = names.clone()
+        invalid.series.multi = "elsewhere"
+        assert (try set_naming(invalid)) is .Err(_) && naming()? == names
+    } }
+}

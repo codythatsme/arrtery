@@ -46,19 +46,20 @@ fn filing_doc(f: core.Filing) -> FilingDoc {
 /// `needed`: what somebody wants, has no file, and is not on its way with another download.
 fn room_of(title: core.TitleId) -> core.TitleFiles needs { native.Db } fails { native.DbError } {
     let .Some(f) = title_record(title)? else { fail native.DbError { why: .Absent, said: "No longer in library" } }
-    let home = if f.title.home is .Some(p) { p.clone() } else { choose_home(f.title)? }
+    let names = naming()?
+    let home = if f.title.home is .Some(p) { p.clone() } else { choose_home(f.title, names)? }
     let needed: Vec<core.UnitId> = []
     for u in f.units {
         if core.wanted_since(f.title, u, f.around.requests) is .None { continue }
         if f.around.files.any({ x => x.units.contains(u.id) }) || f.around.downloads.any({ o => o.is_live() && o.units.contains(u.id) }) { continue }
         needed.push(u.id)
     }
-    core.TitleFiles { title: f.title.clone(), units: f.units.clone(), files: f.around.files.clone(), needed, home, measured: measured_of(title)?, again: f.around.again.clone(), sound: advanced()?.sound }
+    core.TitleFiles { title: f.title.clone(), units: f.units.clone(), files: f.around.files.clone(), needed, home, naming: names, measured: measured_of(title)?, again: f.around.again.clone(), sound: advanced()?.sound }
 }
 pub fn root_of(kind: arrtery.Kind) -> str { if kind == .Film { "films" } else { "tv" } }
 
 /// The first time a title needs a folder it gets one, and keeps it. When something of it is here, that is where most of it is.
-fn choose_home(t: core.Title) -> arrtery.Place needs { native.Db } fails { native.DbError } {
+fn choose_home(t: core.Title, names: core.FileNaming) -> arrtery.Place needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let root = root_of(t.name.kind)
         let r = rooms_of(mut tx, t.id.n, t.name.kind)?
@@ -68,7 +69,7 @@ fn choose_home(t: core.Title) -> arrtery.Place needs { native.Db } fails { nativ
             let taken = tx.column<str>(sql"SELECT home_path FROM title WHERE home_root = $root AND id <> ${t.id.n} UNION SELECT folder FROM unmatched_folder WHERE root = $root AND folder <> ''")?
             for p in tx.column<str>(sql"SELECT DISTINCT substr(path, 1, instr(path, '/') - 1) FROM file WHERE root = $root AND title <> ${t.id.n} AND instr(path, '/') > 0")? { taken.push(p.clone()) }
             if r.drawer != "" { for p in tx.column<str>(sql"SELECT path FROM file WHERE root = $root AND path >= ${"${r.drawer}/"} AND path < ${"${r.drawer}0"} AND title <> ${t.id.n}")? { taken.push(core.home_around(t.name.kind, p)) } }
-            path = core.home_for(t, root, r.drawer, taken).path
+            path = core.home_for(t, root, r.drawer, taken, names).path
         }
         tx.run(sql"UPDATE title SET home_root = $root, home_path = $path WHERE id = ${t.id.n} AND home_root IS NULL")?
         let now = tx.first<PlaceRow>(sql"SELECT home_root AS root, home_path AS path FROM title WHERE id = ${t.id.n}")?

@@ -60,6 +60,7 @@ class MockServer:
         self.folders = example("folders.empty.json" if fresh else "folders.json")
         self.made = {}      # folders that somebody made here, by the one they are in
         self.requests = example("requests.json")["requests"]
+        self.naming = example("naming.json")
         self.quality = example("quality.json")
         self.languages = dict(example("languages.json"), subtitles=["en"]) if fresh else example("languages.json")
         self.advanced = example("advanced.json")
@@ -357,6 +358,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 w.keys = [k for k in w.keys if str(k["id"]) != bits[1]]
                 return self.json({})
             return self.json({"keys": w.keys})
+        if bits == ["naming"]:
+            if way == "PUT":
+                w.naming = ask
+            return self.json(w.naming)
         if bits == ["advanced"]:
             if way == "PUT":
                 w.advanced = ask
