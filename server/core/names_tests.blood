@@ -127,3 +127,43 @@ test "whatever a title is called, its files have a name every disk takes" {
         ok && arrtery.Place { root: "r", path }.sound()
     }
 }
+
+test "file naming keeps identity and episode numbers with optional details" {
+    let n = FileNaming {
+        films: FilmNames { folder: "tmdb", year: false, resolution: false }
+        series: SeriesNames { folder: "title", season: "short", specials: true, prefix: "none", episode_title: false, resolution: true, separator: "dot", multi: "repeat" }
+    }
+    let f = a_film(1)
+    f.name.ids = [arrtery.Pair { key: "tmdb", value: "47" }]
+    assert n.invalid() == "" && home_for(f, "films", "", [], n).path == "Paper Lanterns (2024) {tmdb-47}"
+    assert stem_for(f, [], .Some(.K4), 2, n) == "Paper Lanterns (2)"
+    f.name.ids[0].value = "../other"
+    assert home_for(f, "films", "", [], n).path == "Paper Lanterns (2024)"
+    let s = a_show(1)
+    assert home_for(s, "tv", "", ["HARBOUR LIGHTS"], n).path == "Harbour Lights (2)"
+    assert season_folder("Home", 0, [], [], n.series) == "Home/Specials"
+    assert season_folder("Home", 2, [], [], n.series) == "Home/S02"
+    let units: Vec<Unit> = [an_episode(s, 1, 2), an_episode(s, 1, 3)]
+    assert season_folder("Home", 1, [lies_at("Home/Season 1/a.mkv", 102)], units, n.series) == "Home/Season 1"
+    assert stem_for(s, units, .Some(.P720), 1, n) == "S01E02E03.720p"
+    assert stem_for(s, [an_episode(s, 0, 1)], .None, 2, n) == "S00E01 (2)"
+    assert stem_for(s, [an_episode(s, 1, 1), an_episode(s, 2, 3)], .None, 1, n) == "S01E01.S02E03"
+    assert stem_for(s, [], .None, 1, n) == "Harbour.Lights.(2021)"
+    n.series.season = "none"
+    assert season_folder("Home", 0, [], [], n.series) == "Home"
+    n.series.season = "../folder"
+    assert n.invalid() == "series.season"
+    n.series = SeriesNames { prefix: "title", separator: "space" }
+    assert stem_for(s, units, .Some(.K4), 1, n) == "Harbour Lights S01E02-E03 Part 2 + Part 3"
+}
+
+test "file naming bounds long lists without losing the suffix or implying a run" {
+    let s = a_show(1)
+    for _ in 0..100 { s.name.title.push("灣") }
+    let all: Vec<Unit> = []
+    for e in 1u32..=100 { all.push(Unit { name: s.name.title.clone(), ..an_episode(s, 1, e * 2) }) }
+    let n = FileNaming { series: SeriesNames { resolution: true } }
+    let stem = stem_for(s, all, .Some(.P1080), 99, n)
+    assert stem.len() <= 200 && stem.contains("S01E02 + 99 more") && stem.ends_with(" - 1080p (99)")
+    assert safe_name("CoM¹.log") == "CoM¹_.log" && safe_name("LPT9 .hidden") == "LPT9 _.hidden"
+}
