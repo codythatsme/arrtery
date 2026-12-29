@@ -22,9 +22,8 @@ fn made_up() -> str needs { std.sys.Random } fails { ApiError } {
     out
 }
 
-fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: HashCost) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
+fn reset_owner(home: str, password: str, end_keys: bool, cost: HashCost) -> str needs { std.sys.Host, native.C } fails { StartupError } {
     its_folder(home)?
-    let typed = if stdin { first_line()? } else { "" }
     try {
         provide { native.Db.Open("$home/arrtery.db", .{ readers: 1 }) } {
             match store.state(store.schema())? {
@@ -34,7 +33,6 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: HashCost) -> u8 nee
                 .Empty | .Foreign => fail StartupError { said: "$home/arrtery.db is not a database arrtery can use." }
             }
             let .Some(owner) = store.owner()? else { fail StartupError { said: "No owner yet. Start arrtery and open it in a browser within an hour." } }
-            let password = if stdin { typed.clone() } else { made_up()? }
             let why = weak(password, owner.name)
             if why != "" { fail StartupError { said: why } }
             store.set_password(hash_password(password, random_bytes(16)?, cost))?
@@ -44,27 +42,13 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: HashCost) -> u8 nee
             let keys = store.keys()?
             if end_keys { for k in keys { let _ = store.drop_key(k.id)? } }
             say("User name: ${owner.name}")
-            if !stdin {
-                say("New password: $password")
-                say("Change it in Settings, Password.")
-            }
             say("All browsers are signed out.")
             if !keys.is_empty() { say(if end_keys { "All API keys are revoked." } else { "API keys still work: ${std.text.join(keys.map({ k => k.name.clone() }), ", ")}. Revoke them with --end-keys." }) }
+            owner.name.clone()
         }
-        0
     } catch {
         native.DbError { said, .. } => fail StartupError { said }
         ApiError { said, .. } => fail StartupError { said }
         StartupError { said } => fail StartupError { said }
     }
-}
-/// What is typed or piped in, without the end of its line.
-fn first_line() -> str needs { std.sys.Stdio } fails { StartupError } {
-    let all = std.bytes.Bytes.new()
-    loop {
-        let n = std.sys.Stdio.read_in(mut all) catch { std.sys.IoError { .. } => fail StartupError { said: "No password on standard input." } }
-        if n == 0 || all.len() > 10_000 || std.text.from_utf8_lossy(all.view_of()).contains("\n") { break }
-    }
-    let line = std.text.from_utf8_lossy(all.view_of()).split("\n")[0].clone()
-    if line.ends_with("\r") { arrtery.cut(line, 0, line.len() - 1) } else { line }
 }

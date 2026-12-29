@@ -1,0 +1,73 @@
+namespace tests
+
+fn import_from_terminal(app: str) -> Json needs { Effects } {
+    let found = cli_data(["setup","import","find",app.clone(),"--wait"])
+    let address = found.text("addresses/0")
+    assert address == "${mock_address()}/setup-source/$app"
+    let data = result_of(["setup","import","read",app.clone(),"--address",address,"--secret-fd","key=0","--wait"],"mock-preview\n",0).at("data")
+    assert data.text("state") == "ready" && data.text("ref").starts_with("im")
+    assert !data.encode().contains("ticket")
+    let _ = result_of(["setup","import","show",found.text("ref")],"",5)
+    data
+}
+
+test "terminal imports inspect draft review and apply together without printing private tickets" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    knows_films()
+    let _ = choose_folders()
+    let shows = import_from_terminal("sonarr").text("ref")
+    let movies = import_from_terminal("radarr").text("ref")
+    assert cli_data(["setup","import","list"]).len("imports") == 2
+    let links = cli_data(["setup","import","show",shows.clone(),"--section","links"])
+    assert links.num("links/0/index") == 0 && links.is("links/0/needs_key")
+    let page = cli_data(["setup","import","show",movies.clone(),"--section","titles","--root",films(),"--page","1"])
+    assert page.len("titles") == 4 && page.num("counts/outside") == 0 && page.is_null("next")
+    let group = cli_data(["setup","import","show",shows.clone(),"--section","quality"])
+    assert group.num("counts/titles") == 1
+    let file = "${folder()}/choices.json"
+    let _ = cli_data(["setup","import","draft",shows.clone(),movies.clone(),"--out",file.clone()])
+    let document = read_text(file)
+    assert !document.contains("ticket") && !document.contains("mock-preview")
+    assert json(document).text("choices/1/local") == films()
+    let _ = result_of(["setup","import","apply","--input","-","--preview"],document,7)
+    let _ = cli_data(["settings","dry-run","on"])
+    let preview = result_of(["setup","import","apply","--input","-","--preview"],document,0).at("data")
+    assert preview.len("effects") == 2 && preview.num("effects/1/titles") == 4 && titles("").is_empty()
+    let saved = cli_data(["setup","import","apply","--input",file.clone(),"--confirm",preview.text("review/id")])
+    assert saved.text("state") == "applied" && saved.num("conflicts") == 0
+    assert cli_data(["setup","import","list"]).len("imports") == 0
+    let _ = result_of(["setup","import","apply","--input",file,"--preview"],"",5)
+    assert titles("").len() == 5 && get("/api/dry-run").is("only")
+    no_strangers()
+} }
+
+test "terminal imports expire and discard by reference" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let id = import_from_terminal("prowlarr").text("ref")
+    assert cli_data(["setup","import","discard",id.clone()]).text("state") == "discarded"
+    let _ = result_of(["setup","import","show",id],"",5)
+    let fresh = import_from_terminal("prowlarr").text("ref")
+    advance_clock("61m")
+    let _ = result_of(["setup","import","show",fresh],"",5)
+    assert cli_data(["setup","import","list"]).len("imports") == 0
+    no_strangers()
+} }
+
+test "terminal imports bind credentials to source indices and read them only after approval" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let id = import_from_terminal("prowlarr").text("ref")
+    let _ = cli_data(["settings","dry-run","on"])
+    let file = "${folder()}/sites.json"
+    let _ = cli_data(["setup","import","draft",id,"--out",file.clone()])
+    let doc = read_text(file).replace("\"links\":[]","\"links\":[{\"index\":1}]")
+    let preview = result_of(["setup","import","apply","--input","-","--preview"],doc,0).at("data")
+    assert preview.is("effects/0/links/0/replace_credential")
+    let approve = preview.text("review/id")
+    let _ = result_of(["setup","import","apply","--input","-","--secret-fd","links.0.0.key=4","--confirm",approve.clone()],doc,2)
+    let choice = "${folder()}/selected.json"
+    write_text(choice,doc)
+    let input = key_of("newznab2").text("key")
+    let result = result_of(["setup","import","apply","--input",choice,"--secret-fd","links.0.1.key=0","--confirm",approve],input,0)
+    assert result.text("data/state") == "applied" && connected().len() == 1
+    no_strangers()
+} }

@@ -1,0 +1,114 @@
+namespace app
+
+fn offer_gone(field: str) -> ApiError {
+    ApiError { status: 409, code: "gone", said: "No longer available. Search again.", field: field.clone() }
+}
+
+/// Use the same candidate ranking as the list, without scheduling a search.
+fn inspect_unit(p: Proposal, mut out: Impact) needs { Asking, SubtitleOffers } fails { ApiError, native.DbError } {
+    let pick = p.operation == "POST downloads"
+    let unit = core.UnitId { n: if pick { console.count(p.input,"unit") } else { number_from(p.target) ?? 0 } }
+    let title = store.title_of(unit)? ?? { fail no_title() }
+    let f = store.title_record(title)? ?? { fail no_title() }
+    if p.operation == "POST units/:id/subtitles" {
+        let a = decode_form<TextsAsked>(p.input)?
+        let file = best_file(f.around.files,unit) ?? { fail ApiError { status: 409, code: "no_file", said: "No file yet" } }
+        let need = need_in(a.language, a.foreign_only ?? false, Shown { title:f.clone(),unit,file:file.clone() })?
+        let search = SubtitleOffers.look(file.id,need) ?? { fail offer_gone("id") }
+        let choice = search.found.find({ x => offer_id(x.source,x.caption.key) == (a.id ?? "") }) ?? { fail offer_gone("id") }
+        let tracks = store.tracks_of(title.n)?.filter({ t => t.ours && t.file == file.id.n && t.language == need.language && t.foreign_only == need.foreign_only })
+        effect(mut out,"take_subtitles",console.object([("name",console.string(choice.caption.title)),("language",console.string(need.language)),
+            ("foreign_only",console.boolean(need.foreign_only)),("file",media_for_review(file)),
+            ("replaces",console.json(tracks.map({ t => t.path.clone() })))]))
+        return
+    }
+    let units: Vec<core.UnitId> = [unit]
+    if pick {
+        let id = console.text(p.input,"offer")
+        let now = Now.seconds()
+        let offers = offers_seen(unit,f,OfferSearch { unit:unit.n },now)?
+        let offer = offers.offers.find({ o => o.id == id }) ?? { fail offer_gone("offer") }
+        if offer.block.is_some() { fail release_blocked() }
+        effect(mut out,"select_offer",console.json(offer))
+        let held = OfferCache.of(title.n,now).find({ o => offer_id(o.source,o.offer.key) == id }) ?? { fail offer_gone("offer") }
+        let read = matcher_of(f)?.read(held.offer.title,held.offer.posted)
+        if read.sure is .Certain | .Settled {
+            let a = summary_context()?.around(f.title.name.kind, f.around)
+            for u in purpose(f,a,now).units() { if u != unit && read.units.contains(u) { units.push(u) } }
+        }
+    } else { explanation(mut out,"try_another","Set this copy aside. Keep existing files until a suitable replacement arrives.") }
+    let files = f.around.files.filter({ x => x.units.any({ u => units.contains(u) }) }).map({ x => media_for_review(x) })
+    let active = f.around.downloads.filter({ x => x.is_live() && x.units.any({ u => units.contains(u) }) }).map({ x => "o${x.id.n}" })
+    effect(mut out,"affected",console.object([("title",console.json(title_ref(f))),("units",console.json(units.map({ u => u.n }))),
+        ("files",console.array(files)),("downloads",console.json(active))]))
+}
+
+fn inspect_activity(p: Proposal, mut out: Impact) -> bool needs { ReviewServices, core.DownloadStore } fails { native.DbError, ApiError, arrtery.Problem } {
+    let action = console.text(p.input, "do")
+    match p.operation {
+        "POST downloads" | "POST units/:id/another" | "POST units/:id/subtitles" => {
+            if p.operation == "POST units/:id/subtitles" && action != "take" { return false }
+            inspect_unit(p,mut out)?
+        }
+        "POST tracks/:id" => {
+            let n = number_from(p.target) ?? 0
+            let t = store.placed_track(n)? ?? { fail if store.is_track(n)? { ApiError { status: 422, code:"not_ours", said:"Only subtitles added by arrtery can be removed." } } else { ApiError { status:404, code:"nothing", said:"Already gone" } } }
+            effect(mut out,"remove_subtitles",console.object([("path",console.string(t.at.path)), ("file",console.number(t.file.n)),
+                ("language",console.string(t.need.language)), ("units",console.json(t.units.map({ u => u.n })))]))
+            out.deferred.push("Check the file is unchanged before removing it and searching again.")
+        }
+        "DELETE downloads/:id" => {
+            if !(p.choice is "next" | "stop") { fail bad("then","Choose next or stop.") }
+            let id = core.DownloadId { n: if p.target.starts_with("o") { number_from(p.target[1..]) ?? 0 } else { 0 } }
+            let gone = ApiError { status:404,code:"nothing",said:"No longer downloading" }
+            let download = core.DownloadStore.get(id)? ?? { fail gone }
+            if !download.is_live() { fail gone }
+            let open = download.units.filter({ u => !download.filled.contains(u) }).map({ u => u.n })
+            effect(mut out,"cancel_download",console.object([("name",console.string(download.post)),("then",console.string(p.choice)),("units",console.json(open))]))
+        }
+        "POST untracked-downloads/:id" => {
+            if action != "forget" { return false }
+            let d = find_for_review(answer_value(untracked_downloads()?), "untracked_downloads",p.target)?
+            effect(mut out,"forget_download",console.select(d,["id","name","bytes","downloader"]))
+            explanation(mut out,"keep","Leave the source files alone.")
+        }
+        "POST suggestions/:id" => {
+            if action != "yes" { return false }
+            effect(mut out,"replace",find_for_review(answer_value(suggestions()?), "suggestions",p.target)?)
+        }
+        "POST questions/:id" => {
+            let known = answer_value(questions()?)
+            if p.target is "btv" | "bfilms" {
+                if !console.at(p.input,"go_on").is_bool() { fail bad("go_on","Choose whether to continue.") }
+                let key = if p.target == "btv" { "tv" } else { "films" }
+                let root = console.at(answer_value(folders()?),key)
+                if root.is_null() { fail ApiError { status:404,code:"nothing",said:"Folder not found" } }
+                effect(mut out,"unread",console.select(root,["path","unread","go_on"]))
+                return console.yes(p.input,"go_on")
+            }
+            let q = find_for_review(known,"questions",p.target)?
+            let kind = console.text(q,"kind")
+            // Other files in this download can settle independently. The
+            // selected file, title and units matter, the other choices do not.
+            let affected = console.omit(q,["could_be"])
+            let title = console.at(q,"title")
+            if !title.is_null() { affected = console.put(affected,"title",console.select(title,["id","kind","title","year"])) }
+            if kind is "episode" | "name" { affected = console.put(affected,"choice",p.input) }
+            effect(mut out,"answer",affected)
+            if kind is "downloads" | "files" {
+                if !console.at(p.input,"removed").is_bool() { fail bad("removed","Choose whether to download again.") }
+            } else if kind == "password" {
+                if !console.yes(p.input,"password") { fail bad("password","Provide an archive password.") }
+            } else if kind == "spoilt" {
+                if !console.at(p.input,"go_on").is_bool() || (p.target == "w0" && !console.yes(p.input,"go_on")) { fail bad("go_on","Choose a valid monitoring decision.") }
+            } else if kind is "episode" | "name" {
+                if !console.yes(p.input,"never") && console.rows(console.at(p.input,"units")).is_empty() { fail bad("units","Choose units or ignore the match.") }
+                explanation(mut out,"pattern","This can affect other videos that use the same numbering pattern.")
+                return true
+            }
+            return console.yes(p.input,"removed") || console.yes(p.input,"go_on")
+        }
+        _ => fail bad("operation","This action has no preview.")
+    }
+    true
+}

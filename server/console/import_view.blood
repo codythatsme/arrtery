@@ -1,0 +1,77 @@
+/// Views of a pending import are derived entirely from the current server
+/// preview. Keep only opaque handles in the client directory.
+namespace console
+
+fn public_preview(preview: std.json.Value, id: str) -> std.json.Value {
+    put(omit(preview,["ticket"]),"ref",string(id))
+}
+
+fn draft_for(id: str, preview: std.json.Value) -> std.json.Value {
+    let roots = rows(at(preview,"roots"))
+    let root = if roots.is_empty() { string("") } else { roots[0].clone() }
+    object([
+        ("ref",string(id)), ("root",root.clone()), ("local",root),
+        ("naming",boolean(false)),("blocks",array([])),("history",boolean(false)),("notifications",array([])),
+        ("tracking",boolean(true)),("quality",boolean(true)),("upcoming",boolean(true)),
+        ("missing",array([])),("paused",array([])),("stop_future",array([])),("relaxed",array([])),("links",array([]))
+    ])
+}
+
+fn partial_title(t: std.json.Value) -> bool { count(t,"missing") > 0 && count(t,"present") > 0 }
+
+fn quality_groups(titles: Vec<std.json.Value>) -> std.json.Value {
+    let groups: Vec<std.json.Value> = []
+    let numbers: Vec<Vec<u64>> = []
+    let index: Map<str,u64> = Map.new()
+    for row in titles {
+        if at(row,"warnings").len() == 0 { continue }
+        let key = select(row,["profile_id","allowed","warnings"]).encode()
+        if !index.contains(key) {
+            index.insert(key.clone(),groups.len())
+            groups.push(select(row,["profile_id","profile","allowed","warnings"]))
+            numbers.push([])
+        }
+        if index.lookup(key) is .Some(i) && i < numbers.len() { numbers[i].push(count(row,"id")) }
+    }
+    for i in 0..numbers.len() { groups[i] = put(groups[i],"ids",json(numbers[i])) }
+    array(groups)
+}
+
+fn import_section(c: Call, preview: std.json.Value) -> std.json.Value fails { Failure } {
+    if text(preview,"state") != "ready" || !c.has("section") { return preview.clone() }
+    let section = c.word("section")
+    let output = put(select(preview,["ref","state"]),"section",string(section))
+    if section == "omissions" { return put(output,section,at(preview,section)) }
+    if section == "links" {
+        let links: Vec<std.json.Value> = []
+        for row in rows(at(preview,"links")) { links.push(put(row,"index",number(links.len()))) }
+        return put(output,section,array(links))
+    }
+    let root = c.word("root")
+    if root != "" && !rows(at(preview,"roots")).any({ r => value_text(r) == root }) { fail invalid("root","Choose a root listed by setup import show.") }
+    let all = rows(at(preview,"titles"))
+    let titles = all.filter({ x => root == "" || text(x,"root") == root })
+    let stats = object([
+        ("titles",number(titles.len())), ("outside",number(all.len()-titles.len())),
+        ("partial",number(titles.count({ t => partial_title(t) }))),
+        ("paused",number(titles.count({ t => !yes(t,"monitored") }))),
+        ("held",number(titles.count({ t => at(t,"warnings").len() > 0 })))
+    ])
+    output = put(output,"counts",stats)
+    if section == "quality" {
+        return put(put(output,"groups",quality_groups(titles)),"profiles",at(preview,"profiles"))
+    }
+    let words = std.text.lower(c.word("words").trim())
+    titles.retain({ t => (!c.on("missing-only") || count(t,"missing") > 0) && (words == "" || std.text.lower(text(t,"name")).contains(words)) })
+    titles.sort_by({ (a:std.json.Value,b:std.json.Value) -> Ordering =>
+        if partial_title(a) != partial_title(b) { if partial_title(a) { .Less } else { .Greater } }
+        else { std.text.lower(text(a,"name")).cmp(std.text.lower(text(b,"name"))) }
+    })
+    let page = if c.has("page") { c.num("page") } else { 1u64 }
+    let first = std.num.min((page - 1)*25,titles.len())
+    let end = std.num.min(first+25,titles.len())
+    output = put(output,"page",number(page))
+    output = put(output,"total",number(titles.len()))
+    output = put(output,"next",if end < titles.len() { number(page+1) } else { .Null })
+    put(output,"titles",array(titles.slice(first,end)))
+}

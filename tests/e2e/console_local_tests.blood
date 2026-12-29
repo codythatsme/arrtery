@@ -1,0 +1,42 @@
+namespace tests
+
+test "terminal local reports give machine results for checks backups restore and recovery" { provide { TestEnv.Set } {
+    installed()
+    let version = cli_data(["version"])
+    assert version.text("version") == get("/api/state").text("version")
+    assert version.text("runtime/system") != "" && version.text("runtime/parts") != ""
+    let live = cli_data(["check","--alive"])
+    assert live.is("alive_only") && live.is("responding") && live.num("problems") == 0
+    let report = cli_data(["check"])
+    assert report.text("home") == home() && !report.is("alive_only") && report.len("findings") > 1
+
+    let copy = cli_data(["backup","${folder()}/quiet copy.db"])
+    let path = copy.text("path")
+    assert copy.is("contains_credentials") && copy.num("bytes") > 0 && exists(path)
+    let _ = Server.stop()
+    let stopped = result_of(["check","--alive"],"",1).at("error/details")
+    assert !stopped.is("responding") && stopped.text("findings/0/level") == "error"
+    let other = "${folder()}/other"
+    let fresh = cli_data(["restore",path.clone(),"--home",other.clone()])
+    assert fresh.text("home") == other && fresh.is_null("previous")
+    let replaced = cli_data(reviewed(["restore",path,"--home",other.clone()]))
+    assert exists(replaced.text("previous"))
+    let out = "${folder()}/delivery"
+    let recovery = cli_data(reviewed(["owner","reset","--home",other,"--end-keys","--out",out.clone()]))
+    assert recovery.text("owner") == "rowan" && recovery.is("revoke_keys") && recovery.text("password_file") == out
+    assert exists(out) && !recovery.has("password")
+} }
+
+test "terminal service reports describe staged files without starting the service" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let root = "${folder()}/units"
+    let status = ["service","status","--root",root.clone()]
+    let first = result_of(status,"",1).at("error/details")
+    assert !first.is("installed") && first.is_null("running")
+    let made = cli_data(reviewed(["service","install","--root",root.clone()]))
+    assert made.is("installed") && made.is("staged") && exists(made.text("file"))
+    let ready = cli_data(status)
+    assert ready.is("installed") && ready.is_null("running") && ready.text("file") == made.text("file")
+    let gone = cli_data(reviewed(["service","remove","--root",root]))
+    assert gone.is("staged") && !gone.is("installed") && !exists(gone.text("file"))
+} }

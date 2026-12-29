@@ -1,0 +1,115 @@
+/// Resolving a command, including its machine schema, is entirely offline.
+namespace console
+
+@derive(std.Json)
+pub struct Field {
+    name: str
+    kind: str
+    help: str
+    choices: Vec<str>
+    key: str
+    required: bool
+    many: bool
+    sensitive: bool
+    control: bool
+    min: Option<f64>
+    max: Option<f64>
+    value: str
+}
+
+@derive(std.Json)
+pub struct Leaf {
+    path: str
+    route: str
+    summary: str
+    synopsis: str
+    example: Vec<str>
+    access: str
+    effects: str
+    review: str
+    read: str
+    check: str
+    notes: str
+    action: str
+    wait: str
+    related: Vec<str>
+    args: Vec<Field>
+    options: Vec<Field>
+    common: Vec<str>
+    one: Vec<str>
+    only: Vec<str>
+    input_kind: str
+    input_schema: std.json.Value
+}
+
+@derive(std.Json) struct Listing { path: str, summary: str, synopsis: str, terms: str }
+@derive(std.Json) struct Listed { path: Vec<str>, summary: str, synopsis: str }
+
+fn broken_catalogue() -> Failure { problem("catalogue", "Cannot load command information. Check this installation.") }
+
+fn definition(path: str) -> Leaf fails { Failure } {
+    let spec = declaration(path)
+    if spec == "" { fail usage("Unknown command. Try arrtery help --search WORDS.") }
+    let leaf = std.json.decode<Leaf>(spec) ?? { fail broken_catalogue() }
+    for group in leaf.common {
+        let more = std.json.decode<Vec<Field>>(control_group(group)) ?? { fail broken_catalogue() }
+        for f in more {
+            if path == "events" && f.name == "json" { continue }
+            leaf.options.push(f.clone())
+        }
+    }
+    leaf
+}
+
+pub struct Help { page: str, data: std.json.Value }
+
+fn catalogue(search: Option<str>) -> Help fails { Failure } {
+    let terms = std.text.split_whitespace(std.text.lower(search ?? ""))
+    let found: Vec<Listed> = []
+    let page = ""
+    let index = std.json.decode<Vec<Listing>>(command_index()) ?? { fail broken_catalogue() }
+    let section = ""
+    for item in index {
+        let words = std.text.lower("${item.path} ${item.summary} ${item.terms}")
+        if !terms.all({ t => words.contains(t) }) { continue }
+        let path = item.path.split(" ")
+        if search.is_none() && section != path[0] {
+            if !page.is_empty() { page.push("\n") }
+            section = path[0].clone()
+        }
+        let name = if search.is_some() { item.path.clone() } else { item.synopsis.clone() }
+        page.push("arrtery $name\n  ${item.summary}\n")
+        found.push(Listed { path, summary: item.summary.clone(), synopsis: item.synopsis.clone() })
+    }
+    let key = if search.is_some() { "matches" } else { "commands" }
+    Help { page: if found.is_empty() { "No commands found. Try arrtery --help-all." } else { page.trim() }, data: object([(key, json(found))]) }
+}
+
+fn machine_help(d: Leaf) -> std.json.Value {
+    let model = literal(result_schema(d.path))
+    if d.path != "events" {
+        if d.common.contains("preview") { model = object([("anyOf", array([model, literal(report_text())]))]) }
+        let template = literal(success_text())
+        let props = put(at(template, "properties"), "data", model)
+        model = object([("oneOf", array([put(template, "properties", props), literal(failure_text())]))])
+    }
+    let related = d.related.clone()
+    if d.check != "" && !related.contains(d.check) { related.push(d.check.clone()) }
+    object([
+        ("path", json(d.path.split(" "))), ("summary", string(d.summary)), ("synopsis", string(d.synopsis)),
+        ("access", string(d.access)), ("effects", string(d.effects)), ("review", string(d.review)),
+        ("arguments", json(d.args)), ("options", json(d.options)), ("input_schema", d.input_schema.clone()),
+        ("output_schema", model), ("examples", array([json(d.example)])), ("errors", literal(errors_text())),
+        ("related", json(related.map({ path => path.split(" ") }))),
+        ("one_of", json(d.one.map({ names => names.split(" ") }))),
+        ("conflicts", json(d.only.map({ names => names.split(" ") }))),
+        ("notes", string(d.notes)), ("wait", string(d.wait))
+    ])
+}
+
+fn help(path: str) -> Help fails { Failure } {
+    let page = screen(path)
+    let group = group_info(path)
+    if group != "" { return Help { page, data: literal(group) } }
+    Help { page, data: machine_help(definition(path)?) }
+}

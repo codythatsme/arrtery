@@ -383,7 +383,7 @@ typedef struct {
     uint8_t *body;
     size_t lines_len, size;
     int64_t until;
-    int with_body, stranger, ask_who, hop, redirects;
+    int with_body, stranger, ask_who, hop, redirects, fresh;
     origin at;
     /* What runs now, or 0. */
     handles on;
@@ -458,8 +458,10 @@ static void begin_hop(request *r) {
     SET(CURLOPT_ACCEPT_ENCODING, "");
     SET(CURLOPT_USERAGENT, "arrtery");
     SET(CURLOPT_HTTPHEADER, r->headers);
-    /* One that is open already was opened for somebody else, who may have been allowed to. */
-    if (c->outsider) SET(CURLOPT_FRESH_CONNECT, 1L);
+    /* A previous socket may have been allowed a different destination.
+       A caller can also require a fresh connection to avoid libcurl replaying
+       a write when the previous socket closes before the answer arrives. */
+    if (c->outsider || r->fresh) SET(CURLOPT_FRESH_CONNECT, 1L);
     SET(CURLOPT_OPENSOCKETFUNCTION, nwb_on_socket);
     SET(CURLOPT_OPENSOCKETDATA, c);
     SET(CURLOPT_HEADERFUNCTION, on_head);
@@ -489,6 +491,7 @@ static void end_hop(request *r, CURLcode rc) {
     call *c = &r->of;
     CURL *curl = r->on.easy;
     char *to = 0;
+    curl_easy_getinfo(curl, CURLINFO_REQUEST_SIZE, &c->sent);
     c->code = rc;
     c->why = nwb_why_not(curl, rc, c);
     c->status = 0;
@@ -545,12 +548,13 @@ void nwb_free(uint64_t h) {
 /* Begins a request, to go on with until it is over, then to ask about and to free. 0 when memory ran out. */
 uint64_t nwb_begin(const char *method, const char *url, const uint8_t *lines, size_t lines_len, const uint8_t *body,
                    size_t size, int64_t wait_ms, uint64_t most, int32_t here_only, const char *trust, const char *pin,
-                   int32_t ask_who, int32_t redirects) {
+                   int32_t ask_who, int32_t redirects, int32_t fresh) {
     nwb_start_once();
     request *r = calloc(1, sizeof *r);
     if (!r) return 0;
     call *c = &r->of;
     r->redirects = redirects;
+    r->fresh = fresh;
     c->here_only = here_only;
     c->head.most = HEAD_MOST;
     c->body.most = most;
@@ -621,6 +625,20 @@ int64_t nwb_rest_ms(uint64_t h) {
     return ms;
 }
 
+/* A stream can be inspected between steps. Expose only complete response
+   headers and let the caller recycle the bounded body buffer after a copy. */
+int32_t nwb_live_status(uint64_t h) {
+    request *r = R(h);
+    if (!r->on.easy) return (int32_t)r->of.status;
+    pile *p = &r->of.head;
+    if (p->len < 4 || memcmp(p->p + p->len - 4, "\r\n\r\n", 4)) return 0;
+    long code = 0;
+    curl_easy_getinfo(r->on.easy, CURLINFO_RESPONSE_CODE, &code);
+    return code < 200 ? 0 : (int32_t)code;
+}
+void nwb_drain(uint64_t h) { A(h)->body.len = 0; }
+
+int32_t nwb_sent(uint64_t h) { return A(h)->sent > 0; }
 int32_t nwb_why(uint64_t h) { return A(h)->why; }
 int32_t nwb_code(uint64_t h) { return A(h)->code; }
 int32_t nwb_status(uint64_t h) { return (int32_t)A(h)->status; }

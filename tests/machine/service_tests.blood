@@ -3,15 +3,27 @@ namespace tests
 
 const UNIT: str = "/etc/systemd/system/arrtery.service"
 
+fn with_consent(words: [str]) -> Vec<str> needs { Effects } {
+    let preview = words.to_vec()
+    preview.append_move(["--preview", "--json"])
+    let reply = may(preview)
+    let approved = words.to_vec()
+    if reply.code == 0 {
+        let review = json(reply.out).at("data/review")
+        if review != .Null { approved.append_move(["--confirm", review.text("id")]) }
+    }
+    approved
+}
+
 fn nothing_installed() needs { Effects } {
-    let _ = may(["sudo", "${unpacked()}/arrtery", "service", "remove", "--yes"])
+    let _ = may(with_consent(["sudo", "${unpacked()}/arrtery", "service", "remove"]))
     let _ = may(["sudo", "rm", "-rf", "$UNIT.d"])
 }
 /// Without an owner it asks nobody anything, so the real one can run here.
 fn install_the_service(more: [str]) -> str needs { Effects } {
-    let words: Vec<str> = ["sudo", "${unpacked()}/arrtery", "service", "install", "--yes", "--home", "${folder()}/home"]
+    let words: Vec<str> = ["sudo", "${unpacked()}/arrtery", "service", "install", "--home", "${folder()}/home"]
     for w in more { words.push(w.clone()) }
-    must(words)
+    must(with_consent(words))
 }
 fn answers_on(port: u16) needs { Effects } { let _ = eventually("arrtery to answer on port $port", 60) { => call(port, Ask { path: "/api/state", secs: 5 }).json().text("setup") == "owner" } }
 fn of_the_unit(what: str) -> str needs { Effects } { must(["systemctl", "show", "-p", what.clone(), "--value", "arrtery"]).trim() }
@@ -22,7 +34,7 @@ test "it comes back whatever happens, and goes when told" { provide { TestEnv.Se
     on_a_machine_of_its_own()
     begin_alone()
     nothing_installed()
-    let mine = may(["${unpacked()}/arrtery", "service", "install", "--yes", "--home", "${folder()}/home"])
+    let mine = may(with_consent(["${unpacked()}/arrtery", "service", "install", "--home", "${folder()}/home"]))
     assert mine.code == 1 && mine.said().contains("sudo")
     let said = install_the_service([])
     assert said.contains("Done. Open http://localhost:4747")
@@ -41,7 +53,7 @@ test "it comes back whatever happens, and goes when told" { provide { TestEnv.Se
     assert of_the_unit("UnitFileState") == "enabled"
     let _ = must(["sudo", "systemctl", "stop", "arrtery"])
     assert must(["sudo", "journalctl", "-u", "arrtery", "-n", "20", "--no-pager"]).contains("arrtery stopped")
-    let _ = must(["sudo", "${unpacked()}/arrtery", "service", "remove", "--yes"])
+    let _ = must(with_consent(["sudo", "${unpacked()}/arrtery", "service", "remove"]))
     assert !exists(UNIT)
     assert exists("${folder()}/home/arrtery.db")
     let gone = may(["${unpacked()}/arrtery", "service", "status"])
@@ -80,7 +92,7 @@ test "an evening inside the service" { provide { TestEnv.Set } {
     write_text("${folder()}/mock.conf", "[Service]\nEnvironment=\"ARRTERY_MOCK=${mock_address()}\"\nEnvironment=\"ARRTERY_CLOCK_FILE=${folder()}/mock/clock\"\n")
     let _ = must(["sudo", "cp", "${folder()}/mock.conf", "$UNIT.d/mock.conf"])
     // The folder it is in is private to whoever runs the tests, and that is whom it runs as.
-    let _ = must(["sudo", binary(), "service", "install", "--yes", "--user", must(["id", "-un"]).trim(), "--home", home(), "--port", "${Server.port()}"])
+    let _ = must(with_consent(["sudo", binary(), "service", "install", "--user", must(["id", "-un"]).trim(), "--home", home(), "--port", "${Server.port()}"]))
     answers_on(Server.port())
     owner()
     // A folder that is shared by a group, as on many a server.
@@ -110,7 +122,7 @@ test "the service keeps its process through an update" { provide { TestEnv.Set }
     let mock = "[Service]\nEnvironment=\"ARRTERY_MOCK=${mock_address()}\"\nEnvironment=\"ARRTERY_CLOCK_FILE=${folder()}/mock/clock\"\nEnvironment=\"ARRTERY_RELEASE_KEY=\"\nEnvironment=\"HOME=$user\"\n"
     write_text("${folder()}/mock.conf", mock)
     let _ = must(["sudo", "cp", "${folder()}/mock.conf", "$UNIT.d/mock.conf"])
-    let _ = must(["sudo", "env", "HOME=$user", install_link(), "service", "install", "--yes", "--user", must(["id", "-un"]).trim(), "--home", home(), "--port", "${Server.port()}"])
+    let _ = must(with_consent(["sudo", "env", "HOME=$user", install_link(), "service", "install", "--user", must(["id", "-un"]).trim(), "--home", home(), "--port", "${Server.port()}"]))
     answers_on(Server.port())
     owner()
     let pid = of_the_unit("MainPID")

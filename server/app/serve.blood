@@ -21,12 +21,14 @@ pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Page
         sign_in_routes(mut b)?
         settings_routes(mut b)?
         b.add_with_plan(.Post, "/api/setup/import", IMPORT, SHORT)?
+        b.add_with_plan(.Post, "/api/reviews", REVIEWS, .Worker { max_bytes: .Some(131_072) })?
         library_routes(mut b)?
         activity_routes(mut b)?
         b.add_with_plan(.Get, "/api/traces/{id}", TRACE_DETAIL, SHORT)?
         people_routes(mut b)?
         totals_routes(mut b)?
         address_routes(mut b)?
+        theme_routes(mut b)?
         subtitle_routes(mut b)?
         let n = ANYTHING
         for method in [http.Method.Get, .Post, .Put, .Delete, .Patch] {
@@ -101,7 +103,7 @@ fn forged(req: http.Request) -> Option<http.Response> {
 /// build is a workbench.
 fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
-pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { Edits, RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
@@ -112,12 +114,33 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
             let cookie = if caller is .Some(c) { c.cookie.clone() } else { "" }
             let outside = caller is .Some(c) && c.read_only
             if route == EVENTS && caller is .Some(c) { return listen(meta.conn_id, c, req)? }
+            let op = operation_for(route)
+            let target = if op.contains(":id") { req.param(0) ?? "" } else { "" }
+            if route == UNTRACKED_DOWNLOAD {
+                let decoded = ""
+                std.enc.push_percent_decode_lossy(mut decoded, target)
+                target = decoded
+            }
+            let lock = write_keys(op,target,req)
+            if !Edits.enter(lock) { fail stale() }
+            defer Edits.leave(lock)
+            if caller is .Some(c) && op != "" && !op.starts_with("GET ") { check_change(req,op,target,c,here)? }
             let r = match route {
+                REVIEWS | TRY_IT | CONNECT | RECONNECT | OPEN_DOOR | THROUGH_DOOR => {
+                    let c = caller ?? { fail ApiError { status:401,code:"signed_out",said:"Not signed in" } }
+                    if route == REVIEWS { preview(req,c,here)? }
+                    else if route == OPEN_DOOR { open_door(req,here.home,here.mock,c.who)? }
+                    else if route == THROUGH_DOOR { through_door(req,here.home,c.who)? }
+                    else if route == TRY_IT { try_it(req,here.home,c)? }
+                    else { save_test(req,target,c)? }
+                }
                 STATE => {
-                    if caller is .Some(c) && c.session.is_some() { note_address(req)? }
+                    if caller is .Some(c) && c.session.is_some() && (asked_in(req)?.get("observe") ?? "") != "true" { note_address(req)? }
                     state(caller, here.build)?
                 }
                 HISTORY => if caller is .Some(c) && c.session.is_some() { event_page(req)? } else { refuse(403, "owner", "Sign in to see activity.") }
+                THEME => answer(theme_settings()?)
+                SET_THEME => set_theme(req)?
                 IMPORT => import_answer(req, caller, imports)?
                 PLAIN => plain_page(caller, here.build)?
                 PLAIN_IN => plain_sent(req, caller, cost)?
@@ -141,6 +164,7 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
                         ?? refuse(404, "not_built", "Not available")
                 }
             }
+            r = attach_stamp(move r,op,target,here)?
             // Whatever is in it: no part of arrtery has to think of this key.
             if outside { r = veiled(move r) }
             if !cookie.is_empty() { r = (move r).with_added_header("Set-Cookie", cookie) }

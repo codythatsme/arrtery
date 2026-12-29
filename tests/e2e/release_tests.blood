@@ -124,9 +124,34 @@ fn wanted_besides(known: [str]) -> str needs { Effects } {
 }
 
 @tag("release")
+test "installed command works on PATH outside the installation without a terminal" { provide { TestEnv.Set } {
+    let _ = installed_from_the_archive()
+    let desk = "${folder()}/some other directory"
+    mkdir(desk)
+    Server.env("PATH","${folder()}/.local/bin:/usr/bin:/bin")
+    Server.is("arrtery")
+    let help = command_in(desk,["settings","quality","set","--help","--json"],"")
+    assert help.code == 0 && json(help.out).text("data/path/2") == "set"
+    assert !exists("${folder()}/.arrtery")
+    Server.is("${folder()}/.local/bin/arrtery")
+    Server.start()
+    Server.is("arrtery")
+    let claim = command_in(desk,["setup","owner","Robin","--password-fd","0","--json"],"Hollow green house\n")
+    assert claim.code == 0 && claim.err == "" && !claim.out.contains("Hollow green house")
+    let _ = post("/api/session","{name:Robin,password:'Hollow green house'}")
+    let saved = command_in(desk,["settings","quality","set","--films-resolution","4k","--json"],"")
+    assert saved.code == 0 && json(saved.out).at("data") == get("/api/quality")
+    let _ = put("/api/theme","{theme:dark}")
+    let theme = command_in(desk,["settings","theme","show","--json"],"")
+    assert theme.code == 0 && json(theme.out).text("data/theme") == "dark"
+    assert names_in(desk).is_empty()
+    let _ = Server.stop()
+} }
+
+@tag("release")
 test "a service starts it by the name that stays" { provide { TestEnv.Set } {
     let name = installed_from_the_archive()
-    let said = cli(["service", "install", "--show", "--root", "${folder()}/root"], 0)
+    let said = cli(["service", "install", "--preview", "--root", "${folder()}/root"], 0)
     assert said.contains(name)
     // The folder with its version in the name is gone after the next update.
     assert !said.contains("/arrtery-0")
@@ -192,13 +217,14 @@ test "a first run and a backup and another machine" { provide { TestEnv.Set } {
     // Another machine, with nothing on it.
     Server.other("two")
     knows_nothing_of_us()
-    let _ = cli(["restore", saved], 0)
+    let _ = cli(["restore", saved, "--home", home()], 0)
     Server.start()
     let _ = post("/api/session", OWNER)
     assert everything_set_up() == was
     // And there somebody has forgotten the password.
-    let reset = cli(["owner", "reset"], 0)
-    let password = (reset.split("New password:").get_cloned(1) ?? "").trim().split("\n")[0].trim()
+    let reset = approved_local(["owner", "reset", "--out", "${folder()}/new"], 0)
+    let password = read_text("${folder()}/new").trim()
+    assert !reset.contains(password)
     assert !get("/api/state").is("signed_in")
     let _ = post("/api/session", "{name: rowan, password: ${quoted(password)}}")
     assert everything_set_up() == was

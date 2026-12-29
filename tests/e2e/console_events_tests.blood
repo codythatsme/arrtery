@@ -1,0 +1,55 @@
+namespace tests
+
+fn notify_stream(log: str) needs { Effects } {
+    let _ = eventually("a live CLI event",10) { =>
+        if exists(log) && read_text(log).contains("\"type\":\"changed\"") { true }
+        else {
+            let _ = post("/api/tags","{name:'Shade ${tick()}'}")
+            false
+        }
+    }
+}
+
+fn stream_exit(name: str) -> i64 needs { Effects } {
+    let _ = eventually("event stream to end",10) { => TestEnv.over(name).is_some() }
+    if TestEnv.over(name) is .Some(how) { return code_of(how) }
+    255
+}
+
+test "terminal events emit individual changes stop at count timeout or interrupt" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let one = "${folder()}/one.jsonl"
+    let _ = terminal_process("one",["events","--jsonl","--count","1","--timeout","10"],one)
+    notify_stream(one)
+    assert stream_exit("one") == 0
+    let line = read_text(one)
+    assert line.trim().lines().len() == 1 && json(line).text("type") == "changed" && json(line).len("data/what") > 0
+    let at = tick()
+    let timed = command(["events","--jsonl","--timeout","1"],"")
+    assert timed.code == 0 && tick()-at >= 900 && timed.err == ""
+    let live = "${folder()}/live.jsonl"
+    let pid = terminal_process("live",["events","--jsonl"],live)
+    notify_stream(live)
+    std.sys.Process.kill(pid,2) ?? ()
+    assert stream_exit("live") == 130
+    let _ = result_of(["events"],"",2)
+} }
+
+test "terminal events report a gap on disconnect and stop when authority is revoked" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let key = "${folder()}/observer"
+    let id = cli_data(["keys","create","Lookout","--access","read-only","--out",key.clone()]).text("id")
+    let log = "${folder()}/read-only.jsonl"
+    let _ = terminal_process("observer",["events","--key-file",key,"--jsonl","--timeout","30"],log)
+    notify_stream(log)
+    Server.restart()
+    let _ = eventually("one gap",10) { => read_text(log).contains("\"type\":\"gap\"") }
+    let _ = eventually("subscribing again",10) { =>
+        let _ = post("/api/tags","{name:'Colour ${tick()}'}")
+        read_text(log).split("\"type\":\"gap\"")[1].contains("\"type\":\"changed\"")
+    }
+    let _ = cli_data(reviewed(["keys","revoke",id]))
+    assert stream_exit("observer") == 3
+    let output = read_text(log)
+    assert output.contains("\"type\":\"gap\"")
+} }

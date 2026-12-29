@@ -28,8 +28,9 @@ pub layer Pages.Listening: Pages needs { http.SseHub } {
         }
     }
     fn open(conn: http.ConnId) {
-        let there = all.with { mut p => p.any({ x => x.conn == conn }) }
-        if there { let _ = http.SseHub.subscribe(conn, EVERYBODY) }
+        all.with { mut p =>
+            if p.any({ x => x.conn == conn }) { let _ = http.SseHub.subscribe(conn, EVERYBODY) }
+        }
     }
     fn gone(conn: http.ConnId) { all.with { mut p => p.retain { x => x.conn != conn } } }
     fn leave(who: str) {
@@ -38,7 +39,12 @@ pub layer Pages.Listening: Pages needs { http.SseHub } {
             p.retain { x => x.who != who }
             found
         }
-        for conn in theirs { http.SseHub.unsubscribe_all(conn) }
+        for conn in theirs {
+            http.SseHub.unsubscribe_all(conn)
+            // Heartbeats continue even without a subscription. Ask this page
+            // alone to recheck access after dropping any queued private data.
+            let _ = http.SseHub.push_to(conn, http.SseFrame { event:"changed", data:std.json.encode(Changed { what:["state"] }) })
+        }
     }
     fn listening() -> Vec<str> {
         all.with { mut p =>

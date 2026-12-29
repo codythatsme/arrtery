@@ -168,8 +168,15 @@ main() {
     return
   fi
   say ""
-  case :$PATH: in *:"$(dirname "$link")":*) run=arrtery ;; *) run=$link; say "$(dirname "$link") is not in your PATH, so type the whole of it." ;; esac
-  say "Start it:       $run"
+  case :$PATH: in
+    *:"$(dirname "$link")":*) run=arrtery ;;
+    *) run=$link
+       say "Make arrtery available in every directory. Add this to your shell profile."
+       say "  export PATH=\"$(dirname "$link"):\$PATH\""
+       ;;
+  esac
+  say "Explore commands     $run --help"
+  say "Start the server     $run serve"
   say "Then open       http://localhost:4747"
   say "And for good:   $run service install"
 }

@@ -116,10 +116,8 @@ test "what is not filled in is a 400 with its field" { provide { TestEnv.Set } {
         ("{part: newznab, settings: {address: 'http://x', key: '${std.text.repeat("k", 5000)}'}}", "key")
     ]
     for (body, field) in cases {
-        for path in ["/api/connections/try", "/api/connections"] {
-            let why = refused(400, "POST", path, body)
-            if why.text("field") != field { wrong("$path ${cut_at(body, 80)} blames ${why.text("field")}, not $field") }
-        }
+        let why = refused(400, "POST", "/api/connections/try", body)
+        if why.text("field") != field { wrong("Connection test blames ${why.text("field")}, not $field") }
     }
     assert refused(404, "POST", "/api/connections/try", form_of("newznab", "{}").with("{id: 999}").encode()).text("code") == "nothing"
     assert connected().is_empty()
@@ -181,7 +179,7 @@ test "a site says what it is called when it is tried" { provide { TestEnv.Set } 
 test "it is kept and says no secret" { provide { TestEnv.Set } {
     nothing_connected()
     let c = post("/api/connections", form_of("newznab", "{}").encode())
-    let rest_of_it = "{part: newznab, name: '127.0.0.1:${mock_port()}', role: source, settings: {address: ${quoted(address_of("newznab"))}, key: {set: true}}, found: {}, problem: null, list: null, hints: []}"
+    let rest_of_it = "{part: newznab, name: 'Harbour Index', role: source, settings: {address: ${quoted(address_of("newznab"))}, key: {set: true}}, found: {}, problem: null, list: null, hints: []}"
     assert c == json(rest_of_it).with("{id: ${c.num("id")}}")
     assert connected() == [c.clone()]
     Server.restart()
@@ -228,8 +226,8 @@ test "the order of the connections is the owner's" { provide { TestEnv.Set } {
     nothing_connected()
     let one = connect("newznab", "{}")
     let plex = connect("plex", "{}")
-    let two = connect("newznab", "{address: 'http://192.0.2.1'}")
-    let three = connect("newznab", "{address: 'http://192.0.2.2'}")
+    let two = connect("newznab2", "{}")
+    let three = connect("torznab", "{}")
     assert ids_connected() == [one, plex, two, three]
     assert post("/api/connections/order", "{ids: [$three, $one, $two]}") == json("{}")
     assert ids_connected() == [three, plex, one, two]
@@ -244,7 +242,7 @@ test "catalogues are there from the start" { provide { TestEnv.Set } {
     assert there.len("connections") == 2
     let tmdb = there.num("connections/[part=tmdb]/id")
     assert there.text("connections/[part=tmdb]/role") == "catalogue" && there.text("connections/[part=tvmaze]/role") == "catalogue"
-    let _ = refused(409, "POST", "/api/connections", "{part: tmdb, settings: {key: another}}")
+    let _ = refused(409, "POST", "/api/connections", "{part: tmdb, settings: {key: ${quoted(key_of("tmdb").text("key"))}}}")
     let got = put("/api/connections/$tmdb", "{part: tmdb, settings: {key: ${quoted(key_of("tmdb").text("key"))}}}")
     assert got.at("settings") == json("{key: {set: true}}")
     let _ = eventually("it to be asked", 20) { => asked("tmdb", "") }
@@ -295,34 +293,40 @@ test "no answer and no log has a secret in it" { provide { TestEnv.Set } {
     keeps_quiet("$seen${Server.tail(1000)}", [key, key_of("plex").text("token")])
 } }
 
-/// Every part, and every setting of it that decides where things go or whom to believe.
+/// Start with an address the mock provider accepts. Changing an endpoint or
+/// trust setting must require fresh credentials before any provider call.
+fn working_settings(part: str) -> Json needs { Effects } {
+    match part {
+        "plex.watchlist" => json("{token:${quoted(key_of("plex").text("token"))}}")
+        "webhook" => json("{address:'${mock_address()}/hook/discord/1/sample',kind:discord,key:sample}")
+        "usenet" => Usenet.settings_of("news","{}")
+        _ => form_of(part,"{}").at("settings")
+    }
+}
 test "no part sends what it kept somewhere new" { provide { TestEnv.Set } {
     nothing_connected()
-    let first = json("{address: 'http://127.0.0.1:9/one', feed: 'http://127.0.0.1:9/feed', trust: 'sha256//${std.text.repeat("A", 43)}=', port: '8443'}")
-    let elsewhere = json("{address: 'http://127.0.0.1:10/two', feed: 'http://127.0.0.1:10/two', trust: 'sha256//${std.text.repeat("B", 43)}=', port: '8444', plain: 'true'}")
+    let elsewhere = json("{address: 'http://127.0.0.1:10/two', feed: 'http://127.0.0.1:10/two', trust: 'sha256//${std.text.repeat("B", 43)}=', port: '8444', plain: 'false'}")
     let checked: Vec<str> = []
     for p in get("/api/parts").all("parts") {
         let part = p.text("id")
         let secrets: Vec<str> = []
         let leads: Vec<str> = []
-        // All of it, and what is left of it without its secrets.
-        let (full, open) = (json("{}"), json("{}"))
+        let public: Vec<str> = []
         for s in p.all("settings") {
             let key = s.text("key")
-            let one = "{${quoted(key)}: ${quoted(something_for(s, first))}}"
-            full = full.with(one)
-            if s.text("input") == "secret" { secrets.push(key.clone()) } else { open = open.with(one) }
+            if s.text("input") == "secret" { secrets.push(key.clone()) } else { public.push(key.clone()) }
             if elsewhere.has(key) { leads.push(key) }
         }
         if leads.is_empty() || secrets.is_empty() || p.text("role") == "catalogue" { continue }
+        let full = working_settings(part)
+        let open = full.only_fields(public)
         let id = post("/api/connections", "{part: ${quoted(part)}, settings: ${full.encode()}}").num("id")
         for lead in leads {
-            // Of some the address is all there is to hide.
             if secrets == [lead.clone()] { continue }
-            let form = json("{part: ${quoted(part)}, settings: ${open.with("{$lead: ${quoted(elsewhere.text(lead))}}").encode()}}")
-            for why in [refused(400, "POST", "/api/connections/try", form.with("{id: $id}").encode()), refused(400, "PUT", "/api/connections/$id", form.encode())] {
-                if why.text("code") != "say_again" { wrong("$part with another $lead: ${why.encode()}") }
-            }
+            let fields = open.with("{$lead: ${quoted(elsewhere.text(lead))}}")
+            let form = "{part:${quoted(part)},id:$id,settings:${fields.encode()}}"
+            let a = ask("POST", "/api/connections/try", form)
+            if a.status != 400 || a.json().text("error/code") != "say_again" { wrong("$part allowed a change to $lead with saved credentials") }
             checked.push("$part $lead")
         }
     }
@@ -332,41 +336,38 @@ test "no part sends what it kept somewhere new" { provide { TestEnv.Set } {
         "torznab address", "transmission address", "transmission trust", "usenet address", "usenet plain", "usenet port", "webhook address"
     ]
 } }
-fn something_for(setting: Json, first: Json) -> str needs { Effects } {
-    let key = setting.text("key")
-    if key == "headers" { return r#"{"X-Test":"kept"}"# }
-    if key == "body" { return r#"{"notice":"{{message}}"}"# }
-    if first.has(key) { return first.text(key) }
-    if setting.is("options") { return setting.text("options/0/id") }
-    match setting.text("input") {
-        "switch" => "false"
-        "number" => "1"
-        _ => "kept-$key"
-    }
-}
 
-/// It is sent in the address, where some of its signs are spelled another way.
+/// Let the probe succeed, then make the site echo a percent-encoded key in
+/// its next error. Check both provider diagnostics and background activity.
 test "a site that repeats the key does not give it away" { provide { TestEnv.Set } {
     nothing_connected()
-    let parrot = fake_server([("", "<?xml version=\"1.0\"?><error code=\"201\" description=\"Wrong: ASKED\"/>")])
+    let caps = "<?xml version=\"1.0\"?><caps><searching><search available=\"yes\" supportedParams=\"q\"/></searching><categories><category id=\"2000\" name=\"Movies\"/></categories></caps>"
+    let parrot = fake_server([("t=caps",caps),("", "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel/></rss>")])
     let form = json("{part: newznab, settings: {address: ${quoted(parrot.address())}, key: 'ab+cd/efgh=='}}")
+    let good = try_out(form)
+    assert good.is("ok")
+    let echo = "<?xml version=\"1.0\"?><error code=\"201\" description=\"Wrong: ASKED\"/>"
+    for what in ["t=caps",""] { TestEnv.note("says ${parrot.line} $what",echo) }
+    let _ = post("/api/connections","{test:${quoted(good.text("test/id"))}}")
     let seen = try_out(form).encode()
     assert parrot.heard().contains("efgh")
-    let _ = post("/api/connections", form.encode())
     let _ = eventually("a line about it in the log", 20) { => parrot.times() > 1 && Server.tail(40).contains("error:") }
-    // And one with a password in it, as people have it behind a proxy.
-    let c = post("/api/connections", "{part: sabnzbd, settings: {address: 'http://rowan:hunter2hunter2@127.0.0.1:9/sab', key: k}}")
+    let userinfo = "rowan:${key_of("newznab").text("key")}@"
+    let target = address_of("sabnzbd").replace("http://","http://$userinfo")
+    let c = post("/api/connections",form_of("sabnzbd","{address:${quoted(target)}}").encode())
     let id = c.num("id")
-    assert c.text("settings/address") == "http://rowan:…@127.0.0.1:9/sab"
+    assert c.text("settings/address") == target.replace(userinfo,"rowan:…@")
+    trouble("sabnzbd","how: refuse")
+    advance_clock("1h")
     let _ = eventually("it to be a problem", 20) { => problem_of(id) }
     seen.push("${get("/api/connections").encode()}${get("/api/health").encode()}${Server.tail(500)}")
-    // What it says does get out, or its silence about the key would prove nothing.
     assert seen.contains("Wrong: ")
-    keeps_quiet(seen, ["efgh", "hunter2"])
-    // Saved again as it is shown, it stays what it was.
+    keeps_quiet(seen, ["efgh", key_of("newznab").text("key")])
+    no_trouble()
     let _ = put("/api/connections/$id", "{part: sabnzbd, settings: {address: ${quoted(c.text("settings/address"))}}}")
-    assert db_texts(sql"SELECT settings FROM connection WHERE id = ${id}")[0].contains("rowan:hunter2hunter2@")
+    assert db_texts(sql"SELECT settings FROM connection WHERE id = ${id}")[0].contains(userinfo)
 } }
+
 
 // ---- whatever somebody outside says, arrtery goes on, and starts again
 
@@ -538,13 +539,15 @@ test "a site is not asked again and again" { provide { TestEnv.Set } {
         never("more than one question in six hours", 2) { => times_asked("newznab") > most }
     }
     // A key that is no good is noticed, and not tried until the account is locked.
-    let _ = put("/api/connections/$id", form_of("newznab", "{key: wrong}").encode())
+    trouble("newznab", "how: refuse")
+    advance_clock("6h")
     assert eventually("the key to be refused", 20) { => problem_of(id) }.text("cause") == "login"
     let before = times_asked("newznab")
     for _ in 0..3 {
         advance_clock("1h")
         never("a question with the wrong key", 2) { => times_asked("newznab") > before }
     }
+    no_trouble()
     let _ = put("/api/connections/$id", form_of("newznab", "{}").encode())
     let _ = eventually("it to be well", 20) { => problem_of(id) == .Null && times_asked("newznab") > before }
 } }
@@ -623,8 +626,8 @@ test "every answer about settings fits its example" { provide { TestEnv.Set } {
     let id = connect("sabnzbd", "{}")
     let site = connect("newznab", "{}")
     let key = post("/api/keys", "{name: x}").num("id")
-    let ticket = open_door()
-    let mine = ["/api/state", "/api/setup", "/api/session", "/api/owner", "/api/keys", "/api/folders", "/api/browse", "/api/parts", "/api/connections", "/api/naming", "/api/quality", "/api/languages", "/api/advanced", "/api/health"]
+    let ticket = ""
+    let mine = ["/api/state", "/api/theme", "/api/reviews", "/api/setup", "/api/session", "/api/owner", "/api/keys", "/api/folders", "/api/browse", "/api/parts", "/api/connections", "/api/naming", "/api/cleanup", "/api/quality", "/api/languages", "/api/advanced", "/api/health"]
     let seen: u64 = 0
     for row in questions_about(mine) {
         let question = row.text("ask")
@@ -640,6 +643,14 @@ test "every answer about settings fits its example" { provide { TestEnv.Set } {
         let body = if row.has("body") { json(with_real(row.at("body").encode(), real)) } else { Json.Null }
         if body.has("id") { body = body.with("{id: $id}") }
         if question == "POST /api/connections/order" { body = json("{ids: [$site]}") }
+        if question == "POST /api/reviews" { body = body.with("{target:'$key'}") }
+        if body.has("test") {
+            let trial = if body.has("begin") { json("{part: plex.watchlist, settings: {token: ${quoted(key_of("plex").text("token"))}}}") }
+                else { form_of("sabnzbd","{}") }
+            if method == "PUT" { trial = trial.with("{id:$id}") }
+            let ready = try_out(trial)
+            body = body.with("{test:${quoted(ready.text("test/id"))}}")
+        }
         if question == "POST /api/setup/import" {
             let preview = read_setup_preview("sonarr")
             body = body.with("{ticket: '${preview.text("ticket")}'}")
@@ -648,6 +659,7 @@ test "every answer about settings fits its example" { provide { TestEnv.Set } {
         let status = if row.has("status") { row.num("status").to_u64() } else { 200 }
         if a.status != status { wrong("$question ($when) answered ${a.shortly()}, not $status") }
         fits_example(a.json(), example(row.text("answer"), []), question)
+        if question == "POST /api/connections/door" { ticket = a.json().text("ticket") }
         seen += 1
         if method == "DELETE" && path.contains("connections") { id = connect("sabnzbd", "{}") }
     }

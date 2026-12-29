@@ -1,5 +1,6 @@
+import { ReviewButton } from './reviews'
 import { useState, useEffect, useMemo } from 'react'
-import { useAction, useRead, send } from '../api/client'
+import { useAction, send, sendWith, useRead, useWrite } from '../api/client'
 import type { ImportChoice, Body } from '../api/contract'
 import { heldCount, pageSize, qualityGroups, setGroup, titlesForReview } from './import-review'
 import type { ImportPreview } from '../api/schema'
@@ -17,7 +18,6 @@ import {
   ChoiceBox,
   Text,
   Disclosure,
-  Confirm,
   Form,
 } from '../design'
 import { count, resolution } from '../format'
@@ -153,10 +153,11 @@ export function Imports() {
     (ticket) => update((p) => p.filter((x) => x.choice.ticket !== ticket)),
     false,
   )
+  const dry = useRead('dry-run')
+  const enable = useWrite('PUT dry-run')
   const apply = useAction(
-    async () => {
-      await send('PUT dry-run', { only: true })
-      return send('POST setup/import', { action: 'apply', choices: plans.map((p) => p.choice) })
+    async (_: void, prompt) => {
+      return sendWith(prompt, 'POST setup/import', { action: 'apply', choices: plans.map((p) => p.choice) })
     },
     (p) => {
       say(
@@ -268,14 +269,19 @@ export function Imports() {
         />
       ))}
       {empty && <Notice>Choose at least one item in each preview or discard it.</Notice>}
-      <ErrorNote error={discard.error ?? apply.error} />
+      <ErrorNote error={discard.error ?? apply.error ?? enable.error ?? dry.error} />
+      {plans.length > 0 && !dry.data?.only && (
+        <Button busy={enable.isPending} onClick={() => enable.mutate({ only: true })}>
+          Turn on dry run to import
+        </Button>
+      )}
       {plans.length > 0 && (
-        <Confirm
+        <ReviewButton
           label="Apply import"
-          disabled={busy || missing || needsReview || empty || unverified}
+          disabled={!dry.data?.only || busy || missing || needsReview || empty || unverified}
           danger={false}
-          detail={`This turns on dry run, saves your choices and clears all previews. Cleanup stays off. ${plans.some((p) => p.choice.blocks.length) ? 'Selected release names will be blocked across sites. ' : ''}You can’t undo this import.`}
-          run={() => apply.mutateAsync()}
+          detail={`This saves your choices and clears all previews. Cleanup stays off. ${plans.some((p) => p.choice.blocks.length) ? 'Selected release names will be blocked across sites. ' : ''}You can’t undo this import.`}
+          run={(prompt) => apply.mutateAsync(undefined, prompt)}
         />
       )}
     </Stack>

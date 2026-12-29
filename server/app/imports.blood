@@ -56,9 +56,10 @@ layer Imports.Kept: Imports {
     fn expire(now: u64) { slots.with { mut all => all.retain({ s => s.expires > now }) } }
 }
 
-fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Imports, Now, arrtery.Web, std.sys.Clock } {
+fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Edits, Imports, Now, arrtery.Web, std.sys.Clock } {
     loop {
         Imports.expire(Now.running())
+        Edits.expire(Now.running())
         let job = match queue.recv_timeout(30_000_000_000) {
             .Ok(j) => j.clone()
             .Err(.Timeout) => continue

@@ -1,0 +1,113 @@
+/// Small, task-specific terminal views. All of these have the complete
+/// machine representation alongside them through --json.
+namespace console
+
+fn printed_word(word: str) -> str {
+    if word != "" && std.bytes.of_str(word).all({ b => std.text.is_ascii_alnum(b) || b == ':' || b == '/' || b == '-' || b == '_' || b == '.' }) { return word.clone() }
+    "'${safe(word).replace("'", "'\\''")}'"
+}
+
+fn printed_command(args: Vec<str>) -> str {
+    std.text.join(args.map({ word => printed_word(word) })," ")
+}
+
+fn inline_value(value: std.json.Value) -> str {
+    if value.is_null() { return "–" }
+    if value.is_str() && value_text(value) == "" { return "\"\"" }
+    safe(value_text(value))
+}
+
+/// A prompt must describe the same operation as a preview. Never collapse
+/// an affected record to its name, or lose a delete choice or a file count.
+pub fn impact_text(data: std.json.Value) -> str {
+    let lines: Vec<str> = []
+    for change in rows(at(data,"changes")) {
+        let path = safe(text(change,"path"))
+        lines.push("$path  ${inline_value(at(change,"before"))} → ${inline_value(at(change,"after"))}")
+    }
+    for effect in rows(at(data,"effects")) {
+        let label = plain_key(text(effect,"kind"))
+        let fields: Vec<str> = []
+        for k in keys_of(effect) {
+            if k is "kind" | "contents" { continue }
+            let title = if k == "said" { "" } else { "${plain_key(k)} " }
+            fields.push("$title${inline_value(at(effect,k))}")
+        }
+        lines.push("$label  ${std.text.join(fields,"  ")}")
+        if text(effect,"contents") != "" {
+            for line in text(effect,"contents").split("\n") { lines.push("  ${safe(line)}") }
+        }
+    }
+    if lines.is_empty() { lines.push("No changes.") }
+    for check in rows(at(data,"deferred")) { lines.push("On save  ${inline_value(check)}") }
+    let review = at(data,"review")
+    if !review.is_null() {
+        lines.push("Repeat with --confirm ${safe(text(review,"id"))} within ${count(review,"expires_in_s")} seconds.")
+    }
+    std.text.join(lines,"\n")
+}
+
+fn row_label(row: std.json.Value) -> str {
+    let title = at(row,"title")
+    if title.is_object() { return safe(text(title,"title")) }
+    safe(title.as_str() ?? text(row,"name"))
+}
+
+fn card(path: str, row: std.json.Value) -> str {
+    let columns: Vec<str> = []
+    if path == "search" {
+        columns.push(safe(text(row,"kind")))
+        for pair in rows(at(row,"ids")) { columns.push("${safe(text(pair,"key"))}:${safe(text(pair,"value"))}") }
+    } else if !at(row,"id").is_null() { columns.push(inline_value(at(row,"id"))) }
+    let label = row_label(row)
+    if label != "" { columns.push(label) }
+    match path {
+        "keys list" => columns.push(if yes(row,"read_only") { "read-only" } else { "full" })
+        "people list" => columns.push("${count(row,"plays")} plays  ${count(row,"minutes")} min")
+        "tags list" => columns.push("${count(row,"titles")} titles")
+        "titles list" => columns.push("${safe(text(row,"kind"))}  ${count(row,"here")}/${count(row,"of")}")
+        "search" => if !at(row,"id").is_null() { columns.push("title ${inline_value(at(row,"id"))}") }
+        "questions list" => columns.push(plain_key(text(row,"kind")))
+        "watching list" => columns.push(safe(text(at(row,"who"),"name")))
+        _ => {}
+    }
+    for k in ["year","role","part","state","status","label","said","problem","answers"] {
+        let value = at(row,k)
+        if value.is_null() || value.as_str() == .Some("") || (value.is_array() && value.len() == 0) { continue }
+        columns.push(inline_value(value))
+    }
+    std.text.join(columns,"  ")
+}
+
+fn collection(path: str, data: std.json.Value) -> Option<str> {
+    let key = match path {
+        "titles list" => "titles"
+        "search" => "found"
+        "keys list" => "keys"
+        "people list" => "people"
+        "tags list" => "tags"
+        "questions list" => "questions"
+        "requests list" => "requests"
+        "watching list" => "plays"
+        "connections types" => "parts"
+        "connections list" => "connections"
+        "news" => "news"
+        _ => return .None
+    }
+    let all = at(data,key)
+    if !all.is_array() { return .None }
+    let lines: Vec<str> = []
+    for row in rows(all) {
+        if lines.len() == 50 {
+            lines.push("${all.len() - 50} more on this page. Use --json for all rows.")
+            break
+        }
+        lines.push(card(path,row))
+    }
+    if all.len() == 0 { lines.push("No results.") }
+    for k in ["total","here","unknown","unnamed","more","looking","problem","next"] {
+        let value = at(data,k)
+        if !value.is_null() { lines.push("${plain_key(k)}  ${inline_value(value)}") }
+    }
+    .Some(std.text.join(lines,"\n"))
+}

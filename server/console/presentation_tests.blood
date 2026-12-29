@@ -1,0 +1,25 @@
+namespace console
+
+test "command catalogue terminal views keep directions, references and untrusted names distinct" {
+    let odd = "Tide\n\rMoon"
+    assert safe(odd) == "Tide��Moon"
+    let next = printed_command(["arrtery","titles","show","17","--server","https://media.example/a'b"])
+    assert next == "arrtery titles show 17 --server 'https://media.example/a'\\''b'"
+    assert printed_word("a b") == "'a b'" && printed_word("$$(do)") == "'$$(do)'"
+    let search = literal("{\"kind\":\"film\",\"title\":\"Tide\\nMoon\",\"year\":2042,\"ids\":[{\"key\":\"catalogue\",\"value\":\"7788\"}]}")
+    assert card("search",search) == "film  catalogue:7788  Tide�Moon  2042"
+    let preview = literal("{\"changes\":[{\"path\":\"quality\",\"before\":\"HD\",\"after\":\"4K\"}],\"effects\":[{\"kind\":\"delete_files\",\"id\":9,\"videos\":3}],\"deferred\":[\"Check the destination\"],\"review\":{\"id\":\"rv_example\",\"expires_in_s\":30}}")
+    let lines = impact_text(preview)
+    assert lines.contains("quality  HD → 4K") && lines.contains("delete files  id 9  videos 3")
+    assert lines.contains("On save  Check the destination") && lines.contains("--confirm rv_example within 30 seconds")
+}
+
+test "command catalogue private input checks follow nested strings and allow ordinary short words" {
+    assert !echoes("normal title","a") && !echoes("a10 10 103","1")
+    assert echoes("Refused: a.","a") && echoes("Refused: [1]","1")
+    assert echoes("abcxxxxx yz xx","xx") && !echoes("x","")
+    let item = literal("{\"nested\":[0,{\"said\":\"echoed \\\"fictional\\\"\"}]}")
+    assert reflects(item,["\"fictional\""])
+    assert !reflects(item,["x","nested","0","other"])
+    assert reflects(object([("long_private_name",.Null)]),["long_private_name"])
+}

@@ -1,3 +1,4 @@
+import { ReviewButton, ReviewContent, useReview } from './reviews'
 import { useState } from 'react'
 import { ReleaseActions, Unblock } from './blocklist'
 import { useRead, useWrite } from '../api/client'
@@ -9,7 +10,6 @@ import {
   Field,
   Text,
   Muted,
-  Confirm,
   Panel,
   Button,
   Section,
@@ -101,7 +101,7 @@ function Offers({ id }: { id: number }) {
                         <ReleaseActions
                           unit={id}
                           offer={o.id}
-                          download={() => take.mutateAsync({ unit: id, offer: o.id })}
+                          download={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
                         />
                       )}
                     </Row>
@@ -177,11 +177,13 @@ function Subtitles({ id }: { id: number }) {
                     </Badge>
                   )}
                   {x.verdict !== 'here' && (
-                    <Confirm
+                    <ReviewButton
                       label="Use subtitles"
                       danger={false}
                       detail="These replace subtitles arrtery added in this language."
-                      run={() => take.mutateAsync({ do: 'take', id: x.id, language: d.language })}
+                      run={(prompt) =>
+                        take.mutateAsync({ do: 'take', id: x.id, language: d.language }, prompt)
+                      }
                     />
                   )}
                 </Row>
@@ -237,6 +239,7 @@ export function Seasons({ t }: { t: TitleDetail }) {
 
 function Episodes({ t, season, initiallyOpen }: { t: TitleDetail; season: Season; initiallyOpen: boolean }) {
   const monitor = useWrite('POST titles/:id/monitor', { id: t.id })
+  const { decision, present, finish } = useReview()
   const { number, units } = season
   const listed = units.filter((u) => u.listed)
   return (
@@ -247,7 +250,13 @@ function Episodes({ t, season, initiallyOpen }: { t: TitleDetail; season: Season
       listed={listed.length}
       monitored={listed.filter((u) => u.monitored).length}
       initiallyOpen={initiallyOpen}
-      onMonitor={(enabled) => monitor.mutateAsync({ monitor: enabled ? 'season' : 'none', season: number })}
+      onMonitor={(enabled) =>
+        monitor.mutateAsync(
+          { monitor: enabled ? 'season' : 'none', season: number },
+          enabled ? undefined : { label: 'Stop monitoring', detail: 'Keep files in the library.', present },
+        )
+      }
+      review={decision && <ReviewContent decision={decision} finish={finish} inline />}
     >
       <EpisodeRows t={t} units={units} />
     </SeasonTable>
@@ -308,10 +317,10 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
   )
   const releases = u.listed && <Offers id={u.id} />
   const replace = file && u.listed && (
-    <Confirm
+    <ReviewButton
       label="Find another copy"
       detail="Look for an equal or higher resolution. The current video stays unless cleanup is enabled in Removed videos."
-      run={() => another.mutateAsync(undefined)}
+      run={(prompt) => another.mutateAsync(undefined, prompt)}
     />
   )
   const subtitles = file && (
@@ -340,14 +349,24 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
             )
           }
         >
-          {u.listed && !file && u.episode !== null && (
-            <Button
-              busy={monitor.isPending}
-              onClick={() => monitor.mutate({ monitor: u.monitored ? 'none' : 'unit', unit: u.id })}
-            >
-              {u.monitored ? 'Stop monitoring episode' : 'Monitor episode'}
-            </Button>
-          )}
+          {u.listed &&
+            !file &&
+            u.episode !== null &&
+            (u.monitored ? (
+              <ReviewButton
+                label="Stop monitoring episode"
+                detail="Cancel pending downloads for this episode. Your files will stay in the library."
+                danger={false}
+                run={(prompt) => monitor.mutateAsync({ monitor: 'none', unit: u.id }, prompt)}
+              />
+            ) : (
+              <Button
+                busy={monitor.isPending}
+                onClick={() => monitor.mutate({ monitor: 'unit', unit: u.id })}
+              >
+                Monitor episode
+              </Button>
+            ))}
         </EpisodeActions>
       ) : (
         <>
@@ -377,10 +396,10 @@ function Track({ track }: { track: NonNullable<Unit['file']>['tracks'][number] }
         {track.ours ? '· From arrtery' : ''}
       </Text>
       {track.ours && (
-        <Confirm
+        <ReviewButton
           label="Remove subtitles"
           detail="Delete this track and look for a different one. This cannot be undone."
-          run={() => wrong.mutateAsync({ do: 'wrong' })}
+          run={(prompt) => wrong.mutateAsync({ do: 'wrong' }, prompt)}
         />
       )}
     </Row>
@@ -427,10 +446,10 @@ export function Matches({ t }: { t: TitleDetail }) {
                     Mark unlisted
                   </Button>
                 )}
-                <Confirm
+                <ReviewButton
                   label="Ignore video"
                   detail="This video will no longer be matched."
-                  run={() => match.mutateAsync({ name: v.name, never: true })}
+                  run={(prompt) => match.mutateAsync({ name: v.name, never: true }, prompt)}
                 />
               </Row>
             </Stack>

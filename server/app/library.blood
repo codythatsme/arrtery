@@ -474,7 +474,25 @@ fn not_it(req: http.Request) -> http.Response needs { native.Db, LibrarySignals,
     answer(TitleCreated { id: n })
 }
 
-/// Files go first and the record of them last. Stopped in between, the title is still there and can be taken out again.
+@derive(std.Json) struct RemovedMedia {
+    title: u64
+    videos: Vec<u64> = []
+    subtitles: Vec<str> = []
+    removed_title: bool = false
+}
+@derive(std.Json) struct RemovalProblem { code: str, said: str, field: Option<str>, details: RemovedMedia }
+@derive(std.Json) struct IncompleteRemoval { error: RemovalProblem }
+
+fn interrupted_removal(removed: RemovedMedia, problem: str) -> http.Response needs { ChangeFeed } {
+    ChangeFeed.changed(["titles","title:${removed.title}","tags","overview","recognition","downloads","requests"])
+    let count = removed.videos.len() + removed.subtitles.len()
+    let state = if removed.removed_title { "The title was removed." } else { "Check the remaining files and the title before trying again." }
+    let said = "$problem ${count} media ${if count == 1 { "file was" } else { "files were" }} removed from the library folder. $state"
+    fresh(http.Response.json(409,IncompleteRemoval { error:RemovalProblem { code:"partial",said,field:.None,details:removed.clone() } }))
+}
+
+/// Files go first and the record of them last. Report exactly what was
+/// removed if the disk or the database stops us part way through.
 fn take_out(req: http.Request) -> http.Response needs { RemovalGate, native.Disk, native.Db, DryRun, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs } fails { native.DbError, ApiError } {
     let id = id_in(req)?
     let how = asked_in(req)?.lookup("files") ?? "keep"
@@ -490,14 +508,27 @@ fn take_out(req: http.Request) -> http.Response needs { RemovalGate, native.Disk
             fail ApiError { status: 409, code: "changed", said: "Check the library and retention period, then review this removal again." }
         }
     }
-    if how != "keep" {
-        remove_videos(f.around.files, how == "bin")?
-        store.note_places(f.around.files.map({ x => x.place.clone() }), true, Now.seconds())?
+    let removed = RemovedMedia { title:id.n }
+    try {
+        if how != "keep" {
+            remove_videos(f.around.files, how == "bin", mut removed.videos)?
+            store.note_places(f.around.files.map({ x => x.place.clone() }), true, Now.seconds())?
+        }
+        let _ = store.remove_title(id, how == "keep", Now.seconds())?
+        removed.removed_title = true
+        let n = f.around.files.len()
+        let files = if n == 0 { "" } else { " · $n ${if n == 1 { "file" } else { "files" }} ${if how == "delete" { "deleted permanently" } else if how == "bin" { "moved to .arrtery-removed" } else { "kept" }}" }
+        store.tell([core.News { at: Now.seconds(), what: .LetGo, said: "You removed ${f.title.name.title}$files" }])?
+    } catch {
+        ApiError { status, code, said, field } => {
+            if removed.videos.is_empty() && removed.subtitles.is_empty() { fail ApiError { status, code, said, field } }
+            return interrupted_removal(removed,said)
+        }
+        native.DbError { why, said } => {
+            if !removed.removed_title && removed.videos.is_empty() && removed.subtitles.is_empty() { fail native.DbError { why, said } }
+            return interrupted_removal(removed,"Could not finish updating the library.")
+        }
     }
-    let _ = store.remove_title(id, how == "keep", Now.seconds())?
-    let n = f.around.files.len()
-    let files = if n == 0 { "" } else { " · $n ${if n == 1 { "file" } else { "files" }} ${if how == "delete" { "deleted permanently" } else if how == "bin" { "moved to .arrtery-removed" } else { "kept" }}" }
-    store.tell([core.News { at: Now.seconds(), what: .LetGo, said: "You removed ${f.title.name.title}$files" }])?
     LibrarySignals.wake(.Reader)
     ChangeFeed.changed(["titles", "title:${id.n}", "tags", "overview", "recognition", "downloads", "requests", "cleanup"])
     done()

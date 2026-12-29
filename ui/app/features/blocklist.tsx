@@ -1,3 +1,5 @@
+import type { Prompt } from '../api/review'
+import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { useDebounced, usePages, useWrite } from '../api/client'
 import {
@@ -25,7 +27,7 @@ export function ReleaseActions({
 }: {
   unit: number
   offer: string
-  download: () => Promise<unknown>
+  download: (prompt: Prompt) => Promise<unknown>
 }) {
   const [open, show] = useState(false)
   const [reason, set] = useState('')
@@ -33,7 +35,7 @@ export function ReleaseActions({
   if (!open)
     return (
       <>
-        <Confirm
+        <ReviewButton
           label="Download release"
           detail="This replaces the current download. Earlier videos stay unless cleanup is enabled in Removed videos."
           run={download}

@@ -155,8 +155,9 @@ check_parts() {
   rules=$("$py" tools/rules.py --list) && [ -n "$rules" ] || { failed=1; line FAIL rules "" "tools/rules.py does not run"; }
   for rule in $rules; do part "rule-$rule" "$py" tools/rules.py "$rule"; done
   part sqlite-source "$py" server/native/vendor/check.py
+  part cli-catalogue in_ui node cli/generate.ts --check
   part ui-types in_ui node_modules/.bin/tsc --noEmit
-  part ui-format in_ui node_modules/.bin/prettier --check app vite.config.ts browser.mjs scenarios.mjs
+  part ui-format in_ui node_modules/.bin/prettier --check app cli vite.config.ts browser.mjs scenarios.mjs
 }
 
 test_parts() {
@@ -370,6 +371,7 @@ case $command in
       part build-server build_server; part build-ui build_ui; part build-next build_next
       check_parts; test_parts mock
       wait_for build-server build-ui
+      if [ -x out/arrtery ]; then part cli-examples node ui/cli/exercise.ts out/arrtery; fi
       test_parts tools
       part build-release build_release
     fi

@@ -1,0 +1,99 @@
+/// Interpret a form from the server. A marker for a stored secret is never an
+/// input and a discovered suggestion must never become a saved override.
+namespace console
+
+struct PartField { key: str, index: u64, spec: std.json.Value }
+fn field_in(part: std.json.Value, key: str) -> PartField fails { Failure } {
+    for field in rows(at(part,"settings")) {
+        let base = text(field,"key")
+        if base == key { return PartField { key:base, index:1, spec:field.clone() } }
+        if yes(field,"each") && key.starts_with("$base.") {
+            for i in 2..arrtery.MOST_OF_ONE + 1 {
+                if arrtery.nth_key(base,i) == key { return PartField { key:base,index:i,spec:field.clone() } }
+            }
+        }
+    }
+    fail invalid("fields","Unknown setting. Use connections fields PART to inspect the live form.")
+}
+
+fn check_field(k: str, value: str, f: PartField) fails { Failure } {
+    if value == "" || value.len() > 4_000 { fail invalid(k,"Provide a value of 1 to 4000 bytes, or use --clear.") }
+    let fits = match text(f.spec,"input") {
+        "text" => true
+        "number" => (try std.num.parse_f64(value)) is .Ok(n) && std.f64.is_finite(n)
+        "switch" => value is "true" | "false"
+        "choice" => rows(at(f.spec,"options")).any({ o => text(o,"id") == value })
+        "secret" => { fail invalid(k,"Supply this field through --secret-fd FIELD=N.") }
+        _ => false
+    }
+    if !fits { fail invalid(k,"Check the value or choice ID in connections fields PART.") }
+}
+
+fn binding_for(v: std.json.Value) -> (str,u64) fails { Failure } {
+    let p = std.text.split_once(value_text(v),"=") ?? { fail usage("Provide a private field as FIELD=N.") }
+    (p.before.clone(),std.num.parse_u64(p.after) ?? { fail usage("Choose a descriptor number.") })
+}
+
+fn saved_fields(c: Call, part: std.json.Value, saved: std.json.Value) -> std.json.Value fails { Failure } {
+    let existing = at(saved,"settings")
+    let out = object([])
+    let groups: Vec<u64> = []
+    for k in keys_of(existing) {
+        let f = field_in(part,k)?
+        if yes(f.spec,"each") && !groups.contains(f.index) { groups.push(f.index) }
+    }
+    let skip: Vec<u64> = []
+    for n in rows(c.get("remove-server")) {
+        let i = n.as_u64() ?? 0
+        if !groups.contains(i) || skip.contains(i) { fail invalid("remove-server","Choose each saved repeated group to remove once.") }
+        skip.push(i)
+    }
+    for k in keys_of(existing) {
+        let f = field_in(part,k)?
+        if text(f.spec,"input") == "secret" || !at(existing,k).is_str() { continue }
+        let name = k.clone()
+        if yes(f.spec,"each") {
+            if skip.contains(f.index) { continue }
+            name = arrtery.nth_key(f.key,f.index - skip.count({ n => n < f.index }))
+        }
+        out = put(out,name,at(existing,k))
+    }
+    out
+}
+
+fn form_fields(c: Call, part: std.json.Value, saved: std.json.Value, earned: std.json.Value) -> std.json.Value fails { Failure } {
+    let out = saved_fields(c,part,saved)?
+    let changed: Vec<str> = []
+    for k in keys_of(earned) {
+        if !at(earned,k).is_str() { continue }
+        let f = field_in(part,k)?
+        if text(f.spec,"input") == "secret" { fail malformed() }
+        changed.push(k.clone())
+        out = put(out,k,at(earned,k))
+    }
+    for v in rows(c.get("fields")) {
+        let p = std.text.split_once(value_text(v),"=") ?? { fail usage("Use FIELD=VALUE for a public field.") }
+        let k = p.before
+        let f = field_in(part,k)?
+        if changed.contains(k) { fail invalid(k,"Select this field only once. A sign-in choice supplies its own address.") }
+        check_field(k,p.after,f)?
+        changed.push(k.clone())
+        out = put(out,k,string(p.after))
+    }
+    for entry in rows(c.get("clear")) {
+        let k = value_text(entry)
+        let f = field_in(part,k)?
+        if text(f.spec,"input") == "secret" || changed.contains(k) { fail invalid(k,"Clear only public fields, once per field.") }
+        changed.push(k.clone())
+        out = omit(out,[k.clone()])
+    }
+    for item in rows(c.get("secret-fd")) {
+        let (k,_) = binding_for(item)?
+        let f = field_in(part,k)?
+        if changed.contains(k) || (text(f.spec,"input") != "secret" && f.key != "address") {
+            fail invalid(k,"Use a separate descriptor only for private fields and private addresses.")
+        }
+        changed.push(k.clone())
+    }
+    out
+}

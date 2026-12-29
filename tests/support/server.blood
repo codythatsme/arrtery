@@ -40,6 +40,8 @@ pub fn free_port() -> u16 needs { Effects } {
     let had = std.num.parse_u64(TestEnv.noted("ports")) ?? 0
     for i in had..20_000 {
         let port = (10_000 + (std.sys.Process.pid().to_u64() * 8 + i) % 20_000).to_u16()
+        // Chromium refuses this port even on the loopback interface.
+        if port == 10_080 { continue }
         let fd = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.ListenOptions {}) catch { _ => continue }
         std.sys.Net.close_quiet(move fd)
         TestEnv.note("ports", "${i + 1}")
@@ -55,6 +57,7 @@ pub fn Server.no_env(name: str) needs { Effects } { TestEnv.note("env${whose()}:
 /// Everything it has around it, for a command beside it too.
 fn around() -> Vec<str> needs { Effects } {
     let set: Vec<(str, str)> = [
+        ("ARRTERY_CLIENT_HOME", "=${folder()}/cli${whose()}"), ("ARRTERY_SERVER", ""),
         ("ARRTERY_HOME", "=${home()}"), ("ARRTERY_PORT", "=${Server.port()}"), ("ARRTERY_FAULTS", "=${faults_file()}"), ("ARRTERY_ALLOW_REAL", ""),
     ]
     if mock_address() != "" {
@@ -84,6 +87,7 @@ pub fn Server.begin_alone() needs { Effects } {
     let stranger = TestEnv.dial(Server.port())
     if stranger != 0 { give_up("somebody else listens on port ${Server.port()}") }
     let c = std.sys.command(binary())
+    c.args = ["serve"]
     c.env = .Some(around())
     let pid = TestEnv.begin("arrtery${whose()}", c, Server.log())
     if pid == 0 { give_up("${binary()} could not be started. ./dev builds it.") }
@@ -214,7 +218,12 @@ pub fn Ran.said(r: Ran) -> str { "${r.out}${r.err}" }
 
 /// `arrtery …` beside the server, on the same folder. `typed` is what somebody types.
 pub fn command(words: [str], typed: str) -> Ran needs { Effects } {
+    command_in("",words,typed)
+}
+
+pub fn command_in(directory: str, words: [str], typed: str) -> Ran needs { Effects } {
     let c = std.sys.command("sh")
+    if directory != "" { c.cwd = directory.clone() }
     // What is between arrtery and its libc is not for the system's own shell, and that of a Mac would keep it to itself.
     let (between, others) = (around(), around())
     between.retain { x => is_between(x) }
@@ -256,4 +265,14 @@ pub fn run_well(c: std.sys.Command) -> str needs { Effects } {
     let r = run(c)
     if r.code != 0 { wrong("${c.program} ${std.text.join(c.args, " ")} ended with ${r.code}:\n${r.said()}") }
     r.out
+}
+
+/// Run a long-lived CLI command under the same isolated environment.
+pub fn terminal_process(name: str, args: [str], log: str) -> u64 needs { Effects } {
+    let cmd = std.sys.command(binary())
+    cmd.args = args.to_vec()
+    cmd.env = .Some(around())
+    let pid = TestEnv.begin(name,cmd,log)
+    if pid == 0 { wrong("Could not start the terminal") }
+    pid.to_u64()
 }

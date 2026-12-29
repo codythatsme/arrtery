@@ -46,12 +46,14 @@ test "a message arrives when it is tried and not by itself" { provide { TestEnv.
     arrtery()
     owner()
     let settings = "{address: '${mock_address()}/hook/discord/1/s3cret-address', kind: discord}"
-    assert tries_part("webhook", settings).is("ok")
+    let tried = tries_part("webhook", settings)
+    assert tried.is("ok") && tried.has("test/id")
     let came = asked("hook", "")
     assert came.len() == 1
     assert came[0].num("status") == 200
     assert json(came[0].text("body")).text("embeds/0/title") == "arrtery can reach you"
-    let c = post("/api/connections", "{part: webhook, settings: $settings}")
+    let c = post("/api/connections", "{test:${quoted(tried.text("test/id"))}}")
+    assert asked("hook","").len() == 1
     assert c.text("role") == "notifier"
     assert c.at("settings/address") == json("{set: true}")
     trouble("hook", "how: refuse")

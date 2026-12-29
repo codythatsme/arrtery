@@ -128,7 +128,7 @@ fn clean_media() needs { Removing, RemovalGate, ChangeFeed } fails { native.DbEr
 
 /// A title removal is a separate choice. Check the whole selection before the first change.
 /// A missing file can be the result of an earlier partial attempt. Never chase a moved name.
-fn remove_videos(files: Vec<core.File>, bin: bool) needs { Removing } fails { native.DbError, ApiError } {
+fn remove_videos(files: Vec<core.File>, bin: bool, mut removed: Vec<u64>) needs { Removing } fails { native.DbError, ApiError } {
     let roots = store.roots()?
     let seen: Map<str, bool> = Map.new()
     let selected: Vec<native.MediaChange> = []
@@ -152,7 +152,7 @@ fn remove_videos(files: Vec<core.File>, bin: bool) needs { Removing } fails { na
         if top.dev != c.dev || top.inode != c.ino { fail changed_video() }
         if bin {
             let v = store.request_removal(f)? ?? { fail changed_video() }
-            try { move_to_bin(v, top)? } catch {
+            try { move_to_bin(v, top)?; removed.push(f.id.n) } catch {
                 ApiError { .. } => {
                     store.postponed(v, Now.seconds(), "Check the bin and retry the title removal, or keep the remaining files.")?
                     fail ApiError { status: 409, code: "changed", said: "Check the disk and .arrtery-removed, then retry. Earlier moves may already have finished." }
@@ -161,6 +161,7 @@ fn remove_videos(files: Vec<core.File>, bin: bool) needs { Removing } fails { na
             }
         } else if !((try std.sys.Fs.stat(joined(c.top, c.path))) is .Err(e) && e.kind == .NotFound) {
             change_media(c)?
+            removed.push(f.id.n)
         }
     }
 }
