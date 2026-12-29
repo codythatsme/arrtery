@@ -1,11 +1,11 @@
+import { ReviewButton } from './reviews'
 import { useState } from 'react'
-import { useRead, useWrite } from '../api/client'
+import { useDraft, useRead, useWrite } from '../api/client'
 import type { Tags, TitleDetail } from '../api/schema'
 import {
   Badge,
   Button,
   ChoiceBox,
-  Confirm,
   Data,
   Empty,
   ErrorNote,
@@ -81,10 +81,24 @@ export function TagSettings() {
   )
 }
 
+function RenameTag({ tag, done }: { tag: Tags['tags'][number]; done: () => void }) {
+  const [name, set] = useState(tag.name)
+  const rename = useDraft(tag, 'PUT tags/:id', { id: tag.id }, done)
+  return (
+    <Form
+      action="Save name"
+      submit={() => rename.mutate({ name: name.trim() })}
+      pending={rename.isPending}
+      error={rename.error}
+      disabled={!name.trim() || invalid(name) || name.trim() === tag.name}
+    >
+      <NameField label="Tag name" value={name} change={set} disabled={rename.isPending} />
+    </Form>
+  )
+}
+
 function TagRow({ tag }: { tag: Tags['tags'][number] }) {
   const [editing, edit] = useState(false)
-  const [name, set] = useState(tag.name)
-  const rename = useWrite('PUT tags/:id', { id: tag.id }, () => edit(false))
   const remove = useWrite('DELETE tags/:id', { id: tag.id })
   const count = tag.titles.toLocaleString() + (tag.titles === 1 ? ' title' : ' titles')
   return (
@@ -103,34 +117,16 @@ function TagRow({ tag }: { tag: Tags['tags'][number] }) {
           </Button>
         }
         open={editing}
-        onOpenChange={(v) => {
-          if (v) {
-            set(tag.name)
-            rename.reset()
-          }
-          edit(v)
-        }}
+        onOpenChange={edit}
       >
-        <Form
-          action="Save name"
-          submit={() => rename.mutate({ name: name.trim() })}
-          pending={rename.isPending}
-          error={rename.error}
-          disabled={!name.trim() || invalid(name) || name.trim() === tag.name}
-        >
-          <NameField label="Tag name" value={name} change={set} disabled={rename.isPending} />
-        </Form>
+        <RenameTag tag={tag} done={() => edit(false)} />
       </Modal>
-      <Confirm
+      <ReviewButton
         label="Delete tag"
         detail={
-          'Permanently delete “' +
-          tag.name +
-          '”' +
-          (tag.titles ? ' and remove it from ' + count : '') +
-          '. Titles and files will stay in your library.'
+          'Permanently delete “' + tag.name + '”' + (tag.titles ? ' and remove it from ' + count : '') + '.'
         }
-        run={() => remove.mutateAsync(undefined)}
+        run={(prompt) => remove.mutateAsync(undefined, prompt)}
       />
     </Row>
   )

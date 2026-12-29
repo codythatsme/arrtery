@@ -1,0 +1,153 @@
+namespace app
+
+fn inspect_setting(key: str, before: std.json.Value, input: std.json.Value, mut out: Impact) -> bool needs { native.Db, DryRun } fails { ApiError, native.DbError } {
+    let old = console.editable(key, before)
+    let after = input.clone()
+    let confirm = false
+    match key {
+        "naming" => { out.deferred.push("Apply these names to future downloads only.") }
+        "cleanup" => {
+            let a = decode_form<CleanupTyped>(input)?
+            let plan = store.cleanup()?.find({ x => x.root == a.root }) ?? { fail changed_video() }
+            if a.path != plan.path || a.revision != plan.revision { fail changed_video() }
+            if a.days < 1 || a.days > 3650 { fail bad("days","Choose 1 to 3650 days.") }
+            old = console.select(console.json(plan),["root","path","revision","days","recycle","purge"])
+            after = console.omit(input,["reviewed"])
+            confirm = (a.recycle && !plan.recycle) || (a.purge && (!plan.purge || a.days != plan.days))
+            if a.recycle { explanation(mut out,"move_replaced","Move replaced videos filed by arrtery to the library bin.") }
+            if a.purge { explanation(mut out,"purge","Permanently delete new bin entries after ${a.days} days.") }
+            if plan.scheduled > 0 || plan.pending > 0 { explanation(mut out, "cancel_cleanup","Changing the policy cancels pending moves and current deletion dates.") }
+        }
+        "folders" => {
+            for root in ROOTS {
+                let folder = console.at(before, root)
+                if input.get_view(root).is_none() { fail bad(root, "Send both folders. Use null to clear one.") }
+                let value = console.at(input,root)
+                if !value.is_null() && !value.is_str() { fail bad(root, "Not a folder") }
+                let replacing = words_at(input, "anew").contains(root)
+                let override = words_at(input, "sure").contains(root)
+                if replacing || override || (!folder.is_null() && console.text(folder,"path") != console.text(input,root)) {
+                    confirm = true
+                    effect(mut out, "change_folder", console.object([
+                        ("root", console.string(root)), ("path", console.at(folder,"path")), ("videos", console.at(folder,"videos")),
+                        ("replaced", console.boolean(replacing)), ("trust_type", console.boolean(override))
+                    ]))
+                }
+            }
+            after = console.select(input, ["tv","films"])
+            out.deferred.push("Check the disk, detected media type and write access when saving.")
+        }
+        "quality" => {
+            let typed = decode_form<QualityTyped>(input)?
+            let resume = typed.resume_scores ?? 0
+            if resume > 0 {
+                let ids = store.score_titles()?
+                if resume != ids.len() { fail stale() }
+                effect(mut out, "resume_scores", console.object([("titles", console.json(ids))]))
+                confirm = true
+            }
+            if typed.exclude.is_none() { after = console.put(after, "exclude", console.at(old, "exclude")) }
+            after = console.omit(after, ["resume_scores"])
+            for root in ROOTS {
+                let a = decode_form<ChoiceOf>(console.at(old, root))?.read(root)?
+                let b = decode_form<ChoiceOf>(console.at(after, root))?.read(root)?
+                if a != b {
+                    effect(mut out, "estimate", console.object([
+                        ("library", console.string(root)),
+                        ("before_gb_per_hour", console.json(in_gb(core.mb_per_hour(a.resolution, a.size)))),
+                        ("after_gb_per_hour", console.json(in_gb(core.mb_per_hour(b.resolution, b.size))))
+                    ]))
+                }
+            }
+        }
+        "languages" => {
+            let typed = decode_form<Languages>(input)?
+            let _ = languages_in(typed.subtitles,"subtitles")?
+            if typed.sound is .Some(lang) && language_code(lang).is_none() { fail bad("sound","Use a language code like en or nl.") }
+            if typed.sdh is .Some(word) && !(word is "either" | "rather" | "never") { fail bad("sdh","Choose either, rather or never.") }
+        }
+        "advanced" => {
+            let typed = decode_form<AdvancedSaid>(input)?
+            let _ = plain_words(typed.avoid, "avoid")?
+            let _ = plain_words(typed.prefer, "prefer")?
+            if typed.most_gb_per_hour is .Some(value) {
+                let n = std.num.parse_f64(value.text) ?? 0.0
+                if !(n >= 0.1 && n <= 1000.0) { fail bad("most_gb_per_hour", "Choose 0.1 to 1000 GB per hour.") }
+            }
+            if typed.replace_by_itself && !console.yes(old,"replace_by_itself") {
+                confirm = true
+                explanation(mut out, "replace_files", "A better copy can replace the current video. The library cleanup policy controls what happens to the previous copy.")
+            }
+        }
+        "dry-run" => {
+            let typed = decode_form<DryRunInput>(input)?
+            if !typed.only && DryRun.fixed() { fail ApiError { status: 409, code: "fixed", said: "Set by --only-look" } }
+            if !typed.only {
+                confirm = true
+                let info = console.select(before, ["begins","subtitles","shut"])
+                effect(mut out, "resume", console.put(info, "only_new", console.boolean(typed.only_new ?? false)))
+                explanation(mut out, "write_files", "Downloads and changes to media files may start immediately.")
+            }
+        }
+        "backups" => {
+            let b = decode_form<BackupsTyped>(input)?
+            let keep = b.keep ?? console.count(old,"keep")
+            if keep < 1 || keep > 365 { fail bad("keep", "Keep at least one, and no more than 365.") }
+            if keep < console.count(old,"keep") {
+                confirm = true
+                effect(mut out, "reduce_retention", console.object([("keep",console.number(keep)),("files",console.at(before,"backups"))]))
+            }
+            out.deferred.push("Check the backup folder and available space on save.")
+        }
+        "updates" => { let _ = decode_form<UpdatesTyped>(input)? }
+        "address" => {
+            let a = decode_form<AddressAsked>(input)?
+            let value = (a.address ?? "").trim()
+            if a.links != .Some(false) && value != "" && tidy_address(value).is_none() { fail bad("address", "Enter an address like https://arrtery.example") }
+        }
+        "theme" => after = console.json(with_choice(decode_form<Themes>(before)?, decode_form<ThemeChoice>(input)?)?)
+        _ => fail bad("operation", "This form cannot be previewed.")
+    }
+    difference(mut out, "", old, after)
+    confirm
+}
+
+fn inspect_account(p: Proposal, here: ServerContext, mut out: Impact) -> bool needs { native.Db } fails { native.DbError, ApiError } {
+    match p.operation {
+        "POST setup/step" => {
+            if console.text(p.input,"at") != "done" { return false }
+            let step = store.setup()?
+            difference(mut out, "setup", console.string(step), console.string("done"))
+            explanation(mut out, "close_imports", "Finishing setup permanently closes imports.")
+            return step != "done"
+        }
+        "POST keys" => {
+            let b = decode_form<KeyName>(p.input)?
+            let read = b.read_only ?? false
+            effect(mut out, "create_key", console.object([("name", console.string(b.name)), ("read_only", console.boolean(read))]))
+            if !read { explanation(mut out, "full_access", "This key can edit settings and delete media.") }
+            return !read
+        }
+        "DELETE keys/:id" => {
+            let id = number_from(p.target) ?? 0
+            let key = store.keys()?.find({ k => k.id.to_u64() == id }) ?? { fail ApiError { status: 404, code: "nothing", said: "API key not found" } }
+            effect(mut out, "revoke_key", console.object([("id", console.number(id)), ("name", console.string(key.name))]))
+        }
+        "PUT owner" => {
+            let revoke = console.yes(p.input,"end_keys")
+            let keys = store.keys()?.map({ k => k.id })
+            effect(mut out, "end_other_sessions", console.object([("revoke_keys", console.boolean(revoke)), ("keys", console.json(keys))]))
+            out.deferred.push("Check the current password and validate the new one when saving.")
+        }
+        "POST updates" => {
+            let u = store.updates()?
+            let version = console.text(p.input,"version")
+            if here.installation.is_none() { fail ApiError { status: 409, code: "not_here", said: here.how_to_update.clone() } }
+            if !u.tell || u.newest != version || !is_newer(version,VERSION) { fail ApiError { status: 409, code: "not_the_newest", said: "Version $version is not available" } }
+            difference(mut out, "version", console.string(VERSION), console.string(version))
+            explanation(mut out, "restart", "Download, verify, install and restart the server.")
+        }
+        _ => fail bad("operation", "This action cannot be previewed.")
+    }
+    true
+}

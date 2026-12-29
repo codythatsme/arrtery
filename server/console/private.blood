@@ -1,0 +1,179 @@
+/// The terminal owns passwords only for the duration of a call. Persistent
+/// references are private to one target and one login, never browser storage.
+namespace console
+
+pub fn digest(s: str) -> str { std.enc.hex_32(std.crypto.sha256(s)) }
+
+pub fn read_args(c: Call) -> Call needs { native.C } fails { Failure } {
+    if !c.has("input") { return c.clone() }
+    let path = c.word("input")
+    let data = native.input_bytes(if path == "-" { "" } else { path }, 0, .Public, 1_048_576, 30_000) ?? {
+        fail usage("Cannot read --input. Use a regular file or stdin up to 1 MiB.")
+    }
+    with_input(c, data)?
+}
+
+pub fn line_at(fd: u64, path: str) -> str needs { native.C } fails { Failure } {
+    let bytes = native.input_bytes(path, fd, .SecretLine, 16_384, 30_000) ?? {
+        fail usage("Cannot read that secret. Check the descriptor or use a private file owned by this user (mode 0600).")
+    }
+    let s = std.text.from_utf8(bytes) ?? { fail usage("Use one UTF-8 line for each secret.") }
+    if s.is_empty() || s.contains("\0") || s.contains("\r") { fail usage("A secret must be one non-empty line.") }
+    s
+}
+
+pub fn password(c: Call, key: str, prompt: str) -> str needs { native.C, std.sys.Stdio } fails { Failure } {
+    if c.has(key) { return line_at(c.num(key), "")? }
+    if c.batch() || !native.terminal() || c.word("input") == "-" || (c.has("key-fd") && c.num("key-fd") == 0) {
+        fail invalid(key, "Use --$key N with a private descriptor, or 0 for standard input.")
+    }
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str("$prompt ")) ?? ()
+    defer std.sys.Stdio.eprintln("")
+    line_at(0, "")?
+}
+
+pub fn agreed(c: Call, summary: str) -> bool needs { native.C, std.sys.Stdio } {
+    if c.batch() || !native.terminal() || c.word("input") == "-" { return false }
+    for line in summary.split("\n") { std.sys.Stdio.eprintln(safe(line)) }
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str("Continue? [y/N] ")) ?? ()
+    let bytes = native.input_bytes("", 0, .Answer, 32, 30_000) ?? { return false }
+    std.text.lower(std.text.from_utf8_lossy(bytes).trim()) is "y" | "yes"
+}
+
+pub struct Destination { path: str, fd: i32, sent: bool = false }
+
+pub fn reserve(c: Call, name: str) -> Destination needs { native.C } fails { Failure } {
+    if c.has("out-fd") {
+        let n = c.num("out-fd")
+        if !native.can_write(n) { fail usage("Choose a writable private output descriptor, numbered 3 or higher.") }
+        return Destination { path: "", fd: n.to_i32() }
+    }
+    let path = c.word(name)
+    let fd = native.reserve(path)
+    if fd < 0 { fail invalid(name, "Cannot create the private file. Choose a new path in a writable folder.") }
+    Destination { path, fd }
+}
+
+pub fn Destination.release(d: Destination) needs { native.C } {
+    if !d.sent && d.path != "" { let _ = native.deliver(d.fd, d.path, []) }
+}
+
+pub fn Destination.give(mut d: Destination, secret: str) -> bool needs { native.C } {
+    if d.sent || secret.is_empty() || secret.contains("\n") || secret.contains("\r") || secret.contains("\0") { return false }
+    d.sent = true
+    native.deliver(d.fd, d.path, std.bytes.of_str("$secret\n"))
+}
+
+pub fn save_file(path: str, data: [u8]) -> std.json.Value needs { native.C, std.sys.Stdio } fails { Failure } {
+    if path == "-" {
+        std.sys.Stdio.write_out(data) ?? { fail problem("output", "Cannot write standard output.") }
+    } else if !native.publish(path, false, data) {
+        fail invalid("out", "Cannot publish the complete file. Choose a new path in a writable folder.")
+    }
+    object([("path", string(path)), ("bytes", number(data.len()))])
+}
+
+pub struct Vault { folder: str, target: str, scope: str = "" }
+
+pub fn vault(env: std.sys.EnvMap, target: str) -> Vault {
+    let base = env.get("XDG_STATE_HOME") ?? ""
+    let home = env.get("HOME") ?? ""
+    let location = if base != "" { "$base/arrtery" } else if home != "" { "$home/.local/state/arrtery" } else { "" }
+    Vault { folder: env.get("ARRTERY_CLIENT_HOME") ?? location, target: digest(target) }
+}
+
+fn vault_error() -> Failure {
+    problem("private_state", "Choose a private ARRTERY_CLIENT_HOME owned by this user (mode 0700). Keep its files private (0600).")
+}
+
+fn Vault.ready(v: Vault, create: bool) -> bool needs { native.C, std.sys.Fs } fails { Failure } {
+    if v.folder == "" {
+        if create { fail vault_error() }
+        return false
+    }
+    if create {
+        std.sys.Fs.make_dir_all(std.path.parent(v.folder) ?? ".") ?? { fail vault_error() }
+    }
+    let state = native.private_directory(v.folder, create)
+    if state < 0 || (state == 0 && create) { fail vault_error() }
+    state == 1
+}
+
+fn Vault.prefix(v: Vault) -> str { "${v.target}-${v.scope}-" }
+
+fn Vault.file(v: Vault, id: str) -> str {
+    let name = if id == "session" { "${v.target}-session" } else { "${v.prefix()}$id" }
+    "${v.folder}/$name"
+}
+
+fn Vault.load(v: Vault, id: str) -> Option<str> needs { native.C, std.sys.Fs } fails { Failure } {
+    if !v.ready(false)? { return .None }
+    let data = native.input_bytes(v.file(id), 0, .Private, 1_048_576, 30_000) catch {
+        native.CannotRead { missing: true } => return .None
+        _ => fail vault_error()
+    }
+    .Some(std.text.from_utf8(data) ?? { fail vault_error() })
+}
+
+fn Vault.save(v: Vault, id: str, body: str) needs { native.C, std.sys.Fs } fails { Failure } {
+    let _ = v.ready(true)?
+    if !native.publish(v.file(id), id == "session", body) { fail vault_error() }
+}
+
+pub fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+@derive(std.Json)
+pub struct Pending { kind: str, expires: u64, value: std.json.Value }
+
+fn valid_ref(id: str) -> bool {
+    id.len() == 22 && std.bytes.of_str(id).all({ b => std.text.is_ascii_alnum(b) })
+}
+
+pub fn Vault.keep(v: Vault, kind: str, value: std.json.Value, lifetime: u64) -> str needs { std.sys.Random, native.C, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let random = std.sys.Random.bytes(10) ?? { fail vault_error() }
+    let id = "$kind${std.enc.hex_str(random)}"
+    let pending = Pending { kind: kind.clone(), expires: seconds() + lifetime, value: value.clone() }
+    // A preview need never be used. Reap expired references even when their
+    // command is never run again.
+    for old in v.ids("")? {
+        let _ = try v.pending(arrtery.cut(old,0,2),old)
+    }
+    v.save(id, std.json.encode(pending))?
+    id
+}
+
+pub fn Vault.pending(v: Vault, kind: str, id: str) -> std.json.Value needs { native.C, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let gone = problem("gone", "This reference is missing or expired for this login and server. Repeat the preceding step.")
+    if !valid_ref(id) || !id.starts_with(kind) { fail gone }
+    let saved = v.load(id)? ?? { fail gone }
+    let item = std.json.decode<Pending>(saved) ?? { fail vault_error() }
+    if item.expires <= seconds() || item.kind != kind {
+        let _ = native.forget(v.file(id))
+        fail gone
+    }
+    item.value
+}
+
+pub fn Vault.consume(v: Vault, id: str) -> bool needs { native.C } {
+    valid_ref(id) && native.forget(v.file(id))
+}
+
+fn Vault.ids(v: Vault, kind: str) -> Vec<str> needs { native.C, std.sys.Fs } fails { Failure } {
+    let ids: Vec<str> = []
+    if !v.ready(false)? { return ids }
+    let prefix = v.prefix()
+    for entry in std.sys.Fs.list(v.folder) ?? { fail vault_error() } {
+        if entry.name.starts_with(prefix) {
+            let id = arrtery.cut(entry.name, prefix.len(), entry.name.len())
+            if valid_ref(id) && id.starts_with(kind) { ids.push(id) }
+        }
+    }
+    ids
+}
+
+fn Vault.clear(v: Vault) needs { native.C, std.sys.Fs } fails { Failure } {
+    for id in v.ids("")? { let _ = v.consume(id) }
+    if v.load("session")? is .Some(cookie) && digest(cookie) == v.scope {
+        let _ = native.forget(v.file("session"))
+    }
+}

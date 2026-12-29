@@ -63,6 +63,22 @@ test "what is asked is what arrives, and the answer comes back whole" {
     }
 }
 
+test "tracked writes start fresh and tracked reads share a connection" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        let sent = false
+        let read = arrtery.WebRequest { changes: false, ..get(at.plain, "echo") }
+        for _ in 0..2 {
+            assert seen(send_tracked(.OnlyThisMachine, "", read, mut sent)?)?.visits == 1
+            assert sent
+        }
+        let write = arrtery.WebRequest { method: "POST", changes: true, ..get(at.plain, "echo") }
+        assert seen(send_tracked(.OnlyThisMachine, "", write, mut sent)?)?.visits == 2
+        assert sent
+    }
+}
+
 test "every status is an answer" {
     provide { std.sys.Host, C } {
         let (site, at) = open_site()?

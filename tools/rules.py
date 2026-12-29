@@ -39,6 +39,7 @@ MAY_USE = {
     "captions": (),
     "core": ("arrtery", "parse"),
     "native": ("arrtery", "C"),
+    "console": ("arrtery", "native"),
     "store": ("arrtery", "core", "native"),
     "trial": ("arrtery",),
     "trial/*": ("arrtery", "trial"),

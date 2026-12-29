@@ -1,0 +1,42 @@
+/// A browser has a random label, independent of sign-in. The label grants no access.
+namespace app
+
+const THEME: u32 = 100
+const SET_THEME: u32 = 101
+
+fn theme_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Get, "/api/theme", THEME, SHORT)?
+    b.add_with_plan(.Put, "/api/theme", SET_THEME, SHORT)?
+}
+
+@derive(std.Json, Eq, Show) struct BrowserTheme { id: str, theme: Option<str> }
+@derive(std.Json, Eq, Show) struct Themes { theme: str, browsers: Vec<BrowserTheme> }
+@derive(std.Json) struct ThemeChoice { theme: str, browser: Option<str> }
+
+fn theme_settings() -> Themes needs { native.Db } fails { native.DbError } {
+    let saved = store.setting("theme")? ?? ""
+    std.json.decode<Themes>(saved) ?? Themes { theme: "system", browsers: [] }
+}
+
+fn with_choice(was: Themes, choice: ThemeChoice) -> Themes fails { ApiError } {
+    let mode = choice.theme
+    if !(mode is "system" | "light" | "dark") && !(mode == "inherit" && choice.browser.is_some()) {
+        fail bad("theme", "Choose light, dark or system. Only a browser can inherit.")
+    }
+    let .Some(id) = choice.browser else { return Themes { theme: mode.clone(), browsers: was.browsers.clone() } }
+    if id.len() != 12 || !std.bytes.of_str(id).all({ b => (b >= 'a' && b <= 'f') || (b >= '0' && b <= '9') }) {
+        fail bad("browser", "Use the 12 characters shown in Settings under About.")
+    }
+    let browsers = was.browsers.filter({ b => b.id != id })
+    // Discard the oldest label first. The list does not grow with the life of a server.
+    if browsers.len() >= 128 { browsers = browsers.filter({ b => b.id != was.browsers[0].id }) }
+    browsers.push(BrowserTheme { id: id.clone(), theme: if mode == "inherit" { .None } else { .Some(mode.clone()) } })
+    Themes { theme: was.theme.clone(), browsers }
+}
+
+fn set_theme(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
+    let updated = with_choice(theme_settings()?, body_of<ThemeChoice>(req)?)?
+    store.set("theme", std.json.encode(updated))?
+    ChangeFeed.changed(["theme"])
+    answer(updated)
+}

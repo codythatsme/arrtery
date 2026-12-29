@@ -1,0 +1,100 @@
+/// Execute one operation. Keep the resolved server and safe recovery hints on
+/// the context even when a later stage fails.
+namespace console
+
+fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
+    let path = c.leaf.check.clone()
+    let arg = ""
+    match c.leaf.path {
+        "status" => {
+            if !yes(data, "signed_in") { return [] }
+            path = match text(data, "setup") {
+                "folders" => "settings folders show"
+                "quality" => "settings quality show"
+                "subtitles" => "settings languages show"
+                "done" => "overview"
+                _ => "connections list"
+            }
+        }
+        "titles add" => {
+            if count(data,"id") != 0 { arg = value_text(at(data,"id")) }
+            else { path = "titles list" }
+        }
+        "connections sign-in" => if text(data,"ref") != "" { path = "connections poll"; arg = text(data,"ref") }
+        "connections poll" => if !yes(data,"passed") { path = "connections poll" }
+        "search" | "downloads offers" | "subtitles list" | "recognition show" | "settings updates show" => {
+            if (c.on("wait") && data.is_null()) || yes(data,"looking") { path = c.leaf.path.clone() }
+        }
+        "setup import find" | "setup import read" | "setup import show" => if text(data, "ref") != "" { path = "setup import show"; arg = text(data, "ref") }
+        _ => {}
+    }
+    if path == "" { return [] }
+    let d = definition(path) ?? { return [] }
+    if !(d.route.starts_with("GET ") || path is "setup import show" | "setup import list" | "connections poll") { return [] }
+    let words: Vec<str> = ["arrtery"]
+    words.append_move(path.split(" "))
+    for f in d.args {
+        if !f.required { continue }
+        let value = if arg != "" { arg.clone() } else { c.word(f.name) }
+        if value.is_empty() || value.starts_with("-") { return [] }
+        words.push(value)
+    }
+    if path == c.leaf.path {
+        for key in ["kind","language"] {
+            if c.has(key) { words.append_move(["--$key",c.word(key)]) }
+        }
+        if c.on("foreign-only") { words.push("--foreign-only") }
+    }
+    if client.explicit { words.append_move(["--server", client.base.clone()]) }
+    words.push("--json")
+    [words]
+}
+
+pub fn remote(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context) -> u8 needs { std.sys.Host, native.C } fails { Failure } {
+    let client = open_client(c, env, development, mut ctx)?
+    if c.leaf.path == "events" { return events(c,client)? }
+    ctx.next = following(c, client, .Null)
+    let data = perform(c, client, mut ctx)?
+    let model = if c.on("preview") { literal(report_text()) } else { literal(result_schema(c.leaf.path)) }
+    if !model.is_object() || !shape(data,model) {
+        if c.on("preview") || c.leaf.route.starts_with("GET ") || c.leaf.route == "client" { fail malformed() }
+        fail problem("outcome_unknown","Unexpected reply after the request. Inspect current state before trying again.")
+    }
+    ctx.next = following(c, client, data)
+    if c.word("out") == "-" { return 0 }
+    success(ctx, data, if ctx.machine { "" } else { summary(c, ctx, data) })
+}
+
+fn perform(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+    let path = c.leaf.path
+    if path is "licences" | "titles poster" { return read_file(c, client)? }
+    if path is "login" | "setup owner" {
+        let pass = password(c, "password-fd", "Password:")?
+        let route = if path == "login" { "session" } else { "setup/owner" }
+        let body = object([("name", c.get("name")), ("password", string(pass))])
+        return exchange(client, Wire { method: "POST", path: route, body })?.data
+    }
+    if path.starts_with("setup import ") { return imports(c,client,mut ctx)? }
+    if path == "connections sign-in" { return begin_sign_in(c,client)? }
+    if path == "connections poll" { return observe_sign_in(c,client)? }
+    if path == "logout" {
+        let r = exchange(client, Wire { method: "DELETE", path: "session" }) catch { e => {
+            if e.status == 401 { client.store.clear()? }
+            fail e
+        } }
+        client.store.clear()?
+        return r.data
+    }
+    if c.leaf.route.starts_with("GET ") {
+        let key = arrtery.cut(c.leaf.route, 4, c.leaf.route.len())
+        let route = query(c,key)?
+        let reply = observed_read(c,client,exchange(client,Wire { path:route.clone() })?,route)?
+        ctx.revision = reply.revision.clone()
+        if path == "status" && !yes(reply.data, "signed_in") && client.credential != "" {
+            if !client.key { client.store.clear()? }
+            fail problem("signed_out", "The credential was rejected. Check the key or sign in again.")
+        }
+        return show(c, reply.data)?
+    }
+    change(c,client,mut ctx)?
+}

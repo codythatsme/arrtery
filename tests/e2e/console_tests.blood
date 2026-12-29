@@ -1,0 +1,182 @@
+/// An independent terminal against the same disposable server the web tests use.
+namespace tests
+
+fn result_of(words: [str], input: str, ends: i64) -> Json needs { Effects } {
+    let args = words.to_vec()
+    args.push("--json")
+    let r = command(args, input)
+    if r.code != ends || r.err != "" || r.out.lines().len() != 1 {
+        wrong("arrtery ${words[0]} should return one JSON result and exit $ends. Exit ${r.code}, ${r.err.len()} diagnostic bytes.")
+    }
+    let response = json(r.out)
+    if response.is("ok") != (ends == 0) { wrong("Exit code and result disagree") }
+    if input.trim() != "" && input.trim().len() > 6 && !input.trim().starts_with("{") { keeps_quiet(r.said(), [input.trim()]) }
+    response
+}
+
+fn cli_data(words: [str]) -> Json needs { Effects } { result_of(words, "", 0).at("data") }
+
+/// A second, independent session for the owner made by owner().
+fn sign_in_terminal() needs { Effects } {
+    let person = json(OWNER)
+    let _ = result_of(["login",person.text("name"),"--password-fd","0"],"${person.text("password")}\n",0)
+}
+
+fn terminal_owner() needs { Effects } {
+    arrtery()
+    let made = result_of(["setup", "owner", "Robin", "--password-fd", "0"], "Hollow green house\n", 0)
+    assert made.text("data/name") == "Robin"
+    assert cli_data(["status"]).text("access") == "owner"
+}
+
+test "terminal help needs no server or input and never starts one" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let help = cli_data(["login", "--password-fd", "0", "--help"])
+    assert help.text("path/0") == "login" && !exists(home())
+    assert cli_data(["--help-all"]).len("commands") > 100
+    assert result_of(["titles", "remove", "1"], "", 2).text("error/code") == "usage"
+    assert result_of(["status"], "", 8).text("error/code") == "unavailable"
+    assert !exists(home()) && !exists("${folder()}/cli")
+} }
+
+test "terminal signs in independently and reads through the protected API" { provide { TestEnv.Set } {
+    terminal_owner()
+    assert !get("/api/state").is("signed_in")
+    assert cli_data(["owner", "show"]).text("name") == "Robin"
+    assert cli_data(["settings", "quality", "show"]).len("choices") > 0
+    assert cli_data(["settings", "theme", "show"]).text("theme") == "system"
+    assert cli_data(["connections", "fields", "sabnzbd"]).text("id") == "sabnzbd"
+    let _ = cli_data(["logout"])
+    assert cli_data(["status"]).text("access") == "anonymous"
+    assert result_of(["settings", "quality", "show"], "", 3).text("error/code") == "signed_out"
+    let _ = result_of(["login", "Robin", "--password-fd", "0"], "Hollow green house\r\n", 0)
+    assert cli_data(["status"]).text("access") == "owner"
+    let _ = result_of(["status", "--key-fd", "0"], "not-an-api-key\n", 3)
+    assert cli_data(["status"]).text("access") == "owner"
+} }
+
+test "terminal service review is specific and consumed once" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let root = "${folder()}/units"
+    let args = reviewed(["service", "install", "--root", root.clone()])
+    assert !exists(root)
+    let changed = args.clone()
+    changed.append_move(["--port", "4848"])
+    assert result_of(changed, "", 6).text("error/code") == "changed"
+    assert !exists(root)
+    let _ = result_of(args, "", 0)
+    assert exists(root)
+    let _ = result_of(args, "", 6)
+} }
+
+fn browser_and_terminal() needs { Effects } {
+    terminal_owner()
+    let _ = post("/api/session", "{name:Robin,password:'Hollow green house'}")
+}
+
+test "terminal settings preserve untouched values and refuse to overwrite a browser save" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let old = result_of(["settings","quality","show"],"",0)
+    let stamp = old.text("meta/revision")
+    let preview = cli_data(["settings","quality","set","--films-resolution","4k","--preview"])
+    assert preview.is_null("review") && preview.text("changes/0/path") == "films.resolution"
+    assert get("/api/quality") == old.at("data")
+    let changed = result_of(["settings","quality","set","--if-revision",stamp.clone(),"--films-resolution","4k","--exclude-remux","false"],"",0)
+    assert changed.text("meta/revision") != stamp && changed.at("data") == get("/api/quality")
+    assert changed.at("data/tv") == old.at("data/tv") && !changed.is("data/exclude/remux")
+    let edited = put("/api/quality",changed.at("data").with("{tv:{resolution:'720p',size:small}}").encode())
+    let conflict = result_of(["settings","quality","set","--films-size","best","--if-revision",changed.text("meta/revision")],"",6)
+    assert conflict.text("error/code") == "changed" && conflict.text("next/0/2") == "quality"
+    assert get("/api/quality") == edited
+    let now = result_of(["settings","quality","set","--input","-"],"{\"films\":{\"size\":\"best\"}}",0)
+    assert now.at("data/tv") == edited.at("tv") && now.text("data/films/size") == "best"
+    assert cli_data(["settings","languages","set","--subtitle","en","--subtitle","nl","--sound","nl","--foreign","true"]).is("foreign")
+    let languages = cli_data(["settings","languages","set","--clear-sound","--foreign","false"])
+    assert languages.is_null("sound") && !languages.is("foreign") && languages.at("subtitles") == json("[en,nl]")
+    assert cli_data(["settings","languages","set","--no-subtitles"]).len("subtitles") == 0
+    assert cli_data(["settings","theme","set","dark"]).text("theme") == "dark"
+    assert get("/api/theme").text("theme") == "dark"
+    assert cli_data(["settings","theme","set","light","--browser","aabbccddeeff"]).text("browsers/0/theme") == "light"
+    assert cli_data(["settings","theme","set","inherit","--browser","aabbccddeeff"]).is_null("browsers/0/theme")
+} }
+
+test "terminal settings bind an approval to the exact change and consume it once" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let args: Vec<str> = ["settings","advanced","set","--auto-replace","true"]
+    assert result_of(args,"",6).text("error/code") == "review_required"
+    let summary = cli_data(["settings","advanced","set","--auto-replace","true","--preview"])
+    assert !get("/api/advanced").is("replace_by_itself")
+    let receipt = summary.text("review/id")
+    assert receipt.starts_with("rv") && summary.num("review/expires_in_s") == 300
+    assert result_of(["settings","advanced","set","--auto-replace","true","--avoid","sample","--confirm",receipt.clone()],"",6).text("error/code") == "stale_review"
+    args.append_move(["--confirm",receipt.clone()])
+    assert cli_data(args).is("replace_by_itself")
+    assert result_of(args,"",6).text("error/code") == "stale_review"
+    assert !cli_data(["settings","advanced","set","--auto-replace","false"]).is("replace_by_itself")
+    let dry = cli_data(["settings","dry-run","on"])
+    assert dry.is("only")
+    let turn_off = reviewed(["settings","dry-run","off","--only-new"])
+    assert !cli_data(turn_off).is("only")
+} }
+
+test "terminal keys deliver once to a private file and enforce read-only access" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let file = "${folder()}/wall.key"
+    let busy = "${folder()}/other.key"
+    let key = cli_data(["keys","create","Wall","--access","read-only","--out",file.clone()])
+    assert key.text("access") == "read-only" && !key.has("key") && exists(file)
+    assert cli_data(["status","--key-file",file.clone()]).text("access") == "read_only"
+    assert result_of(["settings","quality","show","--key-file",file.clone()],"",4).text("error/code") == "read_only"
+    let _ = result_of(["keys","create","Other","--access","read-only","--out",file.clone()],"",2)
+    assert get("/api/keys").len("keys") == 1
+    let full: Vec<str> = ["keys","create","Robot","--access","full","--out",busy.clone()]
+    let confirmed = reviewed(full)
+    assert !exists(busy) && get("/api/keys").len("keys") == 1
+    let made = cli_data(confirmed)
+    assert !made.has("key") && cli_data(["status","--key-file",busy.clone()]).text("access") == "full"
+    let _ = cli_data(reviewed(["keys","revoke",made.text("id")]))
+    let _ = result_of(["status","--key-file",busy.clone()],"",3)
+    assert get("/api/keys").len("keys") == 1
+} }
+
+test "terminal connections test once and save privately with a short-lived local reference" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let base = address_of("newznab")
+    let args: Vec<str> = ["connections","test","--part","newznab","address=$base","--secret-fd","key=0"]
+    let _ = result_of(["connections","test","--part","newznab","address=$base","key=not-public"],"",2)
+    let _ = result_of(["connections","test","--part","newznab","unknown=value"],"",2)
+    assert result_of(args,"invented-wrong-value\n",1).text("error/code") == "test_failed"
+    let checked = result_of(args,"${key_of("newznab").text("key")}\n",0)
+    let receipt = checked.text("data/test/id")
+    assert receipt.starts_with("cx") && checked.num("data/test/expires_in_s") == 300 && connected().is_empty()
+    let _ = result_of(["connections","add","plex","--tested",receipt.clone()],"",2)
+    let r = cli_data(["connections","add","newznab","--tested",receipt.clone(),"--preview"])
+    assert r.is_null("review") && connected().is_empty()
+    let saved = cli_data(["connections","add","newznab","--tested",receipt.clone(),"--name","Park"])
+    assert saved.text("name") == "Park" && saved.is("settings/key/set")
+    let _ = result_of(["connections","add","newznab","--tested",receipt.clone()],"",5)
+    let id = saved.text("id")
+    let again = cli_data(["connections","test","--id",id.clone()])
+    let kept = cli_data(["connections","set",id.clone(),"--tested",again.text("test/id")])
+    assert kept.text("name") == "Park" && kept.is("settings/key/set")
+    let _ = cli_data(["connections","order",id.clone()])
+    let _ = cli_data(reviewed(["connections","remove",id.clone()]))
+    assert connected().is_empty()
+    no_strangers()
+} }
+
+test "terminal connections hand the sign-in URL to a private file and use the earned credential" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let location = "${folder()}/sign-in"
+    let waiting = cli_data(["connections","sign-in","plex","--url-out",location.clone()])
+    assert !waiting.has("ticket") && !waiting.has("url") && exists(location)
+    let reference = waiting.text("ref")
+    assert !cli_data(["connections","poll",reference.clone()]).is("passed")
+    says_yes()
+    let passed = cli_data(["connections","poll",reference.clone()])
+    assert passed.is("passed") && !passed.has("ticket") && passed.is("settings/token/set")
+    let checked = cli_data(["connections","test","--part","plex","--sign-in",reference.clone()])
+    let made = cli_data(["connections","add","plex","--tested",checked.text("test/id")])
+    assert made.is("settings/token/set") && connected().len() == 1
+    no_strangers()
+} }

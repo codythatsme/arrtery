@@ -1,7 +1,8 @@
+import { ReviewButton } from '../features/reviews'
 import { TitleTags } from '../features/tags'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useRead, useWrite, send, useAction } from '../api/client'
+import { useRead, useWrite, useDraft, sendWith, useAction } from '../api/client'
 import type { TitleDetail, Choice } from '../api/schema'
 import {
   Link,
@@ -21,7 +22,6 @@ import {
   Field,
   Form,
   Toggle,
-  Confirm,
   ErrorNote,
   List,
   Empty,
@@ -51,8 +51,8 @@ function Details({ t }: { t: TitleDetail }) {
   const only = useRead('state').data?.dry_run
   const plan = useRead('cleanup').data?.libraries.find((p) => p.root === (t.kind === 'film' ? 'films' : 'tv'))
   const remove = useAction(
-    (files: 'keep' | 'bin' | 'delete') =>
-      send('DELETE titles/:id', undefined, {
+    (files: 'keep' | 'bin' | 'delete', prompt) =>
+      sendWith(prompt, 'DELETE titles/:id', undefined, {
         id,
         files,
         ...(files === 'bin' && plan ? { revision: plan.revision } : {}),
@@ -137,11 +137,11 @@ function Details({ t }: { t: TitleDetail }) {
               </Button>
             )}
             {t.monitor !== 'none' && (
-              <Confirm
+              <ReviewButton
                 label="Stop monitoring"
                 danger={false}
                 detail="This cancels outstanding downloads for this title."
-                run={() => monitor.mutateAsync({ monitor: 'none' })}
+                run={(prompt) => monitor.mutateAsync({ monitor: 'none' }, prompt)}
               />
             )}
           </Row>
@@ -166,11 +166,11 @@ function Details({ t }: { t: TitleDetail }) {
                 <Muted>
                   {f.path} · {count(f.videos, 'video')}
                 </Muted>
-                <Confirm
+                <ReviewButton
                   label="Change match"
                   danger={false}
                   detail="Remove this folder from the title and choose the correct match in Recognition."
-                  run={() => unmatch.mutateAsync({ path: f.path })}
+                  run={(prompt) => unmatch.mutateAsync({ path: f.path }, prompt)}
                 />
               </Row>
             ))}
@@ -180,12 +180,12 @@ function Details({ t }: { t: TitleDetail }) {
       <Section title="Remove title">
         {only && <Muted>Dry run keeps videos on disk. Turn it off to move or delete them.</Muted>}
         <Row>
-          <Confirm
+          <ReviewButton
             label="Remove from library"
             detail="Stop monitoring and remove this title. Keep its files."
-            run={() => remove.mutateAsync('keep')}
+            run={(prompt) => remove.mutateAsync('keep', prompt)}
           />
-          <Confirm
+          <ReviewButton
             label="Move videos to bin"
             key={plan && plan.path + plan.revision}
             disabled={!!only || !plan}
@@ -199,13 +199,13 @@ function Details({ t }: { t: TitleDetail }) {
                     : 'Videos stay in the bin indefinitely.')
                 : ''
             }
-            run={() => remove.mutateAsync('bin')}
+            run={(prompt) => remove.mutateAsync('bin', prompt)}
           />
-          <Confirm
+          <ReviewButton
             label="Delete videos permanently"
             disabled={!!only}
             detail="Remove this title and permanently delete its videos, including copies found during scans. Subtitle files stay. This skips the bin and cannot be undone."
-            run={() => remove.mutateAsync('delete')}
+            run={(prompt) => remove.mutateAsync('delete', prompt)}
           />
         </Row>
       </Section>
@@ -213,26 +213,12 @@ function Details({ t }: { t: TitleDetail }) {
   )
 }
 function Preferences({ t }: { t: TitleDetail }) {
-  const [choice, choose] = useState<Choice | null>(t.quality.own ? t.quality : null)
-  const [own, setOwn] = useState(t.languages.own),
-    [languages, set] = useState(t.languages.subtitles.join(', '))
   const [open, show] = useState(false),
     [subs, showSubs] = useState(false)
-  const quality = useWrite('PUT titles/:id/quality', { id: t.id }, () => show(false)),
-    captions = useWrite('PUT titles/:id/languages', { id: t.id }, () => showSubs(false))
   return (
     <Row>
       <Modal title="Video quality" open={open} onOpenChange={show} trigger={<Button>Change quality</Button>}>
-        <Form
-          pending={quality.isPending}
-          error={quality.error}
-          submit={() => quality.mutate({ own: choice })}
-        >
-          <OptionalQuality kind={t.kind} value={choice} onChange={choose} />
-          {(t.quality.hold || !!t.quality.allowed.length) && (
-            <Notice>Saving replaces imported quality rules.</Notice>
-          )}
-        </Form>
+        <EditQuality t={t} done={() => show(false)} />
       </Modal>
       <Modal
         title="Subtitle languages"
@@ -240,22 +226,44 @@ function Preferences({ t }: { t: TitleDetail }) {
         onOpenChange={showSubs}
         trigger={<Button>Change languages</Button>}
       >
-        <Form
-          pending={captions.isPending}
-          error={captions.error}
-          submit={() => captions.mutate({ own: own ? splitWords(languages) : null })}
-        >
-          <Toggle label="Custom subtitle languages" checked={own} onChange={setOwn} />
-          {own && (
-            <Field
-              label="Language codes"
-              value={languages}
-              onValue={set}
-              hint="Separate codes with commas. Leave blank for no subtitles."
-            />
-          )}
-        </Form>
+        <EditLanguages t={t} done={() => showSubs(false)} />
       </Modal>
     </Row>
+  )
+}
+
+type PreferenceEditor = { t: TitleDetail; done: () => void }
+function EditQuality({ t, done }: PreferenceEditor) {
+  const [choice, choose] = useState<Choice | null>(t.quality.own ? t.quality : null)
+  const quality = useDraft(t, 'PUT titles/:id/quality', { id: t.id }, done)
+  return (
+    <Form pending={quality.isPending} error={quality.error} submit={() => quality.mutate({ own: choice })}>
+      <OptionalQuality kind={t.kind} value={choice} onChange={choose} />
+      {(t.quality.hold || !!t.quality.allowed.length) && (
+        <Notice>Saving replaces imported quality rules.</Notice>
+      )}
+    </Form>
+  )
+}
+function EditLanguages({ t, done }: PreferenceEditor) {
+  const [own, setOwn] = useState(t.languages.own),
+    [languages, set] = useState(t.languages.subtitles.join(', '))
+  const captions = useDraft(t, 'PUT titles/:id/languages', { id: t.id }, done)
+  return (
+    <Form
+      pending={captions.isPending}
+      error={captions.error}
+      submit={() => captions.mutate({ own: own ? splitWords(languages) : null })}
+    >
+      <Toggle label="Custom subtitle languages" checked={own} onChange={setOwn} />
+      {own && (
+        <Field
+          label="Language codes"
+          value={languages}
+          onValue={set}
+          hint="Separate codes with commas. Leave blank for no subtitles."
+        />
+      )}
+    </Form>
   )
 }

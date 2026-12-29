@@ -93,7 +93,7 @@ arrtery believes no header about *who* is asking, neither `X-Forwarded-For` nor 
 
 **Below a path**, such as `https://home.example.com/arrtery/`, works when the proxy takes the path away again before it asks arrtery, and the address ends in a slash. In Caddy that is `handle_path /arrtery/*`, in nginx `location /arrtery/ { proxy_pass http://127.0.0.1:4747/; … }`.
 
-**Only the proxy should reach it?** Start arrtery with `--address 127.0.0.1`. For one that starts by itself, say it once: `sudo ~/.local/bin/arrtery service install --address 127.0.0.1`, without `sudo` on a Mac. In Docker, give it no `ports` and put both on one network.
+**Only the proxy should reach it?** Run `arrtery serve --address 127.0.0.1`. For one that starts by itself, say it once: `sudo ~/.local/bin/arrtery service install --address 127.0.0.1`, without `sudo` on a Mac. In Docker, give it no `ports` and put both on one network.
 
 ## Is it right?
 

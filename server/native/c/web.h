@@ -16,7 +16,7 @@ typedef struct { uint8_t *p; size_t len, cap, most; } pile;
 
 typedef struct {
     int why, code; /* from the list, and libcurl's own */
-    long status;
+    long status, sent;
     pile head, body, cert; /* cert: what was shown by a server that was not believed, as PEM */
     char where[320];
     int here_only, refused, big;

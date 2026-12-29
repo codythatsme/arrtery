@@ -15,11 +15,12 @@ COPY --from=docker --chmod=755 arrtery.sh /usr/local/bin/arrtery
 # Everything arrtery knows is in /config. /media is only where choosing a folder begins: see docs/folders.md.
 RUN install -d -o 1000 -g 1000 -m 700 /config && install -d /media
 VOLUME /config
-ENV ARRTERY_HOME=/config ARRTERY_MEDIA=/media ARRTERY_IMAGE=1
+ENV ARRTERY_CLIENT_HOME=/config/cli ARRTERY_HOME=/config ARRTERY_MEDIA=/media ARRTERY_IMAGE=1
 EXPOSE 4747
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=2s CMD ["arrtery", "check", "--alive"]
 ENTRYPOINT ["arrtery"]
+CMD ["serve"]
 
 ARG VERSION=unknown COMMIT=unknown
 LABEL org.opencontainers.image.title="arrtery" \

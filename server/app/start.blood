@@ -1,29 +1,5 @@
 namespace app
 
-pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
-    let told = cli.try_parse_env_as<Command>("arrtery", "arrtery $VERSION") catch { u => {
-        // Below a command it would name what only running takes, and the command refuses it.
-        if u.kind is .Help { .. } { u.message = without_globals(u.message) }
-        return cli.report(move u)
-    } }
-    let runs = told is .Run { .. }
-    do_as_told(told, development) catch {
-        StartupError { said } => {
-            if runs { log_error(said) } else { std.sys.Stdio.eprintln(said) }
-            1
-        }
-    }
-}
-
-/// A page of help without the options that belong to `arrtery` alone.
-fn without_globals(page: str) -> str {
-    let from = page.find("\nGlobal Options:\n") ?? return page.clone()
-    let rest = arrtery.cut(page, from + 1, page.len())
-    // It ends where the next part begins.
-    let end = rest.find("\n\n") ?? rest.len()
-    "${arrtery.cut(page, 0, from)}${arrtery.cut(rest, std.num.min(end + 1, rest.len()), rest.len())}"
-}
-
 /// Answers the program to go on as, when there is one.
 fn run(s: Settings) -> Option<str> needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     // First of all: on Linux a signal ends the process if it reaches a thread begun before this.
@@ -166,7 +142,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher, after: AfterUp
     let keys = keys_for(s.mock, s.keyless)
     let env = std.sys.Env.snapshot()
     let here = ServerContext { home: s.home.clone(), mock: s.mock.clone(), media: s.media.clone(), build: build_said(details(myself()), native.about()), installation: installation(env), how_to_update: how_to_update(env), release_key: s.release_key.clone() }
-    provide { ToMock(s.mock), BundledKeys.These(keys), Now.Of(s.clock_file), ChangeFeed.At(handle), Pages.Listening, Roots.Watched, RemovalGate.Shared, Imports.Kept, CallTraces.Kept, PendingSignIns.Kept, CrashGuard.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), LibrarySignals.Handed, FolderChecks.Kept, Searches.Remembered, LibraryProgressStore.Remembered, TaskSignals.Kept, DownloaderStates.Kept, SourceQueues.Kept, OfferCache.Kept, SubtitleOffers.Kept, ActiveStreams.Kept, store.TitleSummaries.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), ApiHandler(site, here, asks, if s.development { LIGHT_COST } else { COST }, imports), http.WorkerLane.FromPool(pool), LaneWorkers(.Slow, slow_pool), LaneWorkers(.Secret, secret_pool), PublicPages(site, s.development), http.Ticker.None, http.PipeLane.None } {
+    provide { ToMock(s.mock), BundledKeys.These(keys), Now.Of(s.clock_file), ChangeFeed.At(handle), Pages.Listening, Roots.Watched, Edits.Kept, RemovalGate.Shared, Imports.Kept, CallTraces.Kept, PendingSignIns.Kept, CrashGuard.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), LibrarySignals.Handed, FolderChecks.Kept, Searches.Remembered, LibraryProgressStore.Remembered, TaskSignals.Kept, DownloaderStates.Kept, SourceQueues.Kept, OfferCache.Kept, SubtitleOffers.Kept, ActiveStreams.Kept, store.TitleSummaries.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), ApiHandler(site, here, asks, if s.development { LIGHT_COST } else { COST }, imports), http.WorkerLane.FromPool(pool), LaneWorkers(.Slow, slow_pool), LaneWorkers(.Secret, secret_pool), PublicPages(site, s.development), http.Ticker.None, http.PipeLane.None } {
     // By itself, because what stands beside it would have its time shifted twice.
     provide { MockClock(s.clock_file) } {
         let stopping: std.sync.Channel<bool> = std.sync.Channel.new(1)

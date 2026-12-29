@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import * as s from './schema.ts'
+import { reviewable } from './operations.ts'
 
 const id = z.number().int().positive()
 const strings = z.array(z.string())
@@ -11,6 +12,9 @@ const connection = z.object({
   part: text,
   settings: z.record(text, text.nullable()),
   ticket: text.optional(),
+})
+const testedConnection = z.strictObject({
+  test: text.min(1),
   begin: z.enum(['usual', 'all', 'new', 'none']).optional(),
   name: text.optional(),
 })
@@ -50,7 +54,7 @@ const preview = z.discriminatedUnion('action', [
 ])
 const root = z.enum(['tv', 'films'])
 const identity = z.object({ kind: s.Kind, ids: z.array(s.Pair) })
-const ignore = z.object({ never: z.literal(true), folder: flag.optional() })
+const ignore = z.object({ never: z.literal(true) })
 const monitor = z.object({
   monitor: z.enum(['all', 'new', 'none', 'season', 'unit']),
   unit: id.optional(),
@@ -68,8 +72,8 @@ const answer = z.union([
   z.object({ go_on: flag }),
 ])
 const subtitle = z.discriminatedUnion('do', [
-  z.object({ do: z.literal('search'), language: text.optional() }),
-  z.object({ do: z.literal('take'), id: text, language: text }),
+  z.object({ do: z.literal('search'), language: text.optional(), foreign_only: flag.optional() }),
+  z.object({ do: z.literal('take'), id: text, language: text, foreign_only: flag.optional() }),
 ])
 const request = s.Choice.partial().extend({
   do: z.enum(['approve', 'decline']),
@@ -77,6 +81,7 @@ const request = s.Choice.partial().extend({
 })
 export const reads = {
   state: s.ServerState,
+  theme: s.Theme,
   owner: s.Session,
   keys: s.Keys,
   folders: s.Folders,
@@ -123,6 +128,10 @@ function action<B extends z.ZodType, R extends z.ZodType>(body: B, result: R) {
 }
 const empty = z.undefined()
 export const writes = {
+  'POST reviews': action(
+    z.strictObject({ operation: z.enum(reviewable), target: text, choice: text, input: z.json() }),
+    s.Impact,
+  ),
   'POST setup/owner': action(login, s.Session),
   'POST setup/import': action(preview, s.ImportPreview),
   'POST setup/step': action(z.object({ at: s.Step }), s.Done),
@@ -141,8 +150,8 @@ export const writes = {
     s.Folders,
   ),
   'POST browse': action(z.object({ path: text, names: strings }), s.Browse),
-  'POST connections': action(connection, s.Connection),
-  'PUT connections/:id': action(connection, s.Connection),
+  'POST connections': action(testedConnection, s.Connection),
+  'PUT connections/:id': action(testedConnection, s.Connection),
   'DELETE connections/:id': action(empty, s.Done),
   'POST connections/order': action(z.object({ ids }), s.Done),
   'POST connections/try': action(connection.extend({ id: id.optional() }), s.Tried),
@@ -161,6 +170,10 @@ export const writes = {
     s.Cleanup,
   ),
   'PUT advanced': action(s.Advanced, s.Advanced),
+  'PUT theme': action(
+    z.object({ theme: z.enum([...s.Mode.options, 'inherit']), browser: text.optional() }),
+    s.Theme,
+  ),
   'PUT address': action(s.Address.omit({ seen: true }), s.Address),
   'PUT dry-run': action(z.object({ only: flag, only_new: flag.optional() }), s.DryRun),
   'PUT backups': action(z.object({ folder: text.nullable(), keep: id }), s.Backups),
@@ -168,7 +181,7 @@ export const writes = {
   'PUT updates': action(z.object({ tell: flag }), s.Updates),
   'POST updates': action(z.object({ version: text }), s.Updates),
   'POST recognition': action(z.object({ do: z.enum(['stop', 'go']) }), s.Done),
-  'POST recognition/:id': action(z.union([identity, ignore]), s.Done),
+  'POST recognition/:id': action(z.union([identity, ignore.extend({ folder: flag.optional() })]), s.Done),
   'POST titles': action(
     identity.extend({ ...monitor.omit({ unit: true }).shape, quality: s.Choice.optional() }),
     s.Asked,
@@ -207,13 +220,14 @@ export type Write = keyof typeof writes
 export type Body<K extends Write> = z.input<(typeof writes)[K]['body']>
 export type Result<K extends Write> = z.output<(typeof writes)[K]['result']>
 export type ResponseOf<K extends Read> = z.output<(typeof reads)[K]>
-type ParametersByEndpoint = {
+export type ParametersByEndpoint = {
+  state: { observe?: boolean }
   'languages/outlook': { subtitles: string; foreign: boolean }
   browse: { path: string }
-  titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string }
+  titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string; after?: string }
   find: { words: string; kind?: string }
   'find/:kind/:key': { kind: string; key: string }
-  'units/:id/subtitles': { id: number; language?: string }
+  'units/:id/subtitles': { id: number; language?: string; foreign?: boolean }
   'plays/totals': { days?: string; who?: string }
   history: {
     action?: string
@@ -229,9 +243,18 @@ type ParametersByEndpoint = {
     before?: string
     limit?: number
   }
-  blocklist: { words?: string }
-  plays: { who?: string; title?: number }
+  blocklist: { words?: string; after?: string }
   'traces/:id': { id: string }
+  plays: {
+    who?: string
+    title?: number
+    kind?: string
+    server?: number
+    from?: number
+    until?: number
+    after?: string
+  }
+  news: { after?: string }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }
   'DELETE titles/:id': { id: number; files: 'keep' | 'bin' | 'delete'; revision?: number }

@@ -1,0 +1,109 @@
+/// Shell code only collects the words already entered. Candidate strings
+/// come from the offline command definitions, never from a provider.
+namespace console
+
+fn choices_for(f: Field) -> Vec<str> {
+    if f.kind == "boolean" { ["true","false"] } else { f.choices.clone() }
+}
+
+fn candidates(words: Vec<str>) -> Vec<str> fails { Failure } {
+    let path = ""
+    let used: Vec<str> = []
+    let at_arg = 0u64
+    let literal_words = false
+    let leaf: Option<Leaf> = .None
+    let pending: Option<Field> = .None
+    for word in words {
+        if pending.is_some() { pending = .None; continue }
+        if !literal_words && word == "--" { literal_words = true; continue }
+        if !literal_words && word.starts_with("--") {
+            let key = arrtery.cut(word,2,word.len()).split("=")[0].clone()
+            used.push(key.clone())
+            if word.contains("=") { continue }
+            if leaf is .Some(d) {
+                let f = option(d.options,key) ?? { return [] }
+                if f.kind != "switch" { pending = .Some(f) }
+            } else if early_option(key) is .Some(f) && f.kind != "switch" {
+                pending = .Some(f.clone())
+            }
+            continue
+        }
+        if leaf is .Some(d) {
+            if at_arg < d.args.len() {
+                used.push(d.args[at_arg].name.clone())
+                if !d.args[at_arg].many { at_arg += 1 }
+            }
+            continue
+        }
+        if path == "" && word == "help" { continue }
+        let next = if path == "" { word.clone() } else { "$path $word" }
+        if word.contains(" ") || screen(next) == "" { return [] }
+        path = next
+        if group_info(path) == "" { leaf = .Some(definition(path)?) }
+    }
+    if pending is .Some(f) { return choices_for(f) }
+    let out: Vec<str> = []
+    if leaf is .Some(d) {
+        if !used.contains("input") && at_arg < d.args.len() { out.append_move(choices_for(d.args[at_arg])) }
+        if literal_words { return out }
+        let unavailable: Vec<str> = []
+        let exclusive = d.only.clone()
+        exclusive.append_cloned(d.one)
+        exclusive.append_move(["key-file key-fd","preview confirm"])
+        for rule in exclusive {
+            let members = rule.split(" ")
+            if members.any({ k => used.contains(k) }) {
+                for k in members { if !used.contains(k) { unavailable.push(k.clone()) } }
+            }
+        }
+        for f in d.options {
+            if (!f.many && used.contains(f.name)) || unavailable.contains(f.name) { continue }
+            if used.contains("input") && !f.control { continue }
+            if f.name == "input" && (d.args.any({ a => used.contains(a.name) }) || d.options.any({ o => !o.control && used.contains(o.name) })) { continue }
+            out.push("--${f.name}")
+        }
+    } else {
+        let info = literal(group_info(path))
+        for child in rows(at(info,if path == "" { "groups" } else { "children" })) {
+            let pieces = rows(at(child,"path"))
+            if !pieces.is_empty() { out.push(value_text(pieces[pieces.len()-1])) }
+        }
+        if path == "" { out.append_move(["help","--help-all","--version"]) }
+        if !used.contains("json") { out.push("--json") }
+    }
+    out.push("--help")
+    out
+}
+
+pub fn completion(c: Call) -> Vec<str> fails { Failure } {
+    if c.word("shell") == "suggest" { return candidates(rows(c.get("word")).map({ w => value_text(w) }))? }
+    if c.has("word") { fail usage("Use arrtery completion suggest -- WORDS to list candidates.") }
+    match c.word("shell") {
+        "bash" => [
+            "_arrtery() {",
+            "  local word current=\"$${COMP_WORDS[COMP_CWORD]}\"",
+            "  COMPREPLY=()",
+            "  while IFS= read -r word; do",
+            "    [[ $$word == \"$$current\"* ]] && COMPREPLY+=(\"$$word\")",
+            "  done < <(command arrtery completion suggest -- \"$${COMP_WORDS[@]:1:COMP_CWORD-1}\" 2>/dev/null)",
+            "  return 0",
+            "}", "complete -o default -F _arrtery arrtery"
+        ]
+        "zsh" => [
+            "_arrtery() {",
+            "  local -a candidates",
+            "  candidates=(\"$${(@f)$$(command arrtery completion suggest -- \"$${words[@]:1:$$((CURRENT-2))}\" 2>/dev/null)}\")",
+            "  compadd -- \"$${candidates[@]}\" || _files",
+            "}", "compdef _arrtery arrtery"
+        ]
+        "fish" => [
+            "function __arrtery_suggest",
+            "    set -l words (commandline -opc)",
+            "    set -e words[1]",
+            "    command arrtery completion suggest -- $$words 2>/dev/null",
+            "end",
+            "complete -c arrtery -a '(__arrtery_suggest)'"
+        ]
+        _ => fail broken_catalogue()
+    }
+}

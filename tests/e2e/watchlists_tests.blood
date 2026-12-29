@@ -49,7 +49,7 @@ test "a list of years does not come all at once" { provide { TestEnv.Set } {
     assert t.at("list").with("{about_bytes: 0}").whole() == json("{count: 18, yours: 15, films: 15, episodes: 0, about_bytes: 0, ask: true}").whole()
     let bytes = t.float("list/about_bytes")
     if bytes < 5e10 || bytes > 3e11 { wrong("fifteen films of $bytes bytes") }
-    let id = lists()
+    let id = post("/api/connections","{test:${quoted(t.text("test/id"))}, begin:usual}").num("id")
     let _ = eventually("the list to be left alone", 20) { => connection(id).at("list") == json("{begin: usual, passed: 18}") }
     assert news().contains("Watchlist: 18 older titles skipped")
     add_to_watchlist("rowan", last.text("key"))
@@ -72,11 +72,14 @@ test "three titles are a short list and a long evening" { provide { TestEnv.Set 
     look_now()
     let _ = eventually("what is left of the show to be known", 20) { => title("Sable Junction").num("here") > 3 }
     for t in ["sable-junction", "kettle-and-co", "copperwing"] { add_to_watchlist("rowan", t) }
-    let t = post("/api/connections/try", "{part: plex.watchlist, settings: {token: ${quoted(key_of("plex").text("token"))}}}").at("list")
+    let tried = post("/api/connections/try", "{part: plex.watchlist, settings: {token: ${quoted(key_of("plex").text("token"))}}}")
+    let t = tried.at("list")
     assert t.show("count | ask | films") == "3 | true | 0"
     if t.num("episodes") <= 15 || t.num("episodes") >= 60 || t.float("about_bytes") < 5e10 { wrong("that is no long evening: ${t.encode()}") }
-    // Nobody said what to do with it, so it is left alone, and that is said.
-    let id = lists()
+    // A large transfer requires an explicit choice before saving.
+    let receipt = quoted(tried.text("test/id"))
+    let _ = refused(400,"POST","/api/connections","{test:$receipt}")
+    let id = post("/api/connections","{test:$receipt, begin:new}").num("id")
     let _ = eventually("the list to be left alone", 20) { => connection(id).num("list/passed") == 3 }
     assert title("Sable Junction").text("monitor") == "none"
     // Put on the list later it is about what comes next: nobody watches a show from the beginning that they are in the middle of.
@@ -243,10 +246,15 @@ test "one person on a server and on a list" { provide { TestEnv.Set } {
     assert who_watches("Slow Thunder") == "1 rowan"
     let _ = watch("server: jellyfin, who: mirele, unit: two-moons")
     let _ = shown(3)
-    let other = who_watches("Two Moons over Kessel").split(" ")[0]
+    let other = who_watches("Two Moons over Kessel").split(" ")[0].clone()
     assert other != "1" && other != "$imke"
     // And when only the owner knows that two are one, they can say so.
-    let _ = put("/api/requesters/$other", "{same_as: $imke}")
+    sign_in_terminal()
+    let _ = result_of(["people","merge","1","--into","$imke","--preview"],"",7)
+    let review = cli_data(["people","merge",other.clone(),"--into","$imke","--preview"])
+    assert review.text("effects/0/remove/id") == other && review.num("effects/0/into/id") == imke
+    assert who_watches("Two Moons over Kessel").starts_with("$other ")
+    let _ = cli_data(["people","merge",other,"--into","$imke","--confirm",review.text("review/id")])
     assert who_watches("Two Moons over Kessel") == "$imke imke.osei"
     let people = get("/api/people").rows("people", "id")
     people.sort()
@@ -312,12 +320,17 @@ fn messenger(name: str, what: str) needs { Effects } {
     let settings = json("{address: ${quoted("${mock_address()}/hook/$name")}, kind: other}")
     if what != "" { settings = settings.with("{events: ${quoted(what)}}") }
     let _ = post("/api/connections", "{part: webhook, name: $name, settings: ${settings.encode()}}")
+    // The required connection test sends one message before it can be saved.
+    let tests = asked("hook", "/$name")
+    assert tests.len() == 1 && tests[0].num("status") == 200
+    TestEnv.note("test message $name",tests[0].text("n"))
     let _ = eventually("$name to listen", 20) { => db_number(sql"SELECT count(*) FROM subscription n JOIN connection c ON c.id = n.connection WHERE c.name = $name") > 0 }
 }
 /// What it was told, and took.
 fn told_to(name: str) -> Vec<Json> needs { Effects } {
     let out: Vec<Json> = []
-    for q in asked("hook", "/$name") { if q.num("status") == 200 { out.push(json(q.text("body"))) } }
+    let since = std.num.parse_i64(TestEnv.noted("test message $name")) ?? 0
+    for q in asked_since("hook", "/$name", since) { if q.num("status") == 200 { out.push(json(q.text("body"))) } }
     out
 }
 fn is_noted(topic: str) -> bool needs { Effects } { db_number(sql"SELECT count(*) FROM notice WHERE topic = $topic") > 0 }
@@ -364,16 +377,17 @@ test "what was asked for is ready" { provide { TestEnv.Set } {
 test "arrtery needs somebody and the messenger was away" { provide { TestEnv.Set } {
     watchlist_household()
     messenger("needs", NEEDS_YOU)
+    let after = last_asked()
     let plex = connect("plex", "{}")
     read_through([plex])
     trouble("plex", "how: refuse")
     trouble("hook", "how: error")
     let _ = eventually("the trouble to be seen", 20) { => problem_of(plex) }
-    never("a message about what may mend itself", 2) { => asked("hook", "") }
+    never("a message about what may mend itself", 2) { => asked_since("hook", "", after) }
     advance_clock("6m")
     let _ = eventually("it to be worth a message", 20) { => is_noted("needs") }
     advance_clock("2m")
-    let _ = eventually("the messenger to be tried", 20) { => asked("hook", "") }
+    let _ = eventually("the messenger to be tried", 20) { => asked_since("hook", "", after) }
     let _ = mock_delete("trouble?service=hook")
     let m = eventually("a message", 30) { => told_to("needs") }[0]
     assert m.show("subject | weight") == "arrtery needs you | normal"

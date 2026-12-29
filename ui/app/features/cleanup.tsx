@@ -1,19 +1,9 @@
+import type { Prompt } from '../api/review'
+import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import type { CleanupPlan } from '../api/schema'
-import {
-  Button,
-  Confirm,
-  Data,
-  ErrorNote,
-  Field,
-  Muted,
-  Notice,
-  Row,
-  Section,
-  Stack,
-  Toggle,
-} from '../design'
+import { Button, Data, ErrorNote, Field, Muted, Notice, Row, Section, Stack, Toggle } from '../design'
 
 export function CleanupSettings() {
   const q = useRead('cleanup')
@@ -51,16 +41,19 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
   const invalid = !Number.isInteger(period) || period < 1 || period > 3650
   const review = (recycle && !p.recycle) || (purge && (!p.purge || period !== p.days))
   const changed = recycle !== p.recycle || purge !== p.purge || period !== p.days
-  const submit = () =>
-    save.mutateAsync({
-      root: p.root,
-      path: p.path,
-      revision: p.revision,
-      recycle,
-      purge,
-      days: period,
-      reviewed: review,
-    })
+  const submit = (prompt: Prompt) =>
+    save.mutateAsync(
+      {
+        root: p.root,
+        path: p.path,
+        revision: p.revision,
+        recycle,
+        purge,
+        days: period,
+        reviewed: review,
+      },
+      prompt,
+    )
   const action = 'Save ' + (p.root === 'tv' ? 'TV settings' : 'film settings')
   return (
     <Section title={library}>
@@ -108,7 +101,7 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
         )}
         <Row>
           {review ? (
-            <Confirm
+            <ReviewButton
               label={action}
               disabled={invalid || only || save.isPending}
               detail={[

@@ -4,6 +4,7 @@ One example of every answer in [docs/api.md](../docs/api.md). `index.json` says 
 
 - The app's tests read every file here into the types it draws from, and write every `body` back out of the types it sends (`ui/app/tests/contract.test.ts`).
 - The server's tests prove it writes these shapes.
+- The [command catalogue](../ui/cli/catalogue.ts) ties the terminal to these operations. Examples describe request bodies. For conditional and reviewed writes, use fresh [revision and review headers](../docs/api.md#editing-and-reviewing) from the same caller.
 - The browser tests and `ui/serve.py` draw from these files, so an example is also a screen.
 
 Change an example, the server and the app together. Times are around Thursday 24 December 2026, 19:40 UTC.

@@ -66,13 +66,21 @@ test "whoever follows the page about extensions has a doorbell that rings" { pro
     if !tried.contains(" passed=") || tried.contains(" passed=0 ") { wrong("its own tests did not run:\n${last_part(tried)}") }
     mkdir("$copy/out")
     let _ = types_in(copy, ["./dev", "slot", "blood", "--db", its_store(), "build", "app.dev.main", "--dev", "-o", "out/arrtery"])
+    let client = binary()
     Server.is("$copy/out/arrtery")
     Server.start()
+    // The original client has never been built with this part.
+    Server.is(client)
     owner()
     // What is not needed is folded away, and arrtery puts something of its own there.
     let form = get("/api/parts").those("parts/[name=Doorbell]/settings", "needed")
     assert listed(each_shown(form, "key")) == listed(["address", "key"])
-    let tried_out = post("/api/connections/try", "{part: doorbell, settings: {address: '${mock_address()}/hook/doorbell', key: x}}")
-    if !tried_out.is("ok") { wrong("the doorbell could not be reached: ${tried_out.encode()}") }
+    sign_in_terminal()
+    let fields = cli_data(["connections","fields","doorbell"])
+    assert fields.text("name") == "Doorbell" && fields.text("role") == "notifier"
+    let ref = result_of(["connections","test","--part","doorbell","address=${mock_address()}/hook/doorbell","--secret-fd","key=0"],"x\n",0).text("data/test/id")
+    let saved = cli_data(["connections","add","doorbell","--tested",ref])
+    assert saved.text("part") == "doorbell" && saved.is("settings/key/set")
+    assert get("/api/connections").text("connections/[part=doorbell]/name") == saved.text("name")
     assert listed(each_shown(asked("hook", ""), "path | body")) == listed(["/doorbell/say | arrtery can reach you"])
 } }

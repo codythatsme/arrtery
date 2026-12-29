@@ -14,7 +14,7 @@ namespace app
 @derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, found: Map<str, str>, problem: Option<ProblemSaid>, hints: Vec<str>, list: Option<ListSaid> }
 /// Of a watchlist: where it begins, and how many titles on it are left alone because of that.
 @derive(std.Json, Eq, Show) struct ListSaid { begin: str, passed: u64 }
-@derive(std.Json, Eq, Show) struct ConnectionTest { ok: bool, said: str, hints: Vec<str>, field: Option<str>, list: Option<WatchlistSize>, waits: Option<str> = .None, name: Option<str> = .None }
+@derive(std.Json, Eq, Show) struct ConnectionTest { ok: bool, said: str, hints: Vec<str>, field: Option<str>, list: Option<WatchlistSize>, waits: Option<str> = .None, name: Option<str> = .None, @std.Json(rename: "test") receipt: Option<Receipt> = .None }
 
 fn role_word(r: arrtery.Role) -> str {
     match r {
@@ -91,9 +91,12 @@ fn problem_of(c: store.SavedConnection) -> Option<ProblemSaid> {
     match c.connection.problem { .Some(s) => .Some(problem_said(s)), .None => .None }
 }
 
-pub fn connections() -> http.Response needs { native.Db } fails { native.DbError } { 
+pub fn connections() -> http.Response needs { native.Db } fails { native.DbError } {
     let begun = store.lists_begun()?
-    answer(Connections { connections: store.connections()?.map({ c => said(c, begun) }) })
+    let saved = store.connections()?
+    let visible = Connections { connections: saved.map({ c => said(c, begun) }) }
+    let stamp = connection_stamp(console.json(visible),saved)?
+    answer(visible).with_added_header(REVISION,stamp)
 }
 
 fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { native.DbError } {
@@ -110,14 +113,14 @@ fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { nat
 struct ConnectionInput { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str, begin: Option<core.WatchlistStart> = .None }
 
 /// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
-fn read_typed(req: http.Request, of: Option<u64>, owner: bool) -> ConnectionInput needs { native.Db, PendingSignIns, Now, BundledKeys } fails { native.DbError, ApiError } {
+fn read_typed(req: http.Request, who: str, owner: bool) -> ConnectionInput needs { native.Db, PendingSignIns, Now, BundledKeys } fails { native.DbError, ApiError } {
     let v = body_of<std.json.Value>(req)?
-    if !v.is_object() { fail bad("", "Invalid request") }
+    if !v.is_object() || !console.unique_keys(v) { fail bad("", "Use a connection form with unique fields.") }
     let part_id = (v.get_view("part") ?? { fail bad("part", "\"part\" is required") }).as_str() ?? ""
     let part = parts_with(KeySet { tmdb: BundledKeys.tmdb(), opensubtitles: BundledKeys.opensubtitles() }).find({ p => p.id == part_id }) ?? { fail bad("part", "arrtery knows nothing called \"$part_id\".") }
     if part.role is .Notifier && !owner { fail ApiError { status: 403, code: "owner", said: "Sign in to manage notifications." } }
-    let id = of
-    if id is .None && v.get_view("id") is .Some(x) && !x.is_null() { id = .Some(x.as_u64() ?? { fail bad("id", "Not a number") }) }
+    let id: Option<u64> = .None
+    if v.get_view("id") is .Some(x) && !x.is_null() { id = .Some(x.as_u64() ?? { fail bad("id", "Not a number") }) }
     let kept: Option<Map<str, str>> = .None
     if id is .Some(n) {
         let c = store.connection(n)? ?? { fail ApiError { status: 404, code: "nothing", said: "No longer connected" } }
@@ -127,16 +130,12 @@ fn read_typed(req: http.Request, of: Option<u64>, owner: bool) -> ConnectionInpu
     let given: Map<str, std.json.Value> = Map.new()
     if v.get_view("settings") is .Some(s) { given = std.json.decode<Map<str, std.json.Value>>(s.encode()) catch { std.json.Bad { .. } => fail bad("settings", "\"settings\" must be an object") } }
     let earned: Option<arrtery.SignInResult> = .None
-    if v.get_view("ticket") is .Some(t) && !t.is_null() { earned = .Some(PendingSignIns.earned(t.as_str() ?? "", part.id, given, Now.running()) ?? { fail door_gone() }) }
-    let name = if v.get_view("name") is .Some(n) { (n.as_str() ?? "").trim() } else { "" }
-    if !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Name too long") }
-    let begin: Option<core.WatchlistStart> = .None
-    if v.get_view("begin") is .Some(x) && !x.is_null() {
-        if !(part.role is .Requests) { fail bad("begin", "\"begin\" is only for watchlists") }
-        begin = .Some(core.WatchlistStart.from_text(x.as_str() ?? "") ?? { fail bad("begin", "Expected \"all\", \"new\", \"none\" or \"usual\"") })
+    if v.get_view("ticket") is .Some(t) && !t.is_null() { earned = .Some(PendingSignIns.earned(door_id(who,t.as_str() ?? ""), part.id, given, Now.running()) ?? { fail door_gone() }) }
+    for key in console.keys_of(v) {
+        if !(key is "part" | "id" | "settings" | "ticket") { fail bad(key, "Only send the part, settings, ID or sign-in ticket to test.") }
     }
     let earned_name = if earned is .Some(e) { e.name.clone() } else { "" }
-    ConnectionInput { settings: checked(part, given, kept, if earned is .Some(e) { e.settings.clone() } else { [] })?, part, name, id, earned_name, begin }
+    ConnectionInput { settings: checked(part, given, kept, if earned is .Some(e) { e.settings.clone() } else { [] })?, part, name: "", id, earned_name }
 }
 
 const LONGEST_SETTING: u64 = 4_000
@@ -317,8 +316,8 @@ fn call_it(t: ConnectionInput, others: Vec<store.SavedConnection>, title: str = 
 /// Longer than this nobody waits at a form.
 const TRY_S: u64 = 20
 
-pub fn try_it(req: http.Request, home: str, owner: bool) -> http.Response needs { native.Db, native.Disk, PendingSignIns, Now, ChangeFeed, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
-    let t = read_typed(req, .None, owner)?
+fn try_it(req: http.Request, home: str, caller: Caller) -> http.Response needs { Edits, native.Db, native.Disk, PendingSignIns, Now, ChangeFeed, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
+    let t = read_typed(req,caller.who,caller.session.is_some())?
     let (word, hints): (CheckResult, Vec<str>) = (CheckResult {}, [])
     if fetches_itself(t.part.id) {
         let f = fitness_of(t.settings.lookup("folder") ?? "", home)?
@@ -337,7 +336,12 @@ pub fn try_it(req: http.Request, home: str, owner: bool) -> http.Response needs 
     // Paused or full is worth knowing, and it is connected all the same.
     if word.problem is .Some(s) { hints.push(s.said.clone()) }
     let name: Option<str> = if t.part.role is .Source { .Some(call_it(t, store.connections()?.filter({ c => !(t.id is .Some(id) && id == c.connection.id.n) }), word.title)) } else { .None }
-    answer(ConnectionTest { ok: true, said: if t.part.role is .Notifier && DryRun.only() { "Settings checked" } else { it_works(t.part) }, hints, field: .None, list: if t.part.role is .Requests { .Some(measured(word.own_items, word.count, home)?) } else { .None }, waits, name })
+    let revision = req.header(REVISION) ?? ""
+    if form_stamp("connections", answer_value(connections()?))? != revision { fail stale() }
+    let result = ConnectionTest { ok: true, said: if t.part.role is .Notifier && DryRun.only() { "Settings checked" } else { it_works(t.part) }, hints, field: .None, list: if t.part.role is .Requests { .Some(measured(word.own_items, word.count, home)?) } else { .None }, waits, name }
+    let passed = Tested { form: t, result: result.clone(), revision }
+    result.receipt = .Some(receipt(caller, "tested", .Some(passed))?)
+    answer(result)
 }
 /// Of several things in one connection each is tried by itself, as if it were the only one: so what is wrong is said under
 /// its own fields. Those that are as they were are left out, unless all of them are.
@@ -419,9 +423,7 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Problem,
 
 // ---- keeping
 
-pub fn connect(req: http.Request, owner: bool) -> http.Response needs { native.Db, PendingSignIns, Now, ChangeFeed, CrashGuard, BundledKeys } fails { native.DbError, ApiError } {
-    let t = read_typed(req, .None, owner)?
-    if t.id is .Some(_) { fail bad("id", "To change a connection, use PUT /api/connections/ID") }
+fn connect(t: ConnectionInput) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
     let all = store.connections()?
     let same = all.filter({ c => c.connection.part == t.part.id })
     // An answer that got lost is asked for again, and that must not connect it twice.
@@ -433,16 +435,9 @@ pub fn connect(req: http.Request, owner: bool) -> http.Response needs { native.D
     kept_now(id)?
 }
 
-pub fn reconnect(req: http.Request, owner: bool) -> http.Response needs { native.Db, PendingSignIns, Now, ChangeFeed, CrashGuard, BundledKeys } fails { native.DbError, ApiError } {
-    let id = number_in(req)?
-    let t = read_typed(req, .Some(id), owner)?
-    let others = store.connections()?
-    let (was, old) = if others.find({ c => c.connection.id.n == id }) is .Some(c) { (c.connection.name.clone(), site_called("", c.settings.lookup("address") ?? "")) } else { ("", "") }
-    others.retain({ c => c.connection.id.n != id })
-    // A site's address may be its name, and then that goes with it. Any other stays until somebody gives it another.
-    let name = if !t.name.is_empty() || (t.part.role is .Source && old != "" && was.starts_with(old)) || was.is_empty() { call_it(t, others) } else { was }
+fn reconnect(t: ConnectionInput, id: u64) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
     if t.begin is .Some(b) { store.begin_list(id, b)? }
-    store.reconnect(id, name, t.settings, Now.seconds(), t.part.role is .Notifier)?
+    store.reconnect(id, t.name, t.settings, Now.seconds(), t.part.role is .Notifier)?
     kept_now(id)?
 }
 

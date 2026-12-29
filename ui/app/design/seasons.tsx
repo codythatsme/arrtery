@@ -14,6 +14,7 @@ export function SeasonTable({
   listed,
   initiallyOpen,
   onMonitor,
+  review,
   children,
 }: {
   name: string
@@ -23,6 +24,7 @@ export function SeasonTable({
   listed: number
   initiallyOpen: boolean
   onMonitor: (enabled: boolean) => Promise<unknown>
+  review: ReactNode
   children: ReactNode
 }) {
   const [open, setOpen] = useState(initiallyOpen)
@@ -45,6 +47,7 @@ export function SeasonTable({
       await onMonitor(enabled)
       closePrompt()
     } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return closePrompt()
       fail(e instanceof Error ? e : new Error('Couldn’t save monitoring. Try again.'))
     } finally {
       save(false)
@@ -57,6 +60,7 @@ export function SeasonTable({
           <button
             type="button"
             aria-expanded={open}
+            disabled={saving}
             onClick={() => {
               setOpen(!open)
               ask(false)
@@ -99,13 +103,13 @@ export function SeasonTable({
               }
               checked={monitored === listed}
               disabled={saving}
-              onChange={(on) => (on ? change(true) : ask(!asking))}
+              onChange={change}
             />
           ))}
       </div>
       {open && (
         <>
-          {asking && (
+          {(review || (asking && mixed)) && (
             <div
               className="season-prompt"
               role="group"
@@ -115,19 +119,19 @@ export function SeasonTable({
               <p id={warning}>
                 Stopping will cancel pending downloads for {name}. Your files will stay in the library.
               </p>
-              <Row>
-                <Button autoFocus disabled={saving} onClick={closePrompt}>
-                  Cancel
-                </Button>
-                {mixed && (
+              {review || (
+                <Row>
+                  <Button autoFocus disabled={saving} onClick={closePrompt}>
+                    Cancel
+                  </Button>
                   <Button disabled={saving} onClick={() => change(true)}>
                     Monitor entire season
                   </Button>
-                )}
-                <Button disabled={saving} onClick={() => change(false)}>
-                  Stop monitoring
-                </Button>
-              </Row>
+                  <Button disabled={saving} onClick={() => change(false)}>
+                    Stop monitoring
+                  </Button>
+                </Row>
+              )}
             </div>
           )}
           {error && (
@@ -236,7 +240,7 @@ export function EpisodeActions({
             <Ellipsis aria-hidden />
           </Button>
         )}
-        {children}
+        <InlineConfirmations.Provider value>{children}</InlineConfirmations.Provider>
       </Row>
       {content && (
         <div className="episode-panel">
