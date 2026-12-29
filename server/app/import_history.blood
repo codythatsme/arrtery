@@ -87,3 +87,27 @@ fn read_history(s: SourceApp, ticket: str) -> HistoryRead needs { arrtery.Web, N
     out.preview.ready = out.rows.len()
     out
 }
+
+/// Map through the library snapshot before any local writes. The store resolves catalogue IDs after adding
+/// selected titles, under the same writer. Old actions never pass through any of the live command handlers.
+fn historical_events(slot: ImportSlot) -> Vec<store.ImportedEvent> fails { ApiError } {
+    let history = slot.data.history
+    if history.rows.is_empty() || !(slot.app is "sonarr" | "radarr") { fail bad("history", "Preview activity before importing it.") }
+    let index: Map<u64, u64> = Map.new()
+    for i in 0..slot.data.preview.titles.len() {
+        if slot.data.preview.titles.get_view(i) is .Some(t) { index.insert(t.id, i) }
+    }
+    let kind = if slot.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
+    let out: Vec<store.ImportedEvent> = []
+    for x in history.rows {
+        let ids: Vec<arrtery.Pair> = []
+        if index.lookup(x.item) is .Some(i) && slot.data.shows.get_view(i) is .Some(t) { ids = t.name.ids.clone() }
+        let job = "${slot.app}:${x.id}"
+        let said = if x.item > 0 { "${x.label} · ${if kind == .Show { "Series" } else { "Movie" }} #${x.item}" } else { x.label.clone() }
+        out.push(store.ImportedEvent {
+            source: slot.app.clone(), external_id: "${history.instance}:${x.id}", kind, item: x.item, ids
+            event: store.Event { at: x.at, action: x.action.clone(), outcome: x.outcome.clone(), said, job }
+        })
+    }
+    out
+}
