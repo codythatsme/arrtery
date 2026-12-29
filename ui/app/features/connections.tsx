@@ -1,5 +1,6 @@
+import { ReviewButton } from './reviews'
 import { useState, useEffect } from 'react'
-import { useRead, useWrite, useAction, send } from '../api/client'
+import { useRead, useWrite, useAction, send, sendWith } from '../api/client'
 import type { Part, Connection, Role, Settings, Passed } from '../api/schema'
 import type { Body } from '../api/contract'
 import {
@@ -18,7 +19,6 @@ import {
   ErrorNote,
   Notice,
   Toggle,
-  Confirm,
   Form,
   Badge,
 } from '../design'
@@ -169,7 +169,10 @@ export function ConnectionForm({
       c ? send('PUT connections/:id', input, { id: c.id }) : send('POST connections', input),
     done,
   )
-  const remove = useAction((id: number) => send('DELETE connections/:id', undefined, { id }), done)
+  const remove = useAction(
+    (id: number, prompt) => sendWith(prompt, 'DELETE connections/:id', undefined, { id }),
+    done,
+  )
   useEffect(() => {
     if (!ticket || passed) return
     const activeTicket = ticket
@@ -180,6 +183,7 @@ export function ConnectionForm({
         const result = await send('POST connections/door/:ticket', undefined, { ticket: activeTicket })
         if (stop) return
         if (result.passed) {
+          test.reset()
           setPassed(result)
           setFields((f) => ({ ...f, ...values(result.settings ?? {}) }))
           return
@@ -206,10 +210,8 @@ export function ConnectionForm({
   )
   const body = {
     part: part.id,
-    name: name || undefined,
     settings,
     ticket: passed ? ticket : undefined,
-    begin,
   }
   return (
     <Stack>
@@ -247,8 +249,10 @@ export function ConnectionForm({
         error={save.error}
         pending={save.isPending}
         action={c ? 'Save connection' : 'Connect'}
-        disabled={!test.data?.ok || (!!test.data.list?.ask && !begin)}
-        submit={() => save.mutate(body)}
+        disabled={!test.data?.test || (!c && !!test.data.list?.ask && !begin)}
+        submit={() => {
+          if (test.data?.test) save.mutate({ test: test.data.test.id, name: name || undefined, begin })
+        }}
       >
         <Field label="Display name" value={name} onValue={setName} placeholder={part.name} />
         {Array.from({ length: count }, (_, i) => (
@@ -360,10 +364,10 @@ export function ConnectionForm({
       </Form>
       {c && (
         <Row>
-          <Confirm
+          <ReviewButton
             label={part.role === 'catalogue' ? 'Reset catalogue' : 'Disconnect'}
             detail="Remove saved connection settings and credentials. This cannot be undone."
-            run={() => remove.mutateAsync(c.id)}
+            run={(prompt) => remove.mutateAsync(c.id, prompt)}
           />
         </Row>
       )}

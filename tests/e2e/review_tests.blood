@@ -1,0 +1,66 @@
+namespace tests
+
+fn revision_of(path: str) -> str needs { Effects } {
+    let stamp = ask("GET","/api/$path","").header(FORM_HEADER)
+    if stamp == "" { wrong("Missing revision for $path") }
+    stamp
+}
+
+test "review protocol protects the inspected draft and never applies a preview" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let old = get("/api/advanced")
+    let original = revision_of("advanced")
+    let next = old.with("{avoid:[sample], replace_by_itself:true}").encode()
+    let bare = me().ask_with("PUT","/api/advanced",bytes_of(next),[])
+    assert bare.status == 409 && bare.json().text("error/code") == "changed"
+    let headers: Vec<(str,str)> = [(FORM_HEADER,original.clone())]
+    let missing = me().ask_with("PUT","/api/advanced",bytes_of(next),headers)
+    assert missing.status == 409 && missing.json().text("error/code") == "review_required"
+    let proposal = "{operation:'PUT advanced',target:'',choice:'',input:$next}"
+    let report = me().ask_with("POST","/api/reviews",bytes_of(proposal),headers)
+    assert report.status == 200 && report.json().is("review/id")
+    assert report.json().is("changes") && report.json().text("effects/0/kind") == "replace_files"
+    assert get("/api/advanced") == old
+    let other = another_browser("phone")
+    let _ = other.post("/api/session",OWNER)
+    let confirmed: Vec<(str,str)> = [(FORM_HEADER,original.clone()),(REVIEW_HEADER,report.json().text("review/id"))]
+    let wrong_browser = other.ask_with("PUT","/api/advanced",bytes_of(next),confirmed)
+    assert wrong_browser.status == 409 && wrong_browser.json().text("error/code") == "stale_review"
+    let changed = me().ask_with("PUT","/api/advanced",bytes_of(json(next).with("{prefer:[another]}").encode()),confirmed)
+    assert changed.status == 409 && changed.json().text("error/code") == "stale_review"
+    let saved = me().ask_with("PUT","/api/advanced",bytes_of(next),confirmed)
+    assert saved.status == 200 && get("/api/advanced") == json(next)
+    assert saved.header(FORM_HEADER) == revision_of("advanced") && saved.header(FORM_HEADER) != original
+    let stale = other.ask_with("PUT","/api/advanced",bytes_of(old.encode()),headers)
+    assert stale.status == 409 && stale.json().text("error/code") == "changed"
+    assert get("/api/advanced") == json(next)
+    let _ = put("/api/advanced",old.encode())
+    let replay = me().ask_with("PUT","/api/advanced",bytes_of(next),confirmed)
+    assert replay.status == 409 && replay.json().text("error/code") == "stale_review"
+} }
+
+test "review protocol requires a private connection test and never accepts changed credentials" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let body = form_of("newznab","{}").encode()
+    let initial = revision_of("connections")
+    let raw = me().ask_with("POST","/api/connections",bytes_of(body),[(FORM_HEADER,initial.clone())])
+    assert raw.status == 400
+    let checked = post("/api/connections/try",body)
+    assert checked.is("ok") && checked.num("test/expires_in_s") == 300
+    let request = "{test:${quoted(checked.text("test/id"))},name:Park}"
+    let phone = another_browser("phone")
+    let _ = phone.post("/api/session",OWNER)
+    let stolen = phone.ask_with("POST","/api/connections",bytes_of(request),[(FORM_HEADER,initial.clone())])
+    assert stolen.status == 410 && stolen.json().text("error/code") == "gone"
+    let changed = me().ask_with("POST","/api/connections",bytes_of(json(request).with("{settings:{}}").encode()),[(FORM_HEADER,initial.clone())])
+    assert changed.status == 400 && revision_of("connections") == initial
+    let made = post("/api/connections",request)
+    assert made.text("name") == "Park" && made.is("settings/key/set")
+    assert refused(410,"POST","/api/connections",request).text("code") == "gone"
+    let res = post("/api/connections/try",body)
+    let _ = connect("newznab2","{}")
+    let stale = "{test:${quoted(res.text("test/id"))}}"
+    assert refused(409,"POST","/api/connections",stale).text("code") == "changed"
+} }

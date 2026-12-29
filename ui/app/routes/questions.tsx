@@ -1,22 +1,9 @@
+import { ReviewButton } from '../features/reviews'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import type { Question } from '../api/schema'
-import {
-  Page,
-  Panel,
-  Row,
-  Stack,
-  Text,
-  Muted,
-  Button,
-  Field,
-  Form,
-  Data,
-  Empty,
-  ErrorNote,
-  Confirm,
-} from '../design'
+import { Page, Panel, Row, Stack, Text, Muted, Button, Field, Form, Data, Empty, ErrorNote } from '../design'
 import { TitleLink } from '../features/media'
 import { UnitsPicker } from '../features/choices'
 export const Route = createFileRoute('/questions')({ component: Questions })
@@ -59,15 +46,15 @@ function Answer({ x }: { x: Question }) {
             {x.kind === 'files' || x.kind === 'downloads' ? (
               <>
                 <Button onClick={() => ask.mutate({ removed: false })}>Download again</Button>
-                <Confirm
+                <ReviewButton
                   label="Confirm removal"
                   detail="These items will stay removed."
-                  run={() => ask.mutateAsync({ removed: true })}
+                  run={(prompt) => ask.mutateAsync({ removed: true }, prompt)}
                 />
               </>
             ) : x.kind === 'spoilt' || x.kind === 'unread' ? (
               <>
-                <Confirm
+                <ReviewButton
                   label="Continue downloading"
                   danger={false}
                   detail={
@@ -75,7 +62,7 @@ function Answer({ x }: { x: Question }) {
                       ? 'Downloads may duplicate files in unreadable folders.'
                       : 'Resume searching for working copies.'
                   }
-                  run={() => ask.mutateAsync({ go_on: true })}
+                  run={(prompt) => ask.mutateAsync({ go_on: true }, prompt)}
                 />
                 <Button onClick={() => ask.mutate({ go_on: false })}>Stop searching</Button>
               </>
@@ -93,10 +80,10 @@ function Answer({ x }: { x: Question }) {
                     onSave={(units) => ask.mutateAsync({ units })}
                   />
                 )}
-                <Confirm
+                <ReviewButton
                   label="Ignore"
                   detail="Ignore this match in future."
-                  run={() => ask.mutateAsync({ never: true })}
+                  run={(prompt) => ask.mutateAsync({ never: true }, prompt)}
                 />
               </>
             )}

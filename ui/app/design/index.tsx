@@ -177,7 +177,17 @@ export function Notice({ children, tone = 'warning' }: Content & { tone?: Tone }
   )
 }
 export function ErrorNote({ error }: { error: Error | null }) {
-  return error ? <Notice tone="danger">{error.message}</Notice> : null
+  if (!error || error.name === 'AbortError') return null
+  return (
+    <Notice tone="danger">
+      {error.message}
+      {'code' in error && error.code === 'changed' && (
+        <Button variant="link" onClick={() => location.reload()}>
+          Reload and discard edits
+        </Button>
+      )}
+    </Notice>
+  )
 }
 export function Empty({ title, children }: Content & { title: string }) {
   return (

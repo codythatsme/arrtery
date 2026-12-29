@@ -1,3 +1,4 @@
+import { ReviewButton } from './reviews'
 import { Step, type ServerState } from '../api/schema'
 import { useWrite } from '../api/client'
 import {
@@ -12,7 +13,6 @@ import {
   Notice,
   Disclosure,
   Modal,
-  Confirm,
 } from '../design'
 import { Connections, roles } from './connections'
 import { FoldersForm, LanguageForm, QualityForm } from './preferences'
@@ -84,11 +84,11 @@ export function Setup({ state }: { state: ServerState }) {
             Continue
           </Button>
         ) : step === 'subtitles' ? (
-          <Confirm
+          <ReviewButton
             danger={false}
             label="Finish without changes"
             detail="This ends setup. Imports are only available during setup."
-            run={() => advance.mutateAsync({ at: 'done' })}
+            run={(prompt) => advance.mutateAsync({ at: 'done' }, prompt)}
           />
         ) : (
           <Button onClick={next}>Skip for now</Button>

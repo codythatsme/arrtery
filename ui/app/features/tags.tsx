@@ -1,3 +1,4 @@
+import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import type { Tags, TitleDetail } from '../api/schema'
@@ -5,7 +6,6 @@ import {
   Badge,
   Button,
   ChoiceBox,
-  Confirm,
   Data,
   Empty,
   ErrorNote,
@@ -122,7 +122,7 @@ function TagRow({ tag }: { tag: Tags['tags'][number] }) {
           <NameField label="Tag name" value={name} change={set} disabled={rename.isPending} />
         </Form>
       </Modal>
-      <Confirm
+      <ReviewButton
         label="Delete tag"
         detail={
           'Permanently delete “' +
@@ -131,7 +131,7 @@ function TagRow({ tag }: { tag: Tags['tags'][number] }) {
           (tag.titles ? ' and remove it from ' + count : '') +
           '? Titles and files will stay in your library.'
         }
-        run={() => remove.mutateAsync(undefined)}
+        run={(prompt) => remove.mutateAsync(undefined, prompt)}
       />
     </Row>
   )

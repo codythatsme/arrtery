@@ -1,0 +1,87 @@
+/// Review only the cached preview and local choices. The real credentials
+/// arrive at apply time and are neither compared nor stored in a review.
+namespace app
+
+fn validate_ids(asked: Vec<u64>, eligible: Map<u64,bool>, field: str) fails { ApiError } {
+    let seen: Map<u64,bool> = Map.new()
+    for id in asked {
+        if !eligible.contains(id) || seen.contains(id) { fail bad(field, "Choose each eligible title from this root once.") }
+        seen.insert(id,true)
+    }
+}
+
+fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> bool needs { native.Db, Imports, Now, DryRun } fails { native.DbError, ApiError } {
+    if store.setup()? == "done" { fail bad("", "Setup has finished.") }
+    if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
+    let session = caller.session ?? { fail bad("", "Sign in to import.") }
+    let choices = console.rows(console.at(input, "choices"))
+    if choices.is_empty() || choices.len() > 3 { fail bad("choices","Choose one to three apps.") }
+    let apps: Vec<str> = []
+    for raw in choices {
+        let links = console.rows(console.at(raw,"links"))
+        let c = decode_form<ImportChoice>(console.put(raw,"links",console.array([])))?
+        let slot = preview_of(c.ticket, session)?
+        let preview = slot.data.preview
+        if preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
+        apps.push(slot.app.clone())
+        if c.root == "" && links.is_empty() { fail bad("choices","Choose a root, a connection or both.") }
+        if c.root != "" {
+            let name = if slot.app == "sonarr" { "tv" } else { "films" }
+            if !preview.roots.contains(c.root) { fail bad("root", "Choose the original folder.") }
+            if c.local.is_empty() || !store.roots()?.any({ r => r.id == name && r.path == c.local }) { fail bad("local", "Choose the matching local folder in settings first.") }
+        }
+        let watchers: Map<u64,bool> = Map.new()
+        let missing: Map<u64,bool> = Map.new()
+        let future: Map<u64,bool> = Map.new()
+        let exceptions: Map<u64,bool> = Map.new()
+        let held: Vec<u64> = []
+        let tagged: Vec<u64> = []
+        let skipped: Vec<u64> = []
+        let paused: Vec<u64> = []
+        let (total, wanted) = (0u64, 0u64)
+        for row in preview.titles {
+            if c.root == "" || row.root != c.root { continue }
+            total += 1
+            if row.tagged { tagged.push(row.id) }
+            if row.skipped_tags { skipped.push(row.id) }
+            if c.quality && !row.warnings.is_empty() {
+                if !row.allowed.is_empty() { exceptions.insert(row.id, true) }
+                if !c.relaxed.contains(row.id) { held.push(row.id) }
+            }
+            if c.tracking && row.monitored {
+                watchers.insert(row.id,true)
+                if row.future { future.insert(row.id,true) }
+                if !c.paused.contains(row.id) && row.missing > 0 {
+                    missing.insert(row.id,true)
+                    if c.missing.contains(row.id) { wanted = std.u64.saturating_add(wanted, row.missing) }
+                }
+            }
+            if !c.tracking || !row.monitored || c.paused.contains(row.id) { paused.push(row.id) }
+        }
+        validate_ids(c.missing,missing,"missing")?
+        validate_ids(c.paused,watchers,"paused")?
+        validate_ids(c.stop_future,future,"stop_future")?
+        validate_ids(c.relaxed,exceptions,"relaxed")?
+        let selected: Vec<u64> = []
+        for link in links {
+            let i = console.at(link,"index").as_u64() ?? { fail bad("links","Choose a connection index.") }
+            let part = preview.links.get_view(i) ?? { fail bad("links","Choose a connection from this preview.") }
+            if selected.contains(i) { fail bad("links","Choose each connection once.") }
+            selected.push(i)
+            let addr = console.text(link,"address")
+            if (addr != "" || console.text(link,"folder") != "") && !(part_of(part.part) is .Some(p) && p.role is .Downloader { .. }) {
+                fail bad("links", "Only downloaders can change the address or folder.")
+            }
+            if addr != "" && source_address(addr).is_none() { fail bad("address", "Check the downloader address and port.") }
+            if (part.needs_key || addr != "") && !console.yes(link,"key") { fail bad("key","Supply a credential for this connection.") }
+        }
+        effect(mut out, "import", console.object([
+            ("app", console.string(slot.app)), ("root",console.string(c.root)), ("local",console.string(c.local)),
+            ("titles",console.number(total)), ("missing_releases",console.number(wanted)), ("missing",console.json(c.missing)),
+            ("held",console.json(held)), ("paused",console.json(paused)), ("with_tags",console.json(tagged)),
+            ("skipped_tags",console.json(skipped)), ("links",console.json(selected)), ("dry_run",console.boolean(true))
+        ]))
+    }
+    out.deferred.push("Check credentials, folder conflicts and local edits when applying. Dry run stays on.")
+    true
+}

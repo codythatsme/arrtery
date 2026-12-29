@@ -1,3 +1,4 @@
+import { ReviewDialog } from './reviews'
 import { useLocation } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { LogOut } from '../design/icons'
@@ -108,6 +109,7 @@ export function Gate({ children }: { children: ReactNode }) {
   return (
     <DesignProvider>
       <Appearance signedIn={!!query.data?.signed_in}>
+        {query.data?.signed_in && <ReviewDialog />}
         <Data query={query}>
           {(state) => {
             if (!state.signed_in) return <Login create={state.setup === 'owner'} />

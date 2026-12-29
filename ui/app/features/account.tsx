@@ -1,5 +1,6 @@
+import { ReviewButton } from './reviews'
 import { useEffect, useState } from 'react'
-import { useRead, useWrite, useAction, send } from '../api/client'
+import { useRead, useWrite, useAction, sendWith } from '../api/client'
 import type { Requester } from '../api/schema'
 import {
   Button,
@@ -13,7 +14,6 @@ import {
   Form,
   Field,
   Toggle,
-  Confirm,
   ErrorNote,
   List,
   Select,
@@ -68,7 +68,7 @@ export function Keys() {
   const [name, set] = useState(''),
     [readOnly, toggle] = useState(true)
   const make = useWrite('POST keys', {}, () => set(''))
-  const remove = useAction((id: number) => send('DELETE keys/:id', undefined, { id }))
+  const remove = useAction((id: number, prompt) => sendWith(prompt, 'DELETE keys/:id', undefined, { id }))
   return (
     <Stack gap="lg">
       <Form
@@ -103,10 +103,10 @@ export function Keys() {
                     {k.read_only ? 'Read only' : 'Full access'} · Last used {date(k.used)}
                   </Muted>
                 </Stack>
-                <Confirm
+                <ReviewButton
                   label="Revoke"
                   detail={'Permanently revoke ' + k.name + '? Apps using this key will lose access.'}
-                  run={() => remove.mutateAsync(k.id)}
+                  run={(prompt) => remove.mutateAsync(k.id, prompt)}
                 />
               </Row>
             ))}
@@ -147,11 +147,11 @@ function Person({ p, people }: { p: Requester; people: Requester[] }) {
       </Row>
       <Row>
         {p.approve === 'ask' ? (
-          <Confirm
+          <ReviewButton
             label="Always approve"
             danger={false}
             detail="Approve pending and future requests from this person automatically."
-            run={() => save.mutateAsync({ approve: 'always' })}
+            run={(prompt) => save.mutateAsync({ approve: 'always' }, prompt)}
           />
         ) : (
           <Button onClick={() => save.mutate({ approve: 'ask' })}>Require approval</Button>
@@ -171,10 +171,10 @@ function Person({ p, people }: { p: Requester; people: Requester[] }) {
               onValue={set}
             />
             {other && (
-              <Confirm
+              <ReviewButton
                 label="Merge people"
                 detail="Combine both histories and remove this entry. This cannot be undone."
-                run={() => save.mutateAsync({ same_as: Number(other) })}
+                run={(prompt) => save.mutateAsync({ same_as: Number(other) }, prompt)}
               />
             )}
           </>
@@ -247,11 +247,11 @@ export function About() {
               <Row>
                 <External href={d.newest.link}>Version {d.newest.version}</External>
                 {d.can_update ? (
-                  <Confirm
+                  <ReviewButton
                     label="Install update"
                     danger={false}
                     detail="arrtery will restart after installation."
-                    run={() => update.mutateAsync({ version: d.newest!.version })}
+                    run={(prompt) => update.mutateAsync({ version: d.newest!.version }, prompt)}
                   />
                 ) : (
                   <Text>{d.how}</Text>
