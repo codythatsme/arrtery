@@ -199,7 +199,7 @@ test "a season comes as one" { provide { TestEnv.Set } {
     let files = on_disk(tv())
     assert files.len() == 8
     assert files[0].starts_with("The Moth Department (2025)/Season 02/The Moth Department (2025) - S02E01")
-    assert news_with("found, on its way").len() == 1
+    assert news_with("download queued").len() == 1
 } }
 
 test "an episode on the day it airs" { provide { TestEnv.Set } {
@@ -213,7 +213,7 @@ test "an episode on the day it airs" { provide { TestEnv.Set } {
     advance_clock("70m")
     let _ = eventually("it to be wanted", 20) { => unit(id, coming).text("status") == "wanted" }
     let _ = eventually("the small copy to be seen", 20) { => unit(id, coming).said("said").contains("720p") }
-    assert unit(id, coming).text("said").contains("waiting for better")
+    assert unit(id, coming).text("said").contains("waiting for a closer match")
     advance_clock("25m")
     let u = ready(id, coming)
     assert u.text("file/resolution") == "1080p"
@@ -247,7 +247,7 @@ fn left_to_fetch(show: i64) -> u64 needs { Effects } {
     for (which, u) in units(show) { if u.text("status") != "not_out" && which > last { last = which.clone() } }
     let left: u64 = 0
     for (which, u) in units(show) {
-        let may_wait = u.text("status") == "wanted" && (which == last || u.said("said").contains("waiting for better"))
+        let may_wait = u.text("status") == "wanted" && (which == last || u.said("said").contains("waiting for a closer match"))
         if u.text("status") is "wanted" | "ordered" | "fetching" | "filing" && !may_wait { left += 1 }
     }
     left
