@@ -102,14 +102,41 @@ fn has_tag(header: str, tag: str) -> bool {
     false
 }
 
-pub fn Site.answer(site: Site, path: str, takes: str, has: str) -> Option<http.Response> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
-    let pick = site.pick(path, takes, has)?
+/// The player seeks to the same frame in the other camera after a turn.
+/// A single byte range gives [start, stop). Ignore malformed and multipart ranges.
+fn film_range(value: str, size: u64) -> Option<(u64, u64)> {
+    if value.is_empty() || value.len() > 47 { return .None }
+    let parts = value.split("=")
+    if parts.len() != 2 || !std.text.eq_ignore_ascii_case(parts[0], "bytes") { return .None }
+    let ends = parts[1].split("-")
+    if ends.len() != 2 { return .None }
+    if ends[0].is_empty() { return .Some((std.u64.saturating_sub(size, number_from(ends[1])?), size)) }
+    let start = number_from(ends[0])?
+    if ends[1].is_empty() { return .Some((start, size)) }
+    let last = number_from(ends[1])?
+    if last < start { return .None }
+    .Some((start, std.num.min(size, last + 1)))
+}
+
+fn film_response(move bytes: Vec<u8>, range: str) -> http.Response {
+    let size = bytes.len()
+    let .Some((start, stop)) = film_range(range, size) else { return http.Response.bytes(200, move bytes) }
+    if start >= size { return http.Response.empty(416).with_header("Content-Range", "bytes */$size") }
+    let part = if start == 0 && stop == size { move bytes } else { bytes[start..stop].to_vec() }
+    http.Response.bytes(206, move part).with_header("Content-Range", "bytes $start-${stop - 1}/$size")
+}
+
+pub fn Site.answer(site: Site, path: str, req: http.Request) -> Option<http.Response> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let pick = site.pick(path, req.header("Accept-Encoding") ?? "", req.header("If-None-Match") ?? "")?
     let r = if pick.status == 304 { http.Response.empty(304) } else {
         let bytes = std.sys.Fs.read("${site.folder}/${pick.file}") catch { e => {
             log_error("The app's file ${pick.file} cannot be read: ${std.text.show(e.kind)}. Build the app again, or restart arrtery if it was just updated.")
             return .Some(http.Response.text(500, "Part of the app is missing. See the server's log.\n"))
         } }
-        http.Response.bytes(200, bytes).with_content_type(pick.kind)
+        if pick.kind == "video/webm" {
+            let range = if req.header("If-Range").is_some() { "" } else { req.header("Range") ?? "" }
+            film_response(move bytes, range).with_content_type(pick.kind).with_header("Accept-Ranges", "bytes")
+        } else { http.Response.bytes(200, move bytes).with_content_type(pick.kind) }
     }
     for (k, v) in pick.headers { r = (move r).with_header(k, v) }
     .Some(r)

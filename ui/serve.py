@@ -269,7 +269,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body[:len(body) // 2])
             self.close_connection = True
             return None
-        self.send(200, place.read_bytes(), kind, **headers)
+        body = place.read_bytes()
+        if kind == "video/webm":
+            headers["Accept_Ranges"] = "bytes"
+            span = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", self.headers.get("Range", ""), re.I)
+            if span and any(span.groups()) and not self.headers.get("If-Range"):
+                first, last = span.groups()
+                start = int(first) if first else max(0, len(body) - int(last))
+                stop = min(len(body), int(last) + 1) if first and last else len(body)
+                if start >= len(body):
+                    return self.send(416, b"", kind, Content_Range=f"bytes */{len(body)}", **headers)
+                if start < stop:
+                    return self.send(206, body[start:stop], kind,
+                                     Content_Range=f"bytes {start}-{stop - 1}/{len(body)}", **headers)
+        self.send(200, body, kind, **headers)
 
     def events(self):
         ear = queue.Queue()
