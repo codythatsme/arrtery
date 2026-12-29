@@ -64,6 +64,7 @@ pub fn downloader_status_for(b: SearchContext, running: Vec<Download>, prints: V
 
 /// What came of trying to download.
 pub struct StartedDownloads {
+    blocks_changed: bool = false
     downloads: Vec<DownloadId> = []
     problems: Vec<arrtery.Problem> = []
     left: Vec<UnitId> = []                // something good is there for these, and there was no room for more downloads
@@ -114,6 +115,7 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
             arrtery.Fault { fault_kind, .. } => {
                 let t = b.not_worth(c, units, .None, .Bad { fault_kind })
                 DownloadStore.note(t)?
+                if t.end.permanent() { done.blocks_changed = true }
             }
             arrtery.Problem { cause, said, until } => {
                 done.problems.push(arrtery.Problem { cause, said, until })
@@ -126,11 +128,17 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
         b.tried = DownloadStore.tried(b.title.id)?
         needed.retain({ u => needs_more(u, running, b.downloader_statuses, b.now) && !b.came(u, running) })
         let .Some(payload) = move got else { continue }
+        if b.blocks.opened(payload) is .Some(block) {
+            DownloadStore.alias_block(b.title.id, block.id, release_mark(known[0]))?
+            done.blocks_changed = true
+            continue
+        }
         // Only now does anybody know how large it is. A list may say anything, or nothing.
         let real = c.of_size(payload.bytes)
         if b.is_other_size(c, real) {
             let t = b.not_worth(c, units, .None, .Bad { fault_kind: .Unfit })
             DownloadStore.note(t)?
+            done.blocks_changed = true
             b.tried.push(move t)
             continue
         }
@@ -145,8 +153,8 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
         }
         let .Some(downloader_status) = downloader_status_for(b, running, known, payload.kind, units, alone) else {
             // Opened, it turns out to be a post we know. Remember its offer as well, so that it is not fetched again.
-            if b.tried.find({ t => share_print(t.prints, known) && t.end.blames() }) is .Some(t) {
-                let again = b.not_worth(c, units, t.downloader, t.end)
+            if b.tried.find({ t => !t.end.permanent() && t.end.blames() && t.rules_out(known, t.downloader ?? there, units, b.now) }) is .Some(t) {
+                let again = Tried { at: t.at, ..b.not_worth(c, units, t.downloader, t.end) }
                 DownloadStore.note(again)?
                 b.tried.push(move again)
             }
@@ -197,7 +205,7 @@ pub fn End.blames(e: End) -> bool {
 }
 fn SearchContext.not_worth(b: SearchContext, c: Candidate, units: Vec<UnitId>, downloader: Option<ConnectionId>, end: End) -> Tried {
     Tried {
-        title: b.title.id, units: units.clone(), prints: [offer_print(c.source, c.offer.key)], downloader,
+        title: b.title.id, units: units.clone(), prints: [offer_print(c.source, c.offer.key)], downloader, post: c.offer.title.clone(), kind: c.offer.kind.clone(),
         season: b.season_of(units), group: c.read.group.clone(), end, at: b.now,
     }
 }
@@ -254,11 +262,16 @@ pub fn hurry(b: SearchContext) -> u64 needs { DownloadStore } fails { arrtery.Pr
 /// `instead`: the files it takes the place of, as the owner saw them. A `Fault`: its source says that it is no good.
 pub fn download_this(b: SearchContext, c: Candidate, units: Vec<UnitId>, instead: Vec<ReplacedFile>) -> StartedDownloads needs { DownloadStore, Sources } fails { arrtery.Fault, arrtery.Problem } {
     let done = StartedDownloads {}
+    if b.blocks.matching(c.source, c.offer) is .Some(block) { fail blocked_fault(block) }
     if b.no_room_for(c) is .Some(full) {
         done.problems.push(full)
         return done
     }
     let payload = Sources.fetch(c.source, c.offer.key)?
+    if b.blocks.opened(payload) is .Some(block) {
+        DownloadStore.alias_block(b.title.id, block.id, release_mark(offer_print(c.source, c.offer.key)))?
+        fail blocked_fault(block)
+    }
     if c.offer.bytes > 0 && payload.bytes / 2 > c.offer.bytes { fail arrtery.Fault { fault_kind: .Unfit, said: "Offered as ${said_bytes(c.offer.bytes)}, is ${said_bytes(payload.bytes)}" } }
     if b.no_room_for(c.of_size(payload.bytes)) is .Some(full) {
         done.problems.push(full)
@@ -285,6 +298,7 @@ pub fn download_this(b: SearchContext, c: Candidate, units: Vec<UnitId>, instead
     }
     done
 }
+fn blocked_fault(b: Block) -> arrtery.Fault { arrtery.Fault { fault_kind: .Unfit, said: "Blocked: ${b.reason}. Unblock this release first." } }
 /// One that has more to bring than these units goes on.
 fn give_way(mut o: Download, units: Vec<UnitId>, now: u64) -> bool {
     let open = o.units.filter({ u => !o.filled.contains(u) })

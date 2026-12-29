@@ -53,6 +53,7 @@ pub struct SearchContext {
     advanced: Advanced = Advanced {}
     exclude: Formats = Formats {}
     tried: Vec<Tried> = []
+    blocks: Blocklist = Blocklist {}
     downloader_statuses: Vec<DownloaderStatus>
     sources: Vec<ConnectionId> = []       // in the owner's order of liking
     rests: Vec<UnitId> = []               // enough copies of these were no good for now, so no better one is tried either
@@ -81,6 +82,7 @@ pub struct SearchContext {
     NobodyHasIt
     NoDownloader
     SetAside { said: str }
+    Blocked { block: Block }
 }
 /// What speaks for a post, or slightly against it.
 @derive(Eq, Show) pub enum Why {
@@ -160,7 +162,7 @@ fn Verdict.far(v: Verdict) -> Vec<u64> {
         let kind: u64 = match n {
             .Waiting { .. } => 0
             .Unsure { .. } | .Namesake => 1
-            .SetAside { .. } => 2
+            .SetAside { .. } | .Blocked { .. } => 2
             .TooBig { bytes, most } => { over = std.num.max(over, parts_of(bytes, most)); 3 }
             .TooSmall { bytes, least } => { over = std.num.max(over, parts_of(least, bytes)); 3 }
             .NobodyHasIt | .MostlyHere { .. } => 4
@@ -295,6 +297,10 @@ pub fn SearchContext.instead_of_picked(b: SearchContext, units: Vec<UnitId>, res
 fn SearchContext.judge(b: SearchContext, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict {
     let v = Verdict { at, units: [] }
     let r = c.read
+    if b.blocks.matching(c.source, c.offer) is .Some(block) {
+        v.no.push(.Blocked { block: block.clone() })
+        return v
+    }
     match r.sure {
         .Certain => if b.title.namesake && !r.proven { v.no.push(.Namesake) }
         .Settled => v.why.push(.Settled)
@@ -624,6 +630,7 @@ pub fn No.said(n: No) -> str {
         .NobodyHasIt => "No copies available"
         .NoDownloader => "No compatible downloader"
         .SetAside { said } => "Tried before: $said"
+        .Blocked { block } => "Blocked: ${block.reason}"
     }
 }
 pub fn Why.said(w: Why) -> str {

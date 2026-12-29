@@ -603,6 +603,26 @@ priv const SCHEMA: str = "
     -- When the owner said to go on with a unit, though so many copies of it were no good.
     CREATE TABLE retry_override(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
 
+    -- An active block is independent of the lifetime of a downloader or search site.
+    CREATE TABLE release_block(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        post TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        at INTEGER,
+        site TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX release_block_title ON release_block(title);
+    CREATE TABLE release_mark(
+        title INTEGER NOT NULL,
+        mark TEXT NOT NULL,
+        block INTEGER NOT NULL REFERENCES release_block(id) ON DELETE CASCADE,
+        PRIMARY KEY (title, mark)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX release_mark_block ON release_mark(block);
+
     -- The ledger. A download's number is never used twice, not even when the database was put back to an older day.
     CREATE TABLE counter(name TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
     CREATE TABLE download(
@@ -621,8 +641,10 @@ priv const SCHEMA: str = "
         bytes INTEGER NOT NULL,
         made INTEGER NOT NULL,
         ended INTEGER NOT NULL,
+        blocked_by INTEGER REFERENCES release_block(id) ON DELETE SET NULL,
         rest TEXT NOT NULL                      -- all else, which nobody looks for: see DownloadDoc
     ) STRICT;
+    CREATE INDEX download_block ON download(blocked_by) WHERE blocked_by IS NOT NULL;
     CREATE INDEX download_running ON download(id) WHERE stage <> 'closed';
     CREATE INDEX download_title ON download(title);
     -- How the last downloads at a downloader ended, and what of all of them was no good.
@@ -645,9 +667,13 @@ priv const SCHEMA: str = "
         how TEXT NOT NULL,
         at INTEGER NOT NULL,
         prints TEXT NOT NULL,
+        blocked_by INTEGER REFERENCES release_block(id) ON DELETE SET NULL,
+        post TEXT NOT NULL,
+        kind TEXT NOT NULL,
         units TEXT NOT NULL,
         filled TEXT NOT NULL
     ) STRICT;
+    CREATE INDEX rejected_post_block ON rejected_post(blocked_by) WHERE blocked_by IS NOT NULL;
     CREATE INDEX rejected_post_title ON rejected_post(title);
 
     CREATE TABLE filing(
@@ -873,6 +899,8 @@ priv const SCHEMA: str = "
     CREATE TRIGGER request_out AFTER DELETE ON request BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
     CREATE TRIGGER download_in AFTER INSERT ON download BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER download_new AFTER UPDATE ON download BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER block_in AFTER INSERT ON release_block BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER block_out AFTER DELETE ON release_block BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
     CREATE TRIGGER noted_in AFTER INSERT ON rejected_post BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
     CREATE TRIGGER filing_in AFTER INSERT ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM download WHERE id = NEW.download); END;
     CREATE TRIGGER filing_new AFTER UPDATE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM download WHERE id = NEW.download); END;

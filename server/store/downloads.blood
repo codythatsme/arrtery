@@ -16,6 +16,7 @@ pub layer DbDownloads: core.DownloadStore needs { native.Db } {
         native.read { mut tx => tried_in(mut tx, title)? } catch { t => fail t.problem() }
     }
     fn note(tried: core.Tried) -> () fails { arrtery.Problem } { note_tried(tried) catch { t => fail t.problem() } }
+    fn alias_block(title: core.TitleId, block: u64, mark: str) -> () fails { arrtery.Problem } { remember_alias(title, block, mark) catch { t => fail t.problem() } }
     fn skip_past(id: core.DownloadId) -> () fails { arrtery.Problem } {
         let _ = native.run(sql"INSERT INTO counter(name, last) VALUES ('download', ${id.n}) ON CONFLICT(name) DO UPDATE SET last = max(last, excluded.last)") catch { t => fail t.problem() }
     }
@@ -24,16 +25,20 @@ pub layer DbDownloads: core.DownloadStore needs { native.Db } {
     fn take_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool fails { arrtery.Problem } { take_download_up(id, downloader, now) catch { t => fail t.problem() } }
 }
 
-fn download_columns() -> sql.Query { sql"id, rev, title, downloader, source, stage, how, post, season, crew, resolution, urgency, bytes, made, ended, rest" }
+fn download_columns() -> sql.Query { sql"id, rev, title, downloader, source, stage, how, post, season, crew, resolution, urgency, bytes, made, ended, blocked_by, rest" }
 
 fn open_download(o: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
+        // Includes a choice made by hand, even one already being fetched when the owner blocked it.
+        let marks = core.release_marks(o.prints)
+        marks.push(core.named_release(payload.kind, o.post))
+        if blocked_in(mut tx, o.title.n, marks)?.is_some() { return .None }
         if !core.may_open(running_in(mut tx, .None)?, tried_in(mut tx, o.title)?, o, beside) { return .None }
         // Whoever looked for it began before the owner said that nobody should.
         if !o.chosen && was_let_go(mut tx, o)? { return .None }
         let id = tx.value<u64>(sql"INSERT INTO counter(name, last) VALUES ('download', 1) ON CONFLICT(name) DO UPDATE SET last = last + 1 RETURNING last")?
         let (stage, how) = stage_words(o.stage)
-        tx.run(sql"INSERT INTO download(${download_columns()}) VALUES ($id, 1, ${o.title.n}, ${o.downloader.n}, ${o.source.n}, $stage, $how, ${o.post}, ${o.season}, ${o.group}, ${resolution_word(o.resolution)}, ${urgency_word(o.urgency)}, ${signed(o.bytes)}, ${signed(o.made)}, ${signed(o.ended)}, ${std.json.encode(download_doc(o))})")?
+        tx.run(sql"INSERT INTO download(${download_columns()}) VALUES ($id, 1, ${o.title.n}, ${o.downloader.n}, ${o.source.n}, $stage, $how, ${o.post}, ${o.season}, ${o.group}, ${resolution_word(o.resolution)}, ${urgency_word(o.urgency)}, ${signed(o.bytes)}, ${signed(o.made)}, ${signed(o.ended)}, NULL, ${std.json.encode(download_doc(o))})")?
         let rest = PayloadDoc { kind: payload.kind.clone(), prints: payload.prints.clone(), bytes: payload.bytes, passwords: payload.passwords.clone(), extras: pair_docs(payload.extras) }
         tx.run(sql"INSERT INTO payload(download, body, rest) VALUES ($id, ${payload.body}, ${std.json.encode(rest)})")?
         add_news(mut tx, news)?
@@ -44,8 +49,15 @@ fn open_download(o: core.Download, payload: arrtery.Payload, beside: Vec<core.Do
 fn save_download(o: core.Download, news: Vec<core.News>) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let (stage, how) = stage_words(o.stage)
+        let settled = o.tried()
+        let first = settled is .Some(t) && t.end.permanent() && tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM download WHERE id = ${o.id.n} AND stage IN ('asked', 'held'))")?
         let done = tx.run(sql"UPDATE download SET rev = rev + 1, title = ${o.title.n}, downloader = ${o.downloader.n}, source = ${o.source.n}, stage = $stage, how = $how, post = ${o.post}, season = ${o.season}, crew = ${o.group}, resolution = ${resolution_word(o.resolution)}, urgency = ${urgency_word(o.urgency)}, bytes = ${signed(o.bytes)}, made = ${signed(o.made)}, ended = ${signed(o.ended)}, rest = ${std.json.encode(download_doc(o))} WHERE id = ${o.id.n} AND rev = ${o.rev} AND stage <> 'closed'")?
         if done.changed == 0 { return false }
+        if first && settled is .Some(t) && o.prints.any({ p => !p.starts_with("job:") }) {
+            let kind = tx.column<str>(sql"SELECT json_extract(rest, '$$.kind') FROM payload WHERE download = ${o.id.n}")?.get_cloned(0) ?? ""
+            let block = block_for_end(mut tx, t, o.post, kind)?
+            tx.run(sql"UPDATE download SET blocked_by = $block WHERE id = ${o.id.n}")?
+        }
         // What was in the payload is not needed any more, and it can be large.
         // When only its downloader is gone, that may be here again tomorrow.
         if !o.is_open() && (o.stage != .Closed { how: .Unplaced }) { tx.run(sql"DELETE FROM payload WHERE download = ${o.id.n}")? }
@@ -117,16 +129,20 @@ fn get_payload(id: core.DownloadId) -> arrtery.Payload needs { native.Db } fails
 /// What was noted, and what became of every download that is settled. The oldest first.
 fn tried_in(mut tx: native.Tx, title: core.TitleId) -> Vec<core.Tried> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Tried> = []
-    for r in tx.rows<NotedRow>(sql"SELECT title, downloader, season, crew, how, at, prints, units, filled FROM rejected_post WHERE title = ${title.n} ORDER BY id")? { out.push(r.tried()?) }
+    for r in tx.rows<NotedRow>(sql"SELECT blocked_by, post, kind, title, downloader, season, crew, how, at, prints, units, filled FROM rejected_post WHERE title = ${title.n} ORDER BY id")? { out.push(r.tried()?) }
     for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE title = ${title.n} AND stage IN ('leaving', 'closed') ORDER BY id")? {
-        if r.download()?.tried() is .Some(t) { out.push(t.clone()) }
+        if r.settled(r.download()?) is .Some(t) { out.push(t.clone()) }
     }
     out.sort_by({ (a: core.Tried, b: core.Tried) -> Ordering => a.at.cmp(b.at) })
     out
 }
 fn note_tried(t: core.Tried) needs { native.Db } fails { native.DbError } {
     let downloader: Option<u64> = if t.downloader is .Some(g) { .Some(g.n) } else { .None }
-    let _ = native.run(sql"INSERT INTO rejected_post(title, downloader, season, crew, how, at, prints, units, filled) VALUES (${t.title.n}, $downloader, ${t.season}, ${t.group}, ${end_word(t.end)}, ${signed(t.at)}, ${std.json.encode(t.prints)}, ${ids_text(t.units)}, ${ids_text(t.filled)})")?
+    native.write { mut tx =>
+        let post = core.release_label(t.post, "")
+        let block = block_for_end(mut tx, t, post, t.kind)?
+        let _ = tx.run(sql"INSERT INTO rejected_post(blocked_by, post, kind, title, downloader, season, crew, how, at, prints, units, filled) VALUES ($block, $post, ${t.kind}, ${t.title.n}, $downloader, ${t.season}, ${t.group}, ${end_word(t.end)}, ${signed(t.at)}, ${std.json.encode(t.prints)}, ${ids_text(t.units)}, ${ids_text(t.filled)})")?
+    }?
 }
 
 /// What was found and what is ready of one show is one line for each day, however many episodes it is. A line that names a
