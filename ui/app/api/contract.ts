@@ -75,6 +75,7 @@ export const reads = {
   languages: s.Languages,
   'languages/outlook': s.Outlook,
   advanced: s.Advanced,
+  cleanup: s.Cleanup,
   address: s.Address,
   'dry-run': s.DryRun,
   backups: s.Backups,
@@ -136,6 +137,12 @@ export const writes = {
     s.Quality,
   ),
   'PUT languages': action(s.Languages, s.Languages),
+  'PUT cleanup': action(
+    s.CleanupPlan.omit({ pending: true, retained: true, scheduled: true, problem: true }).extend({
+      reviewed: flag,
+    }),
+    s.Cleanup,
+  ),
   'PUT advanced': action(s.Advanced, s.Advanced),
   'PUT address': action(s.Address.omit({ seen: true }), s.Address),
   'PUT dry-run': action(z.object({ only: flag, only_new: flag.optional() }), s.DryRun),
@@ -192,7 +199,7 @@ type ParametersByEndpoint = {
   plays: { who?: string; title?: number }
   requests: { state: string }
   'POST connections/door/:ticket': { ticket: string }
-  'DELETE titles/:id': { id: number; files: 'keep' | 'delete' }
+  'DELETE titles/:id': { id: number; files: 'keep' | 'bin' | 'delete'; revision?: number }
   'DELETE downloads/:id': { id: string; then: 'next' | 'stop' }
   'POST questions/:id': { id: string }
   'POST untracked-downloads/:id': { id: string }

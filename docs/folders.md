@@ -78,3 +78,18 @@ In Docker the disk has to be there *before* the container starts, or the contain
 arrtery cannot be given several folders with films, one for each disk.
 
 **On a NAS**, run arrtery on the NAS itself if you can. Over the network everything works as well, but every new film travels twice.
+
+## Removed videos
+
+By default arrtery keeps both copies when it files a replacement, even for a repair with the same name. It finds a free name for the new copy. Allow space for both. **Release rules** controls fetching upgrades. Approving one does not grant permission to delete a file.
+
+Under **Settings → Removed videos**, review each library separately. Both switches start off.
+
+- **Move replaced videos to bin** applies to future upgrades and replacements, including ones you choose. The old video must have been filed by arrtery. A new copy must be in place, cover all the same episodes and still belong to the same title. Scanned videos stay in the library.
+- **Permanently delete new bin entries** sets a deadline at the time of each successful move, including manual moves. Choose 1 to 3650 days. With this off, binned videos stay indefinitely. The suggested 30 days does nothing on its own. Changing a setting cancels pending moves and existing deadlines for that library. Changing library paths turns both switches off. No setting starts a sweep of old files.
+
+Removing a title lets you keep its files, move its videos to the bin, or permanently delete its videos immediately. This includes scanned copies. Permanent deletion skips recovery and cannot be undone. Subtitles, other files and folders stay in place. Other hard links, such as a torrent still being shared, keep their data until the last link goes. Download limits, waste controls and downloader cleanup are separate.
+
+**Recover a video** before its deadline. Turn off automatic deletion to cancel existing deadlines. Open the hidden `.arrtery-removed` folder at the top of the library, move the video back to a free name and remove the numeric prefix through `--`. Find the original relative path in Activity → History. Add the title again if removed and rescan. Backups contain the database only. Counts reflect recorded moves, so manual recovery outside arrtery can leave an old entry in the count.
+
+Dry run pauses moves and deletions. Elapsed time still counts. Review due deletions before leaving dry run. Arrtery only expires individual recorded files with a matching identity. It never empties a folder by age. A changed or missing disk marker, a symlink, a different file at the same path or an unsafe bin stops the operation. The bin must be private to arrtery’s user and on the same disk. Check permissions and reconnect the original disk. Automatic work retries after an hour. A manual operation can stop partway through. Check the bin and remaining files, then retry the removal or keep the remaining files.

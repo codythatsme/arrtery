@@ -202,6 +202,7 @@ const screens = [
     'languages',
     'quality',
     'advanced',
+    'cleanup',
     'address',
     'backups',
     'about',
