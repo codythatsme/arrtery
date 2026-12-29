@@ -1,7 +1,8 @@
+import { ReviewButton } from '../features/reviews'
 import { TitleTags } from '../features/tags'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useRead, useWrite, send, useAction } from '../api/client'
+import { useRead, useWrite, useDraft, sendWith, useAction } from '../api/client'
 import type { TitleDetail, Choice } from '../api/schema'
 import {
   Link,
@@ -21,7 +22,6 @@ import {
   Field,
   Form,
   Toggle,
-  Confirm,
   ErrorNote,
   List,
   Disclosure,
@@ -46,7 +46,7 @@ function Details({ t }: { t: TitleDetail }) {
     id = t.id
   const monitor = useWrite('POST titles/:id/monitor', { id })
   const remove = useAction(
-    (files: 'keep' | 'delete') => send('DELETE titles/:id', undefined, { id, files }),
+    (files: 'keep' | 'delete', prompt) => sendWith(prompt, 'DELETE titles/:id', undefined, { id, files }),
     () => void navigate({ to: '/library' }),
   )
   const unmatch = useWrite('POST titles/:id/not-it', { id }, () => void navigate({ to: '/recognition' }))
@@ -106,11 +106,11 @@ function Details({ t }: { t: TitleDetail }) {
               </Button>
             )}
             {t.monitor !== 'none' && (
-              <Confirm
+              <ReviewButton
                 label="Stop monitoring"
                 danger={false}
                 detail="This cancels outstanding downloads for this title."
-                run={() => monitor.mutateAsync({ monitor: 'none' })}
+                run={(prompt) => monitor.mutateAsync({ monitor: 'none' }, prompt)}
               />
             )}
           </Row>
@@ -136,10 +136,10 @@ function Details({ t }: { t: TitleDetail }) {
               <Button onClick={() => monitor.mutate({ monitor: 'season', season: s.number })}>
                 Monitor season
               </Button>
-              <Confirm
+              <ReviewButton
                 label="Stop monitoring season"
                 detail="This cancels outstanding downloads for this season."
-                run={() => monitor.mutateAsync({ monitor: 'none', season: s.number })}
+                run={(prompt) => monitor.mutateAsync({ monitor: 'none', season: s.number }, prompt)}
               />
             </Row>
             <List>
@@ -169,10 +169,10 @@ function Details({ t }: { t: TitleDetail }) {
                 <Muted>
                   {f.path} · {f.videos} videos
                 </Muted>
-                <Confirm
+                <ReviewButton
                   label="Change match"
                   detail="Remove this folder from the title and choose the correct match in Recognition."
-                  run={() => unmatch.mutateAsync({ path: f.path })}
+                  run={(prompt) => unmatch.mutateAsync({ path: f.path }, prompt)}
                 />
               </Row>
             ))}
@@ -181,15 +181,15 @@ function Details({ t }: { t: TitleDetail }) {
       )}
       <Section title="Remove title">
         <Row>
-          <Confirm
+          <ReviewButton
             label="Remove from library"
             detail="Stop monitoring and remove this title. Keep its files."
-            run={() => remove.mutateAsync('keep')}
+            run={(prompt) => remove.mutateAsync('keep', prompt)}
           />
-          <Confirm
+          <ReviewButton
             label="Delete title and files"
             detail="Permanently delete all files for this title. This cannot be undone."
-            run={() => remove.mutateAsync('delete')}
+            run={(prompt) => remove.mutateAsync('delete', prompt)}
           />
         </Row>
       </Section>
@@ -202,8 +202,8 @@ function Preferences({ t }: { t: TitleDetail }) {
     [languages, set] = useState(t.languages.subtitles.join(', '))
   const [open, show] = useState(false),
     [subs, showSubs] = useState(false)
-  const quality = useWrite('PUT titles/:id/quality', { id: t.id }, () => show(false)),
-    captions = useWrite('PUT titles/:id/languages', { id: t.id }, () => showSubs(false))
+  const quality = useDraft(t, 'PUT titles/:id/quality', { id: t.id }, () => show(false)),
+    captions = useDraft(t, 'PUT titles/:id/languages', { id: t.id }, () => showSubs(false))
   return (
     <Row>
       <Modal title="Video quality" open={open} onOpenChange={show} trigger={<Button>Change quality</Button>}>

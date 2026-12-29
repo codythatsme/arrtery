@@ -1,6 +1,7 @@
+import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { Folder, ArrowUp } from '../design/icons'
-import { useRead, useWrite, useDebounced, useAction, send } from '../api/client'
+import { useRead, useWrite, useDraft, useDebounced, useAction, send } from '../api/client'
 import type { Folders, Quality, Languages, Advanced, Address, Backups, DryRun } from '../api/schema'
 import {
   Row,
@@ -18,7 +19,6 @@ import {
   Data,
   ErrorNote,
   List,
-  Confirm,
   ChoiceBox,
   Disclosure,
 } from '../design'
@@ -101,7 +101,7 @@ function Paths({ d, next }: { d: Folders } & Next) {
   const [paths, set] = useState({ tv: d.tv?.path ?? '', films: d.films?.path ?? '' })
   const [anew, replace] = useState<Root[]>([]),
     [sure, confirm] = useState<Root[]>([])
-  const save = useWrite('PUT folders', {}, next)
+  const save = useDraft(d, 'PUT folders', {}, next)
   const unread = useAction((k: Root) =>
     send('POST questions/:id', { go_on: !d[k]?.unread?.go_on }, { id: 'b' + k }),
   )
@@ -197,7 +197,7 @@ function QualityFields({ d, next }: { d: Quality } & Next) {
     [films, film] = useState(d.films),
     [exclude, set] = useState(d.exclude),
     [resume, change] = useState(false)
-  const save = useWrite('PUT quality', {}, next)
+  const save = useDraft(d, 'PUT quality', {}, next)
   const held = d.holds.shows + d.holds.films
   return (
     <Form
@@ -245,7 +245,7 @@ function LanguageFields({ d, next }: { d: Languages } & Next) {
     { subtitles: codes.join(','), foreign: value.foreign },
     !!codes.length,
   )
-  const save = useWrite('PUT languages', {}, next)
+  const save = useDraft(d, 'PUT languages', {}, next)
   return (
     <Form
       action={next ? 'Finish setup' : 'Save languages'}
@@ -301,7 +301,7 @@ export function AdvancedForm({ d }: { d: Advanced }) {
     [prefer, p] = useState(d.prefer.join(', ')),
     [max, m] = useState(String(d.most_gb_per_hour ?? '')),
     [replace, r] = useState(d.replace_by_itself)
-  const save = useWrite('PUT advanced')
+  const save = useDraft(d, 'PUT advanced', {})
   return (
     <Form
       saved={save.isSuccess}
@@ -335,7 +335,7 @@ export function AdvancedForm({ d }: { d: Advanced }) {
 export function AddressForm({ d }: { d: Address }) {
   const [value, set] = useState(d.address ?? ''),
     [links, show] = useState(d.links)
-  const save = useWrite('PUT address')
+  const save = useDraft(d, 'PUT address', {})
   return (
     <Form
       saved={save.isSuccess}
@@ -357,7 +357,7 @@ export function AddressForm({ d }: { d: Address }) {
 export function BackupForm({ d }: { d: Backups }) {
   const [folder, set] = useState(d.named ? d.folder : ''),
     [keep, count] = useState(String(d.keep))
-  const save = useWrite('PUT backups'),
+  const save = useDraft(d, 'PUT backups', {}),
     make = useWrite('POST backups')
   return (
     <Stack gap="lg">
@@ -421,10 +421,10 @@ export function DryRunForm({ d }: { d: DryRun }) {
       ) : (
         <Row>
           {d.only ? (
-            <Confirm
+            <ReviewButton
               label="Turn off dry run"
               detail="Start downloads and file changes immediately. Replacements can permanently delete files."
-              run={() => action.mutateAsync({ only: false, only_new: onlyNew })}
+              run={(prompt) => action.mutateAsync({ only: false, only_new: onlyNew }, prompt)}
             />
           ) : (
             <Button onClick={() => action.mutate({ only: true })}>Turn on dry run</Button>

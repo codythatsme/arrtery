@@ -247,6 +247,10 @@ fn offers(req: http.Request) -> http.Response needs { Asking } fails { native.Db
         l.looking = true
         TaskSignals.wake(SEARCH_ONE)
     }
+    answer(offers_seen(unit,f,l,now)?)
+}
+
+fn offers_seen(unit: core.UnitId, f: store.TitleRecord, l: OfferSearch, now: u64) -> OffersSaid needs { Asking } fails { native.DbError } {
     let all = store.connections()?
     let ab = summary_context()?
     let a = ab.around(f.title.name.kind, f.around)
@@ -268,7 +272,7 @@ fn offers(req: http.Request) -> http.Response needs { Asking } fails { native.Db
         if coming || here { top.push(x) } else { rest.push(x) }
     }
     top.append_move(move rest)
-    answer(OffersSaid { unit: unit.n, looking: l.looking, at: if l.at > 0 { .Some(l.at) } else { .None }, offers: top, problem: if l.looking { .None } else { problem_out(l.problem) } })
+    OffersSaid { unit: unit.n, looking: l.looking, at: if l.at > 0 { .Some(l.at) } else { .None }, offers: top, problem: if l.looking { .None } else { problem_out(l.problem) } }
 }
 /// How an upload comes, in the word that people have for it.
 fn way_of(kind: str) -> str { match kind { "application/x-nzb" => "Usenet", "application/x-bittorrent" | "x-scheme-handler/magnet" => "torrent", _ => "" } }

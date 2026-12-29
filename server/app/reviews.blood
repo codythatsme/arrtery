@@ -1,0 +1,123 @@
+/// Previews inspect a closed set of operations. They never invoke a handler or
+/// contact a provider. The real handler still validates the submitted values.
+namespace app
+
+const REVIEWS: u32 = 102
+bundle ReviewServices = { Forms, Edits, Imports, Fetching, SubtitleOffers, ChangeFeed, store.TitleSummaries, std.sys.Random }
+
+@derive(std.Json) struct Proposal {
+    operation: str
+    target: str
+    choice: str
+    input: std.json.Value
+}
+@derive(std.Json) struct Difference { path: str, before: std.json.Value, after: std.json.Value }
+@derive(std.Json) struct Impact {
+    changes: Vec<Difference> = []
+    effects: Vec<std.json.Value> = []
+    deferred: Vec<str> = []
+    review: Option<Receipt> = .None
+}
+struct Inspected { revision: str, impact: Impact, required: bool, binding: str }
+
+fn difference(mut report: Impact, path: str, before: std.json.Value, after: std.json.Value) {
+    if before.is_object() && after.is_object() {
+        for k in console.keys_of(after) {
+            let key = if path == "" { k.clone() } else { "$path.$k" }
+            difference(mut report, key, console.at(before,k), console.at(after,k))
+        }
+    } else if canonical(before) != canonical(after) {
+        report.changes.push(Difference { path: path.clone(), before: before.clone(), after: after.clone() })
+    }
+}
+
+fn effect(mut report: Impact, kind: str, details: std.json.Value) {
+    report.effects.push(console.put(details, "kind", console.string(kind)))
+}
+fn explanation(mut report: Impact, kind: str, said: str) {
+    effect(mut report, kind, console.object([("said", console.string(said))]))
+}
+
+fn decode_form<T: std.Json>(v: std.json.Value) -> T fails { ApiError } {
+    std.json.decode<T>(v.encode()) catch { b => fail bad(b.field ?? "", "Invalid input. Check the form and try again.") }
+}
+
+/// Do not retain passwords or supplied keys in a decision, even hashed. Each
+/// review names the fields, and the commit authenticates their actual values.
+fn public_input(op: str, body: std.json.Value) -> std.json.Value {
+    if op == "PUT owner" { return console.object([("end_keys", console.boolean(console.yes(body,"end_keys")))]) }
+    if op == "POST questions/:id" && body.get_view("password").is_some() { return console.put(body, "password", console.boolean(true)) }
+    if op != "POST setup/import" { return body.clone() }
+    let choices: Vec<std.json.Value> = []
+    for c in console.rows(console.at(body, "choices")) {
+        let links: Vec<std.json.Value> = []
+        for l in console.rows(console.at(c,"links")) {
+            let supplied = console.text(l,"key") != "" || console.yes(l,"key")
+            links.push(console.put(l,"key",console.boolean(supplied)))
+        }
+        choices.push(console.put(c,"links",console.array(links)))
+    }
+    console.put(body, "choices", console.array(choices))
+}
+
+fn can_review(p: Proposal, caller: Caller) fails { ApiError } {
+    if !can_preview(p.operation) { fail bad("operation", "Choose an operation that supports preview.") }
+    if p.operation.contains(":id") != (p.target != "") || p.target.len() > 1024 || !one_line(p.target) { fail bad("target", "Choose the item to change.") }
+    if caller.read_only { fail ApiError { status: 403, code: "read_only", said: "This key is read-only" } }
+    if caller.session.is_none() {
+        if p.operation == "POST setup/import" { fail ApiError { status: 403, code: "owner", said: "Sign in to import." } }
+        if p.operation is "PUT owner" | "POST updates" { fail ApiError { status: 403, code: "not_with_a_key", said: "Use the owner session for this action." } }
+    }
+    if p.operation == "POST questions/:id" && console.keys_of(p.input).len() != 1 { fail bad("input","Choose exactly one answer.") }
+    if p.operation == "POST setup/import" && console.text(p.input, "action") != "apply" { fail bad("action", "Only applying an import can be reviewed.") }
+    if !console.unique_keys(p.input) || (!p.input.is_null() && !p.input.is_object()) { fail bad("input", "Use one JSON object with unique keys.") }
+}
+
+fn inspect_change(p: Proposal, caller: Caller, here: ServerContext, expected: str) -> Inspected needs { ReviewServices } fails { native.DbError, ApiError } {
+    can_review(p, caller)?
+    let form = editable_form(p.operation)
+    let before = form_now(form, p.target, here)?
+    let revision = form_stamp(form, before)?
+    if form != "" && revision != expected { fail stale() }
+    let impact = Impact {}
+    let required = match p.operation {
+        "PUT quality" | "PUT languages" | "PUT advanced" | "PUT folders" | "PUT address" | "PUT backups" | "PUT dry-run" | "PUT updates" | "PUT theme" =>
+            inspect_setting(form, before, p.input, mut impact)?
+        "POST connections" | "PUT connections/:id" | "DELETE connections/:id" => inspect_connection(p, before, caller, revision, mut impact)?
+        "POST setup/import" => inspect_import(p.input, caller, mut impact)?
+        "POST keys" | "DELETE keys/:id" | "PUT owner" | "POST setup/step" | "POST updates" => inspect_account(p, here, mut impact)?
+        _ => inspect_library(p, before, mut impact)?
+    }
+    let binding = console.digest("${std.json.encode(p.operation)}${std.json.encode(p.target)}${std.json.encode(p.choice)}${canonical(p.input)} $revision ${std.json.encode(impact)} $required")
+    Inspected { revision, impact, required, binding }
+}
+
+fn preview(req: http.Request, caller: Caller, here: ServerContext) -> http.Response needs { ReviewServices } fails { native.DbError, ApiError } {
+    let proposal = body_of<Proposal>(req)?
+    proposal.input = public_input(proposal.operation, proposal.input)
+    let checked = inspect_change(proposal, caller, here, req.header(REVISION) ?? "")?
+    if checked.required { checked.impact.review = .Some(receipt(caller, checked.binding, .None)?) }
+    let result = answer(checked.impact)
+    if checked.revision == "" { return result }
+    (move result).with_added_header(REVISION, checked.revision)
+}
+
+fn check_change(req: http.Request, op: str, target: str, caller: Caller, here: ServerContext) needs { ReviewServices } fails { native.DbError, ApiError } {
+    let form = editable_form(op)
+    let expected = req.header(REVISION) ?? ""
+    if !can_preview(op) {
+        if form != "" && expected != form_stamp(form, form_now(form, target, here)?)? { fail stale() }
+        return
+    }
+    let value = if req.body_bytes().is_empty() { std.json.Value.Null } else { body_of<std.json.Value>(req)? }
+    if !console.unique_keys(value) { fail bad("", "Remove duplicate fields.") }
+    if op == "POST setup/import" && console.text(value, "action") != "apply" { return }
+    let choice = if op == "DELETE titles/:id" { asked_in(req)?.lookup("files") ?? "keep" }
+        else if op == "DELETE downloads/:id" { asked_in(req)?.lookup("then") ?? "next" } else { "" }
+    let proposal = Proposal { operation: op.clone(), target: target.clone(), choice, input: public_input(op, value) }
+    let checked = inspect_change(proposal, caller, here, expected)?
+    let reference = req.header(REVIEW) ?? ""
+    if reference != "" {
+        if !Edits.consume(reference, caller.who, checked.binding, Now.running()) { fail stale_review() }
+    } else if checked.required { fail ApiError { status: 409, code: "review_required", said: "Preview this change and confirm its effects before applying." } }
+}

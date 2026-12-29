@@ -1,3 +1,4 @@
+import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import type { Unit, TitleDetail } from '../api/schema'
@@ -6,7 +7,6 @@ import {
   Stack,
   Text,
   Muted,
-  Confirm,
   Panel,
   Button,
   Section,
@@ -56,10 +56,10 @@ function Offers({ id }: { id: number }) {
                 <Muted>{o.said}</Muted>
                 {o.verdict !== 'here' && o.verdict !== 'coming' && (
                   <Row>
-                    <Confirm
+                    <ReviewButton
                       label="Download release"
                       detail="This replaces the current download and may delete the existing file after import."
-                      run={() => take.mutateAsync({ unit: id, offer: o.id })}
+                      run={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
                     />
                   </Row>
                 )}
@@ -129,11 +129,13 @@ function Subtitles({ id }: { id: number }) {
                 <Row>
                   <Badge>{x.verdict}</Badge>
                   {x.verdict !== 'here' && (
-                    <Confirm
+                    <ReviewButton
                       label="Use subtitles"
                       danger={false}
                       detail="These replace subtitles arrtery added in this language."
-                      run={() => take.mutateAsync({ do: 'take', id: x.id, language: d.language })}
+                      run={(prompt) =>
+                        take.mutateAsync({ do: 'take', id: x.id, language: d.language }, prompt)
+                      }
                     />
                   )}
                 </Row>
@@ -191,10 +193,10 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
               <Offers id={u.id} />
             </Modal>
             {file && (
-              <Confirm
+              <ReviewButton
                 label="Find another copy"
                 detail="Keep this file until an equal or sharper replacement arrives. The current file will then be deleted."
-                run={() => another.mutateAsync(undefined)}
+                run={(prompt) => another.mutateAsync(undefined, prompt)}
               />
             )}
             {!file && u.episode !== null && (
@@ -227,10 +229,10 @@ function Track({ track }: { track: NonNullable<Unit['file']>['tracks'][number] }
         {track.foreign_only ? '· Foreign only' : ''} {track.ours ? '· From arrtery' : ''}
       </Text>
       {track.ours && (
-        <Confirm
+        <ReviewButton
           label="Remove subtitles"
           detail="Delete this track and look for a different one. This cannot be undone."
-          run={() => wrong.mutateAsync({ do: 'wrong' })}
+          run={(prompt) => wrong.mutateAsync({ do: 'wrong' }, prompt)}
         />
       )}
     </Row>
@@ -277,10 +279,10 @@ export function Matches({ t }: { t: TitleDetail }) {
                     Mark unlisted
                   </Button>
                 )}
-                <Confirm
+                <ReviewButton
                   label="Ignore video"
                   detail="This video will no longer be matched."
-                  run={() => match.mutateAsync({ name: v.name, never: true })}
+                  run={(prompt) => match.mutateAsync({ name: v.name, never: true }, prompt)}
                 />
               </Row>
             </Stack>

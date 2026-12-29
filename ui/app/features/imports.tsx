@@ -1,5 +1,6 @@
+import { ReviewButton } from './reviews'
 import { useState, useEffect, useMemo } from 'react'
-import { useAction, send } from '../api/client'
+import { useAction, send, sendWith, useRead, useWrite } from '../api/client'
 import type { ImportChoice, Body } from '../api/contract'
 import { heldCount, pageSize, qualityGroups, setGroup, titlesForReview } from './import-review'
 import type { ImportPreview } from '../api/schema'
@@ -17,7 +18,6 @@ import {
   ChoiceBox,
   Text,
   Disclosure,
-  Confirm,
   Form,
 } from '../design'
 import { Browse } from './preferences'
@@ -143,10 +143,11 @@ export function Imports() {
     (ticket) => update((p) => p.filter((x) => x.choice.ticket !== ticket)),
     false,
   )
+  const dry = useRead('dry-run')
+  const enable = useWrite('PUT dry-run')
   const apply = useAction(
-    async () => {
-      await send('PUT dry-run', { only: true })
-      return send('POST setup/import', { action: 'apply', choices: plans.map((p) => p.choice) })
+    async (_: void, prompt) => {
+      return sendWith(prompt, 'POST setup/import', { action: 'apply', choices: plans.map((p) => p.choice) })
     },
     (p) => {
       say(
@@ -221,14 +222,19 @@ export function Imports() {
       {empty && (
         <Notice>Select a folder or connection in each preview, or discard the unused preview.</Notice>
       )}
-      <ErrorNote error={discard.error ?? apply.error} />
+      <ErrorNote error={discard.error ?? apply.error ?? enable.error ?? dry.error} />
+      {plans.length > 0 && !dry.data?.only && (
+        <Button busy={enable.isPending} onClick={() => enable.mutate({ only: true })}>
+          Turn on dry run to import
+        </Button>
+      )}
       {plans.length > 0 && (
-        <Confirm
+        <ReviewButton
           label="Apply import"
-          disabled={busy || missing || needsReview || empty}
+          disabled={!dry.data?.only || busy || missing || needsReview || empty}
           danger={false}
-          detail="Turn on dry run, import selected titles and save these connections. This consumes all previews and cannot be undone."
-          run={() => apply.mutateAsync()}
+          detail="Import selected titles and save these connections. Dry run stays on. This consumes all previews and cannot be undone."
+          run={(prompt) => apply.mutateAsync(undefined, prompt)}
         />
       )}
     </Stack>

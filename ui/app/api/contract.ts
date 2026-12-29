@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import * as s from './schema.ts'
+import { reviewable } from './operations.ts'
 
 const id = z.number().int().positive()
 const strings = z.array(z.string())
@@ -11,6 +12,9 @@ const connection = z.object({
   part: text,
   settings: z.record(text, text),
   ticket: text.optional(),
+})
+const testedConnection = z.strictObject({
+  test: text.min(1),
   begin: z.enum(['usual', 'all', 'new', 'none']).optional(),
   name: text.optional(),
 })
@@ -56,8 +60,8 @@ const answer = z.union([
   z.object({ go_on: flag }),
 ])
 const subtitle = z.discriminatedUnion('do', [
-  z.object({ do: z.literal('search'), language: text.optional() }),
-  z.object({ do: z.literal('take'), id: text, language: text }),
+  z.object({ do: z.literal('search'), language: text.optional(), foreign_only: flag.optional() }),
+  z.object({ do: z.literal('take'), id: text, language: text, foreign_only: flag.optional() }),
 ])
 const request = s.Choice.partial().extend({
   do: z.enum(['approve', 'decline']),
@@ -107,6 +111,10 @@ function action<B extends z.ZodType, R extends z.ZodType>(body: B, result: R) {
 }
 const empty = z.undefined()
 export const writes = {
+  'POST reviews': action(
+    z.strictObject({ operation: z.enum(reviewable), target: text, choice: text, input: z.json() }),
+    s.Impact,
+  ),
   'POST setup/owner': action(login, s.Session),
   'POST setup/import': action(preview, s.ImportPreview),
   'POST setup/step': action(z.object({ at: s.Step }), s.Done),
@@ -125,8 +133,8 @@ export const writes = {
     s.Folders,
   ),
   'POST browse': action(z.object({ path: text, names: strings }), s.Browse),
-  'POST connections': action(connection, s.Connection),
-  'PUT connections/:id': action(connection, s.Connection),
+  'POST connections': action(testedConnection, s.Connection),
+  'PUT connections/:id': action(testedConnection, s.Connection),
   'DELETE connections/:id': action(empty, s.Done),
   'POST connections/order': action(z.object({ ids }), s.Done),
   'POST connections/try': action(connection.extend({ id: id.optional() }), s.Tried),
@@ -193,7 +201,7 @@ type ParametersByEndpoint = {
   titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string }
   find: { words: string; kind?: string }
   'find/:kind/:key': { kind: string; key: string }
-  'units/:id/subtitles': { id: number; language?: string }
+  'units/:id/subtitles': { id: number; language?: string; foreign?: boolean }
   'plays/totals': { days?: string; who?: string }
   plays: { who?: string; title?: number }
   requests: { state: string }

@@ -1,0 +1,125 @@
+namespace app
+
+fn find_for_review(data: std.json.Value, collection: str, target: str) -> std.json.Value fails { ApiError } {
+    console.rows(console.at(data,collection)).find({ x => console.value_text(console.at(x,"id")) == target }) ?? {
+        fail ApiError { status:404, code:"nothing", said:"This item is no longer available." }
+    }
+}
+
+fn media_for_review(x: core.File) -> std.json.Value {
+    console.object([("id",console.number(x.id.n)),("root",console.string(x.place.root)),("path",console.string(x.place.path)),
+        ("bytes",console.number(x.bytes)),("units",console.json(x.units.map({ u => u.n })))])
+}
+
+fn inspect_titles(p: Proposal, before: std.json.Value, mut out: Impact) -> bool needs { Forms } fails { native.DbError, ApiError } {
+    let data = before.clone()
+    let id = core.TitleId { n: number_from(p.target) ?? 0 }
+    let adding = p.operation == "POST titles"
+    if adding {
+        let a = decode_form<NewAsked>(p.input)?
+        let kind = kind_asked(a.kind) ?? { fail bad("kind","Choose film or show.") }
+        let ids = ids_asked(a.ids)?
+        let _ = what_to_monitor(a.monitor,a.season,.None)?
+        if a.quality is .Some(q) { let _ = q.read("quality")? }
+        let found = store.title_by_ids(kind,ids)?
+        if found is .None { effect(mut out,"add_title",console.select(p.input,["kind","ids","monitor","season","early","quality"])); return false }
+        id = found ?? id
+        if store.title_record(id)? is .Some(f) && f.removed { explanation(mut out,"restore_title","Return this title to the library."); return false }
+        data = answer_value(title(id)?)
+        effect(mut out,"existing_title",console.select(data,["id","title","year","monitor","quality"]))
+    }
+    let f = store.title_record(id)? ?? { fail no_title() }
+    let confirm = false
+    if p.operation == "POST titles/:id/monitor" || adding {
+        let a = decode_form<MonitorAsked>(p.input)?
+        let part = a.unit.is_some() || a.season.is_some()
+        if a.monitor != "none" || !part { let _ = what_to_monitor(a.monitor,a.season,a.unit)? }
+        if a.season.is_some() && a.unit.is_some() { fail bad("season","Choose either a season or a unit.") }
+        if a.unit is .Some(u) && !f.units.any({ x => x.id.n == u }) { fail bad("unit","Choose a unit of this title.") }
+        let replaces = !part && f.title.selected
+        let decline = !part && (a.monitor is "new" | "none")
+        let requests = f.around.requests.filter({ r => decline && r.answer != .Declined }).map({ r => r.id.n })
+        let old = console.text(data,"monitor")
+        confirm = replaces || !requests.is_empty() || a.monitor == "none" || (a.monitor == "new" && !(old is "new" | "none"))
+        effect(mut out,"monitor",console.object([("title", console.number(id.n)),("from",console.string(old)),
+            ("to",console.select(p.input,["monitor","unit","season","early"])),("replaces_import",console.boolean(replaces)),
+            ("affected_requests",console.json(requests)),("asked_by",console.at(data,"asked_by"))
+        ]))
+    }
+    if p.operation == "PUT titles/:id/quality" || (adding && !console.at(p.input,"quality").is_null()) {
+        let key = if adding { "quality" } else { "own" }
+        let own = p.input.get_view(key) ?? { fail bad(key,"Choose quality or null to inherit.") }
+        if !own.is_null() { let _ = decode_form<ChoiceOf>(own)?.read(key)? }
+        let quality = console.at(data,"quality")
+        difference(mut out, "quality", quality, own)
+        if !f.title.hold.is_empty() || !f.title.allowed.is_empty() {
+            effect(mut out,"clear_imported_quality",console.select(quality,["hold","allowed"]))
+            confirm = true
+        }
+    }
+    if p.operation == "DELETE titles/:id" {
+        if !(p.choice is "keep" | "delete") { fail bad("files","Choose keep or delete.") }
+        let files = f.around.files.map({ x => media_for_review(x) })
+        let captions = store.captions_of(id)?.map({ x => x.path.clone() })
+        effect(mut out,"remove_title",console.object([("title",console.select(data,["id","title","year"])), ("action",console.string(p.choice)),
+            ("files",console.array(files)), ("subtitles",console.json(captions)), ("folders",console.at(data,"folders"))]))
+        explanation(mut out,"media",if p.choice == "delete" { "Delete these media files permanently." } else { "Keep the files on disk." })
+        if p.choice == "delete" { out.deferred.push("Check that the disks are connected before deleting files.") }
+        return true
+    }
+    if p.operation == "POST titles/:id/not-it" {
+        let a = decode_form<NotItAsked>(p.input)?
+        effect(mut out,"return_to_recognition",console.object([("title",console.number(id.n)), ("path",console.string(a.path))]))
+        return true
+    }
+    if p.operation == "POST titles/:id/match" {
+        let a = decode_form<MatchesAsked>(p.input)?
+        let rows = a.all ?? [MatchAsked { name:a.name ?? "", units:a.units.clone(), never:a.never, unlisted:a.unlisted }]
+        if rows.is_empty() || rows.len() > 1000 { fail bad("all","Choose 1 to 1000 videos.") }
+        let unresolved = store.unsure_names(id)?
+        for row in rows {
+            let rematch = !unresolved.any({ r => r.name == row.name })
+            if rematch || row.never == .Some(true) { confirm = true }
+            effect(mut out,if rematch { "rematch" } else if row.never == .Some(true) { "ignore_video" } else { "match" },console.json(row))
+        }
+    }
+    confirm
+}
+
+fn inspect_library(p: Proposal, before: std.json.Value, mut out: Impact) -> bool needs { ReviewServices } fails { native.DbError, ApiError } {
+    match p.operation {
+        "POST titles" | "POST titles/:id/monitor" | "PUT titles/:id/quality" | "POST titles/:id/match" | "POST titles/:id/not-it" | "DELETE titles/:id" =>
+            return inspect_titles(p,before,mut out)?
+        "DELETE tags/:id" => {
+            let tag = find_for_review(before,"tags",p.target)?
+            let ids = store.tagged_titles(console.count(tag,"id"))?
+            effect(mut out,"remove_tag",console.put(tag,"affected_titles",console.json(ids)))
+            explanation(mut out,"keep","Keep the titles and their media files.")
+        }
+        "PUT requesters/:id" => {
+            let who = find_for_review(before,"requesters",p.target)?
+            let a = decode_form<SetRequester>(p.input)?
+            if a.same_as is .Some(to) {
+                let into = find_for_review(before,"requesters","$to")?
+                if to == console.count(who,"id") { fail bad("same_as","Choose a different person.") }
+                effect(mut out,"merge_history",console.object([("remove",who),("into",into)]))
+                return true
+            }
+            if a.approve != .Some("always") { return false }
+            effect(mut out,"approve_including_pending",who)
+        }
+        "POST recognition/:id" => {
+            if !console.yes(p.input,"never") { return false }
+            let n = store.get_unmatched_folder(number_from(p.target) ?? 0)? ?? { fail no_title() }
+            effect(mut out,"ignore",console.object([("name",console.string(n.name)),("root",console.string(n.root)),("folder",console.string(n.folder)),
+                ("future_contents",console.boolean(console.yes(p.input,"folder")))]))
+        }
+        _ => {
+            try { provide { store.DbDownloads } { return inspect_activity(p,mut out)? } } catch {
+                arrtery.Problem { said, .. } => fail ApiError { status: 503, code: "broken", said }
+                _ => ?
+            }
+        }
+    }
+    true
+}

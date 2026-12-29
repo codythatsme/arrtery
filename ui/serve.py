@@ -9,6 +9,7 @@ the middle of the app the first time, as a busy machine or a bad network does. I
 """
 import argparse
 import datetime
+import hashlib
 import http.server
 import json
 import mimetypes
@@ -56,6 +57,7 @@ class MockServer:
     def __init__(self, fresh):
         self.setup = "owner" if fresh else "done"
         self.signed_in = not fresh
+        self.checked = {}
         self.connected = [] if fresh else example("connections.json")["connections"]
         self.folders = example("folders.empty.json" if fresh else "folders.json")
         self.made = {}      # folders that somebody made here, by the one they are in
@@ -176,7 +178,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def json(self, value, status=200):
-        self.send(status, json.dumps(value).encode(), Cache_Control="no-store")
+        body = json.dumps(value).encode()
+        self.send(status, body, Cache_Control="no-store", X_Arrtery_Revision=hashlib.sha256(body).hexdigest())
 
     def refuse(self, status, code, said, field=None):
         self.json({"error": {"code": code, "said": said, "field": field}}, status)
@@ -292,6 +295,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({"name": ask["name"]})
         if not w.signed_in:
             return self.refuse(401, "signed_out", "Not signed in")
+        if bits == ["reviews"]:
+            effects, review = [], None
+            op, data = ask["operation"], ask["input"] or {}
+            if op == "DELETE tags/:id":
+                effects.append({"kind": "remove_tag", "tag": ask["target"]})
+            if op == "POST setup/import":
+                effects.append({"kind": "import", "apps": len(data["choices"]), "dry_run": True})
+            if op == "PUT dry-run" and not data.get("only"):
+                effects.append({"kind": "resume", "said": "File changes and downloads can start immediately."})
+            if op == "PUT owner" or (op == "POST keys" and not data.get("read_only")) or effects:
+                review = example("review.json")["review"]
+            return self.json({"effects": effects, "review": review, "changes": [], "deferred": []})
         if bits == ["dry-run"]:
             if way == "PUT":
                 w.dry = example("dry-run.on.json" if ask["only"] else "dry-run.json")
@@ -582,7 +597,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if any("wrong" in str(v) for v in given.values()):
                 return self.json(example("try.failed.json"))
             part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
-            return self.json({"ok": True, "said": "Connected", "hints": [], "field": None, "list": None, "waits": None, "name": "Example Index" if part["role"] == "source" else None})
+            receipt = example("try.json")["test"]
+            w.checked[receipt["id"]] = ask
+            return self.json({"test": receipt, "ok": True, "said": "Connected", "hints": [], "field": None, "list": None, "waits": None, "name": "Example Index" if part["role"] == "source" else None})
         if bits == ["door"]:
             w.knocks = 0
             return self.json(example("door.json"))
@@ -596,6 +613,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command == "DELETE":
             w.connected = [c for c in w.connected if str(c["id"]) != bits[0]]
             return self.json({})
+        tested = w.checked.pop(ask.get("test"), None)
+        if not tested or (bits and str(tested.get("id")) != bits[0]):
+            return self.refuse(410, "gone", "Test the connection again.")
+        ask = {**tested, **ask}
         was = next((c for c in w.connected if bits and str(c["id"]) == bits[0]), None)
         part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
         secret = {s["key"] for s in part["settings"] if s["input"] == "secret"}

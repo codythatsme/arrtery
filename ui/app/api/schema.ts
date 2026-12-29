@@ -224,7 +224,17 @@ export const OnList = z.object({
 })
 export type OnList = z.infer<typeof OnList>
 
+export const Receipt = z.object({ id: z.string().min(1), expires_in_s: z.number().int().positive() })
+export const Impact = z.object({
+  changes: z.array(z.object({ path: z.string(), before: z.unknown(), after: z.unknown() })),
+  effects: z.array(z.object({ kind: z.string() }).catchall(z.unknown())),
+  deferred: z.array(z.string()),
+  review: Receipt.nullable(),
+})
+export type Impact = z.infer<typeof Impact>
+
 export const Tried = z.object({
+  test: Receipt.nullable(),
   ok: z.boolean(),
   said: z.string(),
   hints: z.array(z.string()),

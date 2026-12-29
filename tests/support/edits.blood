@@ -1,0 +1,90 @@
+/// Browser-style fixture helpers. ask_with speaks raw HTTP for tests of the
+/// protocol itself, including missing, stale and cross-session decisions.
+namespace tests
+
+const FORM_HEADER: str = "X-Arrtery-Revision"
+const REVIEW_HEADER: str = "X-Arrtery-Review"
+
+struct Edit { operation: str = "", target: str = "", choice: str = "" }
+fn edit_at(method: str, path: str) -> Edit {
+    if method == "GET" || !path.starts_with("/api/") { return Edit {} }
+    let url = path[5..].clone().split("?")
+    let route = url[0].split("/")
+    for operation in OPERATIONS {
+        if !operation.starts_with("$method ") { continue }
+        let segments = operation.split(" ")[1].split("/")
+        if segments.len() != route.len() { continue }
+        let (matched, target) = (true, "")
+        for i in 0..route.len() {
+            if segments[i] == ":id" { std.enc.push_percent_decode_lossy(mut target,route[i]) }
+            else if segments[i] != route[i] { matched = false }
+        }
+        if !matched { continue }
+        let choice = if operation == "DELETE titles/:id" { "keep" } else if operation == "DELETE downloads/:id" { "next" } else { "" }
+        if choice != "" && url.len() > 1 {
+            for pair in url[1].split("&") {
+                let fields = pair.split("=")
+                if fields.len() == 2 && (fields[0] is "files" | "then") { choice = fields[1].clone() }
+            }
+        }
+        return Edit { operation:operation.clone(), target, choice }
+    }
+    Edit {}
+}
+
+fn Json.only_fields(input: Json, keys: [str]) -> Json {
+    let (named,values): (Vec<str>, Vec<Json>) = ([],[])
+    for k in keys {
+        if input.find(k) is .Some(x) { named.push(k.clone()); values.push(x.clone()) }
+    }
+    .Object { names:named, of:values }
+}
+
+fn public_review(edit: Edit, input: Json) -> Json needs { Effects } {
+    if edit.operation == "PUT owner" { return input.only_fields(["end_keys"]) }
+    if edit.operation == "POST questions/:id" && input.has("password") { return json("{password:true}") }
+    if edit.operation == "POST setup/import" && input.find("choices") is .Some(.List { of:choices }) {
+        let items: Vec<str> = []
+        for c in choices {
+            let links: Vec<str> = []
+            if c.find("links") is .Some(.List { of:all }) {
+                for l in all { links.push(l.with("{key:${l.has("key") && l.is("key")}}").encode()) }
+            }
+            items.push(c.with("{links:[${std.text.join(links,",")}]}").encode())
+        }
+        return json("{action:apply,choices:[${std.text.join(items,",")}]}")
+    }
+    input.clone()
+}
+
+fn Client.prepare(c: Client, edit: Edit, body: Vec<u8>) -> Vec<(str,str)> needs { Effects } {
+    let headers: Vec<(str,str)> = []
+    let form = editable_form(edit.operation)
+    if form != "" {
+        let key = form.replace(":id",edit.target)
+        let shown = c.ask_with("GET","/api/$key",[],[])
+        let revision = shown.header(FORM_HEADER)
+        if revision != "" { headers.push((FORM_HEADER,revision)) }
+    }
+    if !can_preview(edit.operation) || body.len() > 65_536 { return headers }
+    let input = if body.is_empty() { Json.Null } else { json(std.text.from_utf8_lossy(body)) }
+    if edit.operation == "POST setup/import" && input.find("action") != .Some(Json.Text { said:"apply" }) { return headers }
+    let request = "{operation:${quoted(edit.operation)}, target:${quoted(edit.target)}, choice:${quoted(edit.choice)}, input:${public_review(edit,input).encode()}}"
+    let report = c.ask_with("POST","/api/reviews",bytes_of(request),headers)
+    if report.status == 200 && report.json().has("review/id") {
+        headers.push((REVIEW_HEADER,report.json().text("review/id")))
+    }
+    headers
+}
+
+fn Client.save_connection(c: Client, edit: Edit, method: str, path: str, input: Json) -> Answer needs { Effects } {
+    let testing = input.only_fields(["part","settings","ticket","id"])
+    if edit.target != "" { testing = testing.with("{id:${edit.target}}") }
+    let tried = c.ask("POST","/api/connections/try",testing.encode())
+    if tried.status != 200 || !tried.json().has("test/id") { return tried }
+    let data = tried.json()
+    let save = input.only_fields(["begin","name"]).with("{test:${quoted(data.text("test/id"))}}")
+    if !save.has("begin") && edit.target == "" && data.has("list/ask") && data.is("list/ask") { save = save.with("{begin:usual}") }
+    let body = bytes_of(save.encode())
+    c.ask_with(method,path,body,c.prepare(edit,body))
+}

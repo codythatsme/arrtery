@@ -30,7 +30,7 @@ fn sign_in_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
 /// `.None`: that address is not one of ours.
-fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: HashCost) -> Option<http.Response> needs { native.Db, DryRun, Now, ChangeFeed, Pages, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } {
+fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: HashCost) -> Option<http.Response> needs { native.Db, DryRun, Now, ChangeFeed, Edits, Pages, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } {
     match route {
         MAKE_OWNER => return .Some(make_owner(req, cost)?)
         SIGN_IN => return .Some(sign_in(req, cost)?)
@@ -261,9 +261,10 @@ fn signed_in(req: http.Request, name: str) -> http.Response needs { native.Db, N
     r
 }
 
-pub fn sign_out(caller: Caller) -> http.Response needs { native.Db, Pages } fails { native.DbError } {
+pub fn sign_out(caller: Caller) -> http.Response needs { native.Db, Edits, Pages } fails { native.DbError } {
     if caller.session is .Some(id) {
         store.end_session(id)?
+        Edits.clear(caller.who)
         Pages.leave(caller.who)
     }
     let r = answer(Nothing {})
@@ -281,7 +282,7 @@ pub fn owner() -> http.Response needs { native.Db } fails { native.DbError } {
 
 /// Another password. Everybody who came in with the old one has to come in again, except whoever changed it. A key was
 /// not made with a password, so it stays unless they say otherwise, and they are told how many there are.
-pub fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> http.Response needs { native.Db, Now, LoginLimits, Pages, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
+pub fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> http.Response needs { native.Db, Now, LoginLimits, Edits, Pages, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
     let b = body_of<OtherPassword>(req)?
     let .Some(session) = caller.session else { fail ApiError { status: 403, code: "not_with_a_key", said: "API keys cannot change the password" } }
     let .Some(owner) = store.owner()? else { fail bad("", "Not set up yet") }
@@ -296,10 +297,10 @@ pub fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> htt
     let why = weak(b.new, owner.name)
     if !why.is_empty() { fail ApiError { status: 422, code: "weak_password", said: why, field: "new" } }
     store.set_password(hash_password(b.new, random_bytes(16)?, cost))?
-    for id in store.end_other_sessions(session)? { Pages.leave("session $id") }
+    for id in store.end_other_sessions(session)? { Edits.clear("session $id"); Pages.leave("session $id") }
     let keys = store.keys()?
     if b.end_keys == .Some(true) {
-        for k in keys { if store.drop_key(k.id)? { Pages.leave("key ${k.id}") } }
+        for k in keys { if store.drop_key(k.id)? { Edits.clear("key ${k.id}"); Pages.leave("key ${k.id}") } }
         keys = []
         ChangeFeed.changed(["keys"])
     }
@@ -353,9 +354,10 @@ pub fn make_key(req: http.Request) -> http.Response needs { native.Db, Now, Chan
     ChangeFeed.changed(["keys"])
     answer(NewKey { id, name, key: "$KEY_FRONT$id-$secret" })
 }
-pub fn drop_key(req: http.Request) -> http.Response needs { native.Db, Pages, ChangeFeed } fails { native.DbError, ApiError } {
+pub fn drop_key(req: http.Request) -> http.Response needs { native.Db, Edits, Pages, ChangeFeed } fails { native.DbError, ApiError } {
     let id = number_in(req)?.to_i64()
     if !store.drop_key(id)? { fail ApiError { status: 404, code: "nothing", said: "No such key" } }
+    Edits.clear("key $id")
     Pages.leave("key $id")
     ChangeFeed.changed(["keys"])
     answer(Nothing {})

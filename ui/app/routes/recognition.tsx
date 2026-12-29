@@ -1,3 +1,4 @@
+import { ReviewButton } from '../features/reviews'
 import { createFileRoute } from '@tanstack/react-router'
 import { useRead, useWrite } from '../api/client'
 import type { Unclear } from '../api/schema'
@@ -16,7 +17,6 @@ import {
   Notice,
   ErrorNote,
   Empty,
-  Confirm,
   Modal,
   Poster,
   Grow,
@@ -120,16 +120,16 @@ function Identify({ u }: { u: Unclear }) {
             <SearchTitles local={false} kind={u.kind} choose={(g) => choice.mutate(g)} />
             <ErrorNote error={choice.error} />
           </Modal>
-          <Confirm
+          <ReviewButton
             label="Ignore"
             detail="Stop trying to identify this item."
-            run={() => choice.mutateAsync({ never: true })}
+            run={(prompt) => choice.mutateAsync({ never: true }, prompt)}
           />
           {u.folder && (
-            <Confirm
+            <ReviewButton
               label="Ignore folder"
               detail={'Stop checking everything in ' + u.folder + ', including future files.'}
-              run={() => choice.mutateAsync({ never: true, folder: true })}
+              run={(prompt) => choice.mutateAsync({ never: true, folder: true }, prompt)}
             />
           )}
         </Row>
