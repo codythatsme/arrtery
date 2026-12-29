@@ -1,23 +1,24 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Link, Page, Grid, Panel, Stack, Text, Muted, Row } from '../design'
+import { Link, Page, Grid, Section, Row, Grow } from '../design'
+import { ChevronRight } from '../design/icons'
 import { settings } from '../features/settings'
 export const Route = createFileRoute('/settings/')({ component: Settings })
 function Settings() {
   return (
     <Page title="Settings">
-      <Grid kind="tiles">
-        {settings.map(([section, label, Icon, , hint]) => (
-          <Link key={section} to="/settings/$section" params={{ section }}>
-            <Panel>
-              <Stack gap="sm">
-                <Row>
+      <Grid kind="settings">
+        {Object.entries(settings).map(([group, entries]) => (
+          <Section key={group} title={group}>
+            {entries.map(([section, label, Icon]) => (
+              <Link key={section} to="/settings/$section" params={{ section }}>
+                <Row nowrap>
                   <Icon />
-                  <Text strong>{label}</Text>
+                  <Grow>{label}</Grow>
+                  <ChevronRight />
                 </Row>
-                <Muted>{hint}</Muted>
-              </Stack>
-            </Panel>
-          </Link>
+              </Link>
+            ))}
+          </Section>
         ))}
       </Grid>
     </Page>
