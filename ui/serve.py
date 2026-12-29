@@ -299,7 +299,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             effects, review = [], None
             op, data = ask["operation"], ask["input"] or {}
             if op == "DELETE tags/:id":
-                effects.append({"kind": "remove_tag", "tag": ask["target"]})
+                tag = int(ask["target"])
+                ids = [title for title, assigned in w.assigned.items() if tag in assigned]
+                effects.append({"kind": "remove_tag", "id": tag, "name": w.tags[tag], "titles": len(ids), "affected_titles": ids})
+                effects.append({"kind": "keep", "said": "Keep the titles and their media files."})
+            if op == "PUT quality" and self.headers.get("X-Arrtery-Revision") != hashlib.sha256(json.dumps(w.quality).encode()).hexdigest():
+                return self.refuse(409, "changed", "This changed while you were editing. Read it again before saving.")
+            if op == "POST setup/step" and data.get("at") == "done" and w.setup != "done":
+                effects.append({"kind": "close_imports", "said": "Finishing setup permanently closes imports."})
             if op == "POST setup/import":
                 effects.append({"kind": "import", "apps": len(data["choices"]), "dry_run": True})
             if op == "PUT dry-run" and not data.get("only"):

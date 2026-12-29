@@ -98,8 +98,10 @@ async function request(
   const stamp = response.headers.get('X-Arrtery-Revision')
   if (stamp && result.data && typeof result.data === 'object') {
     revisions.set(result.data, stamp)
-    if ('connections' in result.data && Array.isArray(result.data.connections))
-      for (const row of result.data.connections) revisions.set(row, stamp)
+    for (const key of ['connections', 'tags'] as const) {
+      const rows = (result.data as Record<string, unknown>)[key]
+      if (Array.isArray(rows)) for (const row of rows) revisions.set(row, stamp)
+    }
   }
   return result.data
 }
@@ -219,8 +221,52 @@ export function useWrite<K extends Write>(
   )
 }
 
-// A controlled edit with local field state keeps its initial revision until
-// this editor itself saves. The user can reload a conflicted draft explicitly.
+// An untouched form displays the latest query. The first edit pins the fields
+// and their shared revision together until the user saves or discards them.
+type SettingsEdit =
+  'PUT folders' | 'PUT quality' | 'PUT languages' | 'PUT advanced' | 'PUT address' | 'PUT backups'
+export function useSettingsDraft<K extends SettingsEdit, V extends object>(
+  shown: Result<K>,
+  key: K,
+  fields: V,
+  next?: () => void,
+) {
+  const client = useQueryClient()
+  const [draft, set] = useState<{ fields: V; stamp: string | undefined }>()
+  const stamp = draft?.stamp ?? revision(shown)
+  const value = draft?.fields ?? fields
+  const save = useAction(
+    (body: Body<K>) => write(key, body, {}, undefined, stamp),
+    (result) => {
+      client.setQueryData<Result<K>>([forms[key], {}], () => result)
+      set((active) => (active === draft ? undefined : active))
+      next?.()
+    },
+  )
+  function change(update: Partial<V>) {
+    save.reset()
+    set((active) => ({ fields: { ...(active?.fields ?? value), ...update }, stamp: active?.stamp ?? stamp }))
+  }
+  const conflict = save.error instanceof ApiFailure && save.error.code === 'changed'
+  const stale = draft && stamp !== revision(shown) && !save.isPending
+  function discard() {
+    set(undefined)
+    save.reset()
+    void client.invalidateQueries({ queryKey: [forms[key], {}] })
+  }
+  return {
+    value,
+    change,
+    save: {
+      ...save,
+      isSuccess: !draft && save.isSuccess && revision(save.data) === revision(shown),
+      discard: conflict || stale ? discard : undefined,
+    },
+  }
+}
+
+// A modal editor is mounted for one draft. It must keep the opening revision
+// even if the page behind it receives a newer version.
 export function useDraft<K extends keyof typeof forms>(
   shown: object,
   key: K,
