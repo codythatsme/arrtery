@@ -63,6 +63,7 @@ const colors = [
   'rail',
   'surface',
   'soft',
+  'inset',
   'line',
   'secondary',
   'ink',
@@ -397,7 +398,7 @@ function Layers() {
                   <Disclosure title="Collection details" open>
                     <Muted>Created by Rowan · Private</Muted>
                   </Disclosure>
-                  <Disclosure title="Playback settings">
+                  <Disclosure title="Playback settings" icon={icons.Play} value="Release order">
                     <Text>Play titles in release order.</Text>
                   </Disclosure>
                 </Stack>,
