@@ -16,7 +16,7 @@ fn profile(v: f32) -> vec2f {
     }
     return vec2f(p.x,32.-p.y)/32.;
 }
-fn head() -> bool { return s.time>8.3; }
+
 fn carriage() -> f32 { return gate(1.598,2.67); }
 fn neck() -> f32 { return pulse(2.405,.337); }
 fn mercury(a: f32, v: f32) -> vec3f {
@@ -39,15 +39,14 @@ fn mercury(a: f32, v: f32) -> vec3f {
     var tilt = -.047*carriage()*sin(s.time*5.49);
     x *= 1.+.059*press+.046*heartbeat;
     z *= 1.-.086*press-.068*heartbeat;
-    if head() {
-        x = p.x*cos(a);
-        y = p.x*sin(a)*.81;
-        z = p.y;
-        yaw = .085*s.pointer.x;
-        tilt = .42*(settle(8.94,9.535)-1.);
-    }
+    let pose = titlePose();
+    x = mix(x,p.x*cos(a),pose);
+    y = mix(y,p.x*sin(a)*.81,pose);
+    z = mix(z,p.y,pose);
+    yaw = mix(yaw,.085*s.pointer.x,pose);
+    tilt = mix(tilt,.42*(settle(8.94,9.535)-1.),pose);
     let roll = rotate(tilt)*vec2f(x,z);
-    let rock = rotate(.031*press-.07*s.pointer.y*(1.-gate(0.,1.78)))*vec2f(y,roll.y);
+    let rock = rotate((.031*press-.07*s.pointer.y*(1.-gate(0.,1.78)))*(1.-pose))*vec2f(y,roll.y);
     return vec3f(rotate(yaw)*vec2f(roll.x,rock.x),rock.y);
 }
 
@@ -66,7 +65,7 @@ struct Surface {
     let du = mercury(a+.012,clamp(v,.001,.999))-mercury(a-.012,clamp(v,.001,.999));
     let dv = mercury(a,v+.002)-mercury(a,v-.002);
     let n = normalize(cross(dv,du));
-    let closing = head();
+    let closing = s.titleTime>8.3;
     let angle = select(.039+1.215*gate(2.21,3.74),.039,closing);
     let along = vec3f(0.,-cos(angle),sin(angle));
     let origin = vec3f(0.,0.,.276*neck());
@@ -79,8 +78,8 @@ struct Surface {
     var center = centerAt(s.time);
     if closing {
         let scale = mix(.56,1.,settle(8.93,9.73))*titleSize();
-        size = scale*.415;
-        center = s.size*.5-vec2f(0.,1.046*scale*settle(8.94,9.535));
+        size = mix(size,scale*.415,titlePose());
+        center = mix(center,s.size*.5-vec2f(0.,1.046*scale*settle(8.94,9.535)),titlePose());
     }
     let xy = ((center/s.size*2.-1.)*w+local*(2.*size)/s.size)*vec2f(1.,-1.);
     return Surface(vec4f(xy,(.14-.07*z)*w,w),p,n,eye-p,local/w);
@@ -161,32 +160,35 @@ fn emblem(q: vec2f) -> f32 {
     col += vec3f(.62,.001,.021)*exp(-sq((d+.005)/.017)) + vec3f(.5,.37,.36)*exp(-sq(d/.005));
     col += vec3f(.56,.13,.155)*back*pulse(1.44,.173);
 
-    if head() {
+    let pose = titlePose();
+    if pose>0. {
         let distance = length(vec2f(p.x,p.z+.21))/.725;
         let ruby = exp(-sq((distance-.702)/.18));
         let cap = exp(-sq(length(vec2f(p.x*1.4,p.z-.52))/.16));
         let shine = exp(-sq((p.z-.243+.95*p.x*p.x)/.087))*exp(-sq(p.x/.465));
         let glow = vec3f(1.,.039,.171)*ruby*.41 + vec3f(1.,.177,.24)*(cap*.62+shine*.58);
-        col = col*(.41+.42*distance) + glow;
+        // Drain the ruby coating along the same meniscus that fills it.
+        let liquid = smoothstep(-.035,.035,1.35*pose-.1-film);
+        col = mix(col,red*(.41+.42*distance)+glow,liquid);
     }
 
-    let shrink = select(gate(1.587,2.061),0.,head());
-    let scale = max(.0001,(1.-.142*pulse(.139,.093))*(1.-shrink)*1.107);
-    let spin = select(.046*sin(s.time*3.54)+(.046*sin(s.idle*.81)+.13*s.pointer.x)*(1.-gate(.15,2.3)),.085*s.pointer.x,head());
-    let turn = select(0.,.42*(settle(8.94,9.535)-1.),head());
+    let shrink = gate(1.587,2.061)*(1.-pose);
+    let scale = max(.0001,(1.-.142*pulse(.139,.093)*(1.-pose))*(1.-shrink)*1.107);
+    let spin = mix(.046*sin(s.time*3.54)+(.046*sin(s.idle*.81)+.13*s.pointer.x)*(1.-gate(.15,2.3)),.085*s.pointer.x,pose);
+    let turn = .42*(settle(8.94,9.535)-1.)*pose;
     let q = (rotate(turn)*in.local-vec2f(.607*sin(spin),.225+.18*shrink))/scale;
     let edge = emblem(q);
     let width = max(.002,fwidth(edge)*.58);
     if shrink<.995 {
         let bevel = .44+.54*pow(.5+.5*cos(4.*atan2(q.y,q.x)-.9+s.pointer.x),2.);
         col *= .12+.88*smoothstep(.038,.077,edge);
-        let border = select(.025,.004,head());
+        let border = mix(.025,.004,pose);
         col = mix(col,vec3f(bevel),1.-smoothstep(border-width,border+width,edge));
         col = mix(col,vec3f(.064,.078,.099),1.-smoothstep(border*.55-width,border*.55+width,edge));
         col = mix(col,vec3f(1.035,1.031,1.019),1.-smoothstep(-width,width,edge));
     }
-    if head() {
-        let opacity = settle(8.93,9.73);
+    if pose>0. {
+        let opacity = mix(1.,settle(8.93,9.73),pose);
         return vec4f(col*opacity,opacity);
     }
     return vec4f(col,1.);
