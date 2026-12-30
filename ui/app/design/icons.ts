@@ -1,9 +1,11 @@
 export {
+  ArrowRight,
   ArrowUp,
   Ban,
   Cable,
   CalendarDays,
   Check,
+  CircleCheck,
   ChevronRight,
   Clock,
   Download,
