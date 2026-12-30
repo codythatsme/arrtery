@@ -302,6 +302,8 @@ pub fn vanished(root: str) -> Vec<core.File> needs { native.Db } fails { native.
 
 @derive(sql.Row) struct VideoRow { unmatched_folder: u64, root: str, path: str, bytes: u64, stamp: str }
 @derive(sql.Row) struct SeenRow { path: str, bytes: u64 }
+@derive(sql.Row) struct StoredEntry { path: str, bytes: u64, stamp: str }
+fn StoredEntry.entry(e: StoredEntry) -> core.Entry { core.Entry { path: e.path.clone(), bytes: e.bytes, stamp: e.stamp.clone() } }
 @derive(sql.Row) struct GoneRow { path: str, unmatched_folder: u64, since: u64, looks: u32 }
 
 /// Puts videos that no file explains with the others of their folder. Those that are not there any more are laid aside
@@ -514,9 +516,9 @@ pub fn GuessDoc.name(g: GuessDoc, kind: arrtery.Kind) -> arrtery.Name { arrtery.
 fn unmatched_folders_where(mut tx: native.Tx, cond: sql.Query) -> Vec<UnmatchedFolder> needs { native.Db } fails { native.DbError } {
     let out: Vec<UnmatchedFolder> = []
     for r in tx.rows<UnmatchedFolderRow>(sql"SELECT id, root, folder, name, tries, title, asked, said, guesses, told, isnt FROM unmatched_folder WHERE $cond")? {
-        let videos = tx.rows<SeenRow>(sql"SELECT path, bytes FROM unmatched_folder_file WHERE unmatched_folder = ${r.id} ORDER BY path")?
+        let videos = tx.rows<StoredEntry>(sql"SELECT path, bytes, stamp FROM unmatched_folder_file WHERE unmatched_folder = ${r.id} ORDER BY path")?
         out.push(UnmatchedFolder {
-            id: r.id, root: r.root.clone(), folder: r.folder.clone(), name: r.name.clone(), videos: videos.map({ v => core.Entry { path: v.path.clone(), bytes: v.bytes } }), tries: r.tries,
+            id: r.id, root: r.root.clone(), folder: r.folder.clone(), name: r.name.clone(), videos: videos.map({ v => v.entry() }), tries: r.tries,
             title: if r.title is .Some(n) { .Some(core.TitleId { n }) } else { .None }, asked: r.asked, said: r.said.clone(), guesses: doc_of<Vec<GuessDoc>>(r.guesses, "what a folder could be")?,
             told: if r.told == "" { .None } else { .Some(doc_of<GuessDoc>(r.told, "what a folder is")?) }, isnt: pairs_of(doc_of<Vec<PairDoc>>(r.isnt, "what a folder is not")?),
         })
