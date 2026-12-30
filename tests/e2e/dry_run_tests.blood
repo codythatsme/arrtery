@@ -120,6 +120,8 @@ test "the saved switch protects the library from startup" { provide { TestEnv.Se
     assert get("/api/state").is("dry_run")
     connect_everything()
     let _ = settled()
+    // A new subtitle estimate invalidates the review for turning off dry run.
+    let _ = eventually("the subtitle estimate to be ready", 90) { => subtitle_estimate_ready() }
     assert Server.changed().is_empty() && acted(0).is_empty()
     let _ = only_looks(false)
     Server.restart_gently()
@@ -291,10 +293,9 @@ fn texts_beside(copperwing: bool) -> Vec<str> needs { Effects } {
     for top in [films(), tv()] { for p in on_disk(top) { if p.ends_with(".srt") && p.contains("Copperwing") == copperwing { out.push(p.clone()) } } }
     out
 }
-/// The switch, once it has looked into every video and OpenSubtitles has said how many files it gives in a day.
-fn looked_into_all() -> Json needs { Effects } {
-    let s = get("/api/dry-run")
-    if s.text("begins").contains("(daily limit ") && s.text("begins").ends_with(")") { s } else { .Null }
+fn subtitle_estimate_ready() -> bool needs { Effects } {
+    let outlook = get("/api/languages/outlook")
+    outlook.num("unseen") == 0 && outlook.is("per_day")
 }
 /// Nothing was asked for, so subtitles are all that begins. Whoever does not want them for years of videos says so there.
 test "what is here gets subtitles only when somebody has read that" { provide { TestEnv.Set } {
@@ -304,8 +305,9 @@ test "what is here gets subtitles only when somebody has read that" { provide { 
     let _ = put("/api/advanced", "{avoid: [], prefer: [], most_gb_per_hour: null, replace_by_itself: false}")
     let _ = settled()
     let had = texts_beside(false)
-    let looking = eventually("every video to be looked into", 90) { => looked_into_all() }
-    must_read(looking.text("begins"), "# subtitle files, about *")
+    let _ = eventually("the subtitle estimate to be ready", 90) { => subtitle_estimate_ready() }
+    let looking = get("/api/dry-run")
+    must_read(looking.text("begins"), "# subtitle files, about * (daily limit #)")
     assert looking.text("subtitles") == "true"
     assert put("/api/dry-run", "{only: false, only_new: true}").whole() == json(NOTHING_BEGINS).whole()
     assert get("/api/languages").text("only_new") == "true"

@@ -96,20 +96,21 @@ test "without a folder of its own it works out of sight beside the films" { prov
 
 /// As nearly everybody has it: nobody on the way reads what is fetched, or the password.
 test "a film comes over an encrypted line and no stranger is believed" { provide { TestEnv.Set } {
-    fetching_by_itself(2)
+    // A saved downloader would sign in for its own checks during the certificate test.
+    Usenet.is("own")
+    fetching_with(Household { seconds: 2, grabbers: "" })
     let paper = mock_set("news", "{paper: 1}").text("paper")
     let secret = "{plain: 'false', port: '${news_server("news").text("tls_port")}'}"
     // Whoever it is that answers there, nobody vouches for them. It is said as such, and the password stays here.
-    let before = last_asked()
     let t = news_tried(secret, "")
     assert t.show("ok | field") == "false | address"
-    assert asked_since("news", "", before).len() == 0
+    assert asked("news", "").is_empty()
     Server.env("ARRTERY_TEST_CERTIFICATE", paper)
     Server.restart()
-    news_servers(secret, "")
+    let _ = connect("sabnzbd", secret)
     let _ = mock_set("news", "{hang_up: 1}")
     let _ = ready(ask_for("copperwing"), "")
-    assert asked_since("news", "", before).len() > 0
+    assert articles_out() > 0
     assert "${uploads_blamed()}" == "[]"
 } }
 

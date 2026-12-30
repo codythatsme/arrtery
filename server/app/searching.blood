@@ -215,7 +215,7 @@ fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, al
         store.keep_search_records(turns_after(f, mine.units(), o.placed.left))?
         if !o.would.is_empty() {
             for d in o.would { log_download(f, d, ab.names)? }
-            store.keep_search_records(would_search_records(f, o.would, ab.names, now))?
+            if !store.keep_dry_run(f.title.id, b.choice, would_search_records(f, o.would, ab.names, now))? { return DueSearches { next: now } }
             tell_would(f.title.id, ab)?
             mine = mine.among(mine.units().filter({ u => !o.would.any({ d => d.units.contains(u) }) }))
         }
@@ -549,8 +549,10 @@ fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnecti
         search_records.push(h)
     }
     for d in o.would { log_download(f, d, ab.names)? }
-    if DryRun.only() { log_search(f, q, open, o.candidates.len(), silent) }
-    store.keep_search_records(search_records)?
+    if DryRun.only() {
+        log_search(f, q, open, o.candidates.len(), silent)
+        if !store.keep_dry_run(q.title, b.choice, search_records)? { return true }
+    } else { store.keep_search_records(search_records)? }
     if !o.would.is_empty() { tell_would(q.title, ab)? }
     ask_about(f, o, open, now)?
     improve(f, ab, all, now)?

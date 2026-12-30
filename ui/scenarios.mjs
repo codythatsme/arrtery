@@ -179,8 +179,13 @@ export const scenarios = {
     const { home, services } = await told(mock)
     await p.loc('button', 'Press play').waitFor()
     await p.shoot('first-run-introduction')
+    // Hold the intro in its idle state so a slow tap cannot race the end of playback.
+    await p.page.clock.pauseAt((await p.page.evaluate(() => Date.now())) + 3000)
     await p.loc('button', 'Press play').tap()
+    await p.page.clock.fastForward(2000)
+    await p.page.locator('.intro-stage[data-phase="running"][data-idle]').waitFor()
     await p.loc('button', 'Skip').tap()
+    await p.page.clock.resume()
     await p.loc('dialog', 'Welcome to arrtery').waitFor({ state: 'hidden' })
     await p.shoot('first-run-welcome')
     await p.create()

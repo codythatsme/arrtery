@@ -15,7 +15,7 @@ pub fn is_listed(title: core.TitleId) -> bool needs { native.Db } fails { native
 pub fn give_title(id: u64, title: core.TitleId, heard: AnswerSoFar = AnswerSoFar {}) -> bool needs { native.Db } fails { native.DbError } { native.run(sql"UPDATE unmatched_folder SET title = ${title.n}, guesses = '[]' WHERE id = $id AND ${is_as_it_was(heard)}")?.changed > 0 }
 /// Videos that are known to be of this title, and are none of its files yet.
 pub fn videos_waiting(title: core.TitleId) -> Vec<core.Entry> needs { native.Db } fails { native.DbError } {
-    native.rows<SeenRow>(sql"SELECT f.path, f.bytes FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.title = ${title.n} AND n.left IS NULL ORDER BY f.path")?.map({ v => core.Entry { path: v.path.clone(), bytes: v.bytes } })
+    native.rows<StoredEntry>(sql"SELECT f.path, f.bytes, f.stamp FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.title = ${title.n} AND n.left IS NULL ORDER BY f.path")?.map({ v => v.entry() })
 }
 
 /// A video that no list has, with what its name says of it.

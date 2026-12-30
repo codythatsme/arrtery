@@ -170,6 +170,10 @@ export function useRead<K extends Read>(key: K, params?: Values, enabled = true)
     queryKey: [key, params ?? {}],
     queryFn: ({ signal }) => get(key, params, signal),
     enabled,
+    // A search can finish while its first reply is in flight. TanStack shares
+    // that request with the change event, so check again until we have an answer.
+    refetchInterval: ({ state: { data, status } }) =>
+      status === 'success' && data && 'looking' in data && data.looking ? 2000 : false,
   })
 }
 // Keep live traffic to one page. Older cursors remain fixed while an owner inspects a trace.

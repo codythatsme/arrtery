@@ -43,6 +43,24 @@ test "a file is private, kept in WAL and flushed right" {
     }
 }
 
+test "an inactive rollback journal and its database are left alone" {
+    provide { std.sys.Host, C } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let path = "${temp.path()}/a.db"
+        provide { Db.Open(path, .{}) } {
+            films()?
+            let _ = run(sql"PRAGMA journal_mode = DELETE")?
+        }
+        let before = std.sys.Fs.read(path)?
+        let empty = Vec.filled(512, 0u8)
+        std.sys.Fs.write("$path-journal", empty)?
+        recover_journal(path)?
+        assert std.sys.Fs.read(path)? == before
+        assert std.sys.Fs.read("$path-journal")? == empty
+    }
+}
+
 test "what cannot be opened says why" {
     provide { std.sys.Host, C } {
         let temp = folder()?

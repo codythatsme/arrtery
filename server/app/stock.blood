@@ -62,12 +62,14 @@ pub fn keep_stock(id: str) needs { Stocking } {
                 let _ = try scan_event(id, .ScanFailed, trace, .Some((std.sys.Clock.now() - start) / 1_000_000))
                 fail problem
             } }
+            if whole {
+                let finished = Now.running()
+                FolderChecks.swept(id)
+                last = .Some((r.path.clone(), finished))
+                rested = finished + std.num.min((finished - began) * 3, 1_800)
+                if !again { tries = 0 }
+            }
             if LibrarySignals.open() { scan_event(id, if whole { .ScanCompleted } else { .ScanFailed }, trace, .Some((std.sys.Clock.now() - start) / 1_000_000))? }
-            if !whole { continue }
-            FolderChecks.swept(id)
-            last = .Some((r.path.clone(), Now.running()))
-            rested = Now.running() + std.num.min((Now.running() - began) * 3, 1_800)
-            if !again { tries = 0 }
         } catch { native.DbError { said, .. } => {
             log_error("Scanning the ${what_is_in(id)} folder failed: $said")
             wait = 30_000

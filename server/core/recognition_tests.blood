@@ -150,6 +150,13 @@ test "subtitles of something else are not taken for a film with a short name" {
         ("Show/Show.S01E02.720p.HDTV-GRP.en.srt", "5?"), ("Show/Show.S01E02.en.hi.srt", "5"), ("Show/Subs/Show.S01E03/2_eng.srt", "6"), ("Show/Show.S01E021.srt", "-")
     ] { assert "$path: ${whose_are(films, path)}" == "$path: $whose" }
 }
+test "a shared subtitle suffix says the same thing in different folders but a guess is local" {
+    let films: Vec<File> = [a_file_at(1, "One/Up.mkv"), a_file_at(2, "Two/Up.mkv"), a_file_at(3, "Two/Other.mkv")]
+    let found = captions_beside(films, ["One/Up 2.en.srt", "Two/Up 2.en.srt", "One/Up.en.forced.sdh.srt", "Two/Other.en.forced.sdh.srt"])
+    assert found.len() == 3 && found[0].file.n == 1 && !found[0].sure
+    assert found[1].file.n == 1 && found[2].file.n == 3
+    for c in found[1..] { assert c.sure && c.language == "en" && c.foreign_only && c.for_sdh }
+}
 test "ten thousand films in one folder, each with subtitles, are no more work than in folders of their own" {
     let (films, texts): (Vec<File>, Vec<str>) = ([], [])
     for i in 0..10_000u64 {
@@ -158,7 +165,7 @@ test "ten thousand films in one folder, each with subtitles, are no more work th
     }
     let at = std.perf.now_ns()
     let found = captions_beside(films, texts)
-    assert found.len() == 10_000 && found.all({ c => c.sure }) && found[7].file.n == 8
+    assert found.len() == 10_000 && found.all({ c => c.sure && c.language == "en" }) && found[7].file.n == 8
     let video_groups = video_groups_of(.Film, films.map({ f => Entry { path: f.place.path.clone(), bytes: 1_000 } }))
     let ms = (std.perf.now_ns() - at) / 1_000_000
     // Each with all the others would be a hundred million comparisons, and minutes.

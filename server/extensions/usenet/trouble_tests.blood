@@ -26,7 +26,11 @@ layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Workspace needs 
     fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } { arrtery.Workspace.open(at, bytes)? }
     fn size(s: arrtery.OpenFile) -> u64 fails { arrtery.Problem } { arrtery.Workspace.size(s)? }
     fn rename(from: arrtery.WorkPath, to: arrtery.WorkPath) -> () fails { arrtery.Problem } {
-        board.with { mut b => { let _ = b.let_go(id) } }
+        board.with { mut b => {
+            let _ = b.let_go(id)
+            // Whoever asks again cannot reuse this drawer until the old write and its cleanup finish.
+            assert !b.comes(key_for(id))
+        } }
         arrtery.Workspace.rename(from, to)?
     }
     fn find(at: arrtery.WorkPath) -> Option<arrtery.OpenFile> fails { arrtery.Problem } { arrtery.Workspace.find(at)? }
@@ -46,11 +50,14 @@ fn write_down_while_let_go(board: std.sync.Mutex<Board>, id: str) needs { arrter
 fn happens(what: Mishap, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>) needs { std.sys.Clock } {
     match what {
         .Quota => {
-            // Thirty-three fit. In a minute some more may be fetched to find out, and not one after the other.
             wait_for_served(room, 34)
             std.sys.Clock.sleep(std.time.millis(60_000))
-            std.sync.Shared.with_mutex(room) { mut r => { r.asked = r.served.len() } }
+            let (served, distinct, connections) = std.sync.Shared.with_mutex(room) { mut r => (r.served.len(), r.given.len(), r.most) }
             std.sync.Shared.with_mutex(disk) { mut d => { d.quota = .None } }
+            // At most 33 articles fit. Each connection may have a full window on the way
+            // when the disk refuses a write. Until the quota lifts, none may be fetched twice.
+            assert served == distinct
+            assert served <= 33 + connections * MOST_AHEAD
         }
         .Full => {
             wait_for_served(room, 30)
@@ -68,6 +75,10 @@ fn happens(what: Mishap, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: 
 fn meanwhile(what: Mishap, quota: Option<u64>, looks: u64) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 20 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
     std.sync.Shared.with_mutex(disk) { mut d => { d.quota = quota } }
+    if what is .Quota {
+        // Slow first replies make the downloader ask further ahead on each connection.
+        std.sync.Shared.with_mutex(room) { mut r => { r.held = [("p.0.0@news.example", 450), ("p.0.2@news.example", 450), ("p.0.4@news.example", 450)] } }
+    }
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(300_000, 1))], 3_000, OLD) }
     let said = scope {
         let by = fork { happens(what, room, disk) }
@@ -87,10 +98,24 @@ fn wait_for_served(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, n: u64) need
         std.sys.Clock.sleep(std.time.millis(2))
     }
 }
+test "a free space check cannot clear a write failure that arrived during the check" {
+    let board = std.sync.Mutex.new(Board.of([somebody()]))
+    defer close_board(move board)
+    let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
+    defer std.sync.Shared.release_mutex(move disk)
+    provide { arrtery.Workspace.Mock(disk) } {
+        std.sync.Shared.with_mutex(disk) { mut d => { d.quota = .Some(100_000) } }
+        // The watcher started a routine check just before a download reported the quota.
+        board.with { mut b => b.in_trouble(arrtery.Problem { cause: .Storage, said: "Quota reached" }) }
+        assert !check_disk("c1", board, false)? && board.with({ mut b => b.storage.is_some() })
+        assert !check_disk("c1", board, true)? && board.with({ mut b => b.storage.is_some() })
+        std.sync.Shared.with_mutex(disk) { mut d => { d.quota = .None } }
+        assert check_disk("c1", board, true)? && board.with({ mut b => b.storage.is_none() })
+    }
+}
 test "a disk that takes only so much, and says that there is room, is not filled again and again for nothing" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
         let o = meanwhile(.Quota, .Some(100_000), 12_000)
-        assert "${o.asked} at the end of it, ${o.asked < 45}" == "${o.asked} at the end of it, true"
         assert "${o.said}: ${first_wrong(o.film, film(300_000, 1))}" == "done: nothing"
     } }
 }
@@ -164,6 +189,7 @@ test "what somebody lets go of leaves nothing behind, whenever that is" {
             defer close_board(move board)
             board.with { mut b => b.jobs.push(Job { key: 1, kept: Kept { id: "k2-2", title: "x", seq: 1 } }) }
             write_down_while_let_go(board, "k2-2")?
+            assert board.with({ mut b => b.comes(key_for("k2-2")) })
         } } catch { arrtery.Problem { said, .. } => trouble = said.clone() }
         let left = std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") }
         std.sync.Shared.release_mutex(move room)
