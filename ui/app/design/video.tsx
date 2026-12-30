@@ -68,6 +68,7 @@ function FileLocation({ path }: { path: string }) {
             type="button"
             aria-expanded={full}
             aria-label={label}
+            aria-description={full ? folder : undefined}
             title={label}
             onClick={() => expand(!full)}
           >

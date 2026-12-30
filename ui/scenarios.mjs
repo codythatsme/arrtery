@@ -256,6 +256,8 @@ export const scenarios = {
   'evening-choosing': async (p) => {
     await p.signIn()
     await p.add('Copperwing')
+    // The review names the download it will replace. Let the automatic choice start first.
+    await p.see('Downloading')
     await p.button('Choose release')
     await p.confirm('Download release', p.page.locator('.list > div').filter({ hasText: '720p' }).first())
     await p.see('Download requested.')
