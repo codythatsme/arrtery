@@ -29,7 +29,7 @@ def brotli(body: bytes) -> bytes:
 
 def made_from():
     files = [REPO / "LICENSE", REPO / "tools" / "licences.py", REPO / "tools" / "pins.py"]
-    files += [UI / n for n in ("package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "build.py")]
+    files += [UI / n for n in ("package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "build.py", "cli/shaders.ts")]
     files.extend((REPO / "assets").glob("icon*"))
     for folder in (UI / "app", UI / "web"):
         files.extend(p for p in folder.rglob("*") if p.is_file())
