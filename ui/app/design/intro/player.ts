@@ -1,15 +1,17 @@
 import { soundtrack } from './sound'
-import { album, textures, type Renderer } from './stage'
+import { album, frameBytes, lettering, textures, type Renderer } from './stage'
 import soundUrl from './media/exposure.mp3'
 
+const returnDuration = 1.2
+
 export type Playback = {
-  start: (muted: boolean) => void
-  mute: (value: boolean) => void
+  start: () => void
+  melt: (button: HTMLButtonElement, finish: () => void) => void
 }
 
 type Events = {
   ready: (playback: Playback) => void
-  silent: () => void
+  playing: () => void
   reveal: () => void
   unavailable: () => void
 }
@@ -39,7 +41,7 @@ export function mount(
   signal: AbortSignal,
 ) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  const frame = new Float32Array(12)
+  const frame = new Float32Array(frameBytes / Float32Array.BYTES_PER_ELEMENT)
   frame.set([album.columns, album.rows, album.count], 8)
   let animation = 0
   let start: number | undefined
@@ -54,15 +56,14 @@ export function mount(
     y = 0
   let timer = 0
   let complete = false
+  let replayFrom = 0
   let stage: Renderer | undefined
 
   function fail() {
     if (!signal.aborted) events.unavailable()
   }
   const timeout = window.setTimeout(fail, 10000)
-  const sound = soundtrack(soundUrl, signal, () => {
-    if (!signal.aborted) events.silent()
-  })
+  const sound = soundtrack(soundUrl, signal)
   signal.addEventListener('abort', () => {
     clearTimeout(timeout)
     clearTimeout(timer)
@@ -94,8 +95,8 @@ export function mount(
     const ready = performance.now()
     // The audio and all render passes use the same clock. Pausing in a
     // hidden tab never runs the animation ahead of its sound.
-    const elapsed = () =>
-      start === undefined ? 0 : Math.max(0, ((hidden || performance.now()) - start) / 1000)
+    const elapsed = () => (start === undefined ? 0 : ((hidden || performance.now()) - start) / 1000)
+    let pouring: { draw: ReturnType<Renderer['melt']>; start: number; finish: () => void } | undefined
     function schedule() {
       if (!animation && !hidden && !signal.aborted) animation = requestAnimationFrame(draw)
     }
@@ -120,12 +121,29 @@ export function mount(
       animation = 0
       if (signal.aborted || hidden) return
       const seconds = elapsed()
+      if (pouring) {
+        const progress = (seconds - pouring.start) / 1.65
+        if (progress >= 1) return pouring.finish()
+        // Keep the last frame and its lettering aligned, even on a resize.
+        frame[2] = progress
+        try {
+          pouring.draw(frame)
+        } catch {
+          return pouring.finish()
+        }
+        return schedule()
+      }
+      if (replayFrom && seconds >= 0) {
+        replayFrom = 0
+        title.style.opacity = '0'
+        events.playing()
+      }
       const idle = start === undefined
       const delta = last ? now - last : 16.67
       // Idle reflections can run at half rate. Once the button settles
       // the final composition holds until input or a resize.
       if (idle && last && delta < 30) return schedule()
-      if (!idle && !complete && last && delta > 28 && density > 0.58) {
+      if (!idle && !replayFrom && !complete && last && delta > 28 && density > 0.58) {
         if (++slow >= 5) {
           density *= 0.82
           slow = 0
@@ -138,23 +156,27 @@ export function mount(
       const pixels = scene.software ? 310000 : 3280000
       const ratio =
         Math.min(devicePixelRatio, 2, Math.sqrt(pixels / (w * h)), 4096 / Math.max(w, h)) *
-        (seconds > 8.93 ? 1 : density)
+        (seconds > 8.93 || replayFrom ? 1 : density)
       const width = Math.max(1, Math.round(w * ratio)),
         height = Math.max(1, Math.round(h * ratio))
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width
         canvas.height = height
       }
-      const time = Math.min(11.7, seconds)
+      const time = Math.min(11.7, Math.max(0, seconds))
       const dt = Math.min(64, Math.max(0, delta))
       const speed = reduced.matches ? 0 : 1 - Math.exp(-dt / 102)
       const dx = (pointerX - x) * speed,
         dy = (pointerY - y) * speed
       x += dx
       y += dy
-      const idleTime = reduced.matches ? 0 : ((start ?? now) - ready) / 1000
+      const idleTime = reduced.matches ? 0 : (Math.min(start ?? now, now) - ready) / 1000
       frame.set([width, height, time, idleTime, x, y, dx, dy])
+      // Keep the closing lights on their last frame while the opening
+      // scene and the very same drop move into place for another play.
       frame[11] = ratio
+      frame[12] = replayFrom || time
+      frame[13] = replayFrom ? 1 + seconds / returnDuration : 0
       const step = Math.floor((idleTime + time) * 60)
       const steps = Math.max(0, Math.min(3, step - previousStep))
       previousStep = step
@@ -202,15 +224,34 @@ export function mount(
     )
     draw(ready)
     events.ready({
-      start(muted) {
-        if (start !== undefined) return
-        start = performance.now()
-        sound.start(muted, elapsed)
-        last = 0
+      start() {
+        if (start !== undefined && !complete) return
+        replayFrom = complete && !reduced.matches ? frame[2]! : 0
+        complete = false
+        start = performance.now() + (replayFrom ? returnDuration * 1000 : 0)
+        void sound.start(elapsed)
+        if (!replayFrom) {
+          title.style.opacity = '0'
+          events.playing()
+        }
+        density = 1
+        slow = last = 0
         showControls()
         schedule()
       },
-      mute: sound.mute,
+      melt(button, finish) {
+        if (reduced.matches) return finish()
+        try {
+          const draw = scene.melt(lettering(canvas, title, button))
+          frame[2] = 0
+          draw(frame)
+          pouring = { draw, start: elapsed(), finish }
+          schedule()
+        } catch (error) {
+          console.warn('Could not draw the transition', error)
+          finish()
+        }
+      },
     })
   }
   void prepare().catch((error) => {

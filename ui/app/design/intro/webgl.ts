@@ -1,10 +1,10 @@
 import stages from './shaders/scene.wgsl?webgl'
-import { compose, gridSize, layers, type Renderer, type Textures } from './stage'
+import { compose, frameBytes, gridSize, layers, type Renderer, type Textures } from './stage'
 
 // Without an adapter, run the same shaders as WebGL 2 programs. Instead
 // of dispatching the water kernel, draw its grid into a second texture.
 export function webgl(canvas: HTMLCanvasElement, images: Textures, lost: () => void): Renderer | undefined {
-  const context = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false })
+  const context = canvas.getContext('webgl2', { antialias: false, depth: false })
   if (!context) return
   const gl = context
   const extension = gl.getExtension('WEBGL_debug_renderer_info')
@@ -98,8 +98,9 @@ export function webgl(canvas: HTMLCanvasElement, images: Textures, lost: () => v
         indices.set(id, buffer)
       }
     }
-    link('step', 'screen', 'wave')
-    link('post', 'glWindow', 'lens')
+    link('wave', 'screen', 'wave')
+    link('lens', 'glWindow', 'lens')
+    link('pour', 'glWindow', 'pour')
     for (const [id, program] of programs) {
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
         const errors = gl
@@ -109,8 +110,8 @@ export function webgl(canvas: HTMLCanvasElement, images: Textures, lost: () => v
         throw new Error(id + ' ' + gl.getProgramInfoLog(program) + ' ' + errors)
       }
       gl.useProgram(program)
-      const pair = layers[id] ?? { vertex: 'screen', fragment: id === 'step' ? 'wave' : 'lens' }
-      for (const stage of [pair.vertex, pair.fragment]) {
+      const layer = layers[id]
+      for (const stage of layer ? [layer.vertex, layer.fragment] : [id]) {
         for (const [name, binding] of stages[stage]!.images)
           gl.uniform1i(gl.getUniformLocation(program, name), binding)
       }
@@ -118,7 +119,7 @@ export function webgl(canvas: HTMLCanvasElement, images: Textures, lost: () => v
     const uniforms = gl.createBuffer()!
     cleanup.push(() => gl.deleteBuffer(uniforms))
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, uniforms)
-    gl.bufferData(gl.UNIFORM_BUFFER, 48, gl.DYNAMIC_DRAW)
+    gl.bufferData(gl.UNIFORM_BUFFER, frameBytes, gl.DYNAMIC_DRAW)
     const prints = upload(images.posters, true)
     const marks = upload(images.marks, false)
     const water = [target(gridSize, gridSize, false), target(gridSize, gridSize, false)]
@@ -134,6 +135,16 @@ export function webgl(canvas: HTMLCanvasElement, images: Textures, lost: () => v
     return {
       software,
       dispose,
+      melt(lettering) {
+        const ink = upload(lettering, false)
+        bind(2, view!.texture)
+        bind(4, ink)
+        gl.useProgram(programs.get('pour')!)
+        return (frame) => {
+          gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frame)
+          gl.drawArrays(gl.TRIANGLES, 0, 3)
+        }
+      },
       draw(frame, steps) {
         const t = frame[2]!
         if (!view || view.width !== canvas.width || view.height !== canvas.height) {
@@ -145,7 +156,7 @@ export function webgl(canvas: HTMLCanvasElement, images: Textures, lost: () => v
         gl.disable(gl.DEPTH_TEST)
         if (hdr && steps) {
           gl.viewport(0, 0, gridSize, gridSize)
-          gl.useProgram(programs.get('step')!)
+          gl.useProgram(programs.get('wave')!)
           for (let i = 0; i < steps; i++) {
             bind(3, water[front]!.texture)
             front = 1 - front
@@ -162,7 +173,7 @@ export function webgl(canvas: HTMLCanvasElement, images: Textures, lost: () => v
         bind(2, prints)
         bind(3, water[front]!.texture)
         bind(4, marks)
-        compose(t, (id) => {
+        compose(frame, (id) => {
           const layer = layers[id]!
           gl.useProgram(programs.get(id)!)
           gl.blendFunc(gl.ONE, layer.additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA)
@@ -184,7 +195,7 @@ export function webgl(canvas: HTMLCanvasElement, images: Textures, lost: () => v
         gl.bindFramebuffer(gl.FRAMEBUFFER, null)
         bind(2, view.texture)
         if (t <= 8.3) gl.generateMipmap(gl.TEXTURE_2D)
-        gl.useProgram(programs.get('post')!)
+        gl.useProgram(programs.get('lens')!)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
       },
     }
