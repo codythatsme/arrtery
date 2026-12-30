@@ -1,25 +1,22 @@
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react'
 
-// Keep the sheet above the on-screen keyboard in browsers that resize only
-// the visual viewport. The panel and its fields stay mounted across resizes.
-export function SheetGrip({
-  panel,
-  dismiss,
-}: {
-  panel: RefObject<HTMLDivElement | null>
-  dismiss: () => void
-}) {
-  const start = useRef<number | null>(null)
+// Browsers can shrink only the visual viewport when a keyboard opens.
+export function useVisibleViewport(panel: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const viewport = window.visualViewport
     const sheet = panel.current
     if (!viewport || !sheet) return
+    let height = viewport.height
     const adjust = () => {
       // Leave pinch zoom and panning to the browser.
       if (viewport.scale !== 1) return
       const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
       sheet.style.setProperty('--keyboard', bottom + 'px')
       sheet.style.setProperty('--visible-height', viewport.height + 'px')
+      const focused = document.activeElement
+      if (viewport.height < height && focused?.matches('input, textarea, select') && sheet.contains(focused))
+        focused.scrollIntoView({ block: 'center', inline: 'nearest' })
+      height = viewport.height
     }
     adjust()
     viewport.addEventListener('resize', adjust)
@@ -29,6 +26,17 @@ export function SheetGrip({
       viewport.removeEventListener('scroll', adjust)
     }
   }, [panel])
+}
+
+export function SheetGrip({
+  panel,
+  dismiss,
+}: {
+  panel: RefObject<HTMLDivElement | null>
+  dismiss: () => void
+}) {
+  const start = useRef<number | null>(null)
+  useVisibleViewport(panel)
 
   function finish(event: PointerEvent<HTMLDivElement>) {
     const sheet = panel.current

@@ -130,6 +130,13 @@ class MockServer:
             self.tags[number] = name
         return number
 
+    def connect(self, part, name, settings):
+        item = next(p for p in example("parts.json")["parts"] if p["id"] == part)
+        connection = dict(id=max([0] + [c["id"] for c in self.connected]) + 1, part=part, name=name or item["name"],
+                          role=item["role"], settings=settings, problem=None, hints=[], found={}, list=None)
+        self.connected.append(connection)
+        return connection
+
     def begin_day_one(self):
         """Everything in the folders is recognised, a few more each second."""
         self.day_one = time.monotonic()
@@ -342,9 +349,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if op == "PUT quality" and self.headers.get("X-Arrtery-Revision") != hashlib.sha256(json.dumps(w.quality).encode()).hexdigest():
                 return self.refuse(409, "changed", "This changed while you were editing. Read it again before saving.")
             if op == "POST setup/step" and data.get("at") == "done" and w.setup != "done":
+                changes.append({"path": "setup", "before": w.setup, "after": "done"})
                 effects.append({"kind": "close_imports", "said": "Finishing setup permanently closes imports."})
             if op == "POST setup/import":
-                effects.append({"kind": "import", "apps": len(data["choices"]), "dry_run": True})
+                for choice in data["choices"]:
+                    app = choice["ticket"]
+                    titles = [t for t in w.imports[app]["titles"] if t["root"] == choice["root"]]
+                    effects.append(dict(kind="import", app=app, dry_run=True, titles=len(titles),
+                                        local=choice["local"], root=choice["root"], blocks=choice["blocks"],
+                                        naming=choice["naming"], history=choice["history"], links=choice["links"],
+                                        paused_destinations=choice.get("notifications", []),
+                                        missing_releases=sum(t["missing"] for t in titles if t["id"] in choice["missing"]),
+                                        held=[t["id"] for t in titles if choice["quality"] and t["warnings"]
+                                              and t["id"] not in choice["relaxed"]]))
+                deferred.append("Check credentials, folder conflicts and local edits when applying. Dry run stays on.")
             if op == "PUT dry-run" and not data.get("only"):
                 effects.append({"kind": "resume", "said": "File changes and downloads can start immediately."})
             if op == "PUT owner" or (op == "POST keys" and not data.get("read_only")) or effects:
@@ -401,8 +419,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 w.imports.pop(ask.get("ticket"), None)
                 return self.json(dict(page, state="discarded"))
             for choice in ask["choices"]:
+                preview = w.imports[choice["ticket"]]
+                for selected in choice["links"]:
+                    link = preview["links"][selected["index"]]
+                    address = selected.get("address") or link["address"]
+                    w.connect(link["part"], link["name"], {"address": address, "key": {"set": True}})
                 if choice["naming"]:
-                    proposal = w.imports[choice["ticket"]]["naming"]
+                    proposal = preview["naming"]
                     for kind in ("series", "films"):
                         if proposal[kind]:
                             w.naming[kind] = proposal[kind]
@@ -501,9 +524,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             query = {"path": ask["path"]}
         if bits == ["browse"]:
             path = query.get("path") or "/"
-            made = [{"name": n, "path": f"{path}/{n}"} for n in sorted(w.made.get(path, []))]
+            made = [{"name": n, "path": str(pathlib.PurePosixPath(path) / n)} for n in sorted(w.made.get(path, []))]
             if path == "/":
-                return self.json({"path": "/", "up": None, "folders": [{"name": "media", "path": "/media"}]})
+                return self.json({"path": "/", "up": None, "folders": [{"name": "media", "path": "/media"}] + made})
             if path == "/media":
                 page = example("browse.json")
                 return self.json(dict(page, folders=page["folders"] + made))
@@ -757,9 +780,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if was:
             was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret and k not in ask["settings"]}, **settings}, problem=None, name=ask.get("name") or was["name"])
             return self.json(was)
-        new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": ask.get("name") or part["name"], "role": part["role"], "settings": settings, "problem": None, "hints": [], "found": {}, "list": None}
-        w.connected.append(new)
-        return self.json(new)
+        return self.json(w.connect(part["id"], ask.get("name"), settings))
 
 
 class Server(socketserver.ThreadingTCPServer):

@@ -13,6 +13,8 @@ import {
   Text,
 } from '../design'
 import { listenForReviews, type Decision, type Prompt } from '../api/review'
+import { count } from '../format'
+import { sources } from './import-review'
 
 // A review belongs to the control that requested it. Closing a panel must
 // also cancel a late response or an unanswered review.
@@ -173,6 +175,33 @@ function Detail({ name, value }: { name: string; value: unknown }) {
   )
 }
 
+function ImportEffect({ effect }: { effect: Record<string, unknown> }) {
+  const [open, show] = useState(false)
+  const app = Object.entries(sources).find(([id]) => id === effect.app)?.[1]
+  const size = (key: string) => (Array.isArray(effect[key]) ? effect[key].length : 0)
+  const summary = [
+    effect.titles ? count(Number(effect.titles), app === 'Sonarr' ? 'show' : 'film') : '',
+    size('links') ? count(size('links'), app === 'Prowlarr' ? 'site' : 'downloader') : '',
+    size('paused_destinations') ? count(size('paused_destinations'), 'paused notification') : '',
+    effect.history && 'Activity',
+    effect.naming && 'File names',
+  ].filter(Boolean)
+  return (
+    <Stack gap="sm">
+      <Disclosure title={app || 'Import'} value={summary.join(' · ')} open={open} onOpenChange={show}>
+        {open &&
+          Object.entries(effect).map(([name, value]) => <Detail key={name} name={name} value={value} />)}
+      </Disclosure>
+      {!!effect.local && <Muted>{describe(effect.local)}</Muted>}
+      {!!size('held') && <Muted>New downloads paused for {count(size('held'), 'title')}.</Muted>}
+      {!!effect.missing_releases && (
+        <Muted>{count(Number(effect.missing_releases), 'missing release')} requested.</Muted>
+      )}
+      {!!size('blocks') && <Muted>{count(size('blocks'), 'release')} blocked across all sites.</Muted>}
+    </Stack>
+  )
+}
+
 export function ReviewDialog() {
   const { decision, present, finish } = useReview()
   useEffect(() => listenForReviews(present), [present])
@@ -203,7 +232,12 @@ export function ReviewContent({
 }) {
   const { prompt, report } = decision
   const changes = report.changes.filter(
-    (c) => !report.effects.some((e) => e.kind === 'change_folder' && e.root === c.path),
+    (c) =>
+      !report.effects.some(
+        (e) =>
+          (e.kind === 'change_folder' && e.root === c.path) ||
+          (e.kind === 'close_imports' && c.path === 'setup' && c.after === 'done'),
+      ),
   )
   return (
     <Stack>
@@ -218,6 +252,8 @@ export function ReviewContent({
       {report.effects.map(({ kind, said, ...details }, i) =>
         kind === 'change_folder' ? (
           <FolderEffect key={i} effect={details} changes={report.changes} />
+        ) : kind === 'import' ? (
+          <ImportEffect key={i} effect={details} />
         ) : kind === 'remove_tag' && Array.isArray(details.affected_titles) ? (
           details.affected_titles.length > 0 && (
             <Detail key={i} name="affected_titles" value={details.affected_titles} />

@@ -1,8 +1,6 @@
-import { ReviewButton } from './reviews'
-import { useState, useEffect, useMemo } from 'react'
-import { useAction, send, sendWith, useRead, useWrite } from '../api/client'
-import type { ImportChoice, Body } from '../api/contract'
-import { heldCount, pageSize, qualityGroups, setGroup, titlesForReview } from './import-review'
+import { useEffect, useMemo, useState } from 'react'
+import { send } from '../api/client'
+import type { Body, ImportChoice } from '../api/contract'
 import type { ImportPreview } from '../api/schema'
 import {
   Stack,
@@ -10,7 +8,6 @@ import {
   Row,
   Field,
   Button,
-  ErrorNote,
   Select,
   Muted,
   Notice,
@@ -18,608 +15,575 @@ import {
   ChoiceBox,
   Text,
   Disclosure,
-  Form,
 } from '../design'
+import { SetupCard, SetupList, SetupFacts } from '../design/setup'
 import { count, resolution } from '../format'
 import { date } from './media'
 import { Browse } from './preferences'
 import { Examples } from './naming'
-import { saveImports, loadImports } from './import-storage'
+import { poll, type ImportSession } from './import-session'
+import {
+  sources,
+  heldCount,
+  pageSize,
+  qualityGroups,
+  setGroup,
+  titlesForReview,
+  newPlan,
+  selectedTitles,
+  trackingCounts,
+  importProblem,
+  revise,
+  type ImportPlan,
+  type SourceApp,
+} from './import-review'
 
-type App = 'sonarr' | 'radarr' | 'prowlarr'
-type Plan = { app: App; preview: ImportPreview; choice: ImportChoice; reviewed?: boolean }
 type Start = Extract<Body<'POST setup/import'>, { action: 'find' | 'read' }>
-const apps = [
-  ['sonarr', 'Sonarr'],
-  ['radarr', 'Radarr'],
-  ['prowlarr', 'Prowlarr'],
-] as const
-const poll = (ticket: string) => send('POST setup/import', { action: 'poll', ticket })
-function plan(app: App, p: ImportPreview): Plan {
-  const root = p.roots[0] ?? ''
-  return {
-    app,
-    preview: p,
-    choice: {
-      ticket: p.ticket,
-      root,
-      local: root,
-      history: false,
-      tracking: true,
-      quality: true,
-      naming: false,
-      upcoming: true,
-      missing: [],
-      paused: [],
-      stop_future: [],
-      relaxed: [],
-      blocks: [],
-      links: [],
-    },
-  }
-}
-export function Imports() {
-  const [app, choose] = useState<App>('sonarr'),
-    [address, set] = useState(''),
-    [key, edit] = useState(''),
-    [history, includeHistory] = useState(false)
-  const [blocklist, includeBlocks] = useState(false)
-  const [stored] = useState(loadImports)
-  const [restoring, setRestoring] = useState(stored.length > 0)
-  const [plans, update] = useState<Plan[]>([]),
-    [suggestions, list] = useState<string[]>([])
-  const [message, say] = useState('')
-  const [pending, wait] = useState<{ app: App; find: boolean; ticket: string }>()
-  const [failure, fail] = useState<Error | null>(null)
-  useEffect(() => {
-    if (!stored.length) return
-    let stopped = false
-    const restore = async () => {
-      const results = await Promise.allSettled(
-        stored.map(async (plan) => ({
-          ...plan,
-          preview: await poll(plan.choice.ticket),
-        })),
-      )
-      if (stopped) return
-      const restored = results.flatMap((result) =>
-        result.status === 'fulfilled' && result.value.preview.state === 'ready' ? [result.value] : [],
-      )
-      if (restored.length !== stored.length)
-        say('Some previews could not be restored. Read them again to continue.')
-      else if (restored.some((p) => p.choice.links.length))
-        say('Re-enter any custom connection settings before applying.')
-      update(restored)
-      setRestoring(false)
-    }
-    void restore()
-    return () => {
-      stopped = true
-    }
-  }, [stored])
-  useEffect(() => {
-    if (!restoring) saveImports(plans)
-  }, [restoring, plans])
-  const start = useAction(
-    async (input: Start) => ({ ...(await send('POST setup/import', input)), find: input.action === 'find' }),
-    (p) => {
-      say('')
-      fail(null)
-      if (!p.find) {
-        edit('')
-        includeHistory(false)
-        includeBlocks(false)
-      }
-      wait({ app, find: p.find, ticket: p.ticket })
-    },
-    false,
+type PlanProps = { plan: ImportPlan; change: (plan: ImportPlan) => void }
+
+export function ImportSource({
+  app,
+  session,
+  done,
+  local,
+  onRead,
+}: {
+  app: SourceApp
+  session: ImportSession
+  done: () => void
+  local?: string
+  onRead?: () => void
+}) {
+  const plan = session.plans.find((p) => p.app === app)
+  if (plan) return <ImportPreviewCard plan={plan} session={session} done={done} />
+  return (
+    <ReadSource
+      key={app}
+      app={app}
+      back={done}
+      local={local}
+      ready={(next) => {
+        onRead?.()
+        session.change(next)
+      }}
+    />
   )
+}
+
+function ReadSource({
+  app,
+  back,
+  ready,
+  local,
+}: {
+  app: SourceApp
+  back: () => void
+  ready: (plan: ImportPlan) => void
+  local?: string
+}) {
+  const name = sources[app]
+  const [address, set] = useState('')
+  const [key, edit] = useState('')
+  const [history, includeHistory] = useState(false)
+  const [blocklist, includeBlocks] = useState(false)
+  const [job, start] = useState<Start | undefined>({ action: 'find', app })
+  const [message, say] = useState('')
+  const [failure, fail] = useState<Error | null>(null)
+  const [suggestions, list] = useState<string[]>([])
+  const finding = job?.action === 'find'
+  const pending = job?.action === 'read'
   useEffect(() => {
-    if (!pending) return
+    if (!job) return
+    const request = job
     let stopped = false,
       timer: number
-    const read = async () => {
+    async function read(ticket?: string) {
       try {
-        const p = await poll(pending.ticket)
+        const p = await (ticket ? poll(ticket) : send('POST setup/import', request))
         if (stopped) return
         if (p.state === 'reading') {
-          say(p.message)
-          timer = window.setTimeout(read, 1000)
+          if (request.action === 'read') say(p.message || 'Reading ' + name + '…')
+          timer = window.setTimeout(() => void read(p.ticket), ticket ? 1000 : 0)
           return
         }
-        wait(undefined)
-        if (pending.find) list(p.addresses)
-        else if (p.state === 'ready') {
-          update((prev) => [...prev.filter((x) => x.app !== pending.app), plan(pending.app, p)])
-          set('')
-          list([])
+        if (request.action === 'find') {
+          list(p.addresses)
+          set(p.addresses[0] ?? '')
+          say(
+            p.addresses.length
+              ? 'Check the address before you enter your API key.'
+              : 'Couldn’t find ' + name + '. Enter its address below.',
+          )
+        } else if (p.state === 'ready') {
+          ready(newPlan(app, p, local))
+        } else {
+          fail(new Error(p.message || 'Couldn’t read ' + name + '. Check the address and API key.'))
+          say('')
         }
-        say(p.message)
       } catch (e) {
-        if (!stopped) {
-          wait(undefined)
-          if (e instanceof Error) fail(e)
+        if (stopped) return
+        if (request.action === 'find') say('Couldn’t find ' + name + '. Enter its address below.')
+        else {
+          fail(e instanceof Error ? e : new Error('Couldn’t read ' + name + '.'))
+          say('')
         }
       }
+      start(undefined)
     }
     void read()
     return () => {
       stopped = true
       clearTimeout(timer)
     }
-  }, [pending])
-  const discard = useAction(
-    async (ticket: string) => {
-      await send('POST setup/import', { action: 'discard', ticket })
-      return ticket
-    },
-    (ticket) => update((p) => p.filter((x) => x.choice.ticket !== ticket)),
-    false,
-  )
-  const dry = useRead('dry-run')
-  const enable = useWrite('PUT dry-run')
-  const apply = useAction(
-    async (_: void, prompt) => {
-      return sendWith(prompt, 'POST setup/import', { action: 'apply', choices: plans.map((p) => p.choice) })
-    },
-    (p) => {
-      say(
-        'Import complete. ' +
-          (p.conflicts ? p.conflicts + (p.conflicts === 1 ? ' conflict' : ' conflicts') + ' skipped. ' : '') +
-          'Dry run is on.',
-      )
-      update([])
-    },
-  )
-  const busy = restoring || !!pending || start.isPending || discard.isPending || apply.isPending
-  const needsReview = plans.some((p) => !p.reviewed && heldCount(p.preview.titles, p.choice) > 0)
-  const folders = useRead('folders').data
-  const unverified = plans.some(({ app, choice }) => {
-    if (!choice.retention_days) return false
-    const folder = folders?.[app === 'sonarr' ? 'tv' : 'films']
-    return !folder?.there || folder.path !== choice.local
-  })
-  const empty = plans.some(
-    ({ choice }) =>
-      !choice.root &&
-      !choice.links.length &&
-      !choice.notifications?.length &&
-      !choice.history &&
-      !choice.naming,
-  )
-  const missing = plans.some(
-    ({ preview, choice }) =>
-      choice.links.some((l) => (preview.links[l.index]?.needs_key || !!l.address) && !l.key) ||
-      (!!choice.root && !choice.local.trim()),
-  )
-  const sourceForm = (
-    <Form
-      pending={busy}
-      action="Read preview"
-      secondary={plans.length > 0}
-      disabled={!address.trim() || !key.trim()}
-      error={start.error ?? failure}
-      submit={() =>
-        start.mutate({
-          action: 'read',
-          app,
-          address,
-          key,
-          history,
-          blocklist: app !== 'prowlarr' && blocklist,
-        })
-      }
-    >
-      <Select
-        label="Source app"
-        disabled={busy}
-        value={app}
-        onValue={(v) => {
-          choose(v)
-          includeHistory(false)
-          includeBlocks(false)
-          edit('')
-          set('')
-          list([])
-        }}
-        options={apps}
-      />
-      <Field label="Server address" required value={address} onValue={set} />
-      <Row>
-        <Button disabled={busy} onClick={() => start.mutate({ action: 'find', app, address })}>
-          Find server
-        </Button>
-        {suggestions.map((v) => (
-          <Button key={v} onClick={() => set(v)}>
-            {v}
-          </Button>
-        ))}
-      </Row>
-      <Field
-        label="Source API key"
-        type="password"
-        value={key}
-        required
-        onValue={edit}
-        autoComplete="off"
-        hint={apps.find(([id]) => id === app)?.[1] + ' → Settings → General'}
-      />
-      {app !== 'prowlarr' && (
-        <Stack gap="sm">
-          <ChoiceBox
-            label="Preview blocked releases (up to 5,000)"
-            checked={blocklist}
-            onChange={includeBlocks}
-            disabled={busy}
-          />
-          <ChoiceBox
-            disabled={busy}
-            label="Preview activity history (latest 5,000 events)"
-            checked={history}
-            onChange={includeHistory}
-          />
-        </Stack>
-      )}
-    </Form>
-  )
+  }, [job])
+  function addressChanged(value: string) {
+    if (finding) {
+      start(undefined)
+      say('Check the address before you enter your API key.')
+    }
+    set(value)
+    edit('')
+    fail(null)
+  }
   return (
-    <Stack>
-      {restoring ? (
-        <Muted>Restoring previews…</Muted>
-      ) : plans.length ? (
-        <Disclosure key={plans.map((p) => p.choice.ticket).join(',')} title="Preview another app">
-          {sourceForm}
-        </Disclosure>
-      ) : (
-        sourceForm
-      )}
-      {message && <Notice>{message}</Notice>}
-      {plans.map((p) => (
-        <Review
-          key={p.choice.ticket}
-          plan={p}
-          remove={() => discard.mutate(p.choice.ticket)}
-          change={(choice, reviewed) =>
-            update(plans.map((old) => (old === p ? { ...p, choice, reviewed } : old)))
+    <SetupCard
+      title={'Import from ' + name}
+      description={finding ? 'Looking for ' + name + '… You can also enter the address yourself.' : message}
+      back={back}
+      action="Read preview"
+      pending={pending}
+      disabled={!address.trim() || !key.trim()}
+      error={failure}
+      next={() => {
+        fail(null)
+        say('Reading ' + name + '…')
+        start({ action: 'read', app, address: address.trim(), key, history, blocklist })
+      }}
+    >
+      <Stack>
+        <Field
+          label="Server address"
+          disabled={pending}
+          required
+          value={address}
+          placeholder={
+            finding ? 'Searching…' : 'http://server:' + { sonarr: 8989, radarr: 7878, prowlarr: 9696 }[app]
           }
+          onValue={addressChanged}
         />
-      ))}
-      {empty && <Notice>Choose at least one item in each preview or discard it.</Notice>}
-      <ErrorNote error={discard.error ?? apply.error ?? enable.error ?? dry.error} />
-      {plans.length > 0 && !dry.data?.only && (
-        <Button variant="primary" busy={enable.isPending} onClick={() => enable.mutate({ only: true })}>
-          Turn on dry run to import
-        </Button>
-      )}
-      {plans.length > 0 && (
-        <ReviewButton
-          label="Apply import"
-          variant="primary"
-          disabled={!dry.data?.only || busy || missing || needsReview || empty || unverified}
-          danger={false}
-          detail={`Save these choices and clear all previews. Cleanup stays off. ${plans.some((p) => p.choice.blocks.length) ? 'Selected release names will be blocked across sites. ' : ''}You can’t undo this import.`}
-          run={(prompt) => apply.mutateAsync(undefined, prompt)}
+        {suggestions.length > 1 && (
+          <Row>
+            {suggestions.map((v) => (
+              <Button key={v} variant="link" disabled={pending} onClick={() => addressChanged(v)}>
+                {v}
+              </Button>
+            ))}
+          </Row>
+        )}
+        <Field
+          label="Source API key"
+          type="password"
+          disabled={pending || !address.trim()}
+          value={key}
+          required
+          onValue={(v) => {
+            edit(v)
+            fail(null)
+          }}
+          autoComplete="off"
+          hint={name + ' → Settings → General → API Key'}
         />
-      )}
+        {app !== 'prowlarr' && (
+          <Disclosure title="More to preview">
+            <ChoiceBox
+              label="Preview blocked releases (up to 5,000)"
+              checked={blocklist}
+              onChange={includeBlocks}
+              disabled={pending}
+            />
+            <ChoiceBox
+              label="Preview activity history (latest 5,000 events)"
+              checked={history}
+              onChange={includeHistory}
+              disabled={pending}
+            />
+          </Disclosure>
+        )}
+      </Stack>
+    </SetupCard>
+  )
+}
+
+export function importLabel(plan: ImportPlan) {
+  const c = plan.choice
+  const items = [
+    c.root && count(selectedTitles(plan).length, plan.app === 'sonarr' ? 'show' : 'film'),
+    c.links.length ? count(c.links.length, plan.app === 'prowlarr' ? 'site' : 'downloader') : '',
+    c.notifications?.length ? count(c.notifications.length, 'notification') : '',
+    c.history && 'Activity',
+    c.naming && 'File names',
+  ]
+  return items.filter(Boolean).join(' · ') || 'Nothing selected'
+}
+
+export function ImportSummary({ plan, edit }: { plan: ImportPlan; edit?: () => void }) {
+  const { app, preview: p, choice: c } = plan
+  const selected = selectedTitles(plan)
+  const held = heldCount(selected, c)
+  const tagged = selected.filter((t) => t.tagged).length
+  const skippedTags = selected.filter((t) => t.skipped_tags).length
+  const other = p.titles.filter((t) => t.root !== c.root)
+  const selectedLinks = new Set(c.links.map((l) => l.index))
+  const unselected = p.links.filter((_, i) => !selectedLinks.has(i))
+  const omitted = p.notifications.filter((_, i) => !c.notifications?.includes(i))
+  const { following, missing } = trackingCounts(plan)
+  const notImported = [
+    !c.naming && p.naming?.included.length && 'File names',
+    !c.history && p.history?.ready && 'Activity',
+    c.root && !c.quality && 'Quality rules',
+    c.root && !c.tracking && 'Monitoring',
+    p.retention?.days && !c.retention_days && 'Retention period',
+    p.blocks.length > c.blocks.length && count(p.blocks.length - c.blocks.length, 'blocked release'),
+  ].filter(Boolean)
+  return (
+    <Stack gap="lg">
+      <Section
+        title="Importing"
+        actions={
+          edit && (
+            <Button variant="link" onClick={edit}>
+              Edit selection
+            </Button>
+          )
+        }
+      >
+        <SetupFacts
+          items={[
+            !!c.root && [
+              app === 'sonarr' ? 'TV shows' : 'Films',
+              selected.length.toLocaleString() +
+                (tagged ? ' · ' + tagged.toLocaleString() + ' with tags' : ''),
+            ],
+            !!c.root && ['Local folder', c.local || 'Choose a folder'],
+            !!c.root &&
+              c.tracking && [
+                'Monitoring',
+                following ? count(following, 'title') + ' · Upcoming releases' : 'Upcoming releases off',
+              ],
+            !!c.root &&
+              c.tracking && [
+                'Older gaps',
+                missing ? count(missing, 'release') + ' requested' : 'None requested',
+              ],
+            !!c.root &&
+              c.quality && [
+                'Quality',
+                held
+                  ? count(held, 'title') + (plan.reviewed ? ' paused' : ' paused for review')
+                  : 'Assigned resolutions',
+              ],
+            c.retention_days !== undefined && [
+              'Retention',
+              count(c.retention_days, 'day') + ' · Cleanup off',
+            ],
+            !!c.links.length && [
+              app === 'prowlarr' ? 'Search sites' : 'Downloaders',
+              <Omissions names={p.links.filter((_, i) => selectedLinks.has(i)).map((l) => l.name)} />,
+            ],
+            !!c.notifications?.length && [
+              'Notifications',
+              count(c.notifications?.length ?? 0, 'destination') + ' · Paused',
+            ],
+            !!c.blocks.length && ['Blocked', count(c.blocks.length, 'release') + ' across all sites'],
+            !!c.history && ['Activity', count(p.history?.ready ?? 0, 'event')],
+            !!c.naming && ['File names', 'For new downloads'],
+          ]}
+        />
+        {importLabel(plan) === 'Nothing selected' && <Muted>Nothing selected</Muted>}
+      </Section>
+      <Section title="Not importing">
+        <Stack gap="sm">
+          {!!notImported.length && <Muted>{notImported.join(' · ')}</Muted>}
+          {skippedTags > 0 && <Muted>Some tags on {count(skippedTags, 'title')} are unavailable.</Muted>}
+          {held > 0 && !plan.reviewed && <Muted>Review unmatched rules in Quality before you finish.</Muted>}
+          <SetupList>
+            {other.length > 0 && (
+              <Disclosure
+                title={c.root ? 'Outside this folder' : 'Library skipped'}
+                value={count(other.length, 'title')}
+              >
+                <Omissions names={other.map((t) => t.name)} />
+              </Disclosure>
+            )}
+            {unselected.length > 0 && (
+              <Disclosure
+                title={app === 'prowlarr' ? 'Sites left out' : 'Downloaders left out'}
+                value={String(unselected.length)}
+              >
+                <Omissions names={unselected.map((l) => l.name)} />
+              </Disclosure>
+            )}
+            {!!omitted.length && (
+              <Disclosure title="Notifications left out" value={String(omitted.length)}>
+                <Omissions names={omitted.map((n) => n.name)} />
+              </Disclosure>
+            )}
+            <SkippedSettings plan={plan} />
+          </SetupList>
+        </Stack>
+      </Section>
     </Stack>
   )
 }
-function Review({
-  plan: { app, preview: p, choice: c, reviewed = false },
-  change,
-  remove,
-}: {
-  plan: Plan
-  change: (v: ImportChoice, reviewed: boolean) => void
-  remove: () => void
-}) {
-  function set(part: Partial<ImportChoice>) {
-    const rulesChanged = 'relaxed' in part || 'quality' in part || 'root' in part
-    change({ ...c, ...part }, reviewed && !rulesChanged)
-  }
-  function option(k: 'missing' | 'relaxed' | 'paused' | 'stop_future', id: number, label: string) {
-    return (
-      <ChoiceBox
-        label={label}
-        checked={c[k].includes(id)}
-        onChange={(v) =>
-          set({
-            [k]: v ? [...c[k], id] : c[k].filter((i) => i !== id),
-            ...(v && k === 'paused' ? { missing: c.missing.filter((i) => i !== id) } : {}),
-          })
-        }
-      />
-    )
-  }
-  const [words, search] = useState('')
-  const [onlyMissing, filter] = useState(false)
-  const [page, go] = useState(0)
-  const folder = useRead('folders').data?.[app === 'sonarr' ? 'tv' : 'films']
-  const verified = folder?.there && folder.path === c.local
-  const selected = useMemo(() => p.titles.filter((x) => x.root === c.root), [p.titles, c.root])
-  const visible = useMemo(() => titlesForReview(selected, words, onlyMissing), [selected, words, onlyMissing])
-  const tagged = selected.filter((t) => t.tagged).length
-  const skippedTags = selected.filter((t) => t.skipped_tags).length
-  const held = heldCount(selected, c)
-  const groups = useMemo(() => qualityGroups(selected), [selected])
-  const relaxed = new Set(c.relaxed)
-  const missing = new Set(c.missing)
-  const paused = new Set(c.paused)
-  const totalMissing = selected.reduce(
-    (n, t) => n + (c.tracking && !paused.has(t.id) && missing.has(t.id) ? t.missing : 0),
-    0,
-  )
+
+function SkippedSettings({ plan: { app, preview: p } }: { plan: ImportPlan }) {
   return (
-    <Section
-      title={apps.find(([id]) => id === app)?.[1] + ' preview'}
-      actions={<Button onClick={remove}>Discard</Button>}
-    >
-      {p.history &&
-        (p.history.message ? (
-          <Notice>{p.history.message}</Notice>
+    <>
+      {p.omissions.map((o, i) => (
+        <Disclosure title={o.reason} value={count(o.names.length, o.kind)} key={i}>
+          <Omissions names={o.names} />
+        </Disclosure>
+      ))}
+      <Disclosure title="Other settings not imported">
+        {app === 'prowlarr' ? (
+          <Muted>Proxy settings, cookies and quotas stay in Prowlarr. Selected sites connect directly.</Muted>
         ) : (
-          <Stack gap="xs">
-            {!!p.history.ready && (
-              <ChoiceBox
-                label="Import activity from all folders"
-                checked={!!c.history}
-                onChange={(history) => set({ history })}
-              />
+          <>
+            <Muted>Import lists, scripts and user accounts stay in {sources[app]}.</Muted>
+            {!!p.notifications.length && (
+              <Muted>Set up custom headers and message templates separately.</Muted>
             )}
-            <Disclosure
-              title={
-                p.history.ready.toLocaleString() +
-                ' of ' +
-                p.history.total.toLocaleString() +
-                ' events available'
-              }
-            >
-              {!!p.history.ready && (
-                <Muted>
-                  {date(p.history.first)} to {date(p.history.last)}
-                </Muted>
-              )}
-              <Muted>
-                {count(p.history.failures, 'failed download')} · {p.history.skipped} unsupported or invalid ·{' '}
-                {count(p.history.duplicates, 'duplicate')} · {p.history.older} beyond the limit
-              </Muted>
-              <Muted>
-                Only new events are added. They link to matching titles without starting downloads or sending
-                alerts.
-              </Muted>
-            </Disclosure>
-          </Stack>
-        ))}
-      {p.naming && (
-        <Stack gap="sm">
-          {p.naming.included.length > 0 && (
-            <ChoiceBox
-              label={app === 'sonarr' ? 'Import TV naming' : 'Import film naming'}
-              checked={c.naming}
-              onChange={(naming) => set({ naming })}
-            />
-          )}
-          <Disclosure
-            title={p.naming.included.length ? 'Preview file names and differences' : 'File names skipped'}
-          >
-            <Stack gap="sm">
-              {!!p.naming.included.length && (
-                <>
-                  <Muted>{p.naming.included.join(' · ')}</Muted>
-                  <Muted>Applies to new downloads. Saved naming choices take priority.</Muted>
-                </>
-              )}
-              <Examples films={p.naming.films ?? undefined} series={p.naming.series ?? undefined} />
-              {p.naming.notes.map((note) => (
-                <Muted key={note}>{note}</Muted>
-              ))}
-            </Stack>
-          </Disclosure>
-        </Stack>
-      )}
-      {!!p.roots.length && (
+            <Muted>
+              Import search sites from Prowlarr. Connect media servers and subtitle services separately.
+            </Muted>
+          </>
+        )}
+      </Disclosure>
+    </>
+  )
+}
+
+function ImportPreviewCard({
+  plan,
+  session,
+  done,
+}: {
+  plan: ImportPlan
+  session: ImportSession
+  done: () => void
+}) {
+  const { app, preview: p, choice: c } = plan
+  const { change, discard } = session
+  const problem = importProblem(plan)
+  const sites = app === 'prowlarr'
+  const [editing, edit] = useState(!sites && !!problem)
+  const selected = useMemo(() => selectedTitles(plan), [p, c.root])
+  const set = (part: Partial<ImportChoice>) => change(revise(plan, part))
+  return (
+    <SetupCard
+      title={sources[app] + (editing ? ' selection' : ' preview')}
+      description={
+        editing
+          ? 'Choose what to bring over. Everything else stays in ' + sources[app] + '.'
+          : sites && p.links.length
+            ? 'Select the search sites you want to connect directly.'
+            : 'You’ll apply these choices at the end of setup.'
+      }
+      back={editing ? () => edit(false) : undefined}
+      next={done}
+      action="Keep selection"
+      disabled={!!problem}
+      error={discard.error}
+      alternative={
+        <Button
+          variant="ghost"
+          busy={discard.isPending}
+          onClick={() => {
+            void discard.mutateAsync(c.ticket).then(done, () => {})
+          }}
+        >
+          Discard
+        </Button>
+      }
+    >
+      {sites ? (
         <>
-          <Select
-            label="Original folder"
-            value={c.root}
-            options={[['', 'Skip library'], ...p.roots.map((r) => [r, r] as const)]}
-            onValue={(root) => {
-              go(0)
-              search('')
-              filter(false)
-              set({
-                root,
-                retention_days: undefined,
-                local: c.local === c.root || !root ? root : c.local,
-                missing: [],
-                paused: [],
-                stop_future: [],
-                relaxed: [],
-                blocks: [],
-              })
-            }}
-          />
-          {c.root && (
+          {p.links.length ? (
+            <ImportLinks plan={plan} change={change} />
+          ) : (
+            <Muted>No supported search sites were found. Discard this preview to continue.</Muted>
+          )}
+          <SetupList>
+            <SkippedSettings plan={plan} />
+          </SetupList>
+        </>
+      ) : editing ? (
+        <Stack>
+          {!!p.roots.length && (
             <>
-              <Field
-                label="Local folder"
-                value={c.local}
-                onValue={(local) => set({ local, retention_days: undefined })}
+              <Select
+                label="Original folder"
+                value={c.root}
+                options={[['', 'Skip library'], ...p.roots.map((r) => [r, r] as const)]}
+                onValue={(root) => set({ root })}
               />
-              <Row>
-                <Browse path={c.local} onChoose={(local) => set({ local, retention_days: undefined })} />
-              </Row>
-              {p.retention && (
-                <Stack>
-                  {p.retention.days !== null && (
-                    <ChoiceBox
-                      label={
-                        'Save ' +
-                        p.retention.days +
-                        (p.retention.days === 1 ? ' day' : ' days') +
-                        ' for removed videos'
-                      }
-                      checked={c.retention_days === p.retention.days}
-                      onChange={(v) =>
-                        set({ retention_days: v ? (p.retention?.days ?? undefined) : undefined })
-                      }
-                    />
-                  )}
-                  {p.retention.days === null && <Muted>{p.retention.note}</Muted>}
-                  {c.retention_days &&
-                    (verified ? (
-                      <Muted>Cleanup stays off. Bin folder · {c.local}/.arrtery-removed</Muted>
+              {c.root && (
+                <>
+                  <Field
+                    label="Local folder"
+                    value={c.local}
+                    onValue={(local) => set({ local })}
+                    hint="Use the path as it appears on the arrtery server."
+                  />
+                  <Row>
+                    <Browse path={c.local} onChoose={(local) => set({ local })} />
+                  </Row>
+                  <Toggle
+                    label="Import monitoring"
+                    checked={c.tracking}
+                    onChange={(tracking) => set({ tracking })}
+                  />
+                  <Toggle
+                    label="Keep assigned resolutions"
+                    checked={c.quality}
+                    onChange={(quality) => set({ quality })}
+                  />
+                  {p.retention &&
+                    (p.retention.days !== null ? (
+                      <ChoiceBox
+                        label={'Save ' + count(p.retention.days, 'day') + ' for removed videos'}
+                        checked={c.retention_days === p.retention.days}
+                        onChange={(v) =>
+                          set({ retention_days: v ? (p.retention?.days ?? undefined) : undefined })
+                        }
+                      />
                     ) : (
-                      <Notice>
-                        Save this folder below, then go Back to finish importing. Cleanup stays off.
-                      </Notice>
+                      <Muted>{p.retention.note}</Muted>
                     ))}
-                </Stack>
-              )}
-              <Toggle
-                label="Import monitoring"
-                checked={c.tracking}
-                onChange={(tracking) => set({ tracking, missing: [], paused: [], stop_future: [] })}
-              />
-              <Toggle
-                label="Monitor upcoming releases"
-                checked={c.upcoming}
-                disabled={!c.tracking}
-                onChange={(upcoming) => set({ upcoming })}
-              />
-              <Toggle
-                label="Keep assigned resolutions"
-                checked={c.quality}
-                onChange={(quality) => set({ quality, relaxed: [] })}
-              />
-              <Text>
-                {selected.length} {selected.length === 1 ? 'title' : 'titles'} selected
-                {tagged > 0 && ' · ' + tagged + ' with tags'}
-                {p.titles.length > selected.length &&
-                  ' · ' + (p.titles.length - selected.length) + ' outside this folder'}
-              </Text>
-              {skippedTags > 0 && (
-                <Notice>
-                  Some tags on {skippedTags} {skippedTags === 1 ? 'title' : 'titles'} are unavailable. Add
-                  missing tags after import.
-                </Notice>
-              )}
-              {c.quality && groups.size > 0 && (
-                <Section title="Review quality rules">
-                  {[...groups].map(([key, group]) => {
-                    const first = group[0]!
-                    const details = p.profiles.find((profile) => profile.id === first.profile_id)?.details
-                    return (
-                      <Stack key={key} gap="sm">
-                        <Text strong>
-                          {first.profile || 'Unknown profile'} · {group.length}{' '}
-                          {group.length === 1 ? 'title' : 'titles'}
-                        </Text>
-                        <Disclosure title="Rules that won’t transfer">
-                          <Text>{first.warnings.join(' · ')}</Text>
-                          {details?.map((d, i) => (
-                            <Muted key={i}>{d}</Muted>
-                          ))}
-                        </Disclosure>
-                        {first.allowed.length > 0 && (
-                          <ChoiceBox
-                            label={
-                              'Allow downloads without these rules · keep ' +
-                              first.allowed.map(resolution).join(', ')
-                            }
-                            checked={group.every((t) => relaxed.has(t.id))}
-                            onChange={(on) => set({ relaxed: setGroup(c.relaxed, group, on) })}
-                          />
-                        )}
-                      </Stack>
-                    )
-                  })}
-                  {held > 0 && (
-                    <ChoiceBox
-                      label={'Keep new downloads paused for ' + held + (held === 1 ? ' title' : ' titles')}
-                      checked={reviewed}
-                      onChange={(on) => change(c, on)}
-                    />
-                  )}
-                </Section>
-              )}
-              {c.tracking && totalMissing > 0 && (
-                <Muted>
-                  {totalMissing} missing {totalMissing === 1 ? 'release' : 'releases'} requested. Existing
-                  files stay in place.
-                </Muted>
-              )}
-              {selected.length > pageSize && (
-                <Field
-                  label="Filter titles"
-                  type="search"
-                  value={words}
-                  onValue={(v) => {
-                    search(v)
-                    go(0)
-                  }}
-                />
-              )}
-              {selected.length > 1 && (
-                <Toggle
-                  label="Only show titles with missing releases"
-                  checked={onlyMissing}
-                  onChange={(v) => {
-                    filter(v)
-                    go(0)
-                  }}
-                />
-              )}
-              {!visible.length && <Muted>No matching titles</Muted>}
-              {visible.slice(page * pageSize, (page + 1) * pageSize).map((t) => (
-                <Disclosure key={t.id} title={t.name + ' · ' + t.missing + ' missing'}>
-                  <Muted>
-                    {t.present} present · {t.upcoming} upcoming · {t.profile} · {t.allowed.join(', ')}
-                  </Muted>
-                  {t.seasons.map((s) => (
-                    <Muted key={s.number}>
-                      Season {s.number} · {s.monitored ? 'Monitored' : 'Unmonitored'} · {s.exceptions}{' '}
-                      exceptions
-                    </Muted>
-                  ))}
-                  {t.warnings.length > 0 && <Muted>Skipped rules · {t.warnings.join(' · ')}</Muted>}
-                  {t.tagged && <Muted>Tags will transfer with this title.</Muted>}
-                  {t.skipped_tags && <Notice>Some tags are unavailable. Add them after import.</Notice>}
-                  {c.tracking && t.monitored && (
-                    <>
-                      {t.missing > 0 &&
-                        !c.paused.includes(t.id) &&
-                        option('missing', t.id, 'Request missing releases')}
-                      {option('paused', t.id, 'Pause monitoring')}
-                      {t.future && option('stop_future', t.id, 'Ignore future seasons')}
-                    </>
-                  )}
-                  {c.quality &&
-                    !!t.warnings.length &&
-                    !!t.allowed.length &&
-                    option(
-                      'relaxed',
-                      t.id,
-                      'Allow downloads for this title without the skipped rules · keep ' +
-                        t.allowed.map(resolution).join(', '),
-                    )}
-                </Disclosure>
-              ))}
-              <Pagination page={page} go={go} total={visible.length} />
-              {p.block_notice && <Notice>Blocked releases · {p.block_notice}</Notice>}
-              {!!p.blocks.length && (
-                <ReviewBlocks
-                  key={c.root}
-                  preview={p}
-                  titles={selected}
-                  ids={c.blocks}
-                  change={(blocks) => set({ blocks })}
-                />
+                  {c.retention_days && <Muted>Only the period is saved. Automatic cleanup stays off.</Muted>}
+                </>
               )}
             </>
           )}
+          <SetupList>
+            {!!p.links.length && (
+              <Disclosure
+                title="Downloaders"
+                value={String(c.links.length)}
+                open={c.links.some((l) => p.links[l.index]?.needs_key && !l.key) || undefined}
+              >
+                <ImportLinks plan={plan} change={change} />
+              </Disclosure>
+            )}
+            {!!p.notifications.length && (
+              <Disclosure title="Notifications" value={String(c.notifications?.length ?? 0)}>
+                <NotificationChoices plan={plan} change={change} />
+              </Disclosure>
+            )}
+            {p.naming && (
+              <Disclosure title="File names" value={c.naming ? 'Included' : undefined}>
+                <Stack gap="sm">
+                  {p.naming.included.length > 0 && (
+                    <ChoiceBox
+                      label={app === 'sonarr' ? 'Import TV naming' : 'Import film naming'}
+                      checked={c.naming}
+                      onChange={(naming) => set({ naming })}
+                    />
+                  )}
+                  <Disclosure
+                    title={
+                      p.naming.included.length ? 'Preview file names and differences' : 'File names skipped'
+                    }
+                  >
+                    <Stack gap="sm">
+                      {!!p.naming.included.length && (
+                        <>
+                          <Muted>{p.naming.included.join(' · ')}</Muted>
+                          <Muted>Applies to new downloads. Saved naming choices take priority.</Muted>
+                        </>
+                      )}
+                      <Examples films={p.naming.films ?? undefined} series={p.naming.series ?? undefined} />
+                      {p.naming.notes.map((note) => (
+                        <Muted key={note}>{note}</Muted>
+                      ))}
+                    </Stack>
+                  </Disclosure>
+                </Stack>
+              </Disclosure>
+            )}
+            {p.history && (
+              <Disclosure title="Activity history" value={c.history ? 'Included' : undefined}>
+                {p.history.message ? (
+                  <Notice>{p.history.message}</Notice>
+                ) : (
+                  <Stack gap="xs">
+                    {!!p.history.ready && (
+                      <ChoiceBox
+                        label="Import activity from all folders"
+                        checked={!!c.history}
+                        onChange={(history) => set({ history })}
+                      />
+                    )}
+                    <Disclosure
+                      title={
+                        p.history.ready.toLocaleString() +
+                        ' of ' +
+                        p.history.total.toLocaleString() +
+                        ' events available'
+                      }
+                    >
+                      {!!p.history.ready && (
+                        <Muted>
+                          {date(p.history.first)} to {date(p.history.last)}
+                        </Muted>
+                      )}
+                      <Muted>
+                        {count(p.history.failures, 'failed download')} · {p.history.skipped} unsupported or
+                        invalid · {count(p.history.duplicates, 'duplicate')} · {p.history.older} beyond the
+                        limit
+                      </Muted>
+                      <Muted>
+                        Only new events are added. They link to matching titles without starting downloads or
+                        sending alerts.
+                      </Muted>
+                    </Disclosure>
+                  </Stack>
+                )}
+              </Disclosure>
+            )}
+            {c.root && p.block_notice && <Muted>{p.block_notice}</Muted>}
+            {c.root && !!p.blocks.length && (
+              <ReviewBlocks
+                key={c.root}
+                preview={p}
+                titles={selected}
+                ids={c.blocks}
+                change={(blocks) => set({ blocks })}
+              />
+            )}
+            {!!selected.length && (
+              <Disclosure title="Review titles" value={String(selected.length)}>
+                <TitleChoices key={c.root} plan={plan} change={change} />
+              </Disclosure>
+            )}
+          </SetupList>
+          {problem && <Muted>{problem}</Muted>}
+        </Stack>
+      ) : (
+        <>
+          {problem && <Notice>{problem}</Notice>}
+          <ImportSummary plan={plan} edit={() => edit(true)} />
         </>
       )}
+    </SetupCard>
+  )
+}
+
+function ImportLinks({ plan, change }: PlanProps) {
+  const { app, preview: p, choice: c } = plan
+  const set = (part: Partial<ImportChoice>) => change(revise(plan, part))
+  return (
+    <SetupList>
       {p.links.map((l, index) => {
         const link = c.links.find((x) => x.index === index)
         function edit(values: Partial<ImportChoice['links'][number]>) {
@@ -680,9 +644,17 @@ function Review({
           </Stack>
         )
       })}
+    </SetupList>
+  )
+}
+
+function NotificationChoices({ plan, change }: PlanProps) {
+  const { preview: p, choice: c } = plan
+  const set = (part: Partial<ImportChoice>) => change(revise(plan, part))
+  return (
+    <>
       {!!p.notifications.length && (
         <Stack gap="sm">
-          <Text strong>Notifications</Text>
           <Muted>Destinations start paused. Test and enable them in Settings.</Muted>
           {p.notifications.map((item, index) => {
             const selected = c.notifications ?? []
@@ -710,21 +682,165 @@ function Review({
           })}
         </Stack>
       )}
-      {app !== 'prowlarr' && (
-        <Disclosure title="Other settings not imported">
-          <Muted>Import lists, scripts and user accounts stay in the source app.</Muted>
-          {!!p.notifications.length && <Muted>Enter custom headers and message templates separately.</Muted>}
+    </>
+  )
+}
+
+export function QualityRules({ plan, change }: PlanProps) {
+  const { preview: p, choice: c, reviewed = false } = plan
+  const selected = useMemo(() => selectedTitles(plan), [p, c.root])
+  const groups = useMemo(() => qualityGroups(selected), [selected])
+  const held = heldCount(selected, c)
+  const relaxed = new Set(c.relaxed)
+  const set = (part: Partial<ImportChoice>) => change(revise(plan, part))
+  return (
+    <>
+      {c.quality && groups.size > 0 && (
+        <Section title={sources[plan.app] + ' quality rules'}>
           <Muted>
-            Import search sites from Prowlarr. Connect media servers and subtitle services separately.
+            Some rules can’t transfer. Keep downloads paused or open a profile to allow them without those
+            rules.
           </Muted>
-        </Disclosure>
+          {[...groups].map(([key, group]) => {
+            const first = group[0]!
+            const details = p.profiles.find((profile) => profile.id === first.profile_id)?.details
+            return (
+              <Stack key={key} gap="sm">
+                <Disclosure title={first.profile || 'Unknown profile'} value={count(group.length, 'title')}>
+                  <Text strong>Rules that won’t transfer</Text>
+                  <Text>{first.warnings.join(' · ')}</Text>
+                  {details?.map((d, i) => (
+                    <Muted key={i}>{d}</Muted>
+                  ))}
+                  {first.allowed.length > 0 && (
+                    <ChoiceBox
+                      label={
+                        'Allow downloads without these rules · keep ' +
+                        first.allowed.map(resolution).join(', ')
+                      }
+                      checked={group.every((t) => relaxed.has(t.id))}
+                      onChange={(on) => set({ relaxed: setGroup(c.relaxed, group, on) })}
+                    />
+                  )}
+                </Disclosure>
+              </Stack>
+            )
+          })}
+          {held > 0 && (
+            <ChoiceBox
+              label={'Keep new downloads paused for ' + held + (held === 1 ? ' title' : ' titles')}
+              checked={reviewed}
+              onChange={(on) => change({ ...plan, reviewed: on })}
+            />
+          )}
+        </Section>
       )}
-      {p.omissions.map((o, i) => (
-        <Disclosure title={o.reason + ' · ' + o.names.length + ' skipped'} key={i}>
-          <Omissions names={o.names} />
+    </>
+  )
+}
+
+export function TrackingChoices({ plan, change }: PlanProps) {
+  const { choice: c } = plan
+  const selected = selectedTitles(plan)
+  const { following, missing } = trackingCounts(plan)
+  return (
+    <Section title={sources[plan.app]}>
+      <Toggle
+        label="Monitor upcoming releases"
+        checked={c.upcoming}
+        hint={
+          c.upcoming
+            ? 'Follow ' + count(following, 'title') + ' using the original monitoring rules.'
+            : 'New releases won’t be requested automatically.'
+        }
+        onChange={(upcoming) => change(revise(plan, { upcoming }))}
+      />
+      <Disclosure title="Review titles" value={count(selected.length, 'title')}>
+        <TitleChoices key={c.root} plan={plan} change={change} />
+      </Disclosure>
+      {missing > 0 && (
+        <Notice>{count(missing, 'missing release')} requested. Existing files stay in place.</Notice>
+      )}
+    </Section>
+  )
+}
+
+function TitleChoices({ plan, change }: PlanProps) {
+  const { preview: p, choice: c } = plan
+  const set = (part: Partial<ImportChoice>) => change(revise(plan, part))
+  function option(k: 'missing' | 'relaxed' | 'paused' | 'stop_future', id: number, label: string) {
+    return (
+      <ChoiceBox
+        label={label}
+        checked={c[k].includes(id)}
+        onChange={(v) => set({ [k]: v ? [...c[k], id] : c[k].filter((i) => i !== id) })}
+      />
+    )
+  }
+  const [words, search] = useState('')
+  const [onlyMissing, filter] = useState(false)
+  const [page, go] = useState(0)
+  const selected = useMemo(() => selectedTitles(plan), [p, c.root])
+  const visible = useMemo(() => titlesForReview(selected, words, onlyMissing), [selected, words, onlyMissing])
+  return (
+    <Stack>
+      {selected.length > pageSize && (
+        <Field
+          label="Filter titles"
+          type="search"
+          value={words}
+          onValue={(v) => {
+            search(v)
+            go(0)
+          }}
+        />
+      )}
+      {selected.length > 1 && (
+        <Toggle
+          label="Only show titles with missing releases"
+          checked={onlyMissing}
+          onChange={(v) => {
+            filter(v)
+            go(0)
+          }}
+        />
+      )}
+      {!visible.length && <Muted>No matching titles</Muted>}
+      {visible.slice(page * pageSize, (page + 1) * pageSize).map((t) => (
+        <Disclosure key={t.id} title={t.name + ' · ' + t.missing + ' missing'}>
+          <Muted>
+            {t.present} present · {t.upcoming} upcoming · {t.profile} · {t.allowed.join(', ')}
+          </Muted>
+          {t.seasons.map((s) => (
+            <Muted key={s.number}>
+              Season {s.number} · {s.monitored ? 'Monitored' : 'Unmonitored'} · {s.exceptions} exceptions
+            </Muted>
+          ))}
+          {t.warnings.length > 0 && <Muted>Skipped rules · {t.warnings.join(' · ')}</Muted>}
+          {t.tagged && <Muted>Tags will transfer with this title.</Muted>}
+          {t.skipped_tags && <Notice>Some tags are unavailable. Add them after import.</Notice>}
+          {c.tracking && t.monitored && (
+            <>
+              {t.missing > 0 &&
+                !c.paused.includes(t.id) &&
+                option('missing', t.id, 'Request missing releases')}
+              {option('paused', t.id, 'Pause monitoring')}
+              {t.future && option('stop_future', t.id, 'Ignore future seasons')}
+            </>
+          )}
+          {c.quality &&
+            !!t.warnings.length &&
+            !!t.allowed.length &&
+            option(
+              'relaxed',
+              t.id,
+              'Allow downloads for this title without the skipped rules · keep ' +
+                t.allowed.map(resolution).join(', '),
+            )}
         </Disclosure>
       ))}
-    </Section>
+      <Pagination page={page} go={go} total={visible.length} />
+    </Stack>
   )
 }
 

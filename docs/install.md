@@ -86,7 +86,11 @@ curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh
 
 ## The first time
 
-Open <http://localhost:4747>, or the address of the machine with `:4747` behind it, **within an hour** after it starts, and choose a name and a password. After that hour nobody can make it theirs, and it has to be started again. Then it asks one thing at a time: folders, media server, where to search, what downloads, how good it should look, subtitles.
+Open <http://localhost:4747>, or the address of the machine with `:4747` behind it, **within an hour** after it starts, and choose a name and a password. After that hour nobody can make it theirs, and it has to be started again.
+
+At **Library folders**, choose a folder for films, TV shows or both. If you already use Sonarr, Radarr or Prowlarr, you can [import from them](import.md). Continue to your media server, search sites, downloaders, video quality and subtitles. You can skip connections and add them later in Settings.
+
+Choose an earlier step on the right, or open **All steps** on a phone, to revisit an answer. **Review setup** lets you check and edit your choices. Apply any imports before you choose **Finish setup**.
 
 From outside your home, or on a phone, it needs [https in front](https.md).
 
@@ -104,7 +108,7 @@ Only the owner can do it, signed in, and not a program with a key. The button is
 
 ## Beside other programs
 
-If other programs already manage your library, start with a dry run. The switch, *Dry run*, is in the first step of setup, above the folders. arrtery then reads what you have, searches for what you ask for, and shows what it would do. It changes no file, downloads nothing, and tells nobody anything. What it does ask is what any program asks: sites are searched, which some count, and signing in to Plex adds arrtery to the devices in your account.
+If other programs already manage your library, start with a dry run. After creating your account, choose *Dry run* at the top of any setup step. arrtery then reads what you have, searches for what you ask for, and shows what it would do. It changes no file, downloads nothing, and tells nobody anything. What it does ask is what any program asks: sites are searched, which some count, and signing in to Plex adds arrtery to the devices in your account.
 
 When you like what you see, turn it off in Settings, under *Dry run*. That page says before what begins then: how much is fetched, and how many of the videos you have get subtitles. You can keep those as they are with one more switch there.
 
