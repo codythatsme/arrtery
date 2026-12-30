@@ -41,7 +41,8 @@ if (import.meta.main) {
       true,
     )
     process.env.ARRTERY_IN_SLOT = '1'
-    setPriority(10)
+    // Yield to interactive work locally. On CI the timed tests share a runner with the other suites.
+    if (!process.env.CI) setPriority(10)
   }
   if (!args.length) throw Error('Usage: ./dev slot COMMAND…')
   const child = spawn(args[0], args.slice(1), { stdio: 'inherit' })
