@@ -858,6 +858,10 @@ async function reviewBlockImport({ create, page, fill, button, see, shoot }, pre
 async function introduction({ page, loc, button, ready, shoot }) {
   const welcome = loc('dialog', 'Welcome to arrtery')
   const owner = loc('heading', 'Create owner account')
+  const movies = []
+  page.on('response', (response) => {
+    if (response.headers()['content-type']?.startsWith('video/')) movies.push(response.url())
+  })
   await ready()
   assert.equal(await welcome.count(), 0, 'Reduced motion goes straight to the owner form')
   await owner.waitFor()
@@ -871,7 +875,11 @@ async function introduction({ page, loc, button, ready, shoot }) {
   const play = loc('button', 'Press play')
   await play.waitFor()
   await shoot('first-launch')
-  assert.match(await welcome.locator('canvas').getAttribute('data-renderer'), /^web(gpu|gl2)$/)
+  const backend = await welcome.locator('canvas').evaluate((canvas) => {
+    const name = canvas.dataset.renderer
+    return canvas.getContext(name) ? name : null
+  })
+  assert.match(backend, /^web(gpu|gl2)$/)
   assert.equal(await welcome.locator('video').count(), 0)
   const prompt = play.locator('span')
   assert.equal(await prompt.evaluate((el) => getComputedStyle(el).opacity), '0')
@@ -912,6 +920,7 @@ async function introduction({ page, loc, button, ready, shoot }) {
   await shoot('first-launch-ready')
   assert.equal(await welcome.locator('video').count(), 0)
   assert.equal(await loc('button', 'Skip').count(), 0)
+  assert.deepEqual(movies, [], 'The introduction must draw live without fetching footage')
   await enter.press('Enter')
   await welcome.waitFor({ state: 'hidden' })
   await owner.waitFor()
