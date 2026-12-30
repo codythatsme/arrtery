@@ -1,4 +1,4 @@
-/// tools/run.py, behind ./dev run: it starts the mock server and the server, starts the server again when it falls over, and stops
+/// tools/run.ts, behind ./dev run: it starts the mock server and the server, starts the server again when it falls over, and stops
 /// everything.
 namespace tests
 
@@ -10,17 +10,17 @@ fn run_both(with_server: bool) needs { Effects } {
     if TestEnv.noted("own port") == "" { TestEnv.note("own port", "${free_port()}") }
     TestEnv.note("mock port", "${free_port()}")
     let around = [("ARRTERY_PORT", TestEnv.noted("own port")), ("ARRTERY_MOCK_PORT", TestEnv.noted("mock port")), ("ARRTERY_BIN", if with_server { "${folder()}/arrtery" } else { "" }), ("ARRTERY_DEV", "")]
-    watch_over(TestEnv.begin("both", program(["python3", "${folder()}/tools/run.py"], around), "${folder()}/both.log"))
+    watch_over(TestEnv.begin("both", program(["node", "${folder()}/tools/run.ts"], around), "${folder()}/both.log"))
 }
 fn port_noted(which: str) -> u16 needs { Effects } { (std.num.parse_u64(TestEnv.noted(which)) ?? 0).to_u16() }
 fn the_mock_there(path: str) -> Json needs { Effects } { call(port_noted("mock port"), Ask { path: "/mock/$path" }).json() }
 fn the_server_there() -> Json needs { Effects } { call(port_noted("own port"), Ask { path: "/api/state" }).json() }
 fn said_by_both() -> str needs { Effects } { read_text("${folder()}/both.log") }
 /// The processes that were started from the test's folder, of these programs.
-fn started(what: str) -> Vec<str> needs { Effects } { run(program(["pgrep", "-f", "^[^ ]*(python[^ ]* )?${folder()}/$what"], [])).out.lines().filter({ x => x != "" }) }
+fn started(what: str) -> Vec<str> needs { Effects } { run(program(["pgrep", "-f", "^[^ ]*(node[^ ]* )?${folder()}/$what"], [])).out.lines().filter({ x => x != "" }) }
 /// Ctrl-C, and with what it ended.
 fn both_stop() -> i64 needs { Effects } {
-    for pid in started("tools/run.py") { let _ = run(program(["kill", "-INT", pid.clone()], [])) }
+    for pid in started("tools/run.ts") { let _ = run(program(["kill", "-INT", pid.clone()], [])) }
     let _ = eventually("both to end", 15) { => TestEnv.over("both").is_some() }
     let _ = eventually("nobody to be left", 3) { => started("").is_empty() }
     if TestEnv.over("both") is .Some(how) { code_of(how) } else { 255 }
@@ -32,7 +32,7 @@ test "from start to stop, with a server that falls over" { provide { TestEnv.Set
     // It begins as a lively one.
     assert the_mock_there("watching").len("") == 3
     // As `./dev mock` does, which has to find it there as well.
-    let told = run_well(program(["python3", "${folder()}/tools/mock", "ask", "clock"], [("ARRTERY_MOCK_PORT", TestEnv.noted("mock port"))]))
+    let told = run_well(program(["node", "${folder()}/tools/mock/main.ts", "ask", "clock"], [("ARRTERY_MOCK_PORT", TestEnv.noted("mock port"))]))
     assert json(told).has("now")
     let first = started("arrtery")
     assert first.len() == 1
@@ -40,7 +40,7 @@ test "from start to stop, with a server that falls over" { provide { TestEnv.Set
     let _ = eventually("another server", 20) { => the_server_there().text("setup") == "owner" && started("arrtery") != first }
     let code = both_stop()
     assert code == 0
-    for words in ["http://localhost:${TestEnv.noted("own port")}", "arrtery ended (-9)", "stopped"] { assert said_by_both().contains(words) }
+    for words in ["http://localhost:${TestEnv.noted("own port")}", "arrtery ended (SIGKILL)", "stopped"] { assert said_by_both().contains(words) }
 } }
 
 test "without a server the mock server runs alone" { provide { TestEnv.Set } {

@@ -7,17 +7,17 @@ const END_TO_END: [str; 4] = ["tests/e2e/dying_tests.blood", "tests/e2e/fetching
 /// The least that ./dev needs. Its Blood and its Node are always content, unless `blood_says` was called.
 fn small_repository() needs { Effects } {
     begin_alone()
-    for f in ["dev", "tools/unit.py", "tools/e2e.py", "tools/slot.py", "tools/fetch.py", "tools/pins.py"] {
+    for f in ["dev", "tools/unit.ts", "tools/e2e.ts", "tools/slot.ts", "tools/fetch.ts", "tools/pins.ts"] {
         mkdir(folder_of("${folder()}/repo/$f"))
         copy("${root()}/$f", "${folder()}/repo/$f")
     }
-    for f in ["tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "tools/pack.py", "tools/next_release.py"] {
+    for f in ["tools/fetch.ts", "server/native/vendor/check.ts", "server/native/kill/kill.ts", "server/app/kill/kill.ts", "tools/pack.ts", "tools/next_release.ts"] {
         mkdir(folder_of("${folder()}/repo/$f"))
         write_text("${folder()}/repo/$f", "")
     }
     mkdir("${folder()}/repo/ui/node_modules/.bin")
-    write_text("${folder()}/repo/ui/build.py", "import os\nos.makedirs('out/web', exist_ok=True)\nopen('out/web/index.html', 'w').close()\n")
-    write_text("${folder()}/repo/tools/rules.py", "import sys\nprint('pins' if '--list' in sys.argv else 'ok   pins')\n")
+    write_text("${folder()}/repo/ui/build.ts", "import fs from 'node:fs'; fs.mkdirSync('out/web',{recursive:true}); fs.writeFileSync('out/web/index.html','')\n")
+    write_text("${folder()}/repo/tools/rules.ts", "console.log(process.argv.includes('--list')?'pins':'ok   pins')")
     for f in END_TO_END {
         mkdir(folder_of("${folder()}/repo/$f"))
         write_text("${folder()}/repo/$f", "// $f")
@@ -37,7 +37,10 @@ esac
     for name in ["tsc", "prettier"] { write_program("${folder()}/repo/ui/node_modules/.bin/$name", "#!/bin/sh\nexit 0\n") }
     ui_says("5", "0")
 }
-fn ui_says(passed: str, skipped: str) needs { Effects } { write_program("${folder()}/home/.blood/bin/node", "#!/bin/sh\necho '# pass $passed'\necho '# skipped $skipped'\n") }
+fn ui_says(passed: str, skipped: str) needs { Effects } {
+    let node = run_well(program(["node", "-p", "process.execPath"], [])).trim()
+    write_program("${folder()}/home/.blood/bin/node", "#!/bin/sh\ncase $$1 in --test) echo '# pass $passed'; echo '# skipped $skipped' ;; cli/generate.ts|ui/cli/exercise.ts|ui/browser.mjs) exit 0 ;; *) exec \"$node\" \"$$@\" ;; esac\n")
+}
 /// A few lines of shell that Blood runs when it is to test tests/<target>.
 fn blood_says(target: str, script: str) needs { Effects } { write_text("${folder()}/home/says-$target", script) }
 fn around_dev() -> Vec<(str, str)> needs { Effects } { [("HOME", "${folder()}/home"), ("ARRTERY_STRICT", ""), ("ARRTERY_BIN", ""), ("ARRTERY_USENET", ""), ("ARRTERY_MACHINE", "")] }
@@ -94,7 +97,7 @@ test "verify runs everything, and tests only what it built" { provide { TestEnv.
     around.push(("ARRTERY_BIN", "/somebody/elses"))
     let r = run(program(["${folder()}/repo/dev", "verify"], around))
     if r.code != 0 { wrong(r.said()) }
-    for part in ["blood-check", "blood-lint", "rule-pins", "ui-types", "ui-format", "build-server", "build-ui", "cli-examples", "build-release", "build-next", "pack", "blood-test", "ui-test", "tools-test", "mock-test", "e2e-one", "e2e-two", "e2e-own", "e2e-release", "kill-test", "ui-played"] {
+    for part in ["blood-check", "blood-lint", "rule-pins", "ui-types", "tool-types", "ui-format", "build-server", "build-ui", "cli-examples", "build-release", "build-next", "pack", "blood-test", "ui-test", "tools-test", "mock-test", "e2e-one", "e2e-two", "e2e-own", "e2e-release", "kill-test", "ui-played"] {
         if !told_of(r, "ok", part) { wrong("nothing is said of $part:\n${r.said()}") }
     }
     assert !r.said().contains("skip")
@@ -136,12 +139,12 @@ test "the install tests run once after the update builds and never after a faile
     let repo = "${folder()}/repo"
     let file = "tests/e2e/updates_installed_tests.blood"
     write_text("$repo/$file", "test \"install\" {}")
-    write_text("$repo/tools/next_release.py", "import os\nopen('out/arrtery-next', 'w').close()\nos.chmod('out/arrtery-next', 0o755)\n")
+    write_text("$repo/tools/next_release.ts", "import fs from 'node:fs'; fs.writeFileSync('out/arrtery-next','',{mode:0o755})\n")
     let ok = dev_ends(["verify"], 0)
     assert told_of(ok, "ok", "e2e-updates")
     let asked = "${folder()}/home/blood.asked"
     assert read_text(asked).lines().count({ x => x.contains(file) }) == 1
-    write_text("$repo/tools/next_release.py", "raise SystemExit(1)\n")
+    write_text("$repo/tools/next_release.ts", "process.exit(1)\n")
     let bad = dev_ends(["verify"], 1)
     assert told_of(bad, "FAIL", "build-next") && told_of(bad, "ok", "e2e-one") && told_of(bad, "ok", "e2e-two")
     assert read_text(asked).lines().count({ x => x.contains(file) }) == 1
@@ -191,14 +194,14 @@ test "verify lets nothing be skipped in silence" { provide { TestEnv.Set } {
 
 test "verify wants every rule to have something to check" { provide { TestEnv.Set } {
     small_repository()
-    write_text("${folder()}/repo/tools/rules.py", "import sys\nprint('contract' if '--list' in sys.argv else 'skip contract: there is no contract/ yet')\n")
+    write_text("${folder()}/repo/tools/rules.ts", "console.log(process.argv.includes('--list')?'contract':'skip contract: there is no contract/ yet')")
     assert told_of(dev_ends(["verify"], 1), "FAIL", "rule-contract")
     assert told_of(dev_ends(["check"], 0), "skip", "rule-contract")
 } }
 
 test "rules that do not run are a failure, and so is a folder without tests" { provide { TestEnv.Set } {
     small_repository()
-    write_text("${folder()}/repo/tools/rules.py", "import nothing_like_it\n")
+    write_text("${folder()}/repo/tools/rules.ts", "import 'nothing_like_it'\n")
     assert told_of(dev_ends(["check"], 1), "FAIL", "rules")
     blood_says("tools", "echo 'refused tests/tools: no matching tests'; exit 1")
     let _ = dev_ends(["test", "tools"], 1)
@@ -230,12 +233,12 @@ fn sleepers() -> Vec<str> needs { Effects } { run(program(["pgrep", "-f", "sleep
 test "no more than the slots run at once, and alone means alone" { provide { TestEnv.Set } {
     begin_alone()
     mkdir("${folder()}/tools")
-    copy("${root()}/tools/slot.py", "${folder()}/tools/slot.py")
+    copy("${root()}/tools/slot.ts", "${folder()}/tools/slot.ts")
     let ways: Vec<(str, i64)> = [("", 2), ("--alone", 1)]
     for (flag, most) in ways {
         let log = "${folder()}/log$most"
         // Five at once. Each notes when it begins and when it ends.
-        let five = "for i in 1 2 3 4 5; do python3 tools/slot.py $flag sh -c 'echo + >>\"$$0\"; sleep 0.3; echo - >>\"$$0\"' $log & done; wait"
+        let five = "for i in 1 2 3 4 5; do node tools/slot.ts $flag sh -c 'echo + >>\"$$0\"; sleep 0.3; echo - >>\"$$0\"' $log & done; wait"
         let c = program(["sh", "-c", five], [("HOME", "${folder()}/home"), ("ARRTERY_SLOTS", "2"), ("ARRTERY_IN_SLOT", "")])
         c.cwd = folder()
         let _ = run_well(c)

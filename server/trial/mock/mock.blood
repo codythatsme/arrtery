@@ -1,8 +1,8 @@
 /// Every service we do not control, played by tools/mock on this machine.
 ///
 ///     provide { std.sys.Host, native.C } {
-///         let (python, base) = mock.open([])?
-///         defer python.abort()
+///         let (worker, base) = mock.open([])?
+///         defer worker.abort()
 ///         provide { native.Curl(.OnlyThisMachine, "") } {
 ///             mock.tell(base, "clock", "{\"advance\": \"6h\"}")?
 ///             provide { mock.Into(base) } { … }
@@ -14,10 +14,10 @@ namespace mock
 /// itself when the test does: one that fails never gets as far as its `defer`, and what is left behind would hold on to
 /// everything it was given, a build slot of this machine among it.
 pub fn open(args: Vec<str>) -> (std.sys.IoChild, str) needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
-    let python = std.sys.command("python3")
-    python.args = ["tools/mock", "--port", "0", "--with", "${std.sys.Process.pid()}"]
-    python.args.append_cloned(args)
-    let child = std.sys.spawn_io(python, std.sys.SpawnOptions.piped())?
+    let worker = std.sys.command("node")
+    worker.args = ["tools/mock/main.ts", "--port", "0", "--with", "${std.sys.Process.pid()}"]
+    worker.args.append_cloned(args)
+    let child = std.sys.spawn_io(worker, std.sys.SpawnOptions.piped())?
     errdefer child.abort()
     // Its first line is "mock http://127.0.0.1:51234/mock", once it can answer.
     let said = std.bytes.Bytes.with_capacity(256)

@@ -32,7 +32,7 @@ say() { printf '%s\n' "$*"; }
 fail() { say "arrtery was not installed: $*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
-# What the archives are called: see tools/pack.py.
+# What the archives are called: see tools/pack.ts.
 target() {
   case $(uname -s) in
     Darwin)
