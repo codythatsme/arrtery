@@ -28,17 +28,15 @@ fn given_but(name: str) -> Vec<str> needs { Effects } { Usenet.given().filter({ 
 // ---- what nobody else may read
 
 test "what cannot be read is said and not fetched again" { provide { TestEnv.Set } {
-    fetching()
-    // arrtery watches the folders, and must not read them before two of them are closed.
-    let _ = Server.stop()
-    db_run(sql"DELETE FROM setting WHERE name = 'recognition.done'")
+    // Close both folders before choosing the library so the first scan sees them that way.
+    library()
     let _ = shelve(films(), "[slow-thunder, gravelmouth]", "film")
     let _ = shelve(tv(), "[sable-junction]", "show")
     let film = folder_like(films(), "Slow")
     let season = "${folder_like(tv(), "Sable")}/Season 02"
     let closed: Vec<str> = [shut("${films()}/$film"), shut("${tv()}/$season")]
-    Server.start()
-    let _ = look_again()
+    start_fetching(Household {})
+    let _ = settled()
     // Both are named, where somebody looks who wonders, although nothing of either was ever on the books.
     for (root, name) in [("films", film.clone()), ("tv", season.clone())] {
         let _ = eventually("a word about $name", 20) { => !health_of(root).is_null("problem") }
