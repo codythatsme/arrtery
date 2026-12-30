@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   CircleAlert,
+  CircleCheck,
   Clapperboard,
   LoaderCircle,
   Menu,
@@ -56,6 +57,8 @@ import * as icons from './icons'
 import { CoverTitle, Credit, External, Shelf, ThemeButton } from './layout'
 import { NavIcon, type NavSymbol } from './navigation'
 import { Print, type Illustration } from './illustrations'
+import { EpisodeInspector, SeasonList, SeasonPanel } from './seasons'
+import { VideoInspector } from './video'
 import './catalogue.css'
 
 const colors = [
@@ -544,6 +547,53 @@ function Media() {
   )
 }
 
+function Inspector() {
+  const [monitor, setMonitor] = useState(true)
+  const episodes = ['First light', 'High tide', 'The crossing']
+  return (
+    <SeasonList>
+      <SeasonPanel
+        name="Season 1"
+        initiallyOpen
+        availability={episodes.map(() => true)}
+        total={episodes.length}
+        listed={episodes.length}
+        monitored={monitor ? episodes.length : 0}
+        onMonitor={async (enabled) => setMonitor(enabled)}
+        review={null}
+      >
+        <EpisodeInspector
+          episodes={episodes.map((title, i) => ({
+            id: i + 1,
+            number: i + 1,
+            title,
+            date: day(['2026-06-01', '2026-06-08', '2026-06-15'][i]),
+            runtime: '48 min',
+            icon: CircleCheck,
+            status: 'Available',
+            tone: 'success',
+            content: (
+              <VideoInspector
+                inline
+                file={{
+                  path: '/media/shows/Brinewheel Signal/Season 01/' + title + '.mkv',
+                  size: '2.4 GB',
+                  quality: '1080p',
+                  audio: ['English', 'French', 'German'],
+                  subtitles: ['English', 'Dutch'],
+                }}
+                watchedBy={i ? [] : ['Lou', 'Sam']}
+                releases={<Empty title="No other releases found" />}
+                subtitles={<Text>English and Dutch subtitles are included in the video.</Text>}
+              />
+            ),
+          }))}
+        />
+      </SeasonPanel>
+    </SeasonList>
+  )
+}
+
 function Identity() {
   return (
     <Grid>
@@ -579,6 +629,7 @@ const chapters = [
   { number: '06', title: 'Tabs, disclosure and overlays', Examples: Layers },
   { number: '07', title: 'Posters, lists and playback', Examples: Media },
   { number: '08', title: 'Brand and startup', Examples: Identity },
+  { number: '09', title: 'Episode inspector', Examples: Inspector },
 ]
 const sections = chapters.map(({ number, title }) => [number, number + ' · ' + title] as const)
 
