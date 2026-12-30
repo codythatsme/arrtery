@@ -44,13 +44,23 @@ pub fn sought() -> Vec<WantedTitle> needs { native.Db } fails { native.DbError }
 }
 pub fn keep_search_records(all: Vec<core.SearchRecord>) needs { native.Db } fails { native.DbError } {
     if all.is_empty() { return }
+    native.write { mut tx => save_search_records(mut tx, all)? }?
+}
+/// Two searches may finish in either order across a quality change. A late
+/// dry run must not put back a choice that the owner has just ruled out.
+pub fn keep_dry_run(id: core.TitleId, choice: core.Choice, all: Vec<core.SearchRecord>) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        for h in all {
-            // A unit may have gone while somebody was asked about it.
-            tx.run(sql"INSERT INTO search_record(unit, looked, tries, found, asks, said, until, turn, would) SELECT id, ${h.looked}, ${h.tries}, ${h.found}, ${h.asks}, ${h.said}, ${h.until}, ${h.turn}, ${h.would} FROM unit WHERE id = ${h.unit.n}
-                ON CONFLICT(unit) DO UPDATE SET looked = excluded.looked, tries = excluded.tries, found = excluded.found, asks = excluded.asks, said = excluded.said, until = excluded.until, turn = excluded.turn, would = excluded.would")?
-        }
+        if !still_chosen(mut tx, id, choice)? { return false }
+        save_search_records(mut tx, all)?
+        true
     }?
+}
+fn save_search_records(mut tx: native.Tx, all: Vec<core.SearchRecord>) needs { native.Db } fails { native.DbError } {
+    for h in all {
+        // A unit may have gone while somebody was asked about it.
+        tx.run(sql"INSERT INTO search_record(unit, looked, tries, found, asks, said, until, turn, would) SELECT id, ${h.looked}, ${h.tries}, ${h.found}, ${h.asks}, ${h.said}, ${h.until}, ${h.turn}, ${h.would} FROM unit WHERE id = ${h.unit.n}
+            ON CONFLICT(unit) DO UPDATE SET looked = excluded.looked, tries = excluded.tries, found = excluded.found, asks = excluded.asks, said = excluded.said, until = excluded.until, turn = excluded.turn, would = excluded.would")?
+    }
 }
 /// Whatever was looked for since then is looked for again: somebody can be asked now who could not be before.
 pub fn look_again_since(at: u64) needs { native.Db } fails { native.DbError } {

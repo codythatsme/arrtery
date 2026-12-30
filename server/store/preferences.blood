@@ -33,9 +33,19 @@ pub fn sdh_word(d: core.SdhPreference) -> str { match d { .Either => "either", .
 @derive(std.Json) priv struct QualityText { shows: ChoiceText, films: ChoiceText }
 @derive(std.Json) priv struct ChoiceText { resolution: str, size: str }
 
-pub fn quality() -> core.Quality needs { native.Db } fails { native.DbError } {
-    let .Some(k) = kept<QualityText>("quality")? else { return core.Quality.default() }
+pub fn quality() -> core.Quality needs { native.Db } fails { native.DbError } { read_quality(setting("quality")?)? }
+fn read_quality(saved: Option<str>) -> core.Quality fails { native.DbError } {
+    let .Some(text) = saved else { return core.Quality.default() }
+    let k = doc_of<QualityText>(text, "the setting quality")?
     core.Quality { shows: k.shows.read()?, films: k.films.read()? }
+}
+
+@derive(sql.Row) struct SearchChoice { kind: str, resolution: Option<str>, size: Option<str>, defaults: Option<str> }
+fn still_chosen(mut tx: native.Tx, id: core.TitleId, choice: core.Choice) -> bool needs { native.Db } fails { native.DbError } {
+    let .Some(t) = tx.first<SearchChoice>(sql"SELECT kind, resolution, size, (SELECT value FROM setting WHERE name = 'quality') AS defaults
+        FROM title WHERE id = ${id.n} AND removed IS NULL")? else { return false }
+    if t.resolution is .Some(resolution) && t.size is .Some(size) { return ChoiceText { resolution, size }.read()? == choice }
+    read_quality(t.defaults)?.of(kind_of(t.kind), .None) == choice
 }
 @derive(std.Json, Eq, Show) pub struct Exclusions { full_disc: bool, remux: bool, three_d: bool }
 pub fn exclusions() -> Exclusions needs { native.Db } fails { native.DbError } {
