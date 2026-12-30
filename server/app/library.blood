@@ -293,7 +293,9 @@ fn best_file(files: Vec<core.File>, unit: core.UnitId) -> Option<core.File> {
     for f in files {
         if !f.units.contains(unit) { continue }
         let rank = 1 + (if f.resolution is .Some(l) { core.step_of(l) * 2 + 2 } else { 0 }) + (if f.suspect() { 0 } else { 1 })
-        if rank <= best { continue }
+        if rank < best { continue }
+        // A replacement can sit beside the previous copy at the same resolution.
+        if rank == best && out is .Some(old) && (f.added < old.added || (f.added == old.added && f.id.n < old.id.n)) { continue }
         best = rank
         out = .Some(f.clone())
     }

@@ -4,12 +4,12 @@ namespace app
 
 @derive(std.Json) struct ImportRetention { days: Option<u64> = .None, note: str }
 fn SourceApp.retention(s: SourceApp) -> ImportRetention needs { arrtery.Web } {
-    let r = s.get("config/mediamanagement", 65_536) catch { _ => return ImportRetention { note: "Couldn’t read recycling settings. Check them in the source app." } }
+    let r = s.get("config/mediamanagement", 65_536) catch { ApiError { .. } => return ImportRetention { note: "Couldn’t read recycling settings. Check them in the source app." } }
     retention_in(r.body)
 }
 fn retention_in(body: [u8]) -> ImportRetention {
     let unknown = ImportRetention { note: "Missing or unsupported recycling settings. Choose a period in Settings." }
-    let d = std.json.Doc.parse_bytes(body) catch { _ => return unknown }
+    let d = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => return unknown }
     let v = d.root()
     if !v.is_object() { return unknown }
     let fields = v.fields()

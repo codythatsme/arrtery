@@ -276,11 +276,15 @@ test "what is put back while the folders are gone through is there, and is asked
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         let there = seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv"])
+        there[0].stamp = "first"
+        there[1].stamp = "second"
         let _ = look_at("tv", 10, there)?
         recognise_all(t, 20)?
         // The look began while both were files.
         let believed = files_in_root("tv")?
         let n = something_else(t, "tv", there, "You said so.", 30)? ?? { return assert false }
+        let returned = get_unmatched_folder(n)? ?? { return assert false }
+        assert returned.videos == there
         let _ = take_stock(core.ScanInput { root: "tv", at: 40, seen: there, mark: .There }, [], believed)?
         assert waiting("tv")?.len() == 2 && asked_unmatched_folders(0, 5)?.map({ x => x.id }) == [n] && native.value<u64>(sql"SELECT count(*) FROM unmatched_folder_gone")? == 0
     } }

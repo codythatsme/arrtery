@@ -55,6 +55,23 @@ test "what was just asked for is told from what is only due again" {
         assert begun(NOW)?.is_empty() && beginnings(.Some(bare), NOW)?.len() == 1 && begun(NOW + 61)? == [bare.n]
     } }
 }
+test "a late dry run cannot overwrite a newer quality choice" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let hd = core.Quality.default()
+        let lower = core.Choice { resolution: .P720, size: .Standard }
+        let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, would: 10, said: "1080p" }
+        let late = core.SearchRecord { said: "720p", ..h.clone() }
+        assert set_quality(core.Quality { shows: lower, ..hd }, .None, 0)?
+        assert keep_dry_run(t, lower, [late.clone()])?
+        assert set_quality(hd, .None, 0)?
+        assert keep_dry_run(t, hd.shows, [h.clone()])?
+        assert !keep_dry_run(t, lower, [late.clone()])?
+        assert title_record(t)? is .Some(f) && f.around.search_records == [h]
+        let _ = native.run(sql"UPDATE title SET resolution = '720p', size = 'standard' WHERE id = ${t.n}")?
+        assert keep_dry_run(t, lower, [late])?
+    } }
+}
 test "a search record is kept whole, and forgotten when somebody new can be asked" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?

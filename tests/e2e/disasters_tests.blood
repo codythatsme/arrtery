@@ -53,20 +53,22 @@ fn asks_about_downloads(n: u64) -> Json needs { Effects } {
     let q = questions()
     if q.len() == 1 && q[0].show("kind | count") == "downloads | $n" { q[0].clone() } else { .Null }
 }
-fn is_at_the_client(id: i64) -> bool needs { Effects } { status_of_film(id) is "fetching" | "ordered" && !said_of_film(id).contains("in line") }
 
 pub fn comes_back_and_knows_of_nothing(f: Fetcher) needs { Effects } {
     let l = a_bad_day(f)
     f.takes(100_000)
     let (a, b) = (l.request("copperwing", 1, "{}"), l.request("slow-thunder", 1, "{}"))
     until_at_the_client(f, 2)
-    let _ = eventually("both to be on their way", 20) { => is_at_the_client(a) && is_at_the_client(b) }
+    // The queue includes orders still being handed over. A restart would submit those again.
+    let _ = eventually("both handovers to be recorded", 20) { =>
+        db_number(sql"SELECT count(DISTINCT title) FROM download WHERE title IN ($a, $b) AND stage = 'held'") == 2
+    }
     // An order can already be at the client before arrtery has ever seen it in a listing.
     if f.torrents { let _ = eventually("both torrents to be listed", 20) { => status_of_film(a) == "fetching" && status_of_film(b) == "fetching" } }
     f.forgets()
     f.wait_for_listing(2)
     let q = eventually("one question about both", 30) { => asks_about_downloads(2) }
-    it_says(said_of_film(a), "Vanished")
+    assert said_of_film(a) == "Download missing from ${q.text("name")}"
     // A restart does not forget the question, and nobody answers it by themselves.
     Server.restart()
     advance_clock("3d")

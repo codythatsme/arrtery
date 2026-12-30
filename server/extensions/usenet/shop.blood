@@ -112,14 +112,14 @@ fn add(own: str, board: std.sync.Mutex<Board>, o: arrtery.Download) needs { arrt
     for w in l.passwords { if !words.contains(w) { words.push(w.clone()) } }
     // As much as will be fetched when nothing is broken, so that it says the same before its list is opened and after.
     let (_, bytes) = Post.of(l, 0).progress()
-    // Somebody may just be deleting what an order with this number left behind.
+    // Somebody may still be writing or deleting the previous order with this number.
     let (key, waits) = (key_for(o.id), 0u64)
     while !board.with({ mut b => b.comes(key) }) {
         waits += 1
-        if waits > 100 { fail arrtery.Problem { cause: .Storage, said: "What was there of it before is still being deleted." } }
+        if waits > 100 { fail arrtery.Problem { cause: .Storage, said: "The previous download is still using this folder." } }
         std.sys.Clock.sleep(std.time.millis(50))
     }
-    defer board.with { mut b => b.arriving.retain({ k => k != key }) }
+    defer board.with { mut b => b.wrote(key) }
     let seq = board.with { mut b => { b.last += 1; b.last } }
     let k = Kept { id: o.id.clone(), title: o.title.clone(), seq, urgent: urgency(o.urgency), passwords: words, bytes, asked: wall() }
     // The download goes last: with it there, everything is.
@@ -128,7 +128,6 @@ fn add(own: str, board: std.sync.Mutex<Board>, o: arrtery.Download) needs { arrt
     arrtery.Workspace.remove(coming(own, k.id)) ?? ()
     write_small(at.below(LIST), std.text.from_utf8_lossy(o.payload.body))?
     write_kept(own, k)?
-    // Somebody may still be about to write what a download with this number was before.
     let now = wall()
     board.with { mut b => {
         b.jobs.push(Job { key: seq, kept: k.clone(), unwritten: true })
@@ -359,13 +358,7 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
         let r = try {
             if now >= room_at {
                 room_at = now + (ROOM_NS << slips)
-                let trouble = disk_trouble()
-                // There may be a limit to what we may write there, whatever is free. Everything that is fetched meanwhile is
-                // fetched in vain, and somebody pays for it.
-                if trouble is .None && ill && (try try_disk(own)) is .Err(e) { trouble = .Some(e.clone()) }
-                if trouble is .Some(t) { board.with { mut b => b.in_trouble(t) } } else {
-                    look_again(own, board)?
-                    board.with { mut b => b.storage = .None }
+                if check_disk(own, board, ill)? {
                     if ill { ill = false; well_at = now }
                     room_at = now + ROOM_NS
                     share_room(board)?
@@ -393,6 +386,19 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
         let calm = board.with { mut b => b.stuck(wall_now) is .Some(_) || b.jobs.all({ j => j.stage.is_over() || j.stage.is_aside() || j.short is .Some(_) }) }
         wait_for_bell(pen, if calm { DOZE_NS } else { WATCH_NS })
     }
+}
+/// A write may fail while a routine check is reading the free space. Only a
+/// recovery check has actually written to the disk and can clear that failure.
+fn check_disk(own: str, board: std.sync.Mutex<Board>, recovering: bool) -> bool needs { arrtery.Workspace } fails { arrtery.Problem } {
+    let trouble = disk_trouble()
+    if trouble is .None && recovering && (try try_disk(own)) is .Err(e) { trouble = .Some(e.clone()) }
+    if trouble is .Some(t) { board.with { mut b => b.in_trouble(t) }; return false }
+    let open: Option<Vec<Shaken>> = board.with { mut b =>
+        if !recovering && b.storage.is_some() { .None } else { .Some(b.shaken()) }
+    }
+    look_again(own, open ?? { return false })?
+    if recovering { board.with { mut b => b.storage = .None } }
+    true
 }
 /// Whether the disk is there and has room.
 fn disk_trouble() -> Option<arrtery.Problem> needs { arrtery.Workspace } {
@@ -435,8 +441,7 @@ fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Workspace, std.sys.C
 
 /// The disk was in trouble and is well. What is open there may lead nowhere by now, and what was written last may never have
 /// got there.
-fn look_again(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace } fails { arrtery.Problem } {
-    let all: Vec<Shaken> = board.with { mut b => b.shaken() }
+fn look_again(own: str, all: Vec<Shaken>) needs { arrtery.Workspace } fails { arrtery.Problem } {
     for x in all { for s in x.close { arrtery.Workspace.close(s) } }
     for x in all {
         if x.lines == "" { continue }

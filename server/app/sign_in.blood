@@ -87,11 +87,17 @@ pub fn let_in(req: http.Request) -> Option<Caller> needs { native.Db, Now } fail
     .None
 }
 
+fn live_session(id: i64, now: u64) -> Option<store.Credential> needs { native.Db } fails { native.DbError } {
+    let .Some(s) = store.session(id)? else { return .None }
+    if now >= s.seen + LASTS || now >= s.made + LONGEST { return .None }
+    .Some(s)
+}
+
 fn by_session(token: str, secure: bool) -> Option<Caller> needs { native.Db, Now } fails { native.DbError } {
     let .Some((id, secret)) = read_token(token, ".") else { return .None }
-    let .Some(s) = store.session(id)? else { return .None }
     let now = Now.seconds()
-    if !std.crypto.ct_eq(s.mark, mark_of(secret)) || now >= s.seen + LASTS || now >= s.made + LONGEST { return .None }
+    let .Some(s) = live_session(id, now)? else { return .None }
+    if !std.crypto.ct_eq(s.mark, mark_of(secret)) { return .None }
     let cookie = ""
     if now >= s.seen + DAY {
         // Once a day is enough, and no reason to turn anybody away when it cannot be written down.

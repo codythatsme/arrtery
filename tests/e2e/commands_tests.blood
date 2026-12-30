@@ -115,6 +115,31 @@ fn layout_and_owner() -> Vec<str> needs { Effects } {
     all
 }
 
+test "startup rolls back an unfinished transaction before checking the schema" { provide { TestEnv.Set } {
+    installed()
+    let _ = Server.stop()
+    let before = layout_and_owner()
+    // A small page cache makes SQLite write to disk before commit. Take both files as a power cut would leave them.
+    let writing = "${folder()}/writing.db"
+    rename(database(), writing)
+    provide { native.Db.Open(writing, .{ readers: 1 }) } {
+        let _ = native.run(sql"PRAGMA journal_mode = DELETE")?
+        let _ = native.run(sql"PRAGMA cache_size = 1")?
+        native.write { mut tx =>
+            tx.script("UPDATE owner SET name = 'unfinished'; CREATE TABLE unfinished(payload BLOB);
+                INSERT INTO unfinished VALUES(zeroblob(65536))")?
+            copy(writing, database())
+            copy("$writing-journal", "${database()}-journal")
+        }?
+    }
+    // A check must leave recovery to the server.
+    let _ = cli(["check"], 1)
+    assert exists("${database()}-journal")
+    Server.start()
+    assert layout_and_owner() == before
+    assert db_texts(sql"PRAGMA quick_check") == ["ok"]
+} }
+
 test "a database that is rubbish names the backup that is there" { provide { TestEnv.Set } {
     installed()
     let _ = eventually("the backup of the day", 20) { => get("/api/backups").len("backups") }
@@ -171,14 +196,16 @@ test "after a reset a page that was open hears nothing more" { provide { TestEnv
     let _ = old.post("/api/session", OWNER)
     let page = old.opens_a_page()
     let _ = eventually("the page to hear a bell", 10) { => hears_bell(page) }
+    let before = bells(page)
     assert !cli_with_input(reviewed(["owner", "reset", "--password-fd", "0"]), "a whole new sentence\n", 0).contains("a whole new sentence")
-    // Every second it looks who may still listen.
-    rest(3000)
-    let before = page.heard("changed").len()
+    // Ring again straight away, before the next round of maintenance.
     let _ = post("/api/session", "{name: rowan, password: 'a whole new sentence'}")
     let mine = open_page()
     let _ = eventually("somebody who is signed in to hear one", 10) { => hears_bell(mine) }
-    never("a sound for whoever was signed out", 1) { => page.heard("changed").len() > before }
+    let _ = eventually("the old page to recheck its session", 10) { => page.changed("state") }
+    assert !is_in(old) && bells(page) == before
+    let last = page.heard("changed").len()
+    never("a sound for whoever was signed out", 1) { => page.heard("changed").len() > last }
 } }
 
 test "what will not do for a new password" { provide { TestEnv.Set } {

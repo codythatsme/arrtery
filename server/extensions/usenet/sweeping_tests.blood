@@ -192,6 +192,23 @@ test "nothing is taken from an order that needs it" {
     assert b.comes("k1-2")
     b.leaves("k1-2")
     assert !b.may_sweep("k1-2")
+    // A second writer finished while the first was still there.
+    b.writing.push("k1-2")
+    b.wrote("k1-2")
+    assert !b.may_sweep("k1-2") && !b.comes("k1-2")
+    b.wrote("k1-2")
+    assert b.comes("k1-2")
+}
+test "a late worker cannot mend a second order with the same id" {
+    let b = Board.of([somebody()])
+    b.jobs.push(Job { key: 7, kept: Kept { id: "hand-42", title: "Film", seq: 1 }, stage: .Mending { doing: "" } })
+    let .Some((key, k)) = b.to_mend() else { fail std.NotFound {} }
+    let _ = b.let_go(k.id)
+    b.jobs.push(job_of(k.id, 8, [("film.mkv", 1)], 1))
+    assert key == 7 && b.will_write(key) is .None && b.writing.is_empty()
+    assert b.will_write(8) is .Some(0)
+    b.wrote(key_for(k.id))
+    assert b.writing.is_empty()
 }
 test "when the disk refuses one log, no other order loses what is to be written, and nothing stays open" {
     provide { std.sys.Clock.Live } {
@@ -401,6 +418,7 @@ test "so it does when the order is let go in the moment in which the folder gets
             arrtery.Workspace.close(arrtery.Workspace.open(coming("c1", k.id).below(UNPACKED).below("film.mkv"), 5)?)
             board.with { mut b => b.jobs.push(Job { key: 1, kept: k.clone(), stage: .Mending { doing: "" }, busy: true }) }
             place_while_let_go(board, k)?
+            assert board.with({ mut b => b.comes(key_for(k.id)) })
         } }
         let left = std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") }
         std.sync.Shared.release_mutex(move disk)
