@@ -53,9 +53,9 @@ fn mercury(a: f32, v: f32) -> vec3f {
 
 struct Surface {
     @builtin(position) position: vec4f,
-    @location(0) world: vec3f,
-    @location(1) normal: vec3f,
-    @location(2) eye: vec3f,
+    @location(0) @interpolate(perspective,centroid) world: vec3f,
+    @location(1) @interpolate(perspective,centroid) normal: vec3f,
+    @location(2) @interpolate(perspective,centroid) eye: vec3f,
     @location(3) local: vec2f,
 }
 

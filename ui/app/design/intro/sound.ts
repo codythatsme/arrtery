@@ -16,13 +16,13 @@ export function soundtrack(url: string, signal: AbortSignal, unavailable: () => 
     context = undefined
   })
   return {
-    start(muted: boolean, elapsed: () => number, cue?: Promise<void>) {
+    start(muted: boolean, elapsed: () => number) {
       try {
         context = new AudioContext()
         gain = context.createGain()
         gain.gain.value = muted ? 0 : 1
         gain.connect(context.destination)
-        void Promise.all([context.resume(), audio, cue])
+        void Promise.all([context.resume(), audio])
           .then(([, buffer]) => {
             if (!context || !gain || !buffer || signal.aborted) return
             const offset = elapsed()

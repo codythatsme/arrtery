@@ -108,6 +108,7 @@ fn dawn(pixel: vec2f) -> vec3f {
 struct Beam {
     @builtin(position) position: vec4f,
     @location(0) color: vec3f,
+    @location(1) side: f32,
 }
 @vertex fn ring(@builtin(vertex_index) i: u32, @builtin(instance_index) j: u32) -> Beam {
     let t = s.time-2.1;
@@ -115,15 +116,16 @@ struct Beam {
     let angle = (f-.5)*1.23+t*.057;
     let a = f32(i/2u)*TAU/256.;
     let r = length(s.size)*(.035+settle(8.93,10.67)*.68);
-    let width = .64*max(1.,s.quality);
-    let axes = vec2f(.74-.34*f,.29+.16*f)*r + width*(f32(i%2u)-.5);
+    let width = .64*max(.68,s.quality);
+    let side = f32(i%2u)-.5;
+    let axes = vec2f(.74-.34*f,.29+.16*f)*r + (width+1.65)*side;
     let xy = rotate(angle)*(axes*vec2f(cos(a),sin(a)));
     let pos = xy*vec2f(2.,-2.)/s.size;
     let tint = select(vec3f(.969,.176,.424)*.349,vec3f(.443,.408,.953)*.451,j%3u==0u);
     let energy = settle(8.93,9.73)*(1.-.68*gate(9.17,10.73));
-    return Beam(vec4f(pos,.8,1.),tint*energy);
+    return Beam(vec4f(pos,.8,1.),tint*energy*(2.*width/(width+1.65)),2.*side);
 }
-@fragment fn shine(in: Beam) -> @location(0) vec4f { return vec4f(in.color,0.); }
+@fragment fn shine(in: Beam) -> @location(0) vec4f { return vec4f(in.color*(1.-smoothstep(.0,1.,abs(in.side))),0.); }
 
 fn blur(uv: vec2f, lod: f32, size: f32) -> vec3f {
     var total = vec3f(0.);

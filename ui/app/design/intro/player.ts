@@ -1,5 +1,6 @@
-import type { Cut, Scene } from './scene'
 import { soundtrack } from './sound'
+import { album, textures, type Renderer } from './stage'
+import soundUrl from './media/exposure.mp3'
 
 export type Playback = {
   start: (muted: boolean) => void
@@ -9,178 +10,211 @@ export type Playback = {
 type Events = {
   ready: (playback: Playback) => void
   silent: () => void
-  finish: () => void
+  reveal: () => void
+  unavailable: () => void
+}
+
+async function renderer(canvas: HTMLCanvasElement, lost: () => void, signal: AbortSignal) {
+  const images = await textures(album)
+  if (signal.aborted) return
+  if (navigator.gpu) {
+    try {
+      const { webgpu } = await import('./webgpu')
+      const gpu = await webgpu(canvas, images, lost)
+      if (gpu) return gpu
+    } catch (error) {
+      console.warn('Could not initialize WebGPU', error)
+    }
+  }
+  if (signal.aborted) return
+  const { webgl } = await import('./webgl')
+  return webgl(canvas, images, lost)
 }
 
 export function mount(
   el: HTMLElement,
   canvas: HTMLCanvasElement,
-  load: () => Promise<Cut>,
+  title: HTMLElement,
   events: Events,
   signal: AbortSignal,
 ) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const frame = new Float32Array(12)
+  frame.set([album.columns, album.rows, album.count], 8)
   let animation = 0
   let start: number | undefined
   let hidden = document.hidden ? performance.now() : 0
   let last = 0
-  let scale = 1
+  let previousStep = 0
+  let density = 1
   let slow = 0
-  let x = 0,
-    y = 0,
-    dx = 0,
-    dy = 0
-  let hideTimer = 0
+  let pointerX = 0,
+    pointerY = 0,
+    x = 0,
+    y = 0
+  let timer = 0
+  let complete = false
+  let stage: Renderer | undefined
 
+  function fail() {
+    if (!signal.aborted) events.unavailable()
+  }
+  const timeout = window.setTimeout(fail, 10000)
+  const sound = soundtrack(soundUrl, signal, () => {
+    if (!signal.aborted) events.silent()
+  })
+  signal.addEventListener('abort', () => {
+    clearTimeout(timeout)
+    clearTimeout(timer)
+    cancelAnimationFrame(animation)
+    stage?.dispose()
+  })
   function showControls() {
     el.removeAttribute('data-idle')
-    clearTimeout(hideTimer)
-    if (start !== undefined) hideTimer = window.setTimeout(() => el.toggleAttribute('data-idle', true), 1650)
+    clearTimeout(timer)
+    if (start !== undefined) timer = window.setTimeout(() => el.toggleAttribute('data-idle', true), 1650)
   }
-  el.addEventListener(
-    'pointermove',
-    (e) => {
-      dx = (e.clientX / innerWidth) * 2 - 1
-      dy = (e.clientY / innerHeight) * 2 - 1
-      showControls()
-    },
-    { signal },
-  )
-  el.addEventListener(
-    'pointerleave',
-    () => {
-      dx = dy = 0
-    },
-    { signal },
-  )
-  el.addEventListener('pointerdown', showControls, { signal })
   el.addEventListener('keydown', showControls, { signal })
-  const end = () => {
-    if (!signal.aborted) events.finish()
-  }
-  const failSafe = window.setTimeout(end, 8000)
+  el.addEventListener('pointerdown', showControls, { signal })
   reduced.addEventListener(
     'change',
     () => {
-      if (reduced.matches) end()
+      if (reduced.matches) fail()
     },
     { signal },
   )
-  signal.addEventListener('abort', () => {
-    cancelAnimationFrame(animation)
-    clearTimeout(hideTimer)
-    clearTimeout(failSafe)
-  })
 
   async function prepare() {
-    const film = await load()
-    if (signal.aborted) return
-    const sound = soundtrack(film.sound, signal, () => {
-      if (!signal.aborted) events.silent()
-    })
-    const picture: Scene = await film.prepare(signal, canvas)
-    if (signal.aborted) return
-    const c = canvas.getContext('2d', { alpha: !!picture.overlay })
-    if (!c) return end()
-    let waiting = false
+    const result = await renderer(canvas, fail, signal)
+    if (!result) return fail()
+    if (signal.aborted) return result.dispose()
+    const scene = result
+    stage = scene
+    clearTimeout(timeout)
     const ready = performance.now()
-    clearTimeout(failSafe)
-
-    // Use one timebase for the playhead and for cues decoded after the click.
+    // The audio and all render passes use the same clock. Pausing in a
+    // hidden tab never runs the animation ahead of its sound.
     const elapsed = () =>
-      start === undefined ? -1 : Math.max(0, ((hidden || performance.now()) - start) / 1000)
-    function frame(now: number) {
-      if (signal.aborted || hidden || !c) return
+      start === undefined ? 0 : Math.max(0, ((hidden || performance.now()) - start) / 1000)
+    function schedule() {
+      if (!animation && !hidden && !signal.aborted) animation = requestAnimationFrame(draw)
+    }
+    function pointer(e: PointerEvent) {
+      const rect = el.getBoundingClientRect()
+      pointerX = ((e.clientX - rect.left) / rect.width) * 2 - 1
+      pointerY = ((e.clientY - rect.top) / rect.height) * 2 - 1
+      schedule()
+      showControls()
+    }
+    el.addEventListener('pointermove', pointer, { signal })
+    el.addEventListener('pointerdown', pointer, { signal })
+    el.addEventListener(
+      'pointerleave',
+      () => {
+        pointerX = pointerY = 0
+        schedule()
+      },
+      { signal },
+    )
+    function draw(now: number) {
+      animation = 0
+      if (signal.aborted || hidden) return
       const seconds = elapsed()
-      if (seconds >= film.duration) return end()
-      const time = waiting ? 0 : seconds
-      if (time < 0 && last && now - last < 30) {
-        animation = requestAnimationFrame(frame)
-        return
-      }
-
-      // Only lower the resolution after several slow frames so that one
-      // delayed frame doesn't soften the rest of the film.
-      if (time >= 0 && last && now - last > 26 && scale > 0.65) {
-        if (++slow >= 4) {
-          scale *= 0.8
+      const idle = start === undefined
+      const delta = last ? now - last : 16.67
+      // Idle reflections can run at half rate. Once the button settles
+      // the final composition holds until input or a resize.
+      if (idle && last && delta < 30) return schedule()
+      if (!idle && !complete && last && delta > 28 && density > 0.58) {
+        if (++slow >= 5) {
+          density *= 0.82
           slow = 0
         }
       } else slow = Math.max(0, slow - 1)
       last = now
       const w = el.clientWidth,
         h = el.clientHeight
-      if (w && h) {
-        const density = Math.min(devicePixelRatio, 2, Math.sqrt(3000000 / (w * h))) * scale
-        const width = Math.round(w * density),
-          height = Math.round(h * density)
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width
-          canvas.height = height
-        }
-        c.setTransform(width / w, 0, 0, height / h, 0, 0)
-        if (!reduced.matches) {
-          x += (dx - x) * 0.12
-          y += (dy - y) * 0.12
-        }
-        const idle = reduced.matches ? 0 : ((start ?? now) - ready) / 1000
-        c.save()
-        try {
-          picture.draw({ c, w, h, time, idle, x, y, detail: scale })
-        } catch {
-          return end()
-        } finally {
-          c.restore()
-        }
-        if (time >= film.duration - 0.43) el.style.opacity = String((film.duration - time) / 0.43)
+      if (!w || !h) return
+      const pixels = scene.software ? 310000 : 3280000
+      const ratio =
+        Math.min(devicePixelRatio, 2, Math.sqrt(pixels / (w * h)), 4096 / Math.max(w, h)) *
+        (seconds > 8.93 ? 1 : density)
+      const width = Math.max(1, Math.round(w * ratio)),
+        height = Math.max(1, Math.round(h * ratio))
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width
+        canvas.height = height
       }
-      if (time >= 0 || !reduced.matches) animation = requestAnimationFrame(frame)
+      const time = Math.min(11.7, seconds)
+      const dt = Math.min(64, Math.max(0, delta))
+      const speed = reduced.matches ? 0 : 1 - Math.exp(-dt / 102)
+      const dx = (pointerX - x) * speed,
+        dy = (pointerY - y) * speed
+      x += dx
+      y += dy
+      const idleTime = reduced.matches ? 0 : ((start ?? now) - ready) / 1000
+      frame.set([width, height, time, idleTime, x, y, dx, dy])
+      frame[11] = ratio
+      const step = Math.floor((idleTime + time) * 60)
+      const steps = Math.max(0, Math.min(3, step - previousStep))
+      previousStep = step
+      try {
+        scene.draw(frame, steps)
+      } catch (error) {
+        console.warn('Could not draw the introduction', error)
+        return fail()
+      }
+      if (time >= 8.93) {
+        const size = Math.min(w * 0.219, h * 0.205) * (w < h ? 0.93 : 1)
+        const show = 1 - (1 - Math.min(1, (time - 8.93) / 0.8)) ** 3
+        const fade = Math.min(1, Math.max(0, (time - 9.122) / 0.358))
+        el.style.setProperty('--intro-size', size + 'px')
+        title.style.opacity = String(fade * fade * (3 - 2 * fade))
+        title.style.transform = 'translate(-50%, -50%) scale(' + (0.56 + show * 0.44) + ')'
+      }
+      if (!complete && time >= 9.37) {
+        complete = true
+        events.reveal()
+      }
+      if (idle ? !reduced.matches : seconds < 11.7 || Math.abs(dx) + Math.abs(dy) > 0.0002) schedule()
     }
-    function redraw() {
-      cancelAnimationFrame(animation)
+    const resize = new ResizeObserver(() => {
       last = 0
-      animation = requestAnimationFrame(frame)
-    }
-    const size = new ResizeObserver(redraw)
-    size.observe(el)
-    signal.addEventListener('abort', () => size.disconnect())
+      schedule()
+    })
+    resize.observe(el)
+    signal.addEventListener('abort', () => resize.disconnect())
     document.addEventListener(
       'visibilitychange',
       () => {
         if (document.hidden) {
           hidden = performance.now()
           cancelAnimationFrame(animation)
-          picture.pause?.()
+          animation = 0
         } else {
-          if (start !== undefined) {
-            if (hidden) start += performance.now() - hidden
-            void picture.play?.()
-          }
-          hidden = 0
-          redraw()
+          if (start !== undefined && hidden) start += performance.now() - hidden
+          hidden = last = 0
+          schedule()
         }
         sound.pause(document.hidden)
       },
       { signal },
     )
-    frame(ready)
+    draw(ready)
     events.ready({
-      start(mute) {
+      start(muted) {
         if (start !== undefined) return
         start = performance.now()
-        // Unlock audio on the gesture and cue it to the decoder's first
-        // frame. Some mobile devices need a beat before playback starts.
-        waiting = !!picture.play
-        const cue = picture.play?.().then((position) => {
-          start = (hidden || performance.now()) - position * 1000
-          waiting = false
-        })
-        sound.start(mute, elapsed, cue)
+        sound.start(muted, elapsed)
+        last = 0
         showControls()
-        redraw()
+        schedule()
       },
       mute: sound.mute,
     })
   }
-  void prepare().catch(end)
+  void prepare().catch((error) => {
+    console.warn('Could not open the introduction', error)
+    fail()
+  })
 }
