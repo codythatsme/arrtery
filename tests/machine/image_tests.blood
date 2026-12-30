@@ -200,11 +200,9 @@ test "the example starts when it is followed to the letter" { provide { TestEnv.
         let _ = run_well(sh)
     }
     let _ = docker_compose(compose, ["down", "-v"])
-    // They come from two registries, and either has a bad minute now and then.
-    let pulled = false
-    for _ in 0..3 { if !pulled { pulled = docker_compose(compose, ["pull", "jellyfin", "sabnzbd"]).code == 0 } }
-    if !pulled { wrong("the images of the other two could not be fetched") }
-    let up = docker_compose(compose, ["up", "-d"])
+    // A failed pull from one registry cancels the other if Compose starts both together.
+    for service in ["jellyfin", "sabnzbd"] { pull_example_image(compose, service) }
+    let up = docker_compose(compose, ["up", "-d", "--pull", "never"])
     if up.code != 0 { wrong(up.said()) }
     for (name, address) in [("arrtery", ":4747/api/state"), ("jellyfin", ":8096/health"), ("sabnzbd", ":8080/")] {
         let end = tick() + 180_000
@@ -223,6 +221,16 @@ test "the example starts when it is followed to the letter" { provide { TestEnv.
     let _ = docker_compose(compose, ["down", "-v"])
     no_image_any_more()
 } }
+fn pull_example_image(compose: Vec<str>, service: str) needs { Effects } {
+    let failures: Vec<str> = []
+    for delay in [0i64, 5_000, 20_000, 60_000] {
+        if delay > 0 { rest(delay) }
+        let pull = docker_compose(compose, ["pull", "--quiet", service.clone()])
+        if pull.code == 0 { return }
+        failures.push("exit ${pull.code}: ${pull.said().trim()}")
+    }
+    wrong("docker compose pull $service failed:\n${std.text.join(failures, "\n")}")
+}
 fn docker_compose(compose: Vec<str>, more: [str]) -> Ran needs { Effects } {
     let words = compose.clone()
     for w in more { words.push(w.clone()) }
