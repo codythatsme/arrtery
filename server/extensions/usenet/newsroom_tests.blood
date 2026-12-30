@@ -70,12 +70,12 @@ fn Newsroom.hear(mut r: Newsroom, n: u64, text: str) -> bool {
             let nap = (r.held.find({ h => h.0 == name }) ?? ("", 0)).1 + (r.slow.find({ h => h.0 == host }) ?? ("", 0)).1
             if nap > 0 { r.calls[i].naps.push((r.calls[i].says.len(), nap)) }
             if r.drips.contains(host) { r.calls[i].drips = true }
+            r.given.insert(name.clone(), (r.given.lookup(name) ?? 0) + 1)
             if r.endless == name {
                 r.calls[i].says.append_cloned(std.bytes.of_str("=ybegin line=128 size=99000 name=x\r\n"))
                 r.calls[i].endless = true
                 break
             }
-            r.given.insert(name.clone(), (r.given.lookup(name) ?? 0) + 1)
             r.calls[i].given += 1
             r.served.push(host.clone())
             let body = r.bodies.get_cloned(name) ?? []
@@ -398,16 +398,19 @@ test "articles that lie do no harm" {
     }
 }
 test "an article without end is not listened to without end" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+    // Exercise the byte limit without speeding up the deadline for a slow server.
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { endless: "p.0.3@news.example" }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(30_000, 1))], 3_000, OLD) }
         let said = a_life(servers([]), room, disk, "k1-1", body, 20_000)
-        let poured = std.sync.Shared.with_mutex(room) { mut r => r.poured }
+        let (poured, requests) = std.sync.Shared.with_mutex(room) { mut r => (r.poured, r.given.lookup(r.endless) ?? 0) }
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
-        // There is an end to it, and nobody asks for the same once more.
-        assert said.starts_with("failed FaultKind.Damaged") && "$poured, ${poured <= 2 * ENDLESS}" == "$poured, true"
-    } }
+        assert said.starts_with("failed FaultKind.Damaged")
+        assert requests == 1
+        // At most one read can cross the limit.
+        assert poured >= ENDLESS && poured <= ENDLESS + EAR
+    }
 }
 test "a download that ended the program again and again is left alone" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
