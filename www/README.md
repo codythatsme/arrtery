@@ -11,11 +11,13 @@ From the repository root, run
 ./dev www serve
 ```
 
-The build needs Python 3.11+, Git and Clang 16+ on Linux x86-64, Linux ARM64 or an Apple silicon Mac. It fetches the compiler pinned in [workspace.blood](workspace.blood) and the packages in [package.lock](package.lock). The app has its own Blood workspace. Building just the site needs neither the app build nor Node.
+Use Node 22.18+, Git, tar and Clang 16+ on Linux x86-64, Linux ARM64 or an Apple silicon Mac. The [TypeScript launcher](dev.ts) verifies the npm and Blood archives before unpacking them into the local tool cache. It installs the locked dependencies on first use. The site has its own [Blood workspace](workspace.blood) and builds independently of the media server.
 
-`./dev www serve` also needs Node 22.18+ and serves the local Cloudflare Worker on [localhost:4750](http://localhost:4750). It uses the repository’s pinned npm and installs the website packages on first use. Run `./dev setup www` after changing the package lock. To rebuild after editing a page, run `./dev www` and refresh.
+`./dev www serve` serves the local Cloudflare Worker on [localhost:4750](http://localhost:4750). Run `./dev setup www` after changing the npm lockfile. To rebuild after editing a page, run `./dev www` and refresh.
 
-`./dev www check` checks TypeScript, builds the site, tests it in the repository’s pinned Chromium and exercises a full Alchemy release against a local simulation of the Cloudflare API. It needs no credentials. It covers the controls with and without JavaScript, accessibility, responsive layouts, the 404 and the chart numbers and widths. Screenshots land in `out/www/`. To exercise the running local Worker as well, run `cd www && node test.mjs http://127.0.0.1:4750`. The website check is part of `./dev verify`.
+`./dev www check` checks TypeScript, builds the site and tests it in the Chromium version pinned by Playwright. Set `ARRTERY_CHROME` to use a local browser executable. It checks the controls with and without JavaScript, accessibility, responsive layouts, the 404, the comparison charts and the downloadable benchmark kit. Screenshots land in `out/www/`. The last step exercises an Alchemy release against a local simulation of the Cloudflare API. No credentials are needed.
+
+To exercise the running local Worker as well, run `cd www && node test.ts http://127.0.0.1:4750` after the website check. The website check is part of `./dev verify`.
 
 ## Edit the site
 

@@ -6,7 +6,7 @@ const origin = 'https://' + process.env.ARRTERY_WWW_DOMAIN
 const home = readFileSync('dist/index.html', 'utf8')
 const missing = readFileSync('dist/404.html', 'utf8')
 
-async function check(path, status, expected) {
+async function check(path: string, status: number, expected: string) {
   const response = await fetch(origin + path, { redirect: 'error', signal: AbortSignal.timeout(10_000) })
   assert.equal(response.status, status, 'Unexpected status for ' + path)
   assert.ok(await response.text() === expected, 'Different content at ' + path)

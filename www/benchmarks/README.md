@@ -4,7 +4,7 @@ This experiment measures the cost of keeping empty media managers running on one
 
 ## Reproduce the run
 
-Use Linux x86-64 with cgroup v2, rootless Podman, Python 3.11+, curl and nsenter. The first run pulls seven images by digest. Each round starts eight containers without network access, host folders, published ports or health checks. Each gets its own cgroup and a fresh configuration. Expect about 18 minutes for five rounds once the images are local.
+Use Linux x86-64 with cgroup v2, rootless Podman, Node 22.18+, curl and nsenter. The collector uses only Node's built-in modules. The first run pulls seven images by digest. Each round starts eight containers without network access, host folders, published ports or health checks. Each gets its own cgroup and a fresh configuration. Expect about 18 minutes for five rounds once the images are local.
 
 The tested arrtery checkout is commit c143ccccc614f5191f34e66ea5679fc5686dee4d. Install the prerequisites in CONTRIBUTING.md. From that checkout, run
 
@@ -18,7 +18,7 @@ podman build --build-context docker="$PWD/docker" -t localhost/arrtery-www-bench
 From the directory containing this file, run
 
 ```sh
-python3 measure.py > readings.json
+node measure.ts > readings.json
 ```
 
 The manifest in `images.json` records the source commit and the image references. For a new experiment, update it to match what you actually run. The arrtery tag is local. Rebuilding can change its digest because the base image, Debian packages and build time can change. The published sample in `results.json` includes the image IDs, host details and readings for all five runs. Each pair is `[anonymous bytes, cumulative CPU microseconds]`.
