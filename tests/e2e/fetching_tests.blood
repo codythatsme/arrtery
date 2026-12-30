@@ -81,19 +81,21 @@ test "a locked one waits for its password while another is tried" { provide { Te
     posts_of("copperwing", "{trouble: dead}")
     posts_of("copperwing", "{group: HARBR, trouble: locked, password: sesame}")
     let id = ask_for("copperwing")
-    let _ = eventually("a question", 30) { => questions() }
-    let q = get("/api/questions").at("questions/0")
+    let q = eventually("a question", 30) { => questions() }[0]
     assert q.text("kind") == "password"
     assert q.num("title/id") == id
     assert std.text.lower("${unit(id, "").text("said")}${first_download().text("said")}").contains("password")
-    let _ = post("/api/questions/${q.text("id")}", "{password: wrong}")
-    assert questions().is_empty()
-    // Once it is asked again it is because that one was wrong, and the right one is taken.
-    let _ = eventually_every(5, "to be asked again", 20) { => questions() }
-    let _ = post("/api/questions/${q.text("id")}", "{password: sesame}")
+    let prompt = q.text("id")
+    let _ = post("/api/questions/$prompt", "{password: wrong}")
+    assert !has_question(prompt)
+    // The other copy can ask for its own password while the first one tries the answer.
+    let _ = eventually_every(5, "the same download to ask again", 20) { => has_question(prompt) }
+    let _ = post("/api/questions/$prompt", "{password: sesame}")
     let _ = ready(id, "")
     let _ = eventually("no question to be left", 20) { => questions().is_empty() }
 } }
+
+fn has_question(id: str) -> bool needs { Effects } { questions().any({ q => q.text("id") == id }) }
 
 @tag("program") test "a paused client is no fault of anybody" { provide { TestEnv.Set } {
     fetching()
