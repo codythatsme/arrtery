@@ -37,11 +37,11 @@ static int64_t give(const void *from, size_t n, uint8_t *out, size_t cap) {
 
 int32_t ndb_library(void) { return sqlite3_libversion_number(); }
 
-/* how: 0 reads only, 1 reads and writes and creates. The file holds keys, so nobody else may read it; SQLite gives
-   its -wal and -shm files the same permissions. */
+/* how: 0 reads only, 1 reads and writes and creates, 2 lets SQLite recover an existing file.
+   The file holds keys, so nobody else may read it. SQLite gives its -wal and -shm files the same permissions. */
 uint64_t ndb_open(const char *path, int32_t how, int32_t busy_ms, int32_t *rc) {
     int memory = !strcmp(path, ":memory:");
-    if (how && !memory) {
+    if (how == 1 && !memory) {
         struct stat s;
         int fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd >= 0) close(fd);
@@ -52,7 +52,9 @@ uint64_t ndb_open(const char *path, int32_t how, int32_t busy_ms, int32_t *rc) {
     }
     conn *c = calloc(1, sizeof *c);
     if (!c) { *rc = SQLITE_NOMEM; return 0; }
-    *rc = sqlite3_open_v2(path, &c->db, how ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY, 0);
+    int flags = how ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY;
+    if (how == 1) flags |= SQLITE_OPEN_CREATE;
+    *rc = sqlite3_open_v2(path, &c->db, flags, 0);
     if (*rc) {
         if (c->db) *rc = sqlite3_extended_errcode(c->db);
         sqlite3_close(c->db);

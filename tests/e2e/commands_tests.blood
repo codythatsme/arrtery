@@ -115,6 +115,31 @@ fn layout_and_owner() -> Vec<str> needs { Effects } {
     all
 }
 
+test "startup rolls back an unfinished transaction before checking the schema" { provide { TestEnv.Set } {
+    installed()
+    let _ = Server.stop()
+    let before = layout_and_owner()
+    // A small page cache makes SQLite write to disk before commit. Take both files as a power cut would leave them.
+    let writing = "${folder()}/writing.db"
+    rename(database(), writing)
+    provide { native.Db.Open(writing, .{ readers: 1 }) } {
+        let _ = native.run(sql"PRAGMA journal_mode = DELETE")?
+        let _ = native.run(sql"PRAGMA cache_size = 1")?
+        native.write { mut tx =>
+            tx.script("UPDATE owner SET name = 'unfinished'; CREATE TABLE unfinished(payload BLOB);
+                INSERT INTO unfinished VALUES(zeroblob(65536))")?
+            copy(writing, database())
+            copy("$writing-journal", "${database()}-journal")
+        }?
+    }
+    // A check must leave recovery to the server.
+    let _ = cli(["check"], 1)
+    assert exists("${database()}-journal")
+    Server.start()
+    assert layout_and_owner() == before
+    assert db_texts(sql"PRAGMA quick_check") == ["ok"]
+} }
+
 test "a database that is rubbish names the backup that is there" { provide { TestEnv.Set } {
     installed()
     let _ = eventually("the backup of the day", 20) { => get("/api/backups").len("backups") }
