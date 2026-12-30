@@ -1259,7 +1259,22 @@ async function setupRecovery({ page, create, fill, loc, button, see, shoot, api,
   await see('Too easy to guess')
   assert.equal(await page.getByLabel('Password', { exact: true }).getAttribute('aria-invalid'), 'true')
   assert.equal(await page.getByRole('alert').count(), 1)
-  await create()
+  // A slow first folder read must not let the owner select a mode that then vanishes.
+  const folders = Promise.withResolvers()
+  await page.route(
+    '**/api/folders',
+    async (route) => {
+      await folders.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  try {
+    await create()
+    assert.ok(await loc('radio', 'Import').isDisabled())
+  } finally {
+    folders.resolve()
+  }
   await loc('radio', 'Import').check()
   const endpoint = '**/api/setup/import'
   const delayed = Promise.withResolvers()
@@ -1519,9 +1534,9 @@ async function setup(p) {
 }
 
 async function interrupted({ loc, see }) {
-  // Chromium can retry an interrupted preload before showing the fallback.
-  const reload = loc('link', 'reload arrtery')
-  if (await reload.isVisible()) await reload.click()
+  // Chromium may recover the interrupted preload and replace the startup
+  // screen between locating the link and clicking it. Do both in one turn.
+  await loc('link', 'reload arrtery').evaluateAll(([link]) => link?.click())
   await see('Recently added')
 }
 async function basic({ loc }) {
