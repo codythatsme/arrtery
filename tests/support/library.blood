@@ -46,7 +46,12 @@ pub fn sweep(much: str) needs { Effects } {
 pub fn all_gone_through(since: i64) needs { Effects } {
     let _ = eventually("every folder to be gone through", 40) { => not_gone_through(since) == 0 }
 }
-fn not_gone_through(since: i64) -> i64 needs { Effects } { db_number(sql"SELECT count(*) FROM root WHERE away = '' AND swept < ${since - 5}") }
+fn not_gone_through(since: i64) -> i64 needs { Effects } {
+    // The file list is committed before the scanner schedules its next pass.
+    // Wait for it to finish before advancing the mock clock another day.
+    db_number(sql"SELECT count(*) FROM root r WHERE r.away = '' AND (r.swept < ${since - 5} OR NOT EXISTS (
+        SELECT 1 FROM event WHERE job = 'scan:' || r.id AND action = 'scan.completed' AND at >= r.swept))")
+}
 
 /// All of them, page after page. `query` is "" or "?status=here".
 pub fn titles(query: str) -> Vec<Json> needs { Effects } { every_page("/api/titles$query", "titles") }
