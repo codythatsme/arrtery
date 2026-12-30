@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import { inferFullPath } from '@tanstack/router-generator'
 import react from '@vitejs/plugin-react'
+import { shaders } from './cli/shaders.ts'
 
 // Public GET routes for the static shell. The only variable segments in our
 // file routes are required parameters, e.g. /title/$id in React and /title/{id} in Blood.
@@ -15,6 +16,7 @@ function pagePath(path: string) {
 
 export default defineConfig({
   plugins: [
+    shaders(),
     tanstackStart({
       srcDirectory: 'app',
       spa: { enabled: true, prerender: { outputPath: '/index.html' } },

@@ -17,6 +17,7 @@ import {
   Button,
 } from '../design'
 import { Frame, Welcome } from '../design/layout'
+import { FirstLaunch } from '../design/intro'
 import { useRead, useWrite, useEvents } from '../api/client'
 import type { ServerState } from '../api/schema'
 import { SearchTitles } from './media'
@@ -31,6 +32,7 @@ function Login({ create }: { create: boolean }) {
     [password, setPassword] = useState('')
   return (
     <Welcome>
+      {create && <FirstLaunch />}
       <Panel>
         <Section title={create ? 'Create owner account' : 'Sign in'}>
           <Form

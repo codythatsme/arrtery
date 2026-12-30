@@ -49,7 +49,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
     colorScheme,
     hasTouch: viewport === phone,
     javaScriptEnabled: name !== 'basic',
-    reducedMotion: 'reduce',
+    reducedMotion: name === 'first-half' ? 'no-preference' : 'reduce',
   })
   const page = await context.newPage()
   page.setDefaultTimeout(process.env.CI ? 30000 : 10000)
@@ -369,6 +369,17 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await goto('design-system')
   await see(/Brand and startup/)
   await shoot(prefix + '-design-system', { fullPage: true })
+  await page.getByLabel('Jump to section').selectOption({ label: '08 · Brand and startup' })
+  await button('Play Silver Pulse')
+  await button('Press play')
+  await dialog.locator('.intro-stage[data-phase="running"]').waitFor()
+  const canvas = dialog.locator('canvas')
+  assert.match(await canvas.getAttribute('data-renderer'), /^web(gpu|gl2)$/)
+  assert.equal(await canvas.evaluate((el) => el.width > el.height), prefix.startsWith('desktop'))
+  assert.equal(await dialog.locator('video').count(), 0)
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await canvas.count(), 0)
   await page.getByLabel('Jump to section').selectOption({ label: '06 · Tabs, disclosure and overlays' })
   await page.locator('h2 :focus').waitFor()
   const disclosure = page.locator('summary').filter({ hasText: 'Playback settings' })
@@ -903,6 +914,78 @@ async function reviewBlockImport({ create, page, fill, button, see, shoot }, pre
   assert.ok(await release.isChecked())
 }
 
+async function introduction({ page, loc, button, ready, shoot }) {
+  const welcome = loc('dialog', 'Welcome to arrtery')
+  const owner = loc('heading', 'Create owner account')
+  const movies = []
+  page.on('response', (response) => {
+    if (response.headers()['content-type']?.startsWith('video/')) movies.push(response.url())
+  })
+  await ready()
+  assert.equal(await welcome.count(), 0, 'Reduced motion goes straight to the owner form')
+  await owner.waitFor()
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) =>
+      console.error('Blocked by ' + e.violatedDirective),
+    )
+  })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.reload()
+  const play = loc('button', 'Press play')
+  await play.waitFor()
+  await shoot('first-launch')
+  const backend = await welcome.locator('canvas').evaluate((canvas) => {
+    const name = canvas.dataset.renderer
+    return canvas.getContext(name) ? name : null
+  })
+  assert.match(backend, /^web(gpu|gl2)$/)
+  assert.equal(await welcome.locator('video').count(), 0)
+  const prompt = play.locator('span')
+  assert.equal(await prompt.evaluate((el) => getComputedStyle(el).opacity), '0')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await prompt.evaluate((el) => getComputedStyle(el).opacity), '1')
+  assert.deepEqual(await welcome.boundingBox(), { x: 0, y: 0, ...page.viewportSize() })
+  await button('Mute sound')
+  await play.press('Enter')
+  await play.waitFor({ state: 'hidden' })
+  await button('Turn sound on')
+  await page.keyboard.press('Escape')
+  await welcome.waitFor({ state: 'hidden' })
+  await owner.waitFor()
+
+  await page.reload()
+  await ready()
+  await owner.waitFor()
+  assert.equal(await welcome.count(), 0, 'A skipped introduction stays skipped')
+
+  await page.evaluate(() => localStorage.removeItem('arrtery.intro'))
+  await page.reload()
+  await play.waitFor()
+  await button('Skip')
+  await welcome.waitFor({ state: 'hidden' })
+  await owner.waitFor()
+
+  await page.evaluate(() => localStorage.removeItem('arrtery.intro'))
+  await page.reload()
+  await button('Press play')
+  const enter = loc('button', 'Get started')
+  await enter.waitFor({ timeout: 20000 })
+  await enter.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)))
+  const mark = await welcome.locator('.intro-wordmark').boundingBox()
+  const action = await enter.boundingBox()
+  assert.ok(mark.y + mark.height < action.y, 'The wordmark clears Get started')
+  assert.ok(mark.x > 0 && mark.x + mark.width < page.viewportSize().width)
+  await shoot('first-launch-ready')
+  assert.equal(await welcome.locator('video').count(), 0)
+  assert.equal(await loc('button', 'Skip').count(), 0)
+  assert.deepEqual(movies, [], 'The introduction must draw live without fetching footage')
+  await enter.press('Enter')
+  await welcome.waitFor({ state: 'hidden' })
+  await owner.waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('arrtery.intro')), 'seen')
+}
+
 async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
   await shoot('setup-owner')
   await create()
@@ -1012,7 +1095,7 @@ async function basic({ loc }) {
   await plain.waitFor()
   assert.equal(await plain.getAttribute('href'), '/plain')
 }
-const examplesOnly = { examples, tags, setup, interrupted, basic, sheets }
+const examplesOnly = { examples, tags, introduction, setup, interrupted, basic, sheets }
 try {
   if (server) {
     const { scenarios } = await import('./scenarios.mjs')
@@ -1028,6 +1111,7 @@ try {
       : [
           'examples',
           'tags',
+          'introduction',
           'setup',
           'interrupted',
           'basic',
@@ -1078,7 +1162,7 @@ try {
         await visit(
           name,
           examplesOnly[name],
-          name === 'setup'
+          name === 'setup' || name === 'introduction'
             ? { fresh: true, viewport: phone, colorScheme: 'dark' }
             : name === 'sheets'
               ? { viewport: phone }
