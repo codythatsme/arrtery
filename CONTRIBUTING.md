@@ -28,7 +28,9 @@ You need macOS 15 or newer on Apple silicon, or Linux, with Python 3.11 or newer
 ./dev build      # what people download, in out/
 ```
 
-`./dev help` has the rest. [AGENTS.md](AGENTS.md) has the rules we work by, for people and for programs that write code. The ones that surprise most:
+`./dev help` lists all commands.
+
+## Working on the project
 
 - **Never against real services.** The [mock server](docs/mock-server.md) plays every indexer, client, media server and site, and can be made to fail in every way they do.
 - **Nobody's real names, addresses or keys**, also not in a test. Invent them. `./dev check` looks for some.

@@ -162,6 +162,11 @@ export const scenarios = {
   },
   'first-half': async (p, mock) => {
     const { home, services } = await told(mock)
+    await p.loc('button', 'Press play').waitFor()
+    await p.shoot('first-run-introduction')
+    await p.loc('button', 'Press play').tap()
+    await p.loc('button', 'Skip').tap()
+    await p.loc('dialog', 'Welcome to arrtery').waitFor({ state: 'hidden' })
     await p.shoot('first-run-welcome')
     await p.create()
     await p.fill('Films folder', home + '/media/films')

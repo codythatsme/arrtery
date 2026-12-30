@@ -59,6 +59,7 @@ import { NavIcon, type NavSymbol } from './navigation'
 import { Print, type Illustration } from './illustrations'
 import { EpisodeInspector, SeasonList, SeasonPanel } from './seasons'
 import { VideoInspector } from './video'
+import { Introduction } from './intro'
 import './catalogue.css'
 
 const colors = [
@@ -595,11 +596,20 @@ function Inspector() {
 }
 
 function Identity() {
+  const [playing, setPlaying] = useState(false)
   return (
     <Grid>
       <Panel>
         <Stack gap="lg">
           <Brand />
+          <Section title="First launch">
+            <Row>
+              <Button size="sm" onClick={() => setPlaying(true)}>
+                Play Silver Pulse
+              </Button>
+            </Row>
+            {playing && <Introduction onFinish={() => setPlaying(false)} />}
+          </Section>
           <Credit provider="tmdb" href="/licences.txt">
             <Text small>Provider credit · Open licences</Text>
           </Credit>
