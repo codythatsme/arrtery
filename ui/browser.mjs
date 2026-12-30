@@ -72,10 +72,16 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
       root.getByRole(role, { name, exact: typeof name === 'string' }).first()
     const button = (label, root) => loc('button', label, root).click()
     const fill = (label, value, root = page) =>
-      root.getByLabel(label, { exact: false }).first().fill(String(value))
+      root
+        .getByLabel(label, { exact: false })
+        .and(page.locator(':not(.step-slide[inert] *)'))
+        .filter({ visible: true })
+        .first()
+        .fill(String(value))
     const see = (text, timeout = 20000) =>
       page
         .getByText(text, { exact: typeof text === 'string' })
+        .and(page.locator(':not(.step-slide[inert] *)'))
         .filter({ visible: true })
         .first()
         .waitFor({ timeout })
@@ -92,9 +98,9 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
       assert.equal(new URL(page.url()).hash, '')
     }
     const ready = async () => {
-      await page.locator('h1,h2').first().waitFor()
+      await page.locator('h1:visible,h2:visible').first().waitFor()
       // The catalogue deliberately displays the loading state.
-      await page.locator('.loading:not(.catalogue *)').first().waitFor({ state: 'hidden' })
+      await page.locator('.loading:visible:not(.catalogue *)').first().waitFor({ state: 'hidden' })
       await page.evaluate(() => document.fonts.ready)
     }
     const shoot = async (label, { fullPage = false } = {}) => {
@@ -126,7 +132,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
       await fill('Username', first ? 'Robin' : 'rowan')
       await fill('Password', first ? 'a sentence nobody knows' : 'correct horse battery')
       await button('Sign in')
-      await page.getByLabel('Username').waitFor({ state: 'hidden' })
+      await loc('textbox', 'Username').waitFor({ state: 'hidden' })
     }
     const create = async () => {
       await fill('Username', 'Robin')
@@ -330,22 +336,57 @@ async function reviewActivity({ goto, page, shoot, button, see, fill, loc }, pre
   await see('Download imported · The Lantern Keepers')
   assert.equal(new URL(page.url()).searchParams.get('title'), '12')
 }
-async function reviewActivityImport({ page, create, fill, button, see, shoot }, prefix) {
-  await create()
-  await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
+const setupCard = (page) => page.locator('.step-slide:not([inert])')
+const expand = (page, label) => setupCard(page).locator('summary').filter({ hasText: label }).first().click()
+
+async function previewImport({ page, button, fill, see, loc }, app, extra) {
+  await loc('radio', 'Import').check()
+  await button('Import from ' + app)
+  await see('Import from ' + app)
+  assert.ok(await loc('button', 'Read preview').isDisabled())
   await fill('Server address', 'http://media.example')
   await fill('Source API key', 'example')
-  await page.getByLabel(/Preview activity history/).check()
+  if (extra) {
+    await expand(page, 'More to preview')
+    const preview = page.getByLabel(extra)
+    assert.equal(await preview.isChecked(), false)
+    await preview.check()
+  }
+  if (app === 'Prowlarr') assert.equal(await page.getByLabel(/Preview activity history/).count(), 0)
   await button('Read preview')
-  await see('Sonarr preview')
-  await page.getByText('Sonarr preview').scrollIntoViewIfNeeded()
+  await see(app + ' preview')
+  assert.ok(await page.getByLabel('Server address').isHidden())
+}
+
+async function reviewOnly(p) {
+  await p.button('Keep selection')
+  await p.button('Continue in dry run')
+  for (const step of ['Media server', 'Search sites', 'Downloaders']) {
+    await p.loc('heading', step).waitFor()
+    await p.button('Skip for now')
+  }
+  await p.loc('heading', 'Video quality').waitFor()
+  await p.button('Continue')
+  await p.loc('checkbox', 'English').uncheck()
+  await p.button('Continue')
+  await p.loc('heading', 'Review setup').waitFor()
+  assert.ok(await p.loc('button', 'Apply import').isEnabled())
+}
+
+async function reviewActivityImport(p, prefix) {
+  const { page, button, create, shoot } = p
+  await create()
+  await previewImport(p, 'Sonarr', /Preview activity history/)
+  await button('Edit selection')
+  await expand(page, 'Activity history')
   await page.getByLabel('Import activity from all folders').check()
   await page.getByRole('combobox', { name: /Original folder/ }).selectOption('')
-  await button('Turn on dry run to import')
-  await page.getByRole('button', { name: 'Turn on dry run to import' }).waitFor({ state: 'hidden' })
-  assert.ok(await page.getByRole('button', { name: 'Apply import' }).isEnabled())
-  await shoot(prefix + '-activity-import', { fullPage: true })
+  await expand(page, /events available/)
+  await page.getByLabel('Import activity from all folders').scrollIntoViewIfNeeded()
+  await shoot(prefix + '-activity-import')
+  await reviewOnly(p)
 }
+
 async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, prefix) {
   await see('Recently added')
   assert.equal(await page.locator('a[href*="design-system"]').count(), 0)
@@ -369,6 +410,14 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await goto('design-system')
   await see(/Brand and startup/)
   await shoot(prefix + '-design-system', { fullPage: true })
+  await page.getByLabel('Jump to section').selectOption({ label: '10 · Setup steps' })
+  const sample = page.locator('.setup-example')
+  await loc('radio', 'Import', sample).check()
+  await button('Sonarr', sample)
+  await button('Continue', sample)
+  await loc('heading', 'Review setup', sample).waitFor()
+  await sample.getByText('/media/tv', { exact: true }).waitFor()
+  await button('Back', sample)
   await page.getByLabel('Jump to section').selectOption({ label: '08 · Brand and startup' })
   await button('Play Silver Pulse')
   await button('Press play')
@@ -813,27 +862,26 @@ async function naming({ page, goto, see, shoot, button, api, loc }, prefix) {
   await see('Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv')
   assert.equal((await api('naming')).series.prefix, 'none')
 }
-async function namingImport({ page, create, fill, button, see, shoot, confirm, api }, prefix) {
+async function namingImport(p, prefix) {
+  const { page, create, button, see, shoot, confirm, api } = p
   await create()
-  await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
-  await fill('Server address', 'http://media.example')
-  await fill('Source API key', 'example')
-  await button('Read preview')
-  await see('Sonarr preview')
+  await previewImport(p, 'Sonarr')
+  await button('Edit selection')
+  await expand(page, 'File names')
   const choice = page.getByLabel('Import TV naming')
   assert.equal(await choice.isChecked(), false)
   await page.getByLabel('Original folder').selectOption('')
-  await page.getByText('Preview file names and differences').click()
+  await expand(page, 'Preview file names and differences')
   await see('Harbour Lights/Specials/Harbour Lights - S00E01 - First Light.mkv')
   await choice.check()
   await choice.scrollIntoViewIfNeeded()
-  await shoot(prefix + '-import-names', { fullPage: true })
-  await button('Turn on dry run to import')
-  await page.getByRole('button', { name: 'Turn on dry run to import' }).waitFor({ state: 'hidden' })
+  await shoot(prefix + '-import-names')
+  await reviewOnly(p)
   await confirm('Apply import')
   await see(/Import complete/)
   assert.equal((await api('naming')).series.season, 'short')
 }
+
 async function reviewLibrarySettings({ goto, page, loc, button, fill, see, shoot }, prefix) {
   await goto('settings/connections')
   await button('Add destination')
@@ -892,25 +940,20 @@ async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, p
   await shoot(prefix + '-cancel-release')
 }
 
-async function reviewBlockImport({ create, page, fill, button, see, shoot }, prefix) {
+async function reviewBlockImport(p, prefix) {
+  const { create, page, button, shoot } = p
   await create()
-  const open = () => page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
-  await open()
-  const preview = page.getByLabel(/Preview blocked releases/)
-  assert.equal(await preview.isChecked(), false)
-  await preview.check()
-  await fill('Server address', 'http://media.example')
-  await fill('Source API key', 'example')
-  await button('Read preview')
-  await see('Sonarr preview')
-  await page.getByText('Blocked releases · 0 of 2 selected').click()
+  await previewImport(p, 'Sonarr', /Preview blocked releases/)
+  await button('Edit selection')
+  await expand(page, 'Blocked releases · 0 of 2 selected')
   const release = page.getByLabel(/Harbour.Lights.S04E03/)
   await release.check()
   await page.getByLabel('Filter blocked releases').evaluate((e) => e.scrollIntoView({ block: 'center' }))
   await shoot(prefix + '-import-blocks')
   await page.reload()
-  await open()
-  await page.getByText('Blocked releases · 1 of 2 selected').click()
+  await button('Review Sonarr')
+  await button('Edit selection')
+  await expand(page, 'Blocked releases · 1 of 2 selected')
   assert.ok(await release.isChecked())
 }
 
@@ -986,104 +1029,468 @@ async function introduction({ page, loc, button, ready, shoot }) {
   assert.equal(await page.evaluate(() => localStorage.getItem('arrtery.intro')), 'seen')
 }
 
-async function setup({ page, create, fill, button, see, shoot, confirm, loc }) {
+async function manualSetup(p, prefix) {
+  const { page, button, loc, create, see, fill, shoot, confirm, api } = p
+  const card = setupCard(page)
+  const heading = (name) => loc('heading', name, card).waitFor()
+  const shot = async (label) => {
+    await page.mouse.move(0, 0)
+    await shoot(prefix + '-setup-' + label)
+    assert.ok(
+      await card.evaluate((el) => {
+        const rect = el.querySelector('.step-footer').getBoundingClientRect()
+        const body = el.querySelector('.step-body')
+        return rect.bottom <= innerHeight && rect.top > 0 && body.scrollWidth <= body.clientWidth + 1
+      }),
+      label + ' should fit the available screen',
+    )
+  }
+  const desktop = page.viewportSize().width > 960
+  await heading('Create owner account')
+  assert.ok(await loc('button', 'Create account').isDisabled())
+  await shot('account')
+  if (!desktop) {
+    // A phone keyboard can shrink the visual viewport while the layout stays full height.
+    await page.getByLabel('Password', { exact: true }).focus()
+    const visible = await card.evaluate(async (el) => {
+      const viewport = window.visualViewport
+      Object.defineProperty(viewport, 'height', { value: 357, configurable: true })
+      viewport.dispatchEvent(new Event('resize'))
+      // Measure after the stack has recentered for the new viewport.
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const input = document.activeElement.getBoundingClientRect()
+      const body = el.querySelector('.step-body').getBoundingClientRect()
+      const footer = el.querySelector('.step-footer').getBoundingClientRect()
+      delete viewport.height
+      viewport.dispatchEvent(new Event('resize'))
+      return input.top >= body.top && input.bottom <= footer.top && footer.bottom <= 357
+    })
+    assert.ok(visible, 'the focused password and action should stay above the keyboard')
+  }
+  await create()
+  await shot('folders')
+  assert.deepEqual(
+    await page
+      .locator('[data-step="owner"] input')
+      .evaluateAll((inputs) => inputs.map((input) => input.value)),
+    ['', ''],
+  )
+  await button('Choose Films folder')
+  await button('media')
+  await button('films')
+  await button('Use folder')
+  await button('Choose TV shows folder')
+  await fill('Folder path', '/media/tv')
+  await button('Use folder')
+  await shot('chosen')
+  if (desktop) {
+    // Observe directions at creation, before a slow test runner could miss the animation.
+    await page.evaluate(() => {
+      window.directions = []
+      const deck = document.querySelector('.step-deck')
+      new MutationObserver(() => {
+        const animation = deck.getAnimations()[0]
+        if (!animation) return
+        const start = animation.effect.getKeyframes()[0]
+        window.directions.push(new DOMMatrix(start.transform).m42)
+      }).observe(deck, { attributes: true, subtree: true, attributeFilter: ['inert'] })
+    })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+  await button('Continue')
+  await heading('Media server')
+  assert.equal(await loc('heading', 'Library folders').count(), 0)
+  await shot('media')
+  const panels = await card.evaluate((el) => {
+    const before = el.previousElementSibling
+    const after = el.nextElementSibling
+    const prior = before.querySelector('.step-card').getBoundingClientRect()
+    const current = el.querySelector('.step-card').getBoundingClientRect()
+    const next = after.querySelector('.step-card').getBoundingClientRect()
+    const deck = el.parentElement
+    const viewport = deck.parentElement.getBoundingClientRect()
+    const peek = (viewport.height - current.height - 2 * parseFloat(getComputedStyle(deck).rowGap)) / 4
+    return {
+      sameFolders: before.textContent.includes('/media/films') && before.textContent.includes('/media/tv'),
+      nextTitle: after.querySelector('h1').textContent,
+      peeking:
+        peek > 0 &&
+        Math.abs(prior.bottom - viewport.top - peek) < 1 &&
+        Math.abs(viewport.bottom - next.top - peek) < 1,
+      inert: before.inert && after.inert && !el.inert,
+    }
+  })
+  assert.deepEqual(panels, {
+    sameFolders: true,
+    nextTitle: 'Search sites',
+    peeking: true,
+    inert: true,
+  })
+  await button('Back')
+  await heading('Library folders')
+  if (desktop) {
+    const directions = await page.evaluate(() => window.directions)
+    assert.equal(directions.length, 2)
+    assert.ok(directions[0] > 0 && directions[1] < 0)
+    assert.equal(directions[0], -directions[1])
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+  } else {
+    await button(/All steps/)
+    const nav = loc('dialog', 'Setup steps')
+    assert.ok(await loc('button', /^Account/, nav).isDisabled())
+    assert.ok(await loc('button', /^Search sites/, nav).isDisabled())
+    await shoot(prefix + '-setup-steps')
+    await button('Close', nav)
+  }
+  await button('Continue')
+  await heading('Media server')
+  if (desktop) assert.equal(await page.evaluate(() => window.directions.length), 2)
+  await button('Add Plex')
+  await shot('plex')
+  await button('Enter server details manually')
+  await fill('Address', 'http://media.example')
+  await page.goBack()
+  await heading('Library folders')
+  await see('/media/films')
+  await page.goForward()
+  await heading('Connect Plex')
+  assert.equal(await loc('textbox', 'Address').inputValue(), 'http://media.example')
+  assert.equal((await api('state')).setup, 'media_server')
+  await button('Back')
+  await button('Skip for now')
+  await heading('Search sites')
+  await shot('sites')
+  await button('Skip for now')
+  await heading('Downloaders')
+  await shot('downloaders')
+  await button('Skip for now')
+  await heading('Video quality')
+  await shot('quality')
+  await loc('combobox', 'TV episode resolution').selectOption('4k')
+  await button('Back')
+  await heading('Downloaders')
+  await button('Skip for now')
+  await heading('Video quality')
+  assert.equal(await loc('combobox', 'TV episode resolution').inputValue(), '4k')
+  await button('Continue')
+  await heading('Subtitles')
+  await shot('subtitles')
+  await button('More languages')
+  await fill('Find a language', 'Portuguese')
+  await page.keyboard.press('Enter')
+  await heading('Subtitle languages')
+  await loc('checkbox', /Portuguese/).check()
+  await button('Back')
+  assert.equal(await loc('checkbox', /Portuguese/).count(), 0)
+  await loc('checkbox', 'English').uncheck()
+  await button('Continue')
+  await heading('Review setup')
+  await shot('review')
+  const jump = async (name) => {
+    if (!desktop) await button(/All steps/)
+    await button(name, loc('navigation', 'Setup steps'))
+  }
+  await jump(/^Folders/)
+  await button('Choose Films folder')
+  await fill('Folder path', '/media/changed')
+  await jump(/^Review/)
+  await see('Unsaved changes')
+  assert.ok(await loc('button', 'Finish setup').isDisabled())
+  await button('Edit Folders')
+  assert.equal(await loc('textbox', 'Folder path').inputValue(), '/media/changed')
+  await button('Back')
+  await button('Return to review')
+  assert.equal((await api('folders')).films.path, '/media/films')
+  await button('Edit Quality')
+  await loc('combobox', 'Film resolution').selectOption('720p')
+  await button('Back')
+  await heading('Review setup')
+  await see('Unsaved changes')
+  assert.ok(await loc('button', 'Finish setup').isDisabled())
+  await button('Edit Quality')
+  await button('Return to review')
+  await heading('Review setup')
+  assert.equal((await api('quality')).films.resolution, '720p')
+  await confirm('Finish setup')
+  await see('Overview')
+}
+
+async function setupRecovery({ page, create, fill, loc, button, see, shoot, api, confirm }) {
+  await page.setViewportSize({ width: 320, height: 420 })
+  await page.route(
+    '**/api/setup/owner',
+    (route) =>
+      route.fulfill({
+        status: 422,
+        json: { error: { code: 'weak_password', said: 'Too easy to guess', field: 'password' } },
+      }),
+    { times: 1 },
+  )
+  await fill('Username', 'Robin')
+  await fill('Password', 'password')
+  await page.keyboard.press('Enter')
+  await see('Too easy to guess')
+  assert.equal(await page.getByLabel('Password', { exact: true }).getAttribute('aria-invalid'), 'true')
+  assert.equal(await page.getByRole('alert').count(), 1)
+  await create()
+  await loc('radio', 'Import').check()
+  const endpoint = '**/api/setup/import'
+  const delayed = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  await page.route(
+    endpoint,
+    async (route) => {
+      const response = await route.fetch()
+      delayed.resolve()
+      await resume.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+  await button('Import from Radarr')
+  await delayed.promise
+  await fill('Server address', 'http://manual.example')
+  const arrived = page.waitForResponse((r) => r.url().endsWith('/api/setup/import'))
+  resume.resolve()
+  await arrived
+  await fill('Source API key', 'example')
+  assert.equal(await loc('textbox', 'Server address').inputValue(), 'http://manual.example')
+  await button('Read preview')
+  await see('Radarr preview')
+  const card = setupCard(page)
+  await shoot('setup-small-preview')
+  const footer = await card.locator('.step-footer').boundingBox()
+  assert.ok(footer.y + footer.height <= 420)
+  await button('Keep selection')
+  await page.route(
+    endpoint,
+    (route) =>
+      route.fulfill({
+        status: 400,
+        json: {
+          error: {
+            code: 'expired',
+            said: 'This preview expired. Connect the app again.',
+            field: 'ticket',
+          },
+        },
+      }),
+    { times: 1 },
+  )
+  await page.reload()
+  await see(/Some previews could not be restored/)
+  await button('Dismiss')
+  await loc('radio', 'Import').check()
+  assert.ok(await loc('button', 'Import from Radarr').isEnabled())
+  assert.equal(await loc('button', 'Review Radarr').count(), 0)
+  await loc('radio', 'Choose folders').check()
+  await button('Choose Films folder')
+  await button('media')
+  await button('Create a folder')
+  await fill('New folder name', 'films/new')
+  await page.keyboard.press('Enter')
+  await see(/is not a valid folder name/)
+  await fill('New folder name', 'New films')
+  await page.keyboard.press('Enter')
+  await loc('heading', 'Films folder').waitFor()
+  assert.equal(await loc('textbox', 'Folder path').inputValue(), '/media/New films')
+  await fill('Folder path', '/media/unavailable')
+  await button('Use folder')
+  await page.route(
+    '**/api/folders',
+    (route) =>
+      route.fulfill({
+        status: 422,
+        json: {
+          error: {
+            code: 'bad_input',
+            said: 'Choose a folder on this server.',
+            field: 'films',
+          },
+        },
+      }),
+    { times: 1 },
+  )
+  await button('Continue')
+  await see('Choose a folder on this server.')
+  assert.equal(await page.getByText('Choose a folder on this server.', { exact: true }).count(), 1)
+  assert.equal((await api('state')).setup, 'folders')
+  await button('Choose Films folder')
+  assert.equal(await loc('textbox', 'Folder path').inputValue(), '/media/unavailable')
+  await fill('Folder path', '/media/films')
+  await button('Use folder')
+  await button('Continue')
+  await loc('heading', 'Media server').waitFor()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button('Skip for now')
+  await loc('heading', 'Search sites').waitFor()
+  await button('Import from Prowlarr')
+  await see('Check the address before you enter your API key.')
+  await fill('Source API key', 'example')
+  await button('Read preview')
+  await loc('checkbox', /Example Index/).check()
+  await fill('Site API key', 'example')
+  await button('Keep selection')
+  await loc('heading', 'Search sites').waitFor()
+  await button('Continue')
+  await button('Skip for now')
+  await loc('heading', 'Video quality').waitFor()
+  await button('Continue')
+  await loc('checkbox', 'English').uncheck()
+  await button('Continue')
+  await loc('heading', 'Review setup').waitFor()
+  assert.ok(await loc('button', 'Turn on dry run').isEnabled())
+  await button('Turn on dry run')
+  await loc('button', 'Apply import').waitFor()
+  assert.ok((await api('dry-run')).only)
+  await confirm('Apply import')
+  await loc('heading', 'Import complete').waitFor()
+  await see('Example Index')
+  await button('Edit Search sites')
+  await loc('button', 'Edit Example Index').waitFor()
+  assert.equal(await loc('button', 'Example Index').count(), 0)
+}
+
+async function setup(p) {
+  const { page, create, fill, button, see, shoot, confirm, loc, api } = p
+  const card = setupCard(page)
   await shoot('setup-owner')
   await create()
   await shoot('setup-folders')
-  await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
-  assert.ok(await loc('button', 'Read preview').isDisabled())
-  await fill('Server address', 'http://media.example')
-  await fill('Source API key', 'example')
-  await page.getByLabel(/Preview activity history/).check()
-  await button('Read preview')
-  await see('Sonarr preview')
-  assert.ok(await page.getByLabel('Server address').isHidden())
-  await page.getByText('Preview another app').click()
-  await loc('combobox', /Source app/).selectOption('prowlarr')
-  assert.equal(await page.getByLabel(/Preview activity history/).count(), 0)
-  await fill('Server address', 'http://media.example')
-  await fill('Source API key', 'example')
-  await button('Read preview')
-  await see('Prowlarr preview')
+  await previewImport(p, 'Sonarr', /Preview activity history/)
+  await see('Importing')
+  await see('Not importing')
+  await see(/with tags/)
+  await shoot('setup-import')
+  await button('Keep selection')
+  await previewImport(p, 'Prowlarr')
   await page.getByLabel(/Example Index ·/).check()
   await see('Site API key')
-  assert.equal(await page.getByLabel(/Original folder/).count(), 1)
-  await page.getByRole('button', { name: 'Discard', exact: true }).last().click()
-  await page.getByText('Prowlarr preview').waitFor({ state: 'hidden' })
-  assert.equal(await page.getByLabel('Import activity from all folders').isChecked(), false)
-  await page.getByLabel('Import activity from all folders').check()
-  await page.getByText(/Harbour Lights ·/).click()
-  await see(/1 with tags/)
+  assert.ok(await loc('button', 'Keep selection').isDisabled())
+  assert.equal(await page.getByLabel(/Original folder/).count(), 0)
+  await button('Discard')
+  await button('Review Sonarr')
+  await button('Edit selection')
+  await expand(page, 'Activity history')
+  const activity = page.getByLabel('Import activity from all folders')
+  assert.equal(await activity.isChecked(), false)
+  await activity.check()
+  await expand(page, 'Review titles')
+  await expand(page, /Harbour Lights ·/)
   await see('Tags will transfer with this title.')
-  await page.getByLabel('Request missing releases').check()
+  const gaps = page.getByLabel('Request missing releases')
+  assert.ok(!(await gaps.isChecked()))
+  await gaps.check()
+  await expand(page, 'Notifications')
   const destination = page.getByLabel(/Screening room ·/)
   assert.ok(!(await destination.isChecked()))
   await destination.check()
+  await expand(page, 'Downloaders')
   await page.getByLabel(/SABnzbd ·/).check()
   await fill('Override address', 'http://other.example')
   await fill('Required credential', 'fixture value')
   await page.reload()
-  await page.getByText('Import from Sonarr, Radarr or Prowlarr').click()
-  await page.getByText(/Harbour Lights ·/).click()
-  assert.ok(await page.getByLabel('Request missing releases').isChecked())
+  await button('Review Sonarr')
+  await button('Edit selection')
+  await expand(page, 'Review titles')
+  await expand(page, /Harbour Lights ·/)
+  assert.ok(await gaps.isChecked())
   assert.ok(await destination.isChecked())
-  assert.ok(await page.getByLabel('Import activity from all folders').isChecked())
-  assert.equal(await page.getByLabel('Source API key').inputValue(), '')
+  assert.ok(await activity.isChecked())
+  assert.equal(await page.getByLabel('Source API key').count(), 0)
   assert.equal(await page.getByLabel('Override address').inputValue(), '')
   assert.equal(await page.getByLabel('Replacement credential').inputValue(), '')
+  await expand(page, 'Downloaders')
   await page.getByLabel(/SABnzbd ·/).uncheck()
-  await page.getByText('Review quality rules').scrollIntoViewIfNeeded()
-  await shoot('setup-import')
-  await button('Turn on dry run to import')
-  await loc('button', 'Turn on dry run to import').waitFor({ state: 'hidden' })
-  const apply = loc('button', 'Apply import')
-  assert.ok(await apply.isDisabled())
-  await page.getByLabel(/Keep new downloads paused for 1 title/).check()
-  assert.ok(await apply.isEnabled())
-  await page.getByLabel(/Allow downloads without these rules/).check()
-  await page.getByLabel(/Allow downloads without these rules/).uncheck()
-  assert.ok(await apply.isDisabled())
-  await page.getByLabel(/Keep new downloads paused for 1 title/).check()
-  await confirm('Apply import')
-  await see(/Import complete/)
-  await fill('Films folder', '/media/films')
-  await fill('TV shows folder', '/media/tv')
-  await button('Save and continue')
-  await see('Step 3 of 7')
+  await button('Keep selection')
+  await loc('radio', 'Choose folders').check()
+  await button('Choose Films folder')
+  await fill('Folder path', '/media/films')
+  await button('Use folder')
+  await button('Continue in dry run')
+  await see('Step 3 of 8')
+  assert.equal((await api('folders')).tv.path, '/media/tv')
+  assert.ok((await api('dry-run')).only)
   await button('Add Plex')
-  assert.ok(await loc('button', 'Connect').isDisabled())
+  assert.equal(await loc('button', 'Test connection').count(), 0)
   await button('Enter server details manually')
   await fill('Address', 'http://media.example')
-  assert.ok(await loc('button', 'Connect').isDisabled())
+  assert.ok(await loc('button', 'Test connection').isDisabled())
   await button('Change sign-in method')
   await see('Sign in with Plex')
-  await page.keyboard.press('Escape')
-  await button('Continue')
-  await see('Step 4 of 7')
+  await button('Back')
+  await button('Skip for now')
+  await see('Step 4 of 8')
   await button(/^Add Newznab/i)
   await fill('API address', 'http://search.example')
   await fill('API key', 'example')
   await button('Test connection')
   await button('Connect')
-  await loc('button', /^Edit /).waitFor()
+  await loc('button', /^Edit /, card).waitFor()
   await button('Continue')
-  await see('Step 5 of 7')
+  await see('Step 5 of 8')
   await page.reload()
-  await see('Step 5 of 7')
+  await see('Step 5 of 8')
+  await button('Add SABnzbd')
+  await fill('Address', 'http://downloader.example')
+  await fill('API key', 'wrong')
+  await button('Test connection')
+  await see(/SABnzbd rejects this API key/)
+  await button(/All steps/)
+  const steps = loc('dialog', 'Setup steps')
+  assert.ok(await loc('button', /Downloaders.*Needs attention/, steps).isDisabled())
+  assert.ok(await loc('button', 'Quality', steps).isDisabled())
+  await button(/^Search sites/, steps)
+  await page.locator('h1:focus').filter({ hasText: 'Search sites' }).waitFor()
   await button('Continue')
-  await see('Step 6 of 7')
+  await see(/SABnzbd rejects this API key/)
+  await button('Back')
+  await button('Skip for now')
+  await see('Step 6 of 8')
+  const proceed = loc('button', 'Continue')
+  const paused = loc('checkbox', /Keep new downloads paused for 1 title/)
+  const allow = loc('checkbox', /Allow downloads without these rules/)
+  assert.ok(await proceed.isDisabled())
+  await paused.check()
+  assert.ok(await proceed.isEnabled())
+  await expand(page, 'Web HD')
+  await see('Rules that won’t transfer')
+  await allow.check()
+  await allow.uncheck()
+  assert.ok(await proceed.isDisabled())
+  await paused.check()
+  await shoot('setup-quality')
   const quality = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/api/quality'))
-  await button('Save and continue')
+  await button('Continue')
   const body = (await quality).postDataJSON()
   assert.deepEqual(body.exclude, { full_disc: false, remux: false, three_d: false })
   assert.equal(body.resume_scores, 0)
-  await see('Step 7 of 7')
+  await see('Step 7 of 8')
+  await button('Set up OpenSubtitles')
+  await button('Skip')
+  await see('Step 8 of 8')
+  await expand(page, 'Review titles')
+  await expand(page, /Harbour Lights ·/)
+  assert.ok(await loc('checkbox', 'Request missing releases').isChecked())
+  await button('Continue')
+  await see('Review setup')
+  await button('Edit Quality')
+  await loc('combobox', 'Film resolution').selectOption('4k')
+  await button('Return to review')
+  await see(/4K films/)
+  await shoot('setup-review')
+  await button('Apply import')
+  await button('Cancel', loc('dialog', 'Apply import?'))
+  assert.ok(await loc('button', 'Apply import').isVisible())
+  await confirm('Apply import')
+  await see(/Import complete/)
   await confirm('Finish setup')
   await see('Overview')
   await button('Open menu')
   await loc('link', 'Library').click()
   await see('Filter by title')
 }
+
 async function interrupted({ loc, see }) {
   // Chromium can retry an interrupted preload before showing the fallback.
   const reload = loc('link', 'reload arrtery')
@@ -1095,7 +1502,16 @@ async function basic({ loc }) {
   await plain.waitFor()
   assert.equal(await plain.getAttribute('href'), '/plain')
 }
-const examplesOnly = { examples, tags, introduction, setup, interrupted, basic, sheets }
+const examplesOnly = {
+  examples,
+  tags,
+  introduction,
+  setup,
+  'setup-recovery': setupRecovery,
+  interrupted,
+  basic,
+  sheets,
+}
 try {
   if (server) {
     const { scenarios } = await import('./scenarios.mjs')
@@ -1113,6 +1529,8 @@ try {
           'tags',
           'introduction',
           'setup',
+          'manual-setup',
+          'setup-recovery',
           'interrupted',
           'basic',
           'sheets',
@@ -1124,7 +1542,18 @@ try {
           'blocklist',
           'library-settings',
         ]) {
-      if (
+      if (name === 'manual-setup') {
+        for (const [device, viewport] of Object.entries({ desktop, phone })) {
+          for (const colorScheme of ['light', 'dark']) {
+            const prefix = device + '-' + colorScheme
+            await visit(name + '-' + prefix, (p) => manualSetup(p, prefix), {
+              fresh: true,
+              viewport,
+              colorScheme,
+            })
+          }
+        }
+      } else if (
         name === 'library-settings' ||
         name === 'blocklist' ||
         name === 'naming' ||
@@ -1162,7 +1591,7 @@ try {
         await visit(
           name,
           examplesOnly[name],
-          name === 'setup' || name === 'introduction'
+          name === 'setup' || name === 'setup-recovery' || name === 'introduction'
             ? { fresh: true, viewport: phone, colorScheme: 'dark' }
             : name === 'sheets'
               ? { viewport: phone }

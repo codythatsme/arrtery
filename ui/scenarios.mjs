@@ -35,7 +35,11 @@ async function present(p, title) {
 async function connect(p, id, values, { edit = false, extra } = {}) {
   const part = (await p.api('parts')).parts.find((x) => x.id === id)
   assert.ok(part, id)
-  if (edit)
+  const setup = p.page.locator('.step-slide:not([inert])')
+  const onboarding = await setup.isVisible()
+  if (onboarding && id === 'opensubtitles') await p.button('Set up ' + part.name)
+  else if (onboarding && edit) await p.button('Edit ' + part.name)
+  else if (edit)
     await p.button(
       /^Edit /,
       p.page
@@ -44,15 +48,25 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
         .last(),
     )
   else await p.button('Add ' + part.name)
-  const dialog = p.page.getByRole('dialog').last()
+  const dialog = onboarding ? setup : p.page.getByRole('dialog').last()
+  const action = edit ? 'Save connection' : 'Connect'
   async function fill(values, index) {
     for (const field of part.settings.filter(
       (f) => (!index || f.each) && (f.needed || ['port', 'plain', 'reserve'].includes(f.key)),
     )) {
+      if (values[field.key] === undefined) continue
+      const label =
+        onboarding && field.key === 'name' && /^(user )?name$/i.test(field.label) ? 'Username' : field.label
+      const input = dialog.getByLabel(label, { exact: true }).nth(index)
+      await input.waitFor({ state: 'attached' })
+      if (onboarding && !(await input.isVisible()))
+        await dialog
+          .getByText(part.several ? 'Server options' : 'More options', { exact: true })
+          .nth(index)
+          .click()
       if (field.input === 'switch') {
-        if (values[field.key]) await dialog.getByRole('switch', { name: field.label }).nth(index).click()
-      } else if (values[field.key] !== undefined)
-        await dialog.getByLabel(field.label, { exact: true }).nth(index).fill(String(values[field.key]))
+        if (values[field.key]) await input.click()
+      } else await input.fill(String(values[field.key]))
     }
   }
   await fill(values, 0)
@@ -61,8 +75,9 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
     await fill(extra, 1)
   }
   await p.button('Test connection')
-  await p.button(edit ? 'Save connection' : 'Connect')
-  await dialog.waitFor({ state: 'hidden' })
+  await p.button(action)
+  if (onboarding) await p.loc('button', action, dialog).waitFor({ state: 'hidden' })
+  else await dialog.waitFor({ state: 'hidden' })
 }
 async function requests(p, custom) {
   await p.signIn()
@@ -169,10 +184,16 @@ export const scenarios = {
     await p.loc('dialog', 'Welcome to arrtery').waitFor({ state: 'hidden' })
     await p.shoot('first-run-welcome')
     await p.create()
-    await p.fill('Films folder', home + '/media/films')
-    await p.fill('TV shows folder', home + '/media/tv')
+    for (const [label, path] of [
+      ['Films', 'films'],
+      ['TV shows', 'tv'],
+    ]) {
+      await p.button('Choose ' + label + ' folder')
+      await p.fill('Folder path', home + '/media/' + path)
+      await p.button('Use folder')
+    }
     await p.shoot('first-run-folders')
-    await p.button('Save and continue')
+    await p.button('Continue')
     await p.see('Step 3 of 7')
     const plex = (await p.api('parts')).parts.find((x) => x.id === 'plex')
     await p.button('Add ' + plex.name)
@@ -184,7 +205,6 @@ export const scenarios = {
     await p.see('Signed in')
     await p.button('Test connection')
     await p.button('Connect')
-    await p.page.getByRole('dialog').waitFor({ state: 'hidden' })
     await p.button('Continue')
     await p.see('Step 4 of 7')
     await connect(p, 'newznab', services.newznab)
@@ -194,14 +214,19 @@ export const scenarios = {
   'second-half': async (p, mock) => {
     const { services } = await told(mock)
     await p.signIn(true)
-    await p.see('Step 5 of 7')
+    await p.loc('heading', 'Downloaders').waitFor()
     await connect(p, 'sabnzbd', services.sabnzbd)
     await p.button('Continue')
-    await p.see('Step 6 of 7')
-    await p.button('Save and continue')
-    await p.see('Step 7 of 7')
+    await p.loc('heading', 'Video quality').waitFor()
+    await p.button('Continue')
+    await p.loc('heading', 'Subtitles').waitFor()
+    await p.loc('checkbox', 'English').check()
+    await p.page.getByText('More languages', { exact: true }).click()
+    await p.fill('Find a language', 'Dutch')
+    await p.loc('checkbox', 'Dutch').check()
+    await p.button('Done')
     await connect(p, 'opensubtitles', services.opensubtitles)
-    await p.fill('Subtitle languages', 'en, nl')
+    await p.loc('heading', 'Review setup').waitFor()
     await p.confirm('Finish setup')
     await p.see('Recently added')
     await told(mock, 'trouble', undefined, 'DELETE')
@@ -302,20 +327,70 @@ export const scenarios = {
     await configureFilms(p, mock)
     await eventually('film catalogue', async () => (await p.api('overview')).films.count === 2)
   },
+  'setup-import': async (p) => {
+    await p.signIn()
+    async function read(name) {
+      await p.button('Import from ' + name)
+      await p.see('Check the address before you enter your API key.')
+      await p.fill('Source API key', 'mock-preview')
+      await p.button('Read preview')
+      await p.loc('heading', name + ' preview').waitFor()
+    }
+    await p.loc('radio', 'Import').check()
+    for (const app of ['Sonarr', 'Radarr']) {
+      await read(app)
+      await p.shoot('setup-' + app.toLowerCase())
+      await p.button('Keep selection')
+    }
+    await p.button('Continue in dry run')
+    await p.button('Skip for now')
+    await read('Prowlarr')
+    await p.loc('checkbox', /Harbour Index/).check()
+    await p.button('Keep selection')
+    await p.loc('heading', 'Search sites').waitFor()
+    await p.button('Continue')
+    await p.loc('heading', 'Downloaders').waitFor()
+    await p.button('Skip for now')
+    await p.loc('heading', 'Video quality').waitFor()
+    for (const box of await p.page.getByRole('checkbox', { name: /Keep new downloads paused/ }).all())
+      await box.check()
+    await p.button('Continue')
+    await p.loc('checkbox', 'English').uncheck()
+    await p.button('Continue')
+    await p.loc('heading', 'Tracking').waitFor()
+    await p.button('Continue')
+    await p.loc('heading', 'Review setup').waitFor()
+    await p.shoot('setup-combined-import')
+    await p.button('Apply import')
+    const dialog = p.loc('dialog', 'Apply import?')
+    await dialog.waitFor()
+    for (const app of ['Sonarr', 'Radarr', 'Prowlarr']) await dialog.getByText(app, { exact: true }).waitFor()
+    await p.shoot('setup-confirm-import')
+    await p.button('Apply import', dialog)
+    await p.see(/Import complete/)
+    await p.confirm('Finish setup')
+    await p.see('Overview')
+  },
   'keyless-setup': async (p, mock) => {
     await p.signIn()
-    await p.page.getByText('Film and TV catalogues').click()
+    await p.see('Add a TMDB key to identify films')
+    await p.button('Film and TV catalogues')
     await configureFilms(p, mock)
+    await p.button('Done')
+    await p.page.getByText('More options', { exact: true }).click()
     await p.button('Swap folders')
     await p.see(/forget matches/)
-    await p.button('Save and continue')
+    await p.button('Continue')
     await p.button('Change library folders')
-    for (const step of [3, 4, 5]) {
-      await p.see('Step ' + step + ' of 7')
-      await p.button('Continue')
+    for (const step of ['Media server', 'Search sites', 'Downloaders']) {
+      await p.loc('heading', step).waitFor()
+      await p.button('Skip for now')
     }
-    await p.see('Step 6 of 7')
-    await p.button('Save and continue')
+    await p.loc('heading', 'Video quality').waitFor()
+    await p.button('Continue')
+    await p.loc('heading', 'Subtitles').waitFor()
+    await p.loc('checkbox', 'English').uncheck()
+    await p.button('Continue')
     await p.confirm('Finish setup')
     await eventually('all titles', async () => {
       const d = await p.api('overview')

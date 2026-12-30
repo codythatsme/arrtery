@@ -60,6 +60,7 @@ import { Print, type Illustration } from './illustrations'
 import { EpisodeInspector, SeasonList, SeasonPanel } from './seasons'
 import { VideoInspector } from './video'
 import { Introduction } from './intro'
+import { SetupSteps, SetupCard, SetupList, SetupRow, SetupModes, SetupFacts } from './setup'
 import './catalogue.css'
 
 const colors = [
@@ -307,6 +308,11 @@ function Controls() {
               </Stack>
             </Grid>
             <Field label="Read-only field" value="Main library" readOnly />
+            <Field
+              label="Server address"
+              defaultValue="media.example"
+              invalid="Include the protocol and port."
+            />
             <Row>
               <Select
                 compact
@@ -630,6 +636,70 @@ function Identity() {
   )
 }
 
+function SetupExamples() {
+  const [step, go] = useState<'folders' | 'review'>('folders')
+  const [mode, choose] = useState<'manual' | 'import'>('manual')
+  const [kind, select] = useState<'films' | 'tv'>('films')
+  const manual = mode === 'manual'
+  const answer = kind === 'films' ? 'Films' : 'TV shows'
+  const provider = kind === 'films' ? 'Radarr' : 'Sonarr'
+  const folder = '/media/' + kind
+  return (
+    <div className="setup-example">
+      {step === 'folders' ? (
+        <SetupCard
+          title="Library folders"
+          description="Choose a library to try the setup controls."
+          next={() => go('review')}
+        >
+          <SetupModes
+            label="Library source"
+            choices={[
+              ['manual', 'Choose folders'],
+              ['import', 'Import'],
+            ]}
+            value={mode}
+            change={choose}
+          />
+          <SetupList>
+            {(['films', 'tv'] as const).map((id) => {
+              const title = id === 'films' ? 'Films' : 'TV shows'
+              return (
+                <SetupRow
+                  key={id}
+                  label={manual ? title : id === 'films' ? 'Radarr' : 'Sonarr'}
+                  detail={manual ? '/media/' + id : title}
+                  art={manual ? id : undefined}
+                  selected={id === kind}
+                  onClick={() => select(id)}
+                />
+              )
+            })}
+          </SetupList>
+        </SetupCard>
+      ) : (
+        <SetupCard
+          title="Review setup"
+          description="This example leaves your library unchanged."
+          back={() => go('folders')}
+        >
+          <SetupFacts
+            items={[['Library', answer], ['Folder', folder], !manual && ['Import from', provider]]}
+          />
+        </SetupCard>
+      )}
+      <SetupSteps
+        active={step}
+        visit={go}
+        steps={[
+          { id: 'folders', label: 'Folders', reached: true, completed: step === 'review', summary: answer },
+          { id: 'review', label: 'Review', reached: true },
+        ]}
+      />
+    </div>
+  )
+}
+
 const chapters = [
   { number: '01', title: 'Foundations', Examples: Foundations },
   { number: '02', title: 'Navigation and icons', Examples: Marks },
@@ -640,6 +710,7 @@ const chapters = [
   { number: '07', title: 'Posters, lists and playback', Examples: Media },
   { number: '08', title: 'Brand and startup', Examples: Identity },
   { number: '09', title: 'Episode inspector', Examples: Inspector },
+  { number: '10', title: 'Setup steps', Examples: SetupExamples },
 ]
 const sections = chapters.map(({ number, title }) => [number, number + ' · ' + title] as const)
 

@@ -2,8 +2,8 @@
 
 | Decision | Alternatives considered | Reason |
 | --- | --- | --- |
-| Keep imports in the Library folders step | Add a separate migration wizard | One preview per source brings folder, tracking, quality and connection choices together. The remaining setup steps still work independently. |
-| Use an explicit Find server button | Scan automatically or always require manual entry | The owner can enter an address directly or check a suggested destination before entering a key. |
+| Start imports from Library folders or Search sites | Add a separate migration wizard | One preview per source brings folder, tracking, quality and connection choices together. The remaining setup steps still work independently. |
+| Look for an app when the owner selects it | Scan every app on arrival or require a separate search | Only the chosen source is checked. The owner can correct the address before entering a key. |
 | Keep the preview in the signed-in session | Upload database files or save source credentials in settings | A one-time import needs no enduring access to library managers. |
 | Review exact release names per title and method | Match by similar names or apply all blocks automatically | Public blocklists lack payload fingerprints. Even an exact name can identify more than one upload across sites. |
 | Offer titles alone and tracking separately | Import all monitored gaps or only files on disk | A missing file says nothing about whether someone wants it downloaded. |
@@ -39,7 +39,7 @@
 | Separate sites switched off during setup from disabled sites in Prowlarr | Merge both into a disabled group | Only the first group can be turned back on here. |
 | Allow an empty preview to be discarded | Apply an empty selection | People can continue with manual setup after reviewing why connections were excluded. |
 | Show every detected restriction on a profile together | Show one warning at a time or repeat warnings per title | An owner can see all the rules that would be relaxed before accepting a simpler choice. |
-| Confirm import on the same screen as the selections | Add a final summary step | Changes remain visible until the owner confirms them. |
+| Confirm the combined import at Review | Apply one source at a time | The owner can check folders, quality and tracking together and edit each preview before committing. |
 | Use separate switches for monitoring and quality | Bundle both choices | Quality remains an independent choice for each library. |
 | Count upcoming releases and older gaps per title | Use one tracked total | Following new episodes does not require ordering older gaps. |
 | Keep a different local folder when the original folder changes | Always copy the new source path or clear the local field | The server can have a different mount point. Both paths appear together in the review. |
@@ -53,5 +53,5 @@
 | --- | --- | --- |
 | Show the address and key prompt together | Hide the key prompt until discovery succeeds | People can connect directly when discovery is unavailable. |
 | Fill in the local path from the source and keep it editable | Always require a new path | A different mount can be selected without changing the source. |
-| Group affected titles by profile and rule in the preview | Summarize all unmatched preferences in one count | People can review each restriction and explicitly keep affected titles paused. |
-| Keep the subtitle form visible after connection | Replace it with a separate success page or advance automatically | An owner can check the account and edit it. A change requires a fresh connection check. |
+| Group affected titles by profile and rule in Video quality | Summarize all unmatched preferences in one count | People can review each restriction and explicitly keep affected titles paused. |
+| Choose languages before connecting a subtitle provider | Show the entire provider form with the language choices | People who leave subtitles off can continue immediately. A single available service opens directly. |
