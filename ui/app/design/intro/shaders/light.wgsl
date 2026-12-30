@@ -58,9 +58,9 @@ fn sky(uv: vec2f, pt: vec2f) -> vec3f {
 fn halo(p: vec2f, radius: f32) -> f32 { return saturate(1.-length(p)/radius); }
 fn dawn(pixel: vec2f) -> vec3f {
     let size = min(s.size.x*.219,s.size.y*.205);
-    let t = s.time-2.1;
+    let t = s.titleTime-2.1;
     let world = length(s.size);
-    let energy = gate(8.056,8.249)*(1.-gate(9.22,9.78));
+    let energy = smoothstep(8.056,8.249,s.titleTime)*(1.-smoothstep(9.22,9.78,s.titleTime));
     let white = pow(saturate((t-6.29)/.64),7.);
     let r = size*.032;
     var col = dark;
@@ -91,6 +91,9 @@ fn dawn(pixel: vec2f) -> vec3f {
 @fragment fn atmosphere(in: Quad) -> @location(0) vec4f {
     let pixel = (in.uv-.5)*s.size;
     let pt = pixel/unit();
+    if s.titleTime>s.time {
+        return vec4f(mix(sky(in.uv,pt),dawn(pixel),titleLight()),1.);
+    }
     if s.time>8.3 { return vec4f(dawn(pixel),1.); }
     if s.time<impact { return vec4f(sky(in.uv,pt),1.); }
     let glow = gate(6.26,7.615)*(1.-gate(7.789,8.34))*.58;
@@ -111,7 +114,7 @@ struct Beam {
     @location(1) side: f32,
 }
 @vertex fn ring(@builtin(vertex_index) i: u32, @builtin(instance_index) j: u32) -> Beam {
-    let t = s.time-2.1;
+    let t = s.titleTime-2.1;
     let f = (f32(j)+.4)/84.;
     let angle = (f-.5)*1.23+t*.057;
     let a = f32(i/2u)*TAU/256.;
@@ -122,7 +125,7 @@ struct Beam {
     let xy = rotate(angle)*(axes*vec2f(cos(a),sin(a)));
     let pos = xy*vec2f(2.,-2.)/s.size;
     let tint = select(vec3f(.969,.176,.424)*.349,vec3f(.443,.408,.953)*.451,j%3u==0u);
-    let energy = settle(8.93,9.73)*(1.-.68*gate(9.17,10.73));
+    let energy = titleLight()*settle(8.93,9.73)*(1.-.68*smoothstep(9.17,10.73,s.titleTime));
     return Beam(vec4f(pos,.8,1.),tint*energy*(2.*width/(width+1.65)),2.*side);
 }
 @fragment fn shine(in: Beam) -> @location(0) vec4f { return vec4f(in.color*(1.-smoothstep(.0,1.,abs(in.side))),0.); }
@@ -192,5 +195,6 @@ fn blur(uv: vec2f, lod: f32, size: f32) -> vec3f {
     }
     ink *= 1.-edge*(.109+.248*filmVisible+.021*roll);
     let grain = (hash2(in.position.xy+fract(s.time*3.87)*111.)-.5)*(.012+.031*max(0.,.5-abs(lum-.5)))*(1.-gate(7.88,8.26));
+    if s.titleTime>s.time { return vec4f(mix(ink+grain,level,titleLight()),1.); }
     return vec4f(ink+grain,1.);
 }

@@ -9,6 +9,8 @@ struct Scene {
     atlas: vec2f,
     count: f32,
     quality: f32,
+    titleTime: f32,
+    replay: f32,
 }
 
 @group(0) @binding(0) var<uniform> s: Scene;
@@ -28,7 +30,7 @@ fn age() -> f32 { return s.time - impact; }
 fn sq(x: f32) -> f32 { return x*x; }
 fn wrap(x: f32, m: f32) -> f32 { return x - floor(x/m)*m; }
 fn gate(a: f32, b: f32) -> f32 { return smoothstep(a, b, s.time); }
-fn settle(a: f32, b: f32) -> f32 { return 1. - pow(1. - saturate((s.time-a)/(b-a)), 3.); }
+fn settle(a: f32, b: f32) -> f32 { return 1. - pow(1. - saturate((s.titleTime-a)/(b-a)), 3.); }
 fn pulse(m: f32, r: f32) -> f32 { return exp(-sq((s.time-m)/r)); }
 
 fn hash(p: f32) -> f32 {
@@ -84,6 +86,9 @@ fn centerAt(t: f32) -> vec2f {
     let hover = (.012*s.pointer+vec2f(0.,sin(s.idle*1.45)*.006))*(1.-gate(.1,1.7));
     return s.size*vec2f(.5,.5+dy) + (vec2f(drift,0.)+hover)*unit();
 }
+
+fn titleLight() -> f32 { return 1.-smoothstep(0.,.58,s.replay); }
+fn titlePose() -> f32 { return select(0.,1.-smoothstep(.06,.84,s.replay),s.titleTime>8.3); }
 
 fn titleSize() -> f32 {
     return min(s.size.x*.219,s.size.y*.205)*select(1.,.93,portrait());
