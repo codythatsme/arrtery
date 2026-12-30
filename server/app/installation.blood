@@ -16,6 +16,7 @@ fn installed_at(program: str, version: str) -> Option<(str, str, str)> {
     .None
 }
 fn folder_name(version: str, kind: str) -> str { "arrtery-$version-$kind" }
+fn invoked_as() -> str needs { std.sys.Env } { if std.os.argv0_bytes() is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "" } }
 
 /// How arrtery got here, if it can replace itself. That needs a link of install.sh's that it may change, and to have been started
 /// by that link: whoever starts one version by its own name, such as a unit that somebody wrote, would not find the next.
@@ -23,7 +24,7 @@ fn installation(env: std.sys.EnvMap) -> Option<Installation> needs { std.sys.Fs,
     if is_container(env) { return .None }
     let me = myself()
     let .Some((base, folder, kind)) = installed_at(me, VERSION) else { return .None }
-    let called = if std.os.argv0_bytes() is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "" }
+    let called = invoked_as()
     let from = std.path.parent(called) ?? ""
     if called.contains("/") && (std.sys.Fs.resolve(if from == "" { "." } else { from }) ?? folder) == folder { return .None }
     for link in ["${env.get("HOME") ?? ""}/.local/bin/arrtery", "/usr/local/bin/arrtery"] {

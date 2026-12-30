@@ -171,7 +171,7 @@ fn whoever_asks(env: std.sys.EnvMap) -> native.Person needs { native.C } fails {
     if me.id != 0 && home.starts_with("/") { native.Person { home, ..me } } else { me }
 }
 /// Who it is to run as, and which of the names of this program stays the same when a newer one is installed.
-fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> ServiceUser needs { native.C, std.sys.Fs, std.sys.Process } fails { StartupError } {
+fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> ServiceUser needs { native.C, std.sys.Fs, std.sys.Process, std.sys.Env } fails { StartupError } {
     let me = whoever_asks(env)?
     let who = me.clone()
     if m == .Systemd {
@@ -190,9 +190,14 @@ fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> Serv
     ServiceUser { program: lasting_name(who.home), home, port: f.port, name: who.name.clone(), id: who.id, own_home: who.home.clone(), address, media, dry_run: f.only_look }
 }
 /// install.sh puts each version in a folder of its own, and leads one name to the newest.
-fn lasting_name(own_home: str) -> str needs { std.sys.Fs, std.sys.Process } {
+fn lasting_name(own_home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let me = myself()
     for at in ["/usr/local/bin/arrtery", "$own_home/.local/bin/arrtery"] { if (std.sys.Fs.resolve(at) ?? "") == me { return at.clone() } }
+    // Under sudo the service account's home can differ from the installation home.
+    // Only retain an installer link that actually leads to this version.
+    let link = invoked_as()
+    if link.starts_with("/") && link.ends_with("/.local/bin/arrtery") && one_line(link) && installed_at(me, VERSION).is_some() &&
+        (std.sys.Fs.read_link(link) ?? "") != "" && (std.sys.Fs.resolve(link) ?? "") == me { return link }
     me
 }
 
