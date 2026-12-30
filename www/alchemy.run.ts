@@ -13,7 +13,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     if ((yield* Alchemy.AlchemyContext).dev) {
       const site = yield* Cloudflare.Website.StaticSite('www', {
-        command: '../dev www',
+        command: 'node dev.ts build',
         outdir: 'dist',
         memo: false,
         assets,

@@ -16,10 +16,10 @@ Object.assign(process.env, {
   GITHUB_SHA: sha,
 })
 
-const ok = result => Response.json({ success: true, errors: [], messages: [], result })
-let index
+const ok = (result: unknown) => Response.json({ success: true, errors: [], messages: [], result })
+let index: string
 let published = false
-async function simulate(input, init) {
+async function simulate(input: RequestInfo | URL, init?: RequestInit) {
   const request = new Request(input, init)
   // A fresh Alchemy installation checks for CLI updates before it plans.
   if (request.url === 'https://registry.npmjs.org/-/package/alchemy/dist-tags') {
@@ -41,19 +41,21 @@ async function simulate(input, init) {
       return ok([{ id: 'arrtery-www', tag: '1'.repeat(32) }])
     case 'POST ' + script + '/assets-upload-session': {
       const { manifest } = await request.json()
-      assert.ok(manifest['/404.html'] && manifest['/benchmarks.json'])
+      assert.ok(manifest['/404.html'] && manifest['/benchmarks.json'] && manifest['/benchmark-kit.zip'])
       assert.ok(!manifest['/_headers'])
       index = manifest['/index.html'].hash
       return ok({ buckets: [[index]], jwt: 'upload' })
     }
     case 'POST /assets/upload': {
       const file = (await request.formData()).get(index)
+      assert.ok(file instanceof File)
       assert.equal(await file.text(), readFileSync('dist/index.html', 'base64'))
       return ok({ jwt: 'complete' })
     }
     case 'POST ' + script + '/versions': {
       const form = await request.formData()
       const metadata = form.get('metadata')
+      assert.ok(metadata)
       const data = JSON.parse(typeof metadata === 'string' ? metadata : await metadata.text())
       assert.equal(data.assets.jwt, 'complete')
       assert.equal(data.assets.config.not_found_handling, '404-page')

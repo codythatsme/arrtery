@@ -1,9 +1,17 @@
 // Run the built site without a server. Pass a local Alchemy URL to exercise the same checks there.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { chromium } from 'playwright-core'
+import { unzipSync } from 'fflate'
+import { chromium, type Page } from 'playwright-core'
+import type { Manifest, Sample } from './benchmarks/measure.ts'
+
+declare global {
+  interface Window {
+    axe: typeof import('axe-core')
+    copied?: string
+  }
+}
 
 const dist = path.resolve('dist')
 const origin = process.argv[2] || 'https://arrtery.test'
@@ -12,11 +20,11 @@ if (local) assert.match(origin, /^http:\/\/(localhost|127\.0\.0\.1):\d+$/)
 const output = '../out/www'
 mkdirSync(output, { recursive: true })
 const browser = await chromium.launch({
-  executablePath: process.env.ARRTERY_CHROME || execFileSync('python3', ['../tools/fetch.py', 'chrome'], { encoding: 'utf8' }).trim(),
+  executablePath: process.env.ARRTERY_CHROME,
   args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'],
 })
-const errors = []
-async function visit(width, scripting = true) {
+const errors: string[] = []
+async function visit(width: number, scripting = true) {
   const page = await browser.newPage({
     viewport: { width, height: 900 },
     javaScriptEnabled: scripting,
@@ -40,14 +48,14 @@ async function visit(width, scripting = true) {
   })
   // Don't touch the desktop clipboard.
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { window.copied = text } } })
+    Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text: string) { window.copied = text } } })
   })
   await page.goto(origin)
   if (scripting) await page.evaluate(() => document.fonts.ready)
   return page
 }
 
-async function accessible(page) {
+async function accessible(page: Page) {
   await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
   const issues = await page.evaluate(async () => {
     const { violations } = await window.axe.run()
@@ -56,37 +64,47 @@ async function accessible(page) {
   assert.deepEqual(issues, [])
 }
 
-async function fits(page) {
+async function fits(page: Page) {
   const outside = await page.evaluate(() => {
     const items = document.querySelectorAll('h1,h2,p,nav a,label,summary,table,pre,.actions,.panel')
     return [...items].filter(el => {
       const box = el.getBoundingClientRect()
       return box.width && (box.left < -1 || box.right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 1)
-    }).map(el => [el.tagName, el.className, el.textContent.slice(0, 48)])
+    }).map(el => [el.tagName, el.className, el.textContent?.slice(0, 48)])
   })
-  assert.deepEqual(outside, [], 'Layout at ' + page.viewportSize().width + 'px')
+  assert.deepEqual(outside, [], 'Layout at ' + page.viewportSize()?.width + 'px')
+}
+
+const kit = unzipSync(readFileSync('dist/benchmark-kit.zip'))
+assert.deepEqual(Object.keys(kit).sort(), ['README.md', 'images.json', 'measure.ts', 'results.json'])
+for (const [name, bytes] of Object.entries(kit)) {
+  assert.ok(readFileSync('benchmarks/' + name).equals(bytes), name + ' differs in the benchmark kit')
 }
 
 // Independently calculate each series from the same readings that a visitor downloads.
-const measurements = JSON.parse(readFileSync('dist/benchmarks.json'))
-const manifest = JSON.parse(readFileSync('benchmarks/images.json'))
-assert.deepEqual(measurements, JSON.parse(readFileSync('benchmarks/results.json')))
+type Measurements = Manifest & { samples: Record<string, Sample[]>[] }
+const measurements: Measurements = JSON.parse(readFileSync('dist/benchmarks.json', 'utf8'))
+const manifest: Manifest = JSON.parse(readFileSync('benchmarks/images.json', 'utf8'))
+assert.deepEqual(measurements, JSON.parse(readFileSync('benchmarks/results.json', 'utf8')))
 assert.equal(measurements.commit, manifest.commit)
 for (const [name, { image_digest, ...image }] of Object.entries(measurements.images)) {
-  assert.match(image_digest, /^[a-f0-9]{64}$/)
+  assert.match(image_digest ?? '', /^[a-f0-9]{64}$/)
   assert.deepEqual(image, manifest.images[name])
 }
 const { samples } = measurements
 assert.equal(samples.length, 5)
-const median = a => a.toSorted((x, y) => x - y)[Math.floor(a.length / 2)]
-const sum = a => a.reduce((x, y) => x + y, 0)
-function expected(names) {
+for (const run of samples) {
+  for (const name of Object.keys(manifest.images)) assert.equal(run[name].length, 13)
+}
+const median = (a: number[]) => a.toSorted((x, y) => x - y)[Math.floor(a.length / 2)]
+const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
+function expected(names: string[]) {
   const memory = samples.map(run => median(run.arrtery.map((_, i) => sum(names.map(name => run[name][i][0])))))
-  const cpu = samples.map(run => sum(names.map(name => run[name].at(-1)[1] - run[name][0][1])))
+  const cpu = samples.map(run => sum(names.map(name => run[name][12][1] - run[name][0][1])))
   return [median(memory) / 2 ** 20, median(cpu) / 1000]
 }
 
-async function compare(page) {
+async function compare(page: Page) {
   const core = ['sonarr', 'radarr', 'prowlarr', 'bazarr']
   const ours = expected(['arrtery'])
   for (const id of ['seerr', 'overseerr', 'core']) {
@@ -101,20 +119,21 @@ async function compare(page) {
       const values = [ours[i], theirs[i]]
       assert.deepEqual(await chart.locator('strong').allTextContents(), values.map(value => value.toFixed(1) + suffix))
       const fractions = await chart.locator('rect').evaluateAll(bars =>
-        bars.map(b => b.getBoundingClientRect().width / b.ownerSVGElement.getBoundingClientRect().width))
+        bars.map(b => b.getBoundingClientRect().width / b.closest('svg')!.getBoundingClientRect().width))
       assert.equal(fractions.length, 2)
       fractions.forEach((fraction, j) => assert.ok(Math.abs(fraction - values[j] / Math.max(...values)) < .001))
     }
   }
 }
 
-async function exercise(width, scripting) {
+async function exercise(width: number, scripting: boolean) {
   const page = await visit(width, scripting)
   const tour = page.locator('input[name=view]')
   assert.equal(await tour.count(), 4)
   const active = page.locator('.still:visible')
   assert.equal(await active.count(), 1)
   const overview = await active.locator('img').getAttribute('src')
+  assert.ok(overview)
   assert.ok(readFileSync(path.join(dist, overview)).equals(readFileSync('../assets/screens/home.png')),
     'The opening screenshot must match the README overview')
   if (scripting) {
@@ -130,9 +149,9 @@ async function exercise(width, scripting) {
     await active.click()
     const dialog = page.getByRole('dialog', { name })
     await dialog.waitFor()
-    const img = dialog.locator('img')
-    if (scripting) await page.waitForFunction(() => document.querySelector('dialog[open] img')?.naturalWidth > 0)
-    assert.equal(await img.evaluate(el => el.naturalWidth), width <= 640 ? 390 : 1440)
+    const image = await dialog.locator('img').elementHandle()
+    const loaded = await page.waitForFunction(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth, image)
+    assert.equal(await loaded.jsonValue(), width <= 640 ? 390 : 1440)
     if (name === 'Overview') await page.keyboard.press('Escape')
     else await dialog.getByRole('button').click()
     await dialog.waitFor({ state: 'hidden' })
@@ -143,7 +162,8 @@ async function exercise(width, scripting) {
   const rows = await page.locator('tbody tr').all()
   assert.equal(rows.length, 8)
   for (const row of rows) {
-    const name = await row.locator('th').evaluate(el => el.firstChild.nodeValue.toLowerCase())
+    const name = await row.locator('th').evaluate(el => el.firstChild?.nodeValue?.toLowerCase())
+    assert.ok(name)
     assert.deepEqual(await row.locator('td').allTextContents(), expected([name]).map(x => x.toFixed(1)))
   }
   await fits(page)
@@ -162,11 +182,12 @@ async function exercise(width, scripting) {
   }
   const links = await page.locator('a').evaluateAll(anchors => anchors.map(a => a.getAttribute('href')))
   for (const href of links) {
+    assert.ok(href)
     if (href.startsWith('#')) assert.equal(await page.locator(href).count(), 1)
     if (href.startsWith('/')) assert.ok(existsSync(path.join(dist, href)), href)
   }
   const result = await page.goto(origin + '/missing')
-  assert.equal(result.status(), 404)
+  assert.equal(result?.status(), 404)
   await page.getByRole('link', { name: 'Back to arrtery' }).click()
   await page.locator('h1 em').waitFor()
   await page.close()
@@ -181,7 +202,7 @@ async function shareCard() {
     const canonical = 'https://' + domain + '/'
     assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), canonical)
     const image = await page.locator('meta[property="og:image"]').getAttribute('content')
-    assert.ok(image.startsWith(canonical) && existsSync(path.join(dist, new URL(image).pathname)))
+    assert.ok(image?.startsWith(canonical) && existsSync(path.join(dist, new URL(image).pathname)))
     const sitemap = readFileSync('dist/sitemap.xml', 'utf8')
     assert.deepEqual(sitemap.match(/<loc>[^<]*<\/loc>/g), ['<loc>' + canonical + '</loc>'])
   } else if (!local) {

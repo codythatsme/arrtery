@@ -30,6 +30,8 @@ TEXT
 
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+if [ "${1:-}" = www ]; then shift; exec node www/dev.ts "$@"; fi
+if [ "$#" = 2 ] && [ "$1" = setup ] && [ "$2" = www ]; then exec node www/dev.ts setup; fi
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 PYTHONUTF8=1
 # Blood treats the SQLite source as time-dependent unless the build has a fixed date.
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
@@ -144,7 +146,7 @@ stop_all() {
 # --- The parts --------------------------------------------------------------------------------------------------
 
 in_ui() { (cd ui && "$@"); }
-check_www() { "$py" tools/fetch.py www && ./dev www check; }
+check_www() { ./dev setup www && ./dev www check; }
 have_blood() { command -v blood >/dev/null || { echo "Blood is not here yet. Run ./dev setup."; exit 1; }; }
 
 check_parts() {
@@ -320,16 +322,6 @@ command=${1:-help}
 [ $# -gt 0 ] && shift
 case $command in
   slot) exec "${slot[@]}" "$@" ;;
-  www)
-    if [ $# -eq 0 ]; then exec "${slot[@]}" "$py" www/build.py; fi
-    case "$1" in
-      check | serve) ;;
-      *) echo "Usage: ./dev www [check|serve]"; exit 2 ;;
-    esac
-    npm=$("$py" tools/fetch.py npm) || exit 1
-    [ -x www/node_modules/.bin/alchemy ] || "$py" tools/fetch.py www || exit 1
-    cd www || exit 1
-    exec node "$npm" run "$@" ;;
   mock) exec "$py" tools/mock ask "$@" ;;
   help | -h | --help) usage; exit 0 ;;
 esac
