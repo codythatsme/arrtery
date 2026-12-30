@@ -30,10 +30,9 @@ const GLANCE_NS: u64 = 10_000_000_000
 /// Mends and unpacks whatever is ready for it, for as long as there is a shift.
 fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) needs { arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
     while board.with({ mut b => !b.closing }) && !std.tasks.scope_cancelled() {
-        let next: Option<Kept> = board.with { mut b => b.to_mend() }
+        let next = board.with { mut b => b.to_mend() }
         if next is .None { std.sys.Clock.sleep(std.time.millis(200)); continue }
-        if next is .Some(k) {
-            let key = board.with { mut b => if b.by_id(k.id) is .Some(i) { b.jobs[i].key } else { 0 } }
+        if next is .Some((key, k)) {
             if !dare(own, board, key) { ring(bell, 64); continue }
             let end = try { provide { Watched(board, key, longest_for(k.bytes)), Written(own, board, key) } {
                 let end = mend_one(own, k, board, key)?
@@ -110,6 +109,8 @@ fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs 
 }
 
 fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End needs { arrtery.Workspace, Patience, Notebook, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Problem } {
+    if board.with({ mut b => b.will_write(key) }) is .None { return .Stopped }
+    defer board.with { mut b => b.wrote(key_for(k.id)) }
     let top = coming(own, k.id)
     if k.stage == "placing" { return put_in_place(own, k, top, board)? }
     let now: Kept = k.clone()
@@ -160,8 +161,9 @@ fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { a
 /// How a download stands, as the board has it, onto the disk. Two may do that at the same time, and then the older word may be
 /// the last. So whoever comes back and finds that the board says something else by now leaves it for the next time.
 fn write_down(own: str, board: std.sync.Mutex<Board>, key: u64, by: str) needs { arrtery.Workspace } fails { arrtery.Problem } {
-    let k: Option<Kept> = board.with { mut b => if b.find(key) is .Some(i) { .Some(b.jobs[i].kept.clone()) } else { .None } }
+    let k: Option<Kept> = board.with { mut b => if b.will_write(key) is .Some(i) { .Some(b.jobs[i].kept.clone()) } else { .None } }
     let k = k ?? return
+    defer board.with { mut b => b.wrote(key_for(k.id)) }
     write_kept(own, k, by)?
     let gone = board.with { mut b => {
         if b.find(key) is .Some(i) { b.jobs[i].unwritten = b.jobs[i].kept != k }

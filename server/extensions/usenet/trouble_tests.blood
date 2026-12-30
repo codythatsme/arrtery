@@ -26,7 +26,11 @@ layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Workspace needs 
     fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } { arrtery.Workspace.open(at, bytes)? }
     fn size(s: arrtery.OpenFile) -> u64 fails { arrtery.Problem } { arrtery.Workspace.size(s)? }
     fn rename(from: arrtery.WorkPath, to: arrtery.WorkPath) -> () fails { arrtery.Problem } {
-        board.with { mut b => { let _ = b.let_go(id) } }
+        board.with { mut b => {
+            let _ = b.let_go(id)
+            // Whoever asks again cannot reuse this drawer until the old write and its cleanup finish.
+            assert !b.comes(key_for(id))
+        } }
         arrtery.Workspace.rename(from, to)?
     }
     fn find(at: arrtery.WorkPath) -> Option<arrtery.OpenFile> fails { arrtery.Problem } { arrtery.Workspace.find(at)? }
@@ -185,6 +189,7 @@ test "what somebody lets go of leaves nothing behind, whenever that is" {
             defer close_board(move board)
             board.with { mut b => b.jobs.push(Job { key: 1, kept: Kept { id: "k2-2", title: "x", seq: 1 } }) }
             write_down_while_let_go(board, "k2-2")?
+            assert board.with({ mut b => b.comes(key_for("k2-2")) })
         } } catch { arrtery.Problem { said, .. } => trouble = said.clone() }
         let left = std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") }
         std.sync.Shared.release_mutex(move room)
