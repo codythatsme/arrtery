@@ -1,9 +1,9 @@
 import { ReviewButton, ReviewContent, useReview } from './reviews'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ReleaseActions, Unblock } from './blocklist'
 import { useRead, useWrite } from '../api/client'
-import { day, duration, resolution } from '../format'
-import type { Unit, Season, TitleDetail, Verdict } from '../api/schema'
+import { day, resolution } from '../format'
+import type { Unit, Season, TitleDetail, Track, Verdict } from '../api/schema'
 import {
   Row,
   Stack,
@@ -13,19 +13,21 @@ import {
   Panel,
   Button,
   Section,
-  Modal,
   Data,
   Select,
   List,
+  Toggle,
   Disclosure,
+  InlineWarning,
   Empty,
   ErrorNote,
   Notice,
   Badge,
 } from '../design'
-import { EpisodeActions, EpisodeRow, SeasonList, SeasonTable } from '../design/seasons'
+import { EpisodeInspector, SeasonList, SeasonPanel } from '../design/seasons'
+import { VideoChoice, VideoInspector } from '../design/video'
 import {
-  Check,
+  CircleCheck,
   CalendarDays,
   Search,
   Download,
@@ -80,35 +82,35 @@ function Offers({ id }: { id: number }) {
             )}
             <List>
               {visible.map((o) => (
-                <Stack key={o.id} gap="sm">
+                <VideoChoice
+                  key={o.id}
+                  actions={
+                    o.verdict !== 'here' &&
+                    o.verdict !== 'coming' &&
+                    (o.block ? (
+                      <Unblock id={o.block} />
+                    ) : (
+                      <ReleaseActions
+                        unit={id}
+                        offer={o.id}
+                        download={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
+                      />
+                    ))
+                  }
+                >
                   <Row>
+                    <Text strong>{resolution(o.resolution)}</Text>
+                    <Muted>{bytes(o.bytes)}</Muted>
                     {o.verdict !== 'fine' && (
                       <Badge tone={o.verdict === 'no' || o.block ? 'warning' : 'muted'}>
                         {o.verdict === 'blocked' ? 'Blocked' : verdicts[o.verdict]}
                       </Badge>
                     )}
-                    <Muted>
-                      {[o.source, resolution(o.resolution), bytes(o.bytes), o.way]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Muted>
                   </Row>
-                  <Text strong>{o.name}</Text>
+                  <Text>{o.name}</Text>
+                  <Muted>{[o.source, o.way].filter(Boolean).join(' · ')}</Muted>
                   {o.verdict !== 'coming' && o.verdict !== 'here' && o.said && <Muted>{o.said}</Muted>}
-                  {o.verdict !== 'here' && o.verdict !== 'coming' && (
-                    <Row>
-                      {o.block ? (
-                        <Unblock id={o.block} />
-                      ) : (
-                        <ReleaseActions
-                          unit={id}
-                          offer={o.id}
-                          download={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
-                        />
-                      )}
-                    </Row>
-                  )}
-                </Stack>
+                </VideoChoice>
               ))}
             </List>
             {take.isSuccess && <Notice tone="success">Download requested.</Notice>}
@@ -167,29 +169,34 @@ function Subtitles({ id }: { id: number }) {
           {!d.found.length && !d.problem && !d.looking && <Empty title="No subtitles found" />}
           <List>
             {d.found.map((x) => (
-              <Stack gap="sm" key={x.id}>
-                <Text strong>{x.name}</Text>
-                <Muted>
-                  {x.source} · {x.said}
-                </Muted>
-                <Row>
-                  {x.verdict !== 'fine' && (
-                    <Badge tone={x.verdict === 'no' ? 'warning' : 'muted'}>
-                      {x.verdict === 'here' ? 'In use' : verdicts[x.verdict]}
-                    </Badge>
-                  )}
-                  {x.verdict !== 'here' && (
+              <VideoChoice
+                key={x.id}
+                actions={
+                  x.verdict !== 'here' && (
                     <ReviewButton
                       label="Use subtitles"
+                      icon={Download}
                       danger={false}
                       detail="These replace subtitles arrtery added in this language."
                       run={(prompt) =>
                         take.mutateAsync({ do: 'take', id: x.id, language: d.language }, prompt)
                       }
                     />
-                  )}
-                </Row>
-              </Stack>
+                  )
+                }
+              >
+                <Text strong>{x.name}</Text>
+                <Muted>
+                  {x.source} · {x.said}
+                </Muted>
+                {x.verdict !== 'fine' && (
+                  <Row>
+                    <Badge tone={x.verdict === 'no' ? 'warning' : 'muted'}>
+                      {x.verdict === 'here' ? 'In use' : verdicts[x.verdict]}
+                    </Badge>
+                  </Row>
+                )}
+              </VideoChoice>
             ))}
           </List>
         </Stack>
@@ -198,9 +205,9 @@ function Subtitles({ id }: { id: number }) {
   )
 }
 const states = {
-  here: { icon: Check, tone: 'success' },
+  here: { icon: CircleCheck, tone: 'success' },
   not_out: { icon: CalendarDays },
-  wanted: { icon: Search },
+  wanted: { icon: Search, tone: 'warning' },
   fetching: { icon: Download, tone: 'info' },
   filing: { icon: PackageOpen, tone: 'info' },
   ordered: { icon: Clock, tone: 'info' },
@@ -245,9 +252,9 @@ function Episodes({ t, season, initiallyOpen }: { t: TitleDetail; season: Season
   const { number, units } = season
   const listed = units.filter((u) => u.listed)
   return (
-    <SeasonTable
+    <SeasonPanel
       name={number ? 'Season ' + number : 'Specials'}
-      available={units.filter((u) => u.status === 'here').length}
+      availability={units.map((u) => u.status === 'here')}
       total={season.of}
       listed={listed.length}
       monitored={listed.filter((u) => u.monitored).length}
@@ -260,153 +267,170 @@ function Episodes({ t, season, initiallyOpen }: { t: TitleDetail; season: Season
       }
       review={decision && <ReviewContent decision={decision} finish={finish} inline />}
     >
-      <EpisodeRows t={t} units={units} />
-    </SeasonTable>
+      <EpisodeList t={t} units={units} />
+    </SeasonPanel>
   )
 }
 
-function EpisodeRows({ t, units }: { t: TitleDetail; units: Unit[] }) {
-  return units.map((u) => (
-    <EpisodeRow
-      key={u.id}
-      number={u.episode}
-      title={u.title}
-      date={day(u.airs)}
-      upcoming={u.status === 'not_out'}
-      {...episodeStatus(u)}
-    >
-      <Video t={t} u={u} />
-    </EpisodeRow>
-  ))
-}
-
-export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
-  const monitor = useWrite('POST titles/:id/monitor', { id: t.id }),
-    another = useWrite('POST units/:id/another', { id: u.id }),
-    match = useWrite('POST titles/:id/match', { id: t.id })
-  const file = u.file
-  const show = t.kind === 'show'
-  const detail = [
-    show ? duration(u.minutes) : day(u.airs),
-    !show && u.said !== t.said && u.said,
-    resolution(file?.resolution),
-    file && (show || file.bytes !== t.bytes) && bytes(file.bytes),
-  ]
-    .filter(Boolean)
-    .join(' · ')
-  const reason = show && episodeReason(u)
-  const tracks = file && (
-    <>
-      <Text>{file.path}</Text>
-      {file.tracks.map((track) => (
-        <Track key={track.id} track={track} />
-      ))}
-      {file.lacks.map((l, i) => (
-        <Notice key={i}>
-          {languageName(l.language)} · {l.said}
-        </Notice>
-      ))}
-      {show && (
-        <Row>
-          <UnitsPicker
-            action="Change episode"
-            items={names(t)}
-            onSave={(units) => match.mutateAsync({ name: file.path, units })}
-          />
-        </Row>
-      )}
-    </>
-  )
-  const releases = u.listed && <Offers id={u.id} />
-  const replace = file && u.listed && (
-    <ReviewButton
-      label="Find another copy"
-      detail="Look for an equal or higher resolution. The current video stays unless cleanup is enabled in Removed videos."
-      run={(prompt) => another.mutateAsync(undefined, prompt)}
+function EpisodeList({ t, units }: { t: TitleDetail; units: Unit[] }) {
+  return (
+    <EpisodeInspector
+      episodes={units.map((u) => ({
+        id: u.id,
+        number: u.episode,
+        title: u.title,
+        date: day(u.airs),
+        runtime: u.minutes > 0 ? u.minutes + ' min' : '',
+        ...episodeStatus(u),
+        content: <Video t={t} u={u} />,
+      }))}
     />
   )
-  const subtitles = file && (
-    <Modal title="Subtitles" trigger={<Button>Subtitles</Button>}>
-      <Subtitles id={u.id} />
-    </Modal>
-  )
+}
+
+function EpisodeMonitoring({ title, u }: { title: number; u: Unit }) {
+  const monitor = useWrite('POST titles/:id/monitor', { id: title })
+  const { decision, present, finish } = useReview()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const label = 'Stop monitoring episode'
+  const detail = 'Stopping cancels pending downloads for this episode. Your files will stay in the library.'
+  function change(enabled: boolean) {
+    if (enabled) return monitor.mutate({ monitor: 'unit', unit: u.id })
+    void monitor
+      .mutateAsync({ monitor: 'none', unit: u.id }, { label, detail, danger: false, present })
+      .catch(() => {
+        // ErrorNote handles failed saves and ignores cancellation.
+        requestAnimationFrame(() => trigger.current?.focus())
+      })
+  }
   return (
     <Stack gap="sm">
-      {reason && <Text>{reason}</Text>}
-      {show && !u.listed && u.status === 'suspect' && u.said && <Muted>{u.said}</Muted>}
-      {detail && <Muted>{detail}</Muted>}
-      {u.next_try && <Muted>Next attempt · {date(u.next_try)}</Muted>}
-      {!!u.watched_by.length && <Muted>Watched by {u.watched_by.join(', ')}</Muted>}
-      {show ? (
-        <EpisodeActions
-          title={u.title}
-          releases={releases}
-          file={tracks}
-          more={
-            file && (
-              <Row>
-                {subtitles}
-                {replace}
-              </Row>
-            )
-          }
-        >
-          {u.listed &&
-            !file &&
-            u.episode !== null &&
-            (u.monitored ? (
-              <ReviewButton
-                label="Stop monitoring episode"
-                detail="Cancel pending downloads for this episode. Your files will stay in the library."
-                danger={false}
-                run={(prompt) => monitor.mutateAsync({ monitor: 'none', unit: u.id }, prompt)}
-              />
-            ) : (
-              <Button
-                busy={monitor.isPending}
-                onClick={() => monitor.mutate({ monitor: 'unit', unit: u.id })}
-              >
-                Monitor episode
-              </Button>
-            ))}
-        </EpisodeActions>
-      ) : (
-        <>
-          {tracks && <Disclosure title="File and tracks">{tracks}</Disclosure>}
-          <Row>
-            {releases && (
-              <Modal title="Available releases" trigger={<Button>Choose release</Button>}>
-                {releases}
-              </Modal>
-            )}
-            {replace}
-            {subtitles}
-          </Row>
-        </>
+      <Toggle
+        ref={trigger}
+        label="Monitor episode"
+        checked={u.monitored}
+        disabled={monitor.isPending}
+        onChange={change}
+      />
+      {decision && (
+        <InlineWarning label={label} detail={detail}>
+          <ReviewContent decision={decision} finish={finish} inline />
+        </InlineWarning>
       )}
       <ErrorNote error={monitor.error} />
     </Stack>
   )
 }
-function Track({ track }: { track: NonNullable<Unit['file']>['tracks'][number] }) {
+
+function trackName(track: Track) {
+  const flags = [track.for_sdh && 'SDH', track.foreign_only && 'foreign only'].filter(Boolean)
+  return languageName(track.language) + (flags.length ? ' (' + flags.join(', ') + ')' : '')
+}
+
+function trackNames(tracks: Track[]) {
+  return [...new Set(tracks.map(trackName))]
+}
+
+export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
+  const another = useWrite('POST units/:id/another', { id: u.id })
+  const match = useWrite('POST titles/:id/match', { id: t.id })
+  const file = u.file
+  const show = t.kind === 'show'
+  const reason = show ? episodeReason(u) : u.said !== t.said && u.said
+  const subtitles = file?.tracks.filter((track) => track.kind === 'subtitles') ?? []
+  return (
+    <VideoInspector
+      inline={show}
+      watchedBy={u.watched_by}
+      file={
+        file && {
+          quality: resolution(file.resolution),
+          size: bytes(file.bytes),
+          path: file.path,
+          audio: trackNames(file.tracks.filter((track) => track.kind === 'sound')),
+          subtitles: trackNames(subtitles),
+          assignment: show && (
+            <UnitsPicker
+              link
+              action="Change episode"
+              items={names(t)}
+              onSave={(units) => match.mutateAsync({ name: file.path, units })}
+            />
+          ),
+        }
+      }
+      releases={
+        u.listed && (
+          <Stack>
+            {file && (
+              <Row>
+                <ReviewButton
+                  variant="link"
+                  label="Find another copy"
+                  detail="Look for an equal or higher resolution. The current video stays unless cleanup is enabled in Removed videos."
+                  run={(prompt) => another.mutateAsync(undefined, prompt)}
+                />
+              </Row>
+            )}
+            {another.isSuccess && <Notice tone="success">Search requested.</Notice>}
+            <Offers id={u.id} />
+          </Stack>
+        )
+      }
+      subtitles={
+        file && (
+          <Stack>
+            {subtitles.length > 0 && (
+              <Disclosure title="Current subtitles" value={subtitles.length} open={subtitles.length <= 2}>
+                {subtitles.map((track) =>
+                  track.ours ? (
+                    <SavedSubtitles key={track.id} track={track} />
+                  ) : (
+                    <Row key={track.id} spread>
+                      <Text strong>{trackName(track)}</Text>
+                      <Muted>{track.inside ? 'In video' : 'External file'}</Muted>
+                    </Row>
+                  ),
+                )}
+              </Disclosure>
+            )}
+            <Subtitles id={u.id} />
+          </Stack>
+        )
+      }
+      monitoring={show && u.listed && !file && u.episode !== null && <EpisodeMonitoring title={t.id} u={u} />}
+    >
+      {!show && u.airs && <Muted>Released {day(u.airs)}</Muted>}
+      {reason && (u.status === 'suspect' ? <Notice>{reason}</Notice> : <Text>{reason}</Text>)}
+      {show && !u.listed && u.status === 'suspect' && u.said && <Muted>{u.said}</Muted>}
+      {u.next_try && <Muted>Next attempt · {date(u.next_try)}</Muted>}
+      {file?.lacks.map((l, i) => (
+        <Notice key={i}>
+          {languageName(l.language)} · {l.said}
+        </Notice>
+      ))}
+    </VideoInspector>
+  )
+}
+
+function SavedSubtitles({ track }: { track: Track }) {
   const wrong = useWrite('POST tracks/:id', { id: track.id })
   return (
     <Row spread>
-      <Text>
-        {languageName(track.language)} · {track.kind === 'sound' ? 'Audio' : 'Subtitles'}{' '}
-        {track.for_sdh ? '· SDH' : ''} {track.foreign_only ? '· Foreign only' : ''}{' '}
-        {track.ours ? '· From arrtery' : ''}
-      </Text>
-      {track.ours && (
-        <ReviewButton
-          label="Remove subtitles"
-          detail="Delete this track and look for a different one. This cannot be undone."
-          run={(prompt) => wrong.mutateAsync({ do: 'wrong' }, prompt)}
-        />
-      )}
+      <Stack gap="xs">
+        <Text strong>{trackName(track)}</Text>
+        <Muted>From arrtery</Muted>
+      </Stack>
+      <ReviewButton
+        variant="link"
+        label="Remove subtitles"
+        detail="Delete this track and look for a different one. This cannot be undone."
+        run={(prompt) => wrong.mutateAsync({ do: 'wrong' }, prompt)}
+      />
     </Row>
   )
 }
+
 export function Matches({ t }: { t: TitleDetail }) {
   const match = useWrite('POST titles/:id/match', { id: t.id })
   return t.unsure.map((group, i) => (

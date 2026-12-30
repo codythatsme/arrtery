@@ -1,14 +1,22 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Ellipsis, type LucideIcon } from 'lucide-react'
-import { Button, ErrorNote, InlineConfirmations, Row, Stack, Toggle } from './index'
+import {
+  ArrowLeft,
+  CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  type LucideIcon,
+} from 'lucide-react'
+import { Button, ErrorNote, IconButton, InlineConfirmations, Row, Toggle } from './index'
 
 export function SeasonList({ children }: { children: ReactNode }) {
   return <div className="seasons">{children}</div>
 }
 
-export function SeasonTable({
+export function SeasonPanel({
   name,
-  available,
+  availability,
   total,
   monitored,
   listed,
@@ -18,7 +26,7 @@ export function SeasonTable({
   children,
 }: {
   name: string
-  available: number
+  availability: boolean[]
   total: number
   monitored: number
   listed: number
@@ -34,6 +42,7 @@ export function SeasonTable({
   const trigger = useRef<HTMLButtonElement>(null)
   const warning = useId()
   const mixed = monitored > 0 && monitored < listed
+  const available = availability.filter(Boolean).length
   const Chevron = open ? ChevronDown : ChevronRight
   function closePrompt() {
     ask(false)
@@ -72,6 +81,13 @@ export function SeasonTable({
               <span>{name}</span>
               {total > 0 && (
                 <span className="season-count">
+                  {total <= 24 && availability.length === total && (
+                    <span className="season-progress" aria-hidden>
+                      {availability.map((here, i) => (
+                        <span key={i} data-here={here} />
+                      ))}
+                    </span>
+                  )}
                   {available} of {total} available
                 </span>
               )}
@@ -82,7 +98,7 @@ export function SeasonTable({
           listed > 0 &&
           (mixed ? (
             <Button
-              size="sm"
+              variant="ghost"
               ref={trigger}
               aria-expanded={asking}
               disabled={saving}
@@ -95,9 +111,7 @@ export function SeasonTable({
               ref={trigger}
               label={
                 <>
-                  <span aria-hidden>
-                    Monitor<span className="season-word"> season</span>
-                  </span>
+                  <span aria-hidden>Monitor</span>
                   <span className="sr-only">Monitor {name.toLowerCase()}</span>
                 </>
               }
@@ -139,11 +153,6 @@ export function SeasonTable({
               <ErrorNote error={error} />
             </div>
           )}
-          <div className="episode-labels" aria-hidden>
-            <span>Episode</span>
-            <span>Air date</span>
-            <span>Status</span>
-          </div>
           {children}
         </>
       )}
@@ -151,104 +160,141 @@ export function SeasonTable({
   )
 }
 
-export function EpisodeRow({
-  number,
-  title,
-  date,
-  status,
-  icon: Icon,
-  tone,
-  upcoming,
-  children,
-}: {
+type Episode = {
+  id: number
   number: number | null
   title: string
   date: string
+  runtime: string
   status: string
   icon: LucideIcon
   tone?: 'warning' | 'success' | 'info'
-  upcoming: boolean
-  children: ReactNode
-}) {
-  const [open, setOpen] = useState(false)
-  const Chevron = open ? ChevronDown : ChevronRight
-  const episode = number == null ? 'Extra' : 'Episode ' + number
-  return (
-    <div className="episode">
-      <button
-        className="episode-row"
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        aria-label={[episode, title !== episode && title, status, date].filter(Boolean).join(', ')}
-      >
-        {number == null ? (
-          <span className="episode-number episode-extra">Extra</span>
-        ) : (
-          <span className="episode-number">{String(number).padStart(2, '0')}</span>
-        )}
-        <span className="episode-title">{title}</span>
-        <span className="episode-date">{date || 'Unknown'}</span>
-        <span className="episode-status" data-tone={tone}>
-          <Icon aria-hidden />
-          {upcoming && date ? (
-            <>
-              <span className="episode-date">{status}</span>
-              <span className="episode-mobile">Airs {date}</span>
-            </>
-          ) : (
-            status
-          )}
-        </span>
-        <Chevron aria-hidden />
-      </button>
-      {open && (
-        <div className="episode-detail">
-          {date && !upcoming && <div className="episode-mobile">Aired {date}</div>}
-          {children}
-        </div>
-      )}
-    </div>
-  )
+  content: ReactNode
 }
 
-export function EpisodeActions({
-  title,
-  releases,
-  file,
-  more,
-  children,
-}: {
-  title: string
-  releases: ReactNode
-  file: ReactNode
-  more: ReactNode
-  children: ReactNode
-}) {
-  const [panel, setPanel] = useState<'releases' | 'file' | 'more' | null>(null)
-  const content = panel && { releases, file, more }[panel]
-  function toggle(key: NonNullable<typeof panel>) {
-    return { 'aria-expanded': panel === key, onClick: () => setPanel(panel === key ? null : key) }
+function numberOf(episode: Episode) {
+  return episode.number == null ? 'Extra' : String(episode.number).padStart(2, '0')
+}
+
+function episodeName(episode: Episode) {
+  return episode.number == null ? 'Extra' : 'Episode ' + episode.number
+}
+
+export function EpisodeInspector({ episodes }: { episodes: Episode[] }) {
+  const [selected, select] = useState<number>()
+  const [list, showList] = useState(true)
+  const current = useRef<HTMLButtonElement>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLDivElement>(null)
+  const index = Math.max(
+    0,
+    episodes.findIndex((e) => e.id === selected),
+  )
+  const episode = episodes[index]
+  if (!episode) return null
+
+  function inspect(id: number) {
+    select(id)
+    showList(false)
+    requestAnimationFrame(() => {
+      if (back.current?.offsetWidth) {
+        back.current.focus({ preventScroll: true })
+        back.current.scrollIntoView({ block: 'nearest' })
+      } else {
+        current.current?.focus()
+        heading.current?.scrollIntoView({ block: 'nearest' })
+      }
+    })
   }
+  function returnToList() {
+    showList(true)
+    requestAnimationFrame(() => current.current?.focus())
+  }
+
   return (
-    <div className="episode-actions">
-      <Row>
-        {releases && <Button {...toggle('releases')}>Choose release</Button>}
-        {file && <Button {...toggle('file')}>File and tracks</Button>}
-        {more && (
-          <Button size="icon" aria-label={'More actions for ' + title} {...toggle('more')}>
-            <Ellipsis aria-hidden />
-          </Button>
-        )}
-        <InlineConfirmations.Provider value>{children}</InlineConfirmations.Provider>
-      </Row>
-      {content && (
-        <div className="episode-panel">
-          <InlineConfirmations.Provider value>
-            <Stack gap="sm">{content}</Stack>
-          </InlineConfirmations.Provider>
+    <div className="episode-inspector" data-list={list}>
+      <div className="episode-index">
+        <div className="episode-list" role="group" aria-label="Episodes">
+          {episodes.map((item) => {
+            const active = episode.id === item.id
+            const label = episodeName(item)
+            const Icon = item.icon
+            return (
+              <button
+                key={item.id}
+                ref={active ? current : undefined}
+                type="button"
+                aria-current={active || undefined}
+                aria-label={[label, item.title !== label && item.title, item.status, item.date]
+                  .filter(Boolean)
+                  .join(', ')}
+                title={item.status}
+                onClick={() => inspect(item.id)}
+              >
+                <span className="episode-number" data-extra={item.number == null || undefined}>
+                  {numberOf(item)}
+                </span>
+                <span className="episode-title">{item.title || 'Untitled'}</span>
+                <Icon aria-hidden data-tone={item.tone} />
+                {active && <ChevronRight aria-hidden />}
+              </button>
+            )
+          })}
         </div>
-      )}
+      </div>
+      <div className="episode-detail">
+        <div className="episode-navigation">
+          <button type="button" ref={back} onClick={returnToList}>
+            <ArrowLeft aria-hidden /> Episodes
+          </button>
+          <IconButton
+            label="Previous episode"
+            icon={ChevronLeft}
+            disabled={!index}
+            onClick={() => select(episodes[index - 1]!.id)}
+          />
+          <span>
+            {index + 1} of {episodes.length}
+          </span>
+          <IconButton
+            label="Next episode"
+            icon={ChevronRight}
+            disabled={index === episodes.length - 1}
+            onClick={() => select(episodes[index + 1]!.id)}
+          />
+        </div>
+        <div className="episode-heading" ref={heading} aria-live="polite" aria-atomic>
+          <div>
+            {episode.title && episode.title !== episodeName(episode) && (
+              <span className="episode-label">
+                {episode.number == null ? 'Extra' : 'Episode ' + numberOf(episode)}
+              </span>
+            )}
+            <span className="episode-status" data-tone={episode.tone}>
+              <episode.icon aria-hidden />
+              {episode.status}
+            </span>
+          </div>
+          <h3>{episode.title || episodeName(episode)}</h3>
+          <div className="episode-facts">
+            <span>
+              <CalendarDays aria-hidden />
+              <span className="sr-only">Air date</span>
+              {episode.date || 'Unknown air date'}
+            </span>
+            {episode.runtime && (
+              <span>
+                <Clock aria-hidden />
+                <span className="sr-only">Runtime</span>
+                {episode.runtime}
+              </span>
+            )}
+          </div>
+        </div>
+        <InlineConfirmations.Provider value key={episode.id}>
+          {episode.content}
+        </InlineConfirmations.Provider>
+      </div>
     </div>
   )
 }

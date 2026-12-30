@@ -9,6 +9,7 @@ import {
   Empty,
   ErrorNote,
   Field,
+  IconButton,
   Link,
   List,
   More,
@@ -17,6 +18,7 @@ import {
   Stack,
   Text,
 } from '../design'
+import { Ban, Download } from '../design/icons'
 import { date } from './media'
 
 export function ReleaseActions({
@@ -36,11 +38,11 @@ export function ReleaseActions({
       <>
         <ReviewButton
           label="Download release"
-          variant="outline"
+          icon={Download}
           detail="This replaces the current download. Earlier videos stay unless cleanup is enabled in Removed videos."
           run={download}
         />
-        <Button onClick={() => show(true)}>Block release</Button>
+        <IconButton label="Block release" icon={Ban} onClick={() => show(true)} />
       </>
     )
   return (

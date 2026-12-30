@@ -704,13 +704,30 @@ export function Chart({ days }: { days: { day: string; minutes: number; plays: n
 }
 export function Disclosure({
   title,
+  icon: Icon,
+  value,
   children,
   open,
   onOpenChange,
-}: Content & { title: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+}: Content & {
+  title: ReactNode
+  icon?: LucideIcon
+  value?: ReactNode
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}) {
   return (
-    <details open={open} onToggle={onOpenChange ? (e) => onOpenChange(e.currentTarget.open) : undefined}>
-      <summary>{title}</summary>
+    <details
+      className="disclosure"
+      open={open}
+      onToggle={onOpenChange ? (e) => onOpenChange(e.currentTarget.open) : undefined}
+    >
+      <summary>
+        {Icon && <Icon aria-hidden />}
+        <span>{title}</span>
+        {value && <span className="disclosure-value">{value}</span>}
+        <ChevronDown aria-hidden />
+      </summary>
       <Stack>{children}</Stack>
     </details>
   )
