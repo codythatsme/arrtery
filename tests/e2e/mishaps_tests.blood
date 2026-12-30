@@ -196,18 +196,26 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
     // Every upload of one of them is dead, and each has its turn.
     let _ = eventually_every(300, "every copy of Gravelmouth to be rejected", 90) { => said_with(lost, "all rejected") }
     assert status_of_film(lost) == "wanted"
+    // Accepting the upgrade queues a download asynchronously. Give each reviewed
+    // choice its own film so another choice cannot change what was reviewed.
+    let replace = ready(ask_for("seven-umbrellas"), "").text("id")
+    let _ = eventually("the first copy to be filed", 20) { => offers_judged(replace, "here") }
+    let _ = ask_for_with("marrow-and-tin", "{monitor: none}")
+    let manual = eventually("the unmonitored film to be known", 20) { => title("Marrow & Tin").text("unit/id") }
+    let offer = first_refused_offer(manual)
     // Keep this film in progress without slowing the downloads ahead of it.
     posts_of("button-museum", "{trouble: slow}")
     let coming = ask_for("button-museum")
     let active = eventually("the new film to start downloading", 60) { => orders_with_bytes(coming) }[0].text("id")
     assert downloads().those("next", "title/id=$lost").len() > 0
     let real: Vec<(str, str)> = [
-        ("/units/3100/", "/units/$have/"), ("/units/1213/", "/units/$have/"), ("3-SABnzbd_nzo_d4e5f6", untracked.clone()), ("3-SABnzbd_nzo_g7h8i9", untracked.clone()), ("/suggestions/4", "/suggestions/${better[0].text("id")}")
+        ("3100", manual), ("f1b", offer), ("/units/1213/", "/units/$replace/")
+        ("3-SABnzbd_nzo_d4e5f6", untracked.clone()), ("3-SABnzbd_nzo_g7h8i9", untracked.clone()), ("/suggestions/4", "/suggestions/${better[0].text("id")}")
         ("/titles/31/monitor", "/titles/$film/monitor"), ("p41", password.clone()), ("e38-f5120", episode.text("id")), ("1215", have.clone()), ("2705", episode.text("could_be/0/unit")), ("o7f3a", active)
     ]
     let rows = questions_about(["/api/downloads", "/api/units", "/api/questions", "/api/untracked-downloads", "/api/suggestions"])
     for r in json(read_text("${root()}/contract/index.json")).all("") { if r.has("body/early") { rows.push(r.clone()) } }
-    // What only asks goes first: the others change what there is to say. Choosing a copy settles what was suggested.
+    // Read the examples before any of the writes change what is on screen.
     // Settle the live questions before a cancellation can remove their download.
     rows.sort_by_key({ r => "${!r.text("ask").starts_with("GET")} ${!r.text("ask").contains("/suggestions")} ${!r.text("ask").contains("/questions")}" })
     let seen: u64 = 0
@@ -216,7 +224,7 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
         let (method, path) = (words[0].clone(), words[1].clone())
         // Those have tests of their own, and so have subtitles: they want a household of another kind.
         if path is "/api/questions/d3" | "/api/questions/n7" | "/api/questions/w22" | "/api/questions/bfilms" || path.contains("/subtitles") { continue }
-        let body = if r.text("ask") == "POST /api/downloads" { "{unit: $have, offer: ${quoted(first_refused_offer(have))}}" } else if r.has("body") { with_real(r.at("body").encode(), real) } else { "" }
+        let body = if r.has("body") { with_real(r.at("body").encode(), real) } else { "" }
         let a = ask(method, with_real(path, real), body)
         if path.contains("untracked-downloads") && method == "POST" {
             // There is one, and it is here already.
