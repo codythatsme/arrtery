@@ -28,17 +28,15 @@ fn given_but(name: str) -> Vec<str> needs { Effects } { Usenet.given().filter({ 
 // ---- what nobody else may read
 
 test "what cannot be read is said and not fetched again" { provide { TestEnv.Set } {
-    fetching()
-    // arrtery watches the folders, and must not read them before two of them are closed.
-    let _ = Server.stop()
-    db_run(sql"DELETE FROM setting WHERE name = 'recognition.done'")
+    // Close both folders before choosing the library so the first scan sees them that way.
+    library()
     let _ = shelve(films(), "[slow-thunder, gravelmouth]", "film")
     let _ = shelve(tv(), "[sable-junction]", "show")
     let film = folder_like(films(), "Slow")
     let season = "${folder_like(tv(), "Sable")}/Season 02"
     let closed: Vec<str> = [shut("${films()}/$film"), shut("${tv()}/$season")]
-    Server.start()
-    let _ = look_again()
+    start_fetching(Household {})
+    let _ = settled()
     // Both are named, where somebody looks who wonders, although nothing of either was ever on the books.
     for (root, name) in [("films", film.clone()), ("tv", season.clone())] {
         let _ = eventually("a word about $name", 20) { => !health_of(root).is_null("problem") }
@@ -341,13 +339,16 @@ test "a show that another program files stays in its folder" { provide { TestEnv
 /// A year or a name behind the number, or nothing but a number. What comes goes to its season, and never into another one.
 test "an episode goes to its season whatever that folder is called" { provide { TestEnv.Set } {
     fetching()
-    let id = ask_in_vain("sable-junction", "{}")
+    posts_of("sable-junction", "{sites: ''}")
+    let id = ask_for_with("sable-junction", "{monitor: none}")
+    let _ = eventually("its episodes", 20) { => units(id) }
     let seasons: [(u64, str); 2] = [(1, "Sable Junction (2022)/Season 1 (2022)"), (2, "Sable Junction (2022)/2")]
     for (s, there) in seasons { for e in 1u64..5 { let _ = put_file(tv(), "$there/Sable Junction - S0${s}E0$e.mkv", 100_000 + 10 * s + e) } }
     let _ = look_again()
     let _ = eventually("theirs to be known", 20) { => unit(id, "2x04").text("status") == "here" }
     for (s, _) in seasons { sable_comes("s0${s}e05") }
-    advance_clock("1h")
+    // Begin the search only once both releases and both destination folders are there.
+    monitor(id, "{monitor: all}")
     for (s, there) in seasons {
         let _ = ready(id, "${s}x05")
         assert same(on_disk(tv()).filter({ f => f.contains("S0${s}E05") }).map({ f => folder_of(f) }), [there.clone()])

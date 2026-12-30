@@ -66,15 +66,14 @@ fn render(template: str, note: arrtery.Message) -> str fails { arrtery.Problem }
     for i in 1..parts.len() {
         let s = parts[i]
         let end = s.find("}}") ?? { fail invalid }
-        let value = match s[..end] {
-            "event" => action_of(note)
-            "title" => note.subject.clone()
-            "message" => note.words.clone()
-            "link" => note.link.clone()
-            "id" => note.delivery.clone()
+        let quoted = match s[..end] {
+            "event" => std.json.encode(action_of(note))
+            "title" => std.json.encode(note.subject)
+            "message" => std.json.encode(note.words)
+            "link" => std.json.encode(note.link)
+            "id" => std.json.encode(note.delivery)
             _ => fail invalid
         }
-        let quoted = std.json.encode(value)
         result.push(arrtery.cut(quoted, 1, quoted.len() - 1))
         result.push(s[end + 2..])
         if result.len() > 65_536 { fail problem(.Setup, "Shorten the notification template.") }

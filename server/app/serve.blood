@@ -217,16 +217,16 @@ pub shareable service ChangeFeed {
 
 @derive(std.Json) struct Changed { what: Vec<str> }
 
-pub layer ChangeFeed.At(server: http.ServerHandle): ChangeFeed needs { http.SseHub, TaskSignals } {
+pub layer ChangeFeed.At(server: http.ServerHandle): ChangeFeed needs { native.Db, Now, Pages, http.SseHub, TaskSignals } {
     fn changed(what: [str]) {
         wake_seekers(what)
         let words: Vec<str> = []
         for w in what { words.push(w.clone()) }
-        let _ = http.SseHub.publish(EVERYBODY, http.SseFrame { event: "changed", data: std.json.encode(Changed { what: words }) })
+        tell_pages(http.SseFrame { event: "changed", data: std.json.encode(Changed { what: words }) })
         server.wake()
     }
     fn playing(now: str) {
-        let _ = http.SseHub.publish(EVERYBODY, http.SseFrame { event: "playing", data: now.clone() })
+        tell_pages(http.SseFrame { event: "playing", data: now.clone() })
         server.wake()
     }
 }

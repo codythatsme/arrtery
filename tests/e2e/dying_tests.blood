@@ -9,7 +9,17 @@ namespace tests
 fn from_everywhere() -> Household { Household { seconds: 4, sites: "newznab torznab", grabbers: "sabnzbd qbittorrent" } }
 /// Every other film is to be had as a torrent only.
 fn on_usenet_and_torrents(all: [str]) needs { Effects } {
-    for i in 0..all.len() { posts_of(all[i], if i % 2 == 0 { "{sites: [newznab]}" } else { "{sites: [tide]}" }) }
+    // The clients count submissions by release name. Offer one upload per
+    // name so trying a different upload cannot look like fetching one twice.
+    let names: Vec<str> = []
+    for i in 0..all.len() {
+        let site = if i % 2 == 0 { "newznab" } else { "tide" }
+        for p in mock_set("posts", "{title: ${all[i]}, sites: [$site]}").all("") {
+            let name = p.text("name")
+            if names.contains(name) { let _ = mock_set("posts/${p.text("id")}", "{sites: []}") }
+            else { names.push(name) }
+        }
+    }
 }
 /// All that come when they are asked for.
 fn every_film_that_comes() -> Vec<str> needs { Effects } {

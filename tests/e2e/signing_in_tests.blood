@@ -274,6 +274,7 @@ test "a session lasts while it is used and no longer" { provide { TestEnv.Set } 
     owned()
     let idle = another_browser("idle")
     signs_in(idle)
+    let page = idle.opens_a_page()
     for _ in 0..3 {
         advance_clock("40d")
         let a = ask("GET", "/api/owner", "")
@@ -284,6 +285,7 @@ test "a session lasts while it is used and no longer" { provide { TestEnv.Set } 
     }
     assert !is_in(idle)
     assert is_in(me())
+    let _ = eventually("the idle page to recheck its session", 10) { => page.changed("state") }
     // However often it is used, after a year it is over.
     for _ in 0..7 { advance_clock("40d"); let _ = ask("GET", "/api/state", "") }
     assert !is_in(me())
@@ -454,18 +456,17 @@ test "whoever is signed out, or whose key is dropped, hears nothing more" { prov
     for p in [mine, theirs, scripts] { let _ = eventually("page ${p.line} to hear a bell", 20) { => hears_bell(p) } }
     let _ = other.delete("/api/session")
     let _ = delete("/api/keys/${made.text("id")}")
-    // What was on its way to them may still arrive.
-    rest(300)
-    let (before, had, scripts_had) = (bells(mine), bells(theirs), bells(scripts))
-    let _ = eventually("the owner to hear one", 20) { => hears_bell(mine) && bells(mine) > before }
-    never("a sound for whoever was signed out", 1) { => bells(theirs) > had || bells(scripts) > scripts_had }
+    let _ = eventually("both pages to recheck access", 10) { => theirs.changed("state") && scripts.changed("state") }
+    let (had, scripts_had) = (theirs.heard("changed").len(), scripts.heard("changed").len())
+    let _ = eventually("the owner to hear one", 20) { => hears_bell(mine) }
+    never("a sound for whoever was signed out", 1) { => theirs.heard("changed").len() > had || scripts.heard("changed").len() > scripts_had }
 } }
 /// A new key is something that every page hears of. A page may be answered a moment before it begins to hear, so whoever
 /// waits for this rings again and again.
 fn hears_bell(p: Page) -> bool needs { Effects } {
-    let had = p.heard("changed").len()
+    let had = bells(p)
     let _ = post("/api/keys", "{name: bell}")
     rest(50)
-    p.heard("changed").len() > had
+    bells(p) > had
 }
-fn bells(p: Page) -> u64 needs { Effects } { p.heard("changed").len() }
+fn bells(p: Page) -> u64 needs { Effects } { p.heard("changed").count({ e => e.all("what").contains(json("keys")) }) }

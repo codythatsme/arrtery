@@ -179,7 +179,7 @@ test "a foreign edition is a show of its own" { provide { TestEnv.Set } {
     assert same(put_to_titles(), in_order(["Cellar: Cellar (2023) x8", "Larder: Larder (2024) x8", "Larder USA: Larder: USA (2025) x9", "Cellar - USA: Cellar - USA (2025) x9"]))
     // Whoever removes the one keeps the other.
     let _ = delete("/api/titles/${title("Larder").text("id")}?files=delete")
-    assert !exists("${tv()}/Larder")
+    assert exists("${tv()}/Larder") && on_disk("${tv()}/Larder").is_empty()
     assert names_in("${tv()}/Larder USA/Season 01").len() == 9
 } }
 
@@ -321,7 +321,8 @@ fn wrong_gull() needs { Effects } {
     let r = settled()
     assert r.len("unclear") == 1
     say_it_is(r.text("unclear/0/id"), "show", "captain-gull-2019")
-    let _ = eventually("the show to be what they said", 20) { => title_of("Captain Gull", "2019").is("folders") }
+    // The folder is visible while the reader is still assigning its videos to episodes.
+    let _ = eventually("all videos to be assigned to the newer show", 20) { => put_to_titles() == ["Captain Gull: Captain Gull (2019) x26"] }
 }
 
 test "a show is one question, and what the owner said before does not hold it" { provide { TestEnv.Set } {

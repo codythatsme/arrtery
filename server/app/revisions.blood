@@ -64,15 +64,23 @@ fn connection_stamp(data: std.json.Value, records: Vec<store.SavedConnection>) -
 }
 
 fn title_stamp(data: std.json.Value) -> str {
-    let base = console.select(data, ["id","monitor","quality","languages","tags","folders","unsure","asked_by"])
-    let parts: Vec<str> = [base.encode()]
+    let base = console.select(data, ["id","monitor","quality","languages","tags","folders","asked_by"])
+    // The owner matches a video by name to explicit episode IDs. Suggested
+    // episodes can change as recognition catches up with the previous match.
+    let unresolved: Vec<str> = []
+    for group in console.rows(console.at(data, "unsure")) {
+        for video in console.rows(console.at(group, "videos")) { unresolved.push(console.text(video, "name")) }
+    }
+    unresolved.sort()
+    let parts: Vec<str> = [base.encode(), std.json.encode(unresolved)]
     let units = console.rows(console.at(data, "seasons"))
     if units.is_empty() { units.push(console.object([("units", console.array([console.at(data,"unit")]))])) }
     for season in units {
         for u in console.rows(console.at(season, "units")) {
+            // Probing can fill in resolution and tracks while the owner edits a title.
             let f = console.at(u, "file")
             parts.push(console.object([("id",console.at(u,"id")), ("monitored",console.at(u,"monitored")),
-                ("file",console.select(f, ["path","bytes","resolution"]))]).encode())
+                ("file",console.select(f, ["path","bytes"]))]).encode())
         }
     }
     std.text.join(parts, "\n")

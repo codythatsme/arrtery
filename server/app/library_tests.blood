@@ -19,6 +19,37 @@ test "ready goes without saying" {
     assert worth_saying(.NotOut, "Out on 31 December 2026") is .None && worth_saying(.NotOut, "No release date").is_some() && worth_saying(.Wanted, "Searching").is_some()
 }
 
+test "probing a video does not invalidate a title edit but changing the file does" {
+    let data = r#"{"id":4,"seasons":[{"units":[{"id":6,"monitored":true,"file":{"path":"A.mkv","bytes":100,"resolution":"unknown","tracks":[]}}]}]}"#
+    let before = title_stamp(std.json.Value.parse(data)?)
+    let probed = data.replace("unknown", "1080p").replace("[]", r#"[{"kind":"sound"}]"#)
+    assert title_stamp(std.json.Value.parse(probed)?) == before
+    for changed in [data.replace("A.mkv", "B.mkv"), data.replace("100", "200"), data.replace("true", "false")] {
+        assert title_stamp(std.json.Value.parse(changed)?) != before
+    }
+}
+
+test "title edits track unresolved videos independently of episode suggestions" {
+    let data = r#"{"id":4,"unsure":[{"videos":[{"name":"a.mkv","could_be":[{"unit":1,"here":false}]},{"name":"b.mkv"}]}]}"#
+    let before = title_stamp(std.json.Value.parse(data)?)
+    let refreshed = r#"{"id":4,"unsure":[{"videos":[{"name":"b.mkv"},{"name":"a.mkv","likely":[{"unit":2,"here":true}]}]}]}"#
+    assert title_stamp(std.json.Value.parse(refreshed)?) == before
+    for changed in [data.replace("a.mkv", "c.mkv"), data.replace(r#",{"name":"b.mkv"}"#, "")] {
+        assert title_stamp(std.json.Value.parse(changed)?) != before
+    }
+}
+
+test "the newest of equivalent copies is shown regardless of file order" {
+    let unit = core.UnitId { n: 1 }
+    let first = core.File { id: core.FileId { n: 1 }, title: core.TitleId { n: 1 }, units: [unit], place: arrtery.Place { root: "films", path: "A.mkv" }, bytes: 42, resolution: .Some(.P1080), added: 10 }
+    let next = core.File { id: core.FileId { n: 2 }, place: arrtery.Place { root: "films", path: "A (2).mkv" }, ..first.clone() }
+    assert best_file([first.clone(), next.clone()], unit) is .Some(a) && a.id == next.id
+    assert best_file([next.clone(), first.clone()], unit) is .Some(b) && b.id == next.id
+    let older = core.File { added: 9, ..next.clone() }
+    let softer = core.File { resolution: .Some(.Sd), added: 11, ..next }
+    assert best_file([older, first.clone(), softer], unit) is .Some(c) && c.id == first.id
+}
+
 test "a poster that is too large is made smaller, and what is no picture is none" {
     let big = image.Image { w: 900, h: 1350, pixels: Vec.filled(900 * 1350 * 4, 90) }
     let .Some(p) = as_poster(image.png_encode(big)?) else { return }

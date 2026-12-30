@@ -452,12 +452,19 @@ export function SetupModes<K extends string>({
   value: K
   change: (id: K) => void
 }) {
+  const { busy } = useContext(CurrentCard)
   const name = useId()
   return (
     <div className="setup-modes" role="radiogroup" aria-label={label}>
       {choices.map(([id, text]) => (
         <label key={id}>
-          <input type="radio" name={name} checked={id === value} onChange={() => change(id)} />
+          <input
+            type="radio"
+            name={name}
+            checked={id === value}
+            disabled={busy}
+            onChange={() => change(id)}
+          />
           {text}
         </label>
       ))}

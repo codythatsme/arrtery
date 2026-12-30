@@ -36,6 +36,24 @@ pub layer Db.Memory: Db needs { C } fails { DbError } {
 
 // ---- opening
 
+priv const SQLITE_READONLY_ROLLBACK: i32 = 776
+
+/// After a power cut SQLite may need to undo a write before even the schema can be read.
+/// Only SQLite can tell whether a journal needs replaying. Leave the journal mode and the schema as they are.
+pub fn recover_journal(path: str) needs { C, std.sys.Fs } fails { DbError } {
+    if !(std.sys.Fs.exists("$path-journal") ?? true) { return }
+    let wait = DbOptions {}.wait_ms
+    let query = "PRAGMA schema_version"
+    let probe = open_file(path, 0, wait)?
+    let rc = C.db_script(probe, query)
+    C.db_close(probe)
+    if rc == 0 { return }
+    if rc != SQLITE_READONLY_ROLLBACK { fail trouble(rc, words_of(rc)) }
+    let h = open_file(path, 2, wait)?
+    defer C.db_close(h)
+    run_script(h, query)?
+}
+
 priv fn open_pool(path: str, options: DbOptions) -> Pool needs { C } fails { DbError } {
     let memory = path == ":memory:"
     let count = if memory { 0u64 } else { std.num.clamp(options.readers, 1, 64) }

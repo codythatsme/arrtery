@@ -154,6 +154,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
       await page.waitForURL((url) => /^\/title\/\d+$/.test(url.pathname))
       await ready()
     }
+    if (name === 'first-half') await page.clock.install()
     await page.goto(base + at)
     await run({
       page,
@@ -589,7 +590,15 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await fill('Search films', 'moth')
   await loc('link', /Moth Department/).click()
   await see('Add to library')
+  // The search finished before its first reply arrived. No more change events will follow.
+  let searches = 0
+  await page.route('**/api/find?*', (route) => {
+    searches++
+    if (searches === 1) return route.fulfill({ json: { looking: true, found: [], problem: null } })
+    return route.continue()
+  })
   await add('The Moth Department')
+  assert.equal(searches, 2)
   await see(/Monitoring (all|selected|new) episodes/)
   await goto('library')
   await fill('Filter by title', 'blue comet')
@@ -1259,7 +1268,22 @@ async function setupRecovery({ page, create, fill, loc, button, see, shoot, api,
   await see('Too easy to guess')
   assert.equal(await page.getByLabel('Password', { exact: true }).getAttribute('aria-invalid'), 'true')
   assert.equal(await page.getByRole('alert').count(), 1)
-  await create()
+  // A slow first folder read must not let the owner select a mode that then vanishes.
+  const folders = Promise.withResolvers()
+  await page.route(
+    '**/api/folders',
+    async (route) => {
+      await folders.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  try {
+    await create()
+    assert.ok(await loc('radio', 'Import').isDisabled())
+  } finally {
+    folders.resolve()
+  }
   await loc('radio', 'Import').check()
   const endpoint = '**/api/setup/import'
   const delayed = Promise.withResolvers()
@@ -1519,9 +1543,9 @@ async function setup(p) {
 }
 
 async function interrupted({ loc, see }) {
-  // Chromium can retry an interrupted preload before showing the fallback.
-  const reload = loc('link', 'reload arrtery')
-  if (await reload.isVisible()) await reload.click()
+  // Chromium may recover the interrupted preload and replace the startup
+  // screen between locating the link and clicking it. Do both in one turn.
+  await loc('link', 'reload arrtery').evaluateAll(([link]) => link?.click())
   await see('Recently added')
 }
 async function basic({ loc }) {
