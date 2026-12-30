@@ -635,6 +635,9 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<SidecarSubti
         if !halls[at].stems.contains(stem) { halls[at].stems.insert(stem, i) }
     }
     let out: Vec<SidecarSubtitle> = []
+    // Many thousands of subtitles can share a suffix such as ".en.forced".
+    // Only cache tails that are unambiguous even in a folder with several films.
+    let suffixes: Map<str, str> = Map.new()
     for c in captions {
         let name = name_of(without_ending(c))
         let folder = folder_of(c)
@@ -651,7 +654,7 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<SidecarSubti
             for stem in names_in(name, inner) {
                 let i = halls[at].stems.lookup(stem) ?? continue
                 let rest = behind(name, stem)
-                let plain = (f != folder && inner == stem) || (rest is .Some(r) && is_about_subtitles(r, false))
+                let plain = (f != folder && inner == stem) || (rest is .Some(r) && known_suffix(mut suffixes, r))
                 // "Slow Thunder and other stories.srt" may be about something else that lies there too. Behind an
                 // episode anything may follow.
                 if !plain && !((rest is .Some(_) || inner == stem) && (alone || parse.read(stem).says is .Episodes { .. })) { continue }
@@ -670,10 +673,16 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<SidecarSubti
         let stem = without_ending(name_of(files[i].place.path))
         let tail = behind(name, stem) ?? name.clone()
         out.push(SidecarSubtitle {
-            file: files[i].id, path: c.clone(), language: language_behind(tail), for_sdh: has_word(tail, "sdh") || has_word(tail, "cc") || has_word(tail, "hi"), foreign_only: has_word(tail, "forced") || has_word(tail, "foreign"), sure,
+            file: files[i].id, path: c.clone(), language: suffixes.get_cloned(tail) ?? language_behind(tail), for_sdh: has_word(tail, "sdh") || has_word(tail, "cc") || has_word(tail, "hi"), foreign_only: has_word(tail, "forced") || has_word(tail, "foreign"), sure,
         })
     }
     out
+}
+fn known_suffix(mut suffixes: Map<str, str>, tail: str) -> bool {
+    if suffixes.contains(tail) { return true }
+    if !is_about_subtitles(tail, false) { return false }
+    suffixes.insert(tail.clone(), language_behind(tail))
+    true
 }
 /// The videos in one folder, by their names without the ending. All films of a household may lie in one, with as many
 /// subtitles beside them.
