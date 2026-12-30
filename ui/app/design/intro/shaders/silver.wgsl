@@ -161,6 +161,15 @@ fn emblem(q: vec2f) -> f32 {
     col += vec3f(.62,.001,.021)*exp(-sq((d+.005)/.017)) + vec3f(.5,.37,.36)*exp(-sq(d/.005));
     col += vec3f(.56,.13,.155)*back*pulse(1.44,.173);
 
+    if head() {
+        let distance = length(vec2f(p.x,p.z+.21))/.725;
+        let ruby = exp(-sq((distance-.702)/.18));
+        let cap = exp(-sq(length(vec2f(p.x*1.4,p.z-.52))/.16));
+        let shine = exp(-sq((p.z-.243+.95*p.x*p.x)/.087))*exp(-sq(p.x/.465));
+        let glow = vec3f(1.,.039,.171)*ruby*.41 + vec3f(1.,.177,.24)*(cap*.62+shine*.58);
+        col = col*(.41+.42*distance) + glow;
+    }
+
     let shrink = select(gate(1.587,2.061),0.,head());
     let scale = max(.0001,(1.-.142*pulse(.139,.093))*(1.-shrink)*1.107);
     let spin = select(.046*sin(s.time*3.54)+(.046*sin(s.idle*.81)+.13*s.pointer.x)*(1.-gate(.15,2.3)),.085*s.pointer.x,head());
@@ -171,8 +180,9 @@ fn emblem(q: vec2f) -> f32 {
     if shrink<.995 {
         let bevel = .44+.54*pow(.5+.5*cos(4.*atan2(q.y,q.x)-.9+s.pointer.x),2.);
         col *= .12+.88*smoothstep(.038,.077,edge);
-        col = mix(col,vec3f(bevel),1.-smoothstep(.033-width,.033+width,edge));
-        col = mix(col,vec3f(.064,.078,.099),1.-smoothstep(.018-width,.018+width,edge));
+        let border = select(.025,.004,head());
+        col = mix(col,vec3f(bevel),1.-smoothstep(border-width,border+width,edge));
+        col = mix(col,vec3f(.064,.078,.099),1.-smoothstep(border*.55-width,border*.55+width,edge));
         col = mix(col,vec3f(1.035,1.031,1.019),1.-smoothstep(-width,width,edge));
     }
     if head() {

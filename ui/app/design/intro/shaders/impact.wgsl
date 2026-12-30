@@ -50,7 +50,7 @@ fn contact(p: vec3f) -> vec4f {
     let light = studio(in.world,r,.048);
     let edge = pow(1.-abs(dot(v,n)),3.);
     let key = 1.-smoothstep(.025,.28,abs(dot(r,normalize(vec3f(-2.,-2.,5.)))-1.));
-    let opacity = 1.-gate(4.02,4.188);
+    let opacity = 1.-gate(4.119,4.188);
     let color = vec3f(.173+.169*key,0.,.015)+vec3f(.257,.019,.022)*edge
         +vec3f(.69,.192,.25)*min(1.42,light)+vec3f(.087,.002,.009)*sin(in.local.x*PI);
     return vec4f(color*opacity,opacity);

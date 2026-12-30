@@ -175,6 +175,14 @@ fn black(d: f32, resolution: f32) -> f32 { return 1.-smoothstep(-resolution,reso
     ink += rolloff*(.156+.219*warm)*glisten+moving*vec3f(1.,.24,.103)*(.216+.112*warm);
     ink += on*exp(-sq((wav-.037)/.048))*(.66+.34*warm)*vec3f(.884,.78,.444);
     ink += vec3f(1.,.224,.077)*(.28*pulse(3.77,.082)*exp(-sq(d*.26)));
+    if t<impact {
+        // Light from the reservoir falls across the unexposed stock.
+        let local = (in.position.xy-centerAt(t))/unit();
+        let extent = .314-.166*gate(1.831,3.353);
+        let pool = exp(-sq(length(local*vec2f(1.,.966))/extent));
+        let trail = .34*(1.-gate(3.29,3.701))*exp(-sq(local.x/.053)-sq((local.y+.18)/.253));
+        ink += vec3f(.197,.003,.018)*pool+vec3f(.519,.01,.031)*trail;
+    }
 
     let edge = pow(saturate(outer*2.),16.);
     let lit = gate(6.557,7.634);

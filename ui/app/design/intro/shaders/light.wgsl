@@ -69,7 +69,7 @@ fn dawn(pixel: vec2f) -> vec3f {
         + vec3f(1.,.824,.749)*.662*halo(pixel,r*2.)
         + vec3f(1.,.976,.965)*(1.-smoothstep(r*.63-.6,r*.63+.6,length(pixel))));
     let show = settle(8.93,9.73);
-    if show>0. {
+    if t>6.83 {
         let aperture = world*(.035+settle(8.93,10.67)*.68);
         let tints = array(vec3f(.925,.082,.353),vec3f(1.,.169,.078),vec3f(1.,.616,.141),
             vec3f(.992,.031,.231),vec3f(.353,.126,.91),vec3f(.067,.545,.918),vec3f(.965,.16,.71));
@@ -85,7 +85,7 @@ fn dawn(pixel: vec2f) -> vec3f {
         col += pow(1.-phase,1.45)*(vec3f(.232,.021,.061)*bloom
             +vec3f(.441,.248,.138)*exp(-sq((edge-.952)/.021)));
     }
-    return col;
+    return col*vec3f(1.,.948,1.036);
 }
 
 @fragment fn atmosphere(in: Quad) -> @location(0) vec4f {
@@ -149,6 +149,14 @@ fn blur(uv: vec2f, lod: f32, size: f32) -> vec3f {
     let side = textureSampleLevel(source,linearFilter,uv,1.08).rgb;
     let diffusion = .275*(1.-gate(2.43,3.81))+.139*gate(3.686,3.76)*(1.-gate(4.02,4.3))+.31*gate(6.67,7.48);
     var ink = mix(level,side,edge*(.257*filmVisible)+diffusion);
+    // Pull focus from the falling liquid to the emulsion below the lens.
+    if s.time>2.27 && s.time<3.45 {
+        let v = (uv*s.size-centerAt(s.time))/unit();
+        let mask = smoothstep(.075,.143,length(v));
+        let pull = gate(2.31,2.828)*(1.-gate(3.035,3.408));
+        let soft = textureSampleLevel(source,linearFilter,uv,1.76).rgb;
+        ink = mix(ink,soft,pull*mask*.78);
+    }
     let lum = dot(level,vec3f(.253,.677,.07));
     let fire = pulse(3.767,.159)+.59*pulse(1.499,.162);
     let gain = 1.+roll*.06+fire*.225;
@@ -175,7 +183,12 @@ fn blur(uv: vec2f, lod: f32, size: f32) -> vec3f {
         ink += vec3f(1.,.879,.821)*(pulse(.17,.08)+pulse(1.43,.211))*star*.58;
     }
     if s.time>8.05 {
-        ink = mix(ink,dawn((uv-.5)*s.size),gate(8.12,8.298));
+        let fireball = gate(8.064,8.227)*(1.-gate(8.244,8.301));
+        let distance = length(q);
+        ink = mix(ink,dawn((uv-.5)*s.size),gate(8.235,8.30));
+        ink += fireball * (vec3f(1.,.016,.337)*(.84*exp(-distance*159.)+.607*exp(-distance*27.))
+            +vec3f(1.,.4,.471)*.61*exp(-abs(q.x)*18.-abs(q.y)*1052.)
+            +vec3f(1.)*exp(-sq(distance/.0042)));
     }
     ink *= 1.-edge*(.109+.248*filmVisible+.021*roll);
     let grain = (hash2(in.position.xy+fract(s.time*3.87)*111.)-.5)*(.012+.031*max(0.,.5-abs(lum-.5)))*(1.-gate(7.88,8.26));

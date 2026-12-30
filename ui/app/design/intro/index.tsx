@@ -125,10 +125,23 @@ export function IntroStage({ onFinish, onUnavailable = onFinish }: Actions) {
       ref={stage}
       className="intro-stage"
       data-phase={phase}
-      onKeyDown={(event) => {
-        event.currentTarget.toggleAttribute('data-navigated', true)
-      }}
+      onKeyDown={(event) => event.currentTarget.toggleAttribute('data-navigated', true)}
     >
+      {phase === 'loading' && (
+        <svg
+          className="intro-outline"
+          viewBox="0 0 64 64"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+        >
+          <path
+            pathLength="1"
+            vectorEffect="non-scaling-stroke"
+            d="M30 3C30.95 1.25 33.05 1.25 34 3C41.8 17.25 55.25 25.35 55.25 38.75A23.25 23.25 0 0 1 8.75 38.75C8.75 25.35 22.2 17.25 30 3Z"
+          />
+        </svg>
+      )}
       <canvas aria-hidden ref={screen} />
       <span aria-hidden ref={wordmark} className="intro-wordmark">
         arrtery
