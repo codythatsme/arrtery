@@ -1,9 +1,6 @@
 /// Pages that are open and listen for what changed, and who opened them: signing out has to end that too.
 namespace app
 
-/// Everybody who listens hears the same.
-const EVERYBODY: str = "everybody"
-
 pub shareable service Pages {
     /// A worker let somebody in on this connection. It hears nothing yet: the network has to begin its answer first.
     fn expect(conn: http.ConnId, who: str)
@@ -18,7 +15,7 @@ pub shareable service Pages {
 
 struct Page { conn: http.ConnId, who: str }
 
-pub layer Pages.Listening: Pages needs { http.SseHub } {
+pub layer Pages.Listening(server: http.ServerHandle): Pages needs { http.SseHub } {
     let all: std.sync.Mutex<Vec<Page>> = no_pages()
     defer close_pages(move all)
     fn expect(conn: http.ConnId, who: str) {
@@ -29,7 +26,7 @@ pub layer Pages.Listening: Pages needs { http.SseHub } {
     }
     fn open(conn: http.ConnId) {
         all.with { mut p =>
-            if p.any({ x => x.conn == conn }) { let _ = http.SseHub.subscribe(conn, EVERYBODY) }
+            if p.find({ x => x.conn == conn }) is .Some(page) { let _ = http.SseHub.subscribe(conn, page.who) }
         }
     }
     fn gone(conn: http.ConnId) { all.with { mut p => p.retain { x => x.conn != conn } } }
@@ -45,6 +42,7 @@ pub layer Pages.Listening: Pages needs { http.SseHub } {
             // alone to recheck access after dropping any queued private data.
             let _ = http.SseHub.push_to(conn, http.SseFrame { event:"changed", data:std.json.encode(Changed { what:["state"] }) })
         }
+        if !theirs.is_empty() { server.wake() }
     }
     fn listening() -> Vec<str> {
         all.with { mut p =>
@@ -53,6 +51,26 @@ pub layer Pages.Listening: Pages needs { http.SseHub } {
             out
         }
     }
+}
+
+/// A local password reset can revoke access between maintenance rounds. Only send to the
+/// sessions and keys we could verify, even when another page opens while we are checking.
+fn tell_pages(frame: http.SseFrame) needs { native.Db, Now, Pages, http.SseHub } {
+    for who in Pages.listening() {
+        match (try still_in(who)) {
+            .Ok(true) => { let _ = http.SseHub.publish(who, frame) }
+            .Ok(false) => Pages.leave(who)
+            .Err(_) => continue
+        }
+    }
+}
+
+/// "session 12" and "key 3", as `let_in` calls them. `arrtery owner reset` ends them without asking the server.
+fn still_in(who: str) -> bool needs { native.Db, Now } fails { native.DbError } {
+    let bits = who.split(" ")
+    let id = std.num.parse_i64(bits.get_cloned(1) ?? "") ?? { return false }
+    if bits[0] == "key" { return store.key(id)? is .Some(_) }
+    bits[0] == "session" && live_session(id, Now.seconds())? is .Some(_)
 }
 
 fn no_pages() -> std.sync.Mutex<Vec<Page>> { std.sync.Mutex.new([]) }
