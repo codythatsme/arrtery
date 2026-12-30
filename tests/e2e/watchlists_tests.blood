@@ -349,6 +349,10 @@ test "several requests are one message and none comes twice" { provide { TestEnv
     let said = m.text("subject")
     assert said.starts_with("imke.osei requests ") && said.contains(", ") && said.contains(" and ")
     for t in ["The Moth Department", "Grandmother Versus the Moon", "Marrow & Tin"] { if !said.contains(t) { wrong("$t is not in: $said") } }
+    // The hook sees the message before the sender has recorded its acknowledgement.
+    let _ = eventually("the digest to be acknowledged", 20) { =>
+        db_number(sql"SELECT count(*) FROM dispatch d JOIN connection c ON c.id = d.connection WHERE c.name = 'all'") == 0
+    }
     Server.restart()
     advance_clock("1h")
     never("it to be said twice, or to whoever did not want to hear it", 3) { => told_to("all").len() > 1 || told_to("needs").len() > 0 }
