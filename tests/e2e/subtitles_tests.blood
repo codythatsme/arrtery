@@ -122,7 +122,7 @@ test "what came from a site is looked at before it is believed" { provide { Test
     // None of them is fetched twice, however often somebody asks.
     let n = fetched()
     look_for_texts("Copperwing")
-    let _ = eventually("another look", 20) { => why_none("Copperwing", "nl").contains("for this copy") }
+    let _ = eventually("another look", 20) { => why_none("Copperwing", "nl") == "No subtitles match this version on OpenSubtitles" }
     assert fetched() == n
     no_strangers()
 } }
@@ -266,7 +266,7 @@ test "these subtitles are wrong and the next ones come" { provide { TestEnv.Set 
     assert texts_for("Copperwing", "").rows("found", "said").contains("Marked wrong")
     // And those too. Now there is nothing left, and nothing comes back by itself.
     let _ = post("/api/tracks/${own_track("Copperwing")}", "{do: wrong}")
-    let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "en").contains("for this copy") }
+    let _ = eventually("the page to say so", 20) { => why_none("Copperwing", "en") == "No subtitles match this version on OpenSubtitles" }
     assert beside(COPPER).is_empty()
     // Whoever wants them all the same gets them.
     let chosen = texts_for("Copperwing", "").those("found", "for_sdh=false").filter({ f => f.text("said") == "Marked wrong" })[0]
@@ -466,16 +466,19 @@ test "a film that came a moment ago and another copy of it" { provide { TestEnv.
     let _ = eventually("the list", 20) { => get("/api/units/$u/subtitles?language=nl").all("found") }
     assert get("/api/units/$u/subtitles?language=nl").at("found/0").show("verdict | said") == "here | Exact file match"
     assert fetched() == 1
-    // Another copy that runs just as long is cut alike, so what was made for the first one goes with it.
+    // Both videos stay in the library. Each gets its own subtitles.
     posts_of("copperwing", "{words: repack, sites: newznab}")
     let was = name_inside(unit(id, "").text("file/path"))
     let _ = post("/api/units/$u/another", "")
     let _ = eventually("another one than $was", 60) { => is_another(id, was) }
-    let _ = eventually("them to be with it", 30) { => languages_beside(id) == ["nl"] && on_disk(films()) == there }
-    assert fetched() == 1
+    let replacement = "$COPPER/$COPPER - 1080p (2)"
+    let both = ["$replacement.mkv", "$replacement.nl.srt", there[0].clone(), there[1].clone()]
+    let _ = eventually("subtitles beside both copies", 30) { => languages_beside(id) == ["nl"] && on_disk(films()) == both }
+    assert read_text("${films()}/$replacement.nl.srt") == read_text("${films()}/${there[1]}")
+    assert fetched() == 2
 } }
 
-/// Copies may be of one size and have one name on the disk. What their makers called them stands in the file.
+/// The mock records the release name inside the file.
 fn is_another(id: i64, was: str) -> bool needs { Effects } {
     let now = name_inside(unit(id, "").text("file/path"))
     now != "" && now != was
