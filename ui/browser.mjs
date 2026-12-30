@@ -370,7 +370,7 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await see(/Brand and startup/)
   await shoot(prefix + '-design-system', { fullPage: true })
   await page.getByLabel('Jump to section').selectOption({ label: '08 · Brand and startup' })
-  for (const title of ['Silver Bath', 'Paper Cinema', 'The Last Window', 'Red Shift']) {
+  for (const title of ['Silver Pulse', 'Silver Bath', 'Paper Cinema', 'The Last Window', 'Red Shift']) {
     await button('Play ' + title)
     await button('Press play')
     await page.waitForFunction(() => document.querySelector('dialog video')?.currentTime > 0)
@@ -871,6 +871,12 @@ async function introduction({ page, loc, button, ready, shoot }) {
   const play = loc('button', 'Press play')
   await play.waitFor()
   await shoot('first-launch')
+  assert.equal(await welcome.getAttribute('data-edition'), 'exposure')
+  const prompt = play.locator('span')
+  assert.equal(await prompt.evaluate((el) => getComputedStyle(el).opacity), '0')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await prompt.evaluate((el) => getComputedStyle(el).opacity), '1')
   assert.deepEqual(await welcome.boundingBox(), { x: 0, y: 0, ...page.viewportSize() })
   await button('Mute sound')
   await play.press('Enter')

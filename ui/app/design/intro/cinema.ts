@@ -16,7 +16,7 @@ export const silver = cut('silver', 10.4, bathSound, bathWide, bathTall)
 export const paper = cut('paper', 11.5, pressSound, pressWide, pressTall)
 export const home = cut('window', 11.8, homeSound, homeWide, homeTall)
 export const reel = cut('reel', 10.5, reelSound, reelWide, reelTall)
-type Stage = 'silver' | 'paper' | 'window' | 'reel'
+type Stage = 'exposure' | 'silver' | 'paper' | 'window' | 'reel'
 
 function cut(set: Stage, duration: number, sound: string, wide: string, tall: string): Cut {
   return { duration, sound, prepare: (signal, canvas) => project(set, wide, tall, signal, canvas) }
@@ -46,7 +46,7 @@ function load(src: string, signal: AbortSignal, canvas: HTMLCanvasElement) {
   })
 }
 
-async function project(
+export async function project(
   set: Stage,
   landscape: string,
   portrait: string,
@@ -174,6 +174,13 @@ function foyer(set: Stage, { c, w, h, idle, time, x, y }: Frame, s: number, tall
     py = h / 2 + s * (0.05 * y + 0.053)
   c.globalCompositeOperation = 'lighter'
   c.globalAlpha = wait * (0.23 + 0.77 * pulse)
+  if (set === 'exposure') {
+    const unit = s * (tall ? 1.218 : 1)
+    halo(c, px, py, unit * 0.27, '#ddebff22')
+    const shine = unit * (0.134 - 0.03 * pulse)
+    halo(c, px - shine, py - shine, unit * 0.058, '#e7f5ff66')
+    return
+  }
   if (set === 'silver') {
     halo(c, px, py, s * 0.218, '#dde9ff46')
     const surface = h / 2 + s * (tall ? 0.349 : 0.207)

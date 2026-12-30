@@ -4,6 +4,7 @@ import { mount, type Playback } from './player'
 import './intro.css'
 
 const cuts = {
+  exposure: { title: 'Silver Pulse', load: () => import('./exposure') },
   pulse: { title: 'First Pulse', load: () => import('./pulse') },
   silver: { title: 'Silver Bath', load: () => import('./cinema').then((m) => m.silver) },
   paper: { title: 'Paper Cinema', load: () => import('./cinema').then((m) => m.paper) },
@@ -32,7 +33,7 @@ export function FirstLaunch() {
       // Private browsing can block storage. Creating the owner ends first launch too.
     }
   }
-  return show ? <Introduction edition="pulse" onFinish={finish} /> : null
+  return show ? <Introduction edition="exposure" onFinish={finish} /> : null
 }
 
 export function Introduction({ edition, onFinish }: { edition: Edition; onFinish: () => void }) {
@@ -96,6 +97,9 @@ export function Introduction({ edition, onFinish }: { edition: Edition; onFinish
       data-phase={phase}
       aria-label="Welcome to arrtery"
       aria-describedby="intro-summary"
+      onKeyDown={(event) => {
+        if (event.key === 'Tab') event.currentTarget.toggleAttribute('data-navigated', true)
+      }}
       onCancel={(event) => {
         event.preventDefault()
         onFinish()
@@ -121,9 +125,11 @@ export function Introduction({ edition, onFinish }: { edition: Edition; onFinish
             <span>{phase === 'ready' ? 'Press play' : 'Loading…'}</span>
           </button>
         )}
-        <span aria-hidden className="intro-name">
-          arrtery
-        </span>
+        {edition !== 'exposure' && (
+          <span aria-hidden className="intro-name">
+            arrtery
+          </span>
+        )}
         <div className="intro-options">
           <button
             type="button"
