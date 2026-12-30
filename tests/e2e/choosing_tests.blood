@@ -44,7 +44,7 @@ test "a film of the same name as another" { provide { TestEnv.Set } {
     assert q.len() == 1
     let name = quoted(q[0].text("name"))
     assert unit(id, "").text("status") == "wanted"
-    assert unit(id, "").text("said").contains("needs your answer")
+    assert unit(id, "").text("said") == "Release needs review"
     // It is the other one. Then nothing is fetched, and nobody is asked again.
     let _ = post("/api/titles/$id/match", "{name: $name, never: true}")
     never("a question or a download", 4) { => questions_about_a("name").len() + downloads().len("now") }
@@ -151,12 +151,13 @@ test "the owner looks and chooses" { provide { TestEnv.Set } {
 /// The copy that is here, unless it is one of these.
 fn others_here(unit: str, than: Vec<str>) -> Vec<str> needs { Effects } { offers_judged(unit, "here").filter({ n => !than.contains(n) }) }
 
-test "another copy takes the place of the one there is" { provide { TestEnv.Set } {
+test "another copy gets a free name and leaves the first copy intact" { provide { TestEnv.Set } {
     fetching()
     let id = ask_for("copperwing")
     let film = ready(id, "").text("id")
     let first = on_disk(films())
     assert first.len() == 1
+    let original = which_file("${films()}/${first[0]}")
     // Until its download is closed, a moment later, it still counts as coming.
     let had = eventually("it to be here", 20) { => offers_judged(film, "here") }
     assert had.len() == 1
@@ -166,8 +167,8 @@ test "another copy takes the place of the one there is" { provide { TestEnv.Set 
     let _ = eventually("it to say that another one is looked for", 20) { => said_with(id, "nother copy") != "" || said_with(id, "better copy") != "" }
     let _ = eventually("another one to be here", 60) { => others_here(film, had).len() == 1 }
     let _ = eventually("nothing to be said any more", 20) { => unit(id, "").is_null("said") }
-    // It has the same name, and is another file.
-    assert listed(on_disk(films())) == listed(first)
+    assert same(on_disk(films()), [first[0].replace(".mkv", " (2).mkv"), first[0].clone()])
+    assert which_file("${films()}/${first[0]}") == original
     never("a download", 3) { => downloads().all("now") }
 } }
 

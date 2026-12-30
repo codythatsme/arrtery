@@ -126,7 +126,7 @@ fn client_stray(words: str) -> Json needs { Effects } { untracked_downloads().fi
     // They are missed one after the other, and asked about as one.
     let q = eventually("one question about both", 60) { => get("/api/questions").those("questions", "count=2") }
     assert "${q.map({ x => x.show("kind | count | name") })}" == "[downloads | 2 | SABnzbd]"
-    it_says(said_of_film(a), "Vanished")
+    assert said_of_film(a) == "Download missing from SABnzbd"
     // Nothing is fetched in their place before somebody says so.
     assert Usenet.queue() == 0
     Usenet.takes(1)
@@ -194,18 +194,28 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
     let untracked = untracked_downloads()[0].text("id")
     let better = eventually("a better copy", 20) { => get("/api/suggestions").all("suggestions") }
     // Every upload of one of them is dead, and each has its turn.
-    let _ = eventually_every(300, "all of one to be dead", 90) { => status_of_film(lost) == "wanted" && !said_of_film(lost).contains("Searching") }
-    Usenet.takes(600)
+    let _ = eventually_every(300, "every copy of Gravelmouth to be rejected", 90) { => said_with(lost, "all rejected") }
+    assert status_of_film(lost) == "wanted"
+    // Accepting the upgrade queues a download asynchronously. Give each reviewed
+    // choice its own film so another choice cannot change what was reviewed.
+    let replace = ready(ask_for("seven-umbrellas"), "").text("id")
+    let _ = eventually("the first copy to be filed", 20) { => offers_judged(replace, "here") }
+    let _ = ask_for_with("marrow-and-tin", "{monitor: none}")
+    let manual = eventually("the unmonitored film to be known", 20) { => title("Marrow & Tin").text("unit/id") }
+    let offer = first_refused_offer(manual)
+    // Keep this film in progress without slowing the downloads ahead of it.
+    posts_of("button-museum", "{trouble: slow}")
     let coming = ask_for("button-museum")
-    let _ = eventually("something for each part of the list", 60) { => order_is_listed(coming) && orders_with_bytes().len() > 0 && downloads().len("next") > 0 }
+    let active = eventually("the new film to start downloading", 60) { => orders_with_bytes(coming) }[0].text("id")
     assert downloads().those("next", "title/id=$lost").len() > 0
     let real: Vec<(str, str)> = [
-        ("/units/3100/", "/units/$have/"), ("/units/1213/", "/units/$have/"), ("3-SABnzbd_nzo_d4e5f6", untracked.clone()), ("3-SABnzbd_nzo_g7h8i9", untracked.clone()), ("/suggestions/4", "/suggestions/${better[0].text("id")}")
-        ("/titles/31/monitor", "/titles/$film/monitor"), ("p41", password.clone()), ("e38-f5120", episode.text("id")), ("1215", have.clone()), ("2705", episode.text("could_be/0/unit")), ("o7f3a", orders_with_bytes()[0].text("id"))
+        ("3100", manual), ("f1b", offer), ("/units/1213/", "/units/$replace/")
+        ("3-SABnzbd_nzo_d4e5f6", untracked.clone()), ("3-SABnzbd_nzo_g7h8i9", untracked.clone()), ("/suggestions/4", "/suggestions/${better[0].text("id")}")
+        ("/titles/31/monitor", "/titles/$film/monitor"), ("p41", password.clone()), ("e38-f5120", episode.text("id")), ("1215", have.clone()), ("2705", episode.text("could_be/0/unit")), ("o7f3a", active)
     ]
     let rows = questions_about(["/api/downloads", "/api/units", "/api/questions", "/api/untracked-downloads", "/api/suggestions"])
     for r in json(read_text("${root()}/contract/index.json")).all("") { if r.has("body/early") { rows.push(r.clone()) } }
-    // What only asks goes first: the others change what there is to say. Choosing a copy settles what was suggested.
+    // Read the examples before any of the writes change what is on screen.
     // Settle the live questions before a cancellation can remove their download.
     rows.sort_by_key({ r => "${!r.text("ask").starts_with("GET")} ${!r.text("ask").contains("/suggestions")} ${!r.text("ask").contains("/questions")}" })
     let seen: u64 = 0
@@ -214,7 +224,7 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
         let (method, path) = (words[0].clone(), words[1].clone())
         // Those have tests of their own, and so have subtitles: they want a household of another kind.
         if path is "/api/questions/d3" | "/api/questions/n7" | "/api/questions/w22" | "/api/questions/bfilms" || path.contains("/subtitles") { continue }
-        let body = if r.text("ask") == "POST /api/downloads" { "{unit: $have, offer: ${quoted(first_refused_offer(have))}}" } else if r.has("body") { with_real(r.at("body").encode(), real) } else { "" }
+        let body = if r.has("body") { with_real(r.at("body").encode(), real) } else { "" }
         let a = ask(method, with_real(path, real), body)
         if path.contains("untracked-downloads") && method == "POST" {
             // There is one, and it is here already.
@@ -231,6 +241,6 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
 fn offers_that_were_judged(unit: str, verdict: str) -> Vec<Json> needs { Effects } { get("/api/units/$unit/offers").those("offers", "verdict=$verdict") }
 fn first_refused_offer(unit: str) -> str needs { Effects } { eventually("an offer that arrtery would not take", 20) { => offers_that_were_judged(unit, "no") }[0].text("id") }
 fn question_about(kind: str) -> Json needs { Effects } { questions().find({ q => q.text("kind") == kind }) ?? json("{id: null}") }
-fn order_is_listed(title: i64) -> bool needs { Effects } { downloads().those("now", "title/id=$title").len() > 0 }
-/// The downloads of which something has come already.
-fn orders_with_bytes() -> Vec<Json> needs { Effects } { downloads().those("now", "got") }
+fn orders_with_bytes(title: i64) -> Vec<Json> needs { Effects } {
+    downloads().those("now", "title/id=$title").filter({ d => d.is("got") })
+}

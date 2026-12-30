@@ -131,7 +131,7 @@ struct Board {
     working: bool = false                 // `work` runs
     closing: bool = false                 // everybody goes home
     leftovers: Vec<Leftover> = []         // what orders that are over have left on the disk: sweeping.blood
-    arriving: Vec<str> = []               // orders that are being written down for the first time, by their folders
+    writing: Vec<str> = []                // one entry per writer, even if its order was let go meanwhile
     taken_in: Vec<(str, str)> = []        // lists put there by hand that are jobs by now and cannot be deleted yet: name and job
 }
 
@@ -911,13 +911,13 @@ fn Board.to_learn(mut b: Board) -> Vec<(u64, str, par2.There)> {
     out
 }
 /// The next one that is all here. It is in somebody's hands from then on.
-fn Board.to_mend(mut b: Board) -> Option<Kept> {
+fn Board.to_mend(mut b: Board) -> Option<(u64, Kept)> {
     if b.storage is .Some(_) { return .None }
     for i in b.line() {
         // Files that somebody still has open can be neither deleted nor given another name on a network share.
         if b.jobs[i].stage is .Mending { .. } && !b.jobs[i].busy && !b.jobs[i].doubt && !b.jobs[i].unwritten && b.jobs[i].short is .None && !b.jobs[i].is_open() {
             b.jobs[i].busy = true
-            return .Some(b.jobs[i].kept.clone())
+            return .Some((b.jobs[i].key, b.jobs[i].kept.clone()))
         }
     }
     .None

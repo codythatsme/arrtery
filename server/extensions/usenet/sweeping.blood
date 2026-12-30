@@ -34,11 +34,11 @@ fn Board.leaves(mut b: Board, key: str) {
     b.leftovers[i].again = b.leftovers[i].busy
 }
 /// Whether there is an order that still works in this folder, or may once more. One that is finished lies elsewhere.
-fn Board.needs(b: Board, key: str) -> bool { b.arriving.contains(key) || b.jobs.any({ j => !(j.stage is .Done) && key_for(j.kept.id) == key }) }
+fn Board.needs(b: Board, key: str) -> bool { b.jobs.any({ j => !(j.stage is .Done) && key_for(j.kept.id) == key }) }
 /// Whoever hears yes deletes it, and says `swept` after that.
 fn Board.may_sweep(mut b: Board, key: str) -> bool {
     let i = b.leftovers.find_index({ l => l.key == key }) ?? return false
-    if b.leftovers[i].busy || b.needs(key) { return false }
+    if b.leftovers[i].busy || b.writing.contains(key) || b.needs(key) { return false }
     b.leftovers[i].busy = true
     b.leftovers[i].again = false
     true
@@ -58,13 +58,22 @@ fn Board.swept(mut b: Board, key: str, gone: bool, there: bool, bytes: u64, now:
 }
 /// Which of them to try now. A clock that was set back makes nobody wait for longer.
 fn Board.to_sweep(b: Board, now: u64) -> Vec<str> { b.leftovers.filter({ l => !l.busy && (now >= l.at || now + (SWEEP_S << MOST_DOUBLED) < l.at) }).map({ l => l.key.clone() }) }
-/// An order with this number comes, and whatever is there of an earlier one is its own from now on. False: somebody is deleting
-/// that just now, and would take away what the new one brings.
+/// The new order may reuse the drawer only after the last writer and whoever sweeps it are out.
 fn Board.comes(mut b: Board, key: str) -> bool {
-    if b.leftovers.any({ l => l.key == key && l.busy }) { return false }
+    if b.writing.contains(key) || b.leftovers.any({ l => l.key == key && l.busy }) { return false }
     b.leftovers.retain({ l => l.key != key })
-    b.arriving.push(key.clone())
+    b.writing.push(key.clone())
     true
+}
+/// Check the job and reserve its folder together. An order can be dropped and placed again
+/// with the same id while a worker is still finishing the first one.
+fn Board.will_write(mut b: Board, key: u64) -> Option<u64> {
+    let i = b.find(key) ?? return .None
+    b.writing.push(key_for(b.jobs[i].kept.id))
+    .Some(i)
+}
+fn Board.wrote(mut b: Board, key: str) {
+    if b.writing.find_index({ k => k == key }) is .Some(i) { let _ = b.writing.try_remove(i) }
 }
 
 /// Deletes what is left in one folder, if nobody needs it. What cannot go now is tried again by `sweep_for_ever`.

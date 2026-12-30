@@ -113,9 +113,14 @@ test "of several only what is new is tried, each as if it were alone" {
 test "an address that is a secret itself leads somewhere too" {
     let bell = arrtery.Part { id: "bell", name: "Bell", role: .Notifier, settings: [arrtery.Setting { key: "address", label: "Address", input: .Secret, needed: true, leads: true }, arrtery.Setting { key: "key", label: "Key", input: .Secret }] }
     let kept = plain([("address", "https://bell.example/hook/7"), ("key", "old")])
-    assert checked(bell, typed("{}"), .Some(kept.clone()), [])? == kept
-    assert checked(bell, typed("{\"address\": \"https://bell.example/hook/8\"}"), .Some(kept.clone()), [])?.lookup("key") == .Some("old")
-    assert (try checked(bell, typed("{\"address\": \"http://127.0.0.1:9\"}"), .Some(kept), [])) is .Err(ApiError { code: "say_again", field: "key", .. })
+    let unchanged = checked(bell, typed("{}"), .Some(kept.clone()), [])?
+    assert unchanged == plain([("address", "https://bell.example/hook/7"), ("key", "old"), (EVENTS_SETTING.clone(), core.DEFAULT_EVENTS.clone())])
+    // Even two paths on one notification host can belong to different recipients.
+    for address in ["https://bell.example/hook/8", "http://127.0.0.1:9"] {
+        let change = typed("{\"address\": \"$address\"}")
+        assert (try checked(bell, change, .Some(kept.clone()), [])) is .Err(ApiError { code: "say_again", field: "key", .. })
+    }
+    assert checked(bell, typed("{\"address\": \"https://bell.example/hook/8\", \"key\": \"new\"}"), .Some(kept), [])?.lookup("key") == .Some("new")
 }
 
 test "every part says which of its settings decide where secrets go" {
