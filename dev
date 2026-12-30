@@ -2,7 +2,7 @@
 usage() {
   cat <<'TEXT'
 ./dev setup                pinned toolchains and tools, into ~/.blood and ~/.cache/arrtery
-./dev check                types, lints, and the rules in tools/rules.py
+./dev check                types, lints, and the rules in tools/rules.ts
 ./dev test [name]          unit tests. A part (blood, ui, tools, mock), or any piece of a test's name
 ./dev test blood [name]    just the Blood unit tests, optionally filtered by name
 ./dev e2e [-k name]        the real server against the mock server
@@ -27,23 +27,17 @@ TEXT
 
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
-export PATH="$HOME/.blood/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 PYTHONUTF8=1
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1
 # Blood treats the SQLite source as time-dependent unless the build has a fixed date.
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
-export PYTHONPYCACHEPREFIX="${PYTHONPYCACHEPREFIX:-$PWD/.dev/pycache}"
 logs=out/logs
 
-# The newest Python there is. The mock server runs on 3.9 and later, ui/build.py wants 3.11.
-py=python3
-for candidate in $(type -ap python3) $(type -ap python3.13) $(type -ap python3.12) $(type -ap python3.11); do
-  if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then py=$candidate; break; fi
-done
-slot=("$py" tools/slot.py)
+slot=(node tools/slot.ts)
 # Bloods in one checkout take turns. Whoever also needs a slot asks for it second, so that nobody waits in a circle.
-alone=("$py" tools/slot.py --alone)
+alone=(node tools/slot.ts --alone)
 
 # These wait more than they compute, and run beside everything else, so each has a store of its own.
-tests_of=("$py" tools/unit.py --blood --db)
+tests_of=(node tools/unit.ts --blood --db)
 
 # --- Running parts side by side -------------------------------------------------------------------------------
 # `part NAME COMMAND…` starts one, with its whole output in out/logs/NAME.log. `finish` waits for all of them. How each went is
@@ -52,7 +46,7 @@ tests_of=("$py" tools/unit.py --blood --db)
 # skipped. `wait_for NAME…` waits for those only.
 names=() pids=() failed=0 ran=0 next_ready=
 # Most of them wait for a clock most of the time, so there may be more than there are processors, and never fewer than six.
-most=${ARRTERY_PARTS:-$("$py" -c 'import os; print(max(6, (os.cpu_count() or 0) * 3 // 2))')}
+most=${ARRTERY_PARTS:-$(node -p 'Math.max(6,Math.floor(require("node:os").availableParallelism()*1.5))' )}
 
 line() { printf '%-5s %-22s %5s  %s\n' "$1" "$2" "$3" "$4"; }
 skip() { line skip "$1" "" "$2"; }
@@ -151,11 +145,12 @@ check_parts() {
   part blood-lint "${alone[@]}" blood lint server tools
   local rules
   # If the list itself breaks, that is a failure and not an empty list.
-  rules=$("$py" tools/rules.py --list) && [ -n "$rules" ] || { failed=1; line FAIL rules "" "tools/rules.py does not run"; }
-  for rule in $rules; do part "rule-$rule" "$py" tools/rules.py "$rule"; done
-  part sqlite-source "$py" server/native/vendor/check.py
+  rules=$(node tools/rules.ts --list) && [ -n "$rules" ] || { failed=1; line FAIL rules "" "tools/rules.ts does not run"; }
+  for rule in $rules; do part "rule-$rule" node tools/rules.ts "$rule"; done
+  part sqlite-source node server/native/vendor/check.ts
   part cli-catalogue in_ui node cli/generate.ts --check
   part ui-types in_ui node_modules/.bin/tsc --noEmit
+  part tool-types in_ui node_modules/.bin/tsc --project tsconfig.tools.json
   part ui-format in_ui node_modules/.bin/prettier --check app cli vite.config.ts browser.mjs scenarios.mjs
 }
 
@@ -175,12 +170,12 @@ test_parts() {
     if [ -n "${filter[*]-}" ]; then seeds=(); fi
     part blood-test "${slot[@]}" "${tests_of[@]}" .dev/blood-unit server tools ${seeds[@]+"${seeds[@]}"} ${filter[@]+"${filter[@]}"}
     # It has no names to pick from, so it runs when nothing was picked.
-    [ -z "${filter[*]-}" ] && part kill-test "$py" server/native/kill/kill.py
-    [ -z "${filter[*]-}" ] && part kill-ledger "$py" server/native/kill/kill.py store.kill.main
-    [ -z "${filter[*]-}" ] && part kill-filing "$py" server/app/kill/kill.py
+    [ -z "${filter[*]-}" ] && part kill-test node server/native/kill/kill.ts
+    [ -z "${filter[*]-}" ] && part kill-ledger node server/native/kill/kill.ts store.kill.main
+    [ -z "${filter[*]-}" ] && part kill-filing node server/app/kill/kill.ts
   fi
   if [ -n "$ui" ]; then
-    part ui-test in_ui "$py" ../tools/slot.py "$py" ../tools/unit.py --ui ${filter[@]+"${filter[@]}"}
+    part ui-test in_ui node ../tools/slot.ts node ../tools/unit.ts --ui ${filter[@]+"${filter[@]}"}
   fi
   [ -n "$tools" ] && part tools-test "${tests_of[@]}" .dev/blood-tools tests/tools ${filter[@]+"${filter[@]}"}
   [ -n "$mock" ] && part mock-test "${tests_of[@]}" .dev/blood-mock tests/mock ${filter[@]+"${filter[@]}"}
@@ -202,10 +197,10 @@ build_release() {
 }
 
 # An invented release after this one, for the tests of updating. They build it themselves when it is not there.
-build_next() { "$py" tools/next_release.py; }
+build_next() { node tools/next_release.ts; }
 
-build_ui() { "$py" ui/build.py; }
-pack() { "$py" tools/pack.py; }
+build_ui() { node ui/build.ts; }
+pack() { node tools/pack.ts; }
 
 # Building comes first, alone: a server that does not build fails every test below it.
 ready_server() {
@@ -227,14 +222,14 @@ e2e_filtered() {
 }
 e2e_part() {
   local app=() files=() one=() two=() file group plan
-  if [ ! -f out/web/index.html ]; then app=(--skip-tag app); skip e2e-app "the app is not built. ui/build.py does"; fi
+  if [ ! -f out/web/index.html ]; then app=(--skip-tag app); skip e2e-app "the app is not built. ui/build.ts does"; fi
   app+=(--skip-tag release --skip-tag week --skip-tag freeze)
   if [ $# -gt 0 ]; then part e2e e2e_filtered "$@" "${app[@]}"; return; fi
   # The update tests run separately, as soon as their binary is ready.
   for file in tests/e2e/*_tests.blood tests/support/*_tests.blood; do
     if [ "$file" != "$updates" ]; then files+=("$file"); fi
   done
-  plan=$("$py" tools/e2e.py "${app[@]}" "${files[@]}") || { failed=1; line FAIL e2e "" "could not divide the tests"; return; }
+  plan=$(node tools/e2e.ts "${app[@]}" "${files[@]}") || { failed=1; line FAIL e2e "" "could not divide the tests"; return; }
   while read -r group file; do
     if [ "$group" = 0 ]; then one+=("$file"); else two+=("$file"); fi
   done <<<"$plan"
@@ -277,11 +272,8 @@ week_part() {
   : >"$ARRTERY_SAYS"
   part week "${tests_of[@]}" .dev/blood-week tests/e2e/week_tests.blood --tag week
   # It ends with this script, also when somebody presses Ctrl-C.
-  "$py" -c 'import sys, time, os
-f, us = open(sys.argv[1]), os.getppid()
-while os.getppid() == us:
-    print(f.read(), end="", flush=True)
-    time.sleep(0.5)' "$ARRTERY_SAYS" &
+  node -e 'const fs=require("node:fs"), parent=process.ppid; let at=0;
+    setInterval(()=>{if(process.ppid!==parent) process.exit();const data=fs.readFileSync(process.argv[1]);process.stdout.write(data.subarray(at));at=data.length},500)' "$ARRTERY_SAYS" &
   local shows=$!
   finish
   sleep 1
@@ -316,14 +308,14 @@ command=${1:-help}
 [ $# -gt 0 ] && shift
 case $command in
   slot) exec "${slot[@]}" "$@" ;;
-  mock) exec "$py" tools/mock ask "$@" ;;
+  mock) exec node tools/mock/main.ts ask "$@" ;;
   help | -h | --help) usage; exit 0 ;;
 esac
 
 mkdir -p "$logs"
 trap stop_all INT TERM
 case $command in
-  setup) "$py" tools/fetch.py "$@" || exit 1 ;;
+  setup) node tools/fetch.ts "$@" || exit 1 ;;
   check) check_parts; finish ;;
   test) test_parts "$@"; finish; found_any "$@" ;;
   e2e)
@@ -333,7 +325,7 @@ case $command in
       if [ "${1:-}" = --own ]; then shift; own_part "$own_all" "$@"
       else
         if [ $# -eq 0 ] && [ -f "$updates" ]; then part build-next build_next; fi
-        BLOOD_JOBS=${BLOOD_JOBS:-$("$py" -c 'import os; print(min(12, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1))')} e2e_part "$@"
+        BLOOD_JOBS=${BLOOD_JOBS:-$(node -p 'Math.min(12,require("node:os").availableParallelism())' )} e2e_part "$@"
         if [ $# -eq 0 ] && [ -f "$updates" ]; then updates_part; fi
       fi
     }
@@ -352,16 +344,16 @@ case $command in
   run)
     if [ -z "${ARRTERY_BIN:-}" ]; then part build-server build_server; part build-ui build_ui; finish; [ "$failed" = 0 ] || exit 1; fi
     trap - INT TERM
-    exec "$py" tools/run.py "$@" ;;
+    exec node tools/run.ts "$@" ;;
   look)
     part build-ui build_ui; finish; [ "$failed" = 0 ] || exit 1
     trap - INT TERM
-    exec "$py" ui/serve.py --port "${ARRTERY_LOOK_PORT:-4749}" "$@" ;;
+    exec node ui/serve.ts --port "${ARRTERY_LOOK_PORT:-4749}" "$@" ;;
   verify)
     export ARRTERY_STRICT=1
     # Somebody else's build must not be tested in place of ours.
     unset ARRTERY_BIN
-    part setup "$py" tools/fetch.py; finish
+    part setup node tools/fetch.ts; finish
     rm -rf out/arrtery out/arrtery-next out/arrtery-release out/web
     export ARRTERY_RELEASE=$PWD/out/arrtery-release ARRTERY_PACKED=$PWD/out
     # Everything begins as soon as what it needs is built, and goes on after a failure: one run should say all that is wrong.

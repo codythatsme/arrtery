@@ -1,4 +1,4 @@
-/* A folder on a network share, put between a server that is being tested and its libc: see `Server.on_a_share` in harness.py.
+/* A folder on a network share, put between a server that is being tested and its libc.
    SHARE is the folder. Who may only read a file may not settle it there either, as on every such share (MS-SMB2, "Receiving an
    SMB2 FLUSH Request").
    A file that somebody has open cannot be deleted there, whoever it is, and neither can one that was closed only a moment ago,

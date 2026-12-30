@@ -19,7 +19,7 @@ When proposing a feature, describe how an agent would discover it, use it and ch
 
 ## One command
 
-You need macOS 15 or newer on Apple silicon, or Linux, with Python 3.11 or newer, Node 22.18 or newer, and clang 16 or newer.
+You need macOS 15 or newer on Apple silicon, or Linux, with Node 22.18 or newer, curl, OpenSSL, unzip, xz and clang 16 or newer.
 
 ```sh
 ./dev setup      # fetches the compilers, by version and checksum, and says what else is missing
