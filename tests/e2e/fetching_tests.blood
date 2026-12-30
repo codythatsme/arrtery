@@ -4,8 +4,8 @@ namespace tests
 test "a film is found, fetched and filed" { provide { TestEnv.Set } {
     fetching_with(Household { seconds: 3 })
     let id = ask_for("copperwing")
-    let o = eventually("its download to be fetched", 60) { => order_like(id, "fetching") }
-    assert o.show("title/title | label | downloader | said | problem") == "Copperwing | null | ${Usenet.called()} | Downloading | null"
+    let o = eventually("the film to start downloading", 60) { => downloading(id) }
+    assert o.show("title/title | label | downloader | status | problem") == "Copperwing | null | ${Usenet.called()} | fetching | null"
     let u = ready(id, "")
     assert u.show("file/resolution | said") == "1080p | null"
     assert same(on_disk(films()), ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv"])
@@ -15,9 +15,9 @@ test "a film is found, fetched and filed" { provide { TestEnv.Set } {
     nothing_left_behind()
     no_strangers()
 } }
-/// A download for this title in that state, or null.
-fn order_like(title: i64, status: str) -> Json needs { Effects } {
-    for o in downloads().all("now") { if o.num("title/id") == title && o.text("status") == status { return o.clone() } }
+/// Availability checks are part of fetching, before any bytes are downloaded.
+fn downloading(title: i64) -> Json needs { Effects } {
+    for o in downloads().all("now") { if o.num("title/id") == title && o.said("said") == "Downloading" { return o.clone() } }
     .Null
 }
 
