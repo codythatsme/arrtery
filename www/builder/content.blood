@@ -1,0 +1,164 @@
+namespace www
+
+priv fn job(number: u64, title: str, app: str, detail: str, mut v: web.View<web.Empty>) {
+    v.li { v =>
+        v.span(class: "number", decorative: true) { v => v.text("0${number}") }
+        v.h3 { v => v.text(title) }
+        v.span(class: "other-app") { v => v.text(app) }
+        v.p { v => v.text(detail) }
+    }
+}
+
+priv fn paths(mut v: web.View<web.Empty>) {
+    v.div(class: "paths", decorative: true) { v =>
+        v.el("svg") { v =>
+            v.attr("viewBox", "0 0 410 120")
+            for i in 0..6 {
+                let y = 5 + i * 22
+                v.el("path") { v =>
+                    v.attr("pathLength", "1")
+                    v.attr("d", "M5 ${y}H55 C120 ${y} 120 60 180 60 H200")
+                }
+                v.el("circle") { v =>
+                    v.attr("cx", "5")
+                    v.attr("cy", "${y}")
+                    v.attr("r", "4")
+                }
+            }
+            v.el("path") { v =>
+                v.attr("pathLength", "1")
+                v.attr("d", "M269 60H395 M383 48l12 12-12 12")
+            }
+        }
+        v.el("img") { v =>
+            v.attr("src", "/favicon.svg")
+            v.attr("alt", "")
+            v.attr("width", "77")
+            v.attr("height", "77")
+        }
+    }
+}
+
+fn workflow(mut v: web.View<web.Empty>) {
+    v.section(id: "how-it-works", class: "workflow") { v =>
+        v.div(class: "wrap split") { v =>
+            v.div(class: "story") { v =>
+                v.p(class: "eyebrow") { v => v.text("How it works") }
+                v.h2 { v =>
+                    v.text("Six jobs. ")
+                    v.el("em") { v => v.text("One app.") }
+                }
+                v.p(class: "summary") { v =>
+                    v.text("A friend adds a show to their Plex watchlist. You approve it. From here, arrtery knows which episodes to find, where to file them and which subtitles to fetch.")
+                }
+                paths(mut v)
+            }
+            v.div { v =>
+                v.div(class: "list-key number") { v =>
+                    v.span { v => v.text("Built into arrtery") }
+                    v.span { v => v.text("Familiar tools") }
+                }
+                v.el("ol", class: "jobs", role: "list") { v =>
+                    job(1, "Watchlists", "Pulsarr", "Pick up titles from the Plex watchlists you follow.", mut v)
+                    job(2, "Requests", "Overseerr / Seerr", "Approve or decline what friends ask for.", mut v)
+                    job(3, "TV shows", "Sonarr", "Follow a series and catch new episodes as they arrive.", mut v)
+                    job(4, "Films", "Radarr", "Set a size and resolution, then let arrtery find a match.", mut v)
+                    job(5, "Indexers", "Prowlarr", "Connect your Newznab and Torznab sites once.", mut v)
+                    job(6, "Subtitles", "Bazarr", "Find matching subtitles in your languages on OpenSubtitles.", mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn question(title: str, answer: str, mut v: web.View<web.Empty>) {
+    v.el("details") { v =>
+        v.el("summary") { v => v.text(title) }
+        v.p { v => v.text(answer) }
+    }
+}
+
+fn questions(mut v: web.View<web.Empty>) {
+    v.section(id: "faq", class: "wrap split faq") { v =>
+        v.div { v =>
+            v.p(class: "eyebrow") { v => v.text("FAQ") }
+            v.h2 { v => v.text("Before you start.") }
+        }
+        v.div { v =>
+            question("Do I keep Plex or Jellyfin?", "Yes. You still watch in Plex or Jellyfin. arrtery organises the files and tells your media server when they’re ready. Friends can send requests through Plex watchlists. With Jellyfin, you add titles yourself.", mut v)
+            question("What else do I need?", "A Linux computer or Apple silicon Mac, space for your media and your own sources. For Usenet, bring a news server account and a Newznab indexer. arrtery can download, repair and unpack on its own, or use SABnzbd. For torrents, connect a Torznab indexer and qBittorrent or Transmission. Film metadata needs a TMDB key. No media is included.", mut v)
+            question("Can I bring my existing library?", "Yes. arrtery recognises files in place and asks about uncertain matches. Setup can also preview and import selected data from Sonarr, Radarr and Prowlarr. It’s a one-time snapshot. Review skipped settings and paused titles before enabling downloads.", mut v)
+            question("Does it cover every feature of those six apps?", "It covers the day-to-day work shown here. If you rely on custom format scores, scripts or particular subtitle providers, check those first. For example, arrtery uses OpenSubtitles and can’t rank releases by imported custom scores.", mut v)
+            question("Can I try it alongside my current setup?", "Yes. Leave your current setup running and use a dry run to see which releases arrtery would pick. Searches can count towards provider limits. The beta has been tested with simulated services. Keep a backup and use a copy of your library for testing.", mut v)
+            question("Do I need a subscription?", "No. arrtery is free under the MIT licence. It runs on your computer without an arrtery cloud account or analytics. Your own providers may charge for access.", mut v)
+        }
+    }
+}
+
+priv fn terminal(title: str, commands: str, mut v: web.View<web.Empty>) {
+    v.div(class: "terminal") { v =>
+        v.div { v =>
+            v.span { v => v.text(title) }
+            v.el("button") { v =>
+                v.attr("type", "button")
+                v.attr("aria-live", "polite")
+                v.tap(.Copy { text: commands.clone(), done: "Copied" })
+                v.text("Copy commands")
+            }
+        }
+        v.pre { v => v.code { v => v.text(commands) } }
+    }
+}
+
+fn beta(mut v: web.View<web.Empty>) {
+    let commands = "git clone ${REPO}.git\ncd arrtery\n./dev setup\n./dev look"
+    v.section(id: "beta", class: "beta") { v =>
+        v.div(class: "wrap split") { v =>
+            v.div { v =>
+                v.p(class: "eyebrow") { v => v.text("Beta") }
+                v.h2 { v => v.text("Try arrtery.") }
+                v.p(class: "summary") { v =>
+                    v.text("Start with our example library. Browse the shelves and try the controls without connecting a single service.")
+                }
+                v.link(REPO, class: "more") { v =>
+                    v.text("View the code on GitHub")
+                    arrow(mut v)
+                }
+            }
+            v.div(class: "setup") { v =>
+                v.p { v =>
+                    v.text("Use Linux or an Apple silicon Mac with macOS 15 or later. You’ll need Git, Python 3.11+, Node 22.18+ and Clang 16+.")
+                }
+                terminal("Example library", commands, mut v)
+                v.p { v =>
+                    v.text("Open ")
+                    v.code { v => v.text("localhost:4749") }
+                    v.text(" on that computer. Press Ctrl+C in the terminal to stop.")
+                }
+                v.el("details") { v =>
+                    v.el("summary") { v => v.text("Try a dry run on your server") }
+                    v.p { v =>
+                        v.text("Stop the demo, then run these commands in the same folder as a regular user. This installs arrtery locally and locks it in dry-run mode.")
+                    }
+                    terminal("Local server", "./dev build\n./install.sh --from out\n~/.local/bin/arrtery serve --only-look --address 127.0.0.1", mut v)
+                    v.p { v =>
+                        v.text("Open ")
+                        v.code { v => v.text("localhost:4747") }
+                        v.text(" on that machine. Searches reach your providers, but downloads and changes to your library stay off. Only test with media you’ve backed up.")
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn footer(mut v: web.View<web.Empty>) {
+    v.footer(class: "wrap colophon") { v =>
+        wordmark(mut v)
+        v.link("${REPO}/blob/main/LICENSE") { v => v.text("MIT licence") }
+        v.link("#top", class: "more") { v =>
+            v.text("Back to top")
+            arrow(mut v)
+        }
+    }
+}

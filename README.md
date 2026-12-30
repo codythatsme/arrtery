@@ -4,6 +4,8 @@
 
 **Ask for a film or a show, and it is there when you sit down to watch.**
 
+[Take the tour](https://arrtery.app/) · [Compare idle memory and CPU](https://arrtery.app/#benchmarks)
+
 arrtery runs on a computer at home, next to the folder with your films. You open it in a browser, on a phone or a desk. Ask for something, and arrtery finds it, downloads it, looks whether it is any good, gives it its proper name, finds subtitles in your languages and tells your media server. When the next episode comes out, that arrives too. Friends can ask as well, from their Plex watchlists, and you say yes or no.
 
 ![Overview with recently added titles and two people watching](assets/screens/home.png)

@@ -89,18 +89,18 @@ def chrome():
     return program
 
 
-def blood():
+def blood(version=pins.BLOOD, archives=pins.BLOOD_SHA256, installer=pins.BLOOD_INSTALLER_SHA256):
     home = pathlib.Path.home() / ".blood"
-    if not (home / "toolchains" / ("v" + pins.BLOOD) / "std-store" / "sysroot.k2").is_file():
+    if not (home / "toolchains" / ("v" + version) / "std-store" / "sysroot.k2").is_file():
         with tempfile.TemporaryDirectory() as t:
             t = pathlib.Path(t)
-            archive = "blood-{}-{}.tar.gz".format(pins.BLOOD, MACHINE)
-            (t / "install.sh").write_bytes(download("https://raw.githubusercontent.com/anomalyco/blood/v{}/tools/install/install.sh".format(pins.BLOOD), pins.BLOOD_INSTALLER_SHA256))
-            (t / archive).write_bytes(download("https://github.com/anomalyco/blood/releases/download/v{}/{}".format(pins.BLOOD, archive), pins.BLOOD_SHA256[MACHINE]))
-            (t / "sums").write_text("{}  {}\n".format(pins.BLOOD_SHA256[MACHINE], archive))
+            archive = "blood-{}-{}.tar.gz".format(version, MACHINE)
+            (t / "install.sh").write_bytes(download("https://raw.githubusercontent.com/anomalyco/blood/v{}/tools/install/install.sh".format(version), installer))
+            (t / archive).write_bytes(download("https://github.com/anomalyco/blood/releases/download/v{}/{}".format(version, archive), archives[MACHINE]))
+            (t / "sums").write_text("{}  {}\n".format(archives[MACHINE], archive))
             # Somebody's newer Blood stays the default: ours is chosen by workspace.blood.
             keep = ["--no-default"] if (home / "default").exists() else []
-            subprocess.run(["sh", str(t / "install.sh"), "--version", pins.BLOOD, "--archive", str(t / archive), "--checksums", str(t / "sums")] + keep, check=True, stdout=sys.stderr)
+            subprocess.run(["sh", str(t / "install.sh"), "--version", version, "--archive", str(t / archive), "--checksums", str(t / "sums")] + keep, check=True, stdout=sys.stderr)
     return home / "bin" / "blood"
 
 
@@ -110,8 +110,8 @@ def packages():
     subprocess.run([sys.executable, str(ROOT / "tools" / "slot.py"), "--alone", "blood", "pkg", "fetch"], cwd=ROOT, env=env, check=True, stdout=sys.stderr)
 
 
-def ui():
-    """Install exactly the packages in the browser lockfile, including on systems shipping Node alone."""
+def npm():
+    """The pinned npm CLI, including on systems shipping Node alone."""
     name = "npm-" + pins.NPM
 
     def unpack(part):
@@ -119,8 +119,11 @@ def ui():
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             tar.extractall(part, filter="data")
 
-    npm = place(name, unpack) / "package" / "bin" / "npm-cli.js"
-    subprocess.run(["node", str(npm), "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=ROOT / "ui", check=True)
+    return place(name, unpack) / "package" / "bin" / "npm-cli.js"
+
+
+def node_packages(folder):
+    subprocess.run(["node", str(npm()), "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=ROOT / folder, check=True)
 
 
 def apt_names(release="/etc/os-release"):
@@ -162,8 +165,8 @@ def system():
         sys.exit("Please install:\n  " + "\n  ".join(missing))
 
 
-ALL = {"system": system, "blood": blood, "packages": packages, "ui": ui, "chrome": chrome}
-ONLY_WHEN_ASKED = {"apt": apt}
+ALL = {"system": system, "blood": blood, "packages": packages, "ui": lambda: node_packages("ui"), "chrome": chrome}
+ONLY_WHEN_ASKED = {"apt": apt, "npm": npm, "www": lambda: node_packages("www")}
 
 
 def main():
