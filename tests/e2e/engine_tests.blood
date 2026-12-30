@@ -182,8 +182,8 @@ test "a news server that says nothing does not keep it from stopping" { provide 
     let _ = ready(id, "")
 } }
 
-/// Articles as large as they really are, sixty megabytes of them, that somebody fetches by hand. It is ended at any moment, as
-/// often stopped as killed.
+/// Articles as large as they really are, sixty megabytes of them, that somebody fetches by hand.
+/// At random moments the server is stopped or killed.
 test "ended again and again a large film comes out as it was posted" { provide { TestEnv.Set } {
     let seed = seed_of_the_day()
     let rng = std.rand.seeded(seed)
@@ -195,10 +195,12 @@ test "ended again and again a large film comes out as it was posted" { provide {
     Server.inject(["drag 5"])
     mkdir("${Usenet.folder()}/add")
     write_text("${Usenet.folder()}/add/A large one.nzb", list.text("nzb"))
-    let ends: u64 = 0
+    let (ends, kills) = (0u64, 0u64)
     while large_one_done().is_empty() && ends < 16 {
         rest(rng.range_i64(300, 1_500))
-        if rng.below(2) == 0 { stops_in_five_seconds("the large one, ARRTERY_SEED=$seed") } else { Server.kill() }
+        // Eight interrupted attempts at one step retire the post. Leave one attempt to finish it.
+        if rng.below(2) == 0 || kills == 7 { stops_in_five_seconds("the large one, ARRTERY_SEED=$seed") }
+        else { Server.kill(); kills += 1 }
         ends += 1
         Server.start()
     }
@@ -218,6 +220,10 @@ fn large_one_done() -> Vec<str> needs { Effects } { on_disk(Usenet.folder()).fil
 /// What the engine wrote down about each download.
 fn noted_orders() -> str needs { Effects } {
     let out: Vec<str> = []
-    for f in everything_in("${home()}/parts/usenet") { if name_of(f) == "order" { out.push(cut_at(read_text("${home()}/parts/usenet/$f"), 600)) } }
+    for f in everything_in("${home()}/parts/usenet") {
+        if name_of(f) != "download" { continue }
+        let k = json(read_text("${home()}/parts/usenet/$f"))
+        out.push("${k.text("id")} ${k.text("stage")} after ${k.num("tries")} attempts: ${k.text("said")}")
+    }
     std.text.join(out, "\n")
 }
