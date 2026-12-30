@@ -13,6 +13,15 @@ import {
 import { Avatar, Disclosure, IconButton, Modal, Row, Stack } from './index'
 import './video.css'
 
+export function VideoChoice({ children, actions }: { children: ReactNode; actions: ReactNode }) {
+  return (
+    <div className="video-choice">
+      <Stack gap="xs">{children}</Stack>
+      {actions}
+    </div>
+  )
+}
+
 type FileInfo = {
   path: string
   size: string
