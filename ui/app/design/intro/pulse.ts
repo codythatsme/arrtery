@@ -1,22 +1,10 @@
 import emptyUrl from './media/still.webp'
 import filledUrl from './media/filled.webp'
 import postersUrl from './media/posters.webp'
-import { atmosphere, burst, current, poster } from './current'
+import { atmosphere, current, poster } from './current'
 import { glass } from './glass'
-import {
-  disc,
-  ease,
-  fraction,
-  halo,
-  lettering,
-  mix,
-  out,
-  picture,
-  play,
-  tau,
-  type Frame,
-  type Scene,
-} from './scene'
+import { burst, reveal } from './reveal'
+import { disc, ease, halo, lettering, out, picture, tau, type Frame, type Scene } from './scene'
 
 export { default as sound } from './media/pulse.mp3'
 export const duration = 9.6
@@ -88,81 +76,6 @@ function feature({ c, w, h, time: t, detail }: Frame, posters: HTMLImageElement)
   c.restore()
 }
 
-// The converging posters leave one point of light. It becomes the aperture
-// in the closing title on the downbeat.
-function reveal({ c, w, h, time: t, detail }: Frame, ruby: HTMLImageElement) {
-  const show = out(6.83, 7.63, t)
-  const world = Math.hypot(w, h)
-  const aperture = 1 - ease(5.29, 6.18, t)
-  const close = fraction(6.29, 6.93, t)
-  const glow = 1 - ease(7.07, 8.63, t)
-  const size = Math.min(w * 0.219, h * 0.205)
-  const scale = w > h ? 1 : 0.93
-  c.save()
-  c.translate(w / 2, h / 2)
-  c.globalCompositeOperation = 'lighter'
-  const energy = ease(5.956, 6.149, t) * (1 - ease(7.12, 7.68, t))
-  const white = close ** 7
-  c.globalAlpha = energy
-  if (energy > 0) {
-    const r = size * (0.032 + aperture * 0.28)
-    halo(c, 0, 0, r * (4 + white * 55), '#ff053acc')
-    halo(c, 0, 0, r * (9 + white * 70), '#ff4b6a8a', 0.09)
-    halo(c, 0, 0, r * 2, '#ffd2bfa9')
-    disc(c, 0, 0, r * 0.63, '#fff9f6')
-  }
-  if (t > 6.82) {
-    const speed = out(6.83, 8.57, t)
-    c.globalAlpha = show
-    const r = world * (0.035 + speed * 0.68)
-    for (let j = 0; j < 7; j++) {
-      const a = (j * tau) / 7 + t * 0.076
-      const tint = ['#ec155a', '#ff2b14', '#ff9d24', '#fd083b', '#5a20e8', '#118bea', '#f629b5'][j]!
-      halo(c, Math.cos(a) * r * 0.71, Math.sin(a) * r * 0.71, r * 0.91, tint + (j % 2 ? '89' : '66'))
-    }
-    c.globalAlpha = show * (0.32 + 0.68 * glow)
-    const rings = Math.round(84 * detail)
-    for (let j = 0; j < rings; j++) {
-      const f = (j + 0.4) / rings
-      const angle = (f - 0.5) * 1.23 + t * 0.057
-      c.beginPath()
-      c.ellipse(0, 0, r * (0.74 - 0.34 * f), r * (0.29 + 0.16 * f), angle, 0, tau)
-      c.lineWidth = 0.64 / detail
-      c.strokeStyle = j % 3 ? '#f72d6c59' : '#7168f373'
-      c.stroke()
-    }
-    c.globalAlpha = show
-    c.globalCompositeOperation = 'source-over'
-    c.scale(scale * mix(0.56, 1, show), scale * mix(0.56, 1, show))
-    const icon = size * 0.83
-    const rise = out(6.84, 7.435, t)
-    c.save()
-    c.translate(0, -size * 1.046 * rise)
-    c.rotate((rise - 1) * 0.42)
-    c.drawImage(ruby, -icon / 2, -icon / 2, icon, icon)
-    c.scale(icon / 64, icon / 64)
-    c.translate(-32, -32)
-    c.fillStyle = '#ffffff'
-    c.fill(play)
-    c.restore()
-    c.globalAlpha = ease(7.022, 7.38, t)
-    lettering(c, 'arrtery', 0, size * 0.043, size, '#ffffff', 735, -0.078)
-    const tagline = ease(7.27, 7.77, t)
-    c.globalAlpha = tagline
-    lettering(
-      c,
-      'From watchlist to living room.',
-      0,
-      size * (0.846 + 0.095 * (1 - tagline)),
-      Math.max(15, size * 0.174),
-      '#fff5f6',
-      470,
-      -0.017,
-    )
-  }
-  c.restore()
-}
-
 export async function prepare(): Promise<Scene> {
   const [empty, ruby, posters] = await Promise.all([
     picture(emptyUrl),
@@ -178,7 +91,6 @@ export async function prepare(): Promise<Scene> {
       if (t < 4.35) glass(f, empty, ruby)
       if (t > 4.08 && t < 6.224) feature(f, posters)
       if (t > 5.74) reveal(f, ruby)
-      if (t > 6.83) burst(c, w, h, (t - 6.83) * 0.84)
     },
   }
 }

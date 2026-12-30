@@ -1,4 +1,4 @@
-import { clamp, disc, ease, fraction, halo, mix, out, random, tau, type Frame } from './scene'
+import { clamp, disc, ease, fraction, halo, out, random, tau, type Frame } from './scene'
 
 // The same paths carry a wavefront, bright packets and the destinations.
 // Rotate the whole flow for portrait so the long runs still have room.
@@ -278,24 +278,5 @@ export function atmosphere({ c, w, h, time, idle, x, y }: Frame) {
     }
     c.restore()
   }
-  c.restore()
-}
-
-export function burst(c: CanvasRenderingContext2D, w: number, h: number, t: number) {
-  const phase = fraction(0, 1, t)
-  if (phase === 0 || phase === 1) return
-  const r = Math.hypot(w, h) * mix(0.035, 0.84, 1 - (1 - phase) ** 2)
-  c.save()
-  c.translate(w / 2, h / 2)
-  c.globalCompositeOperation = 'lighter'
-  c.globalAlpha = (1 - phase) ** 1.45
-  const gradient = c.createRadialGradient(0, 0, 0, 0, 0, r)
-  gradient.addColorStop(0, '#ff073800')
-  gradient.addColorStop(0.69, '#ff0f3520')
-  gradient.addColorStop(0.9, '#ea136547')
-  gradient.addColorStop(0.957, '#ff996d7a')
-  gradient.addColorStop(0.962, '#ff87913e')
-  gradient.addColorStop(0.99, '#ee107500')
-  disc(c, 0, 0, r, gradient)
   c.restore()
 }
