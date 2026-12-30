@@ -1,5 +1,5 @@
 import source from './shaders/scene.wgsl?webgpu'
-import { compose, gridSize, layers, type Renderer, type Textures } from './stage'
+import { compose, frameBytes, gridSize, layers, type Renderer, type Textures } from './stage'
 
 const format = 'rgba16float'
 const imageUsage = () => GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT
@@ -21,7 +21,7 @@ export async function webgpu(
   try {
     const module = device.createShaderModule({ code: source, label: 'Silver Pulse' })
     const uniforms = device.createBuffer({
-      size: 48,
+      size: frameBytes,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
     const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' })
@@ -79,11 +79,12 @@ export async function webgpu(
         fragment: { module, entryPoint, targets: [{ format: target }] },
       })
     }
-    const [compute, down, printing, lens] = await Promise.all([
+    const [compute, down, printing, lens, pour] = await Promise.all([
       device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'ripple' } }),
       flat('downsample', format),
       flat('downsample', 'rgba8unorm'),
       flat('lens', windowFormat),
+      flat('pour', windowFormat),
       ...prepare,
     ])
 
@@ -241,7 +242,7 @@ export async function webgpu(
     if (error) throw new Error(error.message)
     const context = canvas.getContext('webgpu')
     if (!context) throw new Error('WebGPU surface unavailable')
-    context.configure({ device, format: windowFormat, alphaMode: 'opaque' })
+    context.configure({ device, format: windowFormat, alphaMode: 'premultiplied' })
     device.lost.then((info) => {
       if (info.reason !== 'destroyed') lost()
     })
@@ -250,10 +251,42 @@ export async function webgpu(
       lost()
     }
     canvas.dataset.renderer = 'webgpu'
+    const present = (encoder: GPUCommandEncoder, pipeline: GPURenderPipeline, images: GPUBindGroup) => {
+      const post = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: context.getCurrentTexture().createView(),
+            loadOp: 'clear',
+            clearValue: clear,
+            storeOp: 'store',
+          },
+        ],
+      })
+      post.setPipeline(pipeline)
+      post.setBindGroup(0, images)
+      post.draw(3)
+      post.end()
+      device.queue.submit([encoder.finish()])
+    }
     let view: ReturnType<typeof targets> | undefined
     let front = 0
     return {
       software,
+      melt(lettering) {
+        const images = device.createBindGroup({
+          layout: pour.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniforms } },
+            { binding: 1, resource: sampler },
+            { binding: 2, resource: view!.mip.top },
+            { binding: 4, resource: upload(lettering, 1) },
+          ],
+        })
+        return (frame) => {
+          device.queue.writeBuffer(uniforms, 0, frame.buffer as ArrayBuffer)
+          present(device.createCommandEncoder(), pour, images)
+        }
+      },
       draw(frame, steps) {
         const t = frame[2]!
         if (!view || view.width !== canvas.width || view.height !== canvas.height) {
@@ -274,7 +307,7 @@ export async function webgpu(
         }
         const pass = encoder.beginRenderPass(view.pass)
         pass.setBindGroup(0, lights[front]!)
-        compose(t, (id) => {
+        compose(frame, (id) => {
           const { indices: order, instances, vertices } = layers[id]!
           pass.setPipeline(pipelines.get(id)!)
           if (order) {
@@ -284,21 +317,7 @@ export async function webgpu(
         })
         pass.end()
         if (t <= 8.3) view.mip.generate(encoder)
-        const post = encoder.beginRenderPass({
-          colorAttachments: [
-            {
-              view: context.getCurrentTexture().createView(),
-              loadOp: 'clear',
-              clearValue: clear,
-              storeOp: 'store',
-            },
-          ],
-        })
-        post.setPipeline(lens)
-        post.setBindGroup(0, view.finish)
-        post.draw(3)
-        post.end()
-        device.queue.submit([encoder.finish()])
+        present(encoder, lens, view.finish)
       },
       dispose() {
         device.onuncapturederror = null

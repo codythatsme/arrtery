@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, Maximize, Minimize, Volume2, VolumeX } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import type { Playback } from './player'
 import './intro.css'
 
@@ -58,20 +58,15 @@ export function IntroStage({ onFinish, onUnavailable = onFinish }: Actions) {
   const wordmark = useRef<HTMLSpanElement>(null)
   const start = useRef<HTMLButtonElement>(null)
   const player = useRef<Playback | null>(null)
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'running' | 'complete'>('loading')
-  const [muted, setMuted] = useState(false)
-  const [silent, setSilent] = useState(false)
-  const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement)
-  const [canExpand, setCanExpand] = useState(!!document.fullscreenEnabled)
+  const [phase, setPhase] = useState<'loading' | 'ready' | 'running' | 'complete' | 'returning' | 'melting'>(
+    'loading',
+  )
   const fail = useRef(onUnavailable)
   fail.current = onUnavailable
 
   useLayoutEffect(() => {
     const abort = new AbortController()
     const surface = stage.current!
-    document.addEventListener('fullscreenchange', () => setFullscreen(!!document.fullscreenElement), {
-      signal: abort.signal,
-    })
     void import('./player')
       .then(({ mount }) => {
         if (abort.signal.aborted) return
@@ -81,7 +76,7 @@ export function IntroStage({ onFinish, onUnavailable = onFinish }: Actions) {
           wordmark.current!,
           {
             unavailable: () => fail.current(),
-            silent: () => setSilent(true),
+            playing: () => setPhase('running'),
             ready(controls) {
               player.current = controls
               setPhase('ready')
@@ -97,7 +92,6 @@ export function IntroStage({ onFinish, onUnavailable = onFinish }: Actions) {
     return () => {
       abort.abort()
       player.current = null
-      if (document.fullscreenElement === surface) void document.exitFullscreen().catch(() => {})
     }
   }, [])
 
@@ -110,16 +104,11 @@ export function IntroStage({ onFinish, onUnavailable = onFinish }: Actions) {
       start.current?.focus({ preventScroll: true })
   }, [phase])
 
-  function toggleMute() {
-    setMuted(!muted)
-    player.current?.mute(!muted)
+  function getStarted() {
+    if (!player.current || !start.current) return onFinish()
+    player.current.melt(start.current, onFinish)
+    setPhase('melting')
   }
-  function expand() {
-    const action = document.fullscreenElement ? document.exitFullscreen() : stage.current!.requestFullscreen()
-    void action.catch(() => setCanExpand(false))
-  }
-  const soundLabel = silent ? 'Sound unavailable' : muted ? 'Turn sound on' : 'Mute sound'
-  const expandLabel = fullscreen ? 'Exit full screen' : 'Enter full screen'
   return (
     <div
       ref={stage}
@@ -143,46 +132,38 @@ export function IntroStage({ onFinish, onUnavailable = onFinish }: Actions) {
         </svg>
       )}
       <canvas aria-hidden ref={screen} />
-      <span aria-hidden ref={wordmark} className="intro-wordmark">
-        arrtery
-      </span>
+      <div className="intro-caption" inert={phase === 'returning'}>
+        <span aria-hidden ref={wordmark} className="intro-wordmark">
+          arrtery
+        </span>
+        {(phase === 'complete' || phase === 'returning') && (
+          <button type="button" className="intro-start" ref={start} onClick={getStarted}>
+            Get started <ArrowRight aria-hidden />
+          </button>
+        )}
+      </div>
       {(phase === 'loading' || phase === 'ready') && (
         <button
           type="button"
           className="intro-trigger"
           aria-disabled={phase === 'loading'}
-          onClick={() => {
-            if (player.current) {
-              player.current.start(muted)
-              setPhase('running')
-            }
-          }}
+          onClick={() => player.current?.start()}
         >
           <span>{phase === 'ready' ? 'Press play' : 'Loading…'}</span>
         </button>
       )}
       {phase === 'complete' && (
-        <button type="button" className="intro-start" ref={start} onClick={onFinish}>
-          Get started <ArrowRight aria-hidden />
-        </button>
-      )}
-      <div className="intro-options">
         <button
           type="button"
-          title={soundLabel}
-          aria-label={soundLabel}
-          disabled={silent}
-          onClick={toggleMute}
-        >
-          {muted || silent ? <VolumeX /> : <Volume2 />}
-        </button>
-        {canExpand && (
-          <button type="button" title={expandLabel} aria-label={expandLabel} onClick={expand}>
-            {fullscreen ? <Minimize /> : <Maximize />}
-          </button>
-        )}
-      </div>
-      {phase !== 'complete' && (
+          className="intro-replay"
+          aria-label="Replay"
+          onClick={() => {
+            setPhase('returning')
+            player.current?.start()
+          }}
+        />
+      )}
+      {(phase === 'loading' || phase === 'ready' || phase === 'running') && (
         <button type="button" className="intro-skip" onClick={onFinish}>
           Skip <ArrowRight aria-hidden />
         </button>

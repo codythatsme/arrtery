@@ -3,11 +3,58 @@ import posters from './media/posters.webp'
 export type Album = { url: string; columns: number; rows: number; count: number }
 export const album: Album = { url: posters, columns: 8, rows: 4, count: 31 }
 export const gridSize = 160
+// Scene uniforms occupy four 16-byte rows on both backends.
+export const frameBytes = 64
 export type Textures = { posters: HTMLImageElement; marks: HTMLCanvasElement }
 export type Renderer = {
   draw: (scene: Float32Array, steps: number) => void
+  melt: (lettering: HTMLCanvasElement) => (scene: Float32Array) => void
   dispose: () => void
   software: boolean
+}
+
+// Print the two HTML elements once so the same flow can pull their
+// lettering, the glass drop and the lights in the last frame together.
+export function lettering(screen: HTMLCanvasElement, title: HTMLElement, button: HTMLButtonElement) {
+  const print = document.createElement('canvas')
+  print.width = screen.width
+  print.height = screen.height
+  const c = print.getContext('2d')!
+  const bounds = screen.getBoundingClientRect()
+  c.scale(print.width / bounds.width, print.height / bounds.height)
+  c.translate(-bounds.x, -bounds.y)
+  for (const el of [title, button]) {
+    const style = getComputedStyle(el)
+    const { x, y, width, height } = el.getBoundingClientRect()
+    c.save()
+    c.globalAlpha = Number(style.opacity)
+    c.translate(x, y)
+    c.scale(width / el.offsetWidth, height / el.offsetHeight)
+    if (el === button) {
+      c.fillStyle = style.backgroundColor
+      c.beginPath()
+      c.roundRect(0, 0, el.offsetWidth, el.offsetHeight, el.offsetHeight / 2)
+      c.fill()
+    }
+    c.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+    c.letterSpacing = style.letterSpacing
+    c.fillStyle = style.color
+    const text = el.textContent!.trim()
+    const metrics = c.measureText(text)
+    const baseline = (el.offsetHeight + metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2
+    c.fillText(text, parseFloat(style.paddingLeft), baseline)
+    c.restore()
+  }
+  const arrow = button.querySelector('svg')!
+  const rect = arrow.getBoundingClientRect()
+  c.globalAlpha = Number(getComputedStyle(button).opacity)
+  c.translate(rect.x, rect.y)
+  c.scale(rect.width / arrow.viewBox.baseVal.width, rect.height / arrow.viewBox.baseVal.height)
+  c.strokeStyle = getComputedStyle(arrow).color
+  c.lineCap = c.lineJoin = 'round'
+  c.lineWidth = 2
+  for (const path of arrow.querySelectorAll('path')) c.stroke(new Path2D(path.getAttribute('d')!))
+  return print
 }
 
 export async function textures(prints: Album): Promise<Textures> {
@@ -79,12 +126,13 @@ export const layers: Record<string, Layer> = {
   halo: { vertex: 'ring', fragment: 'shine', instances: 84, vertices: 514, additive: true },
 }
 
-export function compose(t: number, draw: (layer: string) => void) {
+export function compose(frame: Float32Array, draw: (layer: string) => void) {
+  const t = frame[2]!
   draw('sky')
   if (t >= 2.286 && t < 8.06) draw('reel')
   if (t >= 6.796 && t < 8.3) draw('strands')
   if (t >= 3.7 && t < 4.188) draw('impact')
   if (t >= 3.7 && t < 4.4) draw('drops')
-  if (t >= 8.93) draw('halo')
+  if (frame[12]! >= 8.93) draw('halo')
   if (t < 3.7 || t >= 8.93) draw('drop')
 }
