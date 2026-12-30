@@ -171,14 +171,16 @@ test "after a reset a page that was open hears nothing more" { provide { TestEnv
     let _ = old.post("/api/session", OWNER)
     let page = old.opens_a_page()
     let _ = eventually("the page to hear a bell", 10) { => hears_bell(page) }
+    let before = bells(page)
     assert !cli_with_input(reviewed(["owner", "reset", "--password-fd", "0"]), "a whole new sentence\n", 0).contains("a whole new sentence")
-    // Every second it looks who may still listen.
-    rest(3000)
-    let before = page.heard("changed").len()
+    // Ring again straight away, before the next round of maintenance.
     let _ = post("/api/session", "{name: rowan, password: 'a whole new sentence'}")
     let mine = open_page()
     let _ = eventually("somebody who is signed in to hear one", 10) { => hears_bell(mine) }
-    never("a sound for whoever was signed out", 1) { => page.heard("changed").len() > before }
+    let _ = eventually("the old page to recheck its session", 10) { => page.changed("state") }
+    assert !is_in(old) && bells(page) == before
+    let last = page.heard("changed").len()
+    never("a sound for whoever was signed out", 1) { => page.heard("changed").len() > last }
 } }
 
 test "what will not do for a new password" { provide { TestEnv.Set } {
