@@ -180,6 +180,8 @@ export const scenarios = {
     await p.loc('button', 'Press play').waitFor()
     await p.shoot('first-run-introduction')
     await p.loc('button', 'Press play').tap()
+    // A touch screen has no hover to bring the controls back.
+    await p.page.locator('.intro-stage[data-phase="running"][data-idle]').waitFor()
     await p.loc('button', 'Skip').tap()
     await p.loc('dialog', 'Welcome to arrtery').waitFor({ state: 'hidden' })
     await p.shoot('first-run-welcome')
