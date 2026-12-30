@@ -590,7 +590,15 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await fill('Search films', 'moth')
   await loc('link', /Moth Department/).click()
   await see('Add to library')
+  // The search finished before its first reply arrived. No more change events will follow.
+  let searches = 0
+  await page.route('**/api/find?*', (route) => {
+    searches++
+    if (searches === 1) return route.fulfill({ json: { looking: true, found: [], problem: null } })
+    return route.continue()
+  })
   await add('The Moth Department')
+  assert.equal(searches, 2)
   await see(/Monitoring (all|selected|new) episodes/)
   await goto('library')
   await fill('Filter by title', 'blue comet')
