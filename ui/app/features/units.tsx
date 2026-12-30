@@ -25,7 +25,7 @@ import {
   Badge,
 } from '../design'
 import { EpisodeInspector, SeasonList, SeasonPanel } from '../design/seasons'
-import { VideoInspector } from '../design/video'
+import { VideoChoice, VideoInspector } from '../design/video'
 import {
   CircleCheck,
   CalendarDays,
@@ -82,35 +82,35 @@ function Offers({ id }: { id: number }) {
             )}
             <List>
               {visible.map((o) => (
-                <Stack key={o.id} gap="sm">
+                <VideoChoice
+                  key={o.id}
+                  actions={
+                    o.verdict !== 'here' &&
+                    o.verdict !== 'coming' &&
+                    (o.block ? (
+                      <Unblock id={o.block} />
+                    ) : (
+                      <ReleaseActions
+                        unit={id}
+                        offer={o.id}
+                        download={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
+                      />
+                    ))
+                  }
+                >
                   <Row>
+                    <Text strong>{resolution(o.resolution)}</Text>
+                    <Muted>{bytes(o.bytes)}</Muted>
                     {o.verdict !== 'fine' && (
                       <Badge tone={o.verdict === 'no' || o.block ? 'warning' : 'muted'}>
                         {o.verdict === 'blocked' ? 'Blocked' : verdicts[o.verdict]}
                       </Badge>
                     )}
-                    <Muted>
-                      {[o.source, resolution(o.resolution), bytes(o.bytes), o.way]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Muted>
                   </Row>
-                  <Text strong>{o.name}</Text>
+                  <Text>{o.name}</Text>
+                  <Muted>{[o.source, o.way].filter(Boolean).join(' · ')}</Muted>
                   {o.verdict !== 'coming' && o.verdict !== 'here' && o.said && <Muted>{o.said}</Muted>}
-                  {o.verdict !== 'here' && o.verdict !== 'coming' && (
-                    <Row>
-                      {o.block ? (
-                        <Unblock id={o.block} />
-                      ) : (
-                        <ReleaseActions
-                          unit={id}
-                          offer={o.id}
-                          download={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
-                        />
-                      )}
-                    </Row>
-                  )}
-                </Stack>
+                </VideoChoice>
               ))}
             </List>
             {take.isSuccess && <Notice tone="success">Download requested.</Notice>}
@@ -169,29 +169,34 @@ function Subtitles({ id }: { id: number }) {
           {!d.found.length && !d.problem && !d.looking && <Empty title="No subtitles found" />}
           <List>
             {d.found.map((x) => (
-              <Stack gap="sm" key={x.id}>
-                <Text strong>{x.name}</Text>
-                <Muted>
-                  {x.source} · {x.said}
-                </Muted>
-                <Row>
-                  {x.verdict !== 'fine' && (
-                    <Badge tone={x.verdict === 'no' ? 'warning' : 'muted'}>
-                      {x.verdict === 'here' ? 'In use' : verdicts[x.verdict]}
-                    </Badge>
-                  )}
-                  {x.verdict !== 'here' && (
+              <VideoChoice
+                key={x.id}
+                actions={
+                  x.verdict !== 'here' && (
                     <ReviewButton
                       label="Use subtitles"
+                      icon={Download}
                       danger={false}
                       detail="These replace subtitles arrtery added in this language."
                       run={(prompt) =>
                         take.mutateAsync({ do: 'take', id: x.id, language: d.language }, prompt)
                       }
                     />
-                  )}
-                </Row>
-              </Stack>
+                  )
+                }
+              >
+                <Text strong>{x.name}</Text>
+                <Muted>
+                  {x.source} · {x.said}
+                </Muted>
+                {x.verdict !== 'fine' && (
+                  <Row>
+                    <Badge tone={x.verdict === 'no' ? 'warning' : 'muted'}>
+                      {x.verdict === 'here' ? 'In use' : verdicts[x.verdict]}
+                    </Badge>
+                  </Row>
+                )}
+              </VideoChoice>
             ))}
           </List>
         </Stack>

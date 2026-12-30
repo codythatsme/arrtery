@@ -491,7 +491,7 @@ async function sheets({ page, context, goto, loc, button, shoot }) {
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel')
   await checkSheet()
   await button('Cancel', warning)
-  await page.waitForFunction(() => document.activeElement?.textContent === 'Download release')
+  await loc('button', 'Download release', dialog).and(page.locator(':focus')).waitFor()
   await page.getByRole('dialog', { name: 'Available releases' }).waitFor()
   await button('Close', dialog)
   await dialog.waitFor({ state: 'hidden' })
