@@ -1,5 +1,5 @@
 import type { ImportChoice } from '../api/contract.ts'
-import type { ImportSummary } from '../api/schema.ts'
+import type { ImportPreview, ImportSummary } from '../api/schema.ts'
 
 export const pageSize = 25
 
@@ -39,4 +39,111 @@ export function setGroup(relaxed: number[], group: ImportSummary[], enabled: boo
     else selection.delete(title.id)
   }
   return [...selection]
+}
+
+export type SourceApp = 'sonarr' | 'radarr' | 'prowlarr'
+export const sources = { sonarr: 'Sonarr', radarr: 'Radarr', prowlarr: 'Prowlarr' }
+export type ImportPlan = {
+  app: SourceApp
+  preview: ImportPreview
+  choice: ImportChoice
+  reviewed?: boolean
+}
+
+export function newPlan(app: SourceApp, preview: ImportPreview, local?: string): ImportPlan {
+  const root = preview.roots[0] ?? ''
+  return {
+    app,
+    preview,
+    choice: {
+      ticket: preview.ticket,
+      root,
+      local: root ? local || root : '',
+      history: false,
+      tracking: true,
+      quality: true,
+      naming: false,
+      upcoming: true,
+      missing: [],
+      paused: [],
+      stop_future: [],
+      relaxed: [],
+      blocks: [],
+      links: [],
+    },
+  }
+}
+
+export function revise(plan: ImportPlan, part: Partial<ImportChoice>): ImportPlan {
+  const choice = { ...plan.choice, ...part }
+  if ('root' in part) {
+    choice.local =
+      !part.root || plan.choice.local === plan.choice.root ? (part.root ?? '') : plan.choice.local
+    choice.blocks = []
+  }
+  if ('root' in part || 'local' in part) choice.retention_days = undefined
+  if ('root' in part || 'tracking' in part) {
+    choice.missing = []
+    choice.paused = []
+    choice.stop_future = []
+  }
+  if ('root' in part || 'quality' in part) choice.relaxed = []
+  if ('paused' in part) choice.missing = choice.missing.filter((id) => !choice.paused.includes(id))
+  const rulesChanged = 'relaxed' in part || 'quality' in part || 'root' in part
+  return { ...plan, choice, reviewed: plan.reviewed && !rulesChanged }
+}
+
+export function selectedTitles({ preview, choice }: ImportPlan) {
+  return choice.root ? preview.titles.filter((t) => t.root === choice.root) : []
+}
+
+export function needsQualityReview({ preview, choice, reviewed }: ImportPlan) {
+  return !reviewed && heldCount(preview.titles, choice) > 0
+}
+
+export function hasTracking(plan: ImportPlan) {
+  return (
+    plan.choice.tracking &&
+    !!plan.choice.root &&
+    plan.preview.titles.some((t) => t.root === plan.choice.root && t.monitored)
+  )
+}
+
+export function trackingCounts(plan: ImportPlan) {
+  const { choice } = plan
+  const paused = new Set(choice.paused)
+  const requested = new Set(choice.missing)
+  let following = 0,
+    missing = 0
+  if (choice.tracking && choice.root) {
+    for (const title of plan.preview.titles) {
+      if (title.root !== choice.root || !title.monitored || paused.has(title.id)) continue
+      if (choice.upcoming) following++
+      if (requested.has(title.id)) missing += title.missing
+    }
+  }
+  return { following, missing }
+}
+
+export function importProblem({ choice, preview }: ImportPlan) {
+  if (
+    !choice.root &&
+    !choice.links.length &&
+    !choice.notifications?.length &&
+    !choice.history &&
+    !choice.naming
+  )
+    return 'Choose something to import or discard this preview.'
+  if (choice.root && !choice.local.trim()) return 'Choose a local folder.'
+  for (const link of choice.links) {
+    const item = preview.links[link.index]
+    if (!item) return 'Read this preview again.'
+    if ((item.needs_key || link.address) && !link.key.trim())
+      return 'Enter the credential for ' + item.name + ' or leave it out.'
+  }
+}
+
+export function requiredFolder(plan: ImportPlan) {
+  if (!plan.choice.root || plan.app === 'prowlarr') return
+  return plan.app === 'sonarr' ? 'tv' : 'films'
 }

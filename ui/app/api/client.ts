@@ -43,9 +43,11 @@ export function makeClient() {
 type Values = NonNullable<Parameters<typeof url>[1]>
 export class ApiFailure extends Error {
   code: string
-  constructor(message: string, code = 'network') {
+  field?: string
+  constructor(message: string, code = 'network', field?: string | null) {
     super(message)
     this.code = code
+    this.field = field ?? undefined
   }
 }
 async function request(
@@ -88,7 +90,7 @@ async function request(
         throw new ApiFailure(names ? said + ' Deleted ' + names + rest + '.' : said, code)
       }
       if (code === 'signed_out') window.dispatchEvent(new Event('signed-out'))
-      throw new ApiFailure(said, code)
+      throw new ApiFailure(said, code, problem.data.error.field)
     }
     throw new ApiFailure('The server could not complete the request. Try again.', 'http')
   }
@@ -188,7 +190,7 @@ export function usePages<K extends 'titles' | 'news' | 'plays' | 'blocklist'>(ke
   })
 }
 type Action<T, V> = Omit<UseMutationResult<T, Error, V>, 'mutate' | 'mutateAsync' | 'variables'> & {
-  mutate: (value: V) => void
+  mutate: (value: V, prompt?: Prompt) => void
   mutateAsync: (value: V, prompt?: Prompt) => Promise<T>
 }
 export function useAction<T, V = void>(
@@ -206,7 +208,7 @@ export function useAction<T, V = void>(
   })
   return {
     ...action,
-    mutate: (value: V) => action.mutate({ value }),
+    mutate: (value: V, prompt?: Prompt) => action.mutate({ value, prompt }),
     mutateAsync: (value: V, prompt?: Prompt) => action.mutateAsync({ value, prompt }),
   }
 }
@@ -272,6 +274,7 @@ export function useSettingsDraft<K extends SettingsEdit, V extends object>(
   return {
     value,
     change,
+    dirty: !!draft && JSON.stringify(draft.fields) !== JSON.stringify(fields),
     save: {
       ...save,
       isSuccess: !draft && save.isSuccess && revision(save.data) === revision(shown),
