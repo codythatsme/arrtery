@@ -14,7 +14,9 @@ fn listed(o: Outcome) -> str {
 fn all_kinds(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let worker = std.sys.command("node")
     worker.args = ["tools/mock/archives.ts", folder.clone()]
-    let _ = std.sys.run_batch([move worker], 1)?
+    worker.stderr = .Capture
+    let result = std.sys.Process.run_status(worker)?
+    if !(result.status is .Code { code: 0 }) { return "Archive generator failed: ${result.stderr}" }
     let told = std.json.decode<std.Map<str, Told>>(std.sys.Fs.read_text("$folder/told.json")?)?
     if told.len() < 20 { return "only ${told.len()} kinds" }
     for kind in told.keys_view() {

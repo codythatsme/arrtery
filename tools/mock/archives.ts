@@ -449,7 +449,7 @@ function pack7(data: Buffer, how: string, window: number): [Buffer, Buffer, Buff
   const second = how === 'lzma2'
   const packed = execFileSync(
     'xz',
-    ['--format=raw', `--${second ? 'lzma2' : 'lzma1'}=dict=${window},lc=3,lp=0,pb=2`],
+    ['--stdout', '--format=raw', `--${second ? 'lzma2' : 'lzma1'}=dict=${window},lc=3,lp=0,pb=2`],
     { input: data, maxBuffer: data.length + 1024 * 1024 },
   )
   if (!second) return [packed, bytes(3, 1, 1), cat(bytes(93), u32(window))]
