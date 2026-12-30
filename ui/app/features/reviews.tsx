@@ -1,8 +1,9 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type ComponentProps } from 'react'
 import {
   Button,
   Disclosure,
   ErrorNote,
+  IconButton,
   InlineConfirmations,
   InlineWarning,
   Modal,
@@ -50,10 +51,12 @@ export function ReviewButton({
   detail,
   danger = true,
   variant,
+  icon,
   disabled,
   run,
 }: Prompt & {
   variant?: 'primary' | 'outline' | 'link'
+  icon?: ComponentProps<typeof IconButton>['icon']
   disabled?: boolean
   run: (prompt: Prompt) => Promise<unknown>
 }) {
@@ -69,24 +72,28 @@ export function ReviewButton({
       trigger.current?.focus()
     }
   }, [pending])
+  const control = {
+    ref: trigger,
+    hidden: !!decision,
+    disabled,
+    busy: pending,
+    onClick() {
+      wait(true)
+      fail(null)
+      void run({ label, detail, danger, present: inline ? present : undefined })
+        .catch((e: unknown) => fail(e instanceof Error ? e : new Error('Try again.')))
+        .finally(() => wait(false))
+    },
+  }
   return (
     <>
-      <Button
-        ref={trigger}
-        hidden={!!decision}
-        disabled={disabled}
-        variant={variant ?? (danger ? 'danger' : 'outline')}
-        busy={pending}
-        onClick={() => {
-          wait(true)
-          fail(null)
-          void run({ label, detail, danger, present: inline ? present : undefined })
-            .catch((e: unknown) => fail(e instanceof Error ? e : new Error('Try again.')))
-            .finally(() => wait(false))
-        }}
-      >
-        {label}
-      </Button>
+      {icon ? (
+        <IconButton {...control} icon={icon} label={label} />
+      ) : (
+        <Button {...control} variant={variant ?? (danger ? 'danger' : 'outline')}>
+          {label}
+        </Button>
+      )}
       {decision && (
         <InlineWarning label={label} detail={detail}>
           <ReviewContent

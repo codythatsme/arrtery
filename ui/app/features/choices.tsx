@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Choice, Quality, UnitName } from '../api/schema'
 import { Select, Muted, Grid, Stack, ChoiceBox, Button, Modal, Form } from '../design'
 import { useRead } from '../api/client'
+import { ArrowRight } from '../design/icons'
 
 export const splitWords = (s: string) =>
   s
@@ -84,8 +85,10 @@ export function UnitsPicker({
   onSave,
   initial = [],
   inline = false,
+  link = false,
 }: {
   inline?: boolean
+  link?: boolean
   items: UnitName[]
   action: string
   onSave: (ids: number[]) => Promise<unknown>
@@ -120,7 +123,17 @@ export function UnitsPicker({
   )
   if (inline) return form
   return (
-    <Modal open={open} onOpenChange={set} title="Select episodes" trigger={<Button>{action}</Button>}>
+    <Modal
+      open={open}
+      onOpenChange={set}
+      title="Select episodes"
+      trigger={
+        <Button variant={link ? 'link' : 'outline'}>
+          {action}
+          {link && <ArrowRight aria-hidden />}
+        </Button>
+      }
+    >
       {form}
     </Modal>
   )

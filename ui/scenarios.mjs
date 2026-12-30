@@ -256,6 +256,8 @@ export const scenarios = {
   'evening-choosing': async (p) => {
     await p.signIn()
     await p.add('Copperwing')
+    // The review names the download it will replace. Let the automatic choice start first.
+    await p.see('Downloading')
     await p.button('Choose release')
     await p.confirm('Download release', p.page.locator('.list > div').filter({ hasText: '720p' }).first())
     await p.see('Download requested.')
@@ -360,9 +362,8 @@ export const scenarios = {
     await p.signIn()
     await p.goto('library')
     await p.loc('link', /Copperwing/).click()
-    await p.page.getByText('File and tracks').click()
-    await p.confirm('Remove subtitles')
     await p.button('Subtitles')
+    await p.confirm('Remove subtitles')
     await p.page.getByRole('combobox', { name: 'Language' }).selectOption('de')
     await p.confirm('Use subtitles')
     await p.see('Subtitles requested.')
