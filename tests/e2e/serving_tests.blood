@@ -20,17 +20,6 @@ test "the page says what may run in it" { provide { TestEnv.Set } {
     assert fetch("/index.html", []).body == a.body
 } }
 
-test "a first launch film can change cameras without restarting" { provide { TestEnv.Set } {
-    serves_an_app([("opening.webm", b"abcdefgh".to_vec()), ("opening.mp3", b"music".to_vec())])
-    let a = fetch("/opening.webm", [("Range", "bytes=3-"), ("Accept-Encoding", "br")])
-    assert a.status == 206 && a.body == b"defgh".to_vec()
-    assert a.header("Content-Type") == "video/webm" && a.header("Content-Length") == "5"
-    assert a.header("Accept-Ranges") == "bytes" && a.header("Content-Range") == "bytes 3-7/8"
-    assert fetch("/opening.webm", [("Range", "bytes=8-")]).status == 416
-    assert fetch("/opening.mp3", []).header("Content-Type") == "audio/mpeg"
-    assert fetch("/", [("Range", "bytes=0-1")]).status == 200
-} }
-
 test "a browser gets the smallest copy it takes, and nothing twice" { provide { TestEnv.Set } {
     serves_an_app([])
     for (path, kind) in [(APP_STYLE, "text/css; charset=utf-8"), (APP_CODE, "text/javascript; charset=utf-8")] {

@@ -75,7 +75,7 @@ def main() -> None:
     def press(path: pathlib.Path) -> dict:
         body = path.read_bytes()
         row = {"name": path.relative_to(made).as_posix(), "bytes": len(body), "forever": path.name not in ("index.html", "app.webmanifest", "licences.txt")}
-        if path.suffix not in (".png", ".webp", ".webm", ".mp3", ".woff2"):
+        if path.suffix not in (".png", ".webp", ".mp3", ".woff2"):
             for end, small in ((".gz", gzip.compress(body, 9, mtime=0)), (".br", brotli(body))):
                 path.with_name(path.name + end).write_bytes(small)
                 row[end[1:]] = len(small)
