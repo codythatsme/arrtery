@@ -194,14 +194,16 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
     let untracked = untracked_downloads()[0].text("id")
     let better = eventually("a better copy", 20) { => get("/api/suggestions").all("suggestions") }
     // Every upload of one of them is dead, and each has its turn.
-    let _ = eventually_every(300, "all of one to be dead", 90) { => status_of_film(lost) == "wanted" && !said_of_film(lost).contains("Searching") }
-    Usenet.takes(600)
+    let _ = eventually_every(300, "every copy of Gravelmouth to be rejected", 90) { => said_with(lost, "all rejected") }
+    assert status_of_film(lost) == "wanted"
+    // Keep this film in progress without slowing the downloads ahead of it.
+    posts_of("button-museum", "{trouble: slow}")
     let coming = ask_for("button-museum")
-    let _ = eventually("something for each part of the list", 60) { => order_is_listed(coming) && orders_with_bytes().len() > 0 && downloads().len("next") > 0 }
+    let active = eventually("the new film to start downloading", 60) { => orders_with_bytes(coming) }[0].text("id")
     assert downloads().those("next", "title/id=$lost").len() > 0
     let real: Vec<(str, str)> = [
         ("/units/3100/", "/units/$have/"), ("/units/1213/", "/units/$have/"), ("3-SABnzbd_nzo_d4e5f6", untracked.clone()), ("3-SABnzbd_nzo_g7h8i9", untracked.clone()), ("/suggestions/4", "/suggestions/${better[0].text("id")}")
-        ("/titles/31/monitor", "/titles/$film/monitor"), ("p41", password.clone()), ("e38-f5120", episode.text("id")), ("1215", have.clone()), ("2705", episode.text("could_be/0/unit")), ("o7f3a", orders_with_bytes()[0].text("id"))
+        ("/titles/31/monitor", "/titles/$film/monitor"), ("p41", password.clone()), ("e38-f5120", episode.text("id")), ("1215", have.clone()), ("2705", episode.text("could_be/0/unit")), ("o7f3a", active)
     ]
     let rows = questions_about(["/api/downloads", "/api/units", "/api/questions", "/api/untracked-downloads", "/api/suggestions"])
     for r in json(read_text("${root()}/contract/index.json")).all("") { if r.has("body/early") { rows.push(r.clone()) } }
@@ -231,6 +233,6 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
 fn offers_that_were_judged(unit: str, verdict: str) -> Vec<Json> needs { Effects } { get("/api/units/$unit/offers").those("offers", "verdict=$verdict") }
 fn first_refused_offer(unit: str) -> str needs { Effects } { eventually("an offer that arrtery would not take", 20) { => offers_that_were_judged(unit, "no") }[0].text("id") }
 fn question_about(kind: str) -> Json needs { Effects } { questions().find({ q => q.text("kind") == kind }) ?? json("{id: null}") }
-fn order_is_listed(title: i64) -> bool needs { Effects } { downloads().those("now", "title/id=$title").len() > 0 }
-/// The downloads of which something has come already.
-fn orders_with_bytes() -> Vec<Json> needs { Effects } { downloads().those("now", "got") }
+fn orders_with_bytes(title: i64) -> Vec<Json> needs { Effects } {
+    downloads().those("now", "title/id=$title").filter({ d => d.is("got") })
+}
