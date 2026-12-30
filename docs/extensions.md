@@ -160,7 +160,7 @@ In Settings, under *Messages*, there is a Doorbell now, with your form. Whatever
 ## Before you send it
 
 - `./dev verify` is green.
-- The words a person reads are few: a label, a short error, no explanations. [AGENTS.md](../AGENTS.md#words-on-screen) has the rules.
+- Use short labels and explain how to recover from errors.
 - You worked from the service's own documentation, and did not read the source of the programs that [CONTRIBUTING.md](../CONTRIBUTING.md) names.
 - Nothing real is in it: no address, key, or name of anything somebody has.
 
