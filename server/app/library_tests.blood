@@ -29,6 +29,16 @@ test "probing a video does not invalidate a title edit but changing the file doe
     }
 }
 
+test "title edits track unresolved videos independently of episode suggestions" {
+    let data = r#"{"id":4,"unsure":[{"videos":[{"name":"a.mkv","could_be":[{"unit":1,"here":false}]},{"name":"b.mkv"}]}]}"#
+    let before = title_stamp(std.json.Value.parse(data)?)
+    let refreshed = r#"{"id":4,"unsure":[{"videos":[{"name":"b.mkv"},{"name":"a.mkv","likely":[{"unit":2,"here":true}]}]}]}"#
+    assert title_stamp(std.json.Value.parse(refreshed)?) == before
+    for changed in [data.replace("a.mkv", "c.mkv"), data.replace(r#",{"name":"b.mkv"}"#, "")] {
+        assert title_stamp(std.json.Value.parse(changed)?) != before
+    }
+}
+
 test "the newest of equivalent copies is shown regardless of file order" {
     let unit = core.UnitId { n: 1 }
     let first = core.File { id: core.FileId { n: 1 }, title: core.TitleId { n: 1 }, units: [unit], place: arrtery.Place { root: "films", path: "A.mkv" }, bytes: 42, resolution: .Some(.P1080), added: 10 }
