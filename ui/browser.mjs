@@ -154,6 +154,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
       await page.waitForURL((url) => /^\/title\/\d+$/.test(url.pathname))
       await ready()
     }
+    if (name === 'first-half') await page.clock.install()
     await page.goto(base + at)
     await run({
       page,

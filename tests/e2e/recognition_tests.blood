@@ -357,7 +357,13 @@ test "another folder forgets the old one" { provide { TestEnv.Set } {
     let id = title("Copperwing").text("id")
     let moved = "${folder()}/mock/media/bigger"
     rename(films(), moved)
+    let before = db_number(sql"SELECT coalesce(max(id), 0) FROM event")
     let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: ${quoted(moved)}}")
+    // Changing folders wakes both scanners. Let them schedule their next pass before moving the clock.
+    let _ = eventually("both scans after the move", 40) { =>
+        db_number(sql"SELECT count(DISTINCT job) FROM event
+            WHERE id > $before AND action = 'scan.completed' AND job IN ('scan:films', 'scan:tv')") == 2
+    }
     sweep("7h")
     assert title("Copperwing").show("id | status") == "$id | here"
 } }
