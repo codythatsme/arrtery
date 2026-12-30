@@ -10,6 +10,9 @@ usage() {
 ./dev ui                   the app, headless: browser workflows and screenshots in out/ui/
 ./dev run [--fresh]        everything on http://localhost:4747, until Ctrl-C
 ./dev look [--fresh]       only the app, with example data, on http://localhost:4749. --fresh begins with setup
+./dev www                  build the beta website in www/dist/
+./dev www check            build the site, test it in Chromium and rehearse an Alchemy release offline
+./dev www serve            serve the website locally on http://localhost:4750
 ./dev verify               all of the above. CI runs exactly this
 ./dev mock [path] [k=v]   talk to the mock server that ./dev run started. See docs/mock-server.md
 ./dev build                what people download, for this kind of machine: a folder and an archive of it in out/
@@ -141,6 +144,7 @@ stop_all() {
 # --- The parts --------------------------------------------------------------------------------------------------
 
 in_ui() { (cd ui && "$@"); }
+check_www() { "$py" tools/fetch.py www && ./dev www check; }
 have_blood() { command -v blood >/dev/null || { echo "Blood is not here yet. Run ./dev setup."; exit 1; }; }
 
 check_parts() {
@@ -316,6 +320,16 @@ command=${1:-help}
 [ $# -gt 0 ] && shift
 case $command in
   slot) exec "${slot[@]}" "$@" ;;
+  www)
+    if [ $# -eq 0 ]; then exec "${slot[@]}" "$py" www/build.py; fi
+    case "$1" in
+      check | serve) ;;
+      *) echo "Usage: ./dev www [check|serve]"; exit 2 ;;
+    esac
+    npm=$("$py" tools/fetch.py npm) || exit 1
+    [ -x www/node_modules/.bin/alchemy ] || "$py" tools/fetch.py www || exit 1
+    cd www || exit 1
+    exec node "$npm" run "$@" ;;
   mock) exec "$py" tools/mock ask "$@" ;;
   help | -h | --help) usage; exit 0 ;;
 esac
@@ -368,6 +382,7 @@ case $command in
     # What computes and what mostly waits take turns, so that a machine with two processors is neither idle nor swamped.
     if [ "$failed" = 0 ]; then
       part build-server build_server; part build-ui build_ui; part build-next build_next
+      part www check_www
       check_parts; test_parts mock
       wait_for build-server build-ui
       if [ -x out/arrtery ]; then part cli-examples node ui/cli/exercise.ts out/arrtery; fi

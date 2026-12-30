@@ -1,0 +1,99 @@
+namespace www
+
+const REPO: str = "https://github.com/codythatsme/arrtery"
+const PAPER: str = "#faf1df"
+priv const TITLE: str = "arrtery — One home for your media"
+priv const DESCRIPTION: str = "Manage films, TV shows, indexers, subtitles, watchlists and requests in one self-hosted app. Keep watching on Plex or Jellyfin."
+
+priv fn metadata(origin: str, cover: str) -> Vec<web.Tag> {
+    let tags: Vec<web.Tag> = []
+    tags.push(web.Tag.meta("og:site_name", "arrtery"))
+    tags.push(web.Tag.meta("og:type", "website"))
+    tags.push(web.Tag.meta("og:title", TITLE))
+    tags.push(web.Tag.meta("og:description", DESCRIPTION))
+    if !origin.is_empty() {
+        tags.push(web.Tag.link("canonical", "${origin}/"))
+        tags.push(web.Tag.meta("og:url", "${origin}/"))
+        tags.push(web.Tag.meta("og:image", "${origin}${cover}"))
+        tags.push(web.Tag.meta("og:image:width", "1200"))
+        tags.push(web.Tag.meta("og:image:height", "630"))
+        tags.push(web.Tag.meta("og:image:alt", "One home for your media. The arrtery dashboard with recently added films and TV shows."))
+        tags.push(web.Tag.meta("twitter:card", "summary_large_image"))
+    }
+    for font in ["bricolage-grotesque", "dm-sans"] {
+        tags.push(web.Tag {
+            kind: "link"
+            attrs: [("rel", "preload"), ("href", "/fonts/${font}.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")]
+        })
+    }
+    tags
+}
+
+priv fn run() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let site = web_build.Site.new(args[0])
+    site.origin = args[1].clone()
+    site.manifest_path = "target/build-manifest.json"
+    site.public_dir = "public"
+    site.tap_file = "vendor/blood-tap.js"
+    site.add_raw_file("favicon.svg", "../assets/icon.svg")?
+    site.add_raw_file("benchmarks.json", "benchmarks/results.json")?
+    site.add_raw_file("benchmark-kit.zip", "target/benchmark-kit.zip")?
+    let css = site.add_asset("site.css", "site.css")?
+    let views = screens(mut site)?
+    let results = report()?
+    let cover = site.add_asset("share.png", "assets/share.png")?
+    let tags = metadata(site.origin, cover)
+    let home = web.Head {
+        title: TITLE
+        description: DESCRIPTION
+        icon: "/favicon.svg"
+        theme_color: PAPER
+        styles: css
+        more: move tags
+    }
+    site.add_page("/", home) { v =>
+        masthead(mut v)
+        v.main_el(id: "main") { v =>
+            tour(views, mut v)
+            workflow(mut v)
+            benchmarks(results, mut v)
+            questions(mut v)
+            beta(mut v)
+        }
+        footer(mut v)
+    }
+    site.add_page("/404.html", web.Head {
+        title: "Page not found — arrtery"
+        icon: "/favicon.svg"
+        theme_color: PAPER
+        styles: css
+        noindex: true
+    }) { v =>
+        v.main_el(class: "wrap missing") { v =>
+            wordmark(mut v)
+            v.p(class: "eyebrow") { v => v.text("Error 404") }
+            v.h1 { v => v.text("Page not found.") }
+            v.link("/", class: "primary") { v =>
+                v.text("Back to arrtery")
+                arrow(mut v)
+            }
+        }
+    }
+    let report = site.build()?
+    std.sys.Stdio.write_out(report.format_table())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run()?
+            0u8
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("Website build failed: ${e}")
+                1u8
+            }
+        }
+    }
+}
