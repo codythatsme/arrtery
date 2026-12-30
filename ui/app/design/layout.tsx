@@ -136,10 +136,10 @@ export function Frame({
     </>
   )
 }
-export function Welcome({ children, wide }: { children: ReactNode; wide?: boolean }) {
+export function Welcome({ children }: { children: ReactNode }) {
   return (
     <main className="welcome">
-      <div className={wide ? 'wide' : ''}>
+      <div>
         <Brand />
         {children}
       </div>

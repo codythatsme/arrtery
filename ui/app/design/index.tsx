@@ -272,11 +272,13 @@ export function Data<T>({
 export function Field({
   label,
   hint,
+  invalid,
   onValue,
   ...props
 }: Omit<ComponentProps<'input'>, 'onChange'> & {
   label: string
   hint?: string
+  invalid?: string
   onValue?: (value: string) => void
 }) {
   const id = useId()
@@ -285,14 +287,21 @@ export function Field({
       <span id={id + '-label'}>{label}</span>
       <input
         aria-labelledby={id + '-label'}
-        aria-describedby={hint ? id : undefined}
+        aria-describedby={invalid || hint ? id : undefined}
+        aria-invalid={!!invalid || undefined}
         {...props}
         onChange={(e) => onValue?.(e.target.value)}
       />
-      {hint && (
-        <span id={id} className="muted">
-          {hint}
+      {invalid ? (
+        <span id={id} className="field-error" role="alert">
+          {invalid}
         </span>
+      ) : (
+        hint && (
+          <span id={id} className="muted">
+            {hint}
+          </span>
+        )
       )}
     </label>
   )
@@ -404,7 +413,6 @@ export function Form({
   pending,
   error,
   action = 'Save changes',
-  secondary,
   disabled,
   saved,
   discard,
@@ -413,7 +421,6 @@ export function Form({
   pending?: boolean
   error?: Error | null
   action?: string
-  secondary?: boolean
   disabled?: boolean
   saved?: boolean
   discard?: () => void
@@ -442,12 +449,7 @@ export function Form({
           <ErrorNote error={error ?? null} />
         )}
         <Row>
-          <Button
-            type="submit"
-            variant={secondary ? 'outline' : 'primary'}
-            busy={pending}
-            disabled={disabled || !!discard}
-          >
+          <Button type="submit" variant="primary" busy={pending} disabled={disabled || !!discard}>
             {action}
           </Button>
           {saved && (
@@ -469,6 +471,7 @@ export function Modal({
   trigger,
   open,
   onOpenChange,
+  onCloseAutoFocus,
   drawer,
 }: Content & {
   title: string
@@ -476,6 +479,7 @@ export function Modal({
   trigger?: ReactElement
   open?: boolean
   onOpenChange?: (v: boolean) => void
+  onCloseAutoFocus?: (event: Event) => void
   drawer?: boolean
 }) {
   const panel = useRef<HTMLDivElement>(null)
@@ -491,6 +495,7 @@ export function Modal({
         <Dialog.Overlay className={clsx('overlay', { drawer })} />
         <Dialog.Content
           ref={panel}
+          onCloseAutoFocus={onCloseAutoFocus}
           className={clsx('dialog', { drawer })}
           {...(!description ? { 'aria-describedby': undefined } : {})}
         >

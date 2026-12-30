@@ -26,7 +26,6 @@ import {
 import { date, bytes } from './media'
 import { QualityPicker, splitWords, languageName } from './choices'
 
-type Next = { next?: () => void }
 export function Browse({ path, onChoose }: { path: string; onChoose: (path: string) => void }) {
   const [open, set] = useState(false),
     [dir, go] = useState(path),
@@ -97,31 +96,74 @@ export function Browse({ path, onChoose }: { path: string; onChoose: (path: stri
     </Modal>
   )
 }
-type Root = 'films' | 'tv'
-type FolderOptions = Next & { secondary?: boolean }
-function Paths({ d, next, secondary }: { d: Folders } & FolderOptions) {
+export type Root = 'films' | 'tv'
+export function useFolderDraft(d: Folders) {
+  const draft = useSettingsDraft(d, 'PUT folders', {
+    paths: { tv: d.tv?.path ?? '', films: d.films?.path ?? '' },
+    anew: [] as Root[],
+    sure: [] as Root[],
+  })
+  const unread = useAction((k: Root) =>
+    send('POST questions/:id', { go_on: !d[k]?.unread?.go_on }, { id: 'b' + k }),
+  )
+  return { ...draft, unread }
+}
+export function FolderOptions({
+  folder: f,
+  kind: k,
+  draft,
+  odd,
+}: {
+  folder: Folders[Root]
+  kind: Root
+  draft: ReturnType<typeof useFolderDraft>
+  odd?: boolean
+}) {
+  const {
+    value: { anew, sure },
+    change,
+    unread,
+  } = draft
+  return (
+    <>
+      {f?.said && <Notice>{f.said}</Notice>}
+      {f?.unread && (
+        <Notice>
+          {f.unread.said}
+          <Button onClick={() => unread.mutate(k)}>
+            {f.unread.go_on ? 'Pause affected downloads' : 'Download despite unreadable folders'}
+          </Button>
+        </Notice>
+      )}
+      {f && !f.there && (
+        <ChoiceBox
+          label="This disk was replaced. Accept its current contents."
+          checked={anew.includes(k)}
+          onChange={(v) => change({ anew: v ? [...anew, k] : anew.filter((x) => x !== k) })}
+        />
+      )}
+      <Disclosure title="Folder detection" open={odd || undefined}>
+        <ChoiceBox
+          label="Trust this folder type even if detection disagrees"
+          checked={sure.includes(k)}
+          onChange={(v) => change({ sure: v ? [...sure, k] : sure.filter((x) => x !== k) })}
+        />
+      </Disclosure>
+    </>
+  )
+}
+function Paths({ d }: { d: Folders }) {
+  const draft = useFolderDraft(d)
   const {
     value: { paths, anew, sure },
     change,
     save,
-  } = useSettingsDraft(
-    d,
-    'PUT folders',
-    {
-      paths: { tv: d.tv?.path ?? '', films: d.films?.path ?? '' },
-      anew: [] as Root[],
-      sure: [] as Root[],
-    },
-    next,
-  )
-  const unread = useAction((k: Root) =>
-    send('POST questions/:id', { go_on: !d[k]?.unread?.go_on }, { id: 'b' + k }),
-  )
+    unread,
+  } = draft
   const changed = (['tv', 'films'] as const).some((k) => d[k] && paths[k] !== d[k].path)
   return (
     <Form
-      action={next ? 'Save and continue' : 'Save folders'}
-      secondary={secondary}
+      action="Save folders"
       pending={save.isPending}
       saved={save.isSuccess}
       discard={save.discard}
@@ -153,29 +195,7 @@ function Paths({ d, next, secondary }: { d: Folders } & FolderOptions) {
                 </Muted>
               )}
             </Row>
-            {f?.said && <Notice>{f.said}</Notice>}
-            {f?.unread && (
-              <Notice>
-                {f.unread.said}
-                <Button onClick={() => unread.mutate(k)}>
-                  {f.unread.go_on ? 'Pause affected downloads' : 'Download despite unreadable folders'}
-                </Button>
-              </Notice>
-            )}
-            {f && !f.there && (
-              <ChoiceBox
-                label="This disk was replaced. Accept its current contents."
-                checked={anew.includes(k)}
-                onChange={(v) => change({ anew: v ? [...anew, k] : anew.filter((x) => x !== k) })}
-              />
-            )}
-            <Disclosure title="Folder detection">
-              <ChoiceBox
-                label="Trust this folder type even if detection disagrees"
-                checked={sure.includes(k)}
-                onChange={(v) => change({ sure: v ? [...sure, k] : sure.filter((x) => x !== k) })}
-              />
-            </Disclosure>
+            <FolderOptions folder={f} kind={k} draft={draft} />
           </Stack>
         )
       })}
@@ -197,26 +217,48 @@ function Paths({ d, next, secondary }: { d: Folders } & FolderOptions) {
     </Form>
   )
 }
-export function FoldersForm(options: FolderOptions) {
+export function FoldersForm() {
   const q = useRead('folders')
-  return <Data query={q}>{(d) => <Paths d={d} {...options} />}</Data>
+  return <Data query={q}>{(d) => <Paths d={d} />}</Data>
 }
-function QualityFields({ d, next }: { d: Quality } & Next) {
+export function Exclusions({
+  exclude,
+  onChange,
+}: {
+  exclude: Quality['exclude']
+  onChange: (exclude: Quality['exclude']) => void
+}) {
+  return (
+    <>
+      {(
+        [
+          ['full_disc', 'Full discs'],
+          ['remux', 'Remuxes'],
+          ['three_d', '3D releases'],
+        ] as const
+      ).map(([k, label]) => (
+        <Toggle
+          key={k}
+          label={label}
+          checked={exclude[k]}
+          onChange={(v) => onChange({ ...exclude, [k]: v })}
+        />
+      ))}
+    </>
+  )
+}
+
+function QualityFields({ d }: { d: Quality }) {
   const {
     value: { tv, films, exclude, resume },
     change,
     save,
-  } = useSettingsDraft(
-    d,
-    'PUT quality',
-    {
-      tv: d.tv,
-      films: d.films,
-      exclude: d.exclude,
-      resume: false,
-    },
-    next,
-  )
+  } = useSettingsDraft(d, 'PUT quality', {
+    tv: d.tv,
+    films: d.films,
+    exclude: d.exclude,
+    resume: false,
+  })
   const held = d.holds.shows + d.holds.films
   return (
     <Form
@@ -224,26 +266,13 @@ function QualityFields({ d, next }: { d: Quality } & Next) {
       error={save.error}
       saved={save.isSuccess}
       discard={save.discard}
-      action={next ? 'Save and continue' : 'Save quality'}
+      action="Save quality"
       submit={() => save.mutate({ tv, films, exclude, resume_scores: resume ? held : 0 })}
     >
       <QualityPicker label="Film" value={films} onChange={(films) => change({ films })} choices={d.choices} />
       <QualityPicker label="TV episode" value={tv} onChange={(tv) => change({ tv })} choices={d.choices} />
       <Section title="Exclude releases">
-        {(
-          [
-            ['full_disc', 'Full discs'],
-            ['remux', 'Remuxes'],
-            ['three_d', '3D releases'],
-          ] as const
-        ).map(([k, label]) => (
-          <Toggle
-            key={k}
-            label={label}
-            checked={exclude[k]}
-            onChange={(v) => change({ exclude: { ...exclude, [k]: v } })}
-          />
-        ))}
+        <Exclusions exclude={exclude} onChange={(exclude) => change({ exclude })} />
       </Section>
       {held > 0 && (
         <ChoiceBox
@@ -256,16 +285,43 @@ function QualityFields({ d, next }: { d: Quality } & Next) {
     </Form>
   )
 }
-export function QualityForm({ next }: Next) {
+export function QualityForm() {
   const q = useRead('quality')
-  return <Data query={q}>{(d) => <QualityFields d={d} next={next} />}</Data>
+  return <Data query={q}>{(d) => <QualityFields d={d} />}</Data>
 }
-function LanguageFields({ d, next }: { d: Languages } & Next) {
+export function CaptionOptions({ value, onChange }: { value: Languages; onChange: (v: Languages) => void }) {
+  return (
+    <>
+      <Select
+        label="Captions for deaf and hard of hearing viewers"
+        value={value.sdh}
+        onValue={(sdh) => onChange({ ...value, sdh })}
+        options={[
+          ['either', 'No preference'],
+          ['rather', 'Prefer SDH'],
+          ['never', 'Exclude SDH'],
+        ]}
+      />
+      <Toggle
+        label="Include foreign dialogue subtitles"
+        checked={value.foreign}
+        onChange={(foreign) => onChange({ ...value, foreign })}
+      />
+      <Toggle
+        label="Only fetch subtitles for new videos"
+        checked={value.only_new}
+        onChange={(only_new) => onChange({ ...value, only_new })}
+      />
+    </>
+  )
+}
+
+function LanguageFields({ d }: { d: Languages }) {
   const {
     value: { input, value },
     change,
     save,
-  } = useSettingsDraft(d, 'PUT languages', { input: d.subtitles.join(', '), value: d }, next)
+  } = useSettingsDraft(d, 'PUT languages', { input: d.subtitles.join(', '), value: d })
   const words = useDebounced(input),
     codes = splitWords(words)
   const outlook = useRead(
@@ -275,7 +331,7 @@ function LanguageFields({ d, next }: { d: Languages } & Next) {
   )
   return (
     <Form
-      action={next ? 'Finish setup' : 'Save languages'}
+      action="Save languages"
       pending={save.isPending}
       error={save.error}
       saved={save.isSuccess}
@@ -295,34 +351,15 @@ function LanguageFields({ d, next }: { d: Languages } & Next) {
         value={value.sound ?? ''}
         onValue={(sound) => change({ value: { ...value, sound: sound || null } })}
       />
-      <Select
-        label="Captions for deaf and hard of hearing viewers"
-        value={value.sdh}
-        onValue={(sdh) => change({ value: { ...value, sdh } })}
-        options={[
-          ['either', 'No preference'],
-          ['rather', 'Prefer SDH'],
-          ['never', 'Exclude SDH'],
-        ]}
-      />
-      <Toggle
-        label="Include foreign dialogue subtitles"
-        checked={value.foreign}
-        onChange={(foreign) => change({ value: { ...value, foreign } })}
-      />
-      <Toggle
-        label="Only fetch subtitles for new videos"
-        checked={value.only_new}
-        onChange={(only_new) => change({ value: { ...value, only_new } })}
-      />
+      <CaptionOptions value={value} onChange={(value) => change({ value })} />
       {!value.only_new && outlook.data?.said && <Muted>{outlook.data.said}</Muted>}
       <ErrorNote error={outlook.error} />
     </Form>
   )
 }
-export function LanguageForm({ next }: Next) {
+export function LanguageForm() {
   const q = useRead('languages')
-  return <Data query={q}>{(d) => <LanguageFields d={d} next={next} />}</Data>
+  return <Data query={q}>{(d) => <LanguageFields d={d} />}</Data>
 }
 export function AdvancedForm({ d }: { d: Advanced }) {
   const {

@@ -2,17 +2,17 @@
 
 Each step still works without connecting an app. An import takes a snapshot. Later changes in Sonarr, Radarr or Prowlarr do not sync. Arrtery uses its own connections after setup.
 
-At **Library folders**, open **Import from Sonarr, Radarr or Prowlarr**. Choose a source and enter its server address with the port and any reverse proxy path. **Find server** can suggest addresses. Check the address before entering the source API key from Settings → General. Choose **Read preview**. Repeat for each app you want to include.
+At **Library folders**, select **Import** and choose Sonarr, Radarr or Prowlarr. Arrtery looks for the app when you select it. Check the server address, including the port and any reverse proxy path. Enter the source API key from Settings → General. For activity or blocked releases, open **More to preview** before choosing **Read preview**.
 
-The server uses read-only calls for previews. Each preview belongs to the browser session for one hour. Reloading the tab restores selections while the preview is available. Re-enter custom connection details. Restarting the server loses the preview. **Discard** removes a preview.
+Previews are read-only and belong to your signed-in session for one hour. Reloading the tab restores your selections while the previews are available. Re-enter custom connection details. Restarting the server loses the previews. **Discard** removes a preview.
 
 ## Reviewing the import
 
-1. Select the original folder and enter its path on this machine under **Local folder**. Choose whether to import monitoring, upcoming releases and assigned resolutions. Choose **Skip library** to omit titles and tracking.
-2. Open a title to review its seasons, exceptions, missing releases and quality restrictions. Partial shows come first. For a long list, use **Filter titles** or show only titles with missing releases. Review the skipped items grouped by reason.
-3. Select each site or downloader you want. Check the account, credentials and finished folder. Enter a replacement credential for a masked key or a changed address.
-4. Select each notification destination you want. Review its events and any missing settings.
-5. Use **Preview another app** to add more sources. Turn on dry run, choose **Apply import** and confirm. This saves the approved choices together. Check the folders before continuing setup.
+1. For Sonarr or Radarr, check **Importing** and **Not importing**. Choose **Edit selection** to check the original folder and its path on the arrtery server under **Local folder**. Choose **Skip library** to bring over settings alone.
+2. Select the downloaders, notifications and other settings you want. In Prowlarr, choose each search site to include. Enter a replacement credential for a masked key or a changed address. Choose **Keep selection**. Repeat for any other apps.
+3. Continue from **Library folders** to save the local paths. **Continue in dry run** also turns on dry run. You can check the selected sites and downloaders in their own steps. **Search sites** also lets you start a Prowlarr import.
+4. At **Video quality**, review any rules that cannot transfer. If you’re importing monitored titles, **Tracking** follows **Subtitles**. Open **Review titles** to check seasons, exceptions and older gaps. Partial shows come first. Use **Filter titles** on a long list or show only titles with missing releases.
+5. At **Review setup**, open **Import details** to check or change selections. With dry run on, choose **Apply import** and confirm to save all selected apps together. Check the result before choosing **Finish setup**. Finishing permanently closes imports.
 
 ## What carries over
 
@@ -28,7 +28,7 @@ The server uses read-only calls for previews. Each preview belongs to the browse
 
 ## Activity history
 
-Select **Preview activity history** before reading Sonarr or Radarr. Expand the event count to review dates and skipped records, then choose **Import activity from all folders** to include those events. To bring across only history, choose **Skip library** and leave connections unchecked. If a page fails or the source changes during the preview, retry the preview or continue without history.
+Select **Preview activity history** under **More to preview** before reading Sonarr or Radarr. In **Edit selection → Activity history**, expand the event count to review dates and skipped records, then choose **Import activity from all folders** to include those events. To bring across only history, choose **Skip library** and leave connections unchecked. If a page fails or the source changes during the preview, retry the preview or continue without history.
 
 Arrtery reads up to the latest 5,000 records per app. Supported events include grabs, imports, download failures, ignored downloads, file deletions and renames. Unknown events, missing or invalid dates, future dates and unusable event IDs are skipped. History is labelled by source in **Activity**. It never starts a download, changes monitoring, adds an incident or sends an alert. Playback stays in **Watch history**.
 
@@ -36,7 +36,7 @@ Events link to matching library titles by catalogue ID. Missing, removed or conf
 
 ## File names
 
-Open **Preview file names and differences**. Check each proposed path and the list of supported choices. Select **Import TV naming** or **Import film naming** to use those choices for new downloads across the corresponding library, even if you skip the titles. Both options start off. Each library keeps any saved naming settings. You can edit [file names](file-names.md) after setup.
+Open **Edit selection → File names → Preview file names and differences**. Check each proposed path and the list of supported choices. Select **Import TV naming** or **Import film naming** to use those choices for new downloads across the corresponding library, even if you skip the titles. Both options start off. Each library keeps any saved naming settings. You can edit [file names](file-names.md) after setup.
 
 The preview still reads the library before you choose what to apply. The limits are 20,000 titles and 250,000 episodes per app. Naming adds one read of `GET /api/v3/config/naming` per app, limited to 64 KiB and 1,024 bytes per format. A missing or unusable format leaves that part at the arrtery default. A failed read leaves the rest of the import available. The preview never displays the source format text.
 
@@ -47,7 +47,7 @@ The preview still reads the library before you choose what to apply. The limits 
 
 ## Removed videos
 
-In a library preview, select **Save … days for removed videos** to copy the period to TV shows from Sonarr or films from Radarr. This choice starts unchecked. Verify the local folder under **Library folders** and check the path shown. To set the path first, choose **Save and continue** below the preview, then **Back**. Changing the folder clears the selection. A saved local policy takes precedence. Review the two separate actions later in **Settings → Removed videos**. [Recovery and limits](folders.md#removed-videos).
+In **Edit selection**, select **Save … days for removed videos** to copy the period to TV shows from Sonarr or films from Radarr. This choice starts unchecked. Check **Local folder** first. Changing the folder clears the selection. A saved local policy takes precedence. Review the two separate actions later in **Settings → Removed videos**. [Recovery and limits](folders.md#removed-videos).
 
 The [Sonarr API](https://raw.githubusercontent.com/Sonarr/Sonarr/develop/src/Sonarr.Api.V3/openapi.json) and [Radarr API](https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json) each expose `GET /api/v3/config/mediamanagement`. One optional read per preview (up to 64 KiB) checks that `recycleBin` is configured and `recycleBinCleanupDays` is a whole number from 1 to 3650. The [Sonarr settings](https://wiki.servarr.com/sonarr/settings) and [Radarr settings](https://wiki.servarr.com/radarr/settings) describe their own bins. Arrtery treats zero as unspecified. Missing, duplicate, invalid or unavailable values leave the choice unavailable. Other imports can still proceed.
 
@@ -55,7 +55,7 @@ Arrtery never uses the source bin path to access files, returns it to the browse
 
 ## Blocked releases
 
-Turn on **Preview blocked releases** before reading Sonarr or Radarr. Under **Blocked releases**, filter the selected folder by title, release, site or reason. Choose individual entries or **Select this page** for up to 25 at a time. All start unchecked. Changing folders clears the selection. Applying the import skips blocks for conflicting or skipped titles. No block creates a request, a failure or a retry.
+Turn on **Preview blocked releases** under **More to preview** before reading Sonarr or Radarr. In **Edit selection → Blocked releases**, filter the selected folder by title, release, site or reason. Choose individual entries or **Select this page** for up to 25 at a time. All start unchecked. Changing folders clears the selection. Applying the import skips blocks for conflicting or skipped titles. No block creates a request, a failure or a retry.
 
 These apps supply a release name without a verified fingerprint. A selected name blocks **every upload with that exact name and download method for this title**, including other sites. Torrent files and magnets count together. Leave a name unchecked if another upload might reuse it. A season pack affects only that release.
 
@@ -65,7 +65,7 @@ The read is limited to 5,000 entries per app, 100 pages of up to 100 entries, 8 
 
 ## Custom format scores
 
-arrtery cannot use custom scores to block or rank releases. Under **Review quality rules**, open **Rules that won’t transfer** to see the scores. **Allow downloads without these rules** drops unmatched rules for that group while retaining its allowed resolutions. You can also change one title at a time. Confirm the number of titles to keep paused before applying. Dry run skips download decisions for paused titles.
+arrtery cannot use custom scores to block or rank releases. In **Video quality**, open the imported profile to see the scores under **Rules that won’t transfer**. **Allow downloads without these rules** drops unmatched rules for that group while retaining its allowed resolutions. You can also change one title at a time. Confirm the number of titles to keep paused before applying. Dry run skips download decisions for paused titles.
 
 During setup or in **Settings → Quality**, you can exclude full discs, remuxes or 3D releases by name. Unlabelled copies can slip through. Saving exclusions alone keeps all pauses. The option to permanently resume titles paused for scores preserves imported resolutions. Review titles with other restrictions individually.
 

@@ -1,23 +1,9 @@
 import { ReviewDialog } from './reviews'
 import { useLocation } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { LogOut } from '../design/icons'
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  Data,
-  DesignProvider,
-  Loading,
-  ErrorNote,
-  Field,
-  Form,
-  Notice,
-  Panel,
-  Section,
-  Stack,
-  Button,
-} from '../design'
+import { Data, DesignProvider, Loading, ErrorNote, Field, Form, Notice, Panel, Section } from '../design'
 import { Frame, Welcome } from '../design/layout'
-import { FirstLaunch } from '../design/intro'
 import { useRead, useWrite, useEvents } from '../api/client'
 import type { ServerState } from '../api/schema'
 import { SearchTitles } from './media'
@@ -26,18 +12,17 @@ import { clearImports } from './import-storage'
 
 const Setup = lazy(() => import('./setup').then(({ Setup }) => ({ default: Setup })))
 
-function Login({ create }: { create: boolean }) {
-  const login = useWrite(create ? 'POST setup/owner' : 'POST session')
+function Login() {
+  const login = useWrite('POST session')
   const [name, setName] = useState(''),
     [password, setPassword] = useState('')
   return (
     <Welcome>
-      {create && <FirstLaunch />}
       <Panel>
-        <Section title={create ? 'Create owner account' : 'Sign in'}>
+        <Section title="Sign in">
           <Form
             submit={() => login.mutate({ name, password })}
-            action={create ? 'Create account' : 'Sign in'}
+            action="Sign in"
             error={login.error}
             pending={login.isPending}
           >
@@ -46,9 +31,7 @@ function Login({ create }: { create: boolean }) {
               label="Password"
               type="password"
               required
-              minLength={create ? 8 : undefined}
-              autoComplete={create ? 'new-password' : 'current-password'}
-              hint={create ? 'Use at least 8 characters.' : undefined}
+              autoComplete="current-password"
               onValue={setPassword}
             />
           </Form>
@@ -114,7 +97,7 @@ export function Gate({ children }: { children: ReactNode }) {
         {query.data?.signed_in && <ReviewDialog />}
         <Data query={query}>
           {(state) => {
-            if (!state.signed_in) return <Login create={state.setup === 'owner'} />
+            if (!state.signed_in && state.setup !== 'owner') return <Login />
             if (catalogue && state.setup === 'done') return children
             const content = (
               <>
@@ -129,17 +112,9 @@ export function Gate({ children }: { children: ReactNode }) {
                 {content}
               </Shell>
             ) : (
-              <Welcome wide>
-                <Stack>
-                  <Suspense fallback={<Loading />}>
-                    <Setup state={state} />
-                  </Suspense>
-                  <Button variant="ghost" onClick={() => logout.mutate(undefined)}>
-                    <LogOut />
-                    Sign out
-                  </Button>
-                </Stack>
-              </Welcome>
+              <Suspense fallback={<Loading />}>
+                <Setup state={state} logout={() => logout.mutate(undefined)} logoutError={logout.error} />
+              </Suspense>
             )
           }}
         </Data>
