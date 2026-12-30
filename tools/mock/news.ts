@@ -410,7 +410,6 @@ export class Conversation {
     // For whoever looks at what was asked. Of a post only the first article in each conversation: there are thousands.
     this.mock.remember({
       service: this.server.key,
-      tls: this.line instanceof tls.TLSSocket,
       host: '',
       method: line.split(' ')[0].toUpperCase(),
       path: line.toUpperCase().startsWith('AUTHINFO PASS') ? '' : partition(line, ' ')[2],
