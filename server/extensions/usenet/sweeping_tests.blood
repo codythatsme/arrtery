@@ -75,7 +75,11 @@ test "files of which nobody needs more than the first piece are not kept open, s
 }
 
 /// Where a disk was taken away there is an empty folder. Whoever deletes something in it hears that it is not there, and that is fine.
-layer Emptied(disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>): arrtery.Workspace needs { arrtery.Workspace } {
+layer Emptied(disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, missing: std.sync.Shared<std.sync.Latch>): arrtery.Workspace needs { arrtery.Workspace } {
+    fn room(shelf: arrtery.WorkArea) -> arrtery.DiskSpace fails { arrtery.Problem } {
+        errdefer if shelf == .Work { std.sync.Shared.with(missing) { flag => flag.count_down() } }
+        arrtery.Workspace.room(shelf)?
+    }
     fn remove(at: arrtery.WorkPath) -> () fails { arrtery.Problem } { if !(std.sync.Shared.with_mutex(disk) { mut d => d.away == .Some(at.shelf) }) { arrtery.Workspace.remove(at)? } }
     ..
 }
@@ -102,9 +106,11 @@ test "what could not go goes in the next life, not before the disk is there, and
             // Somebody lets go of it, and the disk is not there when arrtery begins again.
             has_open(disk, [])
             std.sync.Shared.with_mutex(disk) { mut d => { d.away = .Some(.Work) } }
-            provide { Emptied(disk) } { provide { Usenet(of_k1(), "/work") } { scope {
+            let missing = std.sync.Shared.new(std.sync.Latch.new(1))
+            defer std.sync.Shared.release(move missing)
+            provide { Emptied(disk, missing) } { provide { Usenet(of_k1(), "/work") } { scope {
                 let work = fork { arrtery.Downloader.work() }
-                std.sys.Clock.sleep(std.time.millis(20_000))
+                assert std.sync.Shared.with(missing, { flag => flag.wait_timeout(std.time.seconds(5)) })
                 seen.push(left_on_disk(disk))
                 std.sync.Shared.with_mutex(disk) { mut d => { d.away = .None } }
                 seen.push(until_left(disk, theirs))

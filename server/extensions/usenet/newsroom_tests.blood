@@ -18,6 +18,7 @@ struct Newsroom {
     most: u64 = 0
     refuses: Option<str> = .None                      // what "BODY" is answered with instead. "": it hangs up without a word
     after: u64 = 0                                    // when so many articles were handed out
+    recovers_at: u64 = 0                              // when the server stops refusing articles, by its own clock
     stat: Option<str> = .None                         // and the same for "STAT"
     odd: Vec<(str, str)> = []                         // articles that are answered like that, and what is said
     held: Vec<(str, i64)> = []                        // articles that take so many ms more
@@ -135,7 +136,15 @@ layer News(room: std.sync.Shared<std.sync.Mutex<Newsroom>>): arrtery.Tcp needs {
         arrtery.TcpSocket { n }
     }
     fn send(w: arrtery.TcpSocket, bytes: [u8], wait_ms: u64) -> () fails { arrtery.Problem } {
-        let heard = std.sync.Shared.with_mutex(room) { mut r => r.hear(w.n, std.text.from_utf8_lossy(bytes)) }
+        let now = std.sys.Clock.now()
+        let heard = std.sync.Shared.with_mutex(room) { mut r => {
+            if r.recovers_at != 0 && now >= r.recovers_at {
+                r.refuses = .None
+                r.odd = []
+                r.recovers_at = 0
+            }
+            r.hear(w.n, std.text.from_utf8_lossy(bytes))
+        } }
         if !heard { fail arrtery.Problem { cause: .Offline, said: "It hung up." } }
     }
     fn receive(w: arrtery.TcpSocket, mut into: [u8], wait_ms: u64) -> u64 fails { arrtery.Problem } {
@@ -592,15 +601,9 @@ test "what a server refused before is fetched as soon as it is well again" {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { refuses: .Some("503 Timeout, try again\r\n"), after: 40, takes_ms: 5 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let bytes = film(300_000, 1)
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
-        let said = scope {
-            let doctor = fork {
-                std.sys.Clock.sleep(std.time.millis(12_000))
-                std.sync.Shared.with_mutex(room) { mut r => { r.refuses = .None } }
-            }
-            let said = a_life(servers([("connections", "8")]), room, disk, "k1-1", body, 6_000)
-            doctor.join_ok()
-            said
-        }
+        let until = std.sys.Clock.now() + 12_000_000_000
+        std.sync.Shared.with_mutex(room) { mut r => { r.recovers_at = until } }
+        let said = a_life(servers([("connections", "8")]), room, disk, "k1-1", body, 6_000)
         let o = outcome(room, disk, said)
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
@@ -637,12 +640,10 @@ test "a server that refuses one post for five minutes and hands out another mean
             for k in 0..30u64 { r.odd.push(("p.0.$k@news.example", "503 Timeout, try again\r\n")) }
             (one, r.upload("q", [("slow.thunder.mkv", other.clone())], 3_000, OLD))
         } }
+        let until = std.sys.Clock.now() + 300_000_000_000
+        std.sync.Shared.with_mutex(room) { mut r => { r.recovers_at = until } }
         let said: str = provide { News(room) } { provide { arrtery.Workspace.Mock(disk) } { provide { Usenet(servers([]), "/work") } { scope {
             let work = fork { arrtery.Downloader.work() }
-            let doctor = fork {
-                std.sys.Clock.sleep(std.time.millis(300_000))
-                std.sync.Shared.with_mutex(room) { mut r => { r.odd = [] } }
-            }
             let r: str = try {
                 arrtery.Downloader.put(download_for("k1-1", one))?
                 arrtery.Downloader.put(download_for("k1-2", two))?
@@ -651,7 +652,6 @@ test "a server that refuses one post for five minutes and hands out another mean
                 arrtery.Problem { cause, said, .. } => "problem $cause: $said"
                 arrtery.Fault { fault_kind, said } => "fault $fault_kind: $said"
             }
-            doctor.join_ok()
             std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
             r
         } } } }

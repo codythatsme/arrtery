@@ -216,7 +216,12 @@ function versions(hello: Buffer) {
   }
 }
 const ports: Record<string, number> = { good: 0, old: 0, elsewhere: 0, stranger: 0 }
+let remaining = 0
+function connected() {
+  if (remaining > 0 && --remaining === 0) process.stdout.write('!')
+}
 async function open(name: string, site: net.Server) {
+  if (name === 'plain' || name === 'mute') site.on('connection', connected)
   site.listen(0, '127.0.0.1')
   await once(site, 'listening')
   ports[name] = (site.address() as net.AddressInfo).port
@@ -272,5 +277,7 @@ await open(
 const shut = net.connect(ports.mute, '127.0.0.1')
 await once(shut, 'connect')
 ports.shut = shut.localPort!
+// Start counting after the reserved connection. Only the two load tests ask for a signal.
+remaining = Number(process.argv.find((arg) => arg.startsWith('--connections='))?.split('=')[1] ?? 0)
 console.log(JSON.stringify({ ...ports, trust, print: fingerprint }))
 process.stdin.resume().on('end', () => process.exit(0))

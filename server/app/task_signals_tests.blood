@@ -1,22 +1,26 @@
 namespace app
 
 /// Goes on until it is told to stop, and counts how often it was woken.
-fn count_calls(who: str) -> u64 needs { TaskSignals } {
+fn count_calls(who: str, heard: std.sync.Latch) -> u64 needs { TaskSignals } {
     let n: u64 = 0
-    while TaskSignals.rest(who, 60_000) { n += 1 }
+    while TaskSignals.rest(who, 60_000) {
+        n += 1
+        heard.count_down()
+    }
     n
 }
 test "whoever waits is woken by name, and everybody goes when it is over" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { TaskSignals.Kept } {
         let total: u64 = 0
+        let heard = std.sync.Latch.new(20)
         scope {
             let all: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<u64, std.tasks.NoError>>()
             for i in 0u64..40 {
-                let t: std.tasks.Task<u64, std.tasks.NoError> = fork { count_calls("downloader $i") }
+                let t: std.tasks.Task<u64, std.tasks.NoError> = fork { count_calls("downloader $i", heard) }
                 all.push_linear(move t)
             }
             for i in 0u64..20 { TaskSignals.wake("downloader $i") }
-            std.sys.Clock.sleep(std.time.millis(200))
+            assert heard.wait_timeout(std.time.seconds(5))
             assert TaskSignals.open()
             TaskSignals.close()
             for t in move all { total += std.tasks.Task.join_ok<u64>(move t) }

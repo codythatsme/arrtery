@@ -5,10 +5,11 @@ namespace native
 @derive(std.Json) struct Seen { method: str, path: str, body: str, headers: Vec<Line>, visits: u64 }
 @derive(std.Json) struct Line { key: str, value: str }
 
-fn open_site(tls: bool = false) -> (std.sys.IoChild, Ports) needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+fn open_site(tls: bool = false, connections: u64 = 0) -> (std.sys.IoChild, Ports) needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let worker = std.sys.command("node")
     worker.args = ["server/native/site/site.ts"]
     if !tls { worker.args.push("--plain") }
+    if connections > 0 { worker.args.push("--connections=$connections") }
     let child = std.sys.spawn_io(worker, std.sys.SpawnOptions.piped())?
     errdefer child.abort()
     let said = std.bytes.Bytes.with_capacity(1024)
@@ -374,7 +375,7 @@ test "many tasks at once each get their own answer" {
 
 test "slow websites hold up nobody, and are left at once when nobody wants to know any more" {
     provide { std.sys.Host, std.tasks.PoolTasks, C } {
-        let (site, at) = open_site(true)?
+        let (site, at) = open_site(true, 80)?
         defer site.abort()
         provide { Curl(.OnlyThisMachine, at.trust) } {
             let from = std.sys.Clock.now()
@@ -385,7 +386,8 @@ test "slow websites hold up nobody, and are left at once when nobody wants to kn
                     all.push_linear(fork { problem_of(get(at.plain, "slow?seconds=30")) })
                     all.push_linear(fork { problem_of(arrtery.WebRequest { url: "https://localhost:${at.mute}/" }) })
                 }
-                std.sys.Clock.sleep(std.time.millis(700))
+                let ready = std.bytes.Bytes.with_capacity(1)
+                assert (site.read_stdout_within(mut ready, 5_000_000_000) ?? 0) == 1
                 let before = std.sys.Clock.now()
                 let quick = fork { problem_of(get(at.plain, "echo")).said }
                 assert quick.join_ok() == "it worked: 200"
