@@ -11,7 +11,7 @@ arrtery manages a film and TV library on your own machine. It searches Usenet an
 The [installer](install.sh) downloads the server and web app for Linux (x86-64 or ARM64 with systemd) or macOS 15+ (Apple silicon).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
+curl -fsSL https://arrtery.app/install.sh | sh
 ```
 
 Start arrtery as your regular user. If the installer updated your PATH, open a new terminal first.
