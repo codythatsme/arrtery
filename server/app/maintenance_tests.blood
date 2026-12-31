@@ -82,6 +82,24 @@ test "an agent is a list that launchd reads" {
     let plan = plan_install(.Launchd, w)
     assert plan.file == "/Users/me/Library/LaunchAgents/arrtery.plist"
     assert plan.commands[2].argv == ["launchctl", "bootstrap", "gui/1000", "/Users/me/Library/LaunchAgents/arrtery.plist"]
+    let first = agent_commands(w, .Load)
+    assert first.len() == 2 && first[0].argv == ["launchctl", "enable", "gui/1000/arrtery"] && first[1] == plan.commands[2]
+    let again = agent_commands(w, .Start)
+    assert again.len() == 2 && again[1].argv == ["launchctl", "kickstart", "gui/1000/arrtery"]
+}
+
+test "login startup stays local and uses the user's systemd manager" {
+    let .Run { call } = console.parse(["start", "--only-look"])? else { fail std.NotFound {} }
+    let env = std.sys.EnvMap.from([("ARRTERY_ADDRESS", "0.0.0.0"), ("ARRTERY_PORT", "4888")]) ?? std.sys.EnvMap.empty()
+    let f = host_flags(call, env)?
+    assert f.address == .Some("127.0.0.1") && f.port == 4888 && f.only_look
+    let w = ServiceUser { config: "/my config", address: f.address ?? "", dry_run: f.only_look, ..a_ward("/home/me/.local/bin/arrtery", "/my data", f.port) }
+    let p = plan_install(.UserSystemd, w)
+    assert p.file == "/my config/systemd/user/arrtery.service" && p.text.contains("WantedBy=default.target")
+    assert !p.text.contains("User=") && p.text.contains("serve --home \"/my data\" --port 4888 --address \"127.0.0.1\" --only-look")
+    assert p.commands[1].argv == ["systemctl", "--user", "enable", "--now", "arrtery.service"]
+    let remove = plan_remove(.UserSystemd, w)
+    assert remove.file == p.file && remove.commands[0].argv == ["systemctl", "--user", "disable", "--now", "arrtery.service"]
 }
 
 test "only a file of this very version says what it was made from" {

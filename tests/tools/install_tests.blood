@@ -35,7 +35,10 @@ fn an_archive_with(inside: str, text: str) needs { Effects } {
 }
 fn sum_of(path: str) -> str needs { Effects } { std.enc.hex_str(std.crypto.sha256(read(path))) }
 
-fn around_them() -> Vec<(str, str)> needs { Effects } { [("HOME", their_home()), ("PATH", "${folder()}/fakes:/usr/bin:/bin"), ("TMPDIR", folder())] }
+fn around_them() -> Vec<(str, str)> needs { Effects } {
+    [("HOME", their_home()), ("PATH", "${folder()}/fakes:/usr/bin:/bin"), ("TMPDIR", folder()),
+        ("SHELL", "/bin/bash"), ("XDG_CONFIG_HOME", ""), ("XDG_DATA_HOME", ""), ("ZDOTDIR", "")]
+}
 /// Runs the script. Answers all that it said.
 fn script(words: [str], ends: i64) -> str needs { Effects } {
     let all: Vec<str> = ["/bin/sh", "${root()}/install.sh"]
@@ -65,8 +68,7 @@ test "a first time, and then newer ones" { provide { TestEnv.Set } {
     an_archive("0.1.0")
     let first = install(0)
     assert first.contains("arrtery 0.1.0")
-    assert first.contains("${their_link()} --help") && first.contains("${their_link()} serve")
-    assert first.contains("${their_link()} service install")
+    assert first.contains("~/.local/bin/arrtery start") && !first.contains("service install")
     assert arrtery_says() == "arrtery 0.1.0"
     an_archive("0.2.0")
     let said = install(0)
@@ -81,6 +83,33 @@ test "a first time, and then newer ones" { provide { TestEnv.Set } {
     assert arrtery_says() == "arrtery 0.3.0"
     assert versions_there() == ["arrtery-0.2.0-linux-x86_64", "arrtery-0.3.0-linux-x86_64"]
     assert names_in(folder_of(their_link())) == ["arrtery"]
+} }
+
+test "a piped install starts by absolute path and prepares future shells only once" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    an_archive_with("arrtery-0.1.0-linux-x86_64", "#!/bin/sh\necho arrtery 0.1.0\nif [ \"$$1\" = start ]; then echo started; fi\n")
+    let profile = "${their_home()}/.bashrc"
+    write_text(profile, "# keep me")
+    let args = ["--from", "${folder()}/out", "--start"]
+    assert script(args, 0).contains("started")
+    let first = read_text(profile)
+    assert first.starts_with("# keep me\n") && first.contains(".local/bin")
+    assert !install(0).contains("started") && read_text(profile) == first
+    assert run_well(program(["/bin/sh", "-c", ". \"$$HOME/.bashrc\"; command -v arrtery"], around_them())).trim() == their_link()
+    remove(profile)
+    let _ = script(["--from", "${folder()}/out", "--no-modify-path"], 0)
+    assert !exists(profile)
+} }
+
+test "a login service must be removed before uninstalling its executable" { provide { TestEnv.Set } {
+    somebody_who_installs()
+    an_archive("0.1.0")
+    let _ = install(0)
+    let unit = "${their_home()}/.config/systemd/user/arrtery.service"
+    mkdir(folder_of(unit))
+    write_text(unit, "ExecStart=\"${their_link()}\" serve")
+    assert script(["--remove"], 1).contains("${their_link()} service remove")
+    assert exists(their_link())
 } }
 
 test "an archive that is not whole changes nothing" { provide { TestEnv.Set } {
