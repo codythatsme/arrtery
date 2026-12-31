@@ -115,9 +115,9 @@ if (import.meta.main) {
     `arrtery ${about.version}
 
 List commands   ./arrtery --help
-Start it        ./arrtery serve
-Open it         http://localhost:4747, within the first hour, and make it yours
-As a service    ./arrtery service install
+Start at login  ./arrtery start
+Open it         http://localhost:4747 within the first hour to create your account
+Foreground      ./arrtery serve
 Check access    ./arrtery status --json
 Explore         ./arrtery help --search subtitles
 Shell setup     ./arrtery completion bash  (also zsh and fish)
