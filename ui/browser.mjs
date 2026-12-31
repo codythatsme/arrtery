@@ -685,7 +685,7 @@ async function library({ page, loc, goto, button, see, shoot }) {
   assert.equal(await tags.inputValue(), '1')
 }
 
-async function titleSearch({ page, goto, loc, see, button, section, shoot, api }) {
+async function titleSearch({ page, context, base, goto, loc, see, button, section, shoot, api, signIn }) {
   await goto('library')
   await page.keyboard.press('Control+k')
   const dialog = loc('dialog', 'Search')
@@ -805,6 +805,12 @@ async function titleSearch({ page, goto, loc, see, button, section, shoot, api }
   await see('Shorten the title to search catalogues.')
   assert.equal(await add.getAttribute('aria-invalid'), 'true')
   assert.equal(await loc('link', /Salt and Satellites/).count(), 0)
+
+  // Signing out in another tab invalidates state without a local logout or a failed request.
+  await context.request.delete(base + 'api/session', { headers: { 'X-Arrtery': '1' } })
+  await context.request.post(base + 'dev/changed', { data: ['state'] })
+  await signIn()
+  assert.equal(await add.inputValue(), '')
 
   await goto('activity?view=untracked')
   await page.route('**/api/find?*', (route) => route.abort())

@@ -332,12 +332,17 @@ export function useEvents(signedIn: boolean) {
   const client = useQueryClient()
   const [offline, setOffline] = useState(false)
   useEffect(() => {
+    const clearSession = () => client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'state' })
     const end = () => {
-      client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'state' })
+      clearSession()
       void client.invalidateQueries({ queryKey: ['state'] })
     }
     window.addEventListener('signed-out', end)
-    if (!signedIn) return () => window.removeEventListener('signed-out', end)
+    if (!signedIn) {
+      // Another tab can end the session through a state change alone.
+      clearSession()
+      return () => window.removeEventListener('signed-out', end)
+    }
     const source = new EventSource('/api/events')
     let dropped = false
     source.onopen = () => {
