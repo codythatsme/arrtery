@@ -5,7 +5,8 @@ A push to `main` runs [CD](../.github/workflows/cd.yml). The queue covers versio
 1. [The planner](../tools/release.ts) starts at `VERSION` in [web.blood](../server/arrtery/web.blood). Each new commit gets the next patch after the highest stable release tag, or the source version if higher. To start a new minor or major series, raise the source version and its contract examples in the PR.
 2. CI stamps the release binaries in disposable build checkouts. CD tests the landed commit, including browser and update tests, and installs each archive on its target platform. Linux also tests the image, service, emulated processors, proxies and other distributions.
 3. Once every check passes, CD verifies each archive's version, commit, platform and checksum. It tags that commit, stages a draft and downloads the assets again before publishing it as latest. A matching `## X.Y.Z` section in [CHANGELOG.md](../CHANGELOG.md) supplies curated notes. Otherwise GitHub generates notes from merged pull requests.
-4. [The image jobs](../.github/workflows/publish.yml) verify the published archives and run each image natively. The combined manifest is available as `ghcr.io/codythatsme/arrtery:X.Y.Z`, `:X.Y` and `:latest`. The package must be public for anonymous pulls. Its visibility is set once in GitHub Packages.
+4. A fresh Linux runner compares the live installer with the repository copy, installs from the public latest release, starts the login service and checks the local setup page.
+5. [The image jobs](../.github/workflows/publish.yml) verify the published archives and run each image natively. The combined manifest is available as `ghcr.io/codythatsme/arrtery:X.Y.Z`, `:X.Y` and `:latest`. The package must be public for anonymous pulls. Its visibility is set once in GitHub Packages.
 
 ## Recovery
 

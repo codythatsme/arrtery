@@ -84,23 +84,22 @@ jobs:
         run: |
           ./dev setup blood packages
           if [[ "$RUNNER_OS" == macOS || "$SUITE" == build || "$SUITE" == checks ]]; then ./dev setup ui; fi
-      - name: Stamp the release program
-        if: github.event_name == 'push' && matrix.suite == 'program'
+      - name: Verify
         env:
           VERSION: ${{ inputs.version }}
-        run: node tools/release.ts stamp "$VERSION"
-      - name: Verify
         run: |
-          case "$RUNNER_OS-$SUITE" in
-            Linux-program)
-              if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-                mkdir -p out .dev
-                docker run --rm -v "$PWD:/src" node:26.13.1-bookworm-slim sh /src/tools/on_debian_12.sh
-              else
-                ./dev verify program
-              fi ;;
-            macOS-build) ./dev verify extensions build ;;
-            macOS-program) ./dev verify core other program checks ;;
+          # Run contract checks on the source examples. Stamp both programs and the update fixture for CD.
+          if [[ "$GITHUB_EVENT_NAME-$RUNNER_OS-$SUITE" == push-macOS-program ]]; then ./dev verify core other checks; fi
+          if [[ "$GITHUB_EVENT_NAME" == push && ( "$SUITE" == build || "$SUITE" == program ) ]]; then
+            node tools/release.ts stamp "$VERSION"
+          fi
+          case "$GITHUB_EVENT_NAME-$RUNNER_OS-$SUITE" in
+            push-Linux-program)
+              mkdir -p out .dev
+              docker run --rm -v "$PWD:/src" node:26.13.1-bookworm-slim sh /src/tools/on_debian_12.sh ;;
+            push-macOS-program) ./dev verify program ;;
+            *-macOS-program) ./dev verify core other program checks ;;
+            *-macOS-build) ./dev verify extensions build ;;
             *) ./dev verify "$SUITE" ;;
           esac
 
