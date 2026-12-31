@@ -1,10 +1,12 @@
-# When somebody has published a release, its image goes to where Docker finds it. It is made from the very archives of the
-# release, after their checksums and the signature of those were checked, so there is one program and not two.
+# Run in the same serialized CD run as the release. Only these jobs can write packages.
 name: publish
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -12,12 +14,12 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
-  TAG: ${{ github.event.release.tag_name }}
+  VERSION: ${{ inputs.version }}
 
 jobs:
   image:
-    if: ${{ !github.event.release.prerelease }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, kind: linux-x86_64, arch: amd64 }
@@ -28,37 +30,67 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event.release.tag_name }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.13.1'
           package-manager-cache: false
-      - name: Build it from the archive and push it for this processor
+      - name: Verify the published archive
         env:
           GH_TOKEN: ${{ github.token }}
           KIND: ${{ matrix.kind }}
-          ARCH: ${{ matrix.arch }}
         run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha)" = "$GITHUB_SHA"
           mkdir got && cd got
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "arrtery-$KIND.tar.gz" --pattern "SHA256SUMS*"
+          file="arrtery-$KIND.tar.gz"
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$file" --pattern "SHA256SUMS*"
           node ../tools/signature.ts check SHA256SUMS
           sha256sum --check --ignore-missing --strict SHA256SUMS
-          tar -xzf "arrtery-$KIND.tar.gz" && cd ..
+          tar -xzf "$file"
+          jq -e --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg kind "$KIND" \
+            '.version == $version and .commit == $commit and .target == $kind' "arrtery-$VERSION-$KIND/build.json"
+      - name: Build and test each architecture once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker build -t "$IMAGE:${TAG#v}-$ARCH" -f docker/Dockerfile --build-context docker=docker --provenance=false \
-            --build-arg VERSION="${TAG#v}" --build-arg COMMIT="$GITHUB_SHA" got/arrtery-*/
-          docker run --rm "$IMAGE:${TAG#v}-$ARCH" version
-          docker push "$IMAGE:${TAG#v}-$ARCH"
+          image="$IMAGE:$VERSION-$ARCH"
+          if docker pull "$image" 2>pull.log; then
+            test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
+            docker run --rm "$image" version
+          else
+            cat pull.log
+            grep -Eiq 'manifest unknown|not found|name unknown' pull.log
+            docker build -t "$image" -f docker/Dockerfile --build-context docker=docker --provenance=false \
+              --build-arg VERSION="$VERSION" --build-arg COMMIT="$GITHUB_SHA" got/arrtery-*/
+            docker run --rm "$image" version
+            docker push "$image"
+          fi
 
   together:
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: One name for both processors
+      - name: Publish both processors under one immutable version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          version=${TAG#v}
-          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:${version%.*}" -t "$IMAGE:latest" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"
+          version="$IMAGE:$VERSION"
+          if ! docker buildx imagetools inspect "$version" --raw > manifest.json 2>inspect.log; then
+            cat inspect.log
+            grep -Eiq 'manifest unknown|not found|name unknown' inspect.log
+            docker buildx imagetools create -t "$version" "$version-amd64" "$version-arm64"
+            docker buildx imagetools inspect "$version" --raw > manifest.json
+          fi
+          for arch in amd64 arm64; do
+            digest=$(docker buildx imagetools inspect "$version-$arch" --format '{{.Manifest.Digest}}')
+            jq -e --arg arch "$arch" --arg digest "$digest" '
+              (.manifests | length) == 2 and any(.manifests[];
+                .platform.os == "linux" and .platform.architecture == $arch and .digest == $digest)' manifest.json
+          done
+          # A retry of an older run must never move the rolling tags back.
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "v$VERSION" ]]; then
+            docker buildx imagetools create -t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest" "$version"
+          fi

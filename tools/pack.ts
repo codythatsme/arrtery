@@ -13,22 +13,23 @@ export const PROCESSORS = {
   'linux-x86_64': 'any 64-bit Intel or AMD',
   'linux-arm64': 'any 64-bit ARM',
 }
+export const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 export function version() {
   return fs
     .readFileSync(join(root, 'server/arrtery/web.blood'), 'utf8')
     .match(/pub const VERSION: str = "([^"]+)"/)![1]
 }
 const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
-function details() {
+function details(release = version()) {
+  if (!semver.test(release)) throw Error('Invalid release version')
   const changed = git('status', '--porcelain', '--untracked-files=no') ? '+' : ''
   return {
-    version: version(),
+    version: release,
     commit: git('rev-parse', 'HEAD') + changed,
     made: Number(git('log', '-1', '--format=%ct')),
     target: MACHINE,
     processor: PROCESSORS[MACHINE],
     blood: BLOOD,
-    rune: 'unused',
   }
 }
 export type Entry = { name: string; body?: Buffer; executable?: boolean }
@@ -92,11 +93,16 @@ if (import.meta.main) {
   }
   if (!MACHINE) throw Error(`arrtery is not made for ${process.platform} on ${process.arch}`)
   const { values } = parseArgs({
-    options: { out: { type: 'string' }, program: { type: 'string' }, web: { type: 'string' } },
+    options: {
+      'release-version': { type: 'string' },
+      out: { type: 'string' },
+      program: { type: 'string' },
+      web: { type: 'string' },
+    },
   })
   const out = resolve(values.out ?? join(root, 'out')),
     web = values.web ?? join(root, 'out/web'),
-    about = details()
+    about = details(values['release-version'])
   const folder = join(out, `arrtery-${about.version}-${MACHINE}`),
     program = join(folder, 'arrtery')
   fs.rmSync(folder, { force: true, recursive: true })
@@ -127,7 +133,7 @@ https://github.com/${repo}
 `,
   )
   const said = execFileSync(program, ['version'], { encoding: 'utf8', timeout: 30000 })
-  if (!said.includes(about.commit.slice(0, 12)) || !said.split('\n')[0].includes(about.version))
+  if (!said.includes(about.commit.slice(0, 12)) || !said.split('\n')[0].endsWith(' ' + about.version))
     throw Error('it does not know what it was made from:\n' + said)
   const file = `arrtery-${MACHINE}.tar.gz`,
     data = archive(tree(folder, basename(folder)), about.made)
