@@ -19,7 +19,7 @@ When proposing a feature, describe how an agent would discover it, use it and ch
 
 ## One command
 
-To build from source on Linux or macOS 15+ (Apple silicon), install Node.js 22.18+, curl, OpenSSL, unzip, xz and Clang 16+. Linux also needs the libcurl development headers.
+To build from source on Linux or macOS 15+ (Apple silicon), install Node.js 22.18+, curl, OpenSSL, unzip, xz and Clang. The Linux release build uses Clang 22. Linux also needs the libcurl development headers.
 
 ```sh
 git clone https://github.com/codythatsme/arrtery.git

@@ -7,22 +7,32 @@ on:
 permissions:
   contents: read
 
+# Plan and publish one version at a time. Keep queued merges when another push arrives.
+concurrency:
+  group: arrtery-main
+  queue: max
+
 jobs:
   ci:
+    needs: plan
+    if: needs.plan.outputs.version != ''
     uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
 
-  # Freeze the assignment for the entire run, even if another merge publishes newer times.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      version: ${{ steps.plan.outputs.version }}
       suites: ${{ steps.plan.outputs.suites }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
-      - &checkout
+      - &history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -35,6 +45,9 @@ jobs:
           restore-keys: e2e-
       - id: plan
         run: |
+          node tools/schemas.ts --release
+          version=$(node tools/release.ts plan)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p out
           suites=$(node tools/e2e.ts --plan)
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
@@ -55,7 +68,9 @@ jobs:
       ALCHEMY_TELEMETRY_DISABLED: '1'
       BLOOD_NO_VERDICT_CACHE: '1'
     steps:
-      - *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - *node
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -92,13 +107,15 @@ jobs:
           name: program-${{ matrix.os }}
       - name: Unpack the builds from this commit
         env:
+          VERSION: ${{ needs.plan.outputs.version }}
           SHARDS: ${{ needs.plan.outputs.shards }}
         run: |
           tar -xf build.tar
           echo "$SHARDS" > out/shards.json
           if [[ "$SUITE" == release ]]; then
             tar -xf program.tar
-            node tools/pack.ts
+            node tools/pack.ts --release-version "$VERSION"
+            node tools/release.ts stamp "$VERSION"
           fi
         id: unpack
       - run: ./dev verify "$SUITE"
@@ -106,13 +123,26 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' && matrix.suite == 'release' && steps.unpack.outcome == 'success' }}
         env:
           ARRTERY_MACHINE: '1'
+          ARRTERY_EVERYWHERE: '1'
         run: ./dev machine
+      - name: Keep the tested archive
+        if: matrix.suite == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.os }}
+          path: |
+            out/arrtery-*.tar.gz
+            out/arrtery-*.tar.gz.sha256
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Record shard timings
         if: &timed matrix.os == 'ubuntu-24.04' && startsWith(matrix.suite, 'e2e-')
         run: cp ".dev/blood-$SUITE/test-runs/timings.json" "$SUITE.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: *timed
         with:
+          overwrite: true
           name: timings-${{ matrix.suite }}
           path: ${{ matrix.suite }}.json
           if-no-files-found: error
@@ -143,3 +173,36 @@ jobs:
         with:
           path: out/timings
           key: e2e-${{ github.sha }}
+
+  release:
+    needs: [plan, ci, e2e, timings]
+    if: github.repository == 'codythatsme/arrtery' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - *history
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          path: archives
+          merge-multiple: true
+      - name: Publish the tested archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          node tools/schemas.ts --release
+          node tools/release.ts publish "$VERSION"
+
+  # Releases created with GITHUB_TOKEN do not trigger another workflow.
+  docker:
+    needs: [plan, release]
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.plan.outputs.version }}

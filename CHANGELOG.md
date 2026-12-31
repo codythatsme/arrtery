@@ -4,7 +4,7 @@ What is new for whoever uses arrtery, the newest first. Notes for every commit a
 
 Before 1.0 a new middle number may change how something works, and says so here.
 
-## Not released yet
+## 0.1.0
 
 The first version. It
 
