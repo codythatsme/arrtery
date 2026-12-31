@@ -32,55 +32,50 @@ priv fn report() -> Report needs { std.sys.Fs } fails { std.sys.IoError } {
     Report { rows, core, seerr, overseerr, date: data.date.split("T")[0].clone(), cpu: data.cpu, podman: data.podman }
 }
 
-priv fn bar(name: str, value: u64, scale: u64, unit: u64, mut v: web.View<web.Empty>) {
-    let suffix = if unit == MIB { "MiB" } else { "ms" }
-    v.div(class: "bar") { v =>
-        v.p { v =>
-            v.text(name)
-            v.el("strong") { v => v.text("${decimal(value, unit)} ${suffix}") }
+// Percentages and bars use raw readings. Round only the number printed in the table.
+priv fn saving(ours: u64, theirs: u64, label: str, mut v: web.View<web.Empty>) {
+    v.el("th") { v =>
+        v.attr("scope", "col")
+        let scale = std.num.max(1, theirs)
+        let difference = std.num.max(ours, theirs) - std.num.min(ours, theirs)
+        let direction = if ours > theirs { "more" } else { "less" }
+        v.el("strong") { v => v.text("${decimal(100 * difference, scale)}%") }
+        v.text(" ${direction} ${label}")
+    }
+}
+
+priv fn value(reading: u64, scale: u64, unit: u64, mut v: web.View<web.Empty>) {
+    let suffix = if unit == MIB { "MiB" } else { "ms/min" }
+    v.el("td") { v =>
+        v.text("${decimal(reading, unit)} ${suffix}")
+        v.el("i", decorative: true) { v =>
+            v.attr("style", "width:${decimal(100 * reading, std.num.max(1, scale))}%")
         }
-        // Raw byte counts can exceed the browser's maximum SVG length.
-        v.el("svg", decorative: true) { v =>
-            v.attr("viewBox", "0 0 10000 1")
-            v.attr("preserveAspectRatio", "none")
-            v.el("rect") { v =>
-                v.attr("width", "${(value * 10000 + scale / 2) / scale}")
-                v.attr("height", "1")
+    }
+}
+
+priv fn comparison(id: str, label: str, ours: Usage, theirs: Usage, mut v: web.View<web.Empty>) {
+    let title = "Idle usage with ${label}"
+    v.el("table", class: "plots", label: title) { v =>
+        v.attr("data-app", id)
+        v.el("thead") { v =>
+            v.el("tr") { v =>
+                v.el("th") { v => v.span(class: "sr") { v => v.text("Apps") } }
+                saving(ours.bytes, theirs.bytes, "memory", mut v)
+                saving(ours.micros, theirs.micros, "CPU time", mut v)
             }
         }
-    }
-}
-
-priv fn chart(name: str, mine: u64, theirs: u64, unit: u64, mut v: web.View<web.Empty>) {
-    let scale = std.num.max(1, std.num.max(mine, theirs))
-    v.div(class: "chart") { v =>
-        v.h3 { v => v.text(if unit == MIB { "Anonymous memory" } else { "CPU time per minute" }) }
-        bar("arrtery", mine, scale, unit, mut v)
-        bar(name, theirs, scale, unit, mut v)
-    }
-}
-
-priv fn comparison(id: str, label: str, ours: Usage, other: Usage, mut v: web.View<web.Empty>) {
-    let core = id == "core"
-    let name = if core { "Four apps" } else { "Six apps" }
-    radio("comparison", id, id == "seerr", mut v)
-    v.label { v =>
-        v.attr("for", id)
-        v.text(label)
-    }
-    v.div(class: "panel") { v =>
-        v.p(class: "tools") { v =>
-            v.text(if core {
-                "Sonarr, Radarr, Prowlarr and Bazarr."
-            } else if id == "seerr" {
-                "Sonarr, Radarr, Prowlarr, Bazarr, Pulsarr and Seerr."
-            } else {
-                "Sonarr, Radarr, Prowlarr, Bazarr, Pulsarr and Overseerr."
-            })
-        }
-        v.div(class: "plots") { v =>
-            chart(name, ours.bytes, other.bytes, MIB, mut v)
-            chart(name, ours.micros, other.micros, MS, mut v)
+        v.el("tbody") { v =>
+            for (name, sample) in [(if id == "core" { "Four apps" } else { "Six apps" }, theirs), ("arrtery", ours)] {
+                v.el("tr") { v =>
+                    v.el("th") { v =>
+                        v.attr("scope", "row")
+                        v.text(name)
+                    }
+                    value(sample.bytes, std.num.max(ours.bytes, theirs.bytes), MIB, mut v)
+                    value(sample.micros, std.num.max(ours.micros, theirs.micros), MS, mut v)
+                }
+            }
         }
     }
 }
@@ -90,7 +85,7 @@ priv fn breakdown(rows: [Row], mut v: web.View<web.Empty>) {
         v.el("summary") { v => v.text("Results for each app") }
         v.div(class: "table-wrap") { v =>
             v.el("table") { v =>
-                v.el("caption", class: "visually-hidden") { v => v.text("Median idle usage over five runs") }
+                v.el("caption", class: "sr") { v => v.text("Median idle usage over five runs") }
                 v.el("thead") { v =>
                     v.el("tr") { v =>
                         for title in ["App and version", "Memory (MiB)", "CPU (ms/min)"] {
@@ -136,26 +131,14 @@ priv fn method(r: Report, mut v: web.View<web.Empty>) {
 }
 
 priv fn benchmarks(r: Report, mut v: web.View<web.Empty>) {
-    let ours = r.rows[0].result
-    v.section(id: "benchmarks", class: "wrap benchmarks") { v =>
-        v.div(class: "split") { v =>
-            v.div { v =>
-                v.p(class: "eyebrow") { v => v.text("Benchmarks") }
-                v.h2 { v => v.text("A lighter load at idle.") }
-            }
-            v.p(class: "summary") { v =>
-                v.text("Your server stays on between films. We measured what each app used during a quiet minute, with empty libraries and no connected services.")
-            }
+    v.el("dialog", id: "readings", class: "info", label: "Idle benchmarks") { v =>
+        v.attr("closedby", "any")
+        v.div(class: "dialog-bar") { v =>
+            v.h2 { v => v.text("Idle benchmarks") }
+            close_button(mut v)
         }
-        v.el("fieldset", class: "comparison") { v =>
-            v.el("legend", class: "visually-hidden") { v => v.text("Compare arrtery with") }
-            comparison("seerr", "6 apps with Seerr", ours, r.seerr, mut v)
-            comparison("overseerr", "6 with Overseerr", ours, r.overseerr, mut v)
-            comparison("core", "Core 4", ours, r.core, mut v)
-        }
-        v.p(class: "note") { v =>
-            v.text("Median of five offline runs on one Linux host. Anonymous memory excludes file cache and kernel memory. Real libraries need more.")
-        }
+        v.h3 { v => v.text("Sonarr, Radarr, Prowlarr and Bazarr") }
+        comparison("core", "the four core apps", r.rows[0].result, r.core, mut v)
         breakdown(r.rows, mut v)
         method(r, mut v)
     }

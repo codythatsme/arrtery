@@ -79,6 +79,9 @@ async function build() {
   const { zipSync } = await import('fflate')
   const kit = ['README.md', 'measure.ts', 'images.json', 'results.json']
   const files = Object.fromEntries(kit.map(name => [name, readFileSync('benchmarks/' + name)]))
+  const { examples } = await import('./examples.ts')
+  // The JSON is text inside a script element. Escape markup even in the sample catalogue.
+  writeFileSync('target/examples.json', JSON.stringify(examples).replaceAll('<', '\\u003c'))
   writeFileSync('target/benchmark-kit.zip', zipSync(files, { mtime: new Date(1980, 0, 1) }))
   rmSync('target/site', { recursive: true, force: true })
   run('target/render', 'target/site', domain ? 'https://' + domain : '')
