@@ -36,6 +36,13 @@ priv fn overlapping(a: str, b: str) -> bool {
     a == b || (a == "titles" && b.starts_with("title/")) || (b == "titles" && a.starts_with("title/"))
 }
 
+/// This request hasn't checked the revision or consumed a review yet.
+priv fn begin_edit(keys: Vec<str>) needs { Edits } fails { ApiError } {
+    if !Edits.enter(keys) {
+        fail ApiError { status: 409, code: "busy", said: "Another change is in progress. Wait for it to finish, then check the current settings before trying again." }
+    }
+}
+
 pub layer Edits.Kept: Edits {
     let slots: std.sync.Mutex<Decisions> = fresh_decisions()
     defer end_decisions(move slots)
