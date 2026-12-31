@@ -122,7 +122,7 @@ function Home() {
                 detail={'Last ' + count(d.days.length, 'day')}
               />
             </Grid>
-            <Section
+            <Shelf
               title="Recently added"
               actions={
                 <Button asChild variant="link">
@@ -133,19 +133,21 @@ function Home() {
               }
             >
               {d.fresh.length ? (
-                <Shelf>
-                  {d.fresh.map((f) => (
-                    <Cover key={f.title.id + '-' + f.at + '-' + f.label} item={f.title} />
-                  ))}
-                </Shelf>
+                d.fresh.map((f) => (
+                  <Cover
+                    key={f.title.id + '-' + f.at + '-' + f.label}
+                    item={f.title}
+                    extra={f.label && <Muted>{f.label}</Muted>}
+                  />
+                ))
               ) : (
-                <Empty title="Your library is empty">
+                <Empty title="No recent files">
                   <Button asChild>
                     <Link to="/add">Add a title</Link>
                   </Button>
                 </Empty>
               )}
-            </Section>
+            </Shelf>
             <Data query={now}>
               {(n) => (
                 <Section

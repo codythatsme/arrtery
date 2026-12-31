@@ -489,7 +489,7 @@ function Media() {
     <>
       <Grid>
         <div className="sample-shelf">
-          <Shelf>
+          <Shelf title="Posters">
             {subjects.map((subject, i) => (
               <Stack key={subject} gap="sm">
                 <Poster

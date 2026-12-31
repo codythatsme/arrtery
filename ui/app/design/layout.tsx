@@ -1,8 +1,8 @@
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react'
 import tmdb from '../assets/tmdb.svg?url'
 import { Link, useRouter, type LinkProps } from '@tanstack/react-router'
-import { Menu, Search, Sun, Moon, LogOut, Plus } from 'lucide-react'
-import { Brand, Button, IconButton, Modal, Row, Avatar, Stack, Muted, Text } from '.'
+import { ChevronLeft, ChevronRight, Menu, Search, Sun, Moon, LogOut, Plus } from 'lucide-react'
+import { Brand, Button, IconButton, Modal, Row, Avatar, Section, Stack, Muted, Text } from '.'
 import { NavIcon, type NavSymbol } from './navigation'
 
 export const ThemeControl = createContext({ dark: false, toggle: () => {}, pending: true })
@@ -190,8 +190,66 @@ export function Welcome({ children }: { children: ReactNode }) {
     </main>
   )
 }
-export function Shelf({ children }: { children: ReactNode }) {
-  return <div className="shelf">{children}</div>
+export function Shelf({
+  title,
+  actions,
+  children,
+}: {
+  title: string
+  actions?: ReactNode
+  children: ReactNode
+}) {
+  const track = useRef<HTMLDivElement>(null)
+  const [back, setBack] = useState(false)
+  const [ahead, setAhead] = useState(false)
+  useEffect(() => {
+    const el = track.current!
+    function update() {
+      setBack(el.scrollLeft > 1)
+      setAhead(el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    el.addEventListener('scroll', update)
+    return () => {
+      observer.disconnect()
+      el.removeEventListener('scroll', update)
+    }
+  }, [children])
+  function move(direction: number) {
+    const el = track.current!
+    el.scrollBy({ left: direction * el.clientWidth })
+  }
+  return (
+    <Section
+      title={title}
+      actions={
+        <Row>
+          {(back || ahead) && (
+            <div className="shelf-controls">
+              <IconButton
+                label="Previous titles"
+                icon={ChevronLeft}
+                aria-disabled={!back}
+                onClick={() => back && move(-1)}
+              />
+              <IconButton
+                label="Next titles"
+                icon={ChevronRight}
+                aria-disabled={!ahead}
+                onClick={() => ahead && move(1)}
+              />
+            </div>
+          )}
+          {actions}
+        </Row>
+      }
+    >
+      <div className="shelf" ref={track}>
+        {children}
+      </div>
+    </Section>
+  )
 }
 export function CoverTitle({ children }: { children: ReactNode }) {
   return <span className="cover-title">{children}</span>
