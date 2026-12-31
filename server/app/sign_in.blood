@@ -94,11 +94,11 @@ priv fn live_session(id: i64, now: u64) -> Option<store.Credential> needs { nati
 }
 
 priv fn by_session(token: str, secure: bool) -> Option<Caller> needs { digest.C, native.Db, Now } fails { native.DbError } {
-    let .Some((id, secret)) = read_token(token, ".") else { return .None }
-    defer std.text.zeroize(mut secret)
+    let .Some((id, mark)) = read_token(token, ".") else { return .None }
+    defer mark.zeroize()
     let now = Now.seconds()
     let .Some(s) = live_session(id, now)? else { return .None }
-    if !digest.equal(s.mark, mark_of(secret)) { return .None }
+    if !digest.equal(s.mark, mark) { return .None }
     let cookie = ""
     if now >= s.seen + DAY {
         // Once a day is enough, and no reason to turn anybody away when it cannot be written down.
@@ -112,28 +112,31 @@ priv const KEY_FRONT: str = "arrtery-"
 priv fn by_key(authorization: str) -> Option<Caller> needs { digest.C, native.Db, Now } fails { native.DbError } {
     let bits = authorization.trim().split(" ")
     if bits.len() != 2 || !std.text.eq_ignore_ascii_case(bits[0], "bearer") || !bits[1].starts_with(KEY_FRONT) { return .None }
-    let token = bits[1][KEY_FRONT.len()..].clone()
-    defer std.text.zeroize(mut token)
-    let .Some((id, secret)) = read_token(token, "-") else { return .None }
-    defer std.text.zeroize(mut secret)
+    let token = bits[1][KEY_FRONT.len()..]
+    let .Some((id, mark)) = read_token(token, "-") else { return .None }
+    defer mark.zeroize()
     let .Some(k) = store.key(id)? else { return .None }
-    if !digest.equal(k.mark, mark_of(secret)) { return .None }
+    if !digest.equal(k.mark, mark) { return .None }
     let now = Now.seconds()
     if now >= k.seen + 3_600 { store.key_used(id, now) ?? () }
     .Some(Caller { who: "key $id", session: .None, read_only: k.read_only })
 }
 
 /// "12.x7…": the number finds the row, and the rest has to fit its fingerprint.
-priv fn read_token(token: str, between: str) -> Option<(i64, str)> {
+priv fn read_token(token: view str, between: str) -> Option<(i64, Vec<u8>)> needs { digest.C } {
     let at = token.find(between) catch { std.NotFound { .. } => return .None }
     let id = std.num.parse_i64(token[..at]) ?? { return .None }
-    let secret = token[at + 1..].clone()
+    let secret = token[at + 1..]
     if id < 1 || secret.len() < 40 || secret.len() > 100 { return .None }
-    .Some((id, secret))
+    .Some((id, digest.sha256(secret).to_vec()))
 }
 priv fn mark_of(secret: str) -> Vec<u8> needs { digest.C } { digest.sha256(secret).to_vec() }
 
-priv fn random_text(bytes: u64) -> str needs { std.sys.Random } fails { ApiError } { std.enc.base64_str(random_bytes(bytes)?, .UrlNoPad) }
+priv fn random_text(bytes: u64) -> str needs { std.sys.Random } fails { ApiError } {
+    let random = random_bytes(bytes)?
+    defer random.zeroize()
+    std.enc.base64_str(random, .UrlNoPad)
+}
 priv fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { ApiError } {
     std.sys.Random.bytes(n) catch { _ => fail ApiError { status: 500, code: "broken", said: "This machine gives arrtery no random numbers." } }
 }
@@ -245,6 +248,7 @@ priv fn sign_in_with(req: http.Request, move b: NameAndPassword, cost: HashCost)
     defer std.text.zeroize(mut b.password)
     if b.name.len() > 400 || b.password.len() > 4_000 { fail bad("name", "Too long") }
     let .Some(owner) = store.owner()? else { fail ApiError { status: 409, code: "no_owner", said: "Not set up yet. Reload the page." } }
+    defer std.text.zeroize(mut owner.password)
     let who = LoginClient { name: b.name.trim(), browser: known_browser(req)? }
     if slow_down(who) is .Some(r) { return move r }
     // The password is looked at whatever the name is, so that how long it takes says nothing about either.
@@ -301,6 +305,7 @@ priv fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> ht
     let .Some(session) = caller.session else { fail ApiError { status: 403, code: "not_with_a_key", said: "API keys cannot change the password" } }
     let .Some(owner) = store.owner()? else { fail bad("", "Not set up yet") }
     // Somebody at an open laptop could try as many as they like otherwise.
+    defer std.text.zeroize(mut owner.password)
     let who = LoginClient { name: owner.name.clone(), browser: caller.who.clone() }
     if slow_down(who) is .Some(r) { return move r }
     if b.password.len() > 4_000 || !fits(b.password, owner.password)? {
@@ -351,7 +356,9 @@ priv fn known_browser(req: http.Request) -> str needs { crypto.Crypto, digest.C,
 }
 priv fn known_seal(id: str) -> str needs { crypto.Crypto, native.Db, std.sys.Random } fails { native.DbError, ApiError } {
     let secret = store.setting("known_browsers")? ?? store.set_once("known_browsers", random_text(32)?)?
+    defer std.text.zeroize(mut secret)
     let mac = crypto.hmac.sha256(secret, id) catch { _ => fail provider_error() }
+    defer std.mem.volatile_zero(mut mac)
     std.enc.base64_str(mac, .UrlNoPad)
 }
 

@@ -3,3 +3,19 @@ namespace digest
 test "digest agrees with SHA-256" {
     provide { C } { assert sha256(b"abc") == std.crypto.sha256(b"abc") }
 }
+
+test "a split ZIP authentication tag agrees with an independent HMAC and rejects changes" {
+    provide { C } {
+        // The first ten bytes of HMAC-SHA1("fixture", "partial block").
+        let tag: [u8; 10] = [224, 3, 221, 196, 76, 10, 176, 104, 219, 49]
+        for cut in 0..=13 {
+            let data = b"partial block"
+            let mac = ZipMac.new(b"fixture") ?? fail std.NotFound {}
+            assert mac.update(data[..cut]) && mac.update(data[cut..])
+            assert (move mac).verify(tag)
+        }
+        let wrong = ZipMac.new(b"fixture") ?? fail std.NotFound {}
+        assert wrong.update(b"partial blocks")
+        assert !(move wrong).verify(tag)
+    }
+}

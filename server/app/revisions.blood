@@ -61,7 +61,9 @@ priv fn connection_stamp(data: std.json.Value, records: Vec<store.SavedConnectio
         form.push("${console.count(c, "id")}:${console.text(console.at(c, "list"), "begin")}\n")
     }
     let owner = store.owner()? ?? { return "" }
+    defer std.text.zeroize(mut owner.password)
     let mac = crypto.hmac.sha256(owner.password, form) catch { _ => fail native.DbError { why: .Wrong, said: "Could not authenticate connection settings." } }
+    defer std.mem.volatile_zero(mut mac)
     std.enc.hex_32(mac)
 }
 
