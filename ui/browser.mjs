@@ -147,7 +147,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
     }
     const add = async (title, year) => {
       await goto('add')
-      await fill('Search films', title)
+      await loc('searchbox', 'Search films and shows').fill(title)
       const link = page.getByRole('link').filter({ hasText: title })
       await (year ? link.filter({ hasText: year }) : link).first().click()
       await button('Add to library')
@@ -658,6 +658,31 @@ async function library({ page, loc, goto, button, see, shoot }) {
   await goto('library')
   await toggle.click()
   assert.equal(await sort.inputValue(), '')
+
+  await page.route('**/api/titles?after=*', (route) => route.abort(), { times: 1 })
+  await button('Load more')
+  await see(/Cannot reach arrtery/)
+  await loc('link', /Salt and Satellites/).waitFor()
+  const retry = page.waitForResponse('**/api/titles?after=*')
+  await button('Try again')
+  assert.ok((await retry).ok())
+  await page.getByRole('alert').waitFor({ state: 'hidden' })
+
+  // On Back, wait for the saved tag instead of showing unrelated titles.
+  const tags = loc('combobox', 'Tags')
+  await tags.selectOption({ label: 'Weekend' })
+  await see('1 title · 1 with files')
+  await loc('link', /The Lantern Keepers/).click()
+  await loc('heading', 'The Lantern Keepers').waitFor()
+  await page.clock.fastForward(6 * 60 * 1000)
+  await page.route('**/api/tags', (route) => route.abort(), { times: 1 })
+  await page.goBack()
+  await see(/Couldn’t load tags/)
+  assert.equal(await loc('link', /Salt and Satellites/).count(), 0)
+  assert.ok(await loc('button', 'Clear filters').isEnabled())
+  await button('Retry tags')
+  await see('1 title · 1 with files')
+  assert.equal(await tags.inputValue(), '1')
 }
 
 async function titleSearch({ page, goto, loc, see, button, section, shoot, api }) {
@@ -702,7 +727,7 @@ async function titleSearch({ page, goto, loc, see, button, section, shoot, api }
   await loc('button', 'Show more library matches', dialog).press('Enter')
   await dialog.getByRole('link').nth(6).and(page.locator(':focus')).waitFor()
   await button('Load more', dialog)
-  await dialog.getByText(/Library search failed/).waitFor()
+  await dialog.getByText(/Cannot reach arrtery/).waitFor()
   await button('Try again', dialog)
   await dialog.getByText('8 results loaded').waitFor()
   assert.equal(attempts, 2)
@@ -954,7 +979,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await page.reload()
   await loc('button', 'Use light theme').waitFor()
   await page.keyboard.press('Control+k')
-  await fill('Search films', 'moth')
+  await loc('searchbox', 'Search films and shows').fill('moth')
   await loc('link', /Moth Department/).click()
   await see('Add to library')
   // The search finished before its first reply arrived. No more change events will follow.

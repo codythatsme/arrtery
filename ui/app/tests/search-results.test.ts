@@ -22,6 +22,13 @@ test('search shows each library title once, including matches outside the local 
   assert.deepEqual(catalogue, [])
 })
 
+test('overlapping pages keep one library row with the latest status', () => {
+  const card = titles[0]!
+  const updated = { ...card, status: 'here' as const }
+  const { library } = groupResults([card, titles[1]!, updated], [])
+  assert.deepEqual(library, [updated, titles[1]])
+})
+
 test('identical title and year do not merge releases with different catalogue IDs', () => {
   const existing = titles[0]!
   const film = { ...found[0]!, title: existing.title, kind: existing.kind, year: existing.year }

@@ -251,7 +251,7 @@ export function Data<T>({
   query,
   children,
 }: {
-  query: { data: T | undefined; error: Error | null; refetch: () => unknown }
+  query: { data: T | undefined; error: Error | null; refetch: () => unknown; isFetchNextPageError?: boolean }
   children: (data: T) => ReactNode
 }) {
   if (query.data === undefined)
@@ -264,7 +264,7 @@ export function Data<T>({
     )
   return (
     <>
-      <ErrorNote error={query.error} />
+      {!query.isFetchNextPageError && <ErrorNote error={query.error} />}
       {children(query.data)}
     </>
   )
@@ -744,17 +744,20 @@ export function More({
     hasNextPage: boolean
     isFetching: boolean
     isFetchingNextPage: boolean
+    isFetchNextPageError?: boolean
+    error?: Error | null
     fetchNextPage: () => unknown
   }
 }) {
   return query.hasNextPage ? (
     <Row>
+      {query.isFetchNextPageError && <ErrorNote error={query.error ?? null} />}
       <Button
         onClick={() => query.fetchNextPage()}
         disabled={query.isFetching}
         busy={query.isFetchingNextPage}
       >
-        Load more
+        {query.isFetchNextPageError ? 'Try again' : 'Load more'}
       </Button>
     </Row>
   ) : null

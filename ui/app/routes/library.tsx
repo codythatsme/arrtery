@@ -8,6 +8,7 @@ import {
   Empty,
   Field,
   Grid,
+  Loading,
   Modal,
   More,
   Muted,
@@ -48,14 +49,15 @@ function Library() {
 
   const tags = useRead('tags')
   const tag = tags.data?.tags.find((t) => String(t.id) === selection)
+  const resolvingTag = !!selection && !tags.data
   const words = useDebounced(filter)
-  const filtered = !!(filter.trim() || kind || status || tag)
+  const filtered = !!(filter.trim() || kind || status || tag || resolvingTag)
   function clearFilters() {
     change({ ...defaults, sort, expanded })
     input.current?.focus()
   }
-  const query = usePages('titles', { words, kind, sort, status, tag: tag?.id }, !selection || !tags.isPending)
-  const first = query.data?.pages[0]
+  const query = usePages('titles', { words, kind, sort, status, tag: tag?.id }, !resolvingTag)
+  const first = resolvingTag ? undefined : query.data?.pages[0]
   const summary = [
     kind && kinds.find(([value]) => value === kind)?.[1],
     status && states.find(([value]) => value === status)?.[1],
@@ -128,72 +130,76 @@ function Library() {
           </Row>
         </Notice>
       )}
-      <Data query={query}>
-        {({ pages }) => {
-          const first = pages[0]!
-          const all = pages.flatMap((p) => p.titles)
-          return (
-            <Stack gap="lg">
-              {first.unknown > 0 && (
-                <Notice>
-                  <Stack gap="xs">
-                    {count(first.unknown, 'unidentified video')}
-                    {first.unnamed.map((n) => (
-                      <Muted key={n}>{n}</Muted>
+      {resolvingTag ? (
+        tags.isPending && <Loading />
+      ) : (
+        <Data query={query}>
+          {({ pages }) => {
+            const first = pages[0]!
+            const all = pages.flatMap((p) => p.titles)
+            return (
+              <Stack gap="lg">
+                {first.unknown > 0 && (
+                  <Notice>
+                    <Stack gap="xs">
+                      {count(first.unknown, 'unidentified video')}
+                      {first.unnamed.map((n) => (
+                        <Muted key={n}>{n}</Muted>
+                      ))}
+                      <Row>
+                        <Button asChild size="sm">
+                          <Link to="/recognition">Review matches</Link>
+                        </Button>
+                      </Row>
+                    </Stack>
+                  </Notice>
+                )}
+                {all.length ? (
+                  <Grid kind="posters">
+                    {all.map((item) => (
+                      <Cover
+                        key={item.id}
+                        item={item}
+                        extra={
+                          <Row>
+                            {item.status === 'here' ? (
+                              <Muted>Available</Muted>
+                            ) : (
+                              <StatusTag status={item.status} />
+                            )}
+                            {item.kind === 'show' && (
+                              <Muted>
+                                {item.here}/{item.of}
+                                {item.status === 'suspect' && ' in library'}
+                              </Muted>
+                            )}
+                          </Row>
+                        }
+                      />
                     ))}
-                    <Row>
-                      <Button asChild size="sm">
-                        <Link to="/recognition">Review matches</Link>
-                      </Button>
-                    </Row>
-                  </Stack>
-                </Notice>
-              )}
-              {all.length ? (
-                <Grid kind="posters">
-                  {all.map((item) => (
-                    <Cover
-                      key={item.id}
-                      item={item}
-                      extra={
-                        <Row>
-                          {item.status === 'here' ? (
-                            <Muted>Available</Muted>
-                          ) : (
-                            <StatusTag status={item.status} />
-                          )}
-                          {item.kind === 'show' && (
-                            <Muted>
-                              {item.here}/{item.of}
-                              {item.status === 'suspect' && ' in library'}
-                            </Muted>
-                          )}
-                        </Row>
-                      }
-                    />
-                  ))}
-                </Grid>
-              ) : (
-                (filtered || !first.unknown) && (
-                  <Empty title={filtered ? 'No matching titles' : 'Your library is empty'}>
-                    {filtered && <Muted>Try a different title or clear the filters.</Muted>}
-                    {words ? (
-                      <Modal title="Search catalogues" trigger={<Button>Search catalogues</Button>}>
-                        <SearchTitles mode="add" initial={words} />
-                      </Modal>
-                    ) : (
-                      <Button asChild>
-                        <Link to="/add">Search catalogues</Link>
-                      </Button>
-                    )}
-                  </Empty>
-                )
-              )}
-              <More query={query} />
-            </Stack>
-          )
-        }}
-      </Data>
+                  </Grid>
+                ) : (
+                  (filtered || !first.unknown) && (
+                    <Empty title={filtered ? 'No matching titles' : 'Your library is empty'}>
+                      {filtered && <Muted>Try a different title or clear the filters.</Muted>}
+                      {words ? (
+                        <Modal title="Search catalogues" trigger={<Button>Search catalogues</Button>}>
+                          <SearchTitles mode="add" initial={words} />
+                        </Modal>
+                      ) : (
+                        <Button asChild>
+                          <Link to="/add">Search catalogues</Link>
+                        </Button>
+                      )}
+                    </Empty>
+                  )
+                )}
+                <More query={query} />
+              </Stack>
+            )
+          }}
+        </Data>
+      )}
     </Page>
   )
 }

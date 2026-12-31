@@ -174,20 +174,19 @@ export function SearchTitles(options: SearchOptions) {
           focusIndex={expanded ? previewLimit : undefined}
         >
           {preview.map(render)}
-          {searching &&
-            !expanded &&
-            (preview.length < library.length || (readLibrary && own.hasNextPage)) && (
-              <Button variant="link" onClick={() => expand(true)}>
-                Show more library matches
-              </Button>
-            )}
-          {expanded && !own.isFetchNextPageError && <More query={own} />}
+          {searching && preview.length < library.length ? (
+            <Button variant="link" onClick={() => expand(true)}>
+              Show more library matches
+            </Button>
+          ) : (
+            searching && readLibrary && <More query={own} />
+          )}
         </ResultGroup>
       )}
-      {libraryError && (
+      {libraryError && !own.isFetchNextPageError && (
         <SearchError
           message={'Library search failed. ' + libraryError.message}
-          retry={own.isFetchNextPageError ? own.fetchNextPage : own.refetch}
+          retry={own.refetch}
           fetching={own.isFetching}
         />
       )}
