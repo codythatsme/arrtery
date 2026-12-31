@@ -115,8 +115,8 @@ jobs:
           if [[ "$SUITE" == release ]]; then
             tar -xf program.tar
             node tools/pack.ts --release-version "$VERSION"
-            node tools/release.ts stamp "$VERSION"
           fi
+          node tools/release.ts stamp "$VERSION"
         id: unpack
       - run: ./dev verify "$SUITE"
       - name: Image, service, processors and proxies
@@ -196,6 +196,33 @@ jobs:
         run: |
           node tools/schemas.ts --release
           node tools/release.ts publish "$VERSION"
+
+  install:
+    needs: [plan, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install from the public latest release and start at login
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          curl -fsSL --retry 4 --retry-all-errors https://arrtery.app/install.sh -o installer
+          cmp install.sh installer
+          sh installer
+          export PATH="$HOME/.local/bin:$PATH"
+          arrtery version --json | jq -e --arg version "$VERSION" --arg commit "$GITHUB_SHA" \
+            '.data.version == $version and .data.build.commit == $commit'
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          sudo systemctl start "user@$(id -u).service"
+          arrtery start
+          systemctl --user is-enabled arrtery.service
+          systemctl --user is-active arrtery.service
+          curl -fsS http://localhost:4747/ > index.html
+          test -s index.html
+          curl -fsS http://localhost:4747/api/state | jq -e '.setup == "owner"'
 
   # Releases created with GITHUB_TOKEN do not trigger another workflow.
   docker:
