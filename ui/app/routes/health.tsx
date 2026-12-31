@@ -37,12 +37,8 @@ function Health() {
                           </Muted>
                         )}
                       </Row>
-                      {c.traffic && (
-                        <Muted>
-                          {c.traffic.hourly_used} of {c.traffic.hourly_limit} requests in the last hour ·{' '}
-                          {c.traffic.daily_used} of {c.traffic.daily_limit} in 24 hours
-                          {c.traffic.retry_at && ' · Retry after ' + date(c.traffic.retry_at)}
-                        </Muted>
+                      {c.traffic?.retry_at != null && c.traffic.search_mode !== 'paused' && (
+                        <Muted>Retry after {date(c.traffic.retry_at)}</Muted>
                       )}
                     </Stack>
                   </Link>

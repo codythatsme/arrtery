@@ -225,6 +225,9 @@ const screens = [
 async function review({ goto, shoot, page, button, base, context, see }, prefix) {
   for (const route of screens) {
     await goto(route)
+    if (route === 'health') {
+      await page.getByRole('link', { name: 'Example Index Connected', exact: true }).waitFor()
+    }
     await shoot(prefix + '-' + (route.replaceAll('/', '-') || 'overview'))
   }
   for (const tab of ['Downloads', 'Untracked', 'Upgrades']) {
