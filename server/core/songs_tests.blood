@@ -1,0 +1,27 @@
+namespace core
+
+test "song comparisons keep versions apart and understand numbered tracks and artist credits" {
+    for name in ["01 - High Street.flac", "2-04 High Street.mp3", "CD 2/01. Summer Parade - High Street.ogg", "Summer Parade - High Street.M4A", "High Street.flac"] {
+        assert track_words(name, "Summer Parade") == "high street"
+    }
+    assert track_words("01. High Street (Live).flac", "Summer Parade") == "high street live"
+    assert track_words("High Street - DJ Remix.flac", "Summer Parade") != "high street"
+    assert track_words("1979.flac", "Artist") == "1979"
+    for file in ["99 Lights.flac", "Summer Parade - 99 Lights.mp3", "02 - 99 Lights.flac", "02 99 Lights.flac", "Summer Parade - 10. 99 Lights.ogg"] {
+        assert track_words(file, "Summer Parade") == "99 lights"
+    }
+    assert track_words("02 - Summer Parade - High Street (Remix).flac", "Summer Parade") == "high street remix"
+    assert track_words("01 - Another Singer - High Street.flac", "Summer Parade") != "high street"
+    assert song_label("Fields", "Live") == "Fields (Live)"
+    assert song_label("Fields (Live)", "live") == "Fields (Live)"
+    assert song_folder("Summer Parade", "", "") == "Summer Parade/Singles"
+    assert song_folder("Summer Parade", "Red Umbrellas", "2020") == "Summer Parade/Red Umbrellas (2020)"
+}
+test "single searches reject other versions, artists, editions and non-audio posts" {
+    let o = arrtery.Offer { key: "", kind: "", title: "Summer Parade - High Street (Single) 2020 MP3 320" }
+    assert song_score("Summer Parade", "High Street", "2020", o) == 2
+    assert song_score("Summer Parade", "High Street", "2020", arrtery.Offer { title: "Summer Parade - High Street [FLAC]", ..o.clone() }) == 3
+    for title in ["Summer Parade - High Street (Live) FLAC", "Summer Parade - High Street Remix MP3", "Summer Parade - High Street Album FLAC", "Slow Circuits - High Street FLAC", "Summer Parade - High Street 2021 FLAC", "Summer Parade High Street Karaoke FLAC", "Summer Parade High Street.mp4"] {
+        assert song_score("Summer Parade", "High Street", "2020", arrtery.Offer { title: title.clone(), ..o.clone() }) == 0
+    }
+}

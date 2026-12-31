@@ -1,0 +1,33 @@
+namespace core
+
+test "one album across several discs and familiar folder layouts, with safe destination names" {
+    for dir in ["2023 - Tides", "Tides (2023)", "Tides [2023]", "[2023] Tides", "(2023) - Tides"] {
+        let r = music_in("Blue Boats/$dir/Disc 2/02 Sea.FLAC")
+        assert r is .Some(v) && v.0.name == "Blue Boats" && v.1.title == "Tides" && v.1.released == "2023"
+    }
+    assert music_in("x/y.mp3").is_none()
+    assert music_in("Blue Boats/Tides/cover.jpg").is_none()
+    assert music_in("Blue Boats/Tides/video.mkv").is_none()
+    assert track_name("../../Blue Boats/CD2/01 - River.flac") == "Disc 2/01 - River.flac"
+    assert music_folder("Ship/Boat", "Sun?", "2024-01-02") == "Ship-Boat/Sun (2024)"
+}
+test "a program in the final listing disqualifies the album before filing" {
+    let tracks: Vec<Entry> = [Entry { path: "Disc 1/01.flac", bytes: 800 }, Entry { path: "cover.jpg", bytes: 5 }]
+    assert !album_has_program([], tracks)
+    assert album_has_program([arrtery.File { name: "Extras/setup.EXE", bytes: 1, hold: .Coming }], tracks)
+    tracks.push(Entry { path: "02.flac.lnk", bytes: 1 })
+    assert album_has_program([], tracks)
+}
+
+test "an album needs both names, a matching year when given and evidence of audio" {
+    let o = arrtery.Offer { key: "", kind: "", title: "Blue.Boats-Tides-2023-WEB-FLAC-GROUP" }
+    assert album_score("Blue Boats", "Tides", "2023", o) == 4
+    for format in ["FLAC", "ALAC", "WV", "DSF", "AIF", "WAV"] {
+        assert album_score("Blue Boats", "Tides", "2023", arrtery.Offer { title: "Blue Boats Tides 2023 $format", ..o.clone() }) == 4
+    }
+    assert album_score("Blue Boats", "Tides", "2023", arrtery.Offer { title: "Blue Boats (2023) Tides [MP3 320]", ..o.clone() }) == 1
+    assert album_score("Blue Boats", "Tides", "2023", arrtery.Offer { copies: .Some(0), ..o.clone() }) == 0
+    for title in ["Blue Boats Tides Live 2023 FLAC", "Blue Boats Tides 2023 1080p", "Blue Boats Tides 2020 MP3", "Blue Boats Tides 2023 FLAC - 2020", "Tides 2023 MP3", "Blue Boats Tides - Single FLAC", "New Blue Boats Tides FLAC", "Blue Boats Tides on Earth FLAC", "Blue Boats - Tides 2023 FLAC.mkv", "Blue Boats - Tides FLAC extras"] {
+        assert album_score("Blue Boats", "Tides", "2023", arrtery.Offer { title: title.clone(), ..o.clone() }) == 0
+    }
+}

@@ -1,0 +1,42 @@
+namespace musicbrainz
+
+priv const BAND: str = "59a82d01-4d8a-4d79-90c8-ac4bd5712ed8"
+priv const ARTIST: str = "{\"id\":\"$BAND\",\"name\":\"Summer Parade\",\"disambiguation\":\"Melodic trio\"}"
+priv const RECORD: str = "fc81d1ab-bb1e-4e22-be09-58d5c1290668"
+priv const ALBUM: str = "{\"title\":\"Red Umbrellas\",\"id\":\"$RECORD\",\"primary-type\":\"Album\",\"first-release-date\":\"2025-11\",\"artist-credit\":[{\"artist\":$ARTIST}]}"
+
+test "music catalogue keeps stable artist and release group ids, partial dates and pagination" {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        arrtery.Exchange { url: "$SITE/artist?query=Summer%20%26%20Parade&limit=20&fmt=json", answer: std.bytes.of_str("{\"artists\":[$ARTIST,{}]}") }
+        arrtery.Exchange { url: "$SITE/release-group?query=Umbrellas&limit=20&fmt=json", answer: std.bytes.of_str("{\"release-groups\":[$ALBUM]}") }
+        arrtery.Exchange { url: "$SITE/artist/$BAND?inc=aliases&fmt=json", answer: std.bytes.of_str(ARTIST) }
+        arrtery.Exchange { url: "$SITE/release-group/$RECORD?inc=artist-credits&fmt=json", answer: std.bytes.of_str(ALBUM) }
+        arrtery.Exchange { url: "$SITE/release-group?artist=$BAND&type=album%7Cep&release-group-status=website-default&limit=100&offset=0&fmt=json", answer: std.bytes.of_str("{\"release-groups\":[$ALBUM,{}],\"release-group-count\":3}") }
+    ]), Catalogue.Shared } {
+        let found = Catalogue.find("Summer & Parade", "artist")?
+        assert found.artists.len() == 1
+        let matches = Catalogue.find("Umbrellas", "album")?
+        assert matches.albums.len() == 1
+        assert Catalogue.artist(BAND)? == found.artists[0]
+        assert Catalogue.album(RECORD)? == matches.albums[0]
+        let page = Catalogue.albums(BAND, 0)?
+        assert page.albums.len() == 1 && page.albums[0].released == "2025-11" && page.next == 2
+        assert page.albums[0].kind == "Other" && matches.albums[0].album.kind == "Album"
+        assert arrtery.Canned.unmet().is_empty()
+        for q in arrtery.Canned.asks() { assert !q.changes && q.headers[0].value.contains("https://arrtery.app/") }
+    }
+}
+
+test "music catalogue rejects invalid ids, malformed replies and server throttling" {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        arrtery.Exchange { url: "$SITE/artist/$BAND?inc=aliases&fmt=json", answer: b"{}" }
+        arrtery.Exchange { url: "$SITE/artist/$BAND?inc=aliases&fmt=json", status: 503 }
+    ]), Catalogue.Shared } {
+        assert (try Catalogue.artist("../other")) is .Err(_)
+        assert (try Catalogue.artist(BAND)) is .Err(_)
+        assert (try Catalogue.artist(BAND)) is .Err(_)
+        assert (try Catalogue.artist(BAND)) is .Err(_)
+        assert arrtery.Canned.asks().len() == 2
+        assert arrtery.Canned.unmet().is_empty()
+    }
+}

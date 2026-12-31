@@ -17,6 +17,7 @@ pub struct Window {
     pub pieces: Vec<Piece> = []
     pub asked: u64 = 0                        // how often the disk was asked. Each time costs a network disk a few milliseconds
     pub got: u64 = 0
+    pub ahead: u64 = AHEAD
 }
 
 /// Whatever is wanted, so much is fetched: the next thing wanted is most often right behind it.
@@ -32,7 +33,7 @@ pub fn Window.take(mut w: Window, at: u64, n: u64) -> Vec<u8> needs { Bytes } fa
     for p in w.pieces {
         if at >= p.at && at - p.at + most <= p.bytes.len() { return p.bytes.slice(at - p.at, at - p.at + most) }
     }
-    let want = std.num.min(std.num.max(most, AHEAD), w.size - at)
+    let want = std.num.min(std.num.max(most, w.ahead), w.size - at)
     if w.asked >= MOST_ASKED || w.got + want > MOST_BYTES { return [] }
     let bytes = Bytes.piece(at, want)?
     w.asked += 1

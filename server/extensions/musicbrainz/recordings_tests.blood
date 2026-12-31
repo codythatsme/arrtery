@@ -1,0 +1,55 @@
+namespace musicbrainz
+
+priv const TRACK_ID: str = "7c560b48-464c-4043-bba4-f614ed804b4f"
+priv const TRACK: str = "{\"id\":\"$TRACK_ID\",\"title\":\"High Street\",\"length\":181900,\"artist-credit\":[{\"artist\":$ARTIST}],\"release-groups\":[$ALBUM]}"
+priv const LIST: str = "$SITE/release?release-group=$RECORD&status=official&inc=recordings+artist-credits+release-groups&limit=1&fmt=json"
+
+test "a song search, a recording lookup and an album track share the recording id, not the edition's track id" {
+    let search = "{\"recordings\":[$TRACK,{\"title\":\"Video\",\"id\":\"$TRACK_ID\",\"artist-credit\":[{\"artist\":$ARTIST}],\"video\":true},{}]}"
+    let reply = "{\"releases\":[{\"title\":\"Record\",\"release-group\":$ALBUM,\"media\":[{\"position\":2,\"tracks\":[{}, {\"position\":4,\"id\":\"$BAND\",\"recording\":$TRACK}]}]}]}"
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        arrtery.Exchange { url: "$SITE/recording?query=High%20Street&limit=20&fmt=json", answer: std.bytes.of_str(search) }
+        arrtery.Exchange { url: "$SITE/recording/$TRACK_ID?inc=artist-credits+release-groups&fmt=json", answer: std.bytes.of_str(TRACK) }
+        arrtery.Exchange { url: LIST.clone(), answer: std.bytes.of_str(reply) }
+    ]), Catalogue.Shared } {
+        let found = Catalogue.find("High Street", "song")?
+        assert found.artists.is_empty() && found.albums.is_empty() && found.songs.len() == 1
+        let r = Catalogue.song(TRACK_ID)?
+        assert r.song.mbid == TRACK_ID && r.song.length_ms == 181900 && r == found.songs[0]
+        let list = Catalogue.tracks(RECORD)?
+        assert list.edition == "Record" && list.tracks.len() == 1
+        let t = list.tracks[0]
+        assert t.disc == 2 && t.number == 4 && t.recording == r
+        assert arrtery.Canned.unmet().is_empty()
+    }
+}
+
+test "song matches prefer an earlier album over later editions and keep the album artist credit" {
+    let newer = ALBUM.replace(RECORD, BAND).replace("2025-11", "2026-03-01")
+    let collection = ALBUM.replace("2025-11", "2010").replace("\"primary-type\"", "\"secondary-types\":[\"Compilation\"],\"primary-type\"")
+    let group = ALBUM.replace(BAND, TRACK_ID).replace("Summer Parade", "Finch Avenue")
+    let appearances = "[{\"release-group\":$newer},{\"release-group\":$collection},{\"release-group\":$group}]"
+    let reply = "{\"recordings\":[{\"id\":\"$TRACK_ID\",\"title\":\"High Street\",\"artist-credit\":[{\"artist\":$ARTIST}],\"releases\":$appearances}]}"
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        arrtery.Exchange { url: "$SITE/recording?query=High%20Street&limit=20&fmt=json", answer: std.bytes.of_str(reply) }
+    ]), Catalogue.Shared } {
+        let r = Catalogue.find("High Street", "song")?.songs[0]
+        assert r.artist.mbid == BAND && r.album is .Some(b) && b.mbid == RECORD && b.released == "2025-11"
+        assert r.album_artist is .Some(a) && a.name == "Finch Avenue"
+        assert arrtery.Canned.unmet().is_empty()
+    }
+}
+
+test "a recording or album with another id cannot be substituted for a song choice" {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        arrtery.Exchange { url: "$SITE/recording/$RECORD?inc=artist-credits+release-groups&fmt=json", answer: std.bytes.of_str(TRACK) }
+        arrtery.Exchange { url: LIST.clone(), answer: std.bytes.of_str("{\"releases\":[{\"release-group\":{\"id\":\"$BAND\"}}]}") }
+        arrtery.Exchange { url: LIST.clone(), answer: std.bytes.of_str("{\"releases\":[]}") }
+    ]), Catalogue.Shared } {
+        assert (try Catalogue.song("bad.id")) is .Err(_)
+        assert (try Catalogue.song(RECORD)) is .Err(_)
+        assert (try Catalogue.tracks(RECORD)) is .Err(_)
+        assert Catalogue.tracks(RECORD)?.tracks.is_empty()
+        assert arrtery.Canned.unmet().is_empty()
+    }
+}
