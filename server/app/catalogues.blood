@@ -2,7 +2,7 @@
 /// their names, and keeps what each of them said apart.
 namespace app
 
-pub shareable service Catalogues {
+priv shareable service Catalogues {
     /// Whose word counts for films, or for shows.
     fn lead(kind: arrtery.Kind) -> str
     /// Who else is asked how the episodes of a show are counted. "": nobody, because arrtery has no key for them.
@@ -17,7 +17,7 @@ pub shareable service Catalogues {
 }
 
 /// A task has this long for all it asks about one title, and a person in front of a screen `TRY_S`.
-const FOR_A_TASK_S: u64 = 300
+priv const FOR_A_TASK_S: u64 = 300
 
 /// The connected ones. `home`: arrtery's own folder.
 pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside, Now, ChangeFeed, std.sys.Fs, std.sys.Random } {
@@ -26,14 +26,14 @@ pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         match look_up(catalogue_of(kind), home, .Search { kind, words: words.clone() }, FOR_A_TASK_S)? {
             .Found { all } => all.clone()
-            .Facts { .. } => []
+            .Facts => []
         }
     }
     fn search_second(words: str) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         if (key_of_second() ?? "") == "" { return [] }
         match look_up("tmdb", home, .Search { kind: .Show, words: words.clone() }, FOR_A_TASK_S)? {
             .Found { all } => all.clone()
-            .Facts { .. } => []
+            .Facts => []
         }
     }
     fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } {
@@ -45,30 +45,30 @@ pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside
 }
 
 /// The second list is asked with a key only.
-fn key_of_second() -> str needs { native.Db, BundledKeys } fails { native.DbError } { if BundledKeys.tmdb() != "" { BundledKeys.tmdb() } else { key_of_ours("tmdb")? } }
+priv fn key_of_second() -> str needs { native.Db, BundledKeys } fails { native.DbError } { if BundledKeys.tmdb() != "" { BundledKeys.tmdb() } else { key_of_ours("tmdb")? } }
 /// The key that the owner gave for this one.
-fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbError } {
+priv fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbError } {
     let .Some(c) = store.connections()?.find({ c => c.connection.part == part }) else { return "" }
     c.settings.lookup("key") ?? ""
 }
 /// Asking has crashed arrtery repeatedly, so it is not asked again before `until`.
-fn skipped(until: u64 = 0) -> arrtery.Problem { arrtery.Problem { cause: .Skipped, until, said: "Skipped, caused crashes" } }
+priv fn skipped(until: u64 = 0) -> arrtery.Problem { arrtery.Problem { cause: .Skipped, until, said: "Skipped, caused crashes" } }
 /// What a question is about, in few words.
-fn topic_of(q: Question) -> str {
+priv fn topic_of(q: Question) -> str {
     match q {
         .Search { kind, words } => "$kind $words"
         .Facts { name } => "${name.kind} ${if name.ids.is_empty() { name.title } else { std.text.join(name.ids.map({ p => "${p.key} ${p.value}" }), ", ") }}"
     }
 }
-fn only_facts(r: Reply) -> Option<arrtery.Facts> {
+priv fn only_facts(r: Reply) -> Option<arrtery.Facts> {
     match r {
         .Facts { of } => of.clone()
-        .Found { .. } => .None
+        .Found => .None
     }
 }
 
 /// Asks, and writes down how that went, so that Settings knows of trouble as soon as we do.
-fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { native.Db, Outside, Now, ChangeFeed, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
+priv fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { native.Db, Outside, Now, ChangeFeed, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
     let all = store.connections() catch { t => fail t.problem() }
     let id: u64 = 0
     let settings: Map<str, str> = Map.new()

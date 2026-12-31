@@ -1,27 +1,27 @@
 /// Real files on disks that are only told apart: every folder in a temporary one is a disk of its own.
 namespace app
 
-layer DownloadFolders.At(folder: arrtery.Place): DownloadFolders {
+pub layer DownloadFolders.At(folder: arrtery.Place): DownloadFolders {
     fn heard(downloader: u64, folder: arrtery.Place) {}
     fn folders() -> Vec<arrtery.Place> { [folder.clone()] }
 }
-fn at(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
+priv fn at(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
 /// A place on this machine, as a downloader says it.
-fn on_machine(path: str) -> arrtery.Place { at(arrtery.MACHINE, arrtery.cut(path, 1, path.len())) }
+priv fn on_machine(path: str) -> arrtery.Place { at(arrtery.MACHINE, arrtery.cut(path, 1, path.len())) }
 
 /// "films" and "tv" on a disk each, with our file at the top, and "down", where a downloader leaves things.
-fn lay_out(top: str) needs { native.Db, std.sys.Fs } fails { native.DbError, std.sys.IoError } {
+priv fn lay_out(top: str) needs { native.Db, std.sys.Fs } fails { native.DbError, std.sys.IoError } {
     store.lay_out()?
     for id in ["films", "tv", "down"] { std.sys.Fs.create_dir_mode("$top/$id", 0o755)? }
     for id in ROOTS { let _ = leave_mark("$top/$id", "mark-of-$id") }
     store.set_roots(ROOTS[..].to_vec().map({ id => store.Root { id: id.clone(), path: "$top/$id", mark: "mark-of-$id" } }), false, 1)?
 }
-fn lay(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn lay(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(above_of(path))?
     std.sys.Fs.write(path, bytes)?
 }
 /// Everything below a folder, without our own file at its top.
-fn below(top: str) -> Vec<str> needs { std.sys.Fs } {
+priv fn below(top: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let todo: Vec<str> = [""]
     while todo.try_pop() is .Some(d) {
@@ -33,10 +33,10 @@ fn below(top: str) -> Vec<str> needs { std.sys.Fs } {
     out.sort()
     out
 }
-fn why<T>(move r: Result<T, arrtery.Problem>) -> str { match r { .Ok(_) => "it went well", .Err(s) => "${s.cause}: ${s.said}" } }
+priv fn why<T>(move r: Result<T, arrtery.Problem>) -> str { match r { .Ok(_) => "it went well", .Err(s) => "${s.cause}: ${s.said}" } }
 
 /// What opening it says, whatever that is.
-fn opened(at: arrtery.Place) -> str needs { core.Disk } {
+priv fn opened(at: arrtery.Place) -> str needs { core.Disk } {
     try { std.text.show(core.Disk.probe(at)?) } catch {
         arrtery.Fault { fault_kind, said } => "$fault_kind: $said"
         arrtery.Problem { cause, said, .. } => "$cause: $said"
@@ -50,7 +50,7 @@ test "a file goes from one disk to another whole, with the rights of its new fol
         let top = t.path().clone()
         provide { native.Disk.Mock(top), native.Db.Memory, ChangeFeed.Silent, Roots.Watched, DownloadFolders.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
             lay_out(top)?
-            let film: Vec<u8> = [(i % 251).to_u8() for i in 0..300_000u64]
+            let film: Vec<u8> = [(i % 251).to_u8() for i in 0..300_000]
             for (keep, name) in [(false, "a.mkv"), (true, "b.mkv")] {
                 lay("$top/down/job/$name", film)?
                 let (from, to) = (on_machine("$top/down/job/$name"), at("films", "Café (2024)/Café (2024) - $name"))
@@ -148,7 +148,7 @@ test "each downloader is trusted where it says it puts things, for as long as ar
         assert all.len() == 2 && all.contains(at(arrtery.MACHINE, "srv/b")) && all.contains(at(arrtery.MACHINE, "srv/c"))
     }
 }
-layer Says(folder: arrtery.Place): arrtery.Downloader {
+priv layer Says(folder: arrtery.Place): arrtery.Downloader {
     fn look() -> arrtery.DownloaderView { arrtery.DownloaderView { jobs: [], room: 0, puts: .Some(folder.clone()) } }
     fn files(id: str) -> Vec<arrtery.File> { [] }
     fn put(download: arrtery.Download) -> () {}
@@ -263,7 +263,7 @@ test "another folder that is chosen in the middle of a copy gets the file, and t
     }
 }
 /// While something is copied somebody chooses another folder for films.
-layer Moving(to: str): native.Disk needs { native.Disk, native.Db } {
+priv layer Moving(to: str): native.Disk needs { native.Disk, native.Db } {
     fn copy_some(k: native.Copying, half: str, most: u64) -> u64 fails { native.DiskError } {
         store.set_roots([store.Root { id: "films", path: to.clone(), mark: "mark-of-more" }, store.Root { id: "tv", path: "/nowhere", mark: "x" }], false, 3) ?? return 0
         native.Disk.copy_some(k, half, most)?
@@ -410,7 +410,7 @@ test "a video is opened where it lies, and what is wrong with it is its own faul
     }
 }
 /// A share on which somebody has files open that have this in their path.
-layer Clinging(what: std.sync.Shared<std.sync.Mutex<str>>): native.Disk needs { native.Disk } {
+priv layer Clinging(what: std.sync.Shared<std.sync.Mutex<str>>): native.Disk needs { native.Disk } {
     fn remove(path: str) -> bool fails { native.DiskError } {
         let held = std.sync.Shared.with_mutex(what) { mut w => w.clone() }
         if held != "" && path.ends_with(held) { fail native.DiskError { why: .Busy, said: "Somebody is using $path just now." } }

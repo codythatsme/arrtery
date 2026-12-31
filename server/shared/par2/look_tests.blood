@@ -1,7 +1,7 @@
 namespace par2
 
 /// The same files, and how many bytes were asked for.
-layer Bytes.Counted(files: Vec<(str, Vec<u8>)>, read: std.sync.Shared<std.sync.Atomic<u64>>): Bytes {
+pub layer Bytes.Counted(files: Vec<(str, Vec<u8>)>, read: std.sync.Shared<std.sync.Atomic<u64>>): Bytes {
     fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
         for (own, all) in files {
             if own != name { continue }
@@ -12,18 +12,18 @@ layer Bytes.Counted(files: Vec<(str, Vec<u8>)>, read: std.sync.Shared<std.sync.A
         fail arrtery.Problem { cause: .Storage, said: "There is no $name." }
     }
 }
-fn nothing(n: u64) -> Vec<u8> { Vec.filled(n, 0) }
+priv fn nothing(n: u64) -> Vec<u8> { Vec.filled(n, 0) }
 /// What it makes of a folder, and how many bytes it read for that.
-fn seen(set: Set, files: Vec<(str, Vec<u8>)>, there: Vec<There>) -> (Look, u64) needs { std.tasks.Tasks } {
-    let read = std.sync.Shared.new_atomic(0u64)
+priv fn seen(set: Set, files: Vec<(str, Vec<u8>)>, there: Vec<There>) -> (Look, u64) needs { digest.C, std.tasks.Tasks } {
+    let read = std.sync.Shared.new_atomic(0)
     let l = provide { Watch.Nobody, Bytes.Counted(files, read) } { look(set, there, How { hands: 3 }) catch { arrtery.Problem { .. } | Stopped {} => Look {} } }
     let n = read.with({ a => a.load(.Acquire) })
     std.sync.Shared.release_atomic(move read)
     (l, n)
 }
-fn at_once(set: Set, files: Vec<(str, Vec<u8>)>) -> Look needs { std.tasks.Tasks } { seen(set, files, listing(files)).0 }
+priv fn at_once(set: Set, files: Vec<(str, Vec<u8>)>) -> Look needs { digest.C, std.tasks.Tasks } { seen(set, files, listing(files)).0 }
 /// The bytes that a look says are there are the right ones.
-fn honest(m: Made, set: Set, files: Vec<(str, Vec<u8>)>, l: Look) -> bool {
+priv fn honest(m: Made, set: Set, files: Vec<(str, Vec<u8>)>, l: Look) -> bool {
     let blocks = blocks_of(set)
     provide { Bytes.These(files) } {
         for i in 0..blocks.len() {
@@ -36,9 +36,9 @@ fn honest(m: Made, set: Set, files: Vec<(str, Vec<u8>)>, l: Look) -> bool {
     }
     l.files.len() == set.files.len()
 }
-fn state(set: Set, l: Look, name: str) -> State { l.files[set.files.find_index({ f => f.name == name }) ?? 99].clone() }
+priv fn state(set: Set, l: Look, name: str) -> State { l.files[set.files.find_index({ f => f.name == name }) ?? 99].clone() }
 /// Pieces as somebody fetched them, `long` bytes each, without those that did not come.
-fn fetched(name: str, all: Vec<u8>, long: u64, lost: Vec<u64>) -> There {
+priv fn fetched(name: str, all: Vec<u8>, long: u64, lost: Vec<u64>) -> There {
     let pieces: Vec<Piece> = []
     for i in 0..blocks_in(all.len(), long) {
         let one = all.slice(i * long, std.num.min(all.len(), (i + 1) * long))
@@ -46,10 +46,10 @@ fn fetched(name: str, all: Vec<u8>, long: u64, lost: Vec<u64>) -> There {
     }
     There { name: name.clone(), bytes: all.len(), pieces }
 }
-fn set_of(m: Made, spares: bool) -> Set { sets_in([("x.par2", if spares { m.volume(0, m.spares.len()) } else { m.index() })])[0].clone() }
+priv fn set_of(m: Made, spares: bool) -> Set needs { digest.C } { sets_in([("x.par2", if spares { m.volume(0, m.spares.len()) } else { m.index() })])[0].clone() }
 
 test "everything is there, under its name" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let s = set_of(m, false)
         let l = at_once(s, m.files)
@@ -57,7 +57,7 @@ test "everything is there, under its name" {
     }
 }
 test "who knows the checksums of the pieces need not read them again" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let s = set_of(m, false)
         let there = [fetched(f.0, f.1, 700, []) for f in m.files]
@@ -73,7 +73,7 @@ test "who knows the checksums of the pieces need not read them again" {
     }
 }
 test "pieces that came well and are not what the set describes are not believed" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let s = set_of(m, false)
         let files = m.files.clone()
@@ -83,7 +83,7 @@ test "pieces that came well and are not what the set describes are not believed"
     }
 }
 test "files that are called something else are recognised" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let s = set_of(m, false)
         let files = m.files.clone()
@@ -99,18 +99,18 @@ test "files that are called something else are recognised" {
     }
 }
 test "a file with another name and a damaged beginning is still found" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let s = set_of(m, false)
         let files = m.files.clone()
         files[0].0 = "3f9c.bin"
-        for i in 0..500u64 { files[0].1[i] = 0 }
+        for i in 0..500 { files[0].1[i] = 0 }
         let l = at_once(s, files)
         assert l.missing() == 1 && state(s, l, "Tide/one.bin") == .Broken && honest(m, s, files, l)
     }
 }
 test "it is that file also when there is enough to make it anew, and nothing of it stays behind" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let files = m.files.clone()
         // It has four blocks, and there are four to repair with.
@@ -126,7 +126,7 @@ test "it is that file also when there is enough to make it anew, and nothing of 
     }
 }
 test "bytes that are missing or too many cost the block they are in, and no more" (seed: u64) {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let rng = std.rand.seeded(seed)
         let m = some_set()
         let s = set_of(m, false)
@@ -148,7 +148,7 @@ test "bytes that are missing or too many cost the block they are in, and no more
     }
 }
 test "a file that somebody cut up is one again" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let s = set_of(m, false)
         let own = m.files[0].1.clone()
@@ -164,7 +164,7 @@ test "a file that somebody cut up is one again" {
     }
 }
 test "it looks no further than it has to" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let files = m.files.clone()
         files[0].0 = "3f9c.bin"
@@ -179,7 +179,7 @@ test "it looks no further than it has to" {
     }
 }
 test "blocks that are the same stand for each other" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let same = noise(5, 1_024)
         let twice = joined([same.clone(), noise(6, 1_024), same.clone(), nothing(2_048)])
         let m = write_set(Field.new(), [("a.bin", twice), ("b.bin", joined([same.clone(), noise(8, 100)]))], 1_024, [])
@@ -189,7 +189,7 @@ test "blocks that are the same stand for each other" {
     }
 }
 test "a set without checksums of the blocks still knows its files" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let left: Vec<u8> = []
         for p in m.packets { if p.view_of()[56..60] != b"IFSC" { left.push_bytes(p) } }
@@ -201,7 +201,7 @@ test "a set without checksums of the blocks still knows its files" {
     }
 }
 test "checksums that are never right do not keep it reading for ever" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         // Every window of zeros has the CRC-32 of this block, and none its MD5.
         let m = write_set(Field.new(), [("a.bin", noise(1, 65_536))], 1_024, [])
         let s = set_of(m, false)
@@ -212,7 +212,7 @@ test "checksums that are never right do not keep it reading for ever" {
     }
 }
 test "a file of the right name and length that begins otherwise is not taken for what it is called" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let s = set_of(m, false)
         let files = m.files.clone()
@@ -223,7 +223,7 @@ test "a file of the right name and length that begins otherwise is not taken for
     }
 }
 test "two files behind each other in one" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let s = set_of(m, false)
         let files: Vec<(str, Vec<u8>)> = [("both.bin", joined([noise(1, 77), m.files[0].1.clone(), m.files[1].1.clone(), m.files[3].1.clone()])), ("empty.nfo", [])]
@@ -232,9 +232,9 @@ test "two files behind each other in one" {
         assert l.missing() == 1 && honest(m, s, files, l) && state(s, l, "Tide/one.bin") == .Apart && state(s, l, "three.bin") == .Apart && state(s, l, "two.bin") == .Gone
     }
 }
-layer Watch.Hurried: Watch { fn went(step: Step, done: u64, of: u64) -> () fails { Stopped } { if step == .Searching { fail Stopped {} } } }
+priv layer Watch.Hurried: Watch { fn went(step: Step, done: u64, of: u64) -> () fails { Stopped } { if step == .Searching { fail Stopped {} } } }
 test "nobody goes over every byte of a file that only has another name and a damaged beginning" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let files = m.files.clone()
         files[0].0 = "3f9c.bin"
@@ -244,13 +244,13 @@ test "nobody goes over every byte of a file that only has another name and a dam
 }
 
 /// A set of one file of noughts, with these sums.
-fn of_noughts(blocks: u64, sums: Vec<Sum>) -> Set {
+priv fn of_noughts(blocks: u64, sums: Vec<Sum>) -> Set {
     let none = Mark { low: 0, high: 0 }
     Set { id: none, block: 16, blocks, files: [File { id: none, name: "x.bin", bytes: blocks * 16, whole: none, front: none, blocks, sums: sums.clone() }] }
 }
 test "thousands of blocks with one CRC-32 are no work, whether they are the same or only say so" {
-    provide { std.tasks.PoolTasks } {
-        let n = 32_768u64
+    provide { digest.C, std.tasks.PoolTasks } {
+        let n: u64 = 32_768
         let one = sum_at(nothing(16), 0, 16)
         let there: Vec<(str, Vec<u8>)> = [("y.bin", nothing(n * 16 + 3)), ("z.bin", nothing(n * 16 + 5))]
         let all = at_once(of_noughts(n, Vec.filled(n, one)), there)

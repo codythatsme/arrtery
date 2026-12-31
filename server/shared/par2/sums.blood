@@ -3,103 +3,14 @@
 namespace par2
 
 /// Sixteen bytes that stand for something: an MD5, or the name of a set or a file.
-@derive(Copy, Eq, Ord, Show) pub struct Mark { low: u64, high: u64 }
-fn Mark.of(b: [u8]) -> Mark { if b.len < 16 { Mark { low: 0, high: 0 } } else { Mark { low: std.bytes.load_u64_le(b, 0), high: std.bytes.load_u64_le(b, 8) } } }
+@derive(Copy, Eq, Ord, Show) pub struct Mark { pub low: u64, pub high: u64 }
+pub fn Mark.of(b: [u8]) -> Mark { if b.len < 16 { Mark { low: 0, high: 0 } } else { Mark { low: std.bytes.load_u64_le(b, 0), high: std.bytes.load_u64_le(b, 8) } } }
 
-pub struct Md5 {
-    priv a: u32 = 0x67452301
-    priv b: u32 = 0xEFCDAB89
-    priv c: u32 = 0x98BADCFE
-    priv d: u32 = 0x10325476
-    priv n: u64 = 0                            // how many bytes so far
-    priv rest: [u8; 64] = [0; 64]              // the last of them, when they do not fill a round
-}
+pub struct Md5 { priv stream: digest.Md5 = digest.Md5.new() }
+pub fn Md5.add(mut h: Md5, more: [u8]) needs { digest.C } { h.stream.update(more) }
 
-/// The sines of RFC 1321, and by how much each step turns.
-const SINES: [u32; 64] = [
-    0xD76AA478, 0xE8C7B756, 0x242070DB, 0xC1BDCEEE, 0xF57C0FAF, 0x4787C62A, 0xA8304613, 0xFD469501
-    0x698098D8, 0x8B44F7AF, 0xFFFF5BB1, 0x895CD7BE, 0x6B901122, 0xFD987193, 0xA679438E, 0x49B40821
-    0xF61E2562, 0xC040B340, 0x265E5A51, 0xE9B6C7AA, 0xD62F105D, 0x02441453, 0xD8A1E681, 0xE7D3FBC8
-    0x21E1CDE6, 0xC33707D6, 0xF4D50D87, 0x455A14ED, 0xA9E3E905, 0xFCEFA3F8, 0x676F02D9, 0x8D2A4C8A
-    0xFFFA3942, 0x8771F681, 0x6D9D6122, 0xFDE5380C, 0xA4BEEA44, 0x4BDECFA9, 0xF6BB4B60, 0xBEBFBC70
-    0x289B7EC6, 0xEAA127FA, 0xD4EF3085, 0x04881D05, 0xD9D4D039, 0xE6DB99E5, 0x1FA27CF8, 0xC4AC5665
-    0xF4292244, 0x432AFF97, 0xAB9423A7, 0xFC93A039, 0x655B59C3, 0x8F0CCC92, 0xFFEFF47D, 0x85845DD1
-    0x6FA87E4F, 0xFE2CE6E0, 0xA3014314, 0x4E0811A1, 0xF7537E82, 0xBD3AF235, 0x2AD7D2BB, 0xEB86D391
-]
-
-// What goes in by the word is added first and kept from being moved about, so that it is ready when the chain of `b` wants it.
-@inline(always) @overflow(wrap) fn one_f(a: u32, b: u32, c: u32, d: u32, x: u32, k: u32, by: u32) -> u32 { b + ((a + x + k).black_box() + (d ^ (b & (c ^ d)))).rotate_left(by) }
-@inline(always) @overflow(wrap) fn one_g(a: u32, b: u32, c: u32, d: u32, x: u32, k: u32, by: u32) -> u32 { b + ((a + x + k).black_box() + (d & b) + (~d & c)).rotate_left(by) }
-@inline(always) @overflow(wrap) fn one_h(a: u32, b: u32, c: u32, d: u32, x: u32, k: u32, by: u32) -> u32 { b + ((a + x + k).black_box() + (b ^ (c ^ d))).rotate_left(by) }
-@inline(always) @overflow(wrap) fn one_i(a: u32, b: u32, c: u32, d: u32, x: u32, k: u32, by: u32) -> u32 { b + ((a + x + k).black_box() + (c ^ (b | ~d))).rotate_left(by) }
-
-/// As many rounds of 64 bytes as are there.
-@overflow(wrap)
-fn Md5.rounds(mut h: Md5, all: [u8]) -> () {
-    let (a, b, c, d) = (h.a, h.b, h.c, h.d)
-    let at: u64 = 0
-    while at + 64 <= all.len {
-        let m: [u8] = all[at..at + 64]
-        let (a0, b0, c0, d0) = (a, b, c, d)
-        for i in 0..4u64 {
-            let s = i * 4
-            a = one_f(a, b, c, d, std.bytes.load_u32_le(m, s * 4), SINES[s], 7)
-            d = one_f(d, a, b, c, std.bytes.load_u32_le(m, s * 4 + 4), SINES[s + 1], 12)
-            c = one_f(c, d, a, b, std.bytes.load_u32_le(m, s * 4 + 8), SINES[s + 2], 17)
-            b = one_f(b, c, d, a, std.bytes.load_u32_le(m, s * 4 + 12), SINES[s + 3], 22)
-        }
-        for i in 0..4u64 {
-            let s = 16 + i * 4
-            let w = i * 16
-            a = one_g(a, b, c, d, std.bytes.load_u32_le(m, w + 4 & 63), SINES[s], 5)
-            d = one_g(d, a, b, c, std.bytes.load_u32_le(m, w + 24 & 63), SINES[s + 1], 9)
-            c = one_g(c, d, a, b, std.bytes.load_u32_le(m, w + 44 & 63), SINES[s + 2], 14)
-            b = one_g(b, c, d, a, std.bytes.load_u32_le(m, w), SINES[s + 3], 20)
-        }
-        for i in 0..4u64 {
-            let s = 32 + i * 4
-            let w = 64 - i * 16
-            a = one_h(a, b, c, d, std.bytes.load_u32_le(m, w + 20 & 63), SINES[s], 4)
-            d = one_h(d, a, b, c, std.bytes.load_u32_le(m, w + 32 & 63), SINES[s + 1], 11)
-            c = one_h(c, d, a, b, std.bytes.load_u32_le(m, w + 44 & 63), SINES[s + 2], 16)
-            b = one_h(b, c, d, a, std.bytes.load_u32_le(m, w + 56 & 63), SINES[s + 3], 23)
-        }
-        for i in 0..4u64 {
-            let s = 48 + i * 4
-            let w = 64 - i * 16
-            a = one_i(a, b, c, d, std.bytes.load_u32_le(m, w & 63), SINES[s], 6)
-            d = one_i(d, a, b, c, std.bytes.load_u32_le(m, w + 28 & 63), SINES[s + 1], 10)
-            c = one_i(c, d, a, b, std.bytes.load_u32_le(m, w + 56 & 63), SINES[s + 2], 15)
-            b = one_i(b, c, d, a, std.bytes.load_u32_le(m, w + 20 & 63), SINES[s + 3], 21)
-        }
-        a += a0
-        b += b0
-        c += c0
-        d += d0
-        at += 64
-    }
-    h.a = a
-    h.b = b
-    h.c = c
-    h.d = d
-}
-pub fn Md5.add(mut h: Md5, more: [u8]) -> () {
-    let held = h.n % 64
-    h.n = h.n.wrapping_add(more.len)
-    let from: u64 = 0
-    if held > 0 {
-        from = std.num.min(64 - held, more.len)
-        for i in 0..from { h.rest[held + i] = more[i] }
-        if held + from < 64 { return }
-        let full = h.rest
-        h.rounds(full)
-    }
-    h.rounds(more[from..])
-    let left = more[from + (more.len - from) / 64 * 64..]
-    for i in 0..left.len { h.rest[i] = left[i] }
-}
 /// The end of a block that is shorter than the others counts as zeros.
-fn Md5.add_zeros(mut h: Md5, n: u64) -> () {
+pub fn Md5.add_zeros(mut h: Md5, n: u64) needs { digest.C } {
     let some: [u8; 1_024] = [0; 1_024]
     let left = n
     while left > 0 {
@@ -109,19 +20,8 @@ fn Md5.add_zeros(mut h: Md5, n: u64) -> () {
     }
 }
 /// What it comes to. More can be added afterwards.
-pub fn Md5.mark(h: Md5) -> Mark {
-    let all = h.clone()
-    let held = h.n % 64
-    let end: [u8; 128] = [0; 128]
-    for i in 0..held { end[i] = h.rest[i] }
-    end[held] = 0x80
-    let long: u64 = if held < 56 { 64 } else { 128 }
-    let bits = h.n.wrapping_mul(8)
-    for i in 0..8u64 { end[long - 8 + i] = (bits >> i * 8 & 255).to_u8() }
-    all.rounds(end[..long])
-    Mark { low: all.a.to_u64() | all.b.to_u64() << 32, high: all.c.to_u64() | all.d.to_u64() << 32 }
-}
-pub fn md5(all: [u8]) -> Mark {
+pub fn Md5.mark(h: Md5) -> Mark needs { digest.C } { Mark.of(h.stream.finish()) }
+pub fn md5(all: [u8]) -> Mark needs { digest.C } {
     let h = Md5 {}
     h.add(all)
     h.mark()
@@ -130,9 +30,9 @@ pub fn md5(all: [u8]) -> Mark {
 // ---- CRC-32
 
 /// In a CRC the first bit of a byte is its lowest, so x to the power of nothing is the highest bit there is.
-const ONE: u32 = 0x8000_0000
+priv const ONE: u32 = 0x8000_0000
 /// The product of two polynomials, as far as a CRC-32 cares.
-fn crc_times(a: u32, b: u32) -> u32 {
+priv fn crc_times(a: u32, b: u32) -> u32 {
     let (out, x, y) = (0u32, a, b)
     while y != 0 {
         if y & ONE != 0 { out = out ^ x }
@@ -142,7 +42,7 @@ fn crc_times(a: u32, b: u32) -> u32 {
     out
 }
 /// What a CRC is multiplied by when `n` bytes come after it.
-fn crc_over(n: u64) -> u32 {
+pub fn crc_over(n: u64) -> u32 {
     let (out, square, left) = (ONE, 0x0080_0000u32, n)         // x to the power of eight: one byte
     while left > 0 {
         if left & 1 == 1 { out = crc_times(out, square) }
@@ -152,18 +52,18 @@ fn crc_over(n: u64) -> u32 {
     out
 }
 /// The CRC-32 of one piece with another behind it, from the CRC-32 of each. `over`: `crc_over` how long the second is.
-fn crc_join(first: u32, second: u32, over: u32) -> u32 { crc_times(first, over) ^ second }
+pub fn crc_join(first: u32, second: u32, over: u32) -> u32 { crc_times(first, over) ^ second }
 /// The CRC-32 of the same with `n` zeros behind it.
-fn crc_padded(crc: u32, n: u64) -> u32 { ~crc_times(~crc, crc_over(n)) }
+priv fn crc_padded(crc: u32, n: u64) -> u32 { ~crc_times(~crc, crc_over(n)) }
 
 /// Slides over a file: the CRC-32 of any `size` bytes in a row, from the one before it and the two bytes that changed.
-struct Slide {
-    size: u64
-    adds: Vec<u32>                             // by the byte that comes
-    takes: Vec<u32>                            // by the byte that goes
-    around: u32                                // what lies between this way of counting and a CRC-32
+pub struct Slide {
+    pub size: u64
+    pub adds: Vec<u32>                             // by the byte that comes
+    pub takes: Vec<u32>                            // by the byte that goes
+    pub around: u32                                // what lies between this way of counting and a CRC-32
 }
-fn Slide.new(size: u64) -> Slide {
+pub fn Slide.new(size: u64) -> Slide {
     let adds: Vec<u32> = []
     for i in 0..256u32 {
         let x = i
@@ -175,4 +75,4 @@ fn Slide.new(size: u64) -> Slide {
     Slide { size, adds, takes, around: crc_padded(0, size) }
 }
 /// How a CRC-32 of `size` bytes looks from here.
-fn Slide.seen(s: Slide, crc: u32) -> u32 { crc ^ s.around }
+pub fn Slide.seen(s: Slide, crc: u32) -> u32 { crc ^ s.around }

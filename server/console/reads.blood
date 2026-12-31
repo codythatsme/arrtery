@@ -2,7 +2,7 @@
 /// opaque, even when one happens to look like a number.
 namespace console
 
-fn resource(c: Call, template: str) -> str fails { Failure } {
+priv fn resource(c: Call, template: str) -> str fails { Failure } {
     let path = template.clone()
     if path.contains(":kind") { path = path.replace(":kind", segment(c.word("kind"))?) }
     if path.contains(":key") { path = path.replace(":key", segment(c.word("key"))?) }
@@ -12,7 +12,7 @@ fn resource(c: Call, template: str) -> str fails { Failure } {
     path
 }
 
-fn query(c: Call, template: str) -> str fails { Failure } {
+priv fn query(c: Call, template: str) -> str fails { Failure } {
     let path = resource(c, template)?
     let args: Vec<str> = []
     let include: Vec<str> = match template {
@@ -44,14 +44,14 @@ fn query(c: Call, template: str) -> str fails { Failure } {
     if args.is_empty() { path } else { "$path?${std.text.join(args, "&")}" }
 }
 
-fn one_of(v: std.json.Value, list: str, id: str) -> std.json.Value fails { Failure } {
+priv fn one_of(v: std.json.Value, list: str, id: str) -> std.json.Value fails { Failure } {
     let matches = rows(at(v, list)).filter({ item => value_text(at(item, "id")) == id })
     if matches.len() == 0 { fail problem("nothing", "No matching item. List the current choices and use its ID.") }
     if matches.len() != 1 { fail problem("conflict", "The identifier is ambiguous. List the current choices.") }
     matches[0].clone()
 }
 
-fn answers(q: std.json.Value) -> Vec<str> {
+priv fn answers(q: std.json.Value) -> Vec<str> {
     match text(q, "kind") {
         "downloads" | "files" => ["retry", "removed"]
         "password" => ["unlock"]
@@ -62,9 +62,9 @@ fn answers(q: std.json.Value) -> Vec<str> {
     }
 }
 
-fn with_answers(q: std.json.Value) -> std.json.Value { put(q, "answers", json(answers(q))) }
+priv fn with_answers(q: std.json.Value) -> std.json.Value { put(q, "answers", json(answers(q))) }
 
-fn title_section(data: std.json.Value, section: str) -> std.json.Value {
+priv fn title_section(data: std.json.Value, section: str) -> std.json.Value {
     let keys: Vec<str> = ["id","title","kind","year"]
     match section {
         "summary" => return omit(data, ["seasons","unit","folders","unsure","quality","languages","tags"])
@@ -77,13 +77,13 @@ fn title_section(data: std.json.Value, section: str) -> std.json.Value {
     select(data, keys)
 }
 
-fn problems(data: std.json.Value) -> bool {
+priv fn problems(data: std.json.Value) -> bool {
     !at(at(data, "backups"), "problem").is_null() ||
         rows(at(data, "connections")).any({ row => !at(row, "problem").is_null() }) ||
         rows(at(data, "roots")).any({ row => !yes(row, "there") || !at(row, "problem").is_null() })
 }
 
-fn show(c: Call, data: std.json.Value) -> std.json.Value fails { Failure } {
+priv fn show(c: Call, data: std.json.Value) -> std.json.Value fails { Failure } {
     match c.leaf.path {
         "connections fields" => return one_of(data, "parts", c.word("part"))?
         "connections show" => return one_of(data, "connections", c.word("id"))?
@@ -105,13 +105,13 @@ fn show(c: Call, data: std.json.Value) -> std.json.Value fails { Failure } {
     data.clone()
 }
 
-fn poster_identifier(value: str) -> bool {
+priv fn poster_identifier(value: str) -> bool {
     if digits(value) { return true }
     value.len() == 21 && value.starts_with("x") &&
         std.bytes.of_str(value[1..]).all({ b => std.text.is_ascii_hexdigit(b) })
 }
 
-fn read_file(c: Call, client: Client) -> std.json.Value needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+priv fn read_file(c: Call, client: Client) -> std.json.Value needs { digest.C, native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let poster = c.leaf.path == "titles poster"
     if poster && !poster_identifier(c.word("poster")) { fail usage("Use the poster ID from the local image path.") }
     let path = if poster { resource(c, "posters/:id")? } else { "licences.txt" }

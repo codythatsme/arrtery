@@ -1,7 +1,7 @@
 namespace app
 
 /// Another disk: whatever is called "long" gets there when somebody says so, and not before.
-layer FarAway: core.Filer needs { TaskSignals } {
+priv layer FarAway: core.Filer needs { TaskSignals } {
     fn take(download: core.Download, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> core.FilingResult fails { arrtery.Fault, arrtery.Problem } {
         if file.starts_with("long") { let _ = TaskSignals.rest("let it arrive", 20_000) }
         if file.ends_with("fake") { fail arrtery.Fault { fault_kind: .Unfit, said: "It is no video." } }
@@ -13,18 +13,18 @@ layer FarAway: core.Filer needs { TaskSignals } {
     fn clear(at: arrtery.Place) -> () {}
     fn carries(download: core.DownloadId) -> bool { false }
 }
-fn an_errand(n: u64) -> core.Download {
+priv fn an_errand(n: u64) -> core.Download {
     core.Download { id: core.DownloadId { n }, title: core.TitleId { n: 1 }, units: [core.UnitId { n: n * 10 }], downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p$n", prints: [] }
 }
 /// What came of handing it over: "busy", the units that are here, or what was said.
-fn hand_in(n: u64, file: str) -> str needs { core.Filer } {
+priv fn hand_in(n: u64, file: str) -> str needs { core.Filer } {
     try {
         let h = core.Filer.take(an_errand(n), file, [], arrtery.Place { root: "r", path: "p$n" }, true, 9)?
         if h.busy { "busy" } else { "${h.units.map({ u => u.n })}" }
     } catch { arrtery.Fault { said, .. } | arrtery.Problem { said, .. } => said }
 }
 /// Hands one thing in after the other and says what came of each. Download 0: what is on its way arrives.
-fn a_filing_workers_day(all: [(u64, str)]) -> Vec<str> needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn a_filing_workers_day(all: [(u64, str)]) -> Vec<str> needs { std.sys.Clock, std.tasks.Tasks } {
     let out: Vec<str> = []
     provide { TaskSignals.Kept, FileMoves.Counted } { provide { FarAway } { provide { BackgroundFiler("downloader 1", 300) } {
         scope {
@@ -60,7 +60,7 @@ test "its downloader is looked at again only when it was told to come later" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { TaskSignals.Kept, FileMoves.Counted } { provide { FarAway } { provide { BackgroundFiler("downloader 1", 5_000) } {
         let looked = scope {
             let filing_worker = fork { FilingWorker.work() }
-            for i in 1u64..=5 { let _ = hand_in(i, "film.mkv") }
+            for i in 1..=5 { let _ = hand_in(i, "film.mkv") }
             let called = std.sys.Clock.now()
             let _ = TaskSignals.rest("downloader 1", 300)
             let waited = (std.sys.Clock.now() - called) / 1_000_000
@@ -73,7 +73,7 @@ test "its downloader is looked at again only when it was told to come later" {
 }
 test "answers nobody comes for do not pile up" {
     let c = FilingSlot {}
-    for n in 1u64..=40 {
+    for n in 1..=40 {
         assert c.accept(FilingJob { download: an_errand(n), file: "f", job: [], at: arrtery.Place { root: "r", path: "p" }, may_move: true, now: 9 })
         assert !c.accept(FilingJob { download: an_errand(99), file: "f", job: [], at: arrtery.Place { root: "r", path: "p" }, may_move: true, now: 9 })
         assert c.pick_up().is_some() && c.pick_up().is_none()

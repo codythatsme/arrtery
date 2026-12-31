@@ -3,7 +3,7 @@
 namespace app
 
 /// The next show whose videos have to be looked at again. False: there is none.
-fn lay_one(mut r: Reading) -> bool needs { native.Db, ChangeFeed, Now, std.sys.Clock } fails { native.DbError } {
+priv fn lay_one(mut r: Reading) -> bool needs { native.Db, ChangeFeed, Now, std.sys.Clock } fails { native.DbError } {
     // Before it is certain whose they are nobody has to know which they are.
     let .Some(t) = store.next_to_lay()? else { return false }
     if lay_videos(t)? { r.tell(["titles", "title:${t.n}", "recognition", "overview", "news", "questions"]) }
@@ -12,7 +12,7 @@ fn lay_one(mut r: Reading) -> bool needs { native.Db, ChangeFeed, Now, std.sys.C
 }
 
 /// True: something is known otherwise than before.
-fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { native.DbError } {
+priv fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { native.DbError } {
     let turned = follow_videos(title)?
     let .Some(f) = store.title_record(title)? else { return false }
     let root = store.root_of(.Show)
@@ -25,7 +25,7 @@ fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { nati
         all.push(core.FolderVideo { path: x.place.path.clone(), known: if said || x.download.is_some() { x.units.clone() } else { [] } })
     }
     let waiting = store.videos_waiting(title)?
-    let heard: Map<str, str> = Map.new()
+    let heard: std.BTreeMap<str, str> = std.BTreeMap.new()
     for c in store.claims_about(root, waiting.map({ e => e.path.clone() }))? { if c.name.ids.any({ p => f.title.name.ids.contains(p) }) && !heard.contains(c.path) { heard.insert(c.path.clone(), c.called.clone()) } }
     for e in waiting {
         let known: Vec<core.UnitId> = if settled.find({ s => s.name == e.path }) is .Some(s) { s.units.clone() } else { [] }
@@ -33,7 +33,7 @@ fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { nati
     }
     // Beside other seasons of the same show its number is the one it has there, whatever was said of it alone.
     let seasons = all.map({ x => (core.home_around(.Show, x.path), core.season_of_video(x.path)) })
-    let apart: Map<str, bool> = Map.new()
+    let apart: std.BTreeMap<str, bool> = std.BTreeMap.new()
     for x in mut all {
         let .Some(k) = core.season_of_video(x.path) else { continue }
         let home = core.home_around(.Show, x.path)
@@ -43,7 +43,7 @@ fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { nati
         x.apart = apart.get_cloned(key) ?? false
     }
     // Whatever they call it here, it is this one: "KWB Ruthless Gardeners - S01E02" in a folder of that name.
-    let homes: Map<str, Vec<core.Entry>> = Map.new()
+    let homes: std.BTreeMap<str, Vec<core.Entry>> = std.BTreeMap.new()
     for x in all {
         let home = core.home_around(.Show, x.path)
         let more = if homes.get_view(home) is .Some(have) { have.to_owned() } else { [] }
@@ -51,7 +51,7 @@ fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { nati
         homes.insert(home, more)
     }
     homes.for_each({ _, some => for name in core.names_here(.Show, some) { f.title.aliases.push(arrtery.Alias { title: name.clone() }) } })
-    let many: Map<str, u64> = Map.new()
+    let many: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for x in all { many.insert(core.folder_of(x.path), (many.get_cloned(core.folder_of(x.path)) ?? 0) + 1) }
     for x in mut all { x.alone = many.get_cloned(core.folder_of(x.path)) == .Some(1) }
 
@@ -79,7 +79,7 @@ fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { nati
 }
 /// Whoever named the videos of a show went by one list of its episodes. Where we have two, and they are not the same, it is found out
 /// which one that was, and the show goes by that from then on. True: by another one than until now.
-fn follow_videos(title: core.TitleId) -> bool needs { native.Db } fails { native.DbError } {
+priv fn follow_videos(title: core.TitleId) -> bool needs { native.Db } fails { native.DbError } {
     let l = store.lists_of(title)?
     if l.second.is_empty() { return false }
     let .Some(f) = store.title_record(title)? else { return false }
@@ -92,7 +92,7 @@ fn follow_videos(title: core.TitleId) -> bool needs { native.Db } fails { native
     true
 }
 /// Each of these is said once, for the show and not for each video.
-fn tell_of_laying(f: store.TitleRecord, d: store.AssignmentChanges, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn tell_of_laying(f: store.TitleRecord, d: store.AssignmentChanges, now: u64) needs { native.Db } fails { native.DbError } {
     let name = f.title.name.title
     let news: Vec<core.News> = []
     let line = core.News { at: now, what: .Here, said: "", title: .Some(f.title.id) }
@@ -101,4 +101,4 @@ fn tell_of_laying(f: store.TitleRecord, d: store.AssignmentChanges, now: u64) ne
     if !d.moved.is_empty() { news.push(core.News { said: "$name: episode numbers corrected, ${videos_named(d.moved)}", ..line.clone() }) }
     if !news.is_empty() { store.tell(news)? }
 }
-fn videos_named(paths: Vec<str>) -> str { if paths.len() == 1 { "“${core.name_of(paths[0])}”" } else { "${paths.len()} videos" } }
+priv fn videos_named(paths: Vec<str>) -> str { if paths.len() == 1 { "“${core.name_of(paths[0])}”" } else { "${paths.len()} videos" } }

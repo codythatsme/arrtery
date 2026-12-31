@@ -1,9 +1,9 @@
 namespace tests
 
-fn film_plan() -> str needs { Effects } {
+priv fn film_plan() -> str needs { Effects } {
     "{root: films, path: '${films()}', revision: 0, recycle: true, purge: true, days: 1, reviewed: true}"
 }
-fn stocked_film() -> str needs { Effects } {
+priv fn stocked_film() -> str needs { Effects } {
     library()
     let _ = shelve(films(), "[copperwing]", "film")
     let _ = choose_folders()
@@ -17,25 +17,25 @@ test "removed videos need a reviewed opt-in and only new moves expire" { provide
     let bin = "${films()}/.arrtery-removed"
     let prefs = get("/api/cleanup")
     if prefs.is("libraries/1/recycle") || prefs.is("libraries/1/purge") { wrong("Cleanup started enabled") }
-    let _ = refused(400, "PUT", "/api/cleanup", plan.replace("reviewed: true", "reviewed: false"))
-    let _ = refused(400, "PUT", "/api/cleanup", plan.replace("days: 1", "days: 0"))
+    let _ = expect_refusal(400, "PUT", "/api/cleanup", plan.replace("reviewed: true", "reviewed: false"))
+    let _ = expect_refusal(400, "PUT", "/api/cleanup", plan.replace("days: 1", "days: 0"))
     let _ = put("/api/dry-run", "{only: true}")
-    let _ = refused(409, "PUT", "/api/cleanup", plan)
-    let _ = refused(409, "DELETE", take, "")
+    let _ = expect_refusal(409, "PUT", "/api/cleanup", plan)
+    let _ = expect_refusal(409, "DELETE", take, "")
     if exists(bin) { wrong("Dry run wrote to the library") }
     let _ = put("/api/dry-run", "{only: false}")
     let _ = put("/api/cleanup", plan)
-    let _ = refused(409, "PUT", "/api/cleanup", plan)
-    let _ = refused(409, "DELETE", take.replace("revision=1", "revision=0"), "")
+    let _ = expect_refusal(409, "PUT", "/api/cleanup", plan)
+    let _ = expect_refusal(409, "DELETE", take.replace("revision=1", "revision=0"), "")
     let _ = delete(take)
     if get("/api/cleanup").num("libraries/1/scheduled") != 1 || names_in(bin).len() != 1 { wrong("Missing recovery record") }
     let kept = "$bin/${names_in(bin)[0]}"
     let other = put_file(bin, "99--someone-else.mkv", 45)
     let _ = put("/api/dry-run", "{only: true}")
     advance_clock("2d")
-    never("an expiry in dry run", 2) { => !exists(kept) }
+    assert_never("an expiry in dry run", 2) { => !exists(kept) }
     let _ = put("/api/dry-run", "{only: false}")
-    let _ = eventually("just the reviewed video to expire", 20) { => !exists(kept) && get("/api/cleanup").num("libraries/1/retained") == 0 }
+    let _ = expect_eventually("just the reviewed video to expire", 20) { => !exists(kept) && get("/api/cleanup").num("libraries/1/retained") == 0 }
     if !exists(other) { wrong("Unrelated file was deleted") }
 } }
 
@@ -48,7 +48,7 @@ test "removed videos stay on the disk if their name is reused" { provide { TestE
     rename(path, "$bin/recovered")
     link_to("$bin/recovered", path)
     advance_clock("2d")
-    let _ = eventually("the link to be refused", 20) { => get("/api/cleanup").text("libraries/1/problem") != "" }
+    let _ = expect_eventually("the link to be refused", 20) { => get("/api/cleanup").text("libraries/1/problem") != "" }
     if !exists(path) || !exists("$bin/recovered") { wrong("Followed a symlink") }
     let _ = put("/api/cleanup", film_plan().replace("revision: 0", "revision: 1").replace("purge: true", "purge: false"))
     let _ = put("/api/cleanup", film_plan().replace("revision: 0", "revision: 2"))
@@ -59,12 +59,12 @@ test "removed videos cannot be redirected into a linked folder" { provide { Test
     let take = stocked_film().replace("revision=1", "revision=0")
     let bin = "${films()}/.arrtery-removed"
     link_to(tv(), bin)
-    let _ = refused(409, "DELETE", take, "")
+    let _ = expect_refusal(409, "DELETE", take, "")
     if !exists("${films()}/Copperwing (2025)/Copperwing (2025) 1080p.mkv") { wrong("Moved through a symlink") }
     remove(bin)
     let _ = delete(take)
     if names_in(bin).len() != 1 || get("/api/cleanup").num("libraries/1/scheduled") != 0 { wrong("Manual retry failed or scheduled a purge") }
     let _ = put("/api/cleanup", film_plan())
     advance_clock("2d")
-    never("old entries to expire", 2) { => names_in(bin).is_empty() }
+    assert_never("old entries to expire", 2) { => names_in(bin).is_empty() }
 } }

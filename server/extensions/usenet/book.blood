@@ -6,38 +6,38 @@
 /// stands behind the last "s" is read again and held against its sum before anybody believes it.
 namespace usenet
 
-@derive(Eq, Show, std.Json) struct Kept {
-    id: str
-    title: str
-    seq: u64                              // in which order they came
-    urgent: u64 = 1                       // 0 goes first
-    passwords: Vec<str> = []
-    bytes: u64 = 0                        // what it comes to, as posted
-    asked: u64 = 0                        // when it was ordered
-    stage: str = "fetching"               // "fetching", "mending", "placing", "done" or "failed"
-    fault_kind: str = ""                        // when it failed: why
-    said: str = ""
-    folder: str = ""                      // when it is done, or nearly: what its folder is called
-    size: u64 = 0                         // and how much is in it
-    touched: bool = false                 // it was being mended, so what is on the disk may have other names by now
-    mended: bool = false                  // nothing is broken any more
-    torn: Vec<str> = []                   // files with a hole that nobody can mend, and that are not worth all the rest
-    work: str = ""                        // how far unpacking is, in words of its own
-    tries: u64 = 0                        // how often somebody began with it and never said how that went
+@derive(Eq, Show, std.Json) pub struct Kept {
+    pub id: str
+    pub title: str
+    pub seq: u64                              // in which order they came
+    pub urgent: u64 = 1                       // 0 goes first
+    pub passwords: Vec<str> = []
+    pub bytes: u64 = 0                        // what it comes to, as posted
+    pub asked: u64 = 0                        // when it was ordered
+    pub stage: str = "fetching"               // "fetching", "mending", "placing", "done" or "failed"
+    pub fault_kind: str = ""                        // when it failed: why
+    pub said: str = ""
+    pub folder: str = ""                      // when it is done, or nearly: what its folder is called
+    pub size: u64 = 0                         // and how much is in it
+    pub touched: bool = false                 // it was being mended, so what is on the disk may have other names by now
+    pub mended: bool = false                  // nothing is broken any more
+    pub torn: Vec<str> = []                   // files with a hole that nobody can mend, and that are not worth all the rest
+    pub work: str = ""                        // how far unpacking is, in words of its own
+    pub tries: u64 = 0                        // how often somebody began with it and never said how that went
 }
 
 /// So often this program may end while it is at the same place of the same download. After that nobody touches it again: what
 /// is in a post is made by strangers, and one of them may have found a way. Somebody who pulls the plug again and again does
 /// not get that far, because each step that is done begins to count anew.
-const MOST_TRIES: u64 = 8
+priv const MOST_TRIES: u64 = 8
 
-const LIST: str = "list"
-const LOG: str = "log"
-const DOWNLOAD: str = "download"
+priv const LIST: str = "list"
+priv const LOG: str = "log"
+priv const DOWNLOAD: str = "download"
 
 /// The folder of one download. Whatever its id is made of, this is one step and none that leads anywhere.
-fn drawer(own: str, id: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Home, path: "$own/${key_for(id)}" } }
-fn key_for(id: str) -> str {
+priv fn drawer(own: str, id: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Home, path: "$own/${key_for(id)}" } }
+priv fn key_for(id: str) -> str {
     let out = ""
     for b in std.bytes.of_str(id) { if std.text.is_ascii_alnum(b) || b is '-' | '_' { out.push(std.text.from_scalar(b.to_u32())) } }
     // Two that differ only in what was left out are still two.
@@ -45,11 +45,11 @@ fn key_for(id: str) -> str {
 }
 
 /// Writes a small file such that at any moment it is what it was, or all of the new one.
-fn write_small(at: arrtery.WorkPath, text: str) needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn write_small(at: arrtery.WorkPath, text: str) needs { arrtery.Workspace } fails { arrtery.Problem } {
     arrtery.Workspace.rename(stage_small(at, text, "new")?, at)?
 }
 /// Concurrent writers each have their own staging name until the rename.
-fn stage_small(at: arrtery.WorkPath, text: str, by: str) -> arrtery.WorkPath needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn stage_small(at: arrtery.WorkPath, text: str, by: str) -> arrtery.WorkPath needs { arrtery.Workspace } fails { arrtery.Problem } {
     let new = arrtery.WorkPath { shelf: at.shelf, path: "${at.path}.$by" }
     {
         let s = arrtery.Workspace.open(new, 0)?
@@ -61,7 +61,7 @@ fn stage_small(at: arrtery.WorkPath, text: str, by: str) -> arrtery.WorkPath nee
     new
 }
 /// `.None`: it is not there.
-fn read_whole(at: arrtery.WorkPath) -> Option<Vec<u8>> needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn read_whole(at: arrtery.WorkPath) -> Option<Vec<u8>> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let .Some(s) = arrtery.Workspace.find(at)? else { return .None }
     defer arrtery.Workspace.close(s)
     let b = std.bytes.Bytes.new()
@@ -71,17 +71,17 @@ fn read_whole(at: arrtery.WorkPath) -> Option<Vec<u8>> needs { arrtery.Workspace
     .Some(std.bytes.Bytes.into_vec(move b))
 }
 /// Half a gigabyte of list would be a post of a hundred terabytes.
-const MOST_LIST: u64 = 536_870_912
+priv const MOST_LIST: u64 = 536_870_912
 
-fn write_kept(own: str, k: Kept) needs { arrtery.Workspace } fails { arrtery.Problem } { write_small(drawer(own, k.id).below(DOWNLOAD), std.json.encode(k))? }
+priv fn write_kept(own: str, k: Kept) needs { arrtery.Workspace } fails { arrtery.Problem } { write_small(drawer(own, k.id).below(DOWNLOAD), std.json.encode(k))? }
 /// Every download there is, the oldest first. What cannot be read counts as over: the core will order it again.
-fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let all: Vec<Kept> = []
     let top = arrtery.WorkPath { shelf: .Home, path: own.clone() }
     for t in arrtery.Workspace.list(top)? {
         if !t.folder { continue }
         let raw = read_whole(top.below(t.name).below(DOWNLOAD))?
-        let k: Option<Kept> = match raw { .Some(b) => (try std.json.decode_bytes<Kept>(b)).ok(), .None => .None }
+        let k: Option<Kept> = if raw is .Some(b) { (try std.json.decode_bytes<Kept>(b)).ok() } else { .None }
         match k {
             .Some(k) if key_for(k.id) == t.name => all.push(k.clone())
             _ => arrtery.Workspace.remove(top.below(t.name).below(DOWNLOAD))?
@@ -91,7 +91,7 @@ fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Workspace } fails { arrtery.
     all
 }
 /// Drawers with no order in them any more. What is left of those on the disk is still to go, and then they do: sweeping.blood.
-fn read_over(own: str) -> Vec<str> needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn read_over(own: str) -> Vec<str> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let out: Vec<str> = []
     let top = arrtery.WorkPath { shelf: .Home, path: own.clone() }
     for t in arrtery.Workspace.list(top)? { if t.folder && !arrtery.Workspace.list(top.below(t.name))?.any({ x => x.name == DOWNLOAD }) { out.push(t.name.clone()) } }
@@ -101,8 +101,8 @@ fn read_over(own: str) -> Vec<str> needs { arrtery.Workspace } fails { arrtery.P
 // ---- the log
 
 /// Goes through a log again. Answers how much of it makes sense, and which articles nobody can be sure of yet.
-fn Post.replay(mut p: Post, log: [u8]) -> (u64, Vec<u64>) {
-    let (at, unsure) = (0u64, Vec.new<u64>())
+pub fn Post.replay(mut p: Post, log: [u8]) -> (u64, Vec<u64>) {
+    let (at, unsure): (u64, Vec<u64>) = (0, [])
     while at < log.len {
         let end = std.bytes.find_byte(log, at, log.len, '\n')
         // One that stops in the middle was being written when the end came.
@@ -121,9 +121,12 @@ fn Post.replay(mut p: Post, log: [u8]) -> (u64, Vec<u64>) {
     }
     (at, unsure)
 }
-fn Post.replay_line(mut p: Post, line: str, mut unsure: Vec<u64>) -> bool {
+pub fn Post.replay_line(mut p: Post, line: str, mut unsure: Vec<u64>) -> bool {
     let w = line.split(" ")
-    if w[0] == "s" { unsure.clear(); return w.len() == 1 }
+    if w[0] == "s" {
+        unsure.clear()
+        return w.len() == 1
+    }
     if w.len() < 2 { return false }
     let n = std.num.parse_u64(w[1]) ?? return false
     match w[0] {
@@ -151,7 +154,10 @@ fn Post.replay_line(mut p: Post, line: str, mut unsure: Vec<u64>) -> bool {
             if n >= p.state.len() { return false }
             let f = p.file_of(n)
             if p.state[n] == GONE { p.files[f].gone -= 1 }
-            if p.state[n] == HERE { p.files[f].here -= 1; p.files[f].have -= p.got[n].bytes.to_u64() }
+            if p.state[n] == HERE {
+                p.files[f].here -= 1
+                p.files[f].have -= p.got[n].bytes.to_u64()
+            }
             p.state[n] = if w[0] == "x" { GONE } else { FRESH }
             // Nobody was sent for anything yet, so the run of its file still gets to it.
             if w[0] == "x" { p.files[f].gone += 1 } else {
@@ -172,13 +178,13 @@ fn Post.replay_line(mut p: Post, line: str, mut unsure: Vec<u64>) -> bool {
     }
     true
 }
-fn small(text: str) -> Option<u32> {
+priv fn small(text: str) -> Option<u32> {
     let n = std.num.parse_u64(text) ?? return .None
     if n > std.u32.MAX.to_u64() { .None } else { .Some(n.to_u32()) }
 }
 /// It turned out not to be on the disk after all. That is found out before anybody is sent for anything, so the run of its file
 /// still gets to it, and it must not be in there twice.
-fn Post.lose(mut p: Post, a: u64) {
+pub fn Post.lose(mut p: Post, a: u64) {
     if a >= p.state.len() || p.state[a] != HERE { return }
     let f = p.file_of(a)
     p.files[f].here -= 1
@@ -190,7 +196,7 @@ fn Post.lose(mut p: Post, a: u64) {
 }
 
 /// What is in a file is on the disk for good, whoever wrote it. Nothing, when there is none.
-fn settle_there(at: arrtery.WorkPath) needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn settle_there(at: arrtery.WorkPath) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let there = arrtery.Workspace.find(at)? ?? return
     arrtery.Workspace.close(there)
     let s = arrtery.Workspace.open(at, 0)?
@@ -199,7 +205,7 @@ fn settle_there(at: arrtery.WorkPath) needs { arrtery.Workspace } fails { arrter
 }
 
 /// Everything of a download as it was, looked at again where that is needed. `.None`: it has no list any more.
-fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let at = drawer(own, k.id)
     let body = read_whole(at.below(LIST))? ?? return .None
     let p = Post.of(nzb.read(body), servers)
@@ -257,7 +263,7 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Work
 
 /// Where the files of a download grow: "coming/c1/k3-17/in" while they come, and "…/out" for what is unpacked. `own` keeps two
 /// connections apart that work in one folder. What is finished lies beside "coming", as "Title.[k3-17]", where people look first.
-fn coming(own: str, id: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Work, path: "$COMING/$own/${key_for(id)}" } }
-const COMING: str = "coming"
-const IN: str = "in"
-const UNPACKED: str = "out"
+priv fn coming(own: str, id: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Work, path: "$COMING/$own/${key_for(id)}" } }
+priv const COMING: str = "coming"
+priv const IN: str = "in"
+priv const UNPACKED: str = "out"

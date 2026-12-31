@@ -4,27 +4,27 @@
 /// people who make packages, and for the tests.
 namespace app
 
-pub struct ServiceFlags {
-    home: Option<str>
-    port: u16
-    address: Option<str>
-    media: Option<str>
-    only_look: bool
-    user: Option<str>
-    root: Option<str>
+priv struct ServiceFlags {
+    priv home: Option<str>
+    priv port: u16
+    priv address: Option<str>
+    priv media: Option<str>
+    priv only_look: bool
+    priv user: Option<str>
+    priv root: Option<str>
 }
 
-@derive(Copy, Eq, Show) enum ServiceManager { Systemd, UserSystemd, Launchd }
+@derive(Copy, Eq, Show) priv enum ServiceManager { Systemd, UserSystemd, Launchd }
 
 /// What there is to do, in order. `commands` that `may_fail` do so when there was nothing to undo.
-@derive(std.Json, Eq, Show) struct ServiceAction { argv: Vec<str>, may_fail: bool = false }
-@derive(std.Json, Eq, Show) struct ServicePlan { file: str, text: str, folders: Vec<str>, commands: Vec<ServiceAction>, after: Vec<str> }
+@derive(std.Json, Eq, Show) priv struct ServiceAction { priv argv: Vec<str>, priv may_fail: bool = false }
+@derive(std.Json, Eq, Show) priv struct ServicePlan { priv file: str, priv text: str, priv folders: Vec<str>, priv commands: Vec<ServiceAction>, priv after: Vec<str> }
 
 /// Whom and what it is for.
 /// `address` and `media` are empty when nobody said anything about them.
-@derive(std.Json, Eq, Show) struct ServiceUser { program: str, home: str, port: u16, name: str, id: u64, own_home: str, config: str = "", address: str = "", media: str = "", dry_run: bool = false }
+@derive(std.Json, Eq, Show) priv struct ServiceUser { priv program: str, priv home: str, priv port: u16, priv name: str, priv id: u64, priv own_home: str, priv config: str = "", priv address: str = "", priv media: str = "", priv dry_run: bool = false }
 /// What it is started with.
-fn ServiceUser.words(w: ServiceUser) -> Vec<str> {
+priv fn ServiceUser.words(w: ServiceUser) -> Vec<str> {
     let out: Vec<str> = ["--home", w.home.clone(), "--port", "${w.port}"]
     if w.address != "" { out.append_move(["--address", w.address.clone()]) }
     if w.media != "" { out.append_move(["--media", w.media.clone()]) }
@@ -33,10 +33,10 @@ fn ServiceUser.words(w: ServiceUser) -> Vec<str> {
     out
 }
 
-const UNIT: str = "/etc/systemd/system/arrtery.service"
-fn agent_file(w: ServiceUser) -> str { "${w.own_home}/Library/LaunchAgents/arrtery.plist" }
-fn agent_log(w: ServiceUser) -> str { "${w.own_home}/Library/Logs/arrtery.log" }
-fn file_of(m: ServiceManager, w: ServiceUser) -> str {
+priv const UNIT: str = "/etc/systemd/system/arrtery.service"
+priv fn agent_file(w: ServiceUser) -> str { "${w.own_home}/Library/LaunchAgents/arrtery.plist" }
+priv fn agent_log(w: ServiceUser) -> str { "${w.own_home}/Library/Logs/arrtery.log" }
+priv fn file_of(m: ServiceManager, w: ServiceUser) -> str {
     match m {
         .Systemd => UNIT
         .UserSystemd => "${w.config}/systemd/user/arrtery.service"
@@ -45,8 +45,8 @@ fn file_of(m: ServiceManager, w: ServiceUser) -> str {
 }
 
 /// Reconfiguring an agent requires unloading it first. A normal start must leave a live agent running.
-@derive(Copy, Eq) enum AgentAction { Replace, Load, Start }
-fn agent_commands(w: ServiceUser, action: AgentAction) -> Vec<ServiceAction> {
+@derive(Copy, Eq) priv enum AgentAction { Replace, Load, Start }
+priv fn agent_commands(w: ServiceUser, action: AgentAction) -> Vec<ServiceAction> {
     let to = "gui/${w.id}"
     let commands: Vec<ServiceAction> = []
     if action == .Replace { commands.push(ServiceAction { argv: ["launchctl", "bootout", "$to/arrtery"], may_fail: true }) }
@@ -59,7 +59,7 @@ fn agent_commands(w: ServiceUser, action: AgentAction) -> Vec<ServiceAction> {
     commands
 }
 
-fn plan_install(m: ServiceManager, w: ServiceUser) -> ServicePlan {
+priv fn plan_install(m: ServiceManager, w: ServiceUser) -> ServicePlan {
     match m {
         .UserSystemd => ServicePlan {
             file: file_of(m, w), text: login_unit(w), folders: ["${w.config}/systemd/user"]
@@ -86,7 +86,7 @@ fn plan_install(m: ServiceManager, w: ServiceUser) -> ServicePlan {
         }
     }
 }
-fn plan_remove(m: ServiceManager, w: ServiceUser) -> ServicePlan {
+priv fn plan_remove(m: ServiceManager, w: ServiceUser) -> ServicePlan {
     match m {
         .UserSystemd => ServicePlan { file: file_of(m, w), text: "", folders: [], commands: [ServiceAction { argv: ["systemctl", "--user", "disable", "--now", "arrtery.service"] }], after: [] }
         .Systemd => ServicePlan { file: UNIT, text: "", folders: [], commands: [ServiceAction { argv: ["systemctl", "disable", "--now", "arrtery.service"], may_fail: true }], after: [] }
@@ -97,9 +97,9 @@ fn plan_remove(m: ServiceManager, w: ServiceUser) -> ServicePlan {
 // ---- what is written
 
 /// systemd reads `%` as the beginning of something of its own, and `$` as a variable.
-fn unit_word(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%").replace("$$", "$$$$")}\"" }
+priv fn unit_word(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%").replace("$$", "$$$$")}\"" }
 
-fn unit_command(w: ServiceUser) -> str {
+priv fn unit_command(w: ServiceUser) -> str {
     let command: Vec<str> = [unit_word(w.program), "serve"]
     // The names of the options as they are, and what somebody said in quotes.
     let said = w.words()
@@ -107,7 +107,7 @@ fn unit_command(w: ServiceUser) -> str {
     std.text.join(command, " ")
 }
 
-fn login_unit(w: ServiceUser) -> str {
+priv fn login_unit(w: ServiceUser) -> str {
     "[Unit]
 Description=arrtery
 
@@ -123,7 +123,7 @@ WantedBy=default.target
 "
 }
 
-fn unit_text(w: ServiceUser) -> str {
+priv fn unit_text(w: ServiceUser) -> str {
     let low = w.port < 1_024
     let caps = if low { "CAP_NET_BIND_SERVICE" } else { "" }
     "# Written by `arrtery service install`, which writes it anew. `arrtery service remove` takes it away.
@@ -173,13 +173,17 @@ WantedBy=multi-user.target
 "
 }
 
-fn xml(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
-fn agent_text(w: ServiceUser) -> str {
+priv fn xml_text(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    xml.escape_text(mut out, text)
+    std.text.from_utf8_lossy(out.view_of())
+}
+priv fn agent_text(w: ServiceUser) -> str {
     let words = ""
     let all: Vec<str> = [w.program.clone(), "serve"]
     all.append_move(w.words())
-    for a in all { words.push("\n        <string>${xml(a)}</string>") }
-    let log = xml(agent_log(w))
+    for a in all { words.push("\n        <string>${xml_text(a)}</string>") }
+    let log = xml_text(agent_log(w))
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <!-- Managed by arrtery. Use arrtery service remove to disable startup. -->
@@ -210,16 +214,16 @@ fn agent_text(w: ServiceUser) -> str {
 
 // ---- for whom
 
-fn service_manager() -> ServiceManager needs { native.C } { if native.about().system == "Darwin" { .Launchd } else { .Systemd } }
+priv fn service_manager() -> ServiceManager needs { native.C } { if native.about().system == "Darwin" { .Launchd } else { .Systemd } }
 
 /// With the home folder their own programs go by, which is nearly always the one the system knows.
-fn whoever_asks(env: std.sys.EnvMap) -> native.Person needs { native.C } fails { StartupError } {
+priv fn whoever_asks(env: std.sys.EnvMap) -> native.Person needs { native.C } fails { StartupError } {
     let me = native.person("") ?? { fail StartupError { said: "Cannot find your user account." } }
     let home = env.get("HOME") ?? ""
     if me.id != 0 && home.starts_with("/") { native.Person { home, ..me } } else { me }
 }
 /// Who it is to run as, and which of the names of this program stays the same when a newer one is installed.
-fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> ServiceUser needs { native.C, std.sys.Fs, std.sys.Process, std.sys.Env } fails { StartupError } {
+priv fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> ServiceUser needs { native.C, std.sys.Fs, std.sys.Process, std.sys.Env } fails { StartupError } {
     let me = whoever_asks(env)?
     let who = me.clone()
     if m == .Systemd {
@@ -238,13 +242,13 @@ fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> Serv
     ServiceUser { program: lasting_name(who.home), home, port: f.port, name: who.name.clone(), id: who.id, own_home: who.home.clone(), config: config_folder(who, env), address, media, dry_run: f.only_look }
 }
 
-fn config_folder(who: native.Person, env: std.sys.EnvMap) -> str {
+priv fn config_folder(who: native.Person, env: std.sys.EnvMap) -> str {
     let dir = env.get("XDG_CONFIG_HOME") ?? ""
     if dir.starts_with("/") { dir } else { "${who.home}/.config" }
 }
 
 /// Both preview and execution must select the same service file.
-fn managed_service(f: ServiceFlags, env: std.sys.EnvMap) -> (ServiceManager, ServiceUser) needs { native.C, std.sys.Fs } fails { StartupError } {
+priv fn managed_service(f: ServiceFlags, env: std.sys.EnvMap) -> (ServiceManager, ServiceUser) needs { native.C, std.sys.Fs } fails { StartupError } {
     let me = whoever_asks(env)?
     let w = ServiceUser { program: "", home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone(), config: config_folder(me, env) }
     let m = service_manager()
@@ -254,7 +258,7 @@ fn managed_service(f: ServiceFlags, env: std.sys.EnvMap) -> (ServiceManager, Ser
     (m, w)
 }
 /// install.sh puts each version in a folder of its own, and leads one name to the newest.
-fn lasting_name(own_home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn lasting_name(own_home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let me = myself()
     for at in ["/usr/local/bin/arrtery", "$own_home/.local/bin/arrtery"] { if (std.sys.Fs.resolve(at) ?? "") == me { return at.clone() } }
     // Under sudo the service account's home can differ from the installation home.
@@ -267,13 +271,13 @@ fn lasting_name(own_home: str) -> str needs { std.sys.Fs, std.sys.Process, std.s
 
 // ---- doing it
 
-fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
+priv fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
     let m = service_manager()
     let w = service_user(m, f, env)?
     let p = plan_install(m, w)
-    say("Installs arrtery as a service: started at boot and restarted when it stops.\n  User: ${w.name}\n  Data: ${w.home}\n  Port: ${w.port}${if w.address == "" || w.address == "0.0.0.0" { ", reachable from your network. Behind a proxy on this machine, add --address 127.0.0.1" } else if w.address == "127.0.0.1" { ", only reachable from this machine" } else { " on ${w.address}" }}")
-    say("")
-    show_plan(p, "write", f)
+    say("Installs arrtery as a service: started at boot and restarted when it stops.\n  User: ${w.name}\n  Data: ${w.home}\n  Port: ${w.port}${if w.address == "" || w.address == "0.0.0.0" { ", reachable from your network. Behind a proxy on this machine, add --address 127.0.0.1" } else if w.address == "127.0.0.1" { ", only reachable from this machine" } else { " on ${w.address}" }}")?
+    say("")?
+    show_plan(p, "write", f)?
     if f.root is .None {
         may_do(m, w, "install")?
         // Otherwise the new one ends at once, again and again, until somebody finds the old one in a forgotten window.
@@ -285,19 +289,25 @@ fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.H
         if top != "" { std.sys.Fs.make_dir_all(std.path.parent("$top${p.file}") ?? top)? }
         std.sys.Fs.write_atomic("$top${p.file}", std.bytes.of_str(p.text))?
     } catch { std.sys.IoError { kind, .. } => fail StartupError { said: "$top${p.file} cannot be written: $kind." } }
-    if top != "" { say("Written, not started"); return 0 }
+    if top != "" {
+        say("Written, not started")?
+        return 0
+    }
     do_all(p)?
-    say("Done. Open http://localhost:${w.port}")
-    for a in p.after { say(a) }
+    say("Done. Open http://localhost:${w.port}")?
+    for a in p.after { say(a)? }
     0
 }
-fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
+priv fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
     let (m, who) = managed_service(f, env)?
     let w = ServiceUser { program: myself(), ..who }
     let p = plan_remove(m, w)
     let file = "${f.root ?? ""}${p.file}"
-    if !(std.sys.Fs.exists(file) ?? false) { say("Not installed: $file not found"); return 0 }
-    show_plan(p, "delete", f)
+    if !(std.sys.Fs.exists(file) ?? false) {
+        say("Not installed: $file not found")?
+        return 0
+    }
+    show_plan(p, "delete", f)?
     if f.root is .None { may_do(m, w, "remove")? }
     if f.root is .None { do_all(p)? }
     std.sys.Fs.remove(file) catch { std.sys.IoError { kind, .. } => fail StartupError { said: "$file cannot be deleted: $kind." } }
@@ -305,21 +315,21 @@ fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Ho
         let reload: Vec<str> = if m == .UserSystemd { ["systemctl", "--user", "daemon-reload"] } else { ["systemctl", "daemon-reload"] }
         do_all(ServicePlan { file, text: "", folders: [], commands: [ServiceAction { argv: reload }], after: [] })?
     }
-    say("Service removed. The data folder and your library were kept.")
+    say("Service removed. The data folder and your library were kept.")?
     0
 }
 
 @derive(std.Json)
-struct ServiceState { file: str, installed: bool, running: Option<bool> = .None }
+priv struct ServiceState { priv file: str, priv installed: bool, priv running: Option<bool> = .None }
 
-fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> ServiceState needs { std.sys.Host, native.C } fails { StartupError } {
+priv fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> ServiceState needs { std.sys.Host, native.C } fails { StartupError } {
     let (m, w) = managed_service(f, env)?
     let file = "${f.root ?? ""}${file_of(m, w)}"
     if !(std.sys.Fs.exists(file) ?? false) {
-        say("Not installed. Run arrtery start to start now and at login.")
+        say("Not installed. Run arrtery start to start now and at login.")?
         return ServiceState { file, installed:false }
     }
-    say("Installed: $file")
+    say("Installed: $file")?
     if f.root is .Some(_) { return ServiceState { file, installed:true } }
     let argv: Vec<str> = match m {
         .Systemd => ["systemctl", "is-active", "arrtery.service"]
@@ -328,37 +338,37 @@ fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> ServiceState needs { 
     }
     let (code, out) = run_quietly(argv, 60_000)
     let runs = code == 0 && (m != .Launchd || out.contains("state = running"))
-    say(if runs { "Running" } else { "Not running. Logs: ${service_logs(m, w)}" })
+    say(if runs { "Running" } else { "Not running. Logs: ${service_logs(m, w)}" })?
     ServiceState { file, installed:true, running:.Some(runs) }
 }
 
-fn show_plan(p: ServicePlan, verb: str, f: ServiceFlags) needs { std.sys.Stdio } {
+priv fn show_plan(p: ServicePlan, verb: str, f: ServiceFlags) needs { std.sys.Stdio } fails { StartupError } {
     let top = f.root ?? ""
     if verb == "write" {
-        say("Would write $top${p.file}:")
-        say("")
-        for line in p.text.split("\n") { say("    $line") }
-    } else { say("Would delete $top${p.file}") }
+        say("Would write $top${p.file}:")?
+        say("")?
+        for line in p.text.split("\n") { say("    $line")? }
+    } else { say("Would delete $top${p.file}")? }
     if top != "" { return }
-    say(if verb == "write" { "Then run:" } else { "First run:" })
-    for c in p.commands { say("    ${std.text.join(c.argv, " ")}") }
-    say("")
+    say(if verb == "write" { "Then run:" } else { "First run:" })?
+    for c in p.commands { say("    ${std.text.join(c.argv, " ")}")? }
+    say("")?
 }
 /// Whoever may not do it is told how, before they are asked whether they want to.
-fn may_do(m: ServiceManager, w: ServiceUser, verb: str) needs { native.C, std.sys.Fs } fails { StartupError } {
+priv fn may_do(m: ServiceManager, w: ServiceUser, verb: str) needs { native.C, std.sys.Fs } fails { StartupError } {
     let me = native.person("") ?? { return }
     // On a Linux without systemd, and in a container, somebody else starts programs.
     if m == .Systemd && !(std.sys.Fs.exists("/run/systemd/system") ?? false) { fail StartupError { said: "systemd not found. In Docker, use `restart: unless-stopped` instead." } }
     if m == .Systemd && me.id != 0 { fail StartupError { said: "Needs root. Run: sudo ${quoted(w.program)} service $verb${if verb == "install" { " --user ${w.name} ${std.text.join(w.words().map({ x => quoted(x) }), " ")}" } else { "" }}" } }
 }
-fn do_all(p: ServicePlan) needs { std.sys.Process } fails { StartupError } {
+priv fn do_all(p: ServicePlan) needs { std.sys.Process } fails { StartupError } {
     for c in p.commands {
         let (code, out) = run_quietly(c.argv, 60_000)
         if code != 0 && !c.may_fail { fail StartupError { said: "`${std.text.join(c.argv, " ")}` failed: ${if out.trim() == "" { "exit code $code" } else { out.trim() }}" } }
     }
 }
 /// How it ended, and everything it said.
-fn run_quietly(argv: Vec<str>, wait_ms: u64) -> (i32, str) needs { std.sys.Process } {
+priv fn run_quietly(argv: Vec<str>, wait_ms: u64) -> (i32, str) needs { std.sys.Process } {
     let c = std.sys.argv_command(argv)
     c.stdout = .Capture
     c.timeout_ns = wait_ms * 1_000_000
@@ -366,7 +376,7 @@ fn run_quietly(argv: Vec<str>, wait_ms: u64) -> (i32, str) needs { std.sys.Proce
     (match o.status { .Code { code } => code.to_i32(), _ => 1 }, "${o.stdout}${o.stderr}")
 }
 
-fn service_logs(m: ServiceManager, w: ServiceUser) -> str {
+priv fn service_logs(m: ServiceManager, w: ServiceUser) -> str {
     match m {
         .Systemd => "journalctl -u arrtery -n 50"
         .UserSystemd => "journalctl --user -u arrtery -n 50"
@@ -374,10 +384,10 @@ fn service_logs(m: ServiceManager, w: ServiceUser) -> str {
     }
 }
 
-@derive(std.Json) struct LoginServer { file: str, url: str }
+@derive(std.Json) priv struct LoginServer { priv file: str, priv url: str }
 
 /// Unlike an explicit service install, start never replaces a configuration or restarts a running server.
-fn start_at_login(f: ServiceFlags, s: Settings, env: std.sys.EnvMap) -> LoginServer needs { std.sys.Host, native.C } fails { StartupError } {
+priv fn start_at_login(f: ServiceFlags, s: Settings, env: std.sys.EnvMap) -> LoginServer needs { digest.C, std.sys.Host, native.C } fails { StartupError } {
     let m: ServiceManager = if service_manager() == .Launchd { .Launchd } else { .UserSystemd }
     let w = service_user(m, f, env)?
     let p = plan_install(m, w)
@@ -418,7 +428,7 @@ fn start_at_login(f: ServiceFlags, s: Settings, env: std.sys.EnvMap) -> LoginSer
     provide { native.Curl(s.reach, "") } {
         while std.sys.Clock.now() - began < 15_000_000_000 {
             if is_held(w.home) && running_at(s) is .Some(url) {
-                say("Open $url\narrtery runs in the background and starts when you sign in.")
+                say("Open $url\narrtery runs in the background and starts when you sign in.")?
                 return LoginServer { file: p.file.clone(), url }
             }
             std.sys.Clock.sleep(std.time.millis(100))

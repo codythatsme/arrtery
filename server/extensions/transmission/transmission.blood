@@ -17,7 +17,7 @@ pub fn parts() -> Vec<arrtery.Part> {
     }]
 }
 
-pub layer Transmission(config: arrtery.PartConfig): arrtery.Downloader needs { arrtery.Web, std.sys.Clock } {
+pub layer Transmission(config: arrtery.PartConfig): arrtery.Downloader needs { digest.C, arrtery.Web, std.sys.Clock } {
     let client: Client = Client.of(config)
     let memory: std.sync.Mutex<Memory> = open_memory()
     defer close_memory(move memory)
@@ -28,7 +28,7 @@ pub layer Transmission(config: arrtery.PartConfig): arrtery.Downloader needs { a
 }
 
 /// Hears what there is, and sees to whatever only needs a push.
-fn survey(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> (Vec<torrents.Held>, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn survey(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> (Vec<torrents.Held>, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     listen(c, memory)?
     let all = memory.with { mut m => m.held() }
@@ -48,7 +48,7 @@ fn survey(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>)
     (move all, move s)
 }
 /// What was still to be said of those that were handed over a moment ago and are listed now.
-fn settle(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn settle(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     for x in memory.with({ mut m => m.notes.coming.clone() }) {
         let there = all.find({ h => h.hash == x.hash })
         let done = if there is .Some(h) {
@@ -59,7 +59,7 @@ fn settle(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>,
     }
 }
 
-fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> arrtery.DownloaderView needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> arrtery.DownloaderView needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let (all, s) = survey(c, config, memory)?
     let now = std.sys.Clock.now()
     let (jobs, is_full) = memory.with { mut m => (m.notes.jobs(all, config.me, "Transmission"), m.full) }
@@ -68,8 +68,8 @@ fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -
 }
 
 /// A look asks for the files of each job right after it saw all of them, so nobody has to ask for the list again.
-const FRESH: u64 = 2_000_000_000
-fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv const FRESH: u64 = 2_000_000_000
+priv fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     let now = std.sys.Clock.now()
     if memory.with({ mut m => now >= m.seen_at + FRESH }) { listen(c, memory)? }
@@ -81,7 +81,7 @@ fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, 
     let at = if t.status == 1 || t.status == 2 || t.error == 3 { "" } else if h.whole || s.until_whole == "" { t.folder.clone() } else { s.until_whole.clone() }
     torrents.files_of(h, parts, at, places_of(config, s), config.me)?
 }
-fn parts_of(c: Client, memory: std.sync.Mutex<Memory>, hash: str) -> Vec<torrents.Part> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn parts_of(c: Client, memory: std.sync.Mutex<Memory>, hash: str) -> Vec<torrents.Part> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let newer = memory.with { mut m => m.newer }
     let body = ask_facts(c, memory, "torrent_get", [texts("ids", [hash.clone()]), fields_of(newer, ["files", "file_stats"])])?
     let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }

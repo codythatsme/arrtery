@@ -3,7 +3,7 @@
 namespace tests
 
 /// Two small files, in blocks of 200 bytes, as they were once given to a well known program too.
-const TIDE: str = r#"
+priv const TIDE: str = r#"
 import * as par2 from './par2.ts'
 const steps=(n,by)=>Buffer.from(Array.from({length:n},(_,i)=>i*i*by+i*7))
 const files=[['Tide.bin',steps(1003,31)],['Tide é.nfo',steps(130,5)]]
@@ -13,11 +13,11 @@ for(const [name,data] of Object.entries(par2.create(files,{base:'Tide',block:200
 }
 "#
 /// Has a set written into the test's folder. Answers its names in their order. `recovery`: how many blocks, and more.
-fn tide_posted(recovery: str) -> Vec<str> needs { Effects } { mock_inside(TIDE.replace("RECOVERY", recovery)).trim().lines() }
+priv fn tide_posted(recovery: str) -> Vec<str> needs { Effects } { mock_inside(TIDE.replace("RECOVERY", recovery)).trim().lines() }
 
-struct Packet { kind: str, checksum: str, body: Vec<u8> }
+priv struct Packet { priv kind: str, priv checksum: str, priv body: Vec<u8> }
 /// All that a .par2 file consists of, one behind the other.
-fn packets_of(name: str) -> Vec<Packet> needs { Effects } {
+priv fn packets_of(name: str) -> Vec<Packet> needs { Effects } {
     let all = read("${folder()}/$name")
     let out: Vec<Packet> = []
     let at: u64 = 0
@@ -35,7 +35,7 @@ fn packets_of(name: str) -> Vec<Packet> needs { Effects } {
     out
 }
 /// Sorted, and each only once.
-fn each_once(all: Vec<str>) -> Vec<str> {
+priv fn each_once(all: Vec<str>) -> Vec<str> {
     let sorted = all.clone()
     sorted.sort()
     let out: Vec<str> = []
@@ -44,7 +44,7 @@ fn each_once(all: Vec<str>) -> Vec<str> {
 }
 
 /// The checksum of each packet that par2cmdline 1.0.0 writes about these files.
-const PACKETS_OF_PAR2CMDLINE: [str; 8] = [
+priv const PACKETS_OF_PAR2CMDLINE: [str; 8] = [
     "FileDesc 5015c809b120dbbac26980e6485cadc3"   // checksum
     "FileDesc 5464921b39a364daca0c82f6392431a0"   // checksum
     "IFSC 9da9fd28516b7df15e1aa023492b9a6d"       // checksum
@@ -78,12 +78,12 @@ test "mending volumes are named by the blocks in them, and each says everything 
 } }
 
 /// Two words of sixteen bits, multiplied as the specification has it: without carrying, and brought back by 0x1100B.
-fn field_product(a: u32, b: u32) -> u32 {
+priv fn field_product(a: u32, b: u32) -> u32 {
     let out: u32 = 0
     for i in 0u32..16 { if (b >> i) & 1 == 1 { out = out ^ (a << i) } }
     let i: u32 = 30
     while i > 15 {
-        if (out >> i) & 1 == 1 { out = out ^ (0x1100Bu32 << (i - 16)) }
+        if (out >> i) & 1 == 1 { out = out ^ (0x1100B << (i - 16)) }
         i -= 1
     }
     out
@@ -100,7 +100,7 @@ console.log(JSON.stringify({constants:Array.from(par2.constants(11),c=>par2.powe
     assert said.len("sums") == 4
     for one_sum in said.all("sums") {
         let exponent = one_sum.num("exponent")
-        for w in 0u64..4 {
+        for w in 0..4 {
             let total: u32 = 0
             for (b, constant) in [(0u64, 2u32), (1, 4), (2, 16)] {
                 let by: u32 = 1

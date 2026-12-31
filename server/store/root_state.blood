@@ -7,10 +7,10 @@ namespace store
 /// So often in a row, and nobody asks it for an hour, and then for a day each time. A power cut or two in the wrong moment
 /// are nobody's fault. And it is not for ever: where arrtery ends again and again for a reason of its own, whoever was being
 /// asked at those moments has done nothing.
-const ENDINGS: u64 = 3
+priv const ENDINGS: u64 = 3
 /// After arrtery ended without being asked to, it writes down for so long whom it asks, before it does. Otherwise it
 /// does not, because every write wakes the disk.
-const WARY_FOR: u64 = 86_400
+priv const WARY_FOR: u64 = 86_400
 
 /// To be said at every start.
 pub fn begin_run(now: u64) needs { native.Db } fails { native.DbError } {
@@ -29,7 +29,7 @@ pub fn end_run() needs { native.Db } fails { native.DbError } {
     let _ = native.run(sql"DELETE FROM setting WHERE name LIKE 'opening %' OR name LIKE 'about %'")?
 }
 
-fn is_wary(now: u64) -> bool needs { native.Db } fails { native.DbError } { (std.num.parse_u64(setting("wary")? ?? "") ?? 0) > now }
+priv fn is_wary(now: u64) -> bool needs { native.Db } fails { native.DbError } { (std.num.parse_u64(setting("wary")? ?? "") ?? 0) > now }
 
 /// Say so before a download is looked into, and `opened` afterwards. Answers whether it may be: false when arrtery ended
 /// so often while it had this very file open. There may be a video that nobody here thought of.
@@ -70,12 +70,12 @@ pub fn asking_about(connection: u64, what: str, version: str, now: u64) -> u64 n
         if now < end && now >= at { return end }
     }
     // Whatever ended it before anybody took notes is most likely what it is at again right after the start.
-    let before = if times == 0 && (setting("wary.unseen")? ?? "") != "" { 1u64 } else { 0 }
+    let before = if times == 0 && (setting("wary.unseen")? ?? "") != "" { 1 } else { 0 }
     set("about $what", "${times + before + 1} $now")?
     if times == 0 { asking(connection, version, now)? }
     0
 }
-const PAUSES_S: [u64; 3] = [600, 3_600, 86_400]
+priv const PAUSES_S: [u64; 3] = [600, 3_600, 86_400]
 pub fn asked_about(connection: u64, what: str) needs { native.Db } fails { native.DbError } {
     asked(connection)?
     if setting("about $what")? is .Some(_) { unset("about $what")? }

@@ -3,8 +3,8 @@
 namespace media
 
 /// `light` is the number for a transfer curve that all of these formats share: 16 is HDR10's, 18 is HLG's.
-@derive(Copy, Eq, Show) struct Shape { width: u32 = 0, height: u32 = 0, rate: u32 = 0, light: u64 = 0 }
-fn light_of(curve: u64) -> Light {
+@derive(Copy, Eq, Show) pub struct Shape { pub width: u32 = 0, pub height: u32 = 0, pub rate: u32 = 0, pub light: u64 = 0 }
+priv fn light_of(curve: u64) -> Light {
     match curve {
         16 => .Hdr10
         18 => .Hlg
@@ -13,8 +13,8 @@ fn light_of(curve: u64) -> Light {
 }
 
 /// One bit after the other. Past the end there are only noughts, and `past` says so.
-struct Bits { bytes: Vec<u8>, at: u64 = 0, past: bool = false }
-fn Bits.one(mut b: Bits) -> u64 {
+priv struct Bits { priv bytes: Vec<u8>, priv at: u64 = 0, priv past: bool = false }
+priv fn Bits.one(mut b: Bits) -> u64 {
     let i = b.at / 8
     if i >= b.bytes.len() {
         b.past = true
@@ -24,23 +24,23 @@ fn Bits.one(mut b: Bits) -> u64 {
     b.at += 1
     bit
 }
-fn Bits.take(mut b: Bits, n: u64) -> u64 {
+priv fn Bits.take(mut b: Bits, n: u64) -> u64 {
     let x: u64 = 0
     for _ in 0..std.num.min(n, 64) { x = x << 1 | b.one() }
     x
 }
-fn Bits.skip(mut b: Bits, n: u64) -> () { b.at = plus(b.at, n) }
-fn Bits.yes(mut b: Bits) -> bool { b.one() == 1 }
+priv fn Bits.skip(mut b: Bits, n: u64) -> () { b.at = plus(b.at, n) }
+priv fn Bits.yes(mut b: Bits) -> bool { b.one() == 1 }
 /// Numbers of any length: as many noughts as there are digits behind the first one.
-fn Bits.any(mut b: Bits) -> u64 {
+priv fn Bits.any(mut b: Bits) -> u64 {
     let n: u64 = 0
     while n < 32 && !b.past && b.one() == 0 { n += 1 }
     if b.past { return 0 }
-    (1u64 << n) - 1 + b.take(n)
+    (1 << n) - 1 + b.take(n)
 }
 
 /// A header as it lies in a stream has a 3 slipped in wherever it would look like the start of something.
-fn unslipped(b: [u8]) -> Vec<u8> {
+priv fn unslipped(b: [u8]) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(b.len)
     let noughts: u64 = 0
     for x in b {
@@ -55,7 +55,7 @@ fn unslipped(b: [u8]) -> Vec<u8> {
 }
 
 /// What a container keeps of a picture's headers: the boxes `avcC` and `hvcC`.
-fn shape_in(codec: str, secret: [u8]) -> Shape {
+priv fn shape_in(codec: str, secret: [u8]) -> Shape {
     if byte_at(secret, 0) != 1 { return Shape {} }
     if codec == "h264" && byte_at(secret, 5) & 31 > 0 {
         let n = be(secret, 6, 2)
@@ -79,13 +79,13 @@ fn shape_in(codec: str, secret: [u8]) -> Shape {
 }
 
 /// A sequence header of H.264 (ITU-T H.264, 7.3.2), with its first byte.
-fn shape_h264(nal: [u8]) -> Shape {
+priv fn shape_h264(nal: [u8]) -> Shape {
     let b = Bits { bytes: unslipped(nal) }
     b.skip(8)
     let profile = b.take(8)
     b.skip(16)
     b.any()
-    let (colours, apart) = (1u64, false)
+    let (colours, apart): (u64, bool) = (1, false)
     if profile is 100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135 {
         colours = b.any()
         if colours == 3 { apart = b.yes() }
@@ -114,7 +114,7 @@ fn shape_h264(nal: [u8]) -> Shape {
     let frames = b.yes()
     if !frames { b.skip(1) }
     b.skip(1)
-    let (left, right, top, bottom) = (0u64, 0u64, 0u64, 0u64)
+    let (left, right, top, bottom): (u64, u64, u64, u64) = (0, 0, 0, 0)
     if b.yes() {
         left = b.any()
         right = b.any()
@@ -130,9 +130,9 @@ fn shape_h264(nal: [u8]) -> Shape {
     if b.yes() { read_hints(mut b, mut s, false) }
     s
 }
-fn cropped(n: u64, by: u64) -> u32 { small(n - std.num.min(n, by)) }
-fn skip_scales(mut b: Bits, n: u64) -> () {
-    let (last, next) = (8i64, 8i64)
+priv fn cropped(n: u64, by: u64) -> u32 { small(n.saturating_sub(by)) }
+priv fn skip_scales(mut b: Bits, n: u64) -> () {
+    let (last, next): (i64, i64) = (8, 8)
     for _ in 0..n {
         if next != 0 {
             let k = b.any()
@@ -144,7 +144,7 @@ fn skip_scales(mut b: Bits, n: u64) -> () {
 }
 
 /// What both formats say about how to show them. Pace and curve are all that is wanted.
-fn read_hints(mut b: Bits, mut s: Shape, hevc: bool) -> () {
+priv fn read_hints(mut b: Bits, mut s: Shape, hevc: bool) -> () {
     if b.yes() && b.take(8) == 255 { b.skip(32) }
     if b.yes() { b.skip(1) }
     if b.yes() {
@@ -161,7 +161,7 @@ fn read_hints(mut b: Bits, mut s: Shape, hevc: bool) -> () {
     }
     if hevc {
         b.skip(3)
-        if b.yes() { for _ in 0..4u64 { b.any() } }
+        if b.yes() { for _ in 0..4 { b.any() } }
     }
     if b.yes() {
         let tick = b.take(32)
@@ -173,7 +173,7 @@ fn read_hints(mut b: Bits, mut s: Shape, hevc: bool) -> () {
 }
 
 /// A sequence header of HEVC (ITU-T H.265, 7.3.2), with its first two bytes.
-fn shape_hevc(nal: [u8]) -> Shape {
+priv fn shape_hevc(nal: [u8]) -> Shape {
     let b = Bits { bytes: unslipped(nal) }
     b.skip(16 + 4)
     let layers = b.take(3)
@@ -183,12 +183,12 @@ fn shape_hevc(nal: [u8]) -> Shape {
     let own: Vec<(bool, bool)> = []
     for _ in 0..layers { own.push((b.yes(), b.yes())) }
     if layers > 0 { b.skip((8 - layers) * 2) }
-    for (profile, level) in own { b.skip((if profile { 88u64 } else { 0 }) + (if level { 8u64 } else { 0 })) }
+    for (profile, level) in own { b.skip((if profile { 88 } else { 0 }) + (if level { 8 } else { 0 })) }
     b.any()
     let colours = b.any()
     let apart = colours == 3 && b.yes()
     let (wide, high) = (b.any(), b.any())
-    let (left, right, top, bottom) = (0u64, 0u64, 0u64, 0u64)
+    let (left, right, top, bottom): (u64, u64, u64, u64) = (0, 0, 0, 0)
     if b.yes() {
         left = b.any()
         right = b.any()
@@ -203,8 +203,8 @@ fn shape_hevc(nal: [u8]) -> Shape {
     b.any()
     b.any()
     let download = b.any()
-    for _ in (if b.yes() { 0 } else { layers })..=layers { for _ in 0..3u64 { b.any() } }
-    for _ in 0..6u64 { b.any() }
+    for _ in (if b.yes() { 0 } else { layers })..=layers { for _ in 0..3 { b.any() } }
+    for _ in 0..6 { b.any() }
     if b.yes() && b.yes() { skip_hevc_scales(mut b) }
     b.skip(2)
     if b.yes() {
@@ -225,20 +225,20 @@ fn shape_hevc(nal: [u8]) -> Shape {
     if b.yes() { read_hints(mut b, mut s, true) }
     s
 }
-fn skip_hevc_scales(mut b: Bits) -> () {
-    for size in 0..4u64 {
+priv fn skip_hevc_scales(mut b: Bits) -> () {
+    for size in 0..4 {
         for _ in 0..(if size == 3 { 2u64 } else { 6 }) {
             if !b.yes() {
                 b.any()
                 continue
             }
             if size > 1 { b.any() }
-            for _ in 0..std.num.min(64u64, 1u64 << (4 + size * 2)) { b.any() }
+            for _ in 0..std.num.min(64, 1 << (4 + size * 2)) { b.any() }
         }
     }
 }
 /// Which pictures a picture is made from. Answers how many, because the next list may be told by its difference.
-fn skip_references(mut b: Bits, i: u64, before: u64) -> u64 {
+priv fn skip_references(mut b: Bits, i: u64, before: u64) -> u64 {
     if i > 0 && b.yes() {
         b.skip(1)
         b.any()
@@ -256,7 +256,7 @@ fn skip_references(mut b: Bits, i: u64, before: u64) -> u64 {
 }
 
 /// MPEG-1 and MPEG-2 say it in the first bytes behind the mark 00 00 01 B3.
-fn shape_mpeg(b: [u8]) -> Shape {
+priv fn shape_mpeg(b: [u8]) -> Shape {
     let both = be(b, 0, 3)
     let rates: [u32; 9] = [0, 23_976, 24_000, 25_000, 29_970, 30_000, 50_000, 59_940, 60_000]
     let pace = byte_at(b, 3) & 15
@@ -264,7 +264,7 @@ fn shape_mpeg(b: [u8]) -> Shape {
 }
 
 /// The first header in a piece of a stream that says how large the picture is.
-fn shape_in_stream(codec: str, b: [u8]) -> Option<Shape> {
+priv fn shape_in_stream(codec: str, b: [u8]) -> Option<Shape> {
     let at: u64 = 0
     while at + 4 < b.len {
         at = b.find_byte(at, b.len, 1)

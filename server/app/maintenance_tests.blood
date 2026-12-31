@@ -1,6 +1,6 @@
 namespace app
 
-const CHRISTMAS: u64 = 1_798_171_953        // 2026-12-25 04:12:33 UTC
+priv const CHRISTMAS: u64 = 1_798_171_953        // 2026-12-25 04:12:33 UTC
 
 test "backups are named by the clocks on the walls here, and only those of a day are ever thrown away" {
     assert stamp(CHRISTMAS, 0) == "2026-12-25-041233"
@@ -22,7 +22,7 @@ test "the oldest go, and what somebody else put there stays" {
     }
 }
 
-fn a_plan(last: u64, tried: u64, problem: str) -> store.BackupPlan { store.BackupPlan { folder: "", keep: 7, last, tried, problem: problem.clone() } }
+priv fn a_plan(last: u64, tried: u64, problem: str) -> store.BackupPlan { store.BackupPlan { folder: "", keep: 7, last, tried, problem: problem.clone() } }
 test "one a day, sooner after one that failed, and a clock that was set back stops nothing" {
     let now = CHRISTMAS
     assert backup_due(a_plan(0, 0, ""), now) && backup_due(a_plan(now - DAY_S, now - DAY_S, ""), now)
@@ -54,7 +54,7 @@ test "a made-up password is long, can be read aloud, and is never the same" {
 
 // ---- the service
 
-fn a_ward(program: str, home: str, port: u16) -> ServiceUser { ServiceUser { program: program.clone(), home: home.clone(), port, name: "rowan", id: 1000, own_home: "/home/rowan" } }
+priv fn a_ward(program: str, home: str, port: u16) -> ServiceUser { ServiceUser { program: program.clone(), home: home.clone(), port, name: "rowan", id: 1000, own_home: "/home/rowan" } }
 
 test "a unit says who, what and where, whatever is in the names of folders" {
     let u = unit_text(a_ward("/opt/a \"b\"/100%/arrtery", "/srv/$$HOME/x", 4747))
@@ -121,4 +121,10 @@ test "darwin is called macOS, and curl by its number" {
     let b = build_said(.None, mac)
     assert b == BuildSaid { commit: .None, made: .None, system: "macOS on arm64", parts: "SQLite 3.51.1, curl 8.7.1" }
     assert system_name(native.About { system: "Linux", release: "6.12.0-13-generic", processor: "x86_64", ..mac }) == "Linux 6.12.0 on x86_64"
+}
+
+test "only canonical stable release tags are installable" {
+    for tag in ["v01.2.3", "1.2.3+build", "1.2.3-rc.1", " 1.2.3", "vv1.2.3"] {
+        assert !is_newer(tag, "0.1.0")
+    }
 }

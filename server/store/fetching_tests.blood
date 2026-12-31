@@ -1,13 +1,13 @@
 namespace store
 
-fn an_offer(name: str) -> arrtery.Offer { arrtery.Offer { key: "k/$name", title: name.clone(), kind: "text/x-test", bytes: 7, posted: 9 } }
-fn sought_ids() -> Vec<u64> needs { native.Db } fails { native.DbError } { sought()?.map({ s => s.id }) }
+priv fn an_offer(name: str) -> arrtery.Offer { arrtery.Offer { key: "k/$name", title: name.clone(), kind: "text/x-test", bytes: 7, posted: 9 } }
+priv fn sought_ids() -> Vec<u64> needs { native.Db } fails { native.DbError } { sought()?.map({ s => s.id }) }
 
 test "what is wanted and not here is sought, and so is another copy of what is here, until one comes" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         assert sought_ids()?.is_empty() && monitor_title(t, .Season { season: 1 }, NOW)? && sought_ids()? == [t.n]
-        for e in 1u64..=9 { let _ = put(t, e, "$e.mkv")? }
+        for e in 1..=9 { let _ = put(t, e, "$e.mkv")? }
         assert sought_ids()?.is_empty()
         let before = title_record(t)?
         want_again([core.UnitId { n: 3 }], NOW + 5)?
@@ -37,7 +37,7 @@ test "an unknown item is one until somebody knows what it is, or was asked" {
         assert !is_strange(all[1])? && unknown_items("films")?.len() == 1
     } }
 }
-fn begun(now: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } { beginnings(.None, now)?.map({ d => d.title.n }) }
+priv fn begun(now: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } { beginnings(.None, now)?.map({ d => d.title.n }) }
 test "what was just asked for is told from what is only due again" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let known = library()?
@@ -127,7 +127,7 @@ test "a habit answers the other questions about the same people" {
     } }
 }
 test "a suggestion is made once, is a pick when the owner says yes, and is not made again after a no" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+    provide { digest.C, Hashed, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         let s = Suggested { id: 0, title: t, units: [core.UnitId { n: 1 }, core.UnitId { n: 2 }], source: core.ConnectionId { n: 4 }, offer: an_offer("Better"), resolution: .Some(.P720), why: "It is sharper.", made: NOW }
         assert suggest(s)? && !suggest(Suggested { units: [core.UnitId { n: 2 }], ..s.clone() })?
@@ -172,9 +172,12 @@ test "what is known outside is said of the titles it is about, and only those ar
 }
 
 test "another copy can be called off, of one episode and of all" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+    provide { digest.C, Hashed, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
-        for e in 1u64..=3 { let _ = put(t, e, "$e.mkv")?; want_again([core.UnitId { n: e }], NOW)? }
+        for e in 1..=3 {
+            let _ = put(t, e, "$e.mkv")?
+            want_again([core.UnitId { n: e }], NOW)?
+        }
         assert pick(t, [core.UnitId { n: 1 }], core.ConnectionId { n: 4 }, an_offer("One"), [], NOW)?
         no_other(t, [core.UnitId { n: 1 }])?
         assert title_record(t)? is .Some(f) && f.around.again == [core.UnitId { n: 2 }, core.UnitId { n: 3 }] && f.around.picks.is_empty() && f.around.files.len() == 3

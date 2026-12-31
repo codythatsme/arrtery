@@ -2,19 +2,19 @@
 /// tested beside its extension. Here is what is odd, and what somebody who writes such an extension has to know.
 namespace tests
 
-fn sab_raw(query: str) -> Answer needs { Effects } { visit("/sabnzbd/api?output=json&$query") }
-fn sab(query: str) -> Json needs { Effects } {
+priv fn sab_raw(query: str) -> Answer needs { Effects } { visit("/sabnzbd/api?output=json&$query") }
+priv fn sab(query: str) -> Json needs { Effects } {
     let a = sab_raw("apikey=mock-sabnzbd-key&$query")
     if a.status != 200 { wrong("SABnzbd: OK $query with ${a.shortly()}") }
     a.json()
 }
-fn sab_queue() -> Json needs { Effects } { sab("mode=queue").at("queue") }
+priv fn sab_queue() -> Json needs { Effects } { sab("mode=queue").at("queue") }
 /// What it had, the newest first. `more` narrows that: "&archive=1".
-fn sab_past(more: str = "") -> Json needs { Effects } { sab("mode=history$more").at("history/slots") }
+priv fn sab_past(more: str = "") -> Json needs { Effects } { sab("mode=history$more").at("history/slots") }
 
 /// Hands it a post, found by the words in its name, as a page of its own would. Answers the number of the job. `more` is
 /// what else is said of it: "cat: tv | priority: 2". `head` is what somebody has written into the head of the list.
-fn sab_add(words: str, name: str, more: str = "cat: movies", head: str = "") -> str needs { Effects } {
+priv fn sab_add(words: str, name: str, more: str = "cat: movies", head: str = "") -> str needs { Effects } {
     let post_there = mock("posts?words=${in_url(words)}").at("0")
     let all: Vec<(str, str)> = [("mode", "addfile"), ("output", "json"), ("apikey", "mock-sabnzbd-key"), ("nzbname", name.clone())]
     for f in headers_in(more) { all.push(f.clone()) }
@@ -23,7 +23,7 @@ fn sab_add(words: str, name: str, more: str = "cat: movies", head: str = "") -> 
     if !out.is("status") { wrong("SABnzbd does not take $words: ${out.encode()}") }
     out.text("nzo_ids/0")
 }
-fn sab_folder(path: str) -> str needs { Effects } { "${folder()}/mock/downloads/complete$path" }
+priv fn sab_folder(path: str) -> str needs { Effects } { "${folder()}/mock/downloads/complete$path" }
 
 test "SABnzbd says its version to anybody, and what is wrong in plain text" { provide { TestEnv.Set } {
     start_stopped_mock()
@@ -96,7 +96,7 @@ test "what SABnzbd leaves is as large as the post says, and takes no room" { pro
     assert size_of(there).to_i64() == film.num("bytes")
     let du = std.sys.command("du")
     du.args = ["-k", there.clone()]
-    let kilobytes = std.num.parse_u64(run_well(du).split("\t")[0]) ?? std.u64.MAX
+    let kilobytes = std.num.parse_u64(expect_success(du).split("\t")[0]) ?? std.u64.MAX
     if kilobytes > 2_000 { wrong("a film that is only said to have ${film.num("bytes")} bytes takes $kilobytes kB on the disk") }
     // A season has all of its episodes, and a name that was scrambled is that of the job.
     let season = sab_past("&cat=tv").text("0/storage")

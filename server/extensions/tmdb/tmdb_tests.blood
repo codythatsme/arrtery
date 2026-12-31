@@ -1,15 +1,15 @@
 namespace tmdb
 
-fn config(key: str) -> arrtery.PartConfig {
+priv fn config(key: str) -> arrtery.PartConfig {
     let settings = Map.new<str, str>()
     if !key.is_empty() { settings.insert("key", key.clone()) }
     arrtery.PartConfig { settings, roots: [], home: "" }
 }
-fn named(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Film, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
-fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://api.themoviedb.org/3$path", answer: std.bytes.of_str(answer) } }
+priv fn named(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Film, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
+priv fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://api.themoviedb.org/3$path", answer: std.bytes.of_str(answer) } }
 
-const MORE: str = "?append_to_response=alternative_titles,release_dates&api_key=k"
-const FERRY: str = r#"{"adult": false, "id": 12, "title": "The Night Ferry", "original_title": "Nattfergen", "original_language": "no", "release_date": "2024-02-01", "overview": "A boat.", "poster_path": "/a.jpg",
+priv const MORE: str = "?append_to_response=alternative_titles,release_dates&api_key=k"
+priv const FERRY: str = r#"{"adult": false, "id": 12, "title": "The Night Ferry", "original_title": "Nattfergen", "original_language": "no", "release_date": "2024-02-01", "overview": "A boat.", "poster_path": "/a.jpg",
     "runtime": 104, "imdb_id": "tt0000012", "origin_country": ["NO"], "production_countries": [{"iso_3166_1": "SE", "name": "Sweden"}], "genres": [], "belongs_to_collection": null,
     "alternative_titles": {"titles": [{"iso_3166_1": "DE", "title": "Die Nachtfähre", "type": ""}, {"iso_3166_1": "GB", "title": "the night ferry", "type": ""}, {"iso_3166_1": "NO", "title": "Nattfergen", "type": "x"}]},
     "release_dates": {"results": [{"iso_3166_1": "NO", "release_dates": [{"release_date": "2024-01-10T00:00:00.000Z", "type": 1}, {"release_date": "2024-02-01T00:00:00.000Z", "type": 3}, {"release_date": "2024-05-20T00:00:00.000Z", "type": 5}]},
@@ -27,7 +27,7 @@ test "a film comes with its names, its country and the day it can be watched at 
         assert arrtery.Canned.unmet() == []
     } }
 }
-fn out_of(first: str, dates: Vec<(str, u32)>) -> str {
+priv fn out_of(first: str, dates: Vec<(str, u32)>) -> str {
     let all = dates.map({ d => Dated { at: .Some(d.0.clone()), kind: .Some(d.1) } })
     let f = Film { id: 1, title: "x", original: .None, language: .None, first: .Some(first.clone()), overview: .None, poster: .None, runtime: .None, votes: .None, imdb: .None, origin: .None, made_in: .None, others: .None, released: .Some(Releases { results: .Some([Release { dates: .Some(all) }]) }) }
     f.at_home()
@@ -48,7 +48,7 @@ test "a date with an odd letter in it is no date" {
     }
 }
 
-fn hit(id: u64, title: str, day: str) -> str { "{\"id\": $id, \"title\": \"$title\", \"release_date\": \"$day\", \"poster_path\": null}" }
+priv fn hit(id: u64, title: str, day: str) -> str { "{\"id\": $id, \"title\": \"$title\", \"release_date\": \"$day\", \"poster_path\": null}" }
 test "a year behind the words is a year, unless a film is called that" {
     let q = "&include_adult=false"
     provide { std.sys.Clock.Test, arrtery.Web.Canned([
@@ -58,7 +58,7 @@ test "a year behind the words is a year, unless a film is called that" {
         told("/search/movie?query=Moon%20Base$q&year=2049&api_key=k", "{\"results\": [${hit(5, "Moon Base", "2049-01-01")}]}")
         told("/search/movie?query=2012$q&api_key=k", "{\"results\": [${hit(6, "2012", "")}]}")
     ]) } { provide { Tmdb(config("k"), OURS) } {
-        assert arrtery.Catalogue.search("harbour nine (2025)", .Film)?.map({ f => f.name.year }) == [.Some(2025u32), .Some(2017)]
+        assert arrtery.Catalogue.search("harbour nine (2025)", .Film)?.map({ f => f.name.year }) == [.Some(2025), .Some(2017)]
         assert arrtery.Catalogue.search("Moon Base 2049", .Film)?.map({ f => f.name.title.clone() }) == ["Moon Base 2049", "Moon Base", "Moon"]
         let one = arrtery.Catalogue.search("2012", .Film)?
         assert one.len() == 1 && one[0].poster == "" && one[0].name.year is .None
@@ -130,9 +130,9 @@ test "what cannot be read, and trouble over there, is a problem" {
     } }
 }
 
-fn a_season(n: u64) -> str { "\"season/$n\": {\"season_number\": $n, \"episodes\": [{\"id\": ${100 + n}, \"name\": \"E$n\", \"air_date\": null, \"season_number\": $n, \"episode_number\": 1}]}" }
+priv fn a_season(n: u64) -> str { "\"season/$n\": {\"season_number\": $n, \"episodes\": [{\"id\": ${100 + n}, \"name\": \"E$n\", \"air_date\": null, \"season_number\": $n, \"episode_number\": 1}]}" }
 /// The answer about seasons `from` to `to`, and how it is asked for.
-fn some_seasons(from: u64, to: u64) -> arrtery.Exchange {
+priv fn some_seasons(from: u64, to: u64) -> arrtery.Exchange {
     let (asked, all): (Vec<str>, Vec<str>) = ([], ["\"id\": 7, \"name\": \"Long\""])
     for n in from..to {
         asked.push("season/$n")
@@ -143,7 +143,7 @@ fn some_seasons(from: u64, to: u64) -> arrtery.Exchange {
 }
 test "a show of more than twenty seasons is asked for in pieces, and the parts of a count go in their order" {
     let numbers: Vec<str> = []
-    for n in 0u64..23 { numbers.push("{\"season_number\": $n, \"episode_count\": 1}") }
+    for n in 0..23 { numbers.push("{\"season_number\": $n, \"episode_count\": 1}") }
     provide { std.sys.Clock.Test, arrtery.Web.Canned([
         told("/tv/7?append_to_response=external_ids,episode_groups&api_key=k", "{\"id\": 7, \"name\": \"Long\", \"first_air_date\": null, \"seasons\": [${std.text.join(numbers, ", ")}], \"external_ids\": {\"imdb_id\": null, \"tvdb_id\": null}, \"episode_groups\": {\"results\": [{\"id\": \"disc\", \"type\": 3}, {\"id\": \"abs\", \"type\": 2}]}}")
         some_seasons(0, 20), some_seasons(20, 23)
@@ -151,7 +151,7 @@ test "a show of more than twenty seasons is asked for in pieces, and the parts o
     ]) } { provide { Tmdb(config("k"), OURS) } {
         let .Some(f) = arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: "tmdb", value: "7" }] })? else { return assert false }
         assert f.episodes.len() == 22 && f.name.ids.len() == 1 && f.name.year is .None
-        assert f.episodes.slice(0, 5).map({ e => e.absolute }) == [.None, .Some(3u32), .Some(1u32), .Some(2u32), .None]
+        assert f.episodes.slice(0, 5).map({ e => e.absolute }) == [.None, .Some(3), .Some(1), .Some(2), .None]
         assert arrtery.Canned.unmet() == []
     } }
 }

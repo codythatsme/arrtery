@@ -30,16 +30,16 @@ pub layer Door(config: arrtery.PartConfig, servers: bool): arrtery.SignIn needs 
 }
 
 /// One address under which Plex says a server can be found.
-struct Way { url: str, near: bool }
+priv struct Way { priv url: str, priv near: bool }
 
 /// The servers this person owns, each with an address that answers from here if there is one.
-fn servers_of(config: arrtery.PartConfig, token: str) -> Vec<arrtery.SignInResult> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn servers_of(config: arrtery.PartConfig, token: str) -> Vec<arrtery.SignInResult> needs { arrtery.Web } fails { arrtery.Problem } {
     let a = arrtery.Web.send(arrtery.WebRequest { url: "https://plex.tv/api/v2/resources?includeHttps=1", headers: headers(config, token), changes: false })?
     if a.status != 200 { fail refusal(a.status, "plex.tv") }
     let doc = document(a, "plex.tv")?
     let answering: Vec<arrtery.SignInResult> = []
     let silent: Vec<arrtery.SignInResult> = []
-    let i = 0u64
+    let i: u64 = 0
     while doc.root().at(i) is .Some(d) {
         i += 1
         if !arrtery.text(d, "provides").split(",").contains("server") || !arrtery.yes(d, "owned") { continue }
@@ -61,10 +61,10 @@ fn servers_of(config: arrtery.PartConfig, token: str) -> Vec<arrtery.SignInResul
     answering
 }
 
-fn way_in(address: str, token: str) -> Vec<arrtery.Pair> { [arrtery.Pair { key: "address", value: address.clone() }, arrtery.Pair { key: "token", value: token.clone() }] }
+priv fn way_in(address: str, token: str) -> Vec<arrtery.Pair> { [arrtery.Pair { key: "address", value: address.clone() }, arrtery.Pair { key: "token", value: token.clone() }] }
 
 /// Near ones first. Plex's relay is not among them: it is slow, and not meant for this.
-fn ways_to(d: std.json.DocNode) -> Vec<Way> {
+priv fn ways_to(d: std.json.DocNode) -> Vec<Way> {
     let safe_only = arrtery.yes(d, "httpsRequired")
     let all = arrtery.gather(d, "connections", { c => {
         let url = arrtery.address(arrtery.text(c, "uri"), "")
@@ -83,7 +83,7 @@ fn ways_to(d: std.json.DocNode) -> Vec<Way> {
 
 /// Whether that very server answers there. Another one may live at the same address in this home, so it is asked who
 /// it is before it is sent a token.
-fn is_here(config: arrtery.PartConfig, url: str, machine: str) -> bool needs { arrtery.Web } {
+priv fn is_here(config: arrtery.PartConfig, url: str, machine: str) -> bool needs { arrtery.Web } {
     let a = arrtery.Web.send(arrtery.WebRequest { url: "$url/identity", headers: headers(config, ""), wait_ms: 3_000, changes: false }) ?? return false
     let doc = document(a, "Plex") ?? return false
     let .Some(m) = doc.root().get("MediaContainer") else { return false }

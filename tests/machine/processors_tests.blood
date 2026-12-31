@@ -2,7 +2,7 @@
 namespace tests
 
 /// The emulator, and the oldest there are: an Intel from 2006, and what is in a Raspberry Pi 3 and 4.
-fn old_processors() -> (str, Vec<str>) needs { Effects } {
+priv fn old_processors() -> (str, Vec<str>) needs { Effects } {
     let (emulator, all) = if processor() == "aarch64" { ("qemu-aarch64", ["cortex-a53", "cortex-a72"].to_vec()) } else { ("qemu-x86_64", ["core2duo"].to_vec()) }
     if may(["sh", "-c", "command -v $emulator"]).code != 0 { give_up("There is no $emulator here: apt-get install qemu-user") }
     (emulator, all)
@@ -21,7 +21,7 @@ test "the emulator is as strict as the real ones" { provide { TestEnv.Set } {
     let _ = must(["clang", "-O1", flag, "-o", "${folder()}/x", "${folder()}/x.c"])
     let (emulator, all) = old_processors()
     for cpu in all {
-        if may([emulator.clone(), "-cpu", cpu.clone(), "${folder()}/x"]).code >= 0 { wrong("$cpu did something that it cannot do") }
+        assert may([emulator.clone(), "-cpu", cpu.clone(), "${folder()}/x"]).code < 0
     }
 } }
 
@@ -41,7 +41,7 @@ test "on an old one it starts, signs in and looks after a folder" { provide { Te
         // A password's fingerprint is the most that a processor is ever asked for.
         owner()
         let _ = choose_folders()
-        let _ = eventually("a backup", 60) { => post("/api/backups", "{}").len("backups") }
+        let _ = expect_eventually("a backup", 60) { => post("/api/backups", "{}").len("backups") }
         let _ = Server.stop()
     }
 } }

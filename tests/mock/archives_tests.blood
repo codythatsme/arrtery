@@ -4,15 +4,15 @@
 namespace tests
 
 /// The beginning of a film: 179,204 bytes.
-const FILM_HEAD: str = "import * as archives from './archives.ts'\nconst bytes=n=>Buffer.from(Array.from({length:n},(_,i)=>i))\nconst FILM=Buffer.concat([Buffer.from('1a45dfa3','hex'),bytes(256*700)])\n"
-fn of_archives(lines: str) -> Json needs { Effects } { json(mock_inside("$FILM_HEAD$lines")) }
+priv const FILM_HEAD: str = "import * as archives from './archives.ts'\nconst bytes=n=>Buffer.from(Array.from({length:n},(_,i)=>i))\nconst FILM=Buffer.concat([Buffer.from('1a45dfa3','hex'),bytes(256*700)])\n"
+priv fn of_archives(lines: str) -> Json needs { Effects } { json(mock_inside("$FILM_HEAD$lines")) }
 
 test "the checksum of so many noughts is right without going through them" { provide { TestEnv.Set } {
     let long = [0u64, 1, 7, 4096, 1_000_003]
     let said = of_archives("console.log(JSON.stringify([0,1,7,4096,1000003].map(n=>archives.crc_of_noughts(n,crc32('abc')))))")
     for i in 0..long.len() {
         let should = std.hash.crc32_from(std.hash.crc32(std.bytes.of_str("abc")), std.bytes.of_str("\0".repeat(long[i])))
-        if said.num("$i") != should.to_i64() { wrong("abc and ${long[i]} noughts have the checksum ${said.num("$i")}, not $should") }
+        assert said.num("$i") == should.to_i64()
     }
 } }
 
@@ -75,6 +75,6 @@ for(const [kind,password,options] of [['packed','',{}],['only stored','',{how:'s
 console.log(JSON.stringify(out))
 "#)
     for kind in ["packed", "only stored", "locked the old way"] {
-        if said.text(kind) != want { wrong("a zip that is $kind has in it ${said.text(kind)}, not $want") }
+        assert said.text(kind) == want
     }
 } }

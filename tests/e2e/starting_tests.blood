@@ -20,9 +20,9 @@ test "a change needs the header" { provide { TestEnv.Set } {
 test "an address that is not there" { provide { TestEnv.Set } {
     arrtery()
     owner()
-    assert refused(404, "GET", "/api/nowhere", "") == json("{code: not_built, said: 'Not available', field: null}")
-    assert refused(404, "GET", "/nowhere", "").text("said") == "Not found"
-    assert refused(405, "DELETE", "/api/state", "").text("code") == "wrong_method"
+    assert expect_refusal(404, "GET", "/api/nowhere", "") == json("{code: not_built, said: 'Not available', field: null}")
+    assert expect_refusal(404, "GET", "/nowhere", "").text("said") == "Not found"
+    assert expect_refusal(405, "DELETE", "/api/state", "").text("code") == "wrong_method"
 } }
 
 test "it stops when asked" { provide { TestEnv.Set } {
@@ -42,11 +42,11 @@ test "its folder is private" { provide { TestEnv.Set } {
 
 test "it asks nobody by itself" { provide { TestEnv.Set } {
     arrtery()
-    never("a question to the mock server", 1) { => asked("", "") }
+    assert_never("a question to the mock server", 1) { => asked("", "") }
 } }
 
 /// What keeps it from starting is said in one line, and it ends.
-fn why_it_does_not_start(flags: [str]) -> str needs { Effects } {
+priv fn why_it_does_not_start(flags: [str]) -> str needs { Effects } {
     let words: Vec<str> = ["serve"]
     words.append_move(flags.to_vec())
     let r = command(words, "")
@@ -82,5 +82,5 @@ test "a database that is none" { provide { TestEnv.Set } {
     start_mock([])
     mkdir(home())
     write_text("${home()}/arrtery.db", std.text.repeat("this is not a database, whatever its name says", 100))
-    let _ = why_it_does_not_start([])
+    assert !why_it_does_not_start([]).is_empty()
 } }

@@ -1,12 +1,12 @@
 namespace app
 
-fn find_for_review(data: std.json.Value, collection: str, target: str) -> std.json.Value fails { ApiError } {
+priv fn find_for_review(data: std.json.Value, collection: str, target: str) -> std.json.Value fails { ApiError } {
     console.rows(console.at(data,collection)).find({ x => console.value_text(console.at(x,"id")) == target }) ?? {
         fail ApiError { status:404, code:"nothing", said:"This item is no longer available." }
     }
 }
 
-fn history_for_review(before: std.json.Value, id: u64, removing: bool) -> std.json.Value needs { native.Db } fails { native.DbError, ApiError } {
+priv fn history_for_review(before: std.json.Value, id: u64, removing: bool) -> std.json.Value needs { native.Db } fails { native.DbError, ApiError } {
     let who = store.history_person(id)? ?? { fail ApiError { status:404,code:"nothing",said:"No such person." } }
     if who.owner && removing { fail bad("same_as","The owner must stay. Choose the owner as the person to keep.") }
     let summary = console.rows(console.at(before,"requesters")).find({ p => console.count(p,"id") == id }) ?? console.object([
@@ -15,12 +15,12 @@ fn history_for_review(before: std.json.Value, id: u64, removing: bool) -> std.js
     console.put(summary,"owner",console.boolean(who.owner))
 }
 
-fn media_for_review(x: core.File) -> std.json.Value {
+priv fn media_for_review(x: core.File) -> std.json.Value {
     console.object([("id",console.number(x.id.n)),("root",console.string(x.place.root)),("path",console.string(x.place.path)),
         ("bytes",console.number(x.bytes)),("units",console.json(x.units.map({ u => u.n })))])
 }
 
-fn inspect_titles(p: Proposal, before: std.json.Value, mut out: Impact) -> bool needs { Forms } fails { native.DbError, ApiError } {
+priv fn inspect_titles(p: Proposal, before: std.json.Value, mut out: Impact) -> bool needs { Forms } fails { native.DbError, ApiError } {
     let data = before.clone()
     let id = core.TitleId { n: number_from(p.target) ?? 0 }
     let adding = p.operation == "POST titles"
@@ -31,7 +31,10 @@ fn inspect_titles(p: Proposal, before: std.json.Value, mut out: Impact) -> bool 
         let _ = what_to_monitor(a.monitor,a.season,.None)?
         if a.quality is .Some(q) { let _ = q.read("quality")? }
         let found = store.title_by_ids(kind,ids)?
-        if found is .None { effect(mut out,"add_title",console.select(p.input,["kind","ids","monitor","season","early","quality"])); return false }
+        if found is .None {
+            effect(mut out,"add_title",console.select(p.input,["kind","ids","monitor","season","early","quality"]))
+            return false
+        }
         id = found ?? id
         if (store.title_record(id)? ?? { fail no_title() }).removed {
             explanation(mut out,"restore_title","Return this title to the library.")
@@ -102,7 +105,7 @@ fn inspect_titles(p: Proposal, before: std.json.Value, mut out: Impact) -> bool 
     confirm
 }
 
-fn inspect_library(p: Proposal, before: std.json.Value, mut out: Impact) -> bool needs { ReviewServices } fails { native.DbError, ApiError } {
+priv fn inspect_library(p: Proposal, before: std.json.Value, mut out: Impact) -> bool needs { core.ReleaseMarks, ReviewServices } fails { native.DbError, ApiError } {
     match p.operation {
         "POST titles" | "POST titles/:id/monitor" | "PUT titles/:id/quality" | "POST titles/:id/match" | "POST titles/:id/not-it" | "DELETE titles/:id" =>
             return inspect_titles(p,before,mut out)?

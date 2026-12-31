@@ -3,12 +3,12 @@
 /// A development build has two addresses for this: see server/app/bench.blood.
 namespace tests
 
-const SHOW: str = "https://api.tvmaze.com/singlesearch/shows?q=tidewater"
+priv const SHOW: str = "https://api.tvmaze.com/singlesearch/shows?q=tidewater"
 
-fn ask_outside(url: str, more: str) needs { Effects } { let _ = post("/dev/ask", json("{url: ${quoted(url)}}").with(more).encode()) }
+priv fn ask_outside(url: str, more: str) needs { Effects } { let _ = post("/dev/ask", json("{url: ${quoted(url)}}").with(more).encode()) }
 /// What was written down of it.
-fn answer_from(url: str) -> Json needs { Effects } { eventually("the answer of $url", 30) { => written_of(url) } }
-fn written_of(url: str) -> Json needs { Effects } {
+priv fn answer_from(url: str) -> Json needs { Effects } { expect_eventually("the answer of $url", 30) { => written_of(url) } }
+priv fn written_of(url: str) -> Json needs { Effects } {
     let a = get("/dev/asked")
     if !(a is .Null) && a.text("url") == url { a } else { .Null }
 }
@@ -18,13 +18,13 @@ test "an answer is written down and open pages hear of it" { provide { TestEnv.S
     owner()
     let page = open_page()
     // A page may be answered a moment before it begins to hear, so it is asked until something comes through.
-    let _ = eventually("the page to hear of it", 20) { => page_hears_answer(page) }
+    let _ = expect_eventually("the page to hear of it", 20) { => page_hears_answer(page) }
     assert answer_from(SHOW).show("status | said") == "200 | "
     assert asked("tvmaze", "").len() > 0
-    no_strangers()
+    assert_no_strangers()
 } }
 
-fn page_hears_answer(page: Page) -> bool needs { Effects } {
+priv fn page_hears_answer(page: Page) -> bool needs { Effects } {
     ask_outside(SHOW, "{}")
     let _ = answer_from(SHOW)
     page.heard("changed").contains(json("{what: [dev]}"))

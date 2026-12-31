@@ -1,6 +1,6 @@
 namespace tests
 
-fn import_from_terminal(app: str) -> Json needs { Effects } {
+priv fn import_from_terminal(app: str) -> Json needs { Effects } {
     let found = cli_data(["setup","import","find",app.clone(),"--wait"])
     let address = found.text("addresses/0")
     assert address == "${mock_address()}/setup-source/$app"
@@ -38,7 +38,7 @@ test "terminal imports inspect draft review and apply together without printing 
     assert cli_data(["setup","import","list"]).len("imports") == 0
     let _ = result_of(["setup","import","apply","--input",file,"--preview"],"",5)
     assert titles("").len() == 5 && get("/api/dry-run").is("only")
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "terminal imports expire and discard by reference" { provide { TestEnv.Set } {
@@ -50,7 +50,7 @@ test "terminal imports expire and discard by reference" { provide { TestEnv.Set 
     advance_clock("61m")
     let _ = result_of(["setup","import","show",fresh],"",5)
     assert cli_data(["setup","import","list"]).len("imports") == 0
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "terminal imports bind credentials to source indices and read them only after approval" { provide { TestEnv.Set } {
@@ -69,5 +69,5 @@ test "terminal imports bind credentials to source indices and read them only aft
     let input = key_of("newznab2").text("key")
     let result = result_of(["setup","import","apply","--input",choice,"--secret-fd","links.0.1.key=0","--confirm",approve],input,0)
     assert result.text("data/state") == "applied" && connected().len() == 1
-    no_strangers()
+    assert_no_strangers()
 } }

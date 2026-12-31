@@ -2,11 +2,11 @@
 /// protocol itself, including missing, stale and cross-session decisions.
 namespace tests
 
-const FORM_HEADER: str = "X-Arrtery-Revision"
-const REVIEW_HEADER: str = "X-Arrtery-Review"
+priv const FORM_HEADER: str = "X-Arrtery-Revision"
+priv const REVIEW_HEADER: str = "X-Arrtery-Review"
 
-struct Edit { operation: str = "", target: str = "", choice: str = "" }
-fn edit_at(method: str, path: str) -> Edit {
+priv struct Edit { priv operation: str = "", priv target: str = "", priv choice: str = "" }
+priv fn edit_at(method: str, path: str) -> Edit {
     if method == "GET" || !path.starts_with("/api/") { return Edit {} }
     let url = path[5..].clone().split("?")
     let route = url[0].split("/")
@@ -35,12 +35,15 @@ fn edit_at(method: str, path: str) -> Edit {
 pub fn Json.only_fields(input: Json, keys: [str]) -> Json {
     let (named,values): (Vec<str>, Vec<Json>) = ([],[])
     for k in keys {
-        if input.find(k) is .Some(x) { named.push(k.clone()); values.push(x.clone()) }
+        if input.find(k) is .Some(x) {
+            named.push(k.clone())
+            values.push(x.clone())
+        }
     }
     .Object { names:named, of:values }
 }
 
-fn public_review(edit: Edit, input: Json) -> Json needs { Effects } {
+priv fn public_review(edit: Edit, input: Json) -> Json needs { Effects } {
     if edit.operation == "PUT owner" { return input.only_fields(["end_keys"]) }
     if edit.operation == "POST questions/:id" && input.has("password") { return json("{password:true}") }
     if edit.operation == "POST setup/import" && input.find("choices") is .Some(.List { of:choices }) {
@@ -57,7 +60,7 @@ fn public_review(edit: Edit, input: Json) -> Json needs { Effects } {
     input.clone()
 }
 
-fn Client.prepare(c: Client, edit: Edit, body: Vec<u8>) -> Vec<(str,str)> needs { Effects } {
+pub fn Client.prepare(c: Client, edit: Edit, body: Vec<u8>) -> Vec<(str,str)> needs { Effects } {
     let headers: Vec<(str,str)> = []
     let form = editable_form(edit.operation)
     if form != "" {
@@ -68,7 +71,7 @@ fn Client.prepare(c: Client, edit: Edit, body: Vec<u8>) -> Vec<(str,str)> needs 
     }
     if !can_preview(edit.operation) || body.len() > 65_536 { return headers }
     let input = if body.is_empty() { Json.Null } else { json(std.text.from_utf8_lossy(body)) }
-    if edit.operation == "POST setup/import" && input.find("action") != .Some(Json.Text { said:"apply" }) { return headers }
+    if edit.operation == "POST setup/import" && input.find("action") != .Some(.Text { said:"apply" }) { return headers }
     let request = "{operation:${quoted(edit.operation)}, target:${quoted(edit.target)}, choice:${quoted(edit.choice)}, input:${public_review(edit,input).encode()}}"
     let report = c.ask_with("POST","/api/reviews",bytes_of(request),headers)
     if report.status == 200 && report.json().has("review/id") {
@@ -77,7 +80,7 @@ fn Client.prepare(c: Client, edit: Edit, body: Vec<u8>) -> Vec<(str,str)> needs 
     headers
 }
 
-fn Client.save_connection(c: Client, edit: Edit, method: str, path: str, input: Json) -> Answer needs { Effects } {
+pub fn Client.save_connection(c: Client, edit: Edit, method: str, path: str, input: Json) -> Answer needs { Effects } {
     let testing = input.only_fields(["part","settings","ticket","id"])
     if edit.target != "" { testing = testing.with("{id:${edit.target}}") }
     let tried = c.ask("POST","/api/connections/try",testing.encode())

@@ -2,37 +2,37 @@
 /// numbers that count each other, so each count is held against what is left to read before anything is made of it.
 namespace unpack
 
-struct Coder { method: Vec<u8>, about: Vec<u8> }
+priv struct Coder { priv method: Vec<u8>, priv about: Vec<u8> }
 /// Files that were packed as one. The coders are in the order in which they are undone.
-struct Batch {
-    coders: Vec<Coder> = []
-    odd: bool = false                 // more than one thing after the other
-    sizes: Vec<u64> = []              // after each of the coders
-    size: u64 = 0
-    sum: Option<u32> = .None
-    from: u64 = 0                     // where it lies, and how much of it
-    packed: u64 = 0
-    parts: Vec<Part> = []             // the files in it, one behind the other
-    bound: Vec<(u64, u64)> = []       // which coder takes what comes out of which, both by number
+priv struct Batch {
+    priv coders: Vec<Coder> = []
+    priv odd: bool = false                 // more than one thing after the other
+    priv sizes: Vec<u64> = []              // after each of the coders
+    priv size: u64 = 0
+    priv sum: Option<u32> = .None
+    priv from: u64 = 0                     // where it lies, and how much of it
+    priv packed: u64 = 0
+    priv parts: Vec<Part> = []             // the files in it, one behind the other
+    priv bound: Vec<(u64, u64)> = []       // which coder takes what comes out of which, both by number
 }
-@derive(Copy) struct Part { size: u64, sum: Option<u32> }
-struct Inside { name: str, about: u64, empty: bool = false, folder: bool = false }
+@derive(Copy) priv struct Part { priv size: u64, priv sum: Option<u32> }
+priv struct Inside { priv name: str, priv about: u64, priv empty: bool = false, priv folder: bool = false }
 
-fn bad_header() -> Trouble { damaged("Invalid header", "") }
+priv fn bad_header() -> Trouble { damaged("Invalid header", "") }
 
 /// A yes or no for each of `n`.
-fn Header.bits(mut h: Header, n: u64) -> Vec<bool> {
+pub fn Header.bits(mut h: Header, n: u64) -> Vec<bool> {
     let b = h.take((n + 7) / 8)
     if h.short { return [] }
     [b[i / 8] >> (7 - i % 8).to_u8() & 1 != 0 for i in 0..n]
 }
-fn Header.sums(mut h: Header, n: u64) -> Vec<Option<u32>> {
+pub fn Header.sums(mut h: Header, n: u64) -> Vec<Option<u32>> {
     let there: Vec<bool> = if h.num(1) != 0 { Vec.filled(least(n, h.left()), true) } else { h.bits(n) }
-    [if x { Option.Some(h.num(4).to_u32()) } else { Option.None } for x in there]
+    [if x { .Some(h.num(4).to_u32()) } else { .None } for x in there]
 }
 
 /// `most` files there may be, and hardly more batches than that: a long row of nothing takes no room where it is packed.
-fn blocks_in(mut h: Header, most: u64) -> Vec<Batch> fails { Trouble } {
+priv fn blocks_in(mut h: Header, most: u64) -> Vec<Batch> fails { Trouble } {
     let out: Vec<Batch> = []
     let (at, sizes): (u64, Vec<u64>) = (0, [])
     let told = false
@@ -98,11 +98,11 @@ fn blocks_in(mut h: Header, most: u64) -> Vec<Batch> fails { Trouble } {
     }
     out
 }
-fn block_in(mut h: Header) -> Batch fails { Trouble } {
+priv fn block_in(mut h: Header) -> Batch fails { Trouble } {
     let b = Batch {}
     let n = h.big()
     if n == 0 || n > 8 { fail bad_header() }
-    let (ins, outs) = (0u64, 0u64)
+    let (ins, outs): (u64, u64) = (0, 0)
     for _ in 0..n {
         let how = h.num(1)
         let method = h.take(how & 15)
@@ -131,17 +131,17 @@ fn block_in(mut h: Header) -> Batch fails { Trouble } {
     b
 }
 /// Puts the coders in the order in which they are undone. What comes out in the end is what goes in nowhere.
-fn Batch.in_order(mut b: Batch) -> () fails { Trouble } {
+priv fn Batch.in_order(mut b: Batch) -> () fails { Trouble } {
     let n = b.coders.len()
     let outs: Vec<u64> = [i for i in 0..b.sizes.len()]
-    let Some(end) = outs.find_index({ i => !b.bound.any({ x => x.1 == i }) }) else { fail bad_header() }
+    let .Some(end) = outs.find_index({ i => !b.bound.any({ x => x.1 == i }) }) else { fail bad_header() }
     b.size = b.sizes[end]
     if b.odd { return }
     let (at, coders, sizes): (u64, Vec<Coder>, Vec<u64>) = (end, [], [])
     for _ in 0..n {
         coders.push(b.coders[at].clone())
         sizes.push(b.sizes[at])
-        let Some(k) = b.bound.find_index({ x => x.0 == at }) else { break }
+        let .Some(k) = b.bound.find_index({ x => x.0 == at }) else { break }
         at = b.bound[k].1
         if at >= n { fail bad_header() }
     }
@@ -151,7 +151,7 @@ fn Batch.in_order(mut b: Batch) -> () fails { Trouble } {
     b.coders = coders
     b.sizes = sizes
 }
-fn parts_in(mut h: Header, mut out: Vec<Batch>) -> () fails { Trouble } {
+priv fn parts_in(mut h: Header, mut out: Vec<Batch>) -> () fails { Trouble } {
     let many: Vec<u64> = Vec.filled(out.len(), 1)
     let kind = h.num(1)
     if kind == 13 {
@@ -194,8 +194,8 @@ fn parts_in(mut h: Header, mut out: Vec<Batch>) -> () fails { Trouble } {
     }
 }
 
-struct List { blocks: Vec<Batch>, files: Vec<Inside> }
-fn list_in(mut h: Header, most: u64) -> List fails { Trouble } {
+priv struct List { priv blocks: Vec<Batch>, priv files: Vec<Inside> }
+priv fn list_in(mut h: Header, most: u64) -> List fails { Trouble } {
     let out = List { blocks: [], files: [] }
     loop {
         if h.short { fail bad_header() }
@@ -219,7 +219,7 @@ fn list_in(mut h: Header, most: u64) -> List fails { Trouble } {
     }
     out
 }
-fn files_in(mut h: Header, mut files: Vec<Inside>) -> () fails { Trouble } {
+priv fn files_in(mut h: Header, mut files: Vec<Inside>) -> () fails { Trouble } {
     let n = files.len()
     let empty: Vec<u64> = []
     loop {
@@ -257,7 +257,7 @@ fn files_in(mut h: Header, mut files: Vec<Inside>) -> () fails { Trouble } {
                         name.push(c)
                     }
                     if one.short { fail bad_header() }
-                    files[i].name = of_wide(name)
+                    files[i].name = std.utf16.utf16_to_utf8_lossy(name)
                 }
             }
             21 => {
@@ -269,40 +269,26 @@ fn files_in(mut h: Header, mut files: Vec<Inside>) -> () fails { Trouble } {
         }
     }
 }
-fn of_wide(name: [u16]) -> str {
-    let out = ""
-    let i: u64 = 0
-    while i < name.len {
-        let c = name[i].to_u32()
-        i += 1
-        if c >= 0xD800 && c < 0xDC00 && i < name.len && name[i] >= 0xDC00 && name[i] < 0xE000 {
-            c = 0x10000 + (c - 0xD800 << 10) + (name[i].to_u32() - 0xDC00)
-            i += 1
-        }
-        std.text.push_scalar(mut out, if c >= 0xD800 && c < 0xE000 { 0xFFFD } else { c })
-    }
-    out
-}
 /// Why something is not taken out, going by what systems note about files. Windows has its own bits, Unix puts its own above.
-fn no_file(about: u64) -> str {
+priv fn no_file(about: u64) -> str {
     let unix = if about & 0x8000 != 0 { about >> 28 } else { 0 }
     if about & 0x400 != 0 || unix == 0xA { return "Link" }
     if unix != 0 && unix != 8 && unix != 4 { return "Device file" }
     ""
 }
 
-const AES_7Z: [u8; 4] = [0x06, 0xF1, 0x07, 0x01]
+priv const AES_7Z: [u8; 4] = [0x06, 0xF1, 0x07, 0x01]
 
-fn Batch.is_locked(b: Batch) -> bool { !b.coders.is_empty() && b.coders[0].method.view_of() == AES_7Z }
+priv fn Batch.is_locked(b: Batch) -> bool { !b.coders.is_empty() && b.coders[0].method.view_of() == AES_7Z }
 /// Whether it lies there as it is, behind a lock or not.
-fn Batch.is_plain(b: Batch) -> bool {
+priv fn Batch.is_plain(b: Batch) -> bool {
     if b.odd { return false }
     for i in (if b.is_locked() { 1u64 } else { 0u64 })..b.coders.len() { if how_named(b.coders[i].method) != "copy" { return false } }
     true
 }
 
 /// Undoes all of it. `from` is how much of what lies there as it is can be left out.
-fn unblock(mut f: Feed, b: Batch, mut ring: Ring, mut d: Drain, mut w: Work, memory: u64, from: u64) -> () needs { Folder } fails { Trouble } {
+priv fn unblock(mut f: Feed, b: Batch, mut ring: Ring, mut d: Drain, mut w: Work, memory: u64, from: u64) -> () needs { digest.C, Folder } fails { Trouble } {
     if b.odd { fail foreign("BCJ2 compression") }
     let i: u64 = 0
     if b.is_locked() {
@@ -312,7 +298,9 @@ fn unblock(mut f: Feed, b: Batch, mut ring: Ring, mut d: Drain, mut w: Work, mem
         let first = if x & 0xC0 == 0 { 0 } else { (x >> 6 & 1) + (y & 15) }
         let start = between(about, 2 + salt, 2 + salt + first).to_vec()
         fit(mut start, 16)
-        f.chain = .Some(Chain.new(ring.secret(.Seven { rounds: x & 0x3F }, between(about, 2, 2 + salt))?.key, start))
+        let secret = ring.secret(.Seven { rounds: x & 0x3F }, between(about, 2, 2 + salt))?
+        defer secret.wipe()
+        f.chain = .Some(new_chain(secret.key, start))
         i = 1
     }
     if b.is_plain() {
@@ -338,7 +326,7 @@ fn unblock(mut f: Feed, b: Batch, mut ring: Ring, mut d: Drain, mut w: Work, mem
         _ => fail foreign("It is packed as ${how_named(how.method)}.")
     }
 }
-fn how_named(method: [u8]) -> str {
+priv fn how_named(method: [u8]) -> str {
     let n: u64 = 0
     for b in method { n = n << 8 & 0xFFFF_FFFF | b.to_u64() }
     match n {
@@ -360,7 +348,7 @@ fn how_named(method: [u8]) -> str {
     }
 }
 /// Passes on what lies there as it is.
-fn unstore(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+priv fn unstore(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { digest.C, Folder } fails { Trouble } {
     loop {
         let still = d.still()
         if still == 0 { return }
@@ -375,7 +363,7 @@ fn unstore(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails 
     }
 }
 
-fn unseven(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } fails { Trouble } {
+priv fn unseven(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { digest.C, Folder } fails { Trouble } {
     let files = w.jobs[j].files.clone()
     let end = files[files.len() - 1].name.clone()
     let all = joined(files)?
@@ -390,6 +378,7 @@ fn unseven(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder }
     let said = all.read(files, at, n)?
     if crc(0, said) != le(head, 28, 4).to_u32() { fail damaged("Damaged file list", end) }
     let f = Feed.new(files)
+    defer f.wipe_keys()
     let depth: u64 = 0
     let h = Header.of(said)
     while h.num(1) == 0x17 {
@@ -403,12 +392,12 @@ fn unseven(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder }
     unlisted(mut f, all, list, mut w, j, t, mut ring)?
 }
 /// The end of it lies beyond the last file there is.
-fn cut_off(files: Vec<File>) -> Trouble {
+priv fn cut_off(files: Vec<File>) -> Trouble {
     let end = files[files.len() - 1].name
     if files.len() > 1 { Trouble { what: .Missing, said: "Volumes after $end are missing", file: end.clone() } } else { damaged("Truncated", end) }
 }
 /// What an archive says of itself may be packed and locked as well. A password that opens it fits.
-fn each_password(mut f: Feed, all: Joined, b: Batch, mut ring: Ring, mut w: Work, j: u64, t: Terms) -> Vec<u8> needs { Folder } fails { Trouble } {
+priv fn each_password(mut f: Feed, all: Joined, b: Batch, mut ring: Ring, mut w: Work, j: u64, t: Terms) -> Vec<u8> needs { digest.C, Folder } fails { Trouble } {
     loop {
         let d = Drain.new(j, t)
         d.held = .Some(std.bytes.Bytes.new())
@@ -427,7 +416,7 @@ fn each_password(mut f: Feed, all: Joined, b: Batch, mut ring: Ring, mut w: Work
     }
 }
 
-fn unlisted(mut f: Feed, all: Joined, list: List, mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } fails { Trouble } {
+priv fn unlisted(mut f: Feed, all: Joined, list: List, mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { digest.C, Folder } fails { Trouble } {
     // Which file each part of each block is.
     let order: Vec<u64> = [i for i in 0..list.files.len()].filter({ i => !list.files[i].empty })
     let count: u64 = 0
@@ -447,7 +436,7 @@ fn unlisted(mut f: Feed, all: Joined, list: List, mut w: Work, j: u64, t: Terms,
             at += 1
             to.push(plan.target(mut w, x.name, .Some(p.size), if p.sum is .Some(s) { .Crc { want: s } } else { .Nothing }, no_file(x.about)))
         }
-        let Some(first) = to.find_index({ x => x.wanted }) else { continue }
+        let .Some(first) = to.find_index({ x => x.wanted }) else { continue }
         if all.pieces(b.from, b.packed).is_empty() && b.packed > 0 { fail cut_off(f.files) }
         loop {
             let d = Drain.new(j, t)
@@ -481,7 +470,7 @@ fn unlisted(mut f: Feed, all: Joined, list: List, mut w: Work, j: u64, t: Terms,
 }
 /// Before gigabytes are copied with a password that nothing vouches for: does what comes out begin like what it is called?
 /// Leaves the ring at the first that may fit.
-fn try_first(mut f: Feed, b: Batch, mut ring: Ring, name: str) -> () needs { Folder } fails { Trouble } {
+priv fn try_first(mut f: Feed, b: Batch, mut ring: Ring, name: str) -> () needs { digest.C, Folder } fails { Trouble } {
     let pieces = f.pieces.clone()
     loop {
         let d = Drain.new(0, Terms { bytes: 0 })

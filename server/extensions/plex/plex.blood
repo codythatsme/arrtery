@@ -23,11 +23,11 @@ pub fn parts() -> Vec<arrtery.Part> {
     ]
 }
 
-const SIGN_IN_AGAIN: str = "Plex rejects this token. Sign in again."
+priv const SIGN_IN_AGAIN: str = "Plex rejects this token. Sign in again."
 
 /// Every request says who asks, always in the same words, or Plex lists a new device each time. JSON has to be asked
 /// for: they send XML otherwise.
-fn headers(config: arrtery.PartConfig, token: str) -> Vec<arrtery.Pair> {
+priv fn headers(config: arrtery.PartConfig, token: str) -> Vec<arrtery.Pair> {
     let all = [
         arrtery.Pair { key: "Accept", value: "application/json" }
         arrtery.Pair { key: "X-Plex-Product", value: "arrtery" }
@@ -39,14 +39,14 @@ fn headers(config: arrtery.PartConfig, token: str) -> Vec<arrtery.Pair> {
     all
 }
 
-fn page(start: u64, size: u64) -> Vec<arrtery.Pair> {
+priv fn page(start: u64, size: u64) -> Vec<arrtery.Pair> {
     [arrtery.Pair { key: "X-Plex-Container-Start", value: "$start" }, arrtery.Pair { key: "X-Plex-Container-Size", value: "$size" }]
 }
 
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
 
 /// What a status other than "here you are" means. `who` is "Plex" for somebody's server and "plex.tv" for theirs.
-fn refusal(status: u32, who: str) -> arrtery.Problem {
+priv fn refusal(status: u32, who: str) -> arrtery.Problem {
     match status {
         401 | 498 => problem(.Login, SIGN_IN_AGAIN)
         403 => problem(.Login, "No permission at $who. Sign in with the owner's account.")
@@ -58,18 +58,18 @@ fn refusal(status: u32, who: str) -> arrtery.Problem {
 }
 
 /// The document in an answer.
-fn document(a: arrtery.WebResponse, who: str) -> std.json.Doc fails { arrtery.Problem } {
+priv fn document(a: arrtery.WebResponse, who: str) -> std.json.Doc fails { arrtery.Problem } {
     std.json.Doc.parse_bytes(a.body) catch { _ => fail if who == "Plex" { not_plex() } else { problem(.Setup, "$who sent an unreadable answer") } }
 }
 
 /// Outside names of a film or show: `Guid: [{"id": "tmdb://9000001"}]`.
-fn ids(m: std.json.DocNode) -> Vec<arrtery.Pair> { arrtery.gather(m, "Guid", { g => outside_id(arrtery.text(g, "id")) }) }
+priv fn ids(m: std.json.DocNode) -> Vec<arrtery.Pair> { arrtery.gather(m, "Guid", { g => outside_id(arrtery.text(g, "id")) }) }
 
-fn outside_id(guid: str) -> Option<arrtery.Pair> {
+priv fn outside_id(guid: str) -> Option<arrtery.Pair> {
     let at = guid.find("://") ?? return .None
     let value = guid[at + 3..].clone()
     if value.is_empty() || !(guid[..at] is "tmdb" | "tvdb" | "imdb") { return .None }
     .Some(arrtery.Pair { key: guid[..at].clone(), value })
 }
 
-fn year(m: std.json.DocNode) -> Option<u32> { if arrtery.number(m, "year") == 0 { .None } else { arrtery.number_if_any(m, "year") } }
+priv fn year(m: std.json.DocNode) -> Option<u32> { if arrtery.number(m, "year") == 0 { .None } else { arrtery.number_if_any(m, "year") } }

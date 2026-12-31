@@ -1,24 +1,24 @@
 /// Library labels are independent of tracking, quality and connections.
 namespace app
 
-const TAGS: u32 = 90
-const CREATE_TAG: u32 = 91
-const RENAME_TAG: u32 = 92
-const DELETE_TAG: u32 = 93
-const TITLE_TAGS: u32 = 94
+priv const TAGS: u32 = 90
+priv const CREATE_TAG: u32 = 91
+priv const RENAME_TAG: u32 = 92
+priv const DELETE_TAG: u32 = 93
+priv const TITLE_TAGS: u32 = 94
 
-@derive(std.Json) struct TagsSaid { tags: Vec<store.TagUse> }
-@derive(std.Json) struct TagName { name: str }
-@derive(std.Json) struct TitleTags { tags: Vec<u64>, create: Vec<str> }
+@derive(std.Json) priv struct TagsSaid { priv tags: Vec<store.TagUse> }
+@derive(std.Json) priv struct TagName { priv name: str }
+@derive(std.Json) priv struct TitleTags { priv tags: Vec<u64>, priv create: Vec<str> }
 
-fn tag_name(text: str) -> str fails { ApiError } {
+priv fn tag_name(text: str) -> str fails { ApiError } {
     let name = text.trim()
     if name.is_empty() || !one_line(text) { fail bad("name", "Enter a tag name on one line.") }
     if name.len() > 160 { fail bad("name", "Choose a shorter tag name.") }
     name
 }
 
-fn tag_changed(change: store.TagChange) needs { ChangeFeed } fails { ApiError } {
+priv fn tag_changed(change: store.TagChange) needs { ChangeFeed } fails { ApiError } {
     match change {
         .NoTitle => fail no_title()
         .NoTag => fail ApiError { status: 404, code: "nothing", said: "Tag no longer available. Refresh the list and try again." }
@@ -27,7 +27,7 @@ fn tag_changed(change: store.TagChange) needs { ChangeFeed } fails { ApiError } 
     }
 }
 
-fn edit_tag(route: u32, req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
+priv fn edit_tag(route: u32, req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
     let id = number_from(req.param(0) ?? "")
     if route != CREATE_TAG && id is .None { fail bad("id", "Choose a tag from the list.") }
     if route == DELETE_TAG { tag_changed(store.delete_tag(id ?? 0)?)? }
@@ -35,8 +35,8 @@ fn edit_tag(route: u32, req: http.Request) -> http.Response needs { native.Db, C
     done()
 }
 
-const TAGS_PER_TITLE: u64 = 256
-fn title_tags(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
+priv const TAGS_PER_TITLE: u64 = 256
+priv fn title_tags(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
     let title = id_in(req)?
     let a = body_of<TitleTags>(req)?
     if a.tags.len() + a.create.len() > TAGS_PER_TITLE { fail bad("tags", "Choose up to $TAGS_PER_TITLE tags.") }

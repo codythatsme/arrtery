@@ -1,16 +1,16 @@
 namespace store
 
-const FILM: core.Probe = core.Probe {
+priv const FILM: core.Probe = core.Probe {
     length_ms: 2_580_000, width: 1280, height: 720, credits_ms: 2_500_000, codec: "hevc", light: "hdr10"
     tracks: [core.EmbeddedTrack { kind: .Sound, language: "en" }, core.EmbeddedTrack { kind: .Subtitles, language: "nl", for_sdh: true }, core.EmbeddedTrack { kind: .Subtitles, language: "en", foreign_only: true }]
 }
-fn what_is_in(file: u64) -> str needs { native.Db } fails { native.DbError } {
+priv fn what_is_in(file: u64) -> str needs { native.Db } fails { native.DbError } {
     let f = native.column<str>(sql"SELECT coalesce(resolution, '-') || ' ' || length_ms || ' ' || credits_ms FROM file WHERE id = $file")?
     let t = native.column<str>(sql"SELECT kind || ' ' || language || for_sdh || foreign_only || coalesce(path, '') FROM track WHERE file = $file ORDER BY id")?
     std.text.join([std.text.join(f, ","), std.text.join(t, ",")], " | ")
 }
 
-fn one_unprobed(roots: Vec<str>, not: Vec<u64>, now: u64) -> Option<UnprobedVideo> needs { native.Db } fails { native.DbError } { next_unprobed(roots, not, now, 1)?.get_cloned(0) }
+priv fn one_unprobed(roots: Vec<str>, not: Vec<u64>, now: u64) -> Option<UnprobedVideo> needs { native.Db } fails { native.DbError } { next_unprobed(roots, not, now, 1)?.get_cloned(0) }
 
 test "each video is opened once, and again only when it is another one" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
@@ -57,7 +57,7 @@ test "a video that ends arrtery is opened twice and then never again" {
             assert opening(a)?
             not_opened(a)?
         }
-        for _ in 0u64..CHANCES {
+        for _ in 0..CHANCES {
             assert one_unprobed(["tv"], [], 100)? is .Some(_)
             assert opening(a)?
         }
@@ -65,7 +65,7 @@ test "a video that ends arrtery is opened twice and then never again" {
     } }
 }
 test "what was seen in a file on its way here is known when it arrives, and it is not opened again" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return }
         assert promised(.Show)? == a_download(1, "p").bytes && promised(.Film)? == 0
@@ -79,7 +79,7 @@ test "what was seen in a file on its way here is known when it arrives, and it i
     } }
 }
 test "how long the copies ran that were not believed is remembered for each unit" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         let t = core.TitleId { n: 1 }
         let m = core.Measured { units: [core.UnitId { n: 1 }], length_ms: 900_000, post: "one" }

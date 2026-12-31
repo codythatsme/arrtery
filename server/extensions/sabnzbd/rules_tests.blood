@@ -20,9 +20,9 @@ test "the folder of a download is the one that carries its number, whatever SABn
     assert own_folder("C:\\Down\\X.[k3-1]\\x.mkv", "k3-1") == .Some("C:/Down/X.[k3-1]")
 }
 
-fn entry(download: str, at: str) -> Entry { Entry { nzo: "n", name: "", title: "X", download: download.clone(), stage: .Ended, state: .Done, got: 5, bytes: 5, at: at.clone() } }
+priv fn entry(download: str, at: str) -> Entry { Entry { nzo: "n", name: "", title: "X", download: download.clone(), stage: .Ended, state: .Done, got: 5, bytes: 5, at: at.clone() } }
 /// Where its files are said to be, or why nobody can say.
-fn where(k: arrtery.PartConfig, e: Entry) -> str {
+priv fn where(k: arrtery.PartConfig, e: Entry) -> str {
     try { std.text.show(place(k, "/data/complete", e)?.hold) } catch { arrtery.Problem { cause, said, .. } => "$cause: $said" }
 }
 test "a finished job is handed over by its folder, and only when that is its own" {
@@ -30,7 +30,7 @@ test "a finished job is handed over by its folder, and only when that is its own
     assert place(k, "/data/complete", entry("k3-1", "/data/complete/arrtery/X.[k3-1]/x.mkv"))? == arrtery.File { name: "X.[k3-1]", bytes: 5, hold: .Yours { at: arrtery.Place { root: "done", path: "arrtery/X.[k3-1]" } } }
     // Somebody's own, and a single film that sorting has moved: to copy, and to leave where they are.
     assert place(k, "/data/complete", entry("", "/data/complete/By hand"))?.hold == .Lent { at: arrtery.Place { root: "done", path: "By hand" } }
-    assert place(k, "/data/complete", entry("k3-1", "/data/complete/films/X (2024).MKV"))?.hold is .Lent { .. }
+    assert place(k, "/data/complete", entry("k3-1", "/data/complete/films/X (2024).MKV"))?.hold is .Lent
     let shared = where(k, entry("k3-1", "/data/complete/tv"))
     assert shared.starts_with("Cause.Setup") && shared.contains("/data/complete/tv") && shared.contains("shared folder")
     let unknown = where(k, entry("k3-1", "/downloads/X.[k3-1]"))
@@ -73,8 +73,8 @@ test "progress is told where SABnzbd tells it" {
     for (line, far) in [("Repairing: 45%", "45%"), ("Unpacking: X", ""), ("%", ""), ("", ""), ("100% done", "100%"), ("1234%", "")] { assert percent(line) == far }
 }
 
-fn hints(change: str, to: str) -> Vec<str> fails { std.json.Bad } {
-    hints_from(std.json.Value.parse(CONFIG.replace(change, to))?.get_view("config") ?? std.json.Value.Null, config(), "arrtery")
+priv fn hints(change: str, to: str) -> Vec<str> fails { std.json.Bad } {
+    hints_from(std.json.Value.parse(CONFIG.replace(change, to))?.get_view("config") ?? .Null, config(), "arrtery")
 }
 test "settings that would hurt are named, one by one, and good ones are left in peace" {
     assert hints("", "")? == []
@@ -106,7 +106,7 @@ test "the settings form is one that a person can fill in" {
     let p = parts()[0].clone()
     assert p.role is .Downloader { accepts } && accepts == [KIND]
     assert p.settings.map({ s => (s.key.clone(), s.needed) }) == [("address", true), ("key", true), ("category", false), ("priority", false), ("folder", false), ("trust", false)]
-    assert p.settings[1].input is .Secret && p.settings.all({ s => s.input is .Choice { .. } || !s.help.is_empty() })
+    assert p.settings[1].input is .Secret && p.settings.all({ s => s.input is .Choice || !s.help.is_empty() })
 }
 test "a job that SABnzbd keeps between its two lists for long is known again when it turns up, with the passwords it has left" {
     let m = Memory { category: "arrtery" }
@@ -124,4 +124,4 @@ test "a job that SABnzbd keeps between its two lists for long is known again whe
     m.know("k3-1") { mut k => k.nzo = "n2" }
     assert m.find("k3-1") is .Some(x) && x.left.is_empty()
 }
-fn slot(nzo: str, name: str) -> std.json.Value { std.json.Value.parse("{\"nzo_id\": \"$nzo\", \"filename\": \"$name\", \"status\": \"Downloading\", \"mb\": \"10\", \"mbleft\": \"5\"}") ?? .Null }
+priv fn slot(nzo: str, name: str) -> std.json.Value { std.json.Value.parse("{\"nzo_id\": \"$nzo\", \"filename\": \"$name\", \"status\": \"Downloading\", \"mb\": \"10\", \"mbleft\": \"5\"}") ?? .Null }

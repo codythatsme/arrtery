@@ -1,15 +1,15 @@
 namespace store
 
-fn linked(part: str) -> u64 needs { native.Db } fails { native.DbError } { connect(part, part, Map.new(), 1)? }
-fn somebody(id: str, name: str) -> arrtery.Person { arrtery.Person { id: id.clone(), name: name.clone() } }
-fn whoever(connection: u64, who: arrtery.Person, asks: bool) -> u64 needs { native.Db } fails { native.DbError } { native.write { mut tx => person_in(mut tx, connection, who, asks)? }? }
-const TV: FactSources = FactSources { films: "tmdb", shows: "tvmaze" }
+priv fn linked(part: str) -> u64 needs { native.Db } fails { native.DbError } { connect(part, part, Map.new(), 1)? }
+priv fn somebody(id: str, name: str) -> arrtery.Person { arrtery.Person { id: id.clone(), name: name.clone() } }
+priv fn whoever(connection: u64, who: arrtery.Person, asks: bool) -> u64 needs { native.Db } fails { native.DbError } { native.write { mut tx => person_in(mut tx, connection, who, asks)? }? }
+priv const TV: FactSources = FactSources { films: "tmdb", shows: "tvmaze" }
 
-fn a_film_watchlist_item(key: str, who: arrtery.Person, title: str, id: str) -> arrtery.WatchlistItem {
+priv fn a_film_watchlist_item(key: str, who: arrtery.Person, title: str, id: str) -> arrtery.WatchlistItem {
     arrtery.WatchlistItem { key: "${who.id} $key", who: who.clone(), name: arrtery.Name { kind: .Film, title: title.clone(), year: .Some(2024), ids: if id == "" { [] } else { [arrtery.Pair { key: "tmdb", value: id.clone() }] } } }
 }
-fn said() -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT said FROM news ORDER BY id")? }
-fn answers() -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT coalesce((SELECT name FROM facts WHERE title = w.title LIMIT 1), '?') || ' ' || w.answer FROM request w ORDER BY w.id")? }
+priv fn said() -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT said FROM news ORDER BY id")? }
+priv fn answers() -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT coalesce((SELECT name FROM facts WHERE title = w.title LIMIT 1), '?') || ' ' || w.answer FROM request w ORDER BY w.id")? }
 
 // ---- people
 
@@ -71,9 +71,9 @@ test "no is no for as long as it is the same watchlist item, even after a change
         let all: Vec<arrtery.WatchlistItem> = [a_film_watchlist_item("1", somebody("n", "Noor"), "Moth Season", "31")]
         let _ = heed(list, "plex.watchlist", all, TV, NOW)?
         assert decline(asked_for("asked")?[0].id, NOW)? is .Some(_)
-        for i in 1u64..5 { assert heed(list, "plex.watchlist", all, TV, NOW + i * 1_800)? == WatchlistReport {} }
+        for i in 1..5 { assert heed(list, "plex.watchlist", all, TV, NOW + i * 1_800)? == WatchlistReport {} }
         // Taken off the list and put on it again.
-        for i in 5u64..12 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
+        for i in 5..12 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
         assert native.column<str>(sql"SELECT standing FROM watchlist_item")? == ["gone"] && answers()?.is_empty()
         let h = heed(list, "plex.watchlist", all, TV, NOW + 40_000)?
         assert h.asked == 0 && answers()? == ["Moth Season declined"]
@@ -94,13 +94,13 @@ test "what the owner took out does not come back by itself, and it is said once 
         assert answers()? == ["Moth Season approved"]
         let t = asked_for("")?[0].title
         let _ = remove_title(core.TitleId { n: t }, false, NOW + 10)?
-        for i in 1u64..4 { let _ = heed(list, "plex.watchlist", all, TV, NOW + i * 1_800)? }
+        for i in 1..4 { let _ = heed(list, "plex.watchlist", all, TV, NOW + i * 1_800)? }
         let _ = purge_removed()?
-        for i in 4u64..8 { let _ = heed(list, "plex.watchlist", all, TV, NOW + i * 1_800)? }
+        for i in 4..8 { let _ = heed(list, "plex.watchlist", all, TV, NOW + i * 1_800)? }
         assert answers()?.is_empty() && cards(.None, "", .Name)?.is_empty()
         assert said()?.len() == 2 && said()?[1] == "Moth Season: not downloaded, still on the watchlist of Noor"
         // They put it there anew. Even somebody who may have anything does not undo what the owner did by hand.
-        for i in 8u64..14 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
+        for i in 8..14 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
         assert heed(list, "plex.watchlist", all, TV, NOW + 40_000)?.asked == 1 && answers()? == ["Moth Season asked"]
     } }
 }
@@ -117,28 +117,28 @@ test "a watchlist item taken back is not looked for any more, unless somebody el
         let salt = title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "32" }])? ?? return
         let _ = put(salt, native.value<u64>(sql"SELECT min(id) FROM unit WHERE title = ${salt.n}")?, "Salt Water.mkv")?
         // Noor wants none of it now, and Sam only what is still to come.
-        for i in 1u64..8 { let _ = heed(list, "plex.watchlist", [both[1].clone()], TV, NOW + i * 1_800)? }
+        for i in 1..8 { let _ = heed(list, "plex.watchlist", [both[1].clone()], TV, NOW + i * 1_800)? }
         assert answers()? == ["Moth Season approved", "Salt Water approved"]
         // Nobody asked for Tin Orchard but Sam, so it is gone with the watchlist item. The film that is here stays wanted.
         assert title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "33" }])? is .None && said()?.any({ s => s == "Sam withdrew Tin Orchard" })
         // And when Sam does not want the last one either, nobody has asked for it any more, whoever was first.
         let moth = title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "31" }])? ?? return
-        for i in 8u64..15 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
+        for i in 8..15 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
         assert title_record(moth)? is .None && answers()? == ["Salt Water approved"]
         // Back on the list, it is simply theirs. What was never given up is still the old request.
         let _ = heed(list, "plex.watchlist", both, TV, NOW + 40_000)?
         assert answers()? == ["Salt Water approved", "Moth Season asked", "Moth Season asked", "Tin Orchard asked"]
     } }
 }
-fn wanted_now(t: core.TitleId) -> str needs { native.Db } fails { native.DbError } { wanted_units(t)? }
+priv fn wanted_now(t: core.TitleId) -> str needs { native.Db } fails { native.DbError } { wanted_units(t)? }
 /// A show with two episodes, of which the owner had both and let the first one go.
-fn a_half_kept_show() -> core.TitleId needs { native.Db } fails { native.DbError } {
+priv fn a_half_kept_show() -> core.TitleId needs { native.Db } fails { native.DbError } {
     let show = add_title(new_show(), 10)?
     let _ = keep_facts(show, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01 #11", "1x2 Salt 2020-01-08 #12"]) ?? []), false, 1_000)?
     let _ = put(show, 2, "Harbour Lights/S01E02.mkv")?
     show
 }
-fn a_show_watchlist_item(who: arrtery.Person) -> arrtery.WatchlistItem { arrtery.WatchlistItem { key: "${who.id} h", who: who.clone(), name: arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [arrtery.Pair { key: "tvmaze", value: "77" }] } } }
+priv fn a_show_watchlist_item(who: arrtery.Person) -> arrtery.WatchlistItem { arrtery.WatchlistItem { key: "${who.id} h", who: who.clone(), name: arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [arrtery.Pair { key: "tvmaze", value: "77" }] } } }
 test "a list that has a slip asks for nothing anew, and what the owner deleted stays deleted" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let list = linked_first()?
@@ -149,7 +149,7 @@ test "a list that has a slip asks for nothing anew, and what the owner deleted s
         assert wanted_now(show)? == "11"
         give_up_units([core.UnitId { n: 1 }], NOW + 100)?
         assert wanted_now(show)? == "01"
-        for i in 1u64..8 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
+        for i in 1..8 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
         assert native.column<str>(sql"SELECT standing FROM watchlist_item")? == ["gone"] && wanted_now(show)? == "01"
         let lines = said()?.len()
         assert heed(list, "plex.watchlist", mine, TV, NOW + 20_000)?.granted == 0 && wanted_now(show)? == "01" && said()?.len() == lines
@@ -201,7 +201,7 @@ test "what the owner took out is asked about, whoever puts it on a watchlist nex
     } }
 }
 test "whoever says in arrtery how much of a show they want has not taken it out" {
-    for ask in [MonitorChange.New, MonitorChange.Nothing] {
+    for ask in [MonitorChange.New, .Nothing] {
         provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
             let list = linked_first()?
             begin_list(list, .All)?
@@ -226,7 +226,7 @@ test "the owner's own list brings back a film that is gone, but not because the 
             // It was here, and the owner deleted it. The title stays because of the Request of somebody else.
             let _ = native.run(sql"INSERT INTO request(title, who, part, answer, at, back) VALUES (${film.n}, 1, 'all', 'approved', $NOW, 1)")?
             give_up_units([core.UnitId { n: 1 }], NOW + 100)?
-            for i in 1u64..8 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
+            for i in 1..8 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
             let _ = heed(list, "plex.watchlist", mine, TV, NOW + (if slip { 20_000 } else { 400_000 }))?
             assert wanted_now(film)? == if slip { "0" } else { "1" }
             let last = said()?
@@ -234,7 +234,7 @@ test "the owner's own list brings back a film that is gone, but not because the 
         } }
     }
 }
-fn linked_first() -> u64 needs { native.Db } fails { native.DbError } {
+priv fn linked_first() -> u64 needs { native.Db } fails { native.DbError } {
     lay_out()?
     make_owner("Robin", "x", 1)?
     linked("plex.watchlist")?
@@ -270,7 +270,7 @@ test "a number that comes later, a number nobody has, and a list that was connec
         // The other one is looked up by its name after a while.
         let left = unresolved_items(list, NOW + 700, 9)?
         assert left.len() == 1 && left[0].name.title == "Salt Water"
-        for i in 0u64..2 { let _ = name_watchlist_item(left[0].key, .None, NOW + 90_000, TV, NOW + 700 + i)? }
+        for i in 0..2 { let _ = name_watchlist_item(left[0].key, .None, NOW + 90_000, TV, NOW + 700 + i)? }
         assert said()?.len() == 2 && said()?[1].contains("title unclear") && unresolved_items(list, NOW + 800, 9)?.is_empty()
         let found = arrtery.Name { ids: [arrtery.Pair { key: "tmdb", value: "32" }], ..left[0].name.clone() }
         assert name_watchlist_item(left[0].key, .Some(found), 0, TV, NOW + 90_000)?.asked == 1
@@ -289,7 +289,7 @@ test "a long list is one line of news, and its people are told apart" {
         let list = linked("plex.watchlist")?
         begin_list(list, .All)?
         let all: Vec<arrtery.WatchlistItem> = []
-        for i in 0u64..40 { all.push(a_film_watchlist_item("$i", if i < 38 { somebody("n", "Noor") } else { somebody("s", "Sam") }, "Film $i", "${100 + i}")) }
+        for i in 0..40 { all.push(a_film_watchlist_item("$i", if i < 38 { somebody("n", "Noor") } else { somebody("s", "Sam") }, "Film $i", "${100 + i}")) }
         let _ = heed(list, "plex.watchlist", all, TV, NOW)?
         assert said()? == ["Noor requested 38 titles · 38 to approve", "Sam requested Film 38", "Sam requested Film 39"]
     } }
@@ -324,11 +324,11 @@ test "a media server hears of what changes from now on, and of a place only what
         let two = linked("jellyfin")?
         let _ = server_state(two)?
         let t = to_tell(one)?
-        assert t.map({ x => (x.path.clone(), x.gone, x.times) }) == [("b.mkv", false, 0u64), ("a.mkv", true, 0)] && to_tell(two)?.is_empty()
+        assert t.map({ x => (x.path.clone(), x.gone, x.times) }) == [("b.mkv", false, 0), ("a.mkv", true, 0)] && to_tell(two)?.is_empty()
         was_told(one, Map.new(), t.map({ x => x.id }), 130)?
         was_asked(one, t[0].id, false, 140)?
         was_asked(one, t[1].id, true, 0)?
-        assert to_tell(one)?.map({ x => (x.path.clone(), x.times, x.looks, x.next) }) == [("b.mkv", 1u64, 1u64, 140u64)]
+        assert to_tell(one)?.map({ x => (x.path.clone(), x.times, x.looks, x.next) }) == [("b.mkv", 1, 1, 140)]
         // Filed again, it is told again. After a day nobody cares.
         note_places([place("films", "b.mkv")], false, 150)?
         assert to_tell(one)?[0].times == 0
@@ -340,7 +340,7 @@ test "a media server hears of what changes from now on, and of a place only what
     } }
 }
 test "what is filed, replaced and put there by hand is told" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         let t = library()?
         let server = linked("plex")?
         let _ = server_state(server)?
@@ -388,7 +388,7 @@ test "a messenger hears of each thing once, and only from the day it was connect
             native.run(sql"UPDATE file SET added = ${NOW + 30}")?
             let _ = note_ready(NOW + 30)?
         }
-        assert untold(bell)?.map({ n => (n.worth, n.what.clone(), n.who.clone()) }) == [(core.Topic.Ready, "Moth Season", "Noor")]
+        assert untold(bell)?.map({ n => (n.worth, n.what.clone(), n.who.clone()) }) == [(.Ready, "Moth Season", "Noor")]
         note_need("needs c1", .Needs, "The downloader is full.", "settings", NOW + 40)?
         note_need("needs c1", .Needs, "The downloader is full.", "settings", NOW + 50)?
         assert untold(bell)?.len() == 2
@@ -396,7 +396,7 @@ test "a messenger hears of each thing once, and only from the day it was connect
 }
 
 /// What a messenger would be told now, and from now on not any more.
-fn told_now(c: u64) -> Vec<str> needs { native.Db } fails { native.DbError } {
+priv fn told_now(c: u64) -> Vec<str> needs { native.Db } fails { native.DbError } {
     while note_ready(NOW)? {}
     let all = untold(c)?
     if all.get_view(0) is .Some(_) { notified(c, all[all.len() - 1].id)? }
@@ -421,7 +421,7 @@ test "of a back catalogue a messenger hears of the first episode and of the last
 test "what is found and what is ready of one show is one line a day, but a line that names what was deleted stays" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
-        for u in 1u64..=4 { tell([core.News { at: NOW + u * 60, what: .Here, said: "It is ready.", title: .Some(t), units: [core.UnitId { n: u }] }])? }
+        for u in 1..=4 { tell([core.News { at: NOW + u * 60, what: .Here, said: "It is ready.", title: .Some(t), units: [core.UnitId { n: u }] }])? }
         assert said()? == ["Harbour Lights: 4 episodes ready to watch"]
         // Of the next day, or of another copy of the same, it is a line of its own.
         tell([core.News { at: NOW + 86_400, what: .Here, said: "Ready.", title: .Some(t), units: [core.UnitId { n: 5 }] }])?
@@ -430,13 +430,13 @@ test "what is found and what is ready of one show is one line a day, but a line 
         tell([core.News { at: NOW + 86_580, what: .Here, said: "Ready.", title: .Some(t), units: [core.UnitId { n: 7 }] }])?
         assert said()?.len() == 5
         let film = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "Ember" }, 10)?
-        for u in 101u64..=102 { tell([core.News { at: NOW, what: .Ordered, said: "Ember was found.", title: .Some(film), units: [core.UnitId { n: u }] }])? }
+        for u in 101..=102 { tell([core.News { at: NOW, what: .Ordered, said: "Ember was found.", title: .Some(film), units: [core.UnitId { n: u }] }])? }
         assert said()?.len() == 7
     } }
 }
 
 test "a yes may be to less than all of it, and then nobody still waits for the rest" {
-    for (only, fits) in [(core.Of.New, "00"), (core.Of.Season { season: 1 }, "11")] {
+    for (only, fits) in [(core.Of.New, "00"), (.Season { season: 1 }, "11")] {
         provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
             let list = linked_first()?
             let show = add_title(new_show(), 10)?
@@ -452,7 +452,7 @@ test "a no, and a watchlist item that is taken back before anybody answered it, 
         let all: Vec<arrtery.WatchlistItem> = [a_film_watchlist_item("1", somebody("n", "Noor"), "Moth Season", "31"), a_film_watchlist_item("2", somebody("n", "Noor"), "Salt Water", "32")]
         let _ = heed(list, "plex.watchlist", all, TV, NOW)?
         for w in asked_for("asked")? { if w.title == 1 { let _ = decline(w.id, NOW + 5)? } }
-        for i in 1u64..8 { let _ = heed(list, "plex.watchlist", [all[0].clone()], TV, NOW + i * 1_800)? }
+        for i in 1..8 { let _ = heed(list, "plex.watchlist", [all[0].clone()], TV, NOW + i * 1_800)? }
         assert said()?.slice(2, 4) == ["You declined Moth Season", "Noor withdrew Salt Water"]
     } }
 }
@@ -466,18 +466,18 @@ test "what comes out soon has its moment, and yesterday's evening elsewhere may 
         }
         // The morning of 24 December in Greenwich.
         let soon = out_soon(1_798_070_400, "2026-12-23", "2026-12-24", "2027-01-24", 12)?
-        assert soon.map({ m => (m.title, m.day.clone(), m.at) }) == [(1u64, "2026-12-23", 1_798_083_000u64), (3, "2026-12-24", 0)]
+        assert soon.map({ m => (m.title, m.day.clone(), m.at) }) == [(1, "2026-12-23", 1_798_083_000), (3, "2026-12-24", 0)]
     } }
 }
 
 // ---- where a list begins
 
-fn many(who: arrtery.Person, from: u64, to: u64) -> Vec<arrtery.WatchlistItem> {
+priv fn many(who: arrtery.Person, from: u64, to: u64) -> Vec<arrtery.WatchlistItem> {
     let out: Vec<arrtery.WatchlistItem> = []
     for n in from..to { out.push(a_film_watchlist_item("$n", who, "Film ${who.id} $n", "${who.id.len() * 1_000 + n}")) }
     out
 }
-fn left_alone(list: u64) -> u64 needs { native.Db } fails { native.DbError } { if lists_begun()?.find({ b => b.connection == list }) is .Some(b) { b.passed } else { 0 } }
+priv fn left_alone(list: u64) -> u64 needs { native.Db } fails { native.DbError } { if lists_begun()?.find({ b => b.connection == list }) is .Some(b) { b.passed } else { 0 } }
 
 test "a long list begins with what is added to it, and the owner may have the rest later" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
@@ -498,7 +498,7 @@ test "a long list begins with what is added to it, and the owner may have the re
         assert now.granted == 1 && now.asked == 1 && now.passed == 0 && answers()? == ["Moth Season approved", "Salt Water asked"]
         // One of the old ones is taken off and put on again: now they mean it.
         let less = all.filter({ w => w.key != "o 7" })
-        for i in 1u64..5 { let _ = heed(list, "plex.watchlist", less, TV, NOW + 3_600 * i)? }
+        for i in 1..5 { let _ = heed(list, "plex.watchlist", less, TV, NOW + 3_600 * i)? }
         assert left_alone(list)? == 213
         assert heed(list, "plex.watchlist", all, TV, NOW + 40_000)?.granted == 1
         // All of it after all.

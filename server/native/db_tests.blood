@@ -1,16 +1,16 @@
 namespace native
 
-@derive(Eq, Show, sql.Row) struct Film { id: i64, name: str, year: Option<u32>, score: f64, art: Vec<u8> }
-@derive(Copy, Eq, Show) struct Halt { at: u64 }
+@derive(Eq, Show, sql.Row) priv struct Film { priv id: i64, priv name: str, priv year: Option<u32>, priv score: f64, priv art: Vec<u8> }
+@derive(Copy, Eq, Show) priv struct Halt { priv at: u64 }
 
-fn films() needs { Db } fails { DbError } {
+priv fn films() needs { Db } fails { DbError } {
     write { mut tx => tx.script("
         CREATE TABLE films(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, year INTEGER, score REAL NOT NULL DEFAULT 0, art BLOB NOT NULL DEFAULT x'') STRICT;
         CREATE TABLE files(id INTEGER PRIMARY KEY, film INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE, path TEXT NOT NULL) STRICT;
     ")? }?
 }
-fn count() -> u64 needs { Db } fails { DbError } { value<u64>(sql"SELECT count(*) FROM films")? }
-fn said_of(r: Result<DbResult, DbError>) -> str { if r is .Err(t) { t.said.clone() } else { "it worked" } }
+priv fn count() -> u64 needs { Db } fails { DbError } { value<u64>(sql"SELECT count(*) FROM films")? }
+priv fn said_of(r: Result<DbResult, DbError>) -> str { if r is .Err(t) { t.said.clone() } else { "it worked" } }
 
 test "the vendored SQLite is the one that is linked" { provide { C } { assert C.db_library() == 3_055_000 } }
 
@@ -183,9 +183,9 @@ test "when SQLite undid a transaction by itself, nothing after it slips in on it
 test "more statements than are kept, and a table that changes under them" {
     provide { C } { provide { Db.Memory } {
         films()?
-        for round in 0..3u64 {
-            for i in 0..100u64 { assert value<u64>(sql.frag("SELECT $i + 0"))? == i }
-            for i in 0..5u64 { run(sql"INSERT INTO films(name) VALUES (${"$round.$i"})")? }
+        for round in 0..3 {
+            for i in 0..100 { assert value<u64>(sql.frag("SELECT $i + 0"))? == i }
+            for i in 0..5 { run(sql"INSERT INTO films(name) VALUES (${"$round.$i"})")? }
             assert rows<Film>(sql"SELECT * FROM films")?.len() == (round + 1) * 5
             write { mut tx => tx.script("ALTER TABLE films ADD COLUMN more$round TEXT")? }?
         }

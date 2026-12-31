@@ -3,27 +3,33 @@
 /// every day.
 namespace tests
 
-const KETTLE: str = "Kettle & Co (2009)"
+priv const KETTLE: str = "Kettle & Co (2009)"
 
 /// The folder with films, or the one with shows, as Settings tells of it.
-fn health_of(root: str) -> Json needs { Effects } { get("/api/health").at("roots/[id=$root]") }
+priv fn health_of(root: str) -> Json needs { Effects } { get("/api/health").at("roots/[id=$root]") }
 /// The first folder there with a name that begins like this.
-fn folder_like(top: str, start: str) -> str needs { Effects } {
-    names_in(top).filter({ n => n.starts_with(start) }).get_cloned(0) ?? { wrong("nothing in $top begins with $start"); "" }
+priv fn folder_like(top: str, start: str) -> str needs { Effects } {
+    names_in(top).filter({ n => n.starts_with(start) }).get_cloned(0) ?? {
+        wrong("nothing in $top begins with $start")
+        ""
+    }
 }
 /// The first file there with this in its path.
-fn file_like(top: str, part: str) -> str needs { Effects } {
-    on_disk(top).filter({ f => f.contains(part) }).get_cloned(0) ?? { wrong("no file in $top has $part in its name"); "" }
+priv fn file_like(top: str, part: str) -> str needs { Effects } {
+    on_disk(top).filter({ f => f.contains(part) }).get_cloned(0) ?? {
+        wrong("no file in $top has $part in its name")
+        ""
+    }
 }
 /// A folder that another program made under another user.
-fn shut(path: str) -> str needs { Effects } {
+priv fn shut(path: str) -> str needs { Effects } {
     permit(path, "0")
     if (try std.sys.Fs.list(path)).is_ok() { give_up("$path can still be read. Nothing is closed to root: run this as somebody else.") }
     path.clone()
 }
-fn unread_questions() -> Vec<Json> needs { Effects } { questions().filter({ q => q.text("kind") == "unread" }) }
+priv fn unread_questions() -> Vec<Json> needs { Effects } { questions().filter({ q => q.text("kind") == "unread" }) }
 /// What the client was given that is not this film.
-fn given_but(name: str) -> Vec<str> needs { Effects } { Usenet.given().filter({ p => !p.contains(name) }) }
+priv fn given_but(name: str) -> Vec<str> needs { Effects } { Usenet.given().filter({ p => !p.contains(name) }) }
 
 // ---- what nobody else may read
 
@@ -39,26 +45,26 @@ test "what cannot be read is said and not fetched again" { provide { TestEnv.Set
     let _ = settled()
     // Both are named, where somebody looks who wonders, although nothing of either was ever on the books.
     for (root, name) in [("films", film.clone()), ("tv", season.clone())] {
-        let _ = eventually("a word about $name", 20) { => !health_of(root).is_null("problem") }
+        let _ = expect_eventually("a word about $name", 20) { => !health_of(root).is_null("problem") }
         let said = health_of(root).text("problem/said")
         if !said.contains("Cannot read “$name”") { wrong("nothing is said about $name, only: $said") }
     }
-    let _ = eventually("it to be in the news", 20) { => news_with("Library read").any({ n => n.contains("2 unreadable") }) }
+    let _ = expect_eventually("it to be in the news", 20) { => news_with("Library read").any({ n => n.contains("2 unreadable") }) }
     // Somebody asks for them, and for something else.
     let (a, b) = (ask_for("slow-thunder"), ask_for("sable-junction"))
     let _ = ready(ask_for("copperwing"), "")
-    let _ = eventually("the film to say where it may be", 20) { => unit(a, "").said("said").contains("Folder “$film” is unreadable, waiting") }
-    let _ = eventually("the season to say where it may be", 20) { => unit(b, "2x01").said("said").contains("Folder “$season” is unreadable, waiting") }
-    never("a download for what may be there", 4) { => has_order_for([a, b]) }
+    let _ = expect_eventually("the film to say where it may be", 20) { => unit(a, "").said("said").contains("Folder “$film” is unreadable, waiting") }
+    let _ = expect_eventually("the season to say where it may be", 20) { => unit(b, "2x01").said("said").contains("Folder “$season” is unreadable, waiting") }
+    assert_never("a download for what may be there", 4) { => has_order_for([a, b]) }
     assert given_but("Copperwing").is_empty()
     // Whoever looks after the folders lets arrtery read them. It finds out by itself, long before six hours have passed.
     for d in closed { permit(d, "755") }
     advance_clock("2m")
-    let _ = eventually("both to be here", 40) { => unit(a, "").text("status") == "here" && unit(b, "2x01").text("status") == "here" }
-    let _ = eventually("the folders to be well", 20) { => health_of("films").is_null("problem") && health_of("tv").is_null("problem") }
+    let _ = expect_eventually("both to be here", 40) { => unit(a, "").text("status") == "here" && unit(b, "2x01").text("status") == "here" }
+    let _ = expect_eventually("the folders to be well", 20) { => health_of("films").is_null("problem") && health_of("tv").is_null("problem") }
     assert given_but("Copperwing").is_empty()
 } }
-fn has_order_for(titles: [i64]) -> bool needs { Effects } {
+priv fn has_order_for(titles: [i64]) -> bool needs { Effects } {
     for o in downloads().all("now") { if titles.to_vec().contains(o.num("title/id")) { return true } }
     false
 }
@@ -70,32 +76,32 @@ test "a drawer that cannot be read may hold whatever somebody asks for" { provid
     let _ = shelve(films(), "[gravelmouth]", "film")
     let kids = shut("${films()}/Kids")
     let _ = look_again()
-    let _ = eventually("the drawer to be missed", 20) { => !health_of("films").is_null("problem") }
+    let _ = expect_eventually("the drawer to be missed", 20) { => !health_of("films").is_null("problem") }
     assert health_of("films").text("problem/said").contains("Cannot read “Kids”")
     let id = ask_for("slow-thunder")
-    let q = eventually("a question", 20) { => unread_questions() }[0]
+    let q = expect_eventually("a question", 20) { => unread_questions() }[0]
     assert q.show("files | count | id") == "[\"Kids\"] | 1 | bfilms"
     fits_example(q, example("questions.json", []).at("questions/[kind=unread]"), "a question about what cannot be read")
     assert q.text("said").contains("may contain Slow Thunder")
     assert unit(id, "").text("said").contains("Folder “Kids” is unreadable")
     assert news_with("in “Kids”, which cannot be read").len() == 1
-    never("anything to be fetched", 4) { => Usenet.given() }
+    assert_never("anything to be fetched", 4) { => Usenet.given() }
     // It can be read again: that is the answer, and nobody has to give one.
     permit(kids, "755")
     advance_clock("2m")
-    let _ = eventually("the film to be here", 40) { => unit(id, "").text("status") == "here" }
+    let _ = expect_eventually("the film to be here", 40) { => unit(id, "").text("status") == "here" }
     assert unread_questions().is_empty()
     // Shut again, with something else that is asked for. The owner says to wait, and thinks otherwise a day later: then it is
     // fetched, and so is all that follows.
     let _ = shut(kids)
     let _ = look_again()
     let other = ask_for("copperwing")
-    let _ = eventually("the question to come back", 20) { => unread_questions() }
+    let _ = expect_eventually("the question to come back", 20) { => unread_questions() }
     let unread = get("/api/folders").at("films/unread")
     assert unread.show("folders | count | go_on") == "[\"Kids\"] | 1 | null"
     fits_example(unread, example("folders.unread.json", []).at("films/unread"), "what cannot be read")
     let _ = post("/api/questions/${q.text("id")}", "{go_on: false}")
-    let _ = eventually("it to wait", 20) { => unit(other, "").said("said").contains("is unreadable, waiting") }
+    let _ = expect_eventually("it to wait", 20) { => unit(other, "").said("said").contains("is unreadable, waiting") }
     assert unread_questions().is_empty()
     assert get("/api/folders").text("films/unread/go_on") == "false"
     let _ = post("/api/questions/${q.text("id")}", "{go_on: true}")
@@ -103,7 +109,7 @@ test "a drawer that cannot be read may hold whatever somebody asks for" { provid
     let _ = ready(other, "")
     assert health_of("films").text("problem/said").contains("Cannot read")
     let _ = ready(ask_for("marrow-and-tin"), "")
-    let _ = refused(404, "POST", "/api/questions/${q.text("id")}", "{go_on: true}")
+    let _ = expect_refusal(404, "POST", "/api/questions/${q.text("id")}", "{go_on: true}")
 } }
 
 /// Whatever may be in it waits, and the other seasons go on: also what is finished already.
@@ -121,7 +127,7 @@ test "one folder of a show that cannot be read keeps nothing else from its place
     let there = on_disk(tv()).filter({ f => f.contains("S01E02") })
     assert there.len() == 1
     assert folder_of(there[0]) == "$show/Season 01"
-    let _ = eventually("nothing to be on its way", 20) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("nothing to be on its way", 20) { => downloads().len("now") == 0 }
 } }
 
 // ---- what another program puts there
@@ -134,14 +140,14 @@ test "what another program has just put there is not fetched" { provide { TestEn
     let size = size_of(five)
     remove(five)
     let _ = look_again()
-    let _ = eventually("the show to be known", 20) { => recognition().num("known") > 5 }
+    let _ = expect_eventually("the show to be known", 20) { => recognition().num("known") > 5 }
     // An hour later the other program has found both, and calls them what it likes.
     let _ = put_file(films(), "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100_000)
     let _ = put_file(tv(), "$show/Season 02/Kettle & Co. - S02E05 - Name WEBDL-1080p.mkv", size)
     let (film, series) = (ask_for("copperwing"), ask_for_with("kettle-and-co", "{monitor: season, season: 2}"))
     let _ = ready(film, "")
     let _ = ready(series, "2x05")
-    never("any of it to be fetched", 2) { => Usenet.given() }
+    assert_never("any of it to be fetched", 2) { => Usenet.given() }
     assert same(on_disk(films()), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
     assert on_disk(tv()).filter({ f => f.contains("S02E05") }).len() == 1
 } }
@@ -152,28 +158,28 @@ test "what another program put into a drawer is not fetched" { provide { TestEnv
     let _ = shelve("${films()}/Drama/New", "[slow-thunder]", "film")
     for f in ["Kids/Gravelmouth (2016).mkv", "Kids/Marrow & Tin (2023).mkv"] { let _ = put_file(films(), f, 100_000) }
     let _ = look_again()
-    let _ = eventually("all three to be known", 20) { => recognition().num("known") == 3 }
+    let _ = expect_eventually("all three to be known", 20) { => recognition().num("known") == 3 }
     let _ = put_file(films(), "Drama/Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100_000)
     let _ = put_file(films(), "Kids/Two Moons over Kessel (2022).mkv", 100_000)
     for key in ["copperwing", "two-moons"] { let _ = ready(ask_for(key), "") }
-    never("any of it to be fetched", 2) { => Usenet.given() }
+    assert_never("any of it to be fetched", 2) { => Usenet.given() }
     assert on_disk(films()).len() == 5
 } }
 
 test "what comes while ours is on its way is not put beside it" { provide { TestEnv.Set } {
     fetching_with(Household { seconds: 6 })
     let id = ask_for("copperwing")
-    let _ = eventually("it to be on its way", 20) { => first_download().text("status") == "fetching" }
+    let _ = expect_eventually("it to be on its way", 20) { => first_download().text("status") == "fetching" }
     let _ = put_file(films(), "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100_000)
-    let _ = eventually("the end of it", 60) { => downloads().len("now") == 0 && unit(id, "").text("status") == "here" }
+    let _ = expect_eventually("the end of it", 60) { => downloads().len("now") == 0 && unit(id, "").text("status") == "here" }
     assert same(on_disk(films()), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
     // And what was fetched for nothing does not stay behind.
-    let _ = eventually("its folder to be empty", 20) { => on_disk(Usenet.folder()).is_empty() }
+    let _ = expect_eventually("its folder to be empty", 20) { => on_disk(Usenet.folder()).is_empty() }
 } }
 
 /// Until a download for each of them is on its way, and for nothing else.
-fn all_on_the_way(ids: [i64]) needs { Effects } { let _ = eventually("all of them to be on their way", 20) { => are_on_the_way(ids) } }
-fn are_on_the_way(ids: [i64]) -> bool needs { Effects } {
+priv fn all_on_the_way(ids: [i64]) needs { Effects } { let _ = expect_eventually("all of them to be on their way", 20) { => are_on_the_way(ids) } }
+priv fn are_on_the_way(ids: [i64]) -> bool needs { Effects } {
     let there: Vec<i64> = []
     for o in downloads().all("now") { if !there.contains(o.num("title/id")) { there.push(o.num("title/id")) } }
     there.sort()
@@ -182,18 +188,18 @@ fn are_on_the_way(ids: [i64]) -> bool needs { Effects } {
     there == want
 }
 /// Nothing is on its way any more, and what lies in the folders are the copies that others put there.
-fn nothing_came_twice(ids: [i64]) needs { Effects } {
-    let _ = eventually("the end of all of it", 90) { => are_all_here(ids) }
+priv fn nothing_came_twice(ids: [i64]) needs { Effects } {
+    let _ = expect_eventually("the end of all of it", 90) { => are_all_here(ids) }
     for top in [films(), tv()] { for f in on_disk(top) { if !f.contains("-GRP") { wrong("this came although another program had put a copy there: $f") } } }
     for q in questions() { if q.text("kind") != "name" { wrong("somebody is asked about it: ${q.encode()}") } }
 }
-fn are_all_here(ids: [i64]) -> bool needs { Effects } {
+priv fn are_all_here(ids: [i64]) -> bool needs { Effects } {
     if downloads().len("now") > 0 { return false }
     for i in ids { if one(i).text("status") != "here" { return false } }
     true
 }
 /// A season as another program files it, in this folder.
-fn eight_of_theirs(folder: str, season: i64) needs { Effects } {
+priv fn eight_of_theirs(folder: str, season: i64) needs { Effects } {
     for e in 1i64..9 { let _ = put_file(tv(), "$folder/Kettle & Co - S0${season}E0$e - x WEBDL-1080p-GRP.mkv", 100_000 + e.to_u64()) }
 }
 
@@ -216,7 +222,7 @@ test "when both begin with another season the show lies in one folder" { provide
     all_on_the_way([id])
     eight_of_theirs("$KETTLE {tvdb-1}/Season 2", 2)
     let _ = ready(id, "1x08")
-    let _ = eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
     let files = on_disk(tv())
     assert files.len() == 16
     for f in files { if !f.starts_with("$KETTLE {tvdb-1}/") { wrong("this lies somewhere else: $f") } }
@@ -232,9 +238,9 @@ test "nobody waits for a look that does not come" { provide { TestEnv.Set } {
     let _ = put_file(films(), "Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv", 100_000)
     eight_of_theirs("$KETTLE {tvdb-1}/Season 2", 2)
     let _ = ready(show, "1x08")
-    let _ = eventually("why the film waits", 30) { => unit(film, "").said("said").contains("recognising is paused") }
+    let _ = expect_eventually("why the film waits", 30) { => unit(film, "").said("said").contains("recognising is paused") }
     look_now()
-    let _ = eventually("the end of it", 60) { => downloads().len("now") == 0 && unit(film, "").text("status") == "here" }
+    let _ = expect_eventually("the end of it", 60) { => downloads().len("now") == 0 && unit(film, "").text("status") == "here" }
     assert same(on_disk(films()), ["Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv"])
 } }
 
@@ -242,10 +248,10 @@ test "nobody waits for a look that does not come" { provide { TestEnv.Set } {
 @tag("program") test "nothing comes twice when arrtery only looked meanwhile" { provide { TestEnv.Set } {
     fetching_with(Household { seconds: 6 })
     let id = ask_for_with("kettle-and-co", "{monitor: season, season: 1}")
-    let _ = eventually("the downloader to have it", 20) { => Usenet.queue() }
+    let _ = expect_eventually("the downloader to have it", 20) { => Usenet.queue() }
     let _ = put("/api/dry-run", "{only: true}")
     eight_of_theirs("Kettle & Co/Season 1", 1)
-    let _ = eventually("the downloader to be done", 20) { => Usenet.queue() == 0 && Usenet.history() > 0 }
+    let _ = expect_eventually("the downloader to be done", 20) { => Usenet.queue() == 0 && Usenet.history() > 0 }
     let _ = put("/api/dry-run", "{only: false}")
     nothing_came_twice([id])
 } }
@@ -260,7 +266,7 @@ test "a second way to what is there is no news" { provide { TestEnv.Set } {
     remove("$away/${file_like(away, "S01E02")}")
     for f in [KETTLE.clone(), "Kettle and Co"] { link_to("$away/$show", "${tv()}/$f") }
     let _ = look_again()
-    let _ = eventually("the show to be known", 20) { => recognition().num("known") > 5 }
+    let _ = expect_eventually("the show to be known", 20) { => recognition().num("known") > 5 }
     let _ = ready(ask_for_with("kettle-and-co", "{monitor: season, season: 1}"), "1x02")
     assert on_disk(away).filter({ f => f.contains("S01E02") }).len() == 1
 } }
@@ -294,7 +300,7 @@ test "a show whose folder got another name is not torn in two" { provide { TestE
     fetching()
     let id = ask_for_with("kettle-and-co", "{monitor: season, season: 1}")
     let _ = ready(id, "1x01")
-    let _ = eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
     let had = on_disk(tv())
     for f in had { if !f.starts_with("$KETTLE/") { wrong("this lies somewhere else: $f") } }
     let _ = look_again()
@@ -302,21 +308,21 @@ test "a show whose folder got another name is not torn in two" { provide { TestE
     rename("${tv()}/$KETTLE", "${tv()}/$named")
     monitor(id, "{monitor: season, season: 2}")
     let _ = ready(id, "2x01")
-    let _ = eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
     let files = on_disk(tv())
     assert files.len() > had.len()
     for f in files { if !f.starts_with("$named/") { wrong("this lies somewhere else: $f") } }
 } }
 
 /// Nobody has it, and arrtery knows that before anything else happens.
-fn ask_in_vain(title: str, what: str) -> i64 needs { Effects } {
+priv fn ask_in_vain(title: str, what: str) -> i64 needs { Effects } {
     posts_of(title, "{sites: ''}")
     let id = ask_for_with(title, what)
-    let _ = eventually("it to be looked for", 20) { => unit(id, "1x08").said("said") == "No releases found" }
+    let _ = expect_eventually("it to be looked for", 20) { => unit(id, "1x08").said("said") == "No releases found" }
     id
 }
 /// At last somebody posts this episode of Sable Junction: "s01e08".
-fn sable_comes(episode: str) needs { Effects } {
+priv fn sable_comes(episode: str) needs { Effects } {
     let _ = new_post("sable-junction", "Sable.Junction.${std.text.upper(episode)}.1080p.WEB-DL.DDP5.1.H.264-LATE", "{units: [sable-junction/$episode], bytes: 1900000000, posted: '2026-06-01'}")
 }
 
@@ -325,9 +331,9 @@ test "a show that another program files stays in its folder" { provide { TestEnv
     fetching()
     let id = ask_in_vain("sable-junction", "{monitor: season, season: 1}")
     let there = "Sable Junction (2022) {tvdb-1}/Season 1"
-    for e in 1u64..8 { let _ = put_file(tv(), "$there/Sable Junction - S01E0$e - x WEBDL-1080p.mkv", 100_000 + e) }
+    for e in 1..8 { let _ = put_file(tv(), "$there/Sable Junction - S01E0$e - x WEBDL-1080p.mkv", 100_000 + e) }
     let _ = look_again()
-    let _ = eventually("theirs to be known", 20) { => unit(id, "1x07").text("status") == "here" }
+    let _ = expect_eventually("theirs to be known", 20) { => unit(id, "1x07").text("status") == "here" }
     let had = on_disk(tv())
     sable_comes("s01e08")
     // A search started by the folder scan can miss the new post and schedule another look.
@@ -341,11 +347,11 @@ test "an episode goes to its season whatever that folder is called" { provide { 
     fetching()
     posts_of("sable-junction", "{sites: ''}")
     let id = ask_for_with("sable-junction", "{monitor: none}")
-    let _ = eventually("its episodes", 20) { => units(id) }
+    let _ = expect_eventually("its episodes", 20) { => units(id) }
     let seasons: [(u64, str); 2] = [(1, "Sable Junction (2022)/Season 1 (2022)"), (2, "Sable Junction (2022)/2")]
-    for (s, there) in seasons { for e in 1u64..5 { let _ = put_file(tv(), "$there/Sable Junction - S0${s}E0$e.mkv", 100_000 + 10 * s + e) } }
+    for (s, there) in seasons { for e in 1..5 { let _ = put_file(tv(), "$there/Sable Junction - S0${s}E0$e.mkv", 100_000 + 10 * s + e) } }
     let _ = look_again()
-    let _ = eventually("theirs to be known", 20) { => unit(id, "2x04").text("status") == "here" }
+    let _ = expect_eventually("theirs to be known", 20) { => unit(id, "2x04").text("status") == "here" }
     for (s, _) in seasons { sable_comes("s0${s}e05") }
     // Begin the search only once both releases and both destination folders are there.
     monitor(id, "{monitor: all}")
@@ -360,15 +366,15 @@ test "an episode goes to its season whatever that folder is called" { provide { 
 test "a show moves to where another program goes on with it" { provide { TestEnv.Set } {
     fetching()
     let id = ask_for_with("sable-junction", "{monitor: none}")
-    let _ = eventually("its episodes", 20) { => units(id) }
+    let _ = expect_eventually("its episodes", 20) { => units(id) }
     monitor(id, "{monitor: unit, unit: ${unit(id, "1x01").text("id")}}")
     let _ = ready(id, "1x01")
     let ours = on_disk(tv())
     assert ours.len() == 1
     assert ours[0].starts_with("Sable Junction (2022)/")
-    for e in 2u64..5 { let _ = put_file(tv(), "Sable Junction (2022) {tvdb-1}/Season 01/Sable Junction - S01E0$e - x WEBDL-1080p.mkv", 100_000 + e) }
+    for e in 2..5 { let _ = put_file(tv(), "Sable Junction (2022) {tvdb-1}/Season 01/Sable Junction - S01E0$e - x WEBDL-1080p.mkv", 100_000 + e) }
     let _ = look_again()
-    let _ = eventually("theirs to be known", 20) { => unit(id, "1x04").text("status") == "here" }
+    let _ = expect_eventually("theirs to be known", 20) { => unit(id, "1x04").text("status") == "here" }
     monitor(id, "{monitor: unit, unit: ${unit(id, "1x05").text("id")}}")
     let _ = ready(id, "1x05")
     assert file_like(tv(), "S01E05").starts_with("Sable Junction (2022) {tvdb-1}/")

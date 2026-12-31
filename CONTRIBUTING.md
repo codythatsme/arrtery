@@ -43,6 +43,8 @@ For development, run `./dev setup` and choose one of the following commands inst
 
 Pull requests run the checks, builds, unit tests and crash tests on Linux x86-64, Linux ARM64 and Apple silicon. To reproduce a job after setup, run `./dev verify` with its name (`checks`, `build`, `program`, `core`, `extensions` or `other`). On macOS the two jobs run `./dev verify extensions build` and `./dev verify core other program checks`. Use OpenSSL 3 from Homebrew for the signing tests. The website has its own `./dev www ci` check.
 
+Before running the tools tests on their own, run `./dev setup ui` and `node ui/build.ts` to generate the bundle licence report.
+
 After a merge, [CD](.github/workflows/cd.yml) checks the commit on `main` and tests those exact builds end to end. Browser, update and release tests run separately. Four runners per platform share the remaining files using the last successful run’s timings. A new file gets an estimate from its size. Each runner checks the entire file list before it starts. Linux also exercises Docker, systemd, older processors and reverse proxies.
 
 ## Working on the project

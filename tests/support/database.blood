@@ -4,29 +4,35 @@
 ///     db_number(sql"SELECT count(*) FROM play")
 namespace tests
 
-pub fn database() -> str needs { Effects } { "${home()}/arrtery.db" }
+priv fn database() -> str needs { Effects } { "${home()}/arrtery.db" }
 
 /// The first column, as texts. Numbers need a CAST.
-pub fn db_texts(q: sql.Query) -> Vec<str> needs { Effects } { db_texts_in(database(), q) }
-pub fn db_texts_in(path: str, q: sql.Query) -> Vec<str> needs { Effects } {
-    texts_there(path, q) catch { t => { wrong("the database $path: $t"); [] } }
+priv fn db_texts(q: sql.Query) -> Vec<str> needs { Effects } { db_texts_in(database(), q) }
+priv fn db_texts_in(path: str, q: sql.Query) -> Vec<str> needs { Effects } {
+    texts_there(path, q) catch { t => {
+        wrong("the database $path: $t")
+        []
+    } }
 }
-fn texts_there(path: str, q: sql.Query) -> Vec<str> needs { native.C } fails { native.DbError } {
+priv fn texts_there(path: str, q: sql.Query) -> Vec<str> needs { native.C } fails { native.DbError } {
     provide { native.Db.Open(path, native.DbOptions { read_only: true, readers: 1 }) } { native.column<str>(q)? }
 }
 /// One number.
-pub fn db_number(q: sql.Query) -> i64 needs { Effects } { db_number_in(database(), q) }
-pub fn db_number_in(path: str, q: sql.Query) -> i64 needs { Effects } {
-    number_there(path, q) catch { t => { wrong("the database $path: $t"); -1 } }
+priv fn db_number(q: sql.Query) -> i64 needs { Effects } { db_number_in(database(), q) }
+priv fn db_number_in(path: str, q: sql.Query) -> i64 needs { Effects } {
+    number_there(path, q) catch { t => {
+        wrong("the database $path: $t")
+        -1
+    } }
 }
-fn number_there(path: str, q: sql.Query) -> i64 needs { native.C } fails { native.DbError } {
+priv fn number_there(path: str, q: sql.Query) -> i64 needs { native.C } fails { native.DbError } {
     provide { native.Db.Open(path, native.DbOptions { read_only: true, readers: 1 }) } { native.value<i64>(q)? }
 }
 /// Changes something behind arrtery's back.
-pub fn db_run(q: sql.Query) needs { Effects } { db_run_in(database(), q) }
-pub fn db_run_in(path: str, q: sql.Query) needs { Effects } {
+priv fn db_run(q: sql.Query) needs { Effects } { db_run_in(database(), q) }
+priv fn db_run_in(path: str, q: sql.Query) needs { Effects } {
     run_there(path, q) catch { t => wrong("the database $path: $t") }
 }
-fn run_there(path: str, q: sql.Query) needs { native.C } fails { native.DbError } {
+priv fn run_there(path: str, q: sql.Query) needs { native.C } fails { native.DbError } {
     provide { native.Db.Open(path, native.DbOptions { readers: 1 }) } { let _ = native.run(q)? }
 }

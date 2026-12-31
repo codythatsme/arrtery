@@ -2,15 +2,15 @@
 /// nothing in common with the code that mends but the field.
 namespace par2
 
-struct Made { files: Vec<(str, Vec<u8>)>, block: u64, packets: Vec<Vec<u8>>, spares: Vec<Vec<u8>>, id: Vec<u8> }
+pub struct Made { priv files: Vec<(str, Vec<u8>)>, priv block: u64, priv packets: Vec<Vec<u8>>, priv spares: Vec<Vec<u8>>, priv id: Vec<u8> }
 
-fn bytes_of(m: Mark) -> Vec<u8> {
+priv fn bytes_of(m: Mark) -> Vec<u8> {
     let b: Vec<u8> = []
     b.push_u64_le(m.low)
     b.push_u64_le(m.high)
     b
 }
-fn packet(id: [u8], kind: str, body: [u8]) -> Vec<u8> {
+priv fn packet(id: [u8], kind: str, body: [u8]) -> Vec<u8> needs { digest.C } {
     let rest: Vec<u8> = id.to_vec()
     rest.push_str("PAR 2.0\0")
     let name = std.bytes.of_str(kind)
@@ -24,14 +24,14 @@ fn packet(id: [u8], kind: str, body: [u8]) -> Vec<u8> {
     out.push_bytes(rest)
     out
 }
-fn padded(b: [u8], n: u64) -> Vec<u8> {
+priv fn padded(b: [u8], n: u64) -> Vec<u8> {
     let out = b.to_vec()
     while out.len() < n { out.push(0) }
     out
 }
 
 /// A set over these files. `spares`: the exponents of its recovery blocks.
-fn write_set(f: Field, move files: Vec<(str, Vec<u8>)>, block: u64, spares: Vec<u16>) -> Made {
+priv fn write_set(f: Field, move files: Vec<(str, Vec<u8>)>, block: u64, spares: Vec<u16>) -> Made needs { digest.C } {
     let told: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = []       // the file's id, what describes it, and all its blocks
     for (name, all) in files {
         let about = bytes_of(md5(all[..std.num.min(all.len(), FRONT)]))
@@ -81,20 +81,20 @@ fn write_set(f: Field, move files: Vec<(str, Vec<u8>)>, block: u64, spares: Vec<
     }
     Made { files, block, packets, spares: made, id }
 }
-fn turned_round(b: Vec<u8>) -> Vec<u8> {
+priv fn turned_round(b: Vec<u8>) -> Vec<u8> {
     let c = b.clone()
     c.reverse()
     c
 }
-fn joined(all: Vec<Vec<u8>>) -> Vec<u8> {
+priv fn joined(all: Vec<Vec<u8>>) -> Vec<u8> {
     let out: Vec<u8> = []
     for b in all { out.push_bytes(b) }
     out
 }
 /// The small file without recovery blocks.
-fn Made.index(m: Made) -> Vec<u8> { joined(m.packets) }
+pub fn Made.index(m: Made) -> Vec<u8> { joined(m.packets) }
 /// A volume with these of them, and all the rest around.
-fn Made.volume(m: Made, from: u64, to: u64) -> Vec<u8> {
+pub fn Made.volume(m: Made, from: u64, to: u64) -> Vec<u8> {
     let out: Vec<u8> = []
     for i in from..to {
         out.push_bytes(m.spares[i])
@@ -104,11 +104,14 @@ fn Made.volume(m: Made, from: u64, to: u64) -> Vec<u8> {
     out
 }
 
-layer Bytes.These(files: Vec<(str, Vec<u8>)>): Bytes {
+pub layer Bytes.These(files: Vec<(str, Vec<u8>)>): Bytes {
     fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
         for (own, all) in files { if own == name { return all.slice(std.num.min(at, all.len()), std.num.min(at + n, all.len())) } }
         fail arrtery.Problem { cause: .Storage, said: "There is no $name." }
     }
 }
-fn listing(files: Vec<(str, Vec<u8>)>) -> Vec<There> { [There { name: f.0.clone(), bytes: f.1.len() } for f in files] }
-fn sets_in(files: Vec<(str, Vec<u8>)>) -> Vec<Set> { provide { Bytes.These(files) } { read_sets(listing(files)) catch { s => { assert s.said == ""; return [] } } } }
+priv fn listing(files: Vec<(str, Vec<u8>)>) -> Vec<There> { [There { name: f.0.clone(), bytes: f.1.len() } for f in files] }
+priv fn sets_in(files: Vec<(str, Vec<u8>)>) -> Vec<Set> needs { digest.C } { provide { Bytes.These(files) } { read_sets(listing(files)) catch { s => {
+    assert s.said == ""
+    return []
+} } } }

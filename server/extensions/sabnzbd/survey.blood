@@ -1,44 +1,44 @@
 /// Everything SABnzbd has, put together from its queue and its history.
 namespace sabnzbd
 
-@derive(Copy, Eq, Show) enum Stage { Fetching, Unpacking, Ended }
+@derive(Copy, Eq, Show) pub enum Stage { Fetching, Unpacking, Ended }
 
 /// One of its jobs, whoever added it.
-struct Entry {
-    nzo: str                              // its own number for it
-    name: str
-    title: str
-    download: str                            // ours, read out of the name. Empty: nobody ordered it here
-    stage: Stage
-    state: arrtery.State
-    got: u64
-    bytes: u64
-    at: str = ""                          // where the finished files are
-    password: str = ""
-    priority: str = ""
-    locked: bool = false                  // it stopped for want of a password
-    room: bool = false                    // it failed because SABnzbd could not write
-    twice: bool = false                   // it is held back for looking like something it has had
-    script: bool = false                  // a script of the owner's called it a failure
-    held: bool = false                    // it stands still by itself, until a person does something about it
+pub struct Entry {
+    pub nzo: str                              // its own number for it
+    pub name: str
+    pub title: str
+    pub download: str                            // ours, read out of the name. Empty: nobody ordered it here
+    pub stage: Stage
+    pub state: arrtery.State
+    pub got: u64
+    pub bytes: u64
+    pub at: str = ""                          // where the finished files are
+    pub password: str = ""
+    pub priority: str = ""
+    pub locked: bool = false                  // it stopped for want of a password
+    pub room: bool = false                    // it failed because SABnzbd could not write
+    pub twice: bool = false                   // it is held back for looking like something it has had
+    pub script: bool = false                  // a script of the owner's called it a failure
+    pub held: bool = false                    // it stands still by itself, until a person does something about it
 }
-fn Entry.job(e: Entry) -> arrtery.Job {
+pub fn Entry.job(e: Entry) -> arrtery.Job {
     arrtery.Job { id: if e.download.is_empty() { e.nzo.clone() } else { e.download.clone() }, title: e.title.clone(), state: e.state.clone(), got: e.got, bytes: e.bytes }
 }
 
-struct Survey { entries: Vec<Entry>, stuck: Option<arrtery.Problem>, warnings: bool }
+priv struct Survey { priv entries: Vec<Entry>, priv stuck: Option<arrtery.Problem>, priv warnings: bool }
 
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
-fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
-fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+priv fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
+priv fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
 
 // ---- the queue -----------------------------------------------------------------------------------
 
 /// With more than this it is asked for in pieces.
-const PIECE: u64 = 500
+priv const PIECE: u64 = 500
 
 /// All of `what`, however many answers that takes.
-fn slots(c: Client, what: str, more: Vec<arrtery.Pair>) -> (std.json.Value, Vec<std.json.Value>) needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn slots(c: Client, what: str, more: Vec<arrtery.Pair>) -> (std.json.Value, Vec<std.json.Value>) needs { arrtery.Web } fails { arrtery.Problem } {
     let all: Vec<std.json.Value> = []
     loop {
         let ask = more.clone()
@@ -59,7 +59,7 @@ fn slots(c: Client, what: str, more: Vec<arrtery.Pair>) -> (std.json.Value, Vec<
 }
 
 /// Why nothing at all moves there. The words stay the same for as long as it lasts.
-fn stuck_by(q: std.json.Value, full_before: bool) -> Option<arrtery.Problem> {
+priv fn stuck_by(q: std.json.Value, full_before: bool) -> Option<arrtery.Problem> {
     // Gigabytes: where it puts things while they come, and where they go when they are done.
     let (paused, total1, total2) = (is_on(q, "paused") || is_on(q, "paused_all"), number(q, "diskspacetotal1"), number(q, "diskspacetotal2"))
     if text(q, "diskspacetotal1") != "" && (total1 <= 0.0 || total2 <= 0.0) { return .Some(problem(.Storage, "SABnzbd cannot see its disk.")) }
@@ -71,17 +71,17 @@ fn stuck_by(q: std.json.Value, full_before: bool) -> Option<arrtery.Problem> {
     if full_before { return .Some(problem(.Paused, "SABnzbd stopped when its disk was full. Resume it.")) }
     .Some(problem(.Paused, "SABnzbd is paused. Resume it there."))
 }
-fn number(v: std.json.Value, key: str) -> f64 { number_of(text(v, key)) }
-fn number_of(t: str) -> f64 { std.num.parse_f64(t.trim()) ?? 0.0 }
+priv fn number(v: std.json.Value, key: str) -> f64 { number_of(text(v, key)) }
+priv fn number_of(t: str) -> f64 { std.num.parse_f64(t.trim()) ?? 0.0 }
 
-fn queued(slot: std.json.Value, stuck: Option<arrtery.Problem>) -> Entry {
+priv fn queued(slot: std.json.Value, stuck: Option<arrtery.Problem>) -> Entry {
     let name = text(slot, "filename")
     let (title, download) = read_name(name)
     let (bytes, left) = (megabytes(slot, "mb"), megabytes(slot, "mbleft"))
     let labels = words_in(slot, "labels").map({ l => std.text.upper(l) })
     let status = text(slot, "status")
     let e = Entry {
-        nzo: text(slot, "nzo_id"), name, title, download, stage: .Fetching, bytes, got: bytes - std.num.min(bytes, left),
+        nzo: text(slot, "nzo_id"), name, title, download, stage: .Fetching, bytes, got: bytes.saturating_sub(left),
         password: text(slot, "password"), priority: text(slot, "priority"), state: works("Downloading"),
     }
     if status == "Paused" {
@@ -119,7 +119,7 @@ fn queued(slot: std.json.Value, stuck: Option<arrtery.Problem>) -> Entry {
 
 // ---- the history ---------------------------------------------------------------------------------
 
-fn finished(slot: std.json.Value, stuck: Option<arrtery.Problem>, theirs: Vec<(str, Why)>) -> Entry {
+priv fn finished(slot: std.json.Value, stuck: Option<arrtery.Problem>, theirs: Vec<(str, Why)>) -> Entry {
     let name = text(slot, "name")
     let (title, download) = read_name(name)
     let status = text(slot, "status")
@@ -170,7 +170,7 @@ fn finished(slot: std.json.Value, stuck: Option<arrtery.Problem>, theirs: Vec<(s
     e
 }
 /// "45%", out of "Repairing: 45%".
-fn percent(line: str) -> str {
+priv fn percent(line: str) -> str {
     let end = line.find("%") catch { std.NotFound { .. } => return "" }
     let from = end
     while from > 0 && std.text.is_ascii_digit(line.byte(from - 1)) { from -= 1 }
@@ -181,7 +181,7 @@ fn percent(line: str) -> str {
 
 /// The queue first and then the history: a job on its way from one to the other is then seen in the second. For a
 /// moment it may be in neither. `Memory.missed` is for that.
-fn survey(c: Client, memory: std.sync.Mutex<Memory>, theirs: Vec<(str, Why)>) -> Survey needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn survey(c: Client, memory: std.sync.Mutex<Memory>, theirs: Vec<(str, Why)>) -> Survey needs { arrtery.Web } fails { arrtery.Problem } {
     let (q, waiting) = slots(c, "queue", [])?
     let was_full = memory.with { mut m => m.full }
     let stuck = stuck_by(q, was_full)
@@ -226,21 +226,21 @@ fn survey(c: Client, memory: std.sync.Mutex<Memory>, theirs: Vec<(str, Why)>) ->
     Survey { entries, stuck, warnings: whole(text(q, "have_warnings")) > 0 }
 }
 /// Finished downloads of ours and those without a category. The rest belongs to other programs.
-fn scope_of(c: Client, memory: std.sync.Mutex<Memory>) -> Vec<arrtery.Pair> {
+priv fn scope_of(c: Client, memory: std.sync.Mutex<Memory>) -> Vec<arrtery.Pair> {
     let name = memory.with { mut m => m.category.clone() }
     [say("cat", if name == "*" { "*" } else { "$name,*" })]
 }
 
 /// Which of several entries with one number stands for the download: what still moves, then what is finished, then a failure.
-fn better(a: Entry, b: Entry) -> bool { rank(a) < rank(b) }
-fn rank(e: Entry) -> u64 {
+priv fn better(a: Entry, b: Entry) -> bool { rank(a) < rank(b) }
+priv fn rank(e: Entry) -> u64 {
     match e.stage {
         .Fetching => 0
         .Unpacking => 1
         .Ended => if e.state == .Done { 2 } else { 3 }
     }
 }
-fn entry_for(all: Vec<Entry>, download: str) -> Option<Entry> {
+priv fn entry_for(all: Vec<Entry>, download: str) -> Option<Entry> {
     let best: Option<Entry> = .None
     for e in all {
         if download.is_empty() || e.download != download { continue }

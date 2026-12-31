@@ -1,23 +1,23 @@
 namespace store
 
 /// What the rules expect to be there: titles 1 and 2, units 1 to 5.
-fn furnish() needs { native.Db } fails { native.DbError } {
+priv fn furnish() needs { native.Db } fails { native.DbError } {
     lay_out()?
     native.write { mut tx =>
-        for id in 1u64..=2 { tx.run(sql"INSERT INTO title(id, kind, lead, added) VALUES ($id, 'show', '', 1)")? }
+        for id in 1..=2 { tx.run(sql"INSERT INTO title(id, kind, lead, added) VALUES ($id, 'show', '', 1)")? }
         for id in 1u64..=5 { tx.run(sql"INSERT INTO unit(id, title) VALUES ($id, ${if id < 4 { 1u64 } else { 2u64 }})")? }
     }?
 }
 
 test "the ledger in the database keeps the rules" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         furnish()?
         core.download_store_rules()?
     } }
 }
 
 test "and it keeps them in a file, after it was closed" {
-    provide { std.sys.Host, native.C } {
+    provide { Hashed, digest.C, std.sys.Host, native.C } {
         let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
         defer t.close()?
         provide { native.Db.Open(t.join("a.db")?, .{}), DbDownloads } {
@@ -31,18 +31,18 @@ test "and it keeps them in a file, after it was closed" {
     }
 }
 
-fn a_download(unit: u64, print: str) -> core.Download {
+priv fn a_download(unit: u64, print: str) -> core.Download {
     core.Download { title: core.TitleId { n: 1 }, units: [core.UnitId { n: unit }], downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 9 }, post: "Some.Post", prints: [print.clone()], made: 5 }
 }
-fn a_payload(print: str) -> arrtery.Payload { arrtery.Payload { kind: "text/x-test", body: [1], prints: [print.clone()] } }
+priv fn a_payload(print: str) -> arrtery.Payload { arrtery.Payload { kind: "text/x-test", body: [1], prints: [print.clone()] } }
 
 test "of two who download the same thing at once, one does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C } {
+    provide { Hashed, digest.C, std.sys.Host, std.tasks.PoolTasks, native.C } {
         let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
         defer t.close()?
         provide { native.Db.Open(t.join("a.db")?, .{}), DbDownloads } {
             furnish()?
-            for round in 0u64..20 {
+            for round in 0..20 {
                 // Two posts for one unit, and one post for two units: neither pair may both be opened.
                 let (one, two) = if round % 2 == 0 { (a_download(1, "p$round"), a_download(1, "q$round")) } else { (a_download(1, "p$round"), a_download(2, "p$round")) }
                 let (a, b) = all { core.DownloadStore.open(one, a_payload(one.prints[0]), [], [])?, core.DownloadStore.open(two, a_payload(two.prints[0]), [], [])? }
@@ -59,7 +59,7 @@ test "of two who download the same thing at once, one does" {
 }
 
 /// `n` changes to one download, each from what was read a moment before.
-fn push_on(id: core.DownloadId, n: u64) -> u64 needs { core.DownloadStore } fails { arrtery.Problem } {
+priv fn push_on(id: core.DownloadId, n: u64) -> u64 needs { core.DownloadStore } fails { arrtery.Problem } {
     let kept: u64 = 0
     while kept < n {
         let .Some(o) = core.DownloadStore.get(id)? else { break }
@@ -69,7 +69,7 @@ fn push_on(id: core.DownloadId, n: u64) -> u64 needs { core.DownloadStore } fail
     kept
 }
 test "two who change one download at once never undo each other" {
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C } {
+    provide { Hashed, digest.C, std.sys.Host, std.tasks.PoolTasks, native.C } {
         let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
         defer t.close()?
         provide { native.Db.Open(t.join("a.db")?, .{}), DbDownloads } {
@@ -86,7 +86,7 @@ test "two who change one download at once never undo each other" {
 }
 
 test "a refused download leaves no trace" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         furnish()?
         let news: Vec<core.News> = [core.News { at: 1, what: .Ordered, said: "found it" }]
         let first = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], news)?
@@ -100,26 +100,31 @@ test "a number with all its bits comes back" {
 }
 
 test "a download goes on where its downloader is again only when somebody still wants what it brings" {
-    // What happened while the downloader was away, and whether the download goes on.
-    for (what, on) in [("nothing", true), ("title", false), ("episode", false), ("asked again", true), ("other", true)] {
-        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
-            let t = library()?
-            assert monitor_title(t, .All, 4)?
-            let .Some(id) = core.DownloadStore.open(core.Download { title: t, ..a_download(1, "p") }, a_payload("p"), [], [])? else { return assert false }
-            core.forget_downloader(core.ConnectionId { n: 1 }, 6)?
-            match what {
-                "title" => { let _ = remove_title(t, false, 7)? }
-                "episode" => give_up_units([core.UnitId { n: 1 }], 7)?
-                "asked again" => { give_up_units([core.UnitId { n: 1 }], 7)?; assert monitor_title(t, .One { unit: core.UnitId { n: 1 } }, 8)? }
-                "other" => give_up_units([core.UnitId { n: 2 }], 7)?
-                _ => {}
-            }
-            assert "$what ${core.DownloadStore.take_up(id, core.ConnectionId { n: 2 }, 9)?}" == "$what $on"
-        } }
+    provide { Hashed, digest.C } {
+        // What happened while the downloader was away, and whether the download goes on.
+        for (what, on) in [("nothing", true), ("title", false), ("episode", false), ("asked again", true), ("other", true)] {
+            provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+                let t = library()?
+                assert monitor_title(t, .All, 4)?
+                let .Some(id) = core.DownloadStore.open(core.Download { title: t, ..a_download(1, "p") }, a_payload("p"), [], [])? else { return assert false }
+                core.forget_downloader(core.ConnectionId { n: 1 }, 6)?
+                match what {
+                    "title" => { let _ = remove_title(t, false, 7)? }
+                    "episode" => give_up_units([core.UnitId { n: 1 }], 7)?
+                    "asked again" => {
+                        give_up_units([core.UnitId { n: 1 }], 7)?
+                        assert monitor_title(t, .One { unit: core.UnitId { n: 1 } }, 8)?
+                    }
+                    "other" => give_up_units([core.UnitId { n: 2 }], 7)?
+                    _ => {}
+                }
+                assert "$what ${core.DownloadStore.take_up(id, core.ConnectionId { n: 2 }, 9)?}" == "$what $on"
+            } }
+        }
     }
 }
 test "nothing is ordered that the owner let go of while somebody was still looking for it, unless they picked it" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         let t = library()?
         assert monitor_title(t, .All, 4)?
         let o = core.Download { title: t, made: 7, ..a_download(1, "p") }
@@ -131,7 +136,7 @@ test "nothing is ordered that the owner let go of while somebody was still looki
     } }
 }
 test "whoever took a title out by mistake and asks for it again may have the same upload" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         let t = library()?
         let o = core.Download { title: t, ..a_download(1, "p") }
         let .Some(id) = core.DownloadStore.open(o, a_payload("p"), [], [])? else { return assert false }
@@ -147,14 +152,14 @@ test "whoever took a title out by mistake and asks for it again may have the sam
     } }
 }
 test "the line in front of one downloader is not that of another" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         furnish()?
-        for i in 1u64..=3 { assert core.DownloadStore.open(core.Download { downloader: core.ConnectionId { n: if i < 3 { 1 } else { 2 } }, ..a_download(i, "p$i") }, a_payload("p$i"), [], [])?.is_some() }
+        for i in 1..=3 { assert core.DownloadStore.open(core.Download { downloader: core.ConnectionId { n: if i < 3 { 1 } else { 2 } }, ..a_download(i, "p$i") }, a_payload("p$i"), [], [])?.is_some() }
         assert (downloads_waiting(1)?, downloads_waiting(2)?, downloads_waiting(3)?) == (2, 1, 0)
     } }
 }
 test "what is locked or has no name has cost its size, and counts for the day like what was thrown away" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         furnish()?
         let job = arrtery.Job { id: "j", title: "", state: .Failed { fault: arrtery.Fault { fault_kind: .Locked, said: "" } }, got: 5, bytes: 5 }
         let done = arrtery.Job { state: .Done, ..job.clone() }

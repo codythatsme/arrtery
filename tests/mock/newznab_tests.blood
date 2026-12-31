@@ -2,22 +2,22 @@
 /// words only.
 namespace tests
 
-const HARBOUR: str = "newznab?mock-newznab-key"
-const LANTERN: str = "newznab2?mock-lantern-key"
+priv const HARBOUR: str = "newznab?mock-newznab-key"
+priv const LANTERN: str = "newznab2?mock-lantern-key"
 
 /// What an indexer says. All of it is a 200, also what went wrong.
-fn indexer_says(site: str, query: str) -> str needs { Effects } {
+priv fn indexer_says(site: str, query: str) -> str needs { Effects } {
     let bits = site.split("?")
     let a = visit("/${bits[0]}/api?apikey=${bits[1]}&$query")
     if a.status != 200 { wrong("${bits[0]} answers $query with ${a.shortly()}") }
     a.text()
 }
-fn listed_at(site: str, query: str) -> Vec<str> needs { Effects } { xml_tags(indexer_says(site, query), "item") }
-fn titles_at(site: str, query: str) -> Vec<str> needs { Effects } { listed_at(site, query).map({ i => xml_text(i, "title") }) }
+priv fn listed_at(site: str, query: str) -> Vec<str> needs { Effects } { xml_tags(indexer_says(site, query), "item") }
+priv fn titles_at(site: str, query: str) -> Vec<str> needs { Effects } { listed_at(site, query).map({ i => xml_text(i, "title") }) }
 /// Everything that an item says about itself under that name.
-fn said_of(item: str, name: str) -> Vec<str> { xml_tags(item, "newznab:attr").filter({ x => xml_attr(x, "name") == name }).map({ x => xml_attr(x, "value") }) }
+priv fn said_of(item: str, name: str) -> Vec<str> { xml_tags(item, "newznab:attr").filter({ x => xml_attr(x, "name") == name }).map({ x => xml_attr(x, "value") }) }
 /// Where a link to a file leads, without the machine.
-fn path_in(link: str) -> str needs { Effects } { link.replace(mock_address(), "") }
+priv fn path_in(link: str) -> str needs { Effects } { link.replace(mock_address(), "") }
 
 test "an indexer says what it can do to anybody, and whatever is wrong inside a 200" { provide { TestEnv.Set } {
     start_stopped_mock()
@@ -128,9 +128,9 @@ test "an indexer's limits run out, and are told in two ways" { provide { TestEnv
         for used in 1..4 {
             let told_there = xml_tag(indexer_says(site, search), "newznab:apilimits")
             let numbers = std.text.join(names.split(" ").map({ n => xml_attr(told_there, n) }), " ")
-            if numbers != "$used 3 0 1" { wrong("after $used searches $service says $told_there") }
+            assert numbers == "$used 3 0 1"
         }
-        for (query, code) in [(search.clone(), "500"), ("t=get&id=x".clone(), "300"), ("t=get&id=x".clone(), "501")] {
+        for (query, code) in [(search.clone(), "500"), ("t=get&id=x", "300"), ("t=get&id=x", "501")] {
             let said = indexer_says(site, query)
             if xml_attr(xml_tag(said, "error"), "code") != code { wrong("$service should answer $query with the error $code, and says $said") }
         }

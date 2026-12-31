@@ -3,16 +3,16 @@
 namespace core
 
 /// A title with its units.
-pub struct TitleUnits { title: Title, units: Vec<Unit> }
+pub struct TitleUnits { pub title: Title, pub units: Vec<Unit> }
 
 /// Every way each title is counted is tried against a name. An answer is only sure when they agree.
-pub fn known_of(volumes: Vec<TitleUnits>) -> parse.Known {
+priv fn known_of(volumes: Vec<TitleUnits>) -> parse.Known {
     let all: Vec<parse.Title> = []
-    for v in volumes { all.push(as_parsed(v.title, v.units)) }
+    for v in volumes { all.push(to_parse_title(v.title, v.units)) }
     parse.Known.of(move all)
 }
 
-fn as_parsed(t: Title, all: Vec<Unit>) -> parse.Title {
+priv fn to_parse_title(t: Title, all: Vec<Unit>) -> parse.Title {
     let out = parse.Title {
         id: t.id.n
         kind: match t.name.kind { .Film => .Film, .Show => .Show }
@@ -37,7 +37,7 @@ fn as_parsed(t: Title, all: Vec<Unit>) -> parse.Title {
     if !counts && (t.country == "JP" || t.language == "ja") { out.numberings.push(parse.Numbering { name: "absolute", seasons: false }) }
     out
 }
-fn put_spot(mut all: Vec<parse.Numbering>, n: Number, unit: u64) -> () {
+priv fn put_spot(mut all: Vec<parse.Numbering>, n: Number, unit: u64) -> () {
     let (name, seasons) = match n.by {
         .Aired => ("aired", true)
         .Absolute => ("absolute", false)
@@ -54,10 +54,10 @@ fn put_spot(mut all: Vec<parse.Numbering>, n: Number, unit: u64) -> () {
 }
 
 /// What a name means for one title.
-pub fn match_of(k: parse.Known, title: TitleId, r: parse.Read) -> Match {
+priv fn match_of(k: parse.Known, title: TitleId, r: parse.Read) -> Match {
     let m = Match {
         sure: .Unsure { said: "" }
-        pack: r.says is .Seasons { .. } | .Everything
+        pack: r.says is .Seasons | .Everything
         resolution: resolution_said(r)
         formats: Formats { full_disc: r.whole_disc, remux: r.remux, three_d: r.three_d }
         repack: r.repack
@@ -84,11 +84,11 @@ pub fn could_be(k: parse.Known, title: TitleId, r: parse.Read) -> Vec<Vec<UnitId
     match k.fit(r) {
         .Sure { title: t, units, .. } => if t == title.n { [units.map({ n => UnitId { n } })] } else { [] }
         .Unsure { maybe, .. } => maybe.filter({ g => g.title == title.n && !g.units.is_empty() }).map({ g => g.units.map({ n => UnitId { n } }) })
-        .No { .. } => []
+        .No => []
     }
 }
 
-pub fn resolution_said(r: parse.Read) -> Option<Resolution> {
+priv fn resolution_said(r: parse.Read) -> Option<Resolution> {
     let .Some(l) = r.resolution else { return .None }
     .Some(match l {
         .Lower => .Sd

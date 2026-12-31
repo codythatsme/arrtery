@@ -4,29 +4,29 @@
 /// bring codes of its own.
 namespace unpack
 
-const FIVE_LETTERS: u64 = 306
-const FIVE_FAR: u64 = 64
-const FIVE_LOW: u64 = 16
-const FIVE_AGAIN: u64 = 44
+priv const FIVE_LETTERS: u64 = 306
+priv const FIVE_FAR: u64 = 64
+priv const FIVE_LOW: u64 = 16
+priv const FIVE_AGAIN: u64 = 44
 
-struct Five {
-    letters: Huff
-    far: Huff
-    low: Huff
-    again: Huff
-    ready: bool = false
-    old: [u64; 4]                     // the last distances
-    length: u64 = 0                   // and the last length
-    filters: Vec<Filter> = []
+pub struct Five {
+    pub letters: Huff
+    pub far: Huff
+    pub low: Huff
+    pub again: Huff
+    pub ready: bool = false
+    pub old: [u64; 4]                     // the last distances
+    pub length: u64 = 0                   // and the last length
+    pub filters: Vec<Filter> = []
 }
-fn Five.new() -> Five { Five { letters: Huff.new(), far: Huff.new(), low: Huff.new(), again: Huff.new(), old: [0; 4] } }
+pub fn Five.new() -> Five { Five { letters: Huff.new(), far: Huff.new(), low: Huff.new(), again: Huff.new(), old: [0; 4] } }
 
 /// No turn of the loop takes more bytes than this, tables aside.
-const FIVE_AHEAD: u64 = 32
+priv const FIVE_AHEAD: u64 = 32
 /// No tables take more than this.
-const FIVE_TABLES: u64 = 1_200
+priv const FIVE_TABLES: u64 = 1_200
 
-fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, more: bool) -> () needs { Folder } fails { Trouble } {
+priv fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, more: bool) -> () needs { digest.C, Folder } fails { Trouble } {
     let start = x.total
     let end = plus(start, d.still())
     let last = false
@@ -45,7 +45,7 @@ fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, mo
         let (used, whole) = (0u64, (size - 1) * 8 + (flags & 7) + 1)
         if flags & 0x80 != 0 {
             f.want(least(size, FIVE_TABLES) + PAD)?
-            let Some(k) = z.tables(f.ahead()) else { fail f.broken() }
+            let .Some(k) = z.tables(f.ahead()) else { fail f.broken() }
             used = k
             if used > f.left() * 8 { fail f.broken() }
         }
@@ -58,7 +58,7 @@ fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, mo
             let there = f.left()
             if there == 0 { fail f.broken() }
             let stop = if f.ended { there } else { there - FIVE_AHEAD }
-            let Some(k) = z.run(f.ahead(), used, whole, stop + 8, mut x, least(filtered_goal(x, z.filters), end), start) else { fail f.broken() }
+            let .Some(k) = z.run(f.ahead(), used, whole, stop + 8, mut x, least(filtered_goal(x, z.filters), end), start) else { fail f.broken() }
             used = k
             if used > there * 8 || used > whole { fail f.broken() }
             send_filtered(mut x, mut z.filters, start, mut d, mut w, false, f.name())?
@@ -71,10 +71,10 @@ fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, mo
     send_filtered(mut x, mut z.filters, start, mut d, mut w, true, f.name())?
 }
 /// The codes for a block, themselves packed. How many bits they took.
-@overflow(wrap) fn Five.tables(mut z: Five, src: [u8]) -> Option<u64> {
+@overflow(wrap) priv fn Five.tables(mut z: Five, src: [u8]) -> Option<u64> {
     let b = Bits.new(0)
     let small = Huff.new()
-    let Some(first) = small_sizes(src, mut b) else { return .None }
+    let .Some(first) = small_sizes(src, mut b) else { return .None }
     if !small.fill(first, false) { return .None }
     let sizes: Vec<u8> = []
     let all = FIVE_LETTERS + FIVE_FAR + FIVE_LOW + FIVE_AGAIN
@@ -99,7 +99,7 @@ fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, mo
 }
 /// The sizes of the twenty codes for the sizes of the others: four bits each, where 15 is followed by how many noughts there
 /// are, and a nought there means that it was 15.
-@overflow(wrap) fn small_sizes(src: [u8], mut b: Bits) -> Option<Vec<u8>> {
+@overflow(wrap) priv fn small_sizes(src: [u8], mut b: Bits) -> Option<Vec<u8>> {
     let sizes: Vec<u8> = []
     while sizes.len() < 20 {
         if b.at + 8 > src.len { return .None }
@@ -112,7 +112,7 @@ fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, mo
 }
 
 /// Unpacks from bit `from` on until one of the ends is met, and answers at which bit. None when it cannot be right.
-@overflow(wrap) fn Five.run(mut z: Five, src: [u8], from: u64, whole: u64, stop: u64, mut x: Window, goal: u64, start: u64) -> Option<u64> {
+@overflow(wrap) priv fn Five.run(mut z: Five, src: [u8], from: u64, whole: u64, stop: u64, mut x: Window, goal: u64, start: u64) -> Option<u64> {
     let b = Bits.new(0)
     b.fill(src)
     if from > 0 { let _ = b.take(from) }
@@ -214,13 +214,13 @@ fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, mo
     z.length = length
     if good { .Some(b.used()) } else { .None }
 }
-@inline(always) @overflow(wrap) fn Bits.length(mut b: Bits, k: u64) -> u64 {
+@inline(always) @overflow(wrap) priv fn Bits.length(mut b: Bits, k: u64) -> u64 {
     if k < 8 { return k + 2 }
     let more = (k >> 2) - 1
     ((4 | k & 3) << more) + 2 + b.take(more)
 }
 /// One to four bytes, the smallest first, behind two bits that say how many.
-@overflow(wrap) fn Bits.number(mut b: Bits, src: [u8]) -> u64 {
+@overflow(wrap) priv fn Bits.number(mut b: Bits, src: [u8]) -> u64 {
     let n = b.take(2) + 1
     let out: u64 = 0
     for i in 0..n { out = out | b.take(8) << (i * 8) }

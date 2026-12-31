@@ -62,13 +62,13 @@ test "how far a clock was set forward is what did not pass" {
 }
 
 /// Like Amsterdam: two hours ahead of UTC in summer, from 01:00 UTC on 28 March 2027, and one hour before that.
-layer InTheNetherlands(now: u64): Now {
+priv layer InTheNetherlands(now: u64): Now {
     fn seconds() -> u64 { now }
     fn running() -> u64 { 0 }
     fn zone() -> i64 { if now >= SUMMER { 7_200 } else { 3_600 } }
     fn zone_at(seconds: u64) -> i64 { if seconds >= SUMMER { 7_200 } else { 3_600 } }
 }
-const SUMMER: u64 = 1_806_195_600
+priv const SUMMER: u64 = 1_806_195_600
 test "a film late on Saturday stays on Saturday when the clocks are changed that night" {
     // It began at 23:20 on Saturday 27 March, which is 22:20 UTC.
     let at = SUMMER - 9_600
@@ -81,5 +81,17 @@ test "a film late on Saturday stays on Saturday when the clocks are changed that
             // Saturday began at 23:00 UTC, and Monday at 22:00.
             assert midnight_of(day) == day * 86_400 - 3_600 && midnight_of(day + 2) == (day + 2) * 86_400 - 7_200
         }
+    }
+}
+
+test "the last whole second fits even with extreme clock overrides and zone offsets" {
+    let last = timestamp(LAST_SECOND)
+    assert last.ns == 9_223_372_036_000_000_000
+    assert timestamp(LAST_SECOND + 1).ns == last.ns
+    assert shifted(1, "=9223372036854775807") == LAST_SECOND
+    assert stamp(std.u64.MAX, 3600) == stamp(LAST_SECOND, 0)
+    provide { InTheNetherlands(LAST_SECOND) } {
+        assert day_at(std.u64.MAX) == day_at(LAST_SECOND)
+        assert midnight_of(std.u64.MAX) == LAST_SECOND
     }
 }

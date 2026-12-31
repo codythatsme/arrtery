@@ -1,31 +1,31 @@
 /// What was watched, added up, as docs/api.md and contract/ have it: for the charts.
 namespace app
 
-const TOTALS: u32 = 40
+priv const TOTALS: u32 = 40
 
-fn totals_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add_with_plan(.Get, "/api/plays/totals", TOTALS, SHORT)? }
+priv fn totals_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add_with_plan(.Get, "/api/plays/totals", TOTALS, SHORT)? }
 /// `.None`: that address is not one of ours.
-fn totals_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db, Now } fails { native.DbError, ApiError } {
+priv fn totals_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db, Now } fails { native.DbError, ApiError } {
     if route == TOTALS { .Some(play_totals(req)?) } else { .None }
 }
 
-@derive(std.Json) struct TotalsSaid { days: Vec<DaySaid>, minutes: u64, plays: u64, people: Vec<PersonTotalSaid>, titles: Vec<TitleTotalSaid> }
-@derive(std.Json) struct PersonTotalSaid { who: PersonSaid, minutes: u64, plays: u64 }
-@derive(std.Json) struct TitleTotalSaid { title: TitleRef, minutes: u64, plays: u64 }
+@derive(std.Json) priv struct TotalsSaid { priv days: Vec<DaySaid>, priv minutes: u64, priv plays: u64, priv people: Vec<PersonTotalSaid>, priv titles: Vec<TitleTotalSaid> }
+@derive(std.Json) priv struct PersonTotalSaid { priv who: PersonSaid, priv minutes: u64, priv plays: u64 }
+@derive(std.Json) priv struct TitleTotalSaid { priv title: TitleRef, priv minutes: u64, priv plays: u64 }
 
 /// Four weeks have the same days in them, so one can be held against another.
-const DAYS_USUALLY: u64 = 28
-const DAYS_AT_MOST: u64 = 366
+priv const DAYS_USUALLY: u64 = 28
+priv const DAYS_AT_MOST: u64 = 366
 /// Nobody reads a longer list of bars.
-const TOTALS_AT_ONCE: u64 = 20
+priv const TOTALS_AT_ONCE: u64 = 20
 
-fn play_totals(req: http.Request) -> http.Response needs { native.Db, Now } fails { native.DbError, ApiError } {
+priv fn play_totals(req: http.Request) -> http.Response needs { native.Db, Now } fails { native.DbError, ApiError } {
     let q = asked_in(req)?
     let many = number_asked(q, "days")? ?? DAYS_USUALLY
     if many == 0 || many > DAYS_AT_MOST { fail bad("days", "1 to $DAYS_AT_MOST days") }
     // An evening belongs to the day that the people here call it by.
     let today = day_at(Now.seconds())
-    let first = today - std.num.min(today, many - 1)
+    let first = today.saturating_sub(many - 1)
     let a = store.added_up(midnight_of(first), number_asked(q, "who")?, TOTALS_AT_ONCE)?
     let watched = by_day(a.days)
     let days: Vec<DaySaid> = []

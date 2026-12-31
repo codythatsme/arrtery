@@ -2,12 +2,12 @@
 namespace store
 
 /// A name nobody could settle. `could_be`: the likeliest first. `likely`: what it would be altogether, if one had to say.
-@derive(Eq, Show) pub struct Unsure { name: str, said: str, could_be: Vec<core.UnitId>, likely: Vec<core.UnitId> = [], at: u64 = 0 }
+@derive(Eq, Show) pub struct Unsure { pub name: str, pub said: str, pub could_be: Vec<core.UnitId>, pub likely: Vec<core.UnitId> = [], pub at: u64 = 0 }
 /// What the owner said. No units: it is nothing of this title.
-@derive(Eq, Show) pub struct Settled { name: str, units: Vec<core.UnitId> }
+@derive(Eq, Show) pub struct Settled { pub name: str, pub units: Vec<core.UnitId> }
 
-@derive(sql.Row) struct UnsureRow { name: str, said: str, units: str, likely: str, at: u64 }
-@derive(sql.Row) struct SettledRow { name: str, units: str }
+@derive(sql.Row) priv struct UnsureRow { priv name: str, priv said: str, priv units: str, priv likely: str, priv at: u64 }
+@derive(sql.Row) priv struct SettledRow { priv name: str, priv units: str }
 
 pub fn unsure_names(title: core.TitleId) -> Vec<Unsure> needs { native.Db } fails { native.DbError } {
     let out: Vec<Unsure> = []
@@ -20,7 +20,7 @@ pub fn settled_names(title: core.TitleId) -> Vec<Settled> needs { native.Db } fa
     out
 }
 /// Asked once: the same name again changes only why, and what it could be.
-fn put_unsure(mut tx: native.Tx, title: u64, u: Unsure, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn put_unsure(mut tx: native.Tx, title: u64, u: Unsure, now: u64) needs { native.Db } fails { native.DbError } {
     let _ = tx.run(sql"INSERT INTO unclear_name(title, name, said, units, likely, at) VALUES ($title, ${u.name}, ${u.said}, ${ids_text(u.could_be)}, ${ids_text(u.likely)}, $now) ON CONFLICT(title, name) DO UPDATE SET said = excluded.said, units = excluded.units, likely = excluded.likely")?
 }
 pub fn ask_name(title: core.TitleId, u: Unsure, now: u64) needs { native.Db } fails { native.DbError } { native.write { mut tx => put_unsure(mut tx, title.n, u, now)? }? }

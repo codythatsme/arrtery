@@ -7,11 +7,11 @@
 /// Nothing runs beside the test. They pick up while it waits for an answer from anybody, or asks what they heard.
 namespace tests
 
-@derive(Copy) pub struct FakeServer { line: u64, port: u16 }
+@derive(Copy) pub struct FakeServer { priv line: u64, priv port: u16 }
 
 /// `says`: what is in the address that they are asked for, and what they answer then. The first that fits counts, and
 /// `ASKED` in it is that address, spelled for XML.
-pub fn fake_server(says: [(str, str)]) -> FakeServer needs { Effects } {
+priv fn fake_server(says: [(str, str)]) -> FakeServer needs { Effects } {
     let (line, port) = TestEnv.listen()
     TestEnv.note("fake server $line", "listens")
     for (asked, text) in says { TestEnv.note("says $line $asked", text) }
@@ -19,11 +19,14 @@ pub fn fake_server(says: [(str, str)]) -> FakeServer needs { Effects } {
 }
 pub fn FakeServer.address(s: FakeServer) -> str { "http://127.0.0.1:${s.port}" }
 /// Every question they were asked, headers and all, one behind the other.
-pub fn FakeServer.heard(s: FakeServer) -> str needs { Effects } { attend(); TestEnv.noted("heard ${s.line}") }
+pub fn FakeServer.heard(s: FakeServer) -> str needs { Effects } {
+    attend()
+    TestEnv.noted("heard ${s.line}")
+}
 pub fn FakeServer.times(s: FakeServer) -> u64 needs { Effects } { s.heard().split(" HTTP/1.1\r\n").len() - 1 }
 
 /// Whoever has called one gets their answer. `call` does this while it waits.
-pub fn attend() needs { Effects } {
+priv fn attend() needs { Effects } {
     for (line, _) in TestEnv.noted_under("fake server ") {
         let place = std.num.parse_u64(line) ?? 0
         loop {
@@ -34,7 +37,7 @@ pub fn attend() needs { Effects } {
         }
     }
 }
-fn answer_caller(place: u64, caller: u64) needs { Effects } {
+priv fn answer_caller(place: u64, caller: u64) needs { Effects } {
     let end = std.sys.Clock.now() + 5_000_000_000
     let got = std.bytes.Bytes.new()
     while after_head(got.view_of(), 0) == 0 && std.sys.Clock.now() < end {

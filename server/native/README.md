@@ -1,6 +1,6 @@
 # native
 
-SQLite, libcurl and a few disk calls, each behind a service. No other package of arrtery touches C.
+SQLite, libcurl, disk access and [streaming archive primitives](digest/vendor/README.md) live here behind services. Password hashing, signatures and request authentication also use Blood's AWS-LC provider. The archive adapter links the same pinned library and uses BLAKE2sp for RAR checksums.
 
 | | Service | Layers |
 |---|---|---|

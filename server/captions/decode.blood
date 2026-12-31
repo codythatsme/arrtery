@@ -2,10 +2,10 @@
 namespace captions
 
 /// It is not text, or in a way of writing that nobody here can read.
-@derive(Eq, Show) pub struct Unreadable { said: str }
+@derive(Eq, Show) pub struct Unreadable { pub said: str }
 
 /// `language` is the one it should be in: an old page of 256 letters can only be told by that.
-pub fn decode(bytes: [u8], language: str) -> str fails { Unreadable } {
+priv fn decode(bytes: [u8], language: str) -> str fails { Unreadable } {
     if bytes.len == 0 { fail Unreadable { said: "Empty" } }
     if begins(bytes, [0xEF, 0xBB, 0xBF]) { return unmangled(std.text.from_utf8_lossy(bytes[3..])) }
     if begins(bytes, [0xFF, 0xFE]) { return wide(bytes, 2, true) }
@@ -23,27 +23,30 @@ pub fn decode(bytes: [u8], language: str) -> str fails { Unreadable } {
     if base is "ja" | "ko" | "zh" { fail Unreadable { said: "Unsupported text encoding" } }
     from_page(bytes, page_for(base, bytes))
 }
-const LOOKED_AT: u64 = 4_096
+priv const LOOKED_AT: u64 = 4_096
 
-fn begins(bytes: [u8], with: [u8]) -> bool {
+priv fn begins(bytes: [u8], with: [u8]) -> bool {
     if bytes.len < with.len { return false }
     for i in 0..with.len { if bytes[i] != with[i] { return false } }
     true
 }
 /// "pt" of "pt-br".
-fn front_of(code: str) -> str { code[..code.find("-") ?? code.len()].clone() }
+priv fn front_of(code: str) -> str { code[..code.find("-") ?? code.len()].clone() }
 
 /// How many of the first bytes are nothing, at even places and at odd ones.
-fn zeros(bytes: [u8]) -> (u64, u64) {
-    let (even, odd) = (0u64, 0u64)
+priv fn zeros(bytes: [u8]) -> (u64, u64) {
+    let (even, odd): (u64, u64) = (0, 0)
     for i in 0..std.num.min(bytes.len, LOOKED_AT) { if bytes[i] == 0 { if i % 2 == 0 { even += 1 } else { odd += 1 } } }
     (even, odd)
 }
 /// How many letters of more than one byte are written as UTF-8 has them, and how many bytes are not.
-fn sequences(bytes: [u8]) -> (u64, u64) {
-    let (good, bad, i) = (0u64, 0u64, 0u64)
+priv fn sequences(bytes: [u8]) -> (u64, u64) {
+    let (good, bad, i): (u64, u64, u64) = (0, 0, 0)
     while i < bytes.len {
-        if bytes[i] < 128 { i += 1; continue }
+        if bytes[i] < 128 {
+            i += 1
+            continue
+        }
         match (try std.bytes.utf8_step(bytes, i)) {
             .Ok(n) => {
                 good += 1
@@ -59,55 +62,52 @@ fn sequences(bytes: [u8]) -> (u64, u64) {
 }
 
 /// Two bytes to a letter, as Windows once called "Unicode".
-fn wide(bytes: [u8], from: u64, little: bool) -> str {
-    let out = std.text.with_capacity(bytes.len)
+priv fn wide(bytes: [u8], from: u64, little: bool) -> str {
+    let units: Vec<u16> = Vec.with_capacity(bytes.len.saturating_sub(from) / 2)
     let i = from
-    let first: u32 = 0
     while i + 1 < bytes.len {
-        let n = if little { bytes[i].to_u32() + bytes[i + 1].to_u32() * 256 } else { bytes[i].to_u32() * 256 + bytes[i + 1].to_u32() }
+        let a = bytes[i].to_u16()
+        let b = bytes[i + 1].to_u16()
+        units.push(if little { a | b << 8 } else { a << 8 | b })
         i += 2
-        if n >= 0xD800 && n < 0xDC00 { first = n; continue }
-        if n >= 0xDC00 && n < 0xE000 {
-            std.text.push_scalar(mut out, if first == 0 { 0xFFFD } else { 0x10000 + (first - 0xD800) * 1024 + (n - 0xDC00) })
-            first = 0
-            continue
-        }
-        first = 0
-        std.text.push_scalar(mut out, n)
     }
-    out
+    std.utf16.utf16_to_utf8_lossy(units)
 }
 
 /// "Ã©" for "é": UTF-8 that somebody took for a page of Windows and saved as UTF-8 again. A text in which every such pair
 /// makes a letter was never meant to be read as it is.
-fn unmangled(text: str) -> str {
+priv fn unmangled(text: str) -> str {
     if !text.contains("Ã") && !text.contains("â€") && !text.contains("Ð") && !text.contains("Å") { return text.clone() }
     let page = letters_of("1252")
     let back: Map<u32, u8> = Map.new()
     for i in 0..page.len() { if page[i] != 0xFFFD { back.insert(page[i], (i + 128).to_u8()) } }
     let bytes: Vec<u8> = []
-    let odd = false
     for c in text.chars() {
-        if c < 128 { bytes.push(c.to_u8()); continue }
-        if back.get_cloned(c) is .Some(b) { bytes.push(b) } else if c < 256 { bytes.push(c.to_u8()) } else { odd = true; break }
+        if c < 128 {
+            bytes.push(c.to_u8())
+            continue
+        }
+        if back.get_cloned(c) is .Some(b) { bytes.push(b) } else if c < 256 { bytes.push(c.to_u8()) } else { return text.clone() }
     }
-    if odd { return text.clone() }
     let (good, bad) = sequences(bytes)
     if good < 2 || bad > 0 { return text.clone() }
     std.text.from_utf8_lossy(bytes)
 }
 
 /// The letters of a text as numbers.
-fn scalars(text: str) -> Vec<u32> {
+priv fn scalars(text: str) -> Vec<u32> {
     let out: Vec<u32> = []
-    for c in text.chars() { let n: u32 = c; out.push(n) }
+    for c in text.chars() {
+        let n: u32 = c
+        out.push(n)
+    }
     out
 }
-fn letters_of(page: str) -> Vec<u32> {
+priv fn letters_of(page: str) -> Vec<u32> {
     for p in PAGES { if p.0 == page { return scalars(p.1) } }
     []
 }
-fn from_page(bytes: [u8], page: str) -> str {
+priv fn from_page(bytes: [u8], page: str) -> str {
     let letters = letters_of(page)
     let out = std.text.with_capacity(bytes.len * 2)
     for i in 0..bytes.len {
@@ -119,10 +119,10 @@ fn from_page(bytes: [u8], page: str) -> str {
 
 /// Which page a language was written with. Two of them had one from Windows and one from everybody else, and those are
 /// told apart by the bytes that only one has a letter for.
-fn page_for(language: str, bytes: [u8]) -> str {
+priv fn page_for(language: str, bytes: [u8]) -> str {
     match language {
         "cs" | "pl" | "sk" | "hu" | "sl" | "hr" | "ro" | "bs" | "sq" => {
-            let (windows, other) = (0u64, 0u64)
+            let (windows, other): (u64, u64) = (0, 0)
             for i in 0..bytes.len {
                 let b = bytes[i]
                 if b >= 0x80 && b < 0xA0 { windows += 1 } else if b is 0xA1 | 0xA6 | 0xA9 | 0xAB | 0xAC | 0xAE | 0xB1 | 0xB6 | 0xB9 | 0xBB | 0xBC | 0xBE { other += 1 }
@@ -131,7 +131,7 @@ fn page_for(language: str, bytes: [u8]) -> str {
         }
         "ru" | "uk" | "bg" | "mk" | "sr" | "be" => {
             // Small letters are the most of any text, and each of the two pages has them where the other has the large ones.
-            let (upper, lower) = (0u64, 0u64)
+            let (upper, lower): (u64, u64) = (0, 0)
             for i in 0..bytes.len { if bytes[i] >= 0xE0 { lower += 1 } else if bytes[i] >= 0xC0 { upper += 1 } }
             if upper > lower * 2 { "KOI8" } else { "1251" }
         }

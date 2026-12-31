@@ -1,16 +1,16 @@
 namespace core
 
-const SERVER: ConnectionId = ConnectionId { n: 5 }
-const MIN: u64 = 60_000
+priv const SERVER: ConnectionId = ConnectionId { n: 5 }
+priv const MIN: u64 = 60_000
 
-fn a_showing(episode: u32) -> arrtery.PlayedItem {
+priv fn a_showing(episode: u32) -> arrtery.PlayedItem {
     arrtery.PlayedItem { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [arrtery.Pair { key: "tvmaze", value: "77" }] }, season: .Some(1), episode: .Some(episode) }
 }
-fn a_playback(id: str, at_ms: u64) -> arrtery.Playback {
+priv fn a_playback(id: str, at_ms: u64) -> arrtery.Playback {
     arrtery.Playback { id: id.clone(), who: arrtery.Person { id: "p1", name: "Ada" }, showing: a_showing(1), at_ms, length_ms: 40 * MIN }
 }
 /// What the store does with the answers.
-fn keep_plays(mut all: Vec<Play>, changed: Vec<Play>) -> () {
+priv fn keep_plays(mut all: Vec<Play>, changed: Vec<Play>) -> () {
     for c in changed {
         if c.id.n == 0 {
             all.push(Play { id: PlayId { n: all.len() + 1 }, ..c.clone() })
@@ -19,10 +19,10 @@ fn keep_plays(mut all: Vec<Play>, changed: Vec<Play>) -> () {
         for i in 0..all.len() { if all[i].id == c.id { all[i] = c.clone() } }
     }
 }
-struct Diary { plays: Vec<Play> = [], now: u64 = JAN }
-fn Diary.hear(mut d: Diary, now_on: Vec<arrtery.Playback>) -> () { keep_plays(mut d.plays, follow(d.plays, SERVER, now_on, d.now)) }
+priv struct Diary { priv plays: Vec<Play> = [], priv now: u64 = JAN }
+priv fn Diary.hear(mut d: Diary, now_on: Vec<arrtery.Playback>) -> () { keep_plays(mut d.plays, follow(d.plays, SERVER, now_on, d.now)) }
 /// Watches for so many minutes from a position, asked every ten seconds. Answers where that got them.
-fn Diary.watch(mut d: Diary, id: str, from: u64, minutes: u64) -> u64 {
+priv fn Diary.watch(mut d: Diary, id: str, from: u64, minutes: u64) -> u64 {
     let at = from
     d.hear([a_playback(id, at)])
     for _ in 0..minutes * 6 {
@@ -150,7 +150,10 @@ test "what the server remembers is added once" {
     assert from_past(SERVER, older, d.plays) is .Some(p) && p.began == JAN - 9 * DAY && !p.on
     // From the end of time, as a server with a broken clock may say.
     let last = arrtery.PastPlay { at: std.u64.MAX, ..past.clone() }
-    let .Some(p) = from_past(SERVER, last, d.plays) else { assert false; return }
+    let .Some(p) = from_past(SERVER, last, d.plays) else {
+        assert false
+        return
+    }
     assert from_past(SERVER, last, [p.clone()]) is .None && from_past(SERVER, past, [p.clone()]) is .Some(_)
 }
 test "a play that we saw only the beginning of was finished while one of us was away" {
@@ -168,7 +171,10 @@ test "a play that we saw only the beginning of was finished while one of us was 
 }
 test "a child watches the same thing twice in a row, and the server remembers both" {
     let once = arrtery.PastPlay { key: "h1", who: arrtery.Person { id: "p1", name: "Ada" }, showing: a_showing(1), at: JAN }
-    let .Some(p) = from_past(SERVER, once, []) else { assert false; return }
+    let .Some(p) = from_past(SERVER, once, []) else {
+        assert false
+        return
+    }
     // The same line under another key, and the next one eleven minutes later.
     assert from_past(SERVER, arrtery.PastPlay { key: "h77", ..once.clone() }, [p.clone()]) is .None
     assert from_past(SERVER, arrtery.PastPlay { key: "h2", at: JAN + 11 * MINUTE, ..once.clone() }, [p.clone()]) is .Some(_)

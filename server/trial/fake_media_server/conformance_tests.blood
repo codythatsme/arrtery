@@ -1,11 +1,14 @@
 namespace fake_media_server
 
-layer Rig(s: std.sync.Shared<std.sync.Mutex<Scene>>): trial.Stage, trial.House, trial.Watchlists, trial.Shelf, trial.Inbox {
+priv layer Rig(s: std.sync.Shared<std.sync.Mutex<Scene>>): trial.Stage, trial.House, trial.Watchlists, trial.Shelf, trial.Inbox {
     fn hide(on: bool) -> () { std.sync.Shared.with_mutex(s) { mut c => c.hidden = on } }
     fn refuse(on: bool) -> () { std.sync.Shared.with_mutex(s) { mut c => c.refusing = on } }
     fn stumble(on: bool) -> () { std.sync.Shared.with_mutex(s) { mut c => c.stumbling = on } }
     fn secrets() -> Vec<str> { [KEY.clone()] }
-    fn tick() -> () { std.sync.Shared.with_mutex(s) { mut c => { let told = std.mem.take(mut c.told); c.files.append_cloned(told) } } }
+    fn tick() -> () { std.sync.Shared.with_mutex(s) { mut c => {
+        let told = std.mem.take(mut c.told)
+        c.files.append_cloned(told)
+    } } }
 
     fn sit(n: u32) -> () { std.sync.Shared.with_mutex(s) { mut c => c.playback = n } }
     fn remember(n: u32) -> u32 {
@@ -28,7 +31,7 @@ layer Rig(s: std.sync.Shared<std.sync.Mutex<Scene>>): trial.Stage, trial.House, 
 }
 
 /// The rule that was broken, or nothing.
-fn judged(role: str, fault: Bug) -> str {
+priv fn judged(role: str, fault: Bug) -> str {
     let s = std.sync.Shared.new_mutex(Scene { fault })
     let r = try { provide { MediaServer(s), Requests(s), Subtitles(s), Notifier(s), Rig(s) } {
         match role { "media" => trial.media_server()?, "requests" => trial.requests()?, "subtitles" => trial.subtitles()?, _ => trial.notifier()? }

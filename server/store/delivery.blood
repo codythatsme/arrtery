@@ -1,7 +1,7 @@
 /// The queue is filled by queue_event in the producer transaction. No network call holds a writer.
 namespace store
 
-fn subscribe(mut tx: native.Tx, connection: u64, settings: Map<str, str>) needs { native.Db } fails { native.DbError } {
+priv fn subscribe(mut tx: native.Tx, connection: u64, settings: Map<str, str>) needs { native.Db } fails { native.DbError } {
     tx.run(sql"DELETE FROM subscription WHERE connection = $connection")?
     tx.run(sql"DELETE FROM dispatch WHERE connection = $connection")?
     tx.run(sql"DELETE FROM delivery WHERE connection = $connection")?
@@ -25,9 +25,9 @@ pub fn discard_deliveries() needs { native.Db } fails { native.DbError } {
     }?
 }
 
-@derive(sql.Row) struct NoticeRow {
-    id: u64, action: str, outcome: str, job: str, title: Option<u64>, at: u64
-    topic: str, what: str, part: str, who: str, extent: str, place: str, waiting: bool, all_requests: bool
+@derive(sql.Row) priv struct NoticeRow {
+    priv id: u64, priv action: str, priv outcome: str, priv job: str, priv title: Option<u64>, priv at: u64
+    priv topic: str, priv what: str, priv part: str, priv who: str, priv extent: str, priv place: str, priv waiting: bool, priv all_requests: bool
 }
 pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { native.DbError } {
     let rows = native.rows<NoticeRow>(sql"SELECT e.id, e.action, e.outcome, e.job, e.title, e.at,
@@ -41,7 +41,10 @@ pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { n
     let settled: Vec<u64> = []
     for r in rows {
         let resolved = r.topic == "asked" && !r.waiting
-        if resolved && !r.all_requests { settled.push(r.id); continue }
+        if resolved && !r.all_requests {
+            settled.push(r.id)
+            continue
+        }
         let worth: core.Topic = if resolved || r.topic == "" { .Activity } else if r.extent == "word" { .Word } else { topic_of(r.topic) }
         let place = if r.place != "" { r.place.clone() } else if r.title is .Some(t) { "title/$t" } else { "" }
         out.push(core.Notice {
@@ -54,7 +57,7 @@ pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { n
     out
 }
 
-@derive(sql.Row) pub struct Dispatch { upto: u64, expires: u64, message: str, attempts: u64, retry: u64 }
+@derive(sql.Row) pub struct Dispatch { pub upto: u64, pub expires: u64, pub message: str, pub attempts: u64, pub retry: u64 }
 pub fn pending(connection: u64) -> Option<Dispatch> needs { native.Db } fails { native.DbError } {
     native.first<Dispatch>(sql"SELECT upto, expires, message, attempts, retry FROM dispatch WHERE connection = $connection")?
 }

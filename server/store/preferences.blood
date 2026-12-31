@@ -2,12 +2,12 @@
 namespace store
 
 /// Subtitles wanted, best first.
-pub fn languages() -> Vec<str> needs { native.Db } fails { native.DbError } { kept<Vec<str>>("languages")? ?? [] }
+priv fn languages() -> Vec<str> needs { native.Db } fails { native.DbError } { kept<Vec<str>>("languages")? ?? [] }
 
-@derive(std.Json) priv struct ReadsText { sdh: str, foreign: bool, only_from: u64 }
+@derive(std.Json) priv struct ReadsText { priv sdh: str, priv foreign: bool, priv only_from: u64 }
 
 /// What people want to read, and from when on: files that were there before `only_from` are left alone. 0: all of them.
-pub struct SubtitlePreferences { reads: core.SubtitleSettings, only_from: u64 = 0 }
+pub struct SubtitlePreferences { pub reads: core.SubtitleSettings, pub only_from: u64 = 0 }
 pub fn reading() -> SubtitlePreferences needs { native.Db } fails { native.DbError } {
     let r = SubtitlePreferences { reads: core.SubtitleSettings { languages: languages()? } }
     if kept<ReadsText>("reads")? is .Some(k) {
@@ -30,32 +30,32 @@ pub fn set_reading(r: SubtitlePreferences, sound: str) needs { native.Db } fails
 }
 pub fn sdh_word(d: core.SdhPreference) -> str { match d { .Either => "either", .Rather => "rather", .Never => "never" } }
 
-@derive(std.Json) priv struct QualityText { shows: ChoiceText, films: ChoiceText }
-@derive(std.Json) priv struct ChoiceText { resolution: str, size: str }
+@derive(std.Json) priv struct QualityText { priv shows: ChoiceText, priv films: ChoiceText }
+@derive(std.Json) priv struct ChoiceText { priv resolution: str, priv size: str }
 
 pub fn quality() -> core.Quality needs { native.Db } fails { native.DbError } { read_quality(setting("quality")?)? }
-fn read_quality(saved: Option<str>) -> core.Quality fails { native.DbError } {
+priv fn read_quality(saved: Option<str>) -> core.Quality fails { native.DbError } {
     let .Some(text) = saved else { return core.Quality.default() }
     let k = doc_of<QualityText>(text, "the setting quality")?
     core.Quality { shows: k.shows.read()?, films: k.films.read()? }
 }
 
-@derive(sql.Row) struct SearchChoice { kind: str, resolution: Option<str>, size: Option<str>, defaults: Option<str> }
-fn still_chosen(mut tx: native.Tx, id: core.TitleId, choice: core.Choice) -> bool needs { native.Db } fails { native.DbError } {
+@derive(sql.Row) priv struct SearchChoice { priv kind: str, priv resolution: Option<str>, priv size: Option<str>, priv defaults: Option<str> }
+priv fn still_chosen(mut tx: native.Tx, id: core.TitleId, choice: core.Choice) -> bool needs { native.Db } fails { native.DbError } {
     let .Some(t) = tx.first<SearchChoice>(sql"SELECT kind, resolution, size, (SELECT value FROM setting WHERE name = 'quality') AS defaults
         FROM title WHERE id = ${id.n} AND removed IS NULL")? else { return false }
     if t.resolution is .Some(resolution) && t.size is .Some(size) { return ChoiceText { resolution, size }.read()? == choice }
     read_quality(t.defaults)?.of(kind_of(t.kind), .None) == choice
 }
-@derive(std.Json, Eq, Show) pub struct Exclusions { full_disc: bool, remux: bool, three_d: bool }
+@derive(Copy, std.Json, Eq, Show) pub struct Exclusions { pub full_disc: bool, pub remux: bool, pub three_d: bool }
 pub fn exclusions() -> Exclusions needs { native.Db } fails { native.DbError } {
     kept<Exclusions>("excluded formats")? ?? Exclusions { full_disc: false, remux: false, three_d: false }
 }
 pub fn Exclusions.formats(e: Exclusions) -> core.Formats { core.Formats { full_disc: e.full_disc, remux: e.remux, three_d: e.three_d } }
 
 pub const SCORE_RULES: str = "Custom format rules"
-fn scores_only() -> sql.Query { sql"removed IS NULL AND hold = $SCORE_RULES AND resolution IS NOT NULL AND allowed <> ''" }
-@derive(std.Json, sql.Row, Eq, Show) pub struct QualityHolds { shows: u64, films: u64, other: u64 }
+priv fn scores_only() -> sql.Query { sql"removed IS NULL AND hold = $SCORE_RULES AND resolution IS NOT NULL AND allowed <> ''" }
+@derive(Copy, std.Json, sql.Row, Eq, Show) pub struct QualityHolds { pub shows: u64, pub films: u64, pub other: u64 }
 pub fn quality_holds() -> QualityHolds needs { native.Db } fails { native.DbError } {
     native.one<QualityHolds>(sql"SELECT count(CASE WHEN kind = 'show' AND (${scores_only()}) THEN 1 END) AS shows,
         count(CASE WHEN kind = 'film' AND (${scores_only()}) THEN 1 END) AS films,
@@ -80,7 +80,7 @@ priv fn ChoiceText.read(c: ChoiceText) -> core.Choice fails { native.DbError } {
     core.Choice { resolution, size }
 }
 
-@derive(std.Json) priv struct AdvancedText { avoid: Vec<str>, prefer: Vec<str>, most_mb_per_hour: Option<u64>, replace_by_itself: bool, sound: str }
+@derive(std.Json) priv struct AdvancedText { priv avoid: Vec<str>, priv prefer: Vec<str>, priv most_mb_per_hour: Option<u64>, priv replace_by_itself: bool, priv sound: str }
 priv fn AdvancedText.of(a: core.Advanced) -> AdvancedText {
     AdvancedText { avoid: a.avoid.clone(), prefer: a.prefer.clone(), most_mb_per_hour: a.most_mb_per_hour, replace_by_itself: a.replace_by_itself, sound: a.sound.clone() }
 }
@@ -93,12 +93,12 @@ pub fn advanced() -> core.Advanced needs { native.Db } fails { native.DbError } 
 pub fn set_advanced(a: core.Advanced) needs { native.Db } fails { native.DbError } { set("advanced", std.json.encode(AdvancedText.of(a)))? }
 
 /// Something kept as JSON.
-fn kept<T: std.Json>(name: str) -> Option<T> needs { native.Db } fails { native.DbError } {
+priv fn kept<T: std.Json>(name: str) -> Option<T> needs { native.Db } fails { native.DbError } {
     let .Some(text) = setting(name)? else { return .None }
     .Some(doc_of<T>(text, "the setting $name")?)
 }
 
-@derive(sql.Row) struct ScoreTitle { id: u64 }
+@derive(Copy, sql.Row) priv struct ScoreTitle { priv id: u64 }
 /// Bind approval to the actual titles. Two different sets may have the same size.
 pub fn score_titles() -> Vec<u64> needs { native.Db } fails { native.DbError } {
     native.rows<ScoreTitle>(sql"SELECT id FROM title WHERE ${scores_only()} ORDER BY id")?.map({ t => t.id })

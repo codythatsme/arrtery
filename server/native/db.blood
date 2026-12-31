@@ -11,7 +11,7 @@
 /// Reads go to read-only connections and never wait for a write. Writes take turns on one connection.
 namespace native
 
-@derive(Eq, Show) pub struct DbError { why: DbErrorKind, said: str }
+@derive(Eq, Show) pub struct DbError { pub why: DbErrorKind, pub said: str }
 @derive(Copy, Eq, Show) pub enum DbErrorKind {
     Taken       // it is there already, and there may be only one
     Refused     // another rule of the schema: a missing parent, an empty column
@@ -34,9 +34,9 @@ pub fn DbError.problem(t: DbError) -> arrtery.Problem {
 
 /// `id` is the row this put in, and 0 when it put in none. An "insert or update" that updated counts as none: ask for
 /// the id with RETURNING there.
-@derive(Copy, Eq, Show) pub struct DbResult { changed: u64, id: i64 }
+@derive(Copy, Eq, Show) pub struct DbResult { pub changed: u64, pub id: i64 }
 
-priv struct Answered { rows: sql.Rows, done: DbResult }
+priv struct Answered { priv rows: sql.Rows, priv done: DbResult }
 @derive(Copy, Eq) priv enum On { Reader, Writer, Within { h: u64 } }
 @derive(Copy, Eq) priv enum How { Read, Write }
 
@@ -74,7 +74,7 @@ pub fn backup(to: str) needs { Db } fails { DbError } { Db.copy(to)? }
 pub linear struct Tx { priv h: u64, priv how: How, priv open: bool }
 
 /// Everything in `body`, or nothing: any failure that leaves it undoes it all.
-pub fn write<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fails { DbError, E } {
+pub fn write<T>(body: (mut Tx) -> T from { body } fails E) -> T needs { Db } fails { DbError, E } {
     let tx = open_tx(.Write)?
     defer drop_tx(move tx)
     let out = body(mut tx)?
@@ -83,7 +83,7 @@ pub fn write<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fai
 }
 
 /// Several reads that agree with each other, whatever is written meanwhile.
-pub fn read<T>(body: |mut Tx| -> T from { body } fails E) -> T needs { Db } fails { DbError, E } {
+pub fn read<T>(body: (mut Tx) -> T from { body } fails E) -> T needs { Db } fails { DbError, E } {
     let tx = open_tx(.Read)?
     defer drop_tx(move tx)
     let out = body(mut tx)?
@@ -115,7 +115,7 @@ priv fn Tx.on(tx: Tx) -> On { .Within { h: tx.h } }
 // ---- answers
 
 priv fn wrong(q: sql.Query, what: str) -> DbError {
-    let text = match (try q.build(.Sqlite)) { .Ok((s, _)) => s, .Err(_) => "" }
+    let (text, _) = q.build(.Sqlite) ?? ("", [])
     DbError { why: .Wrong, said: "arrtery made a mistake with its database: $what: $text" }
 }
 

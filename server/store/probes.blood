@@ -3,13 +3,13 @@
 namespace store
 
 /// A video that nobody has looked into yet.
-@derive(Eq, Show, sql.Row) pub struct UnprobedVideo { id: u64, title: u64, root: str, path: str, bytes: u64 }
+@derive(Eq, Show, sql.Row) pub struct UnprobedVideo { pub id: u64, pub title: u64, pub root: str, pub path: str, pub bytes: u64 }
 pub fn UnprobedVideo.place(s: UnprobedVideo) -> arrtery.Place { arrtery.Place { root: s.root.clone(), path: s.path.clone() } }
 
 /// It is said before a file is opened that it will be. One that ends arrtery does not get a third chance, and nor does
 /// one that does not open: the first time somebody may just have been copying it.
-const CHANCES: u64 = 2
-const AGAIN_AFTER: u64 = 86_400
+priv const CHANCES: u64 = 2
+priv const AGAIN_AFTER: u64 = 86_400
 
 /// The next ones to open in one of these roots: first those whose name does not say how sharp they are, and the newest
 /// of them. `not`: these had their turn a moment ago, and something was in the way. All files are gone through for it, so
@@ -22,7 +22,7 @@ pub fn next_unprobed(roots: Vec<str>, not: Vec<u64>, now: u64, most: u64) -> Vec
         ORDER BY i.file IS NOT NULL, f.resolution IS NOT NULL, f.id DESC LIMIT $most")?
 }
 /// How many of all files were opened.
-@derive(Copy, Eq, Show, sql.Row) pub struct OpenedSoFar { opened: u64, files: u64 }
+@derive(Copy, Eq, Show, sql.Row) pub struct OpenedSoFar { pub opened: u64, pub files: u64 }
 pub fn opened_so_far() -> OpenedSoFar needs { native.Db } fails { native.DbError } {
     native.one<OpenedSoFar>(sql"SELECT (SELECT count(*) FROM video_details i JOIN file f ON f.id = i.file AND f.bytes = i.bytes WHERE i.at > 0) AS opened, (SELECT count(*) FROM file) AS files")?
 }
@@ -54,19 +54,19 @@ pub fn was_opened(s: UnprobedVideo, p: core.Probe, now: u64) -> bool needs { nat
     }?
 }
 /// `tries` stays when there is a row for it already.
-fn put_inside(mut tx: native.Tx, file: u64, bytes: u64, p: core.Probe, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn put_inside(mut tx: native.Tx, file: u64, bytes: u64, p: core.Probe, now: u64) needs { native.Db } fails { native.DbError } {
     tx.run(sql"INSERT INTO video_details(file, bytes, tries, at, width, height, codec, light, rate) VALUES ($file, $bytes, 1, ${std.num.max(now, 1)}, ${p.width}, ${p.height}, ${p.codec}, ${p.light}, ${p.rate}) ON CONFLICT(file) DO UPDATE SET bytes = excluded.bytes, at = excluded.at, trouble = '', width = excluded.width, height = excluded.height, codec = excluded.codec, light = excluded.light, rate = excluded.rate")?
     tx.run(sql"DELETE FROM track WHERE file = $file AND path IS NULL")?
     for t in p.tracks { put_track(mut tx, core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: file }, kind: t.kind, language: t.language.clone(), for_sdh: t.for_sdh, foreign_only: t.foreign_only, pictures: t.pictures })? }
 }
 
-@derive(sql.Row) struct MeasuredRow { units: str, post: str, length_ms: u64 }
-fn measured_of(title: core.TitleId) -> Vec<core.Measured> needs { native.Db } fails { native.DbError } {
+@derive(sql.Row) priv struct MeasuredRow { priv units: str, priv post: str, priv length_ms: u64 }
+priv fn measured_of(title: core.TitleId) -> Vec<core.Measured> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Measured> = []
     for r in native.rows<MeasuredRow>(sql"SELECT units, post, length_ms FROM rejected_length WHERE title = ${title.n}")? { out.push(core.Measured { units: unit_ids_in(r.units)?, length_ms: r.length_ms, post: r.post.clone() }) }
     out
 }
-fn note_measured(title: core.TitleId, m: core.Measured) needs { native.Db } fails { native.DbError } {
+priv fn note_measured(title: core.TitleId, m: core.Measured) needs { native.Db } fails { native.DbError } {
     let _ = native.run(sql"INSERT OR REPLACE INTO rejected_length(title, units, post, length_ms) SELECT id, ${ids_text(m.units)}, ${m.post}, ${m.length_ms} FROM title WHERE id = ${title.n}")?
 }
 

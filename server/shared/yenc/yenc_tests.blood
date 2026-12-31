@@ -1,13 +1,13 @@
 namespace yenc
 
-fn noise(mut rng: std.rand.Rng, n: u64) -> Vec<u8> { [ rng.below(256).to_u8() for _ in 0..n ] }
+priv fn noise(mut rng: std.rand.Rng, n: u64) -> Vec<u8> { [ rng.below(256).to_u8() for _ in 0..n ] }
 
 /// Reads an article that comes in pieces of these sizes, into room for so much at once.
-fn read_in(all: [u8], pieces: |u64| -> u64 from {}, room: u64) -> (Reader, Vec<u8>, u64) {
+priv fn read_in(all: [u8], pieces: u64 -> u64 from {}, room: u64) -> (Reader, Vec<u8>, u64) {
     let r = Reader.new()
     let got = std.bytes.Bytes.new()
     let out: Vec<u8> = Vec.filled(room, 0)
-    let at = 0u64
+    let at: u64 = 0
     while at < all.len && !r.is_over() {
         let end = std.num.min(all.len, at + std.num.max(pieces(at), 1))
         while at < end && !r.is_over() {
@@ -18,11 +18,11 @@ fn read_in(all: [u8], pieces: |u64| -> u64 from {}, room: u64) -> (Reader, Vec<u
     }
     (r, got.view_of().to_vec(), at)
 }
-fn whole(all: Vec<u8>) -> (Reader, Vec<u8>) {
+priv fn whole(all: Vec<u8>) -> (Reader, Vec<u8>) {
     let (r, got, _) = read_in(all, { _ => 1_000_000 }, 1_000_000)
     (r, got)
 }
-fn wrong(text: str) -> str {
+priv fn wrong(text: str) -> str {
     let (r, _) = whole(std.bytes.of_str(text.replace("\n", "\r\n")))
     if r.trouble() is .Some(t) { t.said } else { "" }
 }
@@ -47,7 +47,7 @@ test "whatever is posted comes back, however the network cuts it" (seed: u64) {
 }
 test "the sums of pieces make the sum of the whole" (seed: u64) {
     let rng = std.rand.seeded(seed)
-    let (sum, all) = (0u32, Vec.new<u8>())
+    let (sum, all): (u32, Vec<u8>) = (0, [])
     for _ in 0..12 {
         let some = noise(mut rng, rng.below(700))
         sum = joined(sum, std.hash.crc32(some), some.len())
@@ -85,7 +85,7 @@ test "what is wrong is said, and never believed" {
 test "what people do differently is fine all the same" {
     // Bare line feeds, a dot that was not doubled, sums with too many or too few digits, or none, words in front.
     assert whole(b"hello\n\n=ybegin line=128 size=2 name=a\n.+\n=yend size=2\n.\n").1 == [4, 1]
-    let sum = std.hash.crc32([1u8])
+    let sum = std.hash.crc32([1])
     let hex = std.bytes.Bytes.new()
     hex.push_hex(sum.to_u64(), 8, .Upper)
     let text = hex.to_str()?
@@ -102,7 +102,10 @@ test "stirred articles never trap, and always end where the dot is" (seed: u64) 
         let text = ""
         for _ in 0..rng.below(60) { text.push(bits[rng.below(bits.len())]) }
         let bytes = std.bytes.of_str(text)
-        for _ in 0..rng.below(4) { if !bytes.is_empty() { let at = rng.below(bytes.len()); bytes[at] = rng.below(256).to_u8() } }
+        for _ in 0..rng.below(4) { if !bytes.is_empty() {
+            let at = rng.below(bytes.len())
+            bytes[at] = rng.below(256).to_u8()
+        } }
         let cuts = 1 + rng.below(50)
         let (a, got, used) = read_in(bytes, { _ => cuts }, 1 + rng.below(30))
         let (b, same) = whole(bytes)

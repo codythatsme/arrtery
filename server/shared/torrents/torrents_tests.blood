@@ -2,61 +2,71 @@ namespace torrents
 
 // ---- writing them, for the tests ----------------------------------------------------------------
 
-fn s(text: str) -> str { "${text.len()}:$text" }
-fn file(path: Vec<str>, bytes: u64, more: str) -> str { "d$more${s("length")}i${bytes}e${s("path")}l${std.text.join(path.map({ p => s(p) }), "")}ee" }
+priv fn s(text: str) -> str { "${text.len()}:$text" }
+priv fn file(path: Vec<str>, bytes: u64, more: str) -> str { "d$more${s("length")}i${bytes}e${s("path")}l${std.text.join(path.map({ p => s(p) }), "")}ee" }
 /// `info`: pairs that are written already, in the order in which they belong.
-fn torrent(info: str) -> Vec<u8> { std.bytes.of_str("d${s("announce")}${s("http://tracker.example/announce")}${s("info")}d${info}ee") }
-fn film(bytes: u64) -> str { "${s("length")}i${bytes}e${s("name")}${s("Copperwing.2025.1080p.mkv")}${s("piece length")}i4194304e${s("pieces")}${s("aaaaaaaaaaaaaaaaaaaa")}" }
-fn hash_of(info: str) -> str { std.enc.hex_str(std.crypto.sha1(std.bytes.of_str("d${info}e"))) }
+priv fn torrent(info: str) -> Vec<u8> { std.bytes.of_str("d${s("announce")}${s("http://tracker.example/announce")}${s("info")}d${info}ee") }
+priv fn film(bytes: u64) -> str { "${s("length")}i${bytes}e${s("name")}${s("Copperwing.2025.1080p.mkv")}${s("piece length")}i4194304e${s("pieces")}${s("aaaaaaaaaaaaaaaaaaaa")}" }
+priv fn hash_of(info: str) -> str { std.enc.hex_str(std.crypto.sha1(std.bytes.of_str("d${info}e"))) }
 
 test "a film, a season and what only fills gaps" {
-    let .Some(one) = read(torrent(film(4_000_000_000))) else { fail std.NotFound {} }
-    assert one == Torrent { v1: hash_of(film(4_000_000_000)), name: "Copperwing.2025.1080p.mkv", files: [Piece { path: "Copperwing.2025.1080p.mkv", bytes: 4_000_000_000 }], bytes: 4_000_000_000 }
-    assert one.prints() == ["btih:${one.v1}"] && one.id() == one.v1 && one.v1.len() == 40
+    provide { digest.C } {
+        let .Some(one) = read(torrent(film(4_000_000_000))) else { fail std.NotFound {} }
+        assert one == Torrent { v1: hash_of(film(4_000_000_000)), name: "Copperwing.2025.1080p.mkv", files: [Piece { path: "Copperwing.2025.1080p.mkv", bytes: 4_000_000_000 }], bytes: 4_000_000_000 }
+        assert one.prints() == ["btih:${one.v1}"] && one.id() == one.v1 && one.v1.len() == 40
 
-    let files = "l${file(["Season 1", "e1.mkv"], 700, "")}${file([".pad", "324"], 324, "${s("attr")}${s("p")}")}${file(["e2.mkv"], 800, "")}e"
-    let info = "${s("files")}$files${s("name")}${s("Harbour Lights")}${s("pieces")}${s("bbbbbbbbbbbbbbbbbbbb")}${s("private")}i1e"
-    let .Some(season) = read(torrent(info)) else { fail std.NotFound {} }
-    assert season.files == [Piece { path: "Harbour Lights/Season 1/e1.mkv", bytes: 700 }, Piece { path: "Harbour Lights/e2.mkv", bytes: 800 }]
-    assert season.bytes == 1_500 && season.private && season.v1 == hash_of(info)
+        let files = "l${file(["Season 1", "e1.mkv"], 700, "")}${file([".pad", "324"], 324, "${s("attr")}${s("p")}")}${file(["e2.mkv"], 800, "")}e"
+        let info = "${s("files")}$files${s("name")}${s("Harbour Lights")}${s("pieces")}${s("bbbbbbbbbbbbbbbbbbbb")}${s("private")}i1e"
+        let .Some(season) = read(torrent(info)) else { fail std.NotFound {} }
+        assert season.files == [Piece { path: "Harbour Lights/Season 1/e1.mkv", bytes: 700 }, Piece { path: "Harbour Lights/e2.mkv", bytes: 800 }]
+        assert season.bytes == 1_500 && season.private && season.v1 == hash_of(info)
+    }
 }
 test "the newer kind has a tree of files and another hash, and one that is both has both" {
-    let tree = "d${s("e1.mkv")}d0:d${s("length")}i700eee${s("Extras")}d${s("a.mkv")}d0:d${s("length")}i5eeeee"
-    let new = "${s("file tree")}$tree${s("meta version")}i2e${s("name")}${s("Harbour Lights")}${s("piece length")}i16384e"
-    let .Some(t) = read(torrent(new)) else { fail std.NotFound {} }
-    assert t.v1 == "" && t.v2 == std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("d${new}e"))) && t.v2.len() == 64
-    assert t.bytes == 705 && t.files.any({ f => f.path == "e1.mkv" && f.bytes == 700 }) && t.files.any({ f => f.path == "Extras/a.mkv" })
-    assert t.prints() == ["btmh:${t.v2}"] && t.id() == t.v2[0..40].clone()
+    provide { digest.C } {
+        let tree = "d${s("e1.mkv")}d0:d${s("length")}i700eee${s("Extras")}d${s("a.mkv")}d0:d${s("length")}i5eeeee"
+        let new = "${s("file tree")}$tree${s("meta version")}i2e${s("name")}${s("Harbour Lights")}${s("piece length")}i16384e"
+        let .Some(t) = read(torrent(new)) else { fail std.NotFound {} }
+        assert t.v1 == "" && t.v2 == std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("d${new}e"))) && t.v2.len() == 64
+        assert t.bytes == 705 && t.files.any({ f => f.path == "e1.mkv" && f.bytes == 700 }) && t.files.any({ f => f.path == "Extras/a.mkv" })
+        assert t.prints() == ["btmh:${t.v2}"] && t.id() == t.v2[0..40].clone()
 
-    let both = "${s("file tree")}$tree${s("length")}i700e${s("meta version")}i2e${s("name")}${s("e1.mkv")}${s("pieces")}${s("cccccccccccccccccccc")}"
-    let .Some(b) = read(torrent(both)) else { fail std.NotFound {} }
-    assert b.v1 == hash_of(both) && b.v2 != "" && b.prints().len() == 2 && b.files == [Piece { path: "e1.mkv", bytes: 700 }] && b.id() == b.v1
+        let both = "${s("file tree")}$tree${s("length")}i700e${s("meta version")}i2e${s("name")}${s("e1.mkv")}${s("pieces")}${s("cccccccccccccccccccc")}"
+        let .Some(b) = read(torrent(both)) else { fail std.NotFound {} }
+        assert b.v1 == hash_of(both) && b.v2 != "" && b.prints().len() == 2 && b.files == [Piece { path: "e1.mkv", bytes: 700 }] && b.id() == b.v1
+    }
 }
 test "what is no torrent is said to be none" {
-    let whole = torrent(film(1))
-    for n in 0..whole.len() { assert read(whole.slice(0, n)) is .None }
-    for bad in ["", "<!doctype html>", "d8:announce3:abce", "d4:infoi1ee", "d4:infod4:name3:abcee", "i1e", "99999999999999999999:a", "d4:info9999999999:x", "l", "de"] { assert read(std.bytes.of_str(bad)) is .None }
-    // A thousand lists in each other, and one as long as a file may be.
-    assert read(std.bytes.of_str("d4:info${"l".repeat(100_000)}")) is .None
-    assert read(std.bytes.of_str("d4:infod6:lengthi-5e4:name1:a6:pieces0:ee")) is .Some(t) && t.bytes == 0
+    provide { digest.C } {
+        let whole = torrent(film(1))
+        for n in 0..whole.len() { assert read(whole.slice(0, n)) is .None }
+        for bad in ["", "<!doctype html>", "d8:announce3:abce", "d4:infoi1ee", "d4:infod4:name3:abcee", "i1e", "99999999999999999999:a", "d4:info9999999999:x", "l", "de"] { assert read(std.bytes.of_str(bad)) is .None }
+        // A thousand lists in each other, and one as long as a file may be.
+        assert read(std.bytes.of_str("d4:info${"l".repeat(100_000)}")) is .None
+        assert read(std.bytes.of_str("d4:infod6:lengthi-5e4:name1:a6:pieces0:ee")) is .Some(t) && t.bytes == 0
+    }
 }
 test "a name is read in the letters that everybody can read" {
-    let info = "${s("length")}i5e${s("name")}3:\u{1}\u{2}\u{3}${s("name.utf-8")}${s("Børnene.mkv")}${s("pieces")}0:"
-    assert read(torrent(info)) is .Some(t) && t.name == "Børnene.mkv" && t.files[0].path == "Børnene.mkv"
+    provide { digest.C } {
+        let info = "${s("length")}i5e${s("name")}3:\u{1}\u{2}\u{3}${s("name.utf-8")}${s("Børnene.mkv")}${s("pieces")}0:"
+        assert read(torrent(info)) is .Some(t) && t.name == "Børnene.mkv" && t.files[0].path == "Børnene.mkv"
+    }
 }
 
 test "a magnet link says which torrent it is, in every way there is" {
-    let hash = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a"  // check: invented
-    let .Some(a) = read_magnet("magnet:?xt=urn:btih:${std.text.upper(hash)}&dn=Copperwing+2025%20%26+more&tr=http%3A%2F%2Ftracker.example%2Fannounce&xl=4000000000") else { fail std.NotFound {} }
-    assert a == Torrent { v1: hash.clone(), name: "Copperwing 2025 & more", bytes: 4_000_000_000 }
-    // The same number in thirty-two letters.
-    assert read_magnet("MAGNET:?dn=x&amp;xt=urn:btih:YEX6DQDLXISUVHOJ6UM3GNNKPQJWPKEK") is .Some(b) && b.v1 == hash
-    let long = "caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e"  // check: invented
-    assert read_magnet("magnet:?xt.1=urn:btih:$hash&xt.2=urn:btmh:1220$long") is .Some(c) && c.v1 == hash && c.v2 == long
-    assert read_magnet("magnet:?xt=urn:btmh:1220$long") is .Some(d) && d.id() == long[0..40].clone()
-    for bad in ["", "magnet:", "magnet:?", "magnet:?xt=urn:btih:abc", "magnet:?xt=urn:btih:${"é".repeat(16)}", "magnet:?xt=urn:sha1:$hash", "http://example.org/?xt=urn:btih:$hash", "é", "magnetø?"] { assert read_magnet(bad) is .None }
-    let p = arrtery.Payload { kind: MAGNET, body: std.bytes.of_str("magnet:?xt=urn:btih:$hash"), prints: [] }
-    assert in_payload(p) is .Some(e) && e.v1 == hash && in_payload(arrtery.Payload { kind: "application/x-nzb", ..p.clone() }) is .None
+    provide { digest.C } {
+        let hash = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a"  // check: invented
+        let .Some(a) = read_magnet("magnet:?xt=urn:btih:${std.text.upper(hash)}&dn=Copperwing+2025%20%26+more&tr=http%3A%2F%2Ftracker.example%2Fannounce&xl=4000000000") else { fail std.NotFound {} }
+        assert a == Torrent { v1: hash.clone(), name: "Copperwing 2025 & more", bytes: 4_000_000_000 }
+        // The same number in thirty-two letters.
+        assert read_magnet("MAGNET:?dn=x&amp;xt=urn:btih:YEX6DQDLXISUVHOJ6UM3GNNKPQJWPKEK") is .Some(b) && b.v1 == hash
+        let long = "caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e"  // check: invented
+        assert read_magnet("magnet:?xt.1=urn:btih:$hash&xt.2=urn:btmh:1220$long") is .Some(c) && c.v1 == hash && c.v2 == long
+        assert read_magnet("magnet:?xt=urn:btmh:1220$long") is .Some(d) && d.id() == long[0..40].clone()
+        for bad in ["", "magnet:", "magnet:?", "magnet:?xt=urn:btih:abc", "magnet:?xt=urn:btih:${"é".repeat(16)}", "magnet:?xt=urn:sha1:$hash", "http://example.org/?xt=urn:btih:$hash", "é", "magnetø?"] { assert read_magnet(bad) is .None }
+        let p = arrtery.Payload { kind: MAGNET, body: std.bytes.of_str("magnet:?xt=urn:btih:$hash"), prints: [] }
+        assert in_payload(p) is .Some(e) && e.v1 == hash && in_payload(arrtery.Payload { kind: "application/x-nzb", ..p.clone() }) is .None
+    }
 }
 
 // ---- whether it is what it says -----------------------------------------------------------------
@@ -114,34 +124,36 @@ test "sharing ends when it is fair, and never before the site is content" {
 
 /// More: `blood test -k mangled --seeds 0:5000`
 test "a mangled torrent never traps, and what comes out of it stays small" (seed: u64) {
-    let r = std.rand.seeded(seed * 7_919 + 3)
-    let info = "${s("file tree")}d${s("a.mkv")}d0:d${s("length")}i9eeee${s("files")}l${file(["é", "b.mkv"], 700, "")}${file(["c.mkv"], 9, "")}e${s("meta version")}i2e${s("name")}${s("Børnene fra Isfabrikken")}${s("pieces")}${s("dddddddddddddddddddd")}"
-    let known: u64 = 0
-    let signs: [u8; 8] = ['d', 'l', 'i', 'e', ':', '9', '0', '-']
-    for _ in 0..40 {
-        let b = torrent(info)
-        for _ in 0..r.below(6) + 1 {
-            if b.is_empty() { break }
-            let at = r.below(b.len())
-            match r.below(5) {
-                0 => b[at] = r.below(256).to_u8()
-                1 => b[at] = signs[r.below(8)]
-                2 => { let _ = b.try_remove(at) }
-                3 => b.truncate(at + 1)
-                _ => b.append_cloned(b.slice(at, std.num.min(b.len(), at + r.below(60))))
+    provide { digest.C } {
+        let r = std.rand.seeded(seed * 7_919 + 3)
+        let info = "${s("file tree")}d${s("a.mkv")}d0:d${s("length")}i9eeee${s("files")}l${file(["é", "b.mkv"], 700, "")}${file(["c.mkv"], 9, "")}e${s("meta version")}i2e${s("name")}${s("Børnene fra Isfabrikken")}${s("pieces")}${s("dddddddddddddddddddd")}"
+        let known: u64 = 0
+        let signs: [u8; 8] = ['d', 'l', 'i', 'e', ':', '9', '0', '-']
+        for _ in 0..40 {
+            let b = torrent(info)
+            for _ in 0..r.below(6) + 1 {
+                if b.is_empty() { break }
+                let at = r.below(b.len())
+                match r.below(5) {
+                    0 => b[at] = r.below(256).to_u8()
+                    1 => b[at] = signs[r.below(8)]
+                    2 => { let _ = b.try_remove(at) }
+                    3 => b.truncate(at + 1)
+                    _ => b.append_cloned(b.slice(at, std.num.min(b.len(), at + r.below(60))))
+                }
             }
+            if read(b) is .Some(t) {
+                assert t.files.len() <= b.len() && (t.v1.len() == 40 || t.v2.len() == 64) && t.name.len() <= b.len() * 3
+                let _ = doubt(t.files, r.below(1 << 40))
+            }
+            if read(torrent(info)) is .Some(_) { known += 1 }
         }
-        if read(b) is .Some(t) {
-            assert t.files.len() <= b.len() && (t.v1.len() == 40 || t.v2.len() == 64) && t.name.len() <= b.len() * 3
-            let _ = doubt(t.files, r.below(1 << 40))
+        assert known == 40
+        let letters: [str; 9] = ["magnet:?", "xt=urn:btih:", "xt=urn:btmh:1220", "&", "=", "%", "é", "abcdef0123456789", "%C3"]
+        for _ in 0..40 {
+            let link = "magnet:?"
+            for _ in 0..r.below(12) { link.push(letters[r.below(9)]) }
+            if read_magnet(link) is .Some(t) { assert t.id().len() == 40 }
         }
-        if read(torrent(info)) is .Some(_) { known += 1 }
-    }
-    assert known == 40
-    let letters: [str; 9] = ["magnet:?", "xt=urn:btih:", "xt=urn:btmh:1220", "&", "=", "%", "é", "abcdef0123456789", "%C3"]
-    for _ in 0..40 {
-        let link = "magnet:?"
-        for _ in 0..r.below(12) { link.push(letters[r.below(9)]) }
-        if read_magnet(link) is .Some(t) { assert t.id().len() == 40 }
     }
 }

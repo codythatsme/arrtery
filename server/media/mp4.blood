@@ -2,11 +2,11 @@
 /// for the web and at the end of others. Its long lists of where each picture lies are stepped over.
 namespace media
 
-@derive(Eq, Show) struct Part { kind: str, body: u64, end: u64, open: bool }
+@derive(Eq, Show) priv struct Part { priv kind: str, priv body: u64, priv end: u64, priv open: bool }
 
-fn part_at(mut w: Window, at: u64, to: u64) -> Option<Part> needs { Bytes } fails { Unread } {
+priv fn part_at(mut w: Window, at: u64, to: u64) -> Option<Part> needs { Bytes } fails { Unread } {
     let b = w.take(at, 16)?
-    if b.len() < 8 || to - std.num.min(to, at) < 8 { return .None }
+    if b.len() < 8 || to.saturating_sub(at) < 8 { return .None }
     let size = be(b, 0, 4)
     let kind = four(b, 4)
     if size == 0 { return .Some(Part { kind, body: at + 8, end: to, open: true }) }
@@ -20,7 +20,7 @@ fn part_at(mut w: Window, at: u64, to: u64) -> Option<Part> needs { Bytes } fail
     .Some(Part { kind, body: at + front, end: plus(at, size), open: false })
 }
 /// Goes through the boxes from `from` on. `f` answers false to stop.
-fn each_part<E>(mut w: Window, from: u64, to: u64, f: |mut Window, Part| -> bool from {} fails E) needs { Bytes } fails { Unread, E } {
+priv fn each_part<E>(mut w: Window, from: u64, to: u64, f: (mut Window, Part) -> bool from {} fails E) needs { Bytes } fails { Unread, E } {
     let at = from
     while at < to {
         let .Some(p) = part_at(mut w, at, to)? else { return }
@@ -31,22 +31,22 @@ fn each_part<E>(mut w: Window, from: u64, to: u64, f: |mut Window, Part| -> bool
     }
 }
 /// The bytes of a small one.
-fn Part.bytes(p: Part, mut w: Window) -> Vec<u8> needs { Bytes } fails { Unread } { w.take(p.body, std.num.min(p.end - p.body, 65_536))? }
+priv fn Part.bytes(p: Part, mut w: Window) -> Vec<u8> needs { Bytes } fails { Unread } { w.take(p.body, std.num.min(p.end - p.body, 65_536))? }
 
-fn is_mp4(head: [u8]) -> bool {
+priv fn is_mp4(head: [u8]) -> bool {
     let k = four(head, 4)
     k == "ftyp" || k == "moov" || ((k == "mdat" || k == "wide" || k == "free" || k == "skip" || k == "pnot") && be(head, 0, 4) != 0)
 }
 
 /// The boxes that a file is made of, as opposed to those within them.
-fn at_the_top(kind: str) -> bool {
+priv fn at_the_top(kind: str) -> bool {
     kind is "ftyp" | "moov" | "mdat" | "moof" | "mfra" | "sidx" | "ssix" | "styp" | "meta" | "udta" | "uuid" | "free" | "skip" | "wide" | "pdin" | "prft" | "emsg"
 }
 
 /// The box with the facts is fetched whole up to this size, and beyond it piece by piece.
-const WHOLE: u64 = 1_048_576
+priv const WHOLE: u64 = 1_048_576
 
-fn look_mp4(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
+priv fn look_mp4(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
     let v = Video { wrap: .Mp4 }
     let (facts, pieces) = (false, false)
     let clocks: Vec<(u64, u64)> = []      // each track's number, and its ticks in a second
@@ -84,14 +84,14 @@ fn look_mp4(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
 }
 
 /// The clock of a box and what it shows: `mvhd`, `mdhd` and `mehd` have it in the same way.
-fn clock_in(b: [u8]) -> (u64, u64) {
+priv fn clock_in(b: [u8]) -> (u64, u64) {
     if byte_at(b, 0) == 1 { (be(b, 20, 4), be(b, 24, 8)) } else { (be(b, 12, 4), be(b, 16, 4)) }
 }
 /// "Nobody knows" is written as the largest number there is.
-fn known(n: u64) -> u64 { if n == std.u64.MAX || n == 0xFFFFFFFF { 0 } else { n } }
+priv fn known(n: u64) -> u64 { if n == std.u64.MAX || n == 0xFFFFFFFF { 0 } else { n } }
 
-fn read_moov(mut w: Window, mut v: Video, moov: Part) -> Vec<(u64, u64)> needs { Bytes } fails { Unread } {
-    let (scale, most, area) = (0u64, 0u64, 0u64)
+priv fn read_moov(mut w: Window, mut v: Video, moov: Part) -> Vec<(u64, u64)> needs { Bytes } fails { Unread } {
+    let (scale, most, area): (u64, u64, u64) = (0, 0, 0)
     let not_words: Vec<u64> = []          // tracks that only hold the names of chapters
     let tracks: Vec<Track> = []
     each_part<Unread>(mut w, moov.body, moov.end) { mut w, p =>
@@ -147,28 +147,28 @@ fn read_moov(mut w: Window, mut v: Video, moov: Part) -> Vec<(u64, u64)> needs {
     tracks.map({ t => (t.number, t.scale) })
 }
 
-struct Track {
-    number: u64 = 0
-    kind: str = ""
-    tag: str = ""                         // the four letters that say what is in it
-    codec: str = ""
-    language: str = ""
-    name: str = ""
-    width: u64 = 0
-    height: u64 = 0
-    rate: u32 = 0
-    light: Light = .Plain
-    channels: u64 = 0
-    length_ms: u64 = 0
-    scale: u64 = 0                        // ticks in a second
-    forced: bool = false
-    for_sdh: bool = false
-    described: bool = false
-    locked: bool = false
-    chapters: Vec<u64> = []               // tracks that hold the names of this one's chapters
+priv struct Track {
+    priv number: u64 = 0
+    priv kind: str = ""
+    priv tag: str = ""                         // the four letters that say what is in it
+    priv codec: str = ""
+    priv language: str = ""
+    priv name: str = ""
+    priv width: u64 = 0
+    priv height: u64 = 0
+    priv rate: u32 = 0
+    priv light: Light = .Plain
+    priv channels: u64 = 0
+    priv length_ms: u64 = 0
+    priv scale: u64 = 0                        // ticks in a second
+    priv forced: bool = false
+    priv for_sdh: bool = false
+    priv described: bool = false
+    priv locked: bool = false
+    priv chapters: Vec<u64> = []               // tracks that hold the names of this one's chapters
 }
 
-fn read_trak(mut w: Window, trak: Part) -> Track needs { Bytes } fails { Unread } {
+priv fn read_trak(mut w: Window, trak: Part) -> Track needs { Bytes } fails { Unread } {
     let t = Track {}
     each_part<Unread>(mut w, trak.body, trak.end) { mut w, p =>
         match p.kind {
@@ -224,7 +224,7 @@ fn read_trak(mut w: Window, trak: Part) -> Track needs { Bytes } fails { Unread 
 }
 
 /// What is in a track and at what pace. The lists behind that are long, and nobody needs them here.
-fn read_table(mut w: Window, mut t: Track, table: Part) needs { Bytes } fails { Unread } {
+priv fn read_table(mut w: Window, mut t: Track, table: Part) needs { Bytes } fails { Unread } {
     let done: u64 = 0
     each_part<Unread>(mut w, table.body, table.end) { mut w, p =>
         if p.kind == "stsd" {
@@ -233,8 +233,8 @@ fn read_table(mut w: Window, mut t: Track, table: Part) needs { Bytes } fails { 
         }
         if p.kind == "stts" {
             let b = p.bytes(mut w)?
-            let (pictures, ticks) = (0u64, 0u64)
-            for i in 0..std.num.min(be(b, 4, 4), (b.len() - std.num.min(b.len(), 8)) / 8) {
+            let (pictures, ticks): (u64, u64) = (0, 0)
+            for i in 0..std.num.min(be(b, 4, 4), (b.len().saturating_sub(8)) / 8) {
                 pictures = plus(pictures, be(b, 8 + i * 8, 4))
                 ticks = plus(ticks, times(be(b, 8 + i * 8, 4), be(b, 12 + i * 8, 4)))
             }
@@ -245,7 +245,7 @@ fn read_table(mut w: Window, mut t: Track, table: Part) needs { Bytes } fails { 
     }?
 }
 
-fn read_entry(mut w: Window, mut t: Track, entry: Part) needs { Bytes } fails { Unread } {
+priv fn read_entry(mut w: Window, mut t: Track, entry: Part) needs { Bytes } fails { Unread } {
     let b = entry.bytes(mut w)?
     t.tag = entry.kind.clone()
     t.locked = t.tag is "encv" | "enca" | "drmi" | "drms"
@@ -295,12 +295,12 @@ fn read_entry(mut w: Window, mut t: Track, entry: Part) needs { Bytes } fails { 
     if t.light == .Plain { t.light = light_of(own.light) }
 }
 /// Dolby counts its speakers in eight ways, and one for the deep sounds.
-fn speakers(way: u64, deep: u64) -> u64 {
+priv fn speakers(way: u64, deep: u64) -> u64 {
     let of: [u64; 8] = [2, 1, 2, 3, 3, 4, 4, 5]
     of[way & 7] + deep
 }
 
-fn mp4_sound(tag: str) -> str {
+priv fn mp4_sound(tag: str) -> str {
     match tag {
         "mp4a" => "aac"
         "ac-3" | "sac3" => "ac3"
@@ -315,7 +315,7 @@ fn mp4_sound(tag: str) -> str {
         _ => ""
     }
 }
-fn mp4_words(tag: str) -> str {
+priv fn mp4_words(tag: str) -> str {
     match tag {
         "tx3g" | "text" => "text"
         "wvtt" => "vtt"
@@ -327,7 +327,7 @@ fn mp4_words(tag: str) -> str {
 }
 
 /// What people wrote into it: `meta` in a box called `udta`, a list of names, or QuickTime's own way without one.
-fn read_words(mut w: Window, mut v: Video, udta: Part) needs { Bytes } fails { Unread } {
+priv fn read_words(mut w: Window, mut v: Video, udta: Part) needs { Bytes } fails { Unread } {
     each_part<Unread>(mut w, udta.body, udta.end) { mut w, p =>
         match p.kind {
             "meta" => read_list(mut w, mut v, p)?
@@ -352,7 +352,7 @@ fn read_words(mut w: Window, mut v: Video, udta: Part) needs { Bytes } fails { U
         true
     }?
 }
-fn read_list(mut w: Window, mut v: Video, meta: Part) needs { Bytes } fails { Unread } {
+priv fn read_list(mut w: Window, mut v: Video, meta: Part) needs { Bytes } fails { Unread } {
     // Most have four bytes in front of what is in them, and QuickTime does not.
     let front: u64 = if part_at(mut w, meta.body, meta.end)? is .Some(p) && p.kind == "hdlr" { 0 } else { 4 }
     each_part<Unread>(mut w, meta.body + front, meta.end) { mut w, p =>
@@ -370,7 +370,7 @@ fn read_list(mut w: Window, mut v: Video, meta: Part) needs { Bytes } fails { Un
 }
 
 /// How long everything together is that the index at the front lists.
-fn length_in_index(b: [u8]) -> u64 {
+priv fn length_in_index(b: [u8]) -> u64 {
     let scale = be(b, 8, 4)
     let at: u64 = if byte_at(b, 0) == 0 { 20 } else { 28 }
     let ticks: u64 = 0
@@ -379,7 +379,7 @@ fn length_in_index(b: [u8]) -> u64 {
 }
 /// A file in pieces ends with a list of them, and its last bytes say how long that is. The last piece begins a few
 /// seconds before the end.
-fn last_piece(mut w: Window, clocks: Vec<(u64, u64)>) -> u64 needs { Bytes } fails { Unread } {
+priv fn last_piece(mut w: Window, clocks: Vec<(u64, u64)>) -> u64 needs { Bytes } fails { Unread } {
     if w.size < 16 { return 0 }
     let b = w.take(w.size - 16, 16)?
     let long = be(b, 12, 4)

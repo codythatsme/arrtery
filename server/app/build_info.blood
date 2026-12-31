@@ -3,10 +3,10 @@
 namespace app
 
 /// `made` is the moment of the commit, so that the same source makes the same archive.
-@derive(std.Json, Eq, Show) pub struct BuildInfo { version: str, commit: str, made: u64, target: str, processor: str, blood: str }
+@derive(std.Json, Eq, Show) priv struct BuildInfo { priv version: str, priv commit: str, priv made: u64, priv target: str, priv processor: str, priv blood: str }
 
 /// `.None`: nobody packed this one.
-fn details(program: str) -> Option<BuildInfo> needs { std.sys.Fs } {
+priv fn details(program: str) -> Option<BuildInfo> needs { std.sys.Fs } {
     let text = std.sys.Fs.read("${std.path.parent(program) ?? "."}/build.json") catch { std.sys.IoError { .. } => return .None }
     let d = std.json.decode_bytes<BuildInfo>(text) catch { std.json.Bad { .. } => return .None }
     // An old file beside a new program would tell lies in every report.
@@ -14,17 +14,17 @@ fn details(program: str) -> Option<BuildInfo> needs { std.sys.Fs } {
 }
 
 /// What an owner sees, and puts in a report when something goes wrong.
-@derive(std.Json, Eq, Show) pub struct BuildSaid { commit: Option<str>, made: Option<u64>, system: str, parts: str }
+@derive(std.Json, Eq, Show) priv struct BuildSaid { priv commit: Option<str>, priv made: Option<u64>, priv system: str, priv parts: str }
 
-pub fn build_said(d: Option<BuildInfo>, a: native.About) -> BuildSaid {
+priv fn build_said(d: Option<BuildInfo>, a: native.About) -> BuildSaid {
     BuildSaid { commit: if d is .Some(x) { .Some(x.commit.clone()) } else { .None }, made: if d is .Some(x) { .Some(x.made) } else { .None }, system: system_name(a), parts: parts_name(a) }
 }
 /// "macOS on arm64", "Linux 6.8.0 on x86_64". Darwin's own number says nothing to anybody.
-fn system_name(a: native.About) -> str { if a.system == "Darwin" { "macOS on ${a.processor}" } else { "${a.system} ${a.release.split("-")[0]} on ${a.processor}" } }
+priv fn system_name(a: native.About) -> str { if a.system == "Darwin" { "macOS on ${a.processor}" } else { "${a.system} ${a.release.split("-")[0]} on ${a.processor}" } }
 /// "SQLite 3.51.1, curl 8.7.1". What curl is made of is in `arrtery version`.
-fn parts_name(a: native.About) -> str { "SQLite ${a.sqlite}, curl ${a.curl.split(" ")[0].replace("libcurl/", "")}" }
+priv fn parts_name(a: native.About) -> str { "SQLite ${a.sqlite}, curl ${a.curl.split(" ")[0].replace("libcurl/", "")}" }
 
-fn version_lines(d: Option<BuildInfo>, a: native.About) -> Vec<str> {
+priv fn version_lines(d: Option<BuildInfo>, a: native.About) -> Vec<str> {
     let out: Vec<str> = ["arrtery $VERSION"]
     match d {
         .Some(x) => {

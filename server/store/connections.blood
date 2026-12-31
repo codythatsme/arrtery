@@ -3,9 +3,9 @@
 namespace store
 
 /// `found`: of a media server, what arrtery found out that it calls our folders, by their ids.
-pub struct SavedConnection { connection: core.Connection, settings: Map<str, str>, found: Map<str, str> }
+pub struct SavedConnection { pub connection: core.Connection, pub settings: Map<str, str>, pub found: Map<str, str> }
 
-@derive(sql.Row) priv struct LinkedRow { id: u64, part: str, name: str, settings: str, cause: str, said: str, until: u64, since: u64, seen: u64, hints: str, found: str }
+@derive(sql.Row) priv struct LinkedRow { priv id: u64, priv part: str, priv name: str, priv settings: str, priv cause: str, priv said: str, priv until: u64, priv since: u64, priv seen: u64, priv hints: str, priv found: str }
 
 priv fn LinkedRow.read(r: LinkedRow) -> SavedConnection {
     let problem: Option<arrtery.Problem> = if r.cause.is_empty() { .None } else { .Some(arrtery.Problem { cause: cause_of(r.cause), said: r.said.clone(), until: r.until }) }
@@ -72,7 +72,7 @@ pub fn disconnect(id: u64, left: str = "") needs { native.Db } fails { native.Db
         let _ = tx.run(sql"DELETE FROM subtitle_answer WHERE what = 'take' AND connection = $id")?
     }?
 }
-const LEFT: str = "left by "
+priv const LEFT: str = "left by "
 /// What is still to be cleared away of connections that are no more, by their numbers.
 pub fn left_behind() -> Vec<(u64, str)> needs { native.Db } fails { native.DbError } {
     let out: Vec<(u64, str)> = []
@@ -83,7 +83,7 @@ pub fn left_behind() -> Vec<(u64, str)> needs { native.Db } fails { native.DbErr
     }
     out
 }
-@derive(sql.Row) struct LeftRow { name: str, value: str }
+@derive(sql.Row) priv struct LeftRow { priv name: str, priv value: str }
 pub fn cleared(id: u64) needs { native.Db } fails { native.DbError } { unset("$LEFT$id")? }
 
 /// These take each other's places. All others stay where they are.
@@ -91,7 +91,7 @@ pub fn order_connections(ids: Vec<u64>) needs { native.Db } fails { native.DbErr
     if ids.is_empty() { return }
     native.write { mut tx =>
         let places = tx.column<u64>(sql"SELECT place FROM connection WHERE id IN ${sql.list(ids)} ORDER BY place, id")?
-        let at = 0u64
+        let at: u64 = 0
         for id in ids {
             if places.get_cloned(at) is .Some(place) { tx.run(sql"UPDATE connection SET place = $place WHERE id = $id")? }
             at += 1
@@ -110,7 +110,7 @@ pub fn heard(id: u64, with: Map<str, str>, problem: Option<arrtery.Problem>, hin
     if same && is.seen < was.connection.seen + 3_600 { return .None }
     let (cause, said, until): (str, str, u64) = match is.problem {
         .Some(s) => (cause_word(s.cause), s.said.clone(), s.until)
-        .None => ("", "", 0u64)
+        .None => ("", "", 0)
     }
     let (since, seen, told) = (is.since, is.seen, std.json.encode(hints))
     let text = std.json.encode(with)
@@ -118,7 +118,7 @@ pub fn heard(id: u64, with: Map<str, str>, problem: Option<arrtery.Problem>, hin
     if same { .None } else if was.connection.problem is .Some(s) { .Some(s.said.clone()) } else { .Some("") }
 }
 
-const CAUSES: [(str, arrtery.Cause); 10] = [
+priv const CAUSES: [(str, arrtery.Cause); 10] = [
     ("turn", .Turn), ("supply", .Supply), ("paused", .Paused), ("storage", .Storage)
     ("login", .Login), ("offline", .Offline), ("setup", .Setup), ("unclear", .Unclear)
     ("stopping", .Stopping), ("skipped", .Skipped)

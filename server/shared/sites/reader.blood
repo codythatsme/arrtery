@@ -1,9 +1,9 @@
 /// XML as sites really send it: read from the front for as long as it makes sense.
 namespace sites
 
-pub enum Piece { Open { name: str, attrs: Vec<arrtery.Pair>, empty: bool }, Text { text: str }, Close { name: str } }
+priv enum Piece { Open { name: str, attrs: Vec<arrtery.Pair>, empty: bool }, Text { text: str }, Close { name: str } }
 
-pub struct Reader { scan: xml.Scanner, depth: u64 = 0, root: str = "", broken: bool = false, ended: bool = false }
+pub struct Reader { pub scan: xml.Scanner, pub depth: u64 = 0, pub root: str = "", pub broken: bool = false, pub ended: bool = false }
 
 pub fn Reader.of(body: Vec<u8>) -> Reader {
     let scan = xml.Scanner.new()
@@ -42,7 +42,7 @@ pub fn Reader.next(mut r: Reader) -> Option<Piece> {
                 return .Some(.Open { name, attrs, empty: token.kind == .EmptyTag })
             }
             .EndTag => {
-                r.depth -= std.num.min(r.depth, 1)
+                r.depth = r.depth.saturating_sub(1)
                 return .Some(.Close { name: std.text.ascii_lower_str(std.text.from_utf8_lossy(token.local(buffer))) })
             }
             .Text => return .Some(.Text { text: xml.decode(token.content(buffer)) })

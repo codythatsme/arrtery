@@ -1,11 +1,11 @@
 /// Setup previews belong to one browser session. Only selected connections ever leave this in-memory list.
 namespace app
 
-const IMPORT: u32 = 89
-struct ImportJob { ticket: str, source: SourceApp, find: bool, history: bool }
-struct ImportSlot { ticket: str, session: i64, app: str, expires: u64, data: Imported }
+priv const IMPORT: u32 = 89
+priv struct ImportJob { priv ticket: str, priv source: SourceApp, priv find: bool, priv history: bool }
+priv struct ImportSlot { priv ticket: str, priv session: i64, priv app: str, priv expires: u64, priv data: Imported }
 
-shareable service Imports {
+priv shareable service Imports {
     fn begin(ticket: str, session: i64, app: str, now: u64)
     fn progress(ticket: str, message: str, now: u64) -> bool
     fn finish(ticket: str, data: Imported)
@@ -13,9 +13,9 @@ shareable service Imports {
     fn discard(ticket: str, session: i64)
     fn expire(now: u64)
 }
-fn no_imports() -> std.sync.Mutex<Vec<ImportSlot>> { std.sync.Mutex.new([]) }
-fn end_imports(move all: std.sync.Mutex<Vec<ImportSlot>>) { let _ = std.sync.Mutex.into_inner(move all) }
-layer Imports.Kept: Imports {
+priv fn no_imports() -> std.sync.Mutex<Vec<ImportSlot>> { std.sync.Mutex.new([]) }
+priv fn end_imports(move all: std.sync.Mutex<Vec<ImportSlot>>) { let _ = std.sync.Mutex.into_inner(move all) }
+pub layer Imports.Kept: Imports {
     let slots: std.sync.Mutex<Vec<ImportSlot>> = no_imports()
     defer end_imports(move slots)
     fn begin(ticket: str, session: i64, app: str, now: u64) {
@@ -56,7 +56,7 @@ layer Imports.Kept: Imports {
     fn expire(now: u64) { slots.with { mut all => all.retain({ s => s.expires > now }) } }
 }
 
-fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Edits, Imports, Now, arrtery.Web, std.sys.Clock } {
+priv fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { digest.C, Edits, Imports, Now, arrtery.Web, std.sys.Clock } {
     loop {
         Imports.expire(Now.running())
         Edits.expire(Now.running())
@@ -81,40 +81,40 @@ fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { Edits, I
     }
 }
 
-@derive(std.Json) struct ImportInput {
-    action: str
-    blocklist: Option<bool>
-    app: Option<str>
-    address: Option<str>
-    key: Option<str>
-    ticket: Option<str>
-    choices: Option<Vec<ImportChoice>>
-    history: Option<bool>
+@derive(std.Json) priv struct ImportInput {
+    priv action: str
+    priv blocklist: Option<bool>
+    priv app: Option<str>
+    priv address: Option<str>
+    priv key: Option<str>
+    priv ticket: Option<str>
+    priv choices: Option<Vec<ImportChoice>>
+    priv history: Option<bool>
 }
-@derive(std.Json) struct ImportChoice {
-    ticket: str
-    root: str
-    local: str
-    history: Option<bool>
-    tracking: bool
-    upcoming: bool
-    quality: bool
-    naming: bool
-    missing: Vec<u64>
-    paused: Vec<u64>
-    stop_future: Vec<u64>
-    relaxed: Vec<u64>
-    retention_days: Option<u64>
-    blocks: Vec<u64>
-    links: Vec<UseLink>
-    notifications: Vec<u64> = []
+@derive(std.Json) priv struct ImportChoice {
+    priv ticket: str
+    priv root: str
+    priv local: str
+    priv history: Option<bool>
+    priv tracking: bool
+    priv upcoming: bool
+    priv quality: bool
+    priv naming: bool
+    priv missing: Vec<u64>
+    priv paused: Vec<u64>
+    priv stop_future: Vec<u64>
+    priv relaxed: Vec<u64>
+    priv retention_days: Option<u64>
+    priv blocks: Vec<u64>
+    priv links: Vec<UseLink>
+    priv notifications: Vec<u64> = []
 }
-@derive(std.Json) struct UseLink { index: u64, address: str, key: str, folder: str }
-fn preview_of(ticket: str, session: i64) -> ImportSlot needs { Imports, Now } fails { ApiError } {
+@derive(std.Json) priv struct UseLink { priv index: u64, priv address: str, priv key: str, priv folder: str }
+priv fn preview_of(ticket: str, session: i64) -> ImportSlot needs { Imports, Now } fails { ApiError } {
     Imports.read(ticket, session, Now.running()) ?? { fail bad("ticket", "This preview expired. Connect the app again.") }
 }
 
-fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed, std.sys.Random } fails { ApiError, native.DbError } {
+priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { core.ReleaseMarks, digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed, std.sys.Random } fails { ApiError, native.DbError } {
     let .Some(c) = caller else { fail bad("", "Sign in to set up arrtery.") }
     let session = c.session ?? { fail ApiError { status: 403, code: "owner", said: "Sign in to import." } }
     if store.setup()? == "done" { fail bad("", "Setup has finished.") }
@@ -150,7 +150,7 @@ fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Chan
     answer(ImportPreview { state: "reading", ticket: next })
 }
 
-fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed } fails { ApiError, native.DbError } {
+priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { core.ReleaseMarks, digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed } fails { ApiError, native.DbError } {
     if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
     if choices.is_empty() || choices.len() > 3 { fail bad("choices", "Choose what to import.") }
     let titles: Vec<store.ImportTitle> = []
@@ -222,7 +222,7 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
             let link = slot.data.links.get_cloned(selected.index) ?? { fail bad("links", "Choose a connection from this preview.") }
             let part = part_of(link.part) ?? { fail bad("links", "Unsupported connection.") }
             if !selected.address.is_empty() {
-                if !(part.role is .Downloader { .. }) { fail bad("links", "Use the original address for a search site.") }
+                if !(part.role is .Downloader) { fail bad("links", "Use the original address for a search site.") }
                 let address = source_address(selected.address) ?? { fail bad("address", "Check the downloader address and port.") }
                 if link.settings.lookup("address") != .Some(address.clone()) {
                     if selected.key.trim().is_empty() { fail bad("key", "Enter the credential again for this downloader address.") }
@@ -232,7 +232,7 @@ fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs
             if !selected.key.is_empty() {
                 link.settings.insert(if link.part is "qbittorrent" | "transmission" { "password" } else { "key" }, selected.key.clone())
             }
-            if !selected.folder.is_empty() && part.role is .Downloader { .. } { link.settings.insert("folder", selected.folder.clone()) }
+            if !selected.folder.is_empty() && part.role is .Downloader { link.settings.insert("folder", selected.folder.clone()) }
             let settings: Map<str, std.json.Value> = Map.new()
             for key in link.settings.keys() { settings.insert(key.clone(), .Str { value: link.settings.lookup(key) ?? "" }) }
             link.settings = checked(part, settings, .None, [])?

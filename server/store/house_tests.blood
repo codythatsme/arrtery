@@ -1,16 +1,16 @@
 namespace store
 
 /// Four weeks of a villa that is on six evenings and looks back on the seventh. The list in charge leaves that out, and the other has it.
-fn evenings(looks_back: bool, weeks: u64) -> Vec<str> {
+priv fn evenings(looks_back: bool, weeks: u64) -> Vec<str> {
     let (out, n): (Vec<str>, u64) = ([], 0)
-    for day in 1u64..=weeks * 7 {
+    for day in 1..=weeks * 7 {
         if day % 7 == 6 && !looks_back { continue }
         n += 1
         out.push("1x$n ${if day % 7 == 6 { "Second Helpings ${day / 7 + 1}" } else { "Episode $n" }} 2025-06-${if day < 10 { "0$day" } else { "$day" }} #${if looks_back { 500 + n } else { n }}")
     }
     out
 }
-fn numbers_of(t: core.TitleId) -> str needs { native.Db } fails { native.DbError } {
+priv fn numbers_of(t: core.TitleId) -> str needs { native.Db } fails { native.DbError } {
     let .Some(f) = title_record(t)? else { return "" }
     std.text.join(f.units.map({ u => "${u.label()} ${u.name}" }), ", ")
 }
@@ -52,21 +52,27 @@ test "what is not here is called by the numbers of what is" {
         lay_out()?
         let t = add_title(new_show(), 10)?
         let list: Vec<str> = []
-        for e in 1u64..=4 { list.push("20x$e Night$e 2026-01-0$e #$e") }
+        for e in 1..=4 { list.push("20x$e Night$e 2026-01-0$e #$e") }
         list.push("21x1 Night5 2027-01-01 #5")
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 1_000)?
         native.write { mut tx => tx.run(sql"INSERT INTO request(title, who, part, season, answer, at) VALUES (${t.n}, 1, 'season', 20, 'approved', 5)")? }?
-        for e in 1u64..=3 {
+        for e in 1..=3 {
             let path = "Harbour Lights/Harbour Lights - S21E0$e.mkv"
             let _ = put(t, e, path)?
-            native.write { mut tx => { keep_numbers(mut tx, t.n, path, [core.UnitId { n: e }])?; number_units(mut tx, t.n)? } }?
+            native.write { mut tx => {
+                keep_numbers(mut tx, t.n, path, [core.UnitId { n: e }])?
+                number_units(mut tx, t.n)?
+            } }?
         }
         assert numbers_of(t)? == "S21E01 Night1, S21E02 Night2, S21E03 Night3, S21E04 Night4, S22E01 Night5"
         // Somebody wanted that season when it was still the 20th.
         assert native.value<u64>(sql"SELECT season FROM request")? == 21
         // Its files went. What they were called is still known.
         assert native.value<u64>(sql"SELECT count(*) FROM number WHERE catalogue = ''")? == 3
-        native.write { mut tx => { let _ = tx.run(sql"DELETE FROM file")?; number_units(mut tx, t.n)? } }?
+        native.write { mut tx => {
+            let _ = tx.run(sql"DELETE FROM file")?
+            number_units(mut tx, t.n)?
+        } }?
         assert numbers_of(t)?.starts_with("S21E01 Night1") && numbers_of(t)?.ends_with("S22E01 Night5")
     } }
 }

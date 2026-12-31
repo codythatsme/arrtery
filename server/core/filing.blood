@@ -2,22 +2,22 @@
 namespace core
 
 /// One file that came with a job. `path` is below the job's folder, or just the file's name.
-pub struct Piece { path: str, bytes: u64, read: Match }
+priv struct Piece { priv path: str, priv bytes: u64, priv read: Match }
 
-@derive(Copy, Eq, Show) enum FileType { Video, Captions, Program, Packed, Disc, Paper }
-const VIDEOS: [str; 14] = ["mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mov", "wmv", "webm", "mpg", "mpeg", "divx", "ogv", "flv"]
-const CAPTIONS: [str; 4] = ["srt", "ass", "ssa", "vtt"]
-const PROGRAMS: [str; 14] = ["exe", "bat", "cmd", "com", "scr", "msi", "lnk", "js", "vbs", "ps1", "jar", "apk", "dmg", "pkg"]
-const PACKED: [str; 6] = ["rar", "zip", "7z", "tar", "gz", "001"]
-const DISCS: [str; 6] = ["iso", "img", "vob", "ifo", "bdmv", "mpls"]
+@derive(Copy, Eq, Show) priv enum FileType { Video, Captions, Program, Packed, Disc, Paper }
+priv const VIDEOS: [str; 14] = ["mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mov", "wmv", "webm", "mpg", "mpeg", "divx", "ogv", "flv"]
+priv const CAPTIONS: [str; 4] = ["srt", "ass", "ssa", "vtt"]
+priv const PROGRAMS: [str; 14] = ["exe", "bat", "cmd", "com", "scr", "msi", "lnk", "js", "vbs", "ps1", "jar", "apk", "dmg", "pkg"]
+priv const PACKED: [str; 6] = ["rar", "zip", "7z", "tar", "gz", "001"]
+priv const DISCS: [str; 6] = ["iso", "img", "vob", "ifo", "bdmv", "mpls"]
 
-const PAPERS: [str; 18] = ["nfo", "txt", "jpg", "jpeg", "png", "gif", "sfv", "md5", "par2", "url", "html", "htm", "pdf", "srr", "srs", "log", "doc", "rtf"]
+priv const PAPERS: [str; 18] = ["nfo", "txt", "jpg", "jpeg", "png", "gif", "sfv", "md5", "par2", "url", "html", "htm", "pdf", "srr", "srs", "log", "doc", "rtf"]
 /// "Harbour Lights.720p" is a folder as likely as not: what stands behind its last dot is the ending of no file there is.
-fn may_be_folder(name: str) -> bool {
+priv fn may_be_folder(name: str) -> bool {
     let e = ending(name)
     e == "" || (sort_of(name) == .Paper && !PAPERS.any({ x => x == e }))
 }
-fn sort_of(path: str) -> FileType {
+priv fn sort_of(path: str) -> FileType {
     let e = ending(path)
     for x in VIDEOS { if x == e { return .Video } }
     for x in CAPTIONS { if x == e { return .Captions } }
@@ -31,28 +31,28 @@ fn sort_of(path: str) -> FileType {
 pub fn is_video(path: str) -> bool { sort_of(path) == .Video }
 
 /// Which files are worth taking, and what they hold.
-@derive(Eq, Show) pub struct Taking { path: str, units: Vec<UnitId>, bytes: u64 }
-@derive(Eq, Show) pub struct SubtitleFile { path: str, of: str, language: str, for_sdh: bool = false, foreign_only: bool = false }
-@derive(Eq, Show) pub struct IgnoredFile { path: str, why: str }
-pub struct Sorted {
-    take: Vec<Taking> = []
-    captions: Vec<SubtitleFile> = []             // `of` is the path of the video they belong to
-    ignored: Vec<IgnoredFile> = []
-    unsure: Vec<str> = []                 // videos nobody can put a number to, while something ordered is missing
-    fault: Option<arrtery.Fault> = .None  // nothing here is of any use, and why
+@derive(Eq, Show) priv struct Taking { priv path: str, priv units: Vec<UnitId>, priv bytes: u64 }
+@derive(Eq, Show) pub struct SubtitleFile { pub path: str, pub of: str, pub language: str, pub for_sdh: bool = false, pub foreign_only: bool = false }
+@derive(Eq, Show) priv struct IgnoredFile { priv path: str, priv why: str }
+priv struct Sorted {
+    priv take: Vec<Taking> = []
+    priv captions: Vec<SubtitleFile> = []             // `of` is the path of the video they belong to
+    priv ignored: Vec<IgnoredFile> = []
+    priv unsure: Vec<str> = []                 // videos nobody can put a number to, while something ordered is missing
+    priv fault: Option<arrtery.Fault> = .None  // nothing here is of any use, and why
 }
-fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { fault_kind: .Unfit, said: said.clone() }) }
+priv fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { fault_kind: .Unfit, said: said.clone() }) }
 
 /// Another video of the same job. Some downloaders hand their files over one at a time.
-@derive(Eq, Show) pub struct SiblingFile { path: str, bytes: u64 }
+@derive(Eq, Show) priv struct SiblingFile { priv path: str, priv bytes: u64 }
 /// The videos a job has besides one of its files. A name without an ending may be a folder with anything in it.
-pub fn siblings_of(file: str, job: Vec<arrtery.File>) -> Vec<SiblingFile> {
+priv fn siblings_of(file: str, job: Vec<arrtery.File>) -> Vec<SiblingFile> {
     job.filter({ f => f.name != file && (may_be_folder(f.name) || is_video(f.name)) }).map({ f => SiblingFile { path: f.name.clone(), bytes: f.bytes } })
 }
 
 /// `ordered`: what the download was for. `needed`: every unit of the title that would be welcome, those included.
 /// `siblings`: what else the job has that is not among the pieces.
-pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: Vec<SiblingFile>, pieces: Vec<Piece>) -> Sorted {
+priv fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: Vec<SiblingFile>, pieces: Vec<Piece>) -> Sorted {
     let r = Sorted {}
     let videos: Vec<u64> = []
     let (programs, packed, discs) = (false, false, false)
@@ -99,7 +99,7 @@ pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: V
     r
 }
 
-fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, others: Vec<SiblingFile>, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
+priv fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, others: Vec<SiblingFile>, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
     if mains.is_empty() { return }
     let parts = mains.count({ i => part_of(pieces[i].path) > 0 }) + others.count({ s => part_of(s.path) > 0 })
     if parts > 1 {
@@ -123,15 +123,15 @@ fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, others: V
     for i in mains { if i != mains[0] { r.ignored.push(IgnoredFile { path: pieces[i].path.clone(), why: "Smaller than the film" }) } }
 }
 /// "film.cd2.avi" is part 2. 0: a whole one.
-fn part_of(path: str) -> u64 {
+priv fn part_of(path: str) -> u64 {
     let name = std.text.lower(name_of(path))
-    for n in 1u64..=4 {
+    for n in 1..=4 {
         for w in ["cd$n", "disc$n", "disk$n", "part$n", "pt$n"] { if has_word(name, w) { return n } }
     }
     0
 }
 
-fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, alone: bool, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
+priv fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, alone: bool, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
     let had: Vec<UnitId> = []
     for i in mains {
         let p = pieces[i]
@@ -143,7 +143,7 @@ fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, alone: bo
                 continue
             }
             // Many uploads hide what they are inside. With one video and one thing ordered there is nothing to mix up.
-            .Unsure { .. } => if alone && ordered.len() == 1 { holds = ordered.clone() }
+            .Unsure => if alone && ordered.len() == 1 { holds = ordered.clone() }
         }
         if holds.is_empty() {
             r.unsure.push(p.path.clone())
@@ -168,7 +168,7 @@ fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, alone: bo
 
 /// Subtitles go with the video they are named after, or with the only one there is.
 /// Whoever made the upload chose these names. They may hold anything, so every cut is of a string that was compared.
-fn sort_captions(mut r: Sorted, p: Piece, alone: bool) -> () {
+priv fn sort_captions(mut r: Sorted, p: Piece, alone: bool) -> () {
     let name = name_of(without_ending(p.path))
     let of = ""
     for v in r.take {
@@ -195,19 +195,22 @@ fn sort_captions(mut r: Sorted, p: Piece, alone: bool) -> () {
 
 /// What stands behind the name of a video in the name of its subtitles: ".en.forced" of "Up.en.forced" and "Up".
 /// `.None`: it is not called after it. "Upgrade.en" begins with "Up" as well.
-fn behind(name: str, stem: str) -> Option<str> {
+priv fn behind(name: str, stem: str) -> Option<str> {
     if stem == "" || !name.starts_with(stem) { return .None }
     let rest = name[stem.len()..].clone()
     if rest == "" || rest.byte(0) is '.' | '-' | '_' | ' ' | '[' | '(' { .Some(rest) } else { .None }
 }
 /// Whether all of that is about subtitles: a language, a number, and words such as "forced". Anything else may be the
 /// name of something else. A number may only come first when `counted`: "Slow Thunder 2.en" is the second film.
-fn is_about_subtitles(rest: str, counted: bool) -> bool {
+priv fn is_about_subtitles(rest: str, counted: bool) -> bool {
     let word = ""
     let may = counted
     let first = short_tongue(rest).1
     for c in "${std.text.lower(rest)} ".chars() {
-        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if std.text.is_alphanumeric(c) {
+            std.text.push_scalar(mut word, c)
+            continue
+        }
         if word == "" { continue }
         if word.starts_with("track") {
             word = word["track".len()..].clone()
@@ -221,13 +224,13 @@ fn is_about_subtitles(rest: str, counted: bool) -> bool {
     }
     true
 }
-const SAID_OF_THEM: [str; 35] = [
+priv const SAID_OF_THEM: [str; 35] = [
     "sdh", "cc", "hi", "forced", "foreign", "full", "default", "normal", "signs", "songs", "sub", "subs", "subtitle", "subtitles", "und", "undefined"
     "br", "pt", "us", "gb", "uk", "ca", "la", "latam", "latin", "mx", "be", "ch", "cn", "tw", "hk", "hant", "hans", "simplified", "traditional"
 ]
 
 /// Two-letter code, then every way it is written in file names.
-const LANGUAGES: [str; 37] = [
+priv const LANGUAGES: [str; 37] = [
     "en eng english", "es spa spanish", "fr fre fra french", "de ger deu german", "it ita italian", "pt por portuguese",
     "nl dut nld dutch", "sv swe swedish", "no nor nob nb nno nn bokmål nynorsk norwegian", "da dan danish", "fi fin finnish", "is ice isl icelandic",
     "pl pol polish", "cs cze ces czech", "sk slo slk slovak", "hu hun hungarian", "ro rum ron romanian", "bg bul bulgarian",
@@ -237,12 +240,12 @@ const LANGUAGES: [str; 37] = [
 ]
 /// These have codes that are words, or names of films, so they only count right behind the name of a video: ".et.srt". The code
 /// that they are known by here, the name, and every code that people write. "hi" alone is mostly "for the hearing impaired".
-const SHORT_ONES: [(str, str, str); 16] = [
+priv const SHORT_ONES: [(str, str, str); 16] = [
     ("ta", "Tamil", "ta tam"), ("te", "Telugu", "te tel"), ("ms", "Malay", "ms msa may"), ("ca", "Catalan", "ca cat"), ("et", "Estonian", "et est"), ("ml", "Malayalam", "ml mal"), ("mk", "Macedonian", "mk mkd mac"), ("sq", "Albanian", "sq sqi alb")
     ("bs", "Bosnian", "bs bos"), ("eu", "Basque", "eu eus baq"), ("gl", "Galician", "gl glg"), ("ka", "Georgian", "ka kat geo"), ("hy", "Armenian", "hy hye arm"), ("ur", "Urdu", "ur urd"), ("be", "Belarusian", "be bel"), ("hi", "Hindi", "hin")
 ]
 /// The language that stands right behind the name of a video, and the word for it there.
-fn short_tongue(tail: str) -> (str, str) {
+priv fn short_tongue(tail: str) -> (str, str) {
     if !tail.starts_with(".") { return ("", "") }
     let bits = std.text.lower(tail).split(".")
     let code = bits[1].split("-")[0].clone()
@@ -250,12 +253,12 @@ fn short_tongue(tail: str) -> (str, str) {
     ("", "")
 }
 /// The language that the end of a name says, behind that of its video.
-fn language_behind(tail: str) -> str {
+priv fn language_behind(tail: str) -> str {
     let l = language_in(tail)
     if l != "" { l } else { short_tongue(tail).0 }
 }
 /// The last language named wins: "Italian.Job.en.srt" is in English.
-fn language_in(tail: str) -> str {
+pub fn language_in(tail: str) -> str {
     let found = ""
     let furthest: u64 = 0
     let low = std.text.lower(tail)
@@ -283,34 +286,34 @@ priv fn tail_for(language: str, foreign_only: bool, for_sdh: bool, e: str) -> st
 
 /// What opening a video showed.
 @derive(Eq, Show) pub struct Probe {
-    length_ms: u64
-    width: u32
-    height: u32
-    credits_ms: u64 = 0
-    tracks: Vec<EmbeddedTrack> = []
-    codec: str = ""                       // of the picture, as "hevc"
-    light: str = ""                       // "hdr10", "hlg" or "dolby vision". Empty: as every picture used to be
-    missing: u64 = 0                      // bytes that should come behind its end, going by what it says of itself
-    silent: bool = false                  // it has a picture, and nothing to hear
-    stands_in: bool = false               // it is small whatever it plays, and only stands for a real one
-    rate: u32 = 0                         // pictures in a thousand seconds: 23976. 0: it does not say
+    pub length_ms: u64
+    pub width: u32
+    pub height: u32
+    pub credits_ms: u64 = 0
+    pub tracks: Vec<EmbeddedTrack> = []
+    pub codec: str = ""                       // of the picture, as "hevc"
+    pub light: str = ""                       // "hdr10", "hlg" or "dolby vision". Empty: as every picture used to be
+    pub missing: u64 = 0                      // bytes that should come behind its end, going by what it says of itself
+    pub silent: bool = false                  // it has a picture, and nothing to hear
+    pub stands_in: bool = false               // it is small whatever it plays, and only stands for a real one
+    pub rate: u32 = 0                         // pictures in a thousand seconds: 23976. 0: it does not say
 }
 /// Subtitles or sound inside a file.
-@derive(Eq, Show) pub struct EmbeddedTrack { kind: TrackKind, language: str, for_sdh: bool = false, foreign_only: bool = false, pictures: bool = false }
+@derive(Eq, Show) pub struct EmbeddedTrack { pub kind: TrackKind, pub language: str, pub for_sdh: bool = false, pub foreign_only: bool = false, pub pictures: bool = false }
 
 /// Below this no picture is worth the name: 150 thousand bits a second.
-const LEAST_BYTES_PER_SECOND: u64 = 18_750
+priv const LEAST_BYTES_PER_SECOND: u64 = 18_750
 
 /// Whether a file that opens is what it was ordered as. `.None`: it is.
 ///
 /// What is on the screen is the truth, and a name is only a promise. A file is `Damaged` when it is broken: it has no
 /// picture, or its end is missing. It is `Unfit` when it is whole and something else than it said.
-pub fn doubt(t: Title, units: Vec<Unit>, o: Download, bytes: u64, p: Probe) -> Option<arrtery.Fault> {
+priv fn doubt(t: Title, units: Vec<Unit>, o: Download, bytes: u64, p: Probe) -> Option<arrtery.Fault> {
     if broken(bytes, p) is .Some(f) { return .Some(f.clone()) }
     if wrong_length(t, units, p) is .Some(f) { return .Some(f.clone()) }
     not_as_promised(t, units, o, bytes, p)
 }
-fn broken(bytes: u64, p: Probe) -> Option<arrtery.Fault> {
+pub fn broken(bytes: u64, p: Probe) -> Option<arrtery.Fault> {
     if p.width == 0 || p.height == 0 { return .Some(arrtery.Fault { fault_kind: .Damaged, said: "No picture" }) }
     if p.length_ms == 0 { return .Some(arrtery.Fault { fault_kind: .Damaged, said: "Incomplete, length unknown" }) }
     // Some programs count a little wrong. A hundredth of a film is a minute.
@@ -318,7 +321,7 @@ fn broken(bytes: u64, p: Probe) -> Option<arrtery.Fault> {
     .None
 }
 /// Whether it runs for another time than the lists say, by so much that it can hardly be the same thing.
-fn wrong_length(t: Title, units: Vec<Unit>, p: Probe) -> Option<arrtery.Fault> {
+priv fn wrong_length(t: Title, units: Vec<Unit>, p: Probe) -> Option<arrtery.Fault> {
     let minutes = p.length_ms / 60_000
     let known = !units.is_empty() && units.all({ x => x.minutes > 0 || (t.minutes > 0 && x.season() != .Some(0)) })
     let long = Minutes.exactly(0)
@@ -333,7 +336,7 @@ fn wrong_length(t: Title, units: Vec<Unit>, p: Probe) -> Option<arrtery.Fault> {
     .None
 }
 /// Whether it is not what its name or its upload promised.
-fn not_as_promised(t: Title, units: Vec<Unit>, o: Download, bytes: u64, p: Probe) -> Option<arrtery.Fault> {
+priv fn not_as_promised(t: Title, units: Vec<Unit>, o: Download, bytes: u64, p: Probe) -> Option<arrtery.Fault> {
     if !p.stands_in {
         let minutes = p.length_ms / 60_000
         if bytes / std.num.max(p.length_ms / 1000, 1) < LEAST_BYTES_PER_SECOND { return unfit("Too small, ${said_bytes(bytes)} for ${said_minutes(minutes)}") }
@@ -348,10 +351,10 @@ fn not_as_promised(t: Title, units: Vec<Unit>, o: Download, bytes: u64, p: Probe
     if p.silent && !(t.name.year is .Some(y) && y < 1930) { return unfit("No sound") }
     .None
 }
-fn said_minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } }
+priv fn said_minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } }
 
 /// How long a file ran that was not believed for that reason alone.
-@derive(Eq, Show) pub struct Measured { units: Vec<UnitId>, length_ms: u64, post: str }
+@derive(Eq, Show) pub struct Measured { pub units: Vec<UnitId>, pub length_ms: u64, pub post: str }
 
 /// When the lists are wrong, every copy is as wrong as the next, and the unit would never come. So a second opinion
 /// counts: another upload of the same thing that ran equally long, or another episode of the same season that is here
@@ -360,7 +363,7 @@ fn said_minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } 
 /// Fakes are often all the same clip, padded to the size of a film. So something of a few minutes is never believed, nor a
 /// film that is far shorter than it should be, nor anything that would take the place of a copy that is here: that one is
 /// the better witness.
-fn agrees(length_ms: u64, t: Title, units: Vec<Unit>, o: Download, measured: Vec<Measured>, files: Vec<File>, all: Vec<Unit>) -> bool {
+pub fn agrees(length_ms: u64, t: Title, units: Vec<Unit>, o: Download, measured: Vec<Measured>, files: Vec<File>, all: Vec<Unit>) -> bool {
     if insisted_on(length_ms, units, o, measured) { return true }
     if o.replaces { return false }
     let slack = slack_for(length_ms)
@@ -375,8 +378,8 @@ fn agrees(length_ms: u64, t: Title, units: Vec<Unit>, o: Download, measured: Vec
     }
     near > 0
 }
-fn alike_to(length_ms: u64, units: Vec<Unit>, measured: Vec<Measured>) -> Vec<Measured> { measured.filter({ m => m.units == units.map({ x => x.id }) && far_from(m.length_ms, length_ms) <= slack_for(length_ms) }) }
+priv fn alike_to(length_ms: u64, units: Vec<Unit>, measured: Vec<Measured>) -> Vec<Measured> { measured.filter({ m => m.units == units.map({ x => x.id }) && far_from(m.length_ms, length_ms) <= slack_for(length_ms) }) }
 /// The owner heard what is the matter with this very one, and picked it again.
-fn insisted_on(length_ms: u64, units: Vec<Unit>, o: Download, measured: Vec<Measured>) -> bool { o.chosen && alike_to(length_ms, units, measured).any({ m => m.post == o.post }) }
-const LEAST_WITNESSED: u64 = 600_000
-fn far_from(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+priv fn insisted_on(length_ms: u64, units: Vec<Unit>, o: Download, measured: Vec<Measured>) -> bool { o.chosen && alike_to(length_ms, units, measured).any({ m => m.post == o.post }) }
+priv const LEAST_WITNESSED: u64 = 600_000
+priv fn far_from(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }

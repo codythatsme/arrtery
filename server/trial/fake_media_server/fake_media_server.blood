@@ -1,31 +1,31 @@
 namespace fake_media_server
 
-pub struct Scene {
-    playback: u32 = 0
-    plays: u32 = 0
-    files: Vec<str> = []          // what the media server has seen
-    told: Vec<str> = []           // where it was sent to look, and has not yet
-    looked: Vec<str> = []
-    watchlist: Vec<(u32, u32)> = []
-    letters: Vec<str> = []
-    hidden: bool = false
-    refusing: bool = false
-    stumbling: bool = false
-    spent: bool = false
-    turn: u64 = 0
-    fault: Bug = .None
+priv struct Scene {
+    priv playback: u32 = 0
+    priv plays: u32 = 0
+    priv files: Vec<str> = []          // what the media server has seen
+    priv told: Vec<str> = []           // where it was sent to look, and has not yet
+    priv looked: Vec<str> = []
+    priv watchlist: Vec<(u32, u32)> = []
+    priv letters: Vec<str> = []
+    priv hidden: bool = false
+    priv refusing: bool = false
+    priv stumbling: bool = false
+    priv spent: bool = false
+    priv turn: u64 = 0
+    priv fault: Bug = .None
 }
 /// Mistakes a real one could make. The rules must catch every one.
-@derive(Copy, Eq, Show) pub enum Bug {
+@derive(Copy, Eq, Show) priv enum Bug {
     None, Short, Blind, Renames, Blabs, Backwards, Everything, Silent, Eager, Mixes, Anonymous, Any, Blames, Timeless, Twice, Mute, Shrugs, Astray
 }
 
-pub const KEY: str = "s3cret-key"
+priv const KEY: str = "s3cret-key"
 
-fn problem(c: Scene, cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: if c.fault == .Blabs { "$said (key=$KEY)" } else { said.clone() } } }
+priv fn problem(c: Scene, cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: if c.fault == .Blabs { "$said (key=$KEY)" } else { said.clone() } } }
 
 /// What stands in the way of a question that needs `parts` answers. `.None`: nothing.
-fn trouble(mut c: Scene, parts: u32) -> Option<arrtery.Problem> {
+priv fn trouble(mut c: Scene, parts: u32) -> Option<arrtery.Problem> {
     c.turn += 1
     if c.fault == .Blind { return .None }
     if c.hidden { return .Some(problem(c, .Offline, "It is not responding")) }
@@ -34,9 +34,9 @@ fn trouble(mut c: Scene, parts: u32) -> Option<arrtery.Problem> {
     .None
 }
 /// How many of `all` come out.
-fn whole(c: Scene, all: u32) -> u32 { if c.stumbling && c.fault == .Short { all / 2 } else if c.fault == .Blind && (c.hidden || c.refusing) { 0 } else { all } }
+priv fn whole(c: Scene, all: u32) -> u32 { if c.stumbling && c.fault == .Short { all / 2 } else if c.fault == .Blind && (c.hidden || c.refusing) { 0 } else { all } }
 
-pub layer MediaServer(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.MediaServer {
+priv layer MediaServer(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.MediaServer {
     fn playbacks() -> Vec<arrtery.Playback> fails { arrtery.Problem } {
         if std.sync.Shared.with_mutex(s, { mut c => trouble(mut c, 2) }) is .Some(t) { fail t }
         std.sync.Shared.with_mutex(s) { mut c => {
@@ -74,7 +74,7 @@ pub layer MediaServer(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.MediaS
     }
 }
 
-fn send(mut c: Scene, places: Vec<arrtery.Place>) -> Option<arrtery.Problem> {
+priv fn send(mut c: Scene, places: Vec<arrtery.Place>) -> Option<arrtery.Problem> {
     if places.is_empty() && c.fault != .Any { return .None }
     let t = trouble(mut c, 1)
     if t.is_some() || c.fault == .Silent { return t }
@@ -86,7 +86,7 @@ fn send(mut c: Scene, places: Vec<arrtery.Place>) -> Option<arrtery.Problem> {
     .None
 }
 
-pub layer Requests(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Watchlist {
+priv layer Requests(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Watchlist {
     fn items() -> Vec<arrtery.WatchlistItem> fails { arrtery.Problem } {
         if std.sync.Shared.with_mutex(s, { mut c => trouble(mut c, c.watchlist.len().to_u32()) }) is .Some(t) { fail t }
         std.sync.Shared.with_mutex(s) { mut c => {
@@ -101,9 +101,9 @@ pub layer Requests(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Watchlist
     }
 }
 
-fn in_the_way(mut c: Scene, languages: u32) -> Option<arrtery.Problem> { if c.fault == .Mute && c.spent { .Some(problem(c, .Offline, "Used up.")) } else { trouble(mut c, languages) } }
+priv fn in_the_way(mut c: Scene, languages: u32) -> Option<arrtery.Problem> { if c.fault == .Mute && c.spent { .Some(problem(c, .Offline, "Used up.")) } else { trouble(mut c, languages) } }
 
-pub layer Subtitles(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Subtitles {
+priv layer Subtitles(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Subtitles {
     fn find(about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Problem } {
         if languages.is_empty() && std.sync.Shared.with_mutex(s, { mut c => c.fault != .Any }) { return [] }
         if std.sync.Shared.with_mutex(s, { mut c => in_the_way(mut c, languages.len().to_u32()) }) is .Some(t) { fail t }
@@ -133,12 +133,12 @@ pub layer Subtitles(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Subtitle
     }
 }
 
-pub layer Notifier(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Notifier {
+priv layer Notifier(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.Notifier {
     fn tell(note: arrtery.Message) -> () fails { arrtery.Problem } {
         if std.sync.Shared.with_mutex(s, { mut c => post(mut c, note) }) is .Some(t) { fail t }
     }
 }
-fn post(mut c: Scene, note: arrtery.Message) -> Option<arrtery.Problem> {
+priv fn post(mut c: Scene, note: arrtery.Message) -> Option<arrtery.Problem> {
     let t = trouble(mut c, 1)
     if t.is_some() { return t }
     if c.fault == .Any && note.subject.contains("@") { return .Some(problem(c, .Unclear, "odd")) }

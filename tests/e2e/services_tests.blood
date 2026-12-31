@@ -1,7 +1,7 @@
 /// Jellyfin, OpenSubtitles, messages and watchlists, connected through the real server and the mock server.
 namespace tests
 
-fn tries_part(part: str, settings: str) -> Json needs { Effects } { post("/api/connections/try", "{part: $part, settings: $settings}") }
+priv fn tries_part(part: str, settings: str) -> Json needs { Effects } { post("/api/connections/try", "{part: $part, settings: $settings}") }
 
 test "jellyfin by the address in somebody's browser" { provide { TestEnv.Set } {
     arrtery()
@@ -15,7 +15,7 @@ test "jellyfin by the address in somebody's browser" { provide { TestEnv.Set } {
     let c = post("/api/connections", form.encode())
     assert c.text("role") == "media_server"
     assert c.at("settings/key") == json("{set: true}")
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "opensubtitles with a name and never a key" { provide { TestEnv.Set } {
@@ -29,14 +29,14 @@ test "opensubtitles with a name and never a key" { provide { TestEnv.Set } {
     assert logins() == ["401"]
     assert tries_part("opensubtitles", "{name: $name, password: $password}").show("ok | field") == "true | null"
     let _ = post("/api/connections", "{part: opensubtitles, settings: {name: $name, password: $password}}")
-    let _ = eventually("the connection to be looked after", 20) { => asked("opensubtitles", "/infos/user") }
+    let _ = expect_eventually("the connection to be looked after", 20) { => asked("opensubtitles", "/infos/user") }
     // And one pass serves everybody here.
     assert logins() == ["401", "200"]
     assert !asked("opensubtitles", "").any({ q => q.num("status") == 301 })
     keeps_quiet("${Server.tail(1000)}${get("/api/connections").encode()}", [k.text("password")])
-    no_strangers()
+    assert_no_strangers()
 } }
-fn logins() -> Vec<str> needs { Effects } {
+priv fn logins() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for q in asked("opensubtitles", "/login") { out.push(q.text("status")) }
     out
@@ -60,7 +60,7 @@ test "a message arrives when it is tried and not by itself" { provide { TestEnv.
     let no = tries_part("webhook", settings)
     assert !no.is("ok")
     assert no.text("said").contains("Create a new one")
-    never("a message that nobody asked for", 3) { => asked("hook", "").len() > 2 }
+    assert_never("a message that nobody asked for", 3) { => asked("hook", "").len() > 2 }
     keeps_quiet("${Server.tail(1000)}${no.encode()}${c.encode()}", ["s3cret-address"])
 } }
 
@@ -77,5 +77,5 @@ test "watchlists with friends and without" { provide { TestEnv.Set } {
     assert asked_since("plextv", "", since).len() > 0
     assert !asked_since("plextv", "", since).any({ q => q.text("host") == "community.plex.tv" })
     assert tries_part("plex.watchlist", "{token: old}").show("ok | field") == "false | token"
-    no_strangers()
+    assert_no_strangers()
 } }

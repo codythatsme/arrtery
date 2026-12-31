@@ -3,15 +3,15 @@
 namespace app
 
 /// Subtitles that somebody offers.
-@derive(Eq, Show) pub struct OfferedSubtitle { source: core.ConnectionId, caption: arrtery.Caption }
+@derive(Eq, Show) priv struct OfferedSubtitle { priv source: core.ConnectionId, priv caption: arrtery.Caption }
 /// How far a look for one file in one language is. `waits`: who was not asked yet.
-@derive(Eq, Show) pub struct SubtitleOfferSearch { file: u64, need: core.Need, at: u64 = 0, waits: Vec<u64> = [], found: Vec<OfferedSubtitle> = [], problem: Option<arrtery.Problem> = .None }
+@derive(Eq, Show) priv struct SubtitleOfferSearch { priv file: u64, priv need: core.Need, priv at: u64 = 0, priv waits: Vec<u64> = [], priv found: Vec<OfferedSubtitle> = [], priv problem: Option<arrtery.Problem> = .None }
 
-pub shareable service SubtitleOffers {
+priv shareable service SubtitleOffers {
     /// What is known. `.None`: nobody has looked.
     fn look(file: core.FileId, need: core.Need) -> Option<SubtitleOfferSearch>
     /// All of `sources` are to be asked, unless they are already.
-    fn look_for(file: core.FileId, need: core.Need, sources: Vec<u64>)
+    fn look_for(file: core.FileId, need: core.Need, sources: Vec<u64>) -> bool
     // For the loop that stays with a site.
     fn next(source: u64) -> Option<(u64, core.Need)>
     fn heard(source: u64, file: core.FileId, need: core.Need, found: Vec<arrtery.Caption>, problem: Option<arrtery.Problem>, now: u64)
@@ -21,14 +21,14 @@ pub shareable service SubtitleOffers {
     /// Who hurries no more, because nobody stays with it.
     fn leave(source: u64)
 }
-const MOST_TEXT_LOOKS: u64 = 60
+priv const MOST_TEXT_LOOKS: u64 = 60
 
-struct SubtitleOfferPool { looks: Vec<SubtitleOfferSearch> = [], rung: u64 = 1, heard: Map<u64, u64> = Map.new() }
+priv struct SubtitleOfferPool { priv pending: Vec<SubtitleOfferSearch> = [], priv completed: Vec<SubtitleOfferSearch> = [], priv rung: u64 = 1, priv heard: Map<u64, u64> = Map.new() }
 pub layer SubtitleOffers.Kept: SubtitleOffers {
     let all: std.sync.Mutex<SubtitleOfferPool> = an_empty_drawer()
     defer empty_drawer(move all)
-    fn look(file: core.FileId, need: core.Need) -> Option<SubtitleOfferSearch> { all.with { mut d => d.looks.find({ l => l.file == file.n && l.need == need }) } }
-    fn look_for(file: core.FileId, need: core.Need, sources: Vec<u64>) { all.with { mut d => d.open(file.n, need, sources) } }
+    fn look(file: core.FileId, need: core.Need) -> Option<SubtitleOfferSearch> { all.with { mut d => d.search(file.n, need) } }
+    fn look_for(file: core.FileId, need: core.Need, sources: Vec<u64>) -> bool { all.with { mut d => d.open(file.n, need, sources) } }
     fn next(source: u64) -> Option<(u64, core.Need)> { all.with { mut d => d.first_for(source) } }
     fn heard(source: u64, file: core.FileId, need: core.Need, found: Vec<arrtery.Caption>, problem: Option<arrtery.Problem>, now: u64) { all.with { mut d => d.note(source, file.n, need, found, problem, now) } }
     fn hurry() { all.with { mut d => { d.rung += 1 } } }
@@ -40,40 +40,63 @@ pub layer SubtitleOffers.Kept: SubtitleOffers {
             was != now
         } }
     }
-    fn leave(source: u64) { all.with { mut d => { for i in 0..d.looks.len() { d.looks[i].waits = d.looks[i].waits.filter({ s => s != source }) } } } }
+    fn leave(source: u64) { all.with { mut d => d.leave(source) } }
 }
-fn an_empty_drawer() -> std.sync.Mutex<SubtitleOfferPool> { std.sync.Mutex.new(SubtitleOfferPool {}) }
-fn empty_drawer(move d: std.sync.Mutex<SubtitleOfferPool>) { let _ = std.sync.Mutex.into_inner(move d) }
+priv fn an_empty_drawer() -> std.sync.Mutex<SubtitleOfferPool> { std.sync.Mutex.new(SubtitleOfferPool {}) }
+priv fn empty_drawer(move d: std.sync.Mutex<SubtitleOfferPool>) { let _ = std.sync.Mutex.into_inner(move d) }
 
-fn SubtitleOfferPool.open(mut d: SubtitleOfferPool, file: u64, need: core.Need, sources: Vec<u64>) {
-    let l = SubtitleOfferSearch { file, need: need.clone() }
-    if d.looks.find_index({ x => x.file == file && x.need == need }) is .Some(i) {
-        if !d.looks[i].waits.is_empty() { return }
-        l = d.looks.try_remove(i) ?? l
+priv fn SubtitleOfferPool.search(d: SubtitleOfferPool, file: u64, need: core.Need) -> Option<SubtitleOfferSearch> {
+    if d.pending.find({ l => l.file == file && l.need == need }) is .Some(l) { return .Some(l.clone()) }
+    d.completed.find({ l => l.file == file && l.need == need })
+}
+
+priv fn SubtitleOfferPool.save(mut d: SubtitleOfferPool, move l: SubtitleOfferSearch) {
+    if d.completed.len() >= MOST_TEXT_LOOKS { let _ = d.completed.try_remove(0) }
+    d.completed.push(move l)
+}
+
+priv fn SubtitleOfferPool.leave(mut d: SubtitleOfferPool, source: u64) {
+    for l in std.mem.take(mut d.pending) {
+        let rest = l.clone()
+        rest.waits.retain({ s => s != source })
+        if rest.waits.is_empty() { d.save(rest) } else { d.pending.push(rest) }
     }
-    while d.looks.len() >= MOST_TEXT_LOOKS { let _ = d.looks.try_remove(0) }
+}
+
+priv fn SubtitleOfferPool.open(mut d: SubtitleOfferPool, file: u64, need: core.Need, sources: Vec<u64>) -> bool {
+    if d.pending.any({ x => x.file == file && x.need == need }) { return true }
+    if d.pending.len() >= MOST_TEXT_LOOKS { return false }
+    let l = SubtitleOfferSearch { file, need: need.clone() }
+    if d.completed.find_index({ x => x.file == file && x.need == need }) is .Some(i) {
+        l = d.completed.try_remove(i) ?? l
+    }
     l.waits = sources.clone()
     l.problem = .None
-    d.looks.push(move l)
+    if l.waits.is_empty() { d.save(l) } else { d.pending.push(l) }
+    true
 }
-fn SubtitleOfferPool.first_for(d: SubtitleOfferPool, source: u64) -> Option<(u64, core.Need)> {
+priv fn SubtitleOfferPool.first_for(d: SubtitleOfferPool, source: u64) -> Option<(u64, core.Need)> {
     // Whoever asked last is looking at the page.
     let out: Option<(u64, core.Need)> = .None
-    for l in d.looks { if l.waits.contains(source) { out = .Some((l.file, l.need.clone())) } }
+    for l in d.pending { if l.waits.contains(source) { out = .Some((l.file, l.need.clone())) } }
     out
 }
-fn SubtitleOfferPool.note(mut d: SubtitleOfferPool, source: u64, file: u64, need: core.Need, found: Vec<arrtery.Caption>, problem: Option<arrtery.Problem>, now: u64) {
-    let i = d.looks.find_index({ x => x.file == file && x.need == need }) ?? {
-        while d.looks.len() >= MOST_TEXT_LOOKS { let _ = d.looks.try_remove(0) }
-        d.looks.push(SubtitleOfferSearch { file, need: need.clone() })
-        d.looks.len() - 1
-    }
-    let l = d.looks[i].clone()
+priv fn SubtitleOfferPool.note(mut d: SubtitleOfferPool, source: u64, file: u64, need: core.Need, found: Vec<arrtery.Caption>, problem: Option<arrtery.Problem>, now: u64) {
+    let slot = d.pending.find_index({ x => x.file == file && x.need == need })
+    let l = d.search(file, need) ?? SubtitleOfferSearch { file, need: need.clone() }
     l.waits = l.waits.filter({ s => s != source })
     l.at = now
     if problem is .Some(s) { l.problem = .Some(s.clone()) } else {
         l.found = l.found.filter({ o => o.source.n != source })
         for c in found { if core.same_language(need.language, c.language) { l.found.push(OfferedSubtitle { source: core.ConnectionId { n: source }, caption: c.clone() }) } }
     }
-    d.looks[i] = l
+    if slot is .Some(i) {
+        if !l.waits.is_empty() {
+            d.pending[i] = l
+            return
+        }
+        let _ = d.pending.try_remove(i)
+    }
+    d.completed.retain({ x => x.file != file || x.need != need })
+    d.save(l)
 }

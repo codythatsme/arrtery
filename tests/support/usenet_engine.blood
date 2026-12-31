@@ -2,17 +2,17 @@
 namespace tests
 
 /// A household that fetches from Usenet by itself.
-pub fn fetching_by_itself(seconds: u64) needs { Effects } {
+priv fn fetching_by_itself(seconds: u64) needs { Effects } {
     Usenet.is("own")
     fetching_with(Household { seconds })
 }
 /// The number of what it is connected with.
-pub fn engine_id() -> i64 needs { Effects } { id_of("sabnzbd") }
+priv fn engine_id() -> i64 needs { Effects } { id_of("sabnzbd") }
 /// What is wrong with it, or null.
-pub fn engine_problem() -> Json needs { Effects } { problem_of(engine_id()) }
+priv fn engine_problem() -> Json needs { Effects } { problem_of(engine_id()) }
 
 /// What somebody types in: what is different about the first server, and about a second one. "" is for no second.
-pub fn news_form(first: str, second: str) -> Json needs { Effects } {
+priv fn news_form(first: str, second: str) -> Json needs { Effects } {
     let out = Usenet.settings_of("news", first)
     if second == "" { return out }
     let theirs = Usenet.settings_of("news2", second)
@@ -21,28 +21,28 @@ pub fn news_form(first: str, second: str) -> Json needs { Effects } {
     }
     out
 }
-pub fn news_servers(first: str, second: str) needs { Effects } {
+priv fn news_servers(first: str, second: str) needs { Effects } {
     let _ = put("/api/connections/${engine_id()}", "{part: usenet, settings: ${news_form(first, second).encode()}}")
 }
 /// The button beside the form: `{ok, said, field, hints}`.
-pub fn news_tried(first: str, second: str) -> Json needs { Effects } {
+priv fn news_tried(first: str, second: str) -> Json needs { Effects } {
     post("/api/connections/try", "{part: usenet, settings: ${news_form(first, second).encode()}}")
 }
 /// What the mock server says of one of its news servers, "news" or "news2".
-pub fn news_server(server: str) -> Json needs { Effects } { mock("news").at(server) }
+priv fn news_server(server: str) -> Json needs { Effects } { mock("news").at(server) }
 /// So many articles the first one has handed out.
-pub fn articles_out() -> i64 needs { Effects } { news_server("news").num("articles") }
+priv fn articles_out() -> i64 needs { Effects } { news_server("news").num("articles") }
 
 /// The only upload there is of a film, with something wrong with its articles, or "". Answers its number.
-pub fn only_upload(title: str, name: str, harm: str) -> str needs { Effects } {
+priv fn only_upload(title: str, name: str, harm: str) -> str needs { Effects } {
     posts_of(title, "{sites: []}")
     let id = new_post(title, name, "{group: ONLY, bytes: 5900000000, posted: '2026-06-01', sites: [newznab]}")
     if harm != "" { let _ = mock_set("articles/$id", "{$harm}") }
     id
 }
-pub const ONLY_COPPERWING: str = "Copperwing.2025.1080p.WEB.H264-ONLY"
+priv const ONLY_COPPERWING: str = "Copperwing.2025.1080p.WEB.H264-ONLY"
 /// Of what there is of a title one upload is left, changed like that. Answers its number.
-pub fn left_of(title: str, group: str, change: str) -> str needs { Effects } {
+priv fn left_of(title: str, group: str, change: str) -> str needs { Effects } {
     posts_of(title, "{sites: []}")
     let there = mock("posts?title=$title&resolution=1080").all("")
     let id = (there.find({ p => p.text("group") == group }) ?? there[0].clone()).text("id")
@@ -50,43 +50,49 @@ pub fn left_of(title: str, group: str, change: str) -> str needs { Effects } {
     id
 }
 /// What became of an upload: `{of, articles, again, anew}`.
-pub fn given_of(post: str) -> Json needs { Effects } {
+priv fn given_of(post: str) -> Json needs { Effects } {
     let name = mock("posts/$post").text("0/name")
     mock("news").at("given").at(name)
 }
 
 /// This file is the video of that upload, to the last byte.
-pub fn is_as_posted(path: str, upload: str) needs { Effects } {
+priv fn is_as_posted(path: str, upload: str) needs { Effects } {
     let here = read(path)
-    let there = std.enc.base64_decode_vec(std.bytes.of_str(mock("posts/$upload?video=1").text("0/video")), .Standard) catch { _ => { wrong("the mock server has no video of $upload"); [] } }
+    let there = std.enc.base64_decode_vec(std.bytes.of_str(mock("posts/$upload?video=1").text("0/video")), .Standard) catch { std.Malformed { .. } => {
+        wrong("the mock server has no video of $upload")
+        []
+    } }
     if here != there { wrong("$path has ${here.len()} bytes and is not what was posted, which has ${there.len()}") }
 }
 /// Waits for the film and looks whether it is that.
-pub fn comes_as_posted(id: i64, upload: str) needs { Effects } { is_as_posted(ready(id, "").text("file/path"), upload) }
+priv fn comes_as_posted(id: i64, upload: str) needs { Effects } { is_as_posted(ready(id, "").text("file/path"), upload) }
 
 /// Uploads that were called bad. Whatever happens to servers, lines and disks is no fault of theirs.
-pub fn uploads_blamed() -> Vec<str> needs { Effects } { news_with("copy failed") }
+priv fn uploads_blamed() -> Vec<str> needs { Effects } { news_with("copy failed") }
 /// What people read about a film just now, or "".
-pub fn said_of_film(id: i64) -> str needs { Effects } { unit(id, "").said("said") }
+priv fn said_of_film(id: i64) -> str needs { Effects } { unit(id, "").said("said") }
 /// `assert` with `contains` would not show what it says instead.
-pub fn it_says(said: str, words: str) needs { Effects } { if !said.contains(words) { wrong("it should say \"$words\", and says \"$said\"") } }
-pub fn status_of_film(id: i64) -> str needs { Effects } { unit(id, "").text("status") }
-pub fn film_is_on_its_way(id: i64) needs { Effects } {
+priv fn assert_contains(said: str, words: str) needs { Effects } { if !said.contains(words) { wrong("it should say \"$words\", and says \"$said\"") } }
+priv fn status_of_film(id: i64) -> str needs { Effects } { unit(id, "").text("status") }
+priv fn film_is_on_its_way(id: i64) needs { Effects } {
     let u = unit(id, "")
     if !(u.text("status") is "fetching" | "ordered") { wrong("it should be on its way still: ${u.show("status | said")}\n${std.text.join(news(), "\n")}") }
 }
 
 /// Until it is so, moving the clock on by so much between one look and the next: for what is tried again only after a while.
-pub fn as_time_passes(much: str, what: str, secs: u64, look: () -> bool from { look }) needs { Effects } {
+priv fn as_time_passes(much: str, what: str, secs: u64, look: () -> bool from { look }) needs { Effects } {
     let end = tick() + secs * slowly() * 1000
     while !patiently({ => look() }) {
-        if tick() > end { wrong("not within $secs seconds, with $much in each: $what. The last that went wrong: ${TestEnv.noted("last trouble")}\n${downloads().encode()}\n${std.text.join(news(), "\n")}"); return }
+        if tick() > end {
+            wrong("not within $secs seconds, with $much in each: $what. The last that went wrong: ${TestEnv.noted("last trouble")}\n${downloads().encode()}\n${std.text.join(news(), "\n")}")
+            return
+        }
         advance_clock(much)
         rest(1000)
     }
 }
 /// What goes wrong in it counts for nothing.
-pub fn patiently<T>(look: () -> T from { look }) -> T needs { Effects } {
+priv fn patiently<T>(look: () -> T from { look }) -> T needs { Effects } {
     let was = TestEnv.noted("patient")
     TestEnv.note("patient", "yes")
     TestEnv.note("last trouble", "")

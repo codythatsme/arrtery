@@ -3,12 +3,12 @@
 namespace app
 
 /// Ten syllables out of seventy each: sixty bits, and something a person can type on a phone.
-const SOUNDS: (str, str) = ("bdfgklmnprstvz", "aeiou")
-fn made_up() -> str needs { std.sys.Random } fails { ApiError } {
+priv const SOUNDS: (str, str) = ("bdfgklmnprstvz", "aeiou")
+priv fn made_up() -> str needs { std.sys.Random } fails { ApiError } {
     let out = ""
     let (hard, soft) = (std.bytes.of_str(SOUNDS.0), std.bytes.of_str(SOUNDS.1))
     let dice = random_bytes(80)?
-    let (n, at) = (0u64, 0u64)
+    let (n, at): (u64, u64) = (0, 0)
     while n < 10 && at + 1 < dice.len() {
         // Numbers that do not divide evenly would make some letters likelier than others.
         let (a, b) = (dice[at].to_u64(), dice[at + 1].to_u64())
@@ -22,28 +22,28 @@ fn made_up() -> str needs { std.sys.Random } fails { ApiError } {
     out
 }
 
-fn reset_owner(home: str, password: str, end_keys: bool, cost: HashCost) -> str needs { std.sys.Host, native.C } fails { StartupError } {
+priv fn reset_owner(home: str, password: str, end_keys: bool, cost: HashCost) -> str needs { crypto.Crypto, std.sys.Host, native.C } fails { StartupError } {
     its_folder(home)?
     try {
         provide { native.Db.Open("$home/arrtery.db", .{ readers: 1 }) } {
             match store.state(store.schema())? {
                 .Current => {}
-                .Older { .. } => fail StartupError { said: "The database is from version ${store.used_by()}. Start arrtery once to upgrade it." }
+                .Older => fail StartupError { said: "The database is from version ${store.used_by()}. Start arrtery once to upgrade it." }
                 .Newer { by } => fail StartupError { said: is_newer_said("$home/arrtery.db", by) }
                 .Empty | .Foreign => fail StartupError { said: "$home/arrtery.db is not a database arrtery can use." }
             }
             let .Some(owner) = store.owner()? else { fail StartupError { said: "No owner yet. Start arrtery and open it in a browser within an hour." } }
             let why = weak(password, owner.name)
             if why != "" { fail StartupError { said: why } }
-            store.set_password(hash_password(password, random_bytes(16)?, cost))?
+            store.set_password(hash_password(password, random_bytes(16)?, cost)?)?
             let _ = store.end_other_sessions(0)?
             let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
             store.tell([core.News { at: now, what: .Trouble, said: "Your password was reset on the server" }])?
             let keys = store.keys()?
             if end_keys { for k in keys { let _ = store.drop_key(k.id)? } }
-            say("User name: ${owner.name}")
-            say("All browsers are signed out.")
-            if !keys.is_empty() { say(if end_keys { "All API keys are revoked." } else { "API keys still work: ${std.text.join(keys.map({ k => k.name.clone() }), ", ")}. Revoke them with --end-keys." }) }
+            say("User name: ${owner.name}")?
+            say("All browsers are signed out.")?
+            if !keys.is_empty() { say(if end_keys { "All API keys are revoked." } else { "API keys still work: ${std.text.join(keys.map({ k => k.name.clone() }), ", ")}. Revoke them with --end-keys." })? }
             owner.name.clone()
         }
     } catch {

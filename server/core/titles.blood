@@ -2,57 +2,57 @@
 namespace core
 
 pub struct Title {
-    id: TitleId
-    name: arrtery.Name
-    about: str = ""
-    poster: str = ""
-    language: str = ""                    // the one it was made in, as "en"
-    country: str = ""
-    minutes: u32 = 0                      // of a film, or a usual episode. 0: nobody says
-    ended: bool = false                   // no more episodes are expected
-    drawn: bool = false                   // animated. Such shows are often counted in several ways
-    aliases: Vec<arrtery.Alias> = []
-    namesake: bool = false                // another real title goes by this name, so the name alone settles nothing
-    lists: u32 = 1                        // how many lists that count its episodes were laid side by side
-    goes_by: str = ""                     // the one of them that its videos go by. "": the one in charge
-    telling: u64 = 0                      // so many videos here say by their numbers which way of counting is meant
-    strange: Vec<Number> = []             // numbers one of them gives to something that is none of the units
-    home: Option<arrtery.Place> = .None   // the folder its files go in. It is kept, so a new name moves nothing
-    choice: Option<Choice> = .None        // only when the owner chose for this title alone
-    allowed: Vec<str> = []              // a strict set of resolutions, empty for the usual fallbacks
-    hold: str = ""
-    selected: bool = false              // only individually confirmed units can be ordered
-    added: u64 = 0
+    pub id: TitleId
+    pub name: arrtery.Name
+    pub about: str = ""
+    pub poster: str = ""
+    pub language: str = ""                    // the one it was made in, as "en"
+    pub country: str = ""
+    pub minutes: u32 = 0                      // of a film, or a usual episode. 0: nobody says
+    pub ended: bool = false                   // no more episodes are expected
+    pub drawn: bool = false                   // animated. Such shows are often counted in several ways
+    pub aliases: Vec<arrtery.Alias> = []
+    pub namesake: bool = false                // another real title goes by this name, so the name alone settles nothing
+    pub lists: u32 = 1                        // how many lists that count its episodes were laid side by side
+    pub goes_by: str = ""                     // the one of them that its videos go by. "": the one in charge
+    pub telling: u64 = 0                      // so many videos here say by their numbers which way of counting is meant
+    pub strange: Vec<Number> = []             // numbers one of them gives to something that is none of the units
+    pub home: Option<arrtery.Place> = .None   // the folder its files go in. It is kept, so a new name moves nothing
+    pub choice: Option<Choice> = .None        // only when the owner chose for this title alone
+    pub allowed: Vec<str> = []              // a strict set of resolutions, empty for the usual fallbacks
+    pub hold: str = ""
+    pub selected: bool = false              // only individually confirmed units can be ordered
+    pub added: u64 = 0
 }
 
 /// The smallest thing a person can watch. Its id never changes, however sources come to count it.
 pub struct Unit {
-    id: UnitId
-    title: TitleId
-    numbers: Vec<Number> = []             // none for a film
-    listed: Option<Number> = .None        // the one it has in the list that its show goes by, whatever it is called here
-    listed_name: str = ""                 // and its name there. "": the same as here
-    name: str = ""
-    out: Out = .Unknown
-    day: str = ""                         // the date on the wall where it was shown, as "2026-12-24". Names go by it
-    minutes: u32 = 0                      // 0: as long as its title says
-    let_go: Option<u64> = .None           // when the owner gave it up. Only somebody asking later brings it back
-    excluded: bool = false
-    unlisted: bool = false                // no list has it, and all that is known of it is what its file says. Never looked for
+    pub id: UnitId
+    pub title: TitleId
+    pub numbers: Vec<Number> = []             // none for a film
+    pub listed: Option<Number> = .None        // the one it has in the list that its show goes by, whatever it is called here
+    pub listed_name: str = ""                 // and its name there. "": the same as here
+    pub name: str = ""
+    pub out: Out = .Unknown
+    pub day: str = ""                         // the date on the wall where it was shown, as "2026-12-24". Names go by it
+    pub minutes: u32 = 0                      // 0: as long as its title says
+    pub let_go: Option<u64> = .None           // when the owner gave it up. Only somebody asking later brings it back
+    pub excluded: bool = false
+    pub unlisted: bool = false                // no list has it, and all that is known of it is what its file says. Never looked for
 }
 
 /// Ways of counting a show's episodes. `Aired` is the one people see and files are named by: see `numbers_here`. `Other` is how a
 /// list cuts it into seasons that says something else, and `Running` how that one counts from the first episode on.
 @derive(Eq, Show) pub enum Numbering { Aired, Absolute, Scene, Other { name: str }, Running { name: str } }
 /// Season 0 holds the specials. Running and absolute numbers have no season, so it is 0 there too and means nothing.
-@derive(Eq, Show) pub struct Number { by: Numbering, season: u32, episode: u32 }
+@derive(Eq, Show) pub struct Number { pub by: Numbering, pub season: u32, pub episode: u32 }
 
 /// When a unit can first be watched.
 @derive(Copy, Eq, Show) pub enum Out { Unknown, Day { day: i64 }, At { secs: u64 } }
 
-const DAY: u64 = 86_400
-const HOUR: u64 = 3_600
-const MINUTE: u64 = 60
+priv const DAY: u64 = 86_400
+priv const HOUR: u64 = 3_600
+priv const MINUTE: u64 = 60
 
 /// "2026-12-24", or a moment such as "2026-12-24T20:00:00-05:00". Anything else is unknown.
 pub fn Out.from_text(s: str) -> Out {
@@ -65,7 +65,7 @@ pub fn Out.from_text(s: str) -> Out {
     .At { secs }
 }
 /// Midnight UTC at the start of a day. Days before 1970 all count as 1970, which is long enough ago for every use here.
-fn seconds_at(day: i64) -> u64 {
+priv fn seconds_at(day: i64) -> u64 {
     if day <= 0 { 0 } else { std.num.min(day, std.time.CIVIL_MAX_DAY).to_u64() * DAY }
 }
 
@@ -88,15 +88,15 @@ pub fn out_at(t: Title, u: Unit) -> Option<u64> {
 /// The earliest moment a real copy could exist. A day begins fourteen hours early in the farthest east.
 pub fn real_from(u: Unit) -> u64 {
     match u.out {
-        .At { secs } => secs - std.num.min(secs, DAY)
+        .At { secs } => secs.saturating_sub(DAY)
         .Day { day } => {
             let s = seconds_at(day)
-            s - std.num.min(s, DAY)
+            s.saturating_sub(DAY)
         }
         .Unknown => 0
     }
 }
-fn year_begins(year: u32) -> u64 {
+priv fn year_begins(year: u32) -> u64 {
     if year < 1970 || year > 9999 { return 0 }
     seconds_at(std.time.days_from_civil(std.time.Date { year: year.to_i32(), month: 1, day: 1 }))
 }
@@ -115,7 +115,7 @@ pub fn Out.said(o: Out) -> str {
 }
 
 /// The same as a sentence.
-fn Out.when(o: Out) -> str {
+pub fn Out.when(o: Out) -> str {
     let day = o.said()
     if day == "" { "No release date" } else { "Out on $day" }
 }
@@ -139,7 +139,7 @@ pub fn Unit.label(u: Unit) -> str {
     if u.number(.Absolute) is .Some(n) { return "E${two(n.episode)}" }
     ""
 }
-fn two(n: u32) -> str {
+priv fn two(n: u32) -> str {
     if n < 10 { "0$n" } else { "$n" }
 }
 /// "The Long Quiet (2019)", which tells it from another one of the name.

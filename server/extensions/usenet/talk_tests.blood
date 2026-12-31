@@ -1,7 +1,7 @@
 namespace usenet
 
-fn somebody() -> Server { Server { address: "news.example", port: 563, secret: true, name: "rowan", password: "sesame", connections: 8, reserve: false, allowance: .None } }
-fn no(code: u64, said: str) -> Barrier { barrier_for(Reply { code, said: said.clone() }, somebody()) }
+priv fn somebody() -> Server { Server { address: "news.example", port: 563, secret: true, name: "rowan", password: "sesame", connections: 8, reserve: false, allowance: .None } }
+priv fn no(code: u64, said: str) -> Barrier { barrier_for(Reply { code, said: said.clone() }, somebody()) }
 
 test "an answer begins with three digits, or it is none" {
     assert read_reply(b"200 hello\r") == .Some(Reply { code: 200, said: "hello" }) && read_reply(b"281") == .Some(Reply { code: 281, said: "" })
@@ -54,8 +54,8 @@ test "whoever says no is left alone for longer each time, and a wrong password l
     assert b.problem(7) == arrtery.Problem { cause: .Login, said: b.said.clone() } && no(502, "expired").problem(7).until == 7
 }
 
-fn told(text: str) -> arrtery.CannedStep { .Says { bytes: std.bytes.of_str(text) } }
-fn signing_in(turns: Vec<arrtery.CannedStep>) -> str {
+priv fn told(text: str) -> arrtery.CannedStep { .Says { bytes: std.bytes.of_str(text) } }
+priv fn signing_in(turns: Vec<arrtery.CannedStep>) -> str {
     provide { std.sys.Clock.Test, arrtery.Tcp.Canned([arrtery.CannedConnection { host: "news.example", turns: turns.clone() }]) } {
         match (try dial(somebody(), 9_000, false)) {
             .Ok(c) => {
@@ -80,7 +80,7 @@ test "signing in, and all that may come in between" {
 
 /// A connection that has fetched something already, and what comes of it when there is more to fetch. `after`: what the server
 /// said or did meanwhile.
-fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, after: Vec<arrtery.CannedStep>) -> str needs { std.sys.Clock } {
+priv fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, after: Vec<arrtery.CannedStep>) -> str needs { std.sys.Clock } {
     let turns: Vec<arrtery.CannedStep> = [told("200 hello\r\n"), .Hears { bytes: b"AUTHINFO USER rowan\r\n" }, told("281 welcome\r\n")]
     turns.append_cloned(after)
     let (bell, pen) = (hang_bell(8), hang_bell(8))
@@ -104,7 +104,10 @@ test "somebody who says no and then hangs up did not mean the one article" {
     provide { std.sys.Clock.Test } {
         let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         // Something came from there before, so that it could be found out by asking for it again.
-        board.with { mut b => { b.jobs.push(job_of("a", 1, [("a.rar", 1)], 1)); b.desks[0].good = .Some(("b.rar.1@x", 1_000)) } }
+        board.with { mut b => {
+            b.jobs.push(job_of("a", 1, [("a.rar", 1)], 1))
+            b.desks[0].good = .Some(("b.rar.1@x", 1_000))
+        } }
         let said = going_on(board, disk, [.Hears { bytes: b"BODY <a.rar.1@x>\r\n" }, told("502 Your block is used up\r\n"), .HangsUp])
         let (why, back): (Option<Why>, bool) = board.with { mut b => (if b.desks[0].barrier is .Some(x) { .Some(x.why) } else { .None }, if b.jobs[0].post is .Some(p) { p.out == 0 } else { false }) }
         std.sync.Shared.release_mutex(move disk)

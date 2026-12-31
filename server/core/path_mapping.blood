@@ -7,26 +7,26 @@ namespace core
 
 /// What was counted so far. `ours`: the videos we have seen, each as its root and the path below it.
 pub struct PathMappingCounts {
-    seen: u64 = 0                         // files there
-    fitting: u64 = 0                      // those of them that are ours, whatever they begin with
-    films: str = ""                       // the folder there that all films are in, and the one with all episodes
-    shows: str = ""
-    priv ours: Set<str>
+    pub seen: u64 = 0                         // files there
+    pub fitting: u64 = 0                      // those of them that are ours, whatever they begin with
+    pub films: str = ""                       // the folder there that all films are in, and the one with all episodes
+    pub shows: str = ""
+    priv ours: std.BTreeSet<str>
     priv roots: Vec<str>
     priv starts: Vec<Start> = []
-    priv strange: Map<str, u64>           // files that are not ours, by each folder around them there
+    priv strange: std.BTreeMap<str, u64>           // files that are not ours, by each folder around them there
 }
 /// Files there that are ours when `at` is what they call this root.
-struct Start { root: str, at: str, files: u64 = 0, titles: Set<str> }
+pub struct Start { pub root: str, pub at: str, pub files: u64 = 0, pub titles: std.BTreeSet<str> }
 
-@derive(Eq, Show) pub enum PathMapping {
+@derive(Eq, Show) priv enum PathMapping {
     Is { at: str }                        // that is what they call it
     Several { at: Vec<str> }              // they have the same files in several places
     Unclear                               // too few of them fit, or none
 }
 
 pub fn path_mapping_of(ours: Vec<arrtery.Place>) -> PathMappingCounts {
-    let b = PathMappingCounts { ours: Set.new(), roots: [], strange: Map.new() }
+    let b = PathMappingCounts { ours: std.BTreeSet.new(), roots: [], strange: std.BTreeMap.new() }
     for p in ours {
         if !b.roots.contains(p.root) { b.roots.push(p.root.clone()) }
         let _ = b.ours.insert("${p.root}/${nfc(p.path)}")
@@ -56,15 +56,18 @@ pub fn PathMappingCounts.saw(mut b: PathMappingCounts, path: str, kind: arrtery.
         }
         if found { break }
     }
-    if found { b.fitting += 1; return }
+    if found {
+        b.fitting += 1
+        return
+    }
     for i in 1..parts.len() {
         let at = std.text.join(parts.slice(0, i), mark)
         if at != "" { b.strange.insert(at.clone(), (b.strange.get_cloned(at) ?? 0) + 1) }
     }
 }
-fn PathMappingCounts.fits(mut b: PathMappingCounts, root: str, at: str, rest: str) -> () {
+pub fn PathMappingCounts.fits(mut b: PathMappingCounts, root: str, at: str, rest: str) -> () {
     let i = b.starts.find_index({ s => s.root == root && s.at == at }) ?? {
-        b.starts.push(Start { root: root.clone(), at: at.clone(), titles: Set.new() })
+        b.starts.push(Start { root: root.clone(), at: at.clone(), titles: std.BTreeSet.new() })
         b.starts.len() - 1
     }
     b.starts[i].files += 1
@@ -72,7 +75,7 @@ fn PathMappingCounts.fits(mut b: PathMappingCounts, root: str, at: str, rest: st
     let _ = b.starts[i].titles.insert(if home == "" { rest.clone() } else { home })
 }
 /// All folders that two paths begin with alike.
-fn shared_start(a: str, b: str, mark: str) -> str {
+priv fn shared_start(a: str, b: str, mark: str) -> str {
     let (x, y) = (a.split(mark), b.split(mark))
     let n: u64 = 0
     while n < x.len() && n < y.len() && x[n] == y[n] { n += 1 }
@@ -80,8 +83,8 @@ fn shared_start(a: str, b: str, mark: str) -> str {
 }
 
 /// Many files of different titles have to begin alike: two libraries may both have one film in a folder of the same name.
-const ENOUGH_FILES: u64 = 5
-const ENOUGH_TITLES: u64 = 3
+priv const ENOUGH_FILES: u64 = 5
+priv const ENOUGH_TITLES: u64 = 3
 /// What they call this root, when that is plain: nothing speaks for another place, or next to nothing, and most of what they have there
 /// is ours. Somebody else's library may have a film or three under the very names that ours has.
 pub fn PathMappingCounts.of(b: PathMappingCounts, root: str) -> PathMapping {
@@ -106,7 +109,7 @@ pub fn PathMappingCounts.are_few(b: PathMappingCounts) -> bool { b.seen < MANY }
 
 /// What to say when a media server has many files and none of them is in our folders by any name. "": there is nothing to say. `named`:
 /// what our roots are called there as far as anybody knows, by their ids, and whether somebody typed that in.
-pub struct Naming { root: str, called: str, typed: bool }
+pub struct Naming { pub root: str, pub called: str, pub typed: bool }
 pub fn PathMappingCounts.lost(b: PathMappingCounts, server: str, ours: Vec<Naming>) -> str {
     if b.are_few() { return "" }
     for n in ours {
@@ -123,5 +126,5 @@ pub fn PathMappingCounts.lost(b: PathMappingCounts, server: str, ours: Vec<Namin
     let places = if there.is_empty() { "" } else { ": ${std.text.join(there, ", ")}" }
     "$server uses other folder names$places. Enter them here."
 }
-const MANY: u64 = 20
-fn places_named(all: Vec<str>) -> str { if all.len() < 2 { std.text.join(all, "") } else { "${std.text.join(all.slice(0, all.len() - 1), ", ")} and ${all[all.len() - 1]}" } }
+priv const MANY: u64 = 20
+priv fn places_named(all: Vec<str>) -> str { if all.len() < 2 { std.text.join(all, "") } else { "${std.text.join(all.slice(0, all.len() - 1), ", ")} and ${all[all.len() - 1]}" } }

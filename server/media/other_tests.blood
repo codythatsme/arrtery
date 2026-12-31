@@ -2,7 +2,7 @@
 /// Only where that program, ffmpeg, is there already.
 namespace media
 
-layer Bytes.In(path: str): Bytes needs { std.sys.Fs } {
+pub layer Bytes.In(path: str): Bytes needs { std.sys.Fs } {
     fn size() -> u64 fails { Unread } { std.sys.Fs.stat(path)?.len catch { std.sys.IoError { kind, .. } => fail Unread { said: "$kind" } } }
     fn piece(at: u64, n: u64) -> Vec<u8> fails { Unread } {
         let b = std.bytes.Bytes.new()
@@ -15,10 +15,10 @@ layer Bytes.In(path: str): Bytes needs { std.sys.Fs } {
     }
 }
 
-const CHAPTERS_OF_IT: str = ";FFMETADATA1\ntitle=Salt and Satellites\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=The boat\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Credits\n"
+priv const CHAPTERS_OF_IT: str = ";FFMETADATA1\ntitle=Salt and Satellites\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=The boat\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Credits\n"
 /// Two seconds of a test picture, two voices and two lots of words.
-const INPUTS: str = "-hide_banner -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=24000/1001:duration=2 -f lavfi -i sine=duration=2 -i w.srt -i m.txt -map 0:v -map 1:a -map 1:a -metadata:s:a:0 language=eng -metadata:s:a:1 language=dut -map_metadata 3 -ac 2 -preset ultrafast -pix_fmt yuv420p"
-const WORDS: str = "-map 2 -map 2 -metadata:s:s:0 language=eng -metadata:s:s:1 language=nld -disposition:s:0 forced -disposition:s:1 hearing_impaired"
+priv const INPUTS: str = "-hide_banner -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=24000/1001:duration=2 -f lavfi -i sine=duration=2 -i w.srt -i m.txt -map 0:v -map 1:a -map 1:a -metadata:s:a:0 language=eng -metadata:s:a:1 language=dut -map_metadata 3 -ac 2 -preset ultrafast -pix_fmt yuv420p"
+priv const WORDS: str = "-map 2 -map 2 -metadata:s:s:0 language=eng -metadata:s:s:1 language=nld -disposition:s:0 forced -disposition:s:1 hearing_impaired"
 
 test "files that another program wrote are read as it meant them" {
     provide { std.sys.Host } {
@@ -60,7 +60,7 @@ test "files that another program wrote are read as it meant them" {
             assert v.width == 640 && v.height == 360 && v.asked <= 4 && v.missing == 0
             assert v.length_ms > 1_800 && v.length_ms < 2_600 && v.rate == if name == "h.mpg" { 25_000 } else { 23_976 }
             assert v.sounds.len() == 2 && v.codec == match name { "d.mov" | "f.ts" => "hevc", "e.avi" => "mpeg4", "h.mpg" => "mpeg2", "i.webm" => "vp9", _ => "h264" }
-            assert v.light == match name { "d.mov" => Light.Hlg, "f.ts" => .Hdr10, _ => .Plain }
+            assert v.light == match name { "d.mov" => .Hlg, "f.ts" => .Hdr10, _ => .Plain }
             if name != "e.avi" && name != "h.mpg" { assert v.sounds.map({ s => s.language.clone() }) == ["en", "nl"] }
             if name is "a.mkv" | "b.mp4" | "c.mp4" {
                 assert v.captions.map({ c => c.language.clone() }) == ["en", "nl"] && v.captions[0].forced && !v.captions[1].forced && v.title == "Salt and Satellites"

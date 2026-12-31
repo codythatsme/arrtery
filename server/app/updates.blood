@@ -4,31 +4,31 @@ namespace app
 
 /// Where arrtery is made, and where its releases are. install.sh and docs/install.md name the same place, and
 /// `./dev check` holds them to it.
-pub const MADE_AT: str = "codythatsme/arrtery"
+priv const MADE_AT: str = "codythatsme/arrtery"
 /// Whoever makes a release signs its checksums, and this is the public half of that key: 64 hexadecimal digits. Where it is empty
 /// nobody signs, and a release is as safe as the account at GitHub that it comes from. docs/releasing.md has how to make one.
-const RELEASE_KEY: str = ""
-const NEWEST: str = "https://api.github.com/repos/$MADE_AT/releases/latest"
-const LOOK_EVERY_S: u64 = 86_400
+priv const RELEASE_KEY: str = ""
+priv const NEWEST: str = "https://api.github.com/repos/$MADE_AT/releases/latest"
+priv const LOOK_EVERY_S: u64 = 86_400
 /// After an answer that was none.
-const LOOK_AGAIN_S: u64 = 4 * 3_600
+priv const LOOK_AGAIN_S: u64 = 4 * 3_600
 
-const UPDATES: u32 = 43
-const TELL_UPDATES: u32 = 44
-const UPDATE: u32 = 84         // all numbers of the quick ones are taken
+priv const UPDATES: u32 = 43
+priv const TELL_UPDATES: u32 = 44
+priv const UPDATE: u32 = 84         // all numbers of the quick ones are taken
 
 /// `newest` is there only when it is newer than this one. `can_update`: `POST` installs it. Otherwise `how` is what to do on the
 /// machine arrtery runs on. `failed` is there when the last attempt to install `newest` was in vain.
-@derive(std.Json, Eq, Show) struct UpdatesSaid { tell: bool, version: str, newest: Option<NewestSaid>, looked: Option<u64>, problem: Option<ProblemSaid>, can_update: bool, how: str, progress: Option<ProgressSaid>, failed: Option<FailedSaid> }
-@derive(std.Json, Eq, Show) struct NewestSaid { version: str, link: str, at: Option<u64> }
+@derive(std.Json, Eq, Show) priv struct UpdatesSaid { priv tell: bool, priv version: str, priv newest: Option<NewestSaid>, priv looked: Option<u64>, priv problem: Option<ProblemSaid>, priv can_update: bool, priv how: str, priv progress: Option<ProgressSaid>, priv failed: Option<FailedSaid> }
+@derive(std.Json, Eq, Show) priv struct NewestSaid { priv version: str, priv link: str, priv at: Option<u64> }
 /// `step` is "downloading" with `percent`, "checking", "waiting" for so many `files` that are being moved, or "restarting".
-@derive(std.Json, Eq, Show) struct ProgressSaid { step: str, percent: Option<u64>, files: Option<u64> }
-@derive(std.Json, Eq, Show) struct FailedSaid { said: str, at: u64 }
-@derive(Copy, std.Json) struct UpdatesTyped { tell: bool }
-@derive(std.Json) struct UpdateTyped { version: str }
+@derive(std.Json, Eq, Show) priv struct ProgressSaid { priv step: str, priv percent: Option<u64>, priv files: Option<u64> }
+@derive(std.Json, Eq, Show) priv struct FailedSaid { priv said: str, priv at: u64 }
+@derive(Copy, std.Json) priv struct UpdatesTyped { priv tell: bool }
+@derive(std.Json) priv struct UpdateTyped { priv version: str }
 
-fn updates(here: ServerContext) -> http.Response needs { native.Db, UpdateJob } fails { native.DbError } { answer(updates_said(store.updates()?, here.installation is .Some(_), here.how_to_update, UpdateJob.progress())) }
-fn updates_said(u: store.Updates, can_update: bool, how: str, progress: Option<UpdateProgress>) -> UpdatesSaid {
+priv fn updates(here: ServerContext) -> http.Response needs { native.Db, UpdateJob } fails { native.DbError } { answer(updates_said(store.updates()?, here.installation is .Some(_), here.how_to_update, UpdateJob.progress())) }
+priv fn updates_said(u: store.Updates, can_update: bool, how: str, progress: Option<UpdateProgress>) -> UpdatesSaid {
     let newer = is_newer(u.newest, VERSION)
     UpdatesSaid {
         tell: u.tell, version: VERSION, looked: if u.looked == 0 { .None } else { .Some(u.looked) }, can_update, how: how.clone(), progress: if progress is .Some(p) { .Some(progress_said(p)) } else { .None }
@@ -37,7 +37,7 @@ fn updates_said(u: store.Updates, can_update: bool, how: str, progress: Option<U
         failed: if newer && u.failed == u.newest { .Some(FailedSaid { said: u.failed_said.clone(), at: u.failed_at }) } else { .None }
     }
 }
-fn progress_said(p: UpdateProgress) -> ProgressSaid {
+priv fn progress_said(p: UpdateProgress) -> ProgressSaid {
     match p.step {
         .Downloading => ProgressSaid { step: "downloading", percent: .Some(p.percent), files: .None }
         .Checking => ProgressSaid { step: "checking", percent: .None, files: .None }
@@ -45,14 +45,14 @@ fn progress_said(p: UpdateProgress) -> ProgressSaid {
         .Restarting => ProgressSaid { step: "restarting", percent: .None, files: .None }
     }
 }
-fn set_updates(req: http.Request, here: ServerContext) -> http.Response needs { native.Db, UpdateJob, TaskSignals, ChangeFeed } fails { native.DbError, ApiError } {
+priv fn set_updates(req: http.Request, here: ServerContext) -> http.Response needs { native.Db, UpdateJob, TaskSignals, ChangeFeed } fails { native.DbError, ApiError } {
     store.tell_of_updates(body_of<UpdatesTyped>(req)?.tell)?
     TaskSignals.wake(UPKEEP)
     ChangeFeed.changed(["updates"])
     updates(here)?
 }
 /// The owner asks for the version that is shown to them. Another program with a key cannot: it would be a way to run something here.
-fn begin_update(req: http.Request, caller: Option<Caller>, here: ServerContext) -> http.Response needs { native.Db, UpdateJob, TaskSignals, ChangeFeed } fails { native.DbError, ApiError } {
+priv fn begin_update(req: http.Request, caller: Option<Caller>, here: ServerContext) -> http.Response needs { native.Db, UpdateJob, TaskSignals, ChangeFeed } fails { native.DbError, ApiError } {
     if !(caller is .Some(c) && c.session.is_some()) { fail ApiError { status: 403, code: "not_with_a_key", said: "API keys cannot update arrtery" } }
     let version = body_of<UpdateTyped>(req)?.version
     if here.installation is .None { fail ApiError { status: 409, code: "not_here", said: here.how_to_update.clone() } }
@@ -68,28 +68,26 @@ fn begin_update(req: http.Request, caller: Option<Caller>, here: ServerContext) 
 }
 
 /// For where arrtery cannot update itself.
-fn how_to_update(env: std.sys.EnvMap) -> str { if is_container(env) { "docker compose pull, then docker compose up -d" } else { "Run the install command again on the server" } }
+priv fn how_to_update(env: std.sys.EnvMap) -> str { if is_container(env) { "docker compose pull, then docker compose up -d" } else { "Run the install command again on the server" } }
 
-fn updates_due(u: store.Updates, now: u64) -> bool {
+priv fn updates_due(u: store.Updates, now: u64) -> bool {
     if !u.tell { return false }
     u.looked == 0 || u.looked > now || now >= u.looked + (if u.problem == "" { LOOK_EVERY_S } else { LOOK_AGAIN_S })
 }
 
 /// "0.10.0" is newer than "0.9.1", and "v" in front says nothing. What is only a try-out is never newer.
-fn is_newer(there: str, here: str) -> bool {
-    let (.Some(a), .Some(b)) = (numbers_of(there), numbers_of(here)) else { return false }
-    for i in 0u64..3 { if a[i] != b[i] { return a[i] > b[i] } }
-    false
-}
-fn numbers_of(version: str) -> Option<[u64; 3]> {
-    let bits = (if version.starts_with("v") { arrtery.cut(version, 1, version.len()) } else { version.clone() }).split(".")
-    if bits.len() != 3 { return .None }
-    let out: [u64; 3] = [0, 0, 0]
-    for i in 0u64..3 { out[i] = number_from(bits[i]) ?? return .None }
-    .Some(out)
+priv fn is_newer(there: str, here: str) -> bool {
+    let (.Some(a), .Some(b)) = (stable_version(there), stable_version(here)) else { return false }
+    a.cmp_precedence(b) == .Greater
 }
 
-fn look_for_newest() needs { native.Db, arrtery.Web, Now, ChangeFeed } fails { native.DbError } {
+priv fn stable_version(version: str) -> Option<semver.Version> {
+    let tag = if version.starts_with("v") { arrtery.cut(version, 1, version.len()) } else { version.clone() }
+    let v = semver.Version.parse(tag) ?? return .None
+    if v.is_prerelease() || v.has_build() { .None } else { .Some(v) }
+}
+
+priv fn look_for_newest() needs { native.Db, arrtery.Web, Now, ChangeFeed } fails { native.DbError } {
     let now = Now.seconds()
     let was = store.updates()?
     try {
@@ -100,7 +98,7 @@ fn look_for_newest() needs { native.Db, arrtery.Web, Now, ChangeFeed } fails { n
                 let r = doc.root()
                 let (tag, link) = (arrtery.text(r, "tag_name"), arrtery.text(r, "html_url"))
                 // It is shown to be pressed, so it leads to where arrtery is made and nowhere else.
-                if numbers_of(tag) is .None || !link.starts_with("https://github.com/$MADE_AT/") { fail arrtery.Problem { cause: .Unclear, said: "Invalid release information from GitHub. Check for updates again later." } }
+                if stable_version(tag) is .None || !link.starts_with("https://github.com/$MADE_AT/") { fail arrtery.Problem { cause: .Unclear, said: "Invalid release information from GitHub. Check for updates again later." } }
                 let out = (std.time.parse_rfc3339(arrtery.text(r, "published_at")) ?? std.time.Timestamp { ns: 0 }).ns / 1_000_000_000
                 store.heard_of(if tag.starts_with("v") { arrtery.cut(tag, 1, tag.len()) } else { tag }, link, std.num.max(out, 0).to_u64(), now)?
             }

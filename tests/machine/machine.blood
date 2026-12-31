@@ -5,35 +5,41 @@
 namespace tests
 
 /// Every test in here begins with this.
-fn on_a_machine_of_its_own() needs { Effects } {
+priv fn on_a_machine_of_its_own() needs { Effects } {
     if std.sys.Env.var("ARRTERY_MACHINE") is .Some("1") && exists("/proc/self/status") { return }
     give_up("This needs a Linux machine of its own, and ARRTERY_MACHINE=1 to say that this is one.")
 }
 /// What ./dev build made, as people unpack it.
-fn unpacked() -> str needs { Effects } {
+priv fn unpacked() -> str needs { Effects } {
     let at = "${root()}/out/arrtery-${our_version()}-linux-${if processor() == "aarch64" { "arm64" } else { processor() }}"
     if !exists("$at/arrtery") { give_up("There is no $at. ./dev build packs it.") }
     at
 }
-fn processor() -> str needs { Effects } { run_well(program(["uname", "-m"], [])).trim() }
+priv fn processor() -> str needs { Effects } { expect_success(program(["uname", "-m"], [])).trim() }
 
 /// A program that has to end well, within five minutes. Answers what it said on both outputs.
-fn must(words: [str]) -> str needs { Effects } {
+priv fn must(words: [str]) -> str needs { Effects } {
     let r = may(words)
     if r.code != 0 { wrong("${std.text.join(words.to_vec(), " ")} ended with ${r.code}:\n${r.said()}") }
     r.said()
 }
 /// One that may end as it likes.
-fn may(words: [str]) -> Ran needs { Effects } { run_for(300, program(words, [])) }
+priv fn may(words: [str]) -> Ran needs { Effects } { run_for(300, program(words, [])) }
 
 /// A question to an address that is not this machine's own, or that wants https. `more` is for curl.
-fn ask_by_curl(address: str, method: str, path: str, body: str, more: [str]) -> Answer needs { Effects } {
+priv fn ask_by_curl(address: str, method: str, path: str, body: str, more: [str]) -> Answer needs { Effects } {
     let words: Vec<str> = ["curl", "-sS", "-i", "--max-time", "20", "-X", method.clone(), "-H", "X-Arrtery: 1", "-H", "Content-Type: application/json", "-H", "Cookie: ${TestEnv.noted("cookie of $address")}"]
     for w in more { words.push(w.clone()) }
-    if body != "" { words.push("--data-binary"); words.push(json(body).encode()) }
+    if body != "" {
+        words.push("--data-binary")
+        words.push(json(body).encode())
+    }
     words.push("$address$path")
     let r = run(program(words, []))
-    if r.code != 0 { wrong("$method $address$path: ${r.err}"); return Answer { status: 0, headers: [], body: std.bytes.of_str("null") } }
+    if r.code != 0 {
+        wrong("$method $address$path: ${r.err}")
+        return Answer { status: 0, headers: [], body: std.bytes.of_str("null") }
+    }
     let at = r.out.find("\r\n\r\n") ?? r.out.len()
     let headers: Vec<(str, str)> = []
     for line in r.out[0..at].lines() {

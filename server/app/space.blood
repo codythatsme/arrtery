@@ -4,14 +4,14 @@ namespace app
 
 /// For one kind of title: what `core.SearchContext.space` wants to know. `.None`: its disk was not seen yet or is away, and
 /// then nothing should be ordered for it anyway.
-pub fn space_for(kind: arrtery.Kind) -> Option<core.Space> needs { native.Db, Roots } fails { native.DbError } {
+priv fn space_for(kind: arrtery.Kind) -> Option<core.Space> needs { native.Db, Roots } fails { native.DbError } {
     let .Some(r) = store.root(store.root_of(kind))? else { return .None }
     let .Some(s) = Roots.seen(r.id, r.path) else { return .None }
     if !s.there { return .None }
     .Some(space_on(s, kind)?)
 }
 /// What is on its way there has its place already, also what is for the other folder when that is on the same disk.
-fn space_on(s: RootContent, kind: arrtery.Kind) -> core.Space needs { native.Db, Roots } fails { native.DbError } {
+priv fn space_on(s: RootContent, kind: arrtery.Kind) -> core.Space needs { native.Db, Roots } fails { native.DbError } {
     let coming = store.promised(kind)?
     let other: arrtery.Kind = if kind == .Film { .Show } else { .Film }
     if store.root(store.root_of(other))? is .Some(r) && Roots.seen(r.id, r.path) is .Some(x) && x.there && x.disk == s.disk { coming = std.u64.saturating_add(coming, store.promised(other)?) }

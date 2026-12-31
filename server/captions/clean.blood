@@ -3,18 +3,18 @@ namespace captions
 
 /// Lines without marks that not every player understands. Slanted, bold and underlined words stay so, and each such mark
 /// is closed. `escaped`: signs are written as pages write them.
-fn tidy(text: str, escaped: bool) -> str {
+priv fn tidy(text: str, escaped: bool) -> str {
     let now = text.clone()
-    if escaped { for (code, sign) in SIGNS { now = now.replace(code, sign) } }
+    if escaped { now = html.decode_entities(now).replace("\u{A0}", " ") }
     // Taking one mark out can leave another where there was none: "<<b>i>".
-    for _ in 0..4u64 {
+    for _ in 0..4 {
         let next = tidy_once(now)
         if next == now { break }
         now = next
     }
     now
 }
-fn tidy_once(text: str) -> str {
+priv fn tidy_once(text: str) -> str {
     let marked = unmarked(text)
     let lines: Vec<str> = []
     for l in marked.split("\n") {
@@ -29,12 +29,11 @@ fn tidy_once(text: str) -> str {
     }
     balanced(std.text.join(lines, "\n"))
 }
-const SIGNS: [(str, str); 8] = [("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " "), ("&lrm;", "\u{200E}"), ("&rlm;", "\u{200F}"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
 
 /// Marks that only some players know, and that say nothing: colours, fonts, who speaks, where a line should stand.
-const DROPPED: [str; 14] = ["font", "span", "c", "v", "ruby", "rt", "lang", "s", "p", "div", "strong", "em", "html", "body"]
+priv const DROPPED: [str; 14] = ["font", "span", "c", "v", "ruby", "rt", "lang", "s", "p", "div", "strong", "em", "html", "body"]
 
-fn unmarked(text: str) -> str {
+priv fn unmarked(text: str) -> str {
     if !text.contains("<") && !text.contains("{") { return text.clone() }
     let out = ""
     let at: u64 = 0
@@ -65,7 +64,7 @@ fn unmarked(text: str) -> str {
     out
 }
 /// Every mark that is opened is closed, in the right download, and none is closed that was not opened.
-fn balanced(text: str) -> str {
+priv fn balanced(text: str) -> str {
     if !text.contains("<") { return text.clone() }
     let out = ""
     let open: Vec<str> = []
@@ -76,10 +75,17 @@ fn balanced(text: str) -> str {
         if next >= text.len() { break }
         let mark = ""
         for m in ["<i>", "</i>", "<b>", "</b>", "<u>", "</u>"] { if text.matches_at(next, m) { mark = m.clone() } }
-        if mark == "" { out.push("<"); at = next + 1; continue }
+        if mark == "" {
+            out.push("<")
+            at = next + 1
+            continue
+        }
         at = next + mark.len()
         if !mark.starts_with("</") {
-            if !open.contains(mark) { out.push(mark); open.push(mark) }
+            if !open.contains(mark) {
+                out.push(mark)
+                open.push(mark)
+            }
             continue
         }
         let its = mark.replace("/", "")
@@ -90,29 +96,32 @@ fn balanced(text: str) -> str {
             if o == its { break }
             again.push(o.clone())
         }
-        while again.try_pop() is .Some(o) { out.push(o); open.push(o) }
+        while again.try_pop() is .Some(o) {
+            out.push(o)
+            open.push(o)
+        }
     }
     while open.try_pop() is .Some(o) { out.push(o.replace("<", "</")) }
     // Opened and closed around nothing.
-    for _ in 0..3u64 { for m in ["i", "b", "u"] { out = out.replace("<$m></$m>", "") } }
+    for _ in 0..3 { for m in ["i", "b", "u"] { out = out.replace("<$m></$m>", "") } }
     out.trim()
 }
 
 // ---- advertisements
 
 /// What nobody in a film says. Each is the whole of an advertisement or the heart of one.
-const ADVERTS: [str; 17] = [
+priv const ADVERTS: [str; 17] = [
     "advertise your product", "your product or brand here", "become vip member", "become a vip member", "remove all ads", "to remove all ads", "support us and", "please rate this subtitle"
     "rate this subtitle at", "help other users to choose", "watch movies online", "watch online movies", "watch any video online", "download movies", "free codec pack", "casino online with", "use the free code"
 ]
 /// Words that turn a web address into an advertisement. By itself an address may be something that somebody reads aloud.
-const SELLS: [str; 22] = [
+priv const SELLS: [str; 22] = [
     "subtitle", "subtitles", "sub", "subs", "sync", "synced", "synchro", "corrected", "download", "downloaded", "torrents", "watch", "stream", "free", "visit", "join", "ripped", "encoded", "upload", "uploaded", "vip", "resync"
 ]
-const ENDS: [str; 18] = [".com", ".org", ".net", ".tv", ".to", ".me", ".info", ".cc", ".io", ".co", ".app", ".xyz", ".link", ".ly", ".us", ".eu", ".nl", ".ru"]
+priv const ENDS: [str; 18] = [".com", ".org", ".net", ".tv", ".to", ".me", ".info", ".cc", ".io", ".co", ".app", ".xyz", ".link", ".ly", ".us", ".eu", ".nl", ".ru"]
 
 /// Whether there is a web address in a line. "Mr.Come here" has none: behind the end comes the end of the word.
-fn has_address(low: str) -> bool {
+priv fn has_address(low: str) -> bool {
     for word in low.replace("\n", " ").split(" ") {
         let w = word.trim_matches("()[]{}.,;:!?\"'*<>/-~")
         if w.starts_with("www.") || w.contains("://") { return w.len() > 6 }
@@ -123,25 +132,34 @@ fn has_address(low: str) -> bool {
     }
     false
 }
-fn words_in(low: str) -> Vec<str> {
+priv fn words_in(low: str) -> Vec<str> {
     let out: Vec<str> = []
     let word = ""
     for c in "$low ".chars() {
-        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
-        if word != "" { out.push(word); word = "" }
+        if std.text.is_alphanumeric(c) {
+            std.text.push_scalar(mut word, c)
+            continue
+        }
+        if word != "" {
+            out.push(word)
+            word = ""
+        }
     }
     out
 }
 /// What is left of a cue without its advertisements. Empty: it was nothing else. Who made the subtitles may say so, but
 /// not for whom.
-fn without_adverts(text: str) -> str {
+priv fn without_adverts(text: str) -> str {
     let low = std.text.lower(text)
     for a in ADVERTS { if low.replace("\n", " ").contains(a) { return "" } }
     if !has_address(low) { return text.clone() }
     let sells = words_in(low).any({ w => SELLS.to_vec().contains(w) })
     let kept: Vec<str> = []
     for l in text.split("\n") {
-        if !has_address(std.text.lower(l)) { kept.push(l.clone()); continue }
+        if !has_address(std.text.lower(l)) {
+            kept.push(l.clone())
+            continue
+        }
         // An address by itself on a line, or with words around it that sell something.
         if !sells && words_in(l).len() > 5 { kept.push(l.clone()) }
     }
@@ -154,9 +172,15 @@ pub fn Sheet.clean(mut s: Sheet, host: str) {
     let mine = std.text.lower(host)
     let left: Vec<Cue> = []
     for c in s.cues {
-        if mine != "" && std.text.lower(c.text).contains(mine) { left.push(c.clone()); continue }
+        if mine != "" && std.text.lower(c.text).contains(mine) {
+            left.push(c.clone())
+            continue
+        }
         let text = without_adverts(c.text)
-        if text == "" && c.text != "" { s.adverts += 1; continue }
+        if text == "" && c.text != "" {
+            s.adverts += 1
+            continue
+        }
         // What is styled is written back as it was, so a line of it goes as a whole or not at all.
         left.push(Cue { text: if s.styled { c.text.clone() } else { text }, ..c.clone() })
     }
@@ -165,14 +189,14 @@ pub fn Sheet.clean(mut s: Sheet, host: str) {
 
 /// What is known of them once they are read.
 @derive(Eq, Show) pub struct Facts {
-    cues: u64                             // without those that advertise, whoever put them there
-    first_ms: u64 = 0
-    last_ms: u64 = 0                      // when the last of them ends
-    halves: bool = false                  // the times begin anew in the middle
-    adverts: u64 = 0
-    language: str = ""                    // as far as the words say. Empty: they do not
-    sure: bool = false
-    alone: bool = false                   // and it is not one of its near kin either
+    pub cues: u64                             // without those that advertise, whoever put them there
+    pub first_ms: u64 = 0
+    pub last_ms: u64 = 0                      // when the last of them ends
+    pub halves: bool = false                  // the times begin anew in the middle
+    pub adverts: u64 = 0
+    pub language: str = ""                    // as far as the words say. Empty: they do not
+    pub sure: bool = false
+    pub alone: bool = false                   // and it is not one of its near kin either
 }
 pub fn Sheet.facts(s: Sheet) -> Facts {
     let f = Facts { cues: 0, adverts: s.adverts }
@@ -182,7 +206,10 @@ pub fn Sheet.facts(s: Sheet) -> Facts {
         if f.cues == 0 { f.first_ms = c.from }
         f.cues += 1
         f.last_ms = std.num.max(f.last_ms, c.to)
-        if words.len() < ENOUGH_WORDS { words.push(c.text); words.push(" ") }
+        if words.len() < ENOUGH_WORDS {
+            words.push(c.text)
+            words.push(" ")
+        }
     }
     // Signs in ASS stand wherever their maker put them, and one line out of order says nothing.
     f.halves = s.form != .Ass && s.back * 5 > s.cues.len()
@@ -193,4 +220,4 @@ pub fn Sheet.facts(s: Sheet) -> Facts {
     f
 }
 /// So many bytes of words say as much about a language as all of them.
-const ENOUGH_WORDS: u64 = 60_000
+priv const ENOUGH_WORDS: u64 = 60_000

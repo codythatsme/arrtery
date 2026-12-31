@@ -1,7 +1,7 @@
 /// AVI: chunks with a length each, some of which hold others. Everything worth knowing stands before the first picture.
 namespace media
 
-fn look_avi(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
+priv fn look_avi(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
     let v = Video { wrap: .Avi }
     let head = w.take(0, 12)?
     let end = plus(8, le(head, 4, 4))
@@ -28,9 +28,9 @@ fn look_avi(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
     v
 }
 
-@derive(Eq, Show) struct Chunk { kind: str, list: str, body: u64, end: u64 }
+@derive(Eq, Show) priv struct Chunk { priv kind: str, priv list: str, priv body: u64, priv end: u64 }
 /// `f` answers false to stop.
-fn each_chunk<E>(mut w: Window, from: u64, to: u64, f: |mut Window, Chunk| -> bool from {} fails E) needs { Bytes } fails { Unread, E } {
+priv fn each_chunk<E>(mut w: Window, from: u64, to: u64, f: (mut Window, Chunk) -> bool from {} fails E) needs { Bytes } fails { Unread, E } {
     let at = from
     while plus(at, 8) <= to {
         let b = w.take(at, 12)?
@@ -46,15 +46,15 @@ fn each_chunk<E>(mut w: Window, from: u64, to: u64, f: |mut Window, Chunk| -> bo
     }
 }
 
-@derive(Copy) struct Avi {
-    begun: bool = false
-    each_us: u64 = 0                      // how long a picture stands
-    scale: u64 = 0                        // and the same as a fraction
-    pace: u64 = 0
-    pictures: u64 = 0
-    grand: u64 = 0
+@derive(Copy) pub struct Avi {
+    pub begun: bool = false
+    pub each_us: u64 = 0                      // how long a picture stands
+    pub scale: u64 = 0                        // and the same as a fraction
+    pub pace: u64 = 0
+    pub pictures: u64 = 0
+    pub grand: u64 = 0
 }
-fn read_header(mut w: Window, mut v: Video, mut a: Avi, all: Chunk) needs { Bytes } fails { Unread } {
+priv fn read_header(mut w: Window, mut v: Video, mut a: Avi, all: Chunk) needs { Bytes } fails { Unread } {
     each_chunk<Unread>(mut w, all.body, all.end) { mut w, c =>
         if c.kind == "avih" {
             let b = w.take(c.body, 40)?
@@ -72,8 +72,8 @@ fn read_header(mut w: Window, mut v: Video, mut a: Avi, all: Chunk) needs { Byte
         true
     }?
 }
-fn read_avi_track(mut w: Window, mut v: Video, mut a: Avi, all: Chunk) needs { Bytes } fails { Unread } {
-    let (head, form, name) = (Vec.new<u8>(), Vec.new<u8>(), "")
+priv fn read_avi_track(mut w: Window, mut v: Video, mut a: Avi, all: Chunk) needs { Bytes } fails { Unread } {
+    let (head, form, name): (Vec<u8>, Vec<u8>, str) = ([], [], "")
     each_chunk<Unread>(mut w, all.body, all.end) { mut w, c =>
         let n = c.end - c.body
         match c.kind {
@@ -103,7 +103,7 @@ fn read_avi_track(mut w: Window, mut v: Video, mut a: Avi, all: Chunk) needs { B
     }
 }
 /// The numbers that sound had on Windows.
-fn wave_codec(n: u64) -> str {
+priv fn wave_codec(n: u64) -> str {
     match n {
         1 | 3 | 0xFFFE => "pcm"
         0x50 => "mp2"

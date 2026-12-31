@@ -1,9 +1,9 @@
 /// Against the website of web_tests.blood, which does not care that somebody speaks to it by hand.
 namespace native
 
-fn dial(port: u64, guarded: bool) -> arrtery.TcpAddress { arrtery.TcpAddress { host: "localhost", port: port.to_u32(), guarded, wait_ms: 10_000 } }
+priv fn dial(port: u64, guarded: bool) -> arrtery.TcpAddress { arrtery.TcpAddress { host: "localhost", port: port.to_u32(), guarded, wait_ms: 10_000 } }
 /// Asks for a page and reads until `until` has come, or nothing more does.
-fn told(w: arrtery.TcpSocket, path: str, until: str) -> str needs { arrtery.Tcp } fails { arrtery.Problem } {
+priv fn told(w: arrtery.TcpSocket, path: str, until: str) -> str needs { arrtery.Tcp } fails { arrtery.Problem } {
     arrtery.Tcp.send(w, std.bytes.of_str("GET /$path HTTP/1.1\r\nHost: localhost\r\n\r\n"), 5_000)?
     let got = std.bytes.Bytes.new()
     let some: Vec<u8> = Vec.filled(1_000, 0)
@@ -14,9 +14,12 @@ fn told(w: arrtery.TcpSocket, path: str, until: str) -> str needs { arrtery.Tcp 
     }
     std.text.from_utf8_lossy(got)
 }
-fn no_line(to: arrtery.TcpAddress) -> arrtery.Problem needs { arrtery.Tcp } {
+priv fn no_line(to: arrtery.TcpAddress) -> arrtery.Problem needs { arrtery.Tcp } {
     match (try arrtery.Tcp.open(to)) {
-        .Ok(w) => { arrtery.Tcp.close(w); arrtery.Problem { cause: .Unclear, said: "it worked" } }
+        .Ok(w) => {
+            arrtery.Tcp.close(w)
+            arrtery.Problem { cause: .Unclear, said: "it worked" }
+        }
         .Err(s) => s.clone()
     }
 }
@@ -31,9 +34,12 @@ test "a line carries bytes in both directions and stays open, protected or not" 
             // Much at once.
             arrtery.Tcp.send(w, b"GET /huge?mb=9 HTTP/1.1\r\n\r\n", 5_000)?
             let some: Vec<u8> = Vec.filled(100_000, 0)
-            let all = 0u64
+            let all: u64 = 0
             let end = ""
-            loop { all += arrtery.Tcp.receive(w, mut some, 5_000) catch { s => { end = s.said; break } } }
+            loop { all += arrtery.Tcp.receive(w, mut some, 5_000) catch { s => {
+                end = s.said
+                break
+            } } }
             assert all > 9 * 1_048_576 && all < 9 * 1_048_576 + 1_000 && end == "localhost:$port closed the connection"
             // It is over, and says so for ever after.
             assert (try arrtery.Tcp.receive(w, mut some, 10)) is .Err(_)
@@ -105,7 +111,7 @@ test "many who wait keep nobody from working, and end when they are told to" {
         }
     }
 }
-fn waits_in_vain(port: u64) -> bool needs { arrtery.Tcp } {
+priv fn waits_in_vain(port: u64) -> bool needs { arrtery.Tcp } {
     let w = arrtery.Tcp.open(dial(port, false)) catch { arrtery.Problem { .. } => return false }
     defer arrtery.Tcp.close(w)
     let some: Vec<u8> = Vec.filled(10, 0)

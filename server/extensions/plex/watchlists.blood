@@ -2,13 +2,16 @@
 namespace plex
 
 pub layer Watchlists(config: arrtery.PartConfig): arrtery.Watchlist needs { arrtery.Web } {
-    let book: std.sync.Mutex<Map<str, Known>> = open_book()
+    let book: std.sync.Mutex<std.BTreeMap<str, Known>> = open_book()
     defer close_book(move book)
     let round: std.sync.Mutex<Round> = first_round()
     defer end_rounds(move round)
 
     fn items() -> Vec<arrtery.WatchlistItem> fails { arrtery.Problem } {
-        let r = round.with { mut r => { r.begin(); r.clone() } }
+        let r = round.with { mut r => {
+            r.begin()
+            r.clone()
+        } }
         if r.me is .None { r.me = .Some(myself(config)?) }
         let me = r.me ?? arrtery.Person { id: "", name: "" }
         let all = [Entry { who: me.clone(), item: i.clone() } for i in own_list(config)?]
@@ -30,14 +33,15 @@ pub layer Watchlists(config: arrtery.PartConfig): arrtery.Watchlist needs { arrt
         let out: Vec<arrtery.WatchlistItem> = []
         let left = A_TIME
         for e in all {
-            let k = book.with { mut b => b.lookup(e.item.key) }
+            let k = book.with { mut b => b.get_cloned(e.item.key) }
             if k is .None && left > 0 {
                 left -= 1
                 match (try details(config, e.item.key)) {
                     .Ok(found) => {
                         book.with { mut b => {
                             if b.len() > 20_000 { b.clear() }
-                            if !found.ids.is_empty() { b.insert(e.item.key.clone(), found.clone()) }
+                            if !found.ids.is_empty() { if b.len() >= 5_000 { b.clear() }
+                b.insert(e.item.key.clone(), found.clone()) }
                         } }
                         k = .Some(found)
                     }
@@ -57,14 +61,14 @@ pub layer Watchlists(config: arrtery.PartConfig): arrtery.Watchlist needs { arrt
 
 /// What is remembered between two looks. These addresses are nobody's promise, so they are asked for no more than it takes:
 /// whose account it is and who the friends are once in a day of looks, and the lists of friends in turn.
-struct Round { looks: u64 = 0, me: Option<arrtery.Person> = .None, friends: Option<Vec<arrtery.Person>> = .None, lists: Vec<FriendsList> = [] }
-struct FriendsList { who: arrtery.Person, items: Vec<Item> = [], looked: u64 = 0 }
+pub struct Round { pub looks: u64 = 0, pub me: Option<arrtery.Person> = .None, pub friends: Option<Vec<arrtery.Person>> = .None, pub lists: Vec<FriendsList> = [] }
+pub struct FriendsList { pub who: arrtery.Person, pub items: Vec<Item> = [], pub looked: u64 = 0 }
 /// So many looks are about a day, and after so many each friend's list has been looked at again.
-const A_DAY_OF_LOOKS: u64 = 288
-const TURNS: u64 = 3
-fn first_round() -> std.sync.Mutex<Round> { std.sync.Mutex.new(Round {}) }
-fn end_rounds(move r: std.sync.Mutex<Round>) { let _ = std.sync.Mutex.into_inner(move r) }
-fn Round.begin(mut r: Round) {
+priv const A_DAY_OF_LOOKS: u64 = 288
+priv const TURNS: u64 = 3
+priv fn first_round() -> std.sync.Mutex<Round> { std.sync.Mutex.new(Round {}) }
+priv fn end_rounds(move r: std.sync.Mutex<Round>) { let _ = std.sync.Mutex.into_inner(move r) }
+pub fn Round.begin(mut r: Round) {
     r.looks += 1
     if r.looks % A_DAY_OF_LOOKS == 0 {
         r.me = .None
@@ -72,7 +76,7 @@ fn Round.begin(mut r: Round) {
     }
 }
 /// Which lists are looked at this time: those that never were, and of the others a third, the oldest first.
-fn Round.turn(r: Round) -> Vec<u64> {
+pub fn Round.turn(r: Round) -> Vec<u64> {
     let all: Vec<u64> = [i for i in 0..r.lists.len()]
     all.sort_by({ (a: u64, b: u64) -> Ordering => r.lists[a].looked.cmp(r.lists[b].looked) })
     let new = r.lists.count({ l => l.looked == 0 })
@@ -80,17 +84,17 @@ fn Round.turn(r: Round) -> Vec<u64> {
     all
 }
 
-const A_TIME: u64 = 60
+priv const A_TIME: u64 = 60
 
-fn is_on(switch: str) -> bool { switch is "true" | "1" | "on" | "yes" }
+priv fn is_on(switch: str) -> bool { switch is "true" | "1" | "on" | "yes" }
 
-struct Item { key: str, kind: arrtery.Kind, title: str, year: Option<u32> = .None }
-struct Entry { who: arrtery.Person, item: Item }
+pub struct Item { pub key: str, pub kind: arrtery.Kind, pub title: str, pub year: Option<u32> = .None }
+priv struct Entry { priv who: arrtery.Person, priv item: Item }
 
-const DISCOVER: str = "https://discover.provider.plex.tv"
-const COMMUNITY: str = "https://community.plex.tv/api"
+priv const DISCOVER: str = "https://discover.provider.plex.tv"
+priv const COMMUNITY: str = "https://community.plex.tv/api"
 
-fn hear(config: arrtery.PartConfig, url: str, more: Vec<arrtery.Pair>) -> Option<arrtery.WebResponse> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn hear(config: arrtery.PartConfig, url: str, more: Vec<arrtery.Pair>) -> Option<arrtery.WebResponse> needs { arrtery.Web } fails { arrtery.Problem } {
     let all = headers(config, config.setting("token"))
     all.append_cloned(more)
     let a = arrtery.Web.send(arrtery.WebRequest { url: url.clone(), headers: all, changes: false })?
@@ -100,7 +104,7 @@ fn hear(config: arrtery.PartConfig, url: str, more: Vec<arrtery.Pair>) -> Option
 }
 
 /// The owner is account 1 on their own server, but here they go by the number that all of Plex knows them by.
-fn myself(config: arrtery.PartConfig) -> arrtery.Person needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn myself(config: arrtery.PartConfig) -> arrtery.Person needs { arrtery.Web } fails { arrtery.Problem } {
     let a = hear(config, "https://plex.tv/api/v2/user", [])? ?? fail refusal(404, "plex.tv")
     let doc = document(a, "plex.tv")?
     let u = doc.root()
@@ -109,17 +113,17 @@ fn myself(config: arrtery.PartConfig) -> arrtery.Person needs { arrtery.Web } fa
 }
 
 /// More than 49 at a time are refused.
-const AT_ONCE: u64 = 40
+priv const AT_ONCE: u64 = 40
 
-fn own_list(config: arrtery.PartConfig) -> Vec<Item> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn own_list(config: arrtery.PartConfig) -> Vec<Item> needs { arrtery.Web } fails { arrtery.Problem } {
     let out: Vec<Item> = []
-    let start = 0u64
+    let start: u64 = 0
     loop {
         let a = hear(config, "$DISCOVER/library/sections/watchlist/all", page(start, AT_ONCE))? ?? fail refusal(404, "plex.tv")
         let doc = document(a, "plex.tv")?
         let root = doc.root()
         let .Some(c) = root.get("MediaContainer") else { fail refusal(200, "plex.tv") }
-        let got = 0u64
+        let got: u64 = 0
         arrtery.each(c, "Metadata", { m => {
             got += 1
             let kind = arrtery.text(m, "type")
@@ -134,10 +138,10 @@ fn own_list(config: arrtery.PartConfig) -> Vec<Item> needs { arrtery.Web } fails
 }
 
 /// It becomes part of an address.
-fn is_word(key: str) -> bool { !key.is_empty() && std.text.skip_bytes(key, 0, { b => std.text.is_ascii_alnum(b) || b == '-' }) == key.len() }
+priv fn is_word(key: str) -> bool { !key.is_empty() && std.text.skip_bytes(key, 0, { b => std.text.is_ascii_alnum(b) || b == '-' }) == key.len() }
 
 /// Nothing for a title that Plex no longer has.
-fn details(config: arrtery.PartConfig, key: str) -> Known needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn details(config: arrtery.PartConfig, key: str) -> Known needs { arrtery.Web } fails { arrtery.Problem } {
     let .Some(a) = hear(config, "$DISCOVER/library/metadata/$key", [])? else { return Known {} }
     let doc = document(a, "plex.tv")?
     let root = doc.root()
@@ -148,19 +152,19 @@ fn details(config: arrtery.PartConfig, key: str) -> Known needs { arrtery.Web } 
 
 // ---- friends, the way Plex's own pages ask ------------------------------------------------------------------------
 
-@derive(std.Json) struct Question { query: str, variables: Variables = Variables {} }
-@derive(std.Json) struct Variables { uuid: Option<str> = .None, first: Option<u64> = .None, after: Option<str> = .None }
+@derive(std.Json) priv struct Question { priv query: str, priv variables: Variables = Variables {} }
+@derive(std.Json) priv struct Variables { priv uuid: Option<str> = .None, priv first: Option<u64> = .None, priv after: Option<str> = .None }
 
-const FRIENDS: str = "query Friends { allFriendsV2 { user { id username } } }"
-const WATCHLIST_QUERY: str = "query Watchlist($$uuid: ID!, $$first: PaginationInt!, $$after: String) { user(id: $$uuid) { watchlist(first: $$first, after: $$after) { nodes { id title type } pageInfo { hasNextPage endCursor } } } }"
+priv const FRIENDS: str = "query Friends { allFriendsV2 { user { id username } } }"
+priv const WATCHLIST_QUERY: str = "query Watchlist($$uuid: ID!, $$first: PaginationInt!, $$after: String) { user(id: $$uuid) { watchlist(first: $$first, after: $$after) { nodes { id title type } pageInfo { hasNextPage endCursor } } } }"
 
 /// They owe nobody an explanation when they change this, so say what to do until arrtery has caught up.
-fn changed_their_mind() -> arrtery.Problem {
+priv fn changed_their_mind() -> arrtery.Problem {
     problem(.Setup, "Cannot read friends' watchlists. Turn on “Only my own watchlist”, or enter the friends' feed address.")
 }
 
 /// `f` gets what is in `data`.
-fn community<T>(config: arrtery.PartConfig, q: Question, f: |std.json.DocNode| -> T from { f }) -> T needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn community<T>(config: arrtery.PartConfig, q: Question, f: std.json.DocNode -> T from { f }) -> T needs { arrtery.Web } fails { arrtery.Problem } {
     let all = headers(config, config.setting("token"))
     all.push(arrtery.Pair { key: "Content-Type", value: "application/json" })
     let a = arrtery.Web.send(arrtery.WebRequest { method: "POST", url: COMMUNITY, headers: all, body: std.bytes.of_str(std.json.encode(q)), changes: false })?
@@ -173,7 +177,7 @@ fn community<T>(config: arrtery.PartConfig, q: Question, f: |std.json.DocNode| -
     f(data)
 }
 
-fn friends(config: arrtery.PartConfig) -> Vec<arrtery.Person> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn friends(config: arrtery.PartConfig) -> Vec<arrtery.Person> needs { arrtery.Web } fails { arrtery.Problem } {
     let there = false
     let all = community(config, Question { query: FRIENDS }, { d => {
         there = d.get("allFriendsV2") is .Some(l) && l.is_array()
@@ -188,7 +192,7 @@ fn friends(config: arrtery.PartConfig) -> Vec<arrtery.Person> needs { arrtery.We
 }
 
 /// Empty when they do not let the owner see it.
-fn list_of(config: arrtery.PartConfig, who: arrtery.Person) -> Vec<Item> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn list_of(config: arrtery.PartConfig, who: arrtery.Person) -> Vec<Item> needs { arrtery.Web } fails { arrtery.Problem } {
     let out: Vec<Item> = []
     let after: Option<str> = .None
     loop {
@@ -212,10 +216,10 @@ fn list_of(config: arrtery.PartConfig, who: arrtery.Person) -> Vec<Item> needs {
 
 // ---- friends, the official way --------------------------------------------------------------------------------------
 
-const SOME_FRIEND: str = "A friend"
+priv const SOME_FRIEND: str = "A friend"
 
 /// The newest of what all friends would like, without saying who. What falls off its end is not taken back.
-fn feed(config: arrtery.PartConfig) -> Vec<arrtery.WatchlistItem> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn feed(config: arrtery.PartConfig) -> Vec<arrtery.WatchlistItem> needs { arrtery.Web } fails { arrtery.Problem } {
     let address = arrtery.address(config.setting("feed"), "")
     if !address.starts_with("https://rss.plex.tv/") { fail problem(.Setup, "Not a Plex feed. It begins with https://rss.plex.tv/.") }
     let a = arrtery.Web.send(arrtery.WebRequest { url: "$address?format=json", changes: false })?
@@ -241,7 +245,7 @@ fn feed(config: arrtery.PartConfig) -> Vec<arrtery.WatchlistItem> needs { arrter
 }
 
 /// "Harbour Nine (2025)" is a title and a year.
-fn year_apart(label: str) -> (str, Option<u32>) {
+priv fn year_apart(label: str) -> (str, Option<u32>) {
     let at = label.rfind(" (") ?? return (label.clone(), .None)
     let tail = label[at + 2..].clone()
     if tail.len() != 5 || !tail.ends_with(")") { return (label.clone(), .None) }

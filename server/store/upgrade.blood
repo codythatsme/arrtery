@@ -11,7 +11,7 @@ namespace store
 priv const STEPS: [str; 0] = []
 
 /// A schema, and the way to it from every earlier one.
-pub struct Schema { text: str, steps: Vec<str> }
+pub struct Schema { priv text: str, priv steps: Vec<str> }
 
 pub fn schema() -> Schema { Schema { text: SCHEMA, steps: [s.clone() for s in STEPS] } }
 /// Schemas are counted from 1.
@@ -29,7 +29,9 @@ pub fn Schema.number(s: Schema) -> u64 { s.steps.len() + 1 }
 
 /// What this database is to an arrtery with this schema. It only reads.
 pub fn state(of: Schema) -> DatabaseState needs { native.Db, native.C } fails { native.DbError } {
-    if native.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 { return .Empty }
+    if native.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 {
+        return if native.value<i64>(sql"PRAGMA application_id")? == 0 && native.value<i64>(sql"PRAGMA user_version")? == 0 { .Empty } else { .Foreign }
+    }
     let number = native.value<i64>(sql"PRAGMA user_version")?
     if !is_arrterys()? || number < 1 { return .Foreign }
     if number.to_u64() > of.number() { return .Newer { by: used_by() } }
@@ -46,9 +48,10 @@ pub fn used_by() -> str needs { native.Db } { (setting("version") ?? .None) ?? "
 
 /// Gives an empty database all of the schema, or nothing of it. One that has anything in it is left as it is.
 pub fn lay_out() needs { native.Db } fails { native.DbError } { lay_out_as(schema())? }
-pub fn lay_out_as(s: Schema) needs { native.Db } fails { native.DbError } {
+priv fn lay_out_as(s: Schema) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        if tx.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 {
+        if tx.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 0 &&
+            tx.value<i64>(sql"PRAGMA application_id")? == 0 && tx.value<i64>(sql"PRAGMA user_version")? == 0 {
             tx.script(s.text)?
             tx.script("PRAGMA application_id = $APPLICATION; PRAGMA user_version = ${s.number()}")?
         }
@@ -83,7 +86,7 @@ priv fn in_quotes(name: str) -> str { "\"${name.replace("\"", "\"\"")}\"" }
 // ---- holding two schemas against each other
 
 /// A table, index, trigger or view, and the SQL that made it.
-@derive(Eq, sql.Row) priv struct Piece { kind: str, name: str, of: str, text: str }
+@derive(Eq, sql.Row) priv struct Piece { priv kind: str, priv name: str, priv of: str, priv text: str }
 
 /// What SQLite keeps of its own is left out: how full the tables are, and the indexes it makes for a key.
 priv const LAYOUT: sql.Query = sql"SELECT type AS kind, name, tbl_name AS of, sql AS text FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
@@ -112,7 +115,7 @@ priv fn difference(a: [Piece], b: [Piece]) -> str {
 priv fn tokens(text: str) -> Vec<str> {
     let b = std.bytes.of_str(text)
     let out: Vec<str> = []
-    let at = 0u64
+    let at: u64 = 0
     while at < b.len() {
         let from = at
         let c = byte_at(b, at)

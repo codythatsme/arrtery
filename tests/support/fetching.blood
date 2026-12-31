@@ -2,22 +2,22 @@
 /// fetches from Usenet: usenet.blood.
 namespace tests
 
-pub struct Household {
+priv struct Household {
     /// So long a download takes.
-    seconds: u64 = 1
+    priv seconds: u64 = 1
     /// What the mock server calls them: "newznab torznab", "sabnzbd qbittorrent".
-    sites: str = "newznab"
-    grabbers: str = "sabnzbd"
+    priv sites: str = "newznab"
+    priv grabbers: str = "sabnzbd"
     /// Strings that stay pulled: see `Server.pull`.
-    always: str = ""
+    priv always: str = ""
 }
-pub fn fetching() needs { Effects } { fetching_with(Household {}) }
-pub fn fetching_with(h: Household) needs { Effects } {
+priv fn fetching() needs { Effects } { fetching_with(Household {}) }
+priv fn fetching_with(h: Household) needs { Effects } {
     library()
     start_fetching(h)
 }
 /// Choose the folders and connect the services after the library has been prepared.
-pub fn start_fetching(h: Household) needs { Effects } {
+priv fn start_fetching(h: Household) needs { Effects } {
     TestEnv.note("always", h.always)
     if h.always != "" { Server.inject(h.always.lines()) }
     Usenet.takes(h.seconds)
@@ -25,12 +25,15 @@ pub fn start_fetching(h: Household) needs { Effects } {
     for s in "${h.sites} ${h.grabbers}".split(" ") { if s != "" { TestEnv.note("id $s", "${connect(s, "{}")}") } }
 }
 /// The number of a connection that was there from the beginning.
-pub fn id_of(service: str) -> i64 needs { Effects } { std.num.parse_i64(TestEnv.noted("id $service")) ?? { wrong("$service is not connected"); 0 } }
+priv fn id_of(service: str) -> i64 needs { Effects } { std.num.parse_i64(TestEnv.noted("id $service")) ?? {
+    wrong("$service is not connected")
+    0
+} }
 
 /// Connects a service of the mock server, with `more` in its form. Answers its number.
-pub fn connect(service: str, more: str) -> i64 needs { Effects } { post("/api/connections", form_of(service, more).encode()).num("id") }
+priv fn connect(service: str, more: str) -> i64 needs { Effects } { post("/api/connections", form_of(service, more).encode()).num("id") }
 /// Connects a site that has subtitles. Answers the number of that connection.
-pub fn subtitle_site() -> i64 needs { Effects } {
+priv fn subtitle_site() -> i64 needs { Effects } {
     // The mock server makes a print of every upload there is when somebody first sends it one. With many tests at once that takes
     // longer than arrtery waits for an answer, so it is asked before. It turns away whoever has no key, and has made them by then.
     let _ = call(mock_port(), Ask { path: "/opensubtitles/api/v1/subtitles?moviehash=0", secs: 180 })
@@ -38,7 +41,7 @@ pub fn subtitle_site() -> i64 needs { Effects } {
     post("/api/connections", "{part: opensubtitles, settings: {name: ${quoted(k.text("name"))}, password: ${quoted(k.text("password"))}}}").num("id")
 }
 /// What somebody fills in for it: `{part, settings}`.
-pub fn form_of(service: str, more: str) -> Json needs { Effects } {
+priv fn form_of(service: str, more: str) -> Json needs { Effects } {
     if service == "sabnzbd" { return json("{part: ${Usenet.part()}, settings: ${Usenet.settings().with(more).encode()}}") }
     let (part, fields) = match service.clone() {
         "torznab" | "torznab2" => ("torznab", "address key")
@@ -54,18 +57,18 @@ pub fn form_of(service: str, more: str) -> Json needs { Effects } {
 }
 
 /// Asks for a title of the mock server, as the app does once it is found. Answers our number of it.
-pub fn ask_for(key: str) -> i64 needs { Effects } { ask_for_with(key, "{}") }
+priv fn ask_for(key: str) -> i64 needs { Effects } { ask_for_with(key, "{}") }
 /// `ask_for_with("moth-department", "{want: season, season: 2}")`
-pub fn ask_for_with(key: str, more: str) -> i64 needs { Effects } { post("/api/titles", wish_for(key).with(more).encode()).num("id") }
-pub fn wish_for(key: str) -> Json needs { Effects } {
+priv fn ask_for_with(key: str, more: str) -> i64 needs { Effects } { post("/api/titles", wish_for(key).with(more).encode()).num("id") }
+priv fn wish_for(key: str) -> Json needs { Effects } {
     let t = mock("titles/$key")
     let by = if t.text("kind") == "film" { "tmdb" } else { "tvmaze" }
     json("{kind: ${t.text("kind")}, ids: [{key: $by, value: '${t.text(by)}'}], monitor: all}")
 }
 
 /// Waits until this unit is here, and answers it.
-pub fn ready(id: i64, which: str) -> Json needs { Effects } { ready_within(id, which, 60) }
-pub fn ready_within(id: i64, which: str, secs: u64) -> Json needs { Effects } {
+priv fn ready(id: i64, which: str) -> Json needs { Effects } { ready_within(id, which, 60) }
+priv fn ready_within(id: i64, which: str, secs: u64) -> Json needs { Effects } {
     let end = tick() + secs * slowly() * 1000
     loop {
         for (w, u) in units(id) { if w == which && u.text("status") == "here" { return u.clone() } }
@@ -76,36 +79,36 @@ pub fn ready_within(id: i64, which: str, secs: u64) -> Json needs { Effects } {
     wrong("${if which == "" { "it" } else { which }} is not here after $secs seconds. It is ${u.text("status")}: ${u.text("said")}\n${downloads().encode()}\n${std.text.join(news(), "\n")}")
     u
 }
-pub fn downloads() -> Json needs { Effects } { get("/api/downloads") }
+priv fn downloads() -> Json needs { Effects } { get("/api/downloads") }
 /// Until nothing is on its way.
-pub fn finished_downloads() needs { Effects } { let _ = eventually("the downloads to end", 20) { => downloads() == json("{now: [], next: [], more: 0}") } }
+priv fn finished_downloads() needs { Effects } { let _ = expect_eventually("the downloads to end", 20) { => downloads() == json("{now: [], next: [], more: 0}") } }
 /// The first download that is on its way, or null.
-pub fn first_download() -> Json needs { Effects } { downloads().all("now").get_cloned(0) ?? .Null }
+priv fn first_download() -> Json needs { Effects } { downloads().all("now").get_cloned(0) ?? .Null }
 /// How many units of it are like that: "here", "wanted".
-pub fn how_many(id: i64, status: str) -> u64 needs { Effects } { units_like(id, status).len() }
+priv fn how_many(id: i64, status: str) -> u64 needs { Effects } { units_like(id, status).len() }
 /// The units that are like that: ["1x01", "1x02"].
-pub fn units_like(id: i64, status: str) -> Vec<str> needs { Effects } {
+priv fn units_like(id: i64, status: str) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for (which, u) in units(id) { if u.text("status") == status { out.push(which.clone()) } }
     out
 }
 /// Neither the client nor its folder has anything of it any more.
-pub fn nothing_left_behind() needs { Effects } {
-    let _ = eventually("the client to forget it", 20) { => Usenet.history() == 0 && Usenet.queue() == 0 }
-    let _ = eventually("its folder to be empty", 20) { => on_disk(Usenet.folder()).is_empty() }
+priv fn nothing_left_behind() needs { Effects } {
+    let _ = expect_eventually("the client to forget it", 20) { => Usenet.history() == 0 && Usenet.queue() == 0 }
+    let _ = expect_eventually("its folder to be empty", 20) { => on_disk(Usenet.folder()).is_empty() }
 }
 /// What is wrong with a connection, or null.
-pub fn problem_of(id: i64) -> Json needs { Effects } { get("/api/health").at("connections/[id=$id]/problem") }
-pub fn questions() -> Vec<Json> needs { Effects } { get("/api/questions").all("questions") }
+priv fn problem_of(id: i64) -> Json needs { Effects } { get("/api/health").at("connections/[id=$id]/problem") }
+priv fn questions() -> Vec<Json> needs { Effects } { get("/api/questions").all("questions") }
 /// Decides what of a title is wanted: `want(id, "{want: none, season: 1}")`.
-pub fn monitor(id: i64, what: str) needs { Effects } { let _ = post("/api/titles/$id/monitor", what) }
+priv fn monitor(id: i64, what: str) needs { Effects } { let _ = post("/api/titles/$id/monitor", what) }
 /// Changes every upload of a title, such as "{trouble: dead}".
-pub fn posts_of(title: str, change: str) needs { Effects } { let _ = mock_set("posts", json("{title: $title}").with(change).encode()) }
+priv fn posts_of(title: str, change: str) needs { Effects } { let _ = mock_set("posts", json("{title: $title}").with(change).encode()) }
 /// Has arrtery accept uploads of a few dozen MB, which it otherwise takes for damaged ones. For tests in which a file is
 /// really copied: every byte of it is then written to the disk.
-pub fn small_copies() needs { Effects } {
+priv fn small_copies() needs { Effects } {
     let _ = put("/api/quality", "{tv: {resolution: '720p', size: small}, films: {resolution: '1080p', size: small}}")
     let _ = put("/api/advanced", "{avoid: [], prefer: [], most_gb_per_hour: 0.1, replace_by_itself: false}")
 }
 /// One more upload. Answers its number.
-pub fn new_post(title: str, name: str, more: str) -> str needs { Effects } { mock_set("posts/new", json("{title: $title, name: '$name'}").with(more).encode()).text("id") }
+priv fn new_post(title: str, name: str, more: str) -> str needs { Effects } { mock_set("posts/new", json("{title: $title, name: '$name'}").with(more).encode()).text("id") }

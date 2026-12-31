@@ -2,17 +2,17 @@
 /// looked at together, and what is left is one question for a season.
 namespace tests
 
-const OFFICE: str = "The Tidewater Office"
+priv const OFFICE: str = "The Tidewater Office"
 
 /// What the list calls an episode of it: `office_name(mock("titles/tidewater-office"), 1, 3)`.
-fn office_name(office: Json, season: u64, episode: u64) -> str needs { Effects } {
+priv fn office_name(office: Json, season: u64, episode: u64) -> str needs { Effects } {
     let two = if episode < 10 { "0$episode" } else { "$episode" }
     office.text("units/[key=tidewater-office/s0${season}e$two]/name")
 }
 /// One of its videos, named as the well-known tools do it: `office_video("S01E03", "The Long Night Shift")`.
-fn office_video(at: str, name: str) -> str needs { Effects } { put_file(tv(), "$OFFICE/Season ${at[1..3]}/$OFFICE - $at - $name WEBDL-1080p.mkv", 100_000) }
+priv fn office_video(at: str, name: str) -> str needs { Effects } { put_file(tv(), "$OFFICE/Season ${at[1..3]}/$OFFICE - $at - $name WEBDL-1080p.mkv", 100_000) }
 /// "S02E04: 2x03" of each video that is taken for something.
-fn office_taken() -> Vec<str> needs { Effects } {
+priv fn office_taken() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for (which, u) in units_in(title(OFFICE)) {
         if u.is_null("file") { continue }
@@ -22,7 +22,7 @@ fn office_taken() -> Vec<str> needs { Effects } {
     out.sort()
     out
 }
-fn unlisted_units() -> Vec<str> needs { Effects } {
+priv fn unlisted_units() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for (which, u) in units_in(title(OFFICE)) { if !u.is("listed") { out.push("$which ${u.show("title | status")}") } }
     out
@@ -37,7 +37,7 @@ test "a season that is counted otherwise goes by its names" { provide { TestEnv.
     let _ = office_video("S01E03", "The Long Night Shift")
     let _ = office_video("S01E07", "Ebb and Flow")
     // And another season goes by its numbers, whatever some of them are called.
-    for e in 1u64..=6 { let _ = office_video("S02E0$e", if e == 3 { "Das andere Ufer" } else { office_name(office, 2, e) }) }
+    for e in 1..=6 { let _ = office_video("S02E0$e", if e == 3 { "Das andere Ufer" } else { office_name(office, 2, e) }) }
     let _ = choose_folders()
     let r = settled()
     // What the list does not have at all is kept under the number it has, and nobody is asked about it.
@@ -46,7 +46,7 @@ test "a season that is counted otherwise goes by its names" { provide { TestEnv.
         "S02E01: 2x01", "S02E02: 2x02", "S02E03: 2x03", "S02E04: 2x04", "S02E05: 2x05", "S02E06: 2x06",
     ])
     let id = title(OFFICE).num("id")
-    for e in 4u64..=9 { assert unit(id, "1x0$e").text("title") == office_name(office, 1, e - 1) }
+    for e in 4..=9 { assert unit(id, "1x0$e").text("title") == office_name(office, 1, e - 1) }
     assert r.show("episodes | titles | known") == "[] | 0 | 15"
     assert same(unlisted_units(), ["1x03 The Long Night Shift | here"])
 } }
@@ -54,7 +54,7 @@ test "a season that is counted otherwise goes by its names" { provide { TestEnv.
 test "an episode that no list has is kept and never fetched" { provide { TestEnv.Set } {
     library()
     let office = mock("titles/tidewater-office")
-    for e in 1u64..=8 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
+    for e in 1..=8 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
     // One more than the season has.
     let reunion = office_video("S01E11", "The Reunion")
     let _ = choose_folders()
@@ -75,9 +75,9 @@ test "an episode that no list has is kept and never fetched" { provide { TestEnv
     monitor(id, "{monitor: all}")
     remove(reunion)
     for _ in 0..4 { sweep("1d") }
-    let _ = eventually("the reunion to be forgotten", 60) { => has_only_listed(id) }
+    let _ = expect_eventually("the reunion to be forgotten", 60) { => has_only_listed(id) }
 } }
-fn has_only_listed(id: i64) -> bool needs { Effects } {
+priv fn has_only_listed(id: i64) -> bool needs { Effects } {
     let all = units(id)
     for (_, u) in all { if !u.is("listed") { return false } }
     all.len() > 0
@@ -86,7 +86,7 @@ fn has_only_listed(id: i64) -> bool needs { Effects } {
 test "a season that nobody can place is one question" { provide { TestEnv.Set } {
     library()
     let office = mock("titles/tidewater-office")
-    for e in 1u64..=6 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
+    for e in 1..=6 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
     // Two seasons in which some say nothing at all.
     for name in ["Season 02/office party", "Season 02/cut 7 final", "Season 03/what is this"] { let _ = put_file(tv(), "$OFFICE/$name.mkv", 100_000) }
     let _ = choose_folders()
@@ -94,7 +94,7 @@ test "a season that nobody can place is one question" { provide { TestEnv.Set } 
     assert same(r.rows("episodes", "title/title | season | videos"), ["$OFFICE | 2 | 2", "$OFFICE | 3 | 1"])
     // One title, however many videos.
     assert r.num("titles") == 1
-    let _ = eventually("the news of the first day", 20) { => news_with(" · 1 unclear") }
+    let _ = expect_eventually("the news of the first day", 20) { => news_with(" · 1 unclear") }
     let t = title(OFFICE)
     assert same(t.rows("unsure", "season | alike"), ["2 | false", "3 | false"])
     assert t.len("unsure/0/videos") == 2 && t.len("unsure/1/videos") == 1
@@ -103,8 +103,8 @@ test "a season that nobody can place is one question" { provide { TestEnv.Set } 
     let fourth = unit(id, "2x04").text("id")
     let (first, second) = (quoted(t.text("unsure/0/videos/0/name")), quoted(t.text("unsure/0/videos/1/name")))
     // All or nothing.
-    let _ = refused(400, "POST", match_them, "{all: [{name: $first, units: [$fourth]}, {name: $second, units: [987654]}]}")
-    let _ = refused(400, "POST", match_them, "{all: []}")
+    let _ = expect_refusal(400, "POST", match_them, "{all: [{name: $first, units: [$fourth]}, {name: $second, units: [987654]}]}")
+    let _ = expect_refusal(400, "POST", match_them, "{all: []}")
     assert title(OFFICE).len("unsure") == 2
     // They stop in the middle and come back, and what was said is kept.
     let _ = post(match_them, "{all: [{name: $first, units: [$fourth]}, {name: $second, never: true}]}")
@@ -118,7 +118,7 @@ test "a season that nobody can place is one question" { provide { TestEnv.Set } 
 test "whoever knows better can say so of any video" { provide { TestEnv.Set } {
     library()
     let office = mock("titles/tidewater-office")
-    for e in 1u64..=4 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
+    for e in 1..=4 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
     let _ = choose_folders()
     let _ = settled()
     let id = title(OFFICE).num("id")

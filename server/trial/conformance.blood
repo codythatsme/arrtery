@@ -16,40 +16,40 @@ pub shareable service Environment {
     fn whole(id: str, name: str) -> bool
 }
 
-@derive(Eq, Show) pub struct Broken { rule: str, saw: str }
+@derive(Eq, Show) pub struct Broken { pub rule: str, pub saw: str }
 
-const PATIENCE: u64 = 60
+priv const PATIENCE: u64 = 60
 
-fn download(id: str, p: arrtery.Payload) -> arrtery.Download { arrtery.Download { id: id.clone(), title: "Trial $id", payload: p.clone() } }
+priv fn download(id: str, p: arrtery.Payload) -> arrtery.Download { arrtery.Download { id: id.clone(), title: "Trial $id", payload: p.clone() } }
 
-fn jobs(rule: str) -> Vec<arrtery.Job> needs { arrtery.Downloader } fails { Broken } {
+priv fn jobs(rule: str) -> Vec<arrtery.Job> needs { arrtery.Downloader } fails { Broken } {
     try { arrtery.Downloader.look()?.jobs } catch { arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } } }
 }
-fn room(rule: str) -> u64 needs { arrtery.Downloader } fails { Broken } {
+priv fn room(rule: str) -> u64 needs { arrtery.Downloader } fails { Broken } {
     try { arrtery.Downloader.look()?.room } catch { arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } } }
 }
-fn job(rule: str, id: str) -> Option<arrtery.Job> needs { arrtery.Downloader } fails { Broken } {
+priv fn job(rule: str, id: str) -> Option<arrtery.Job> needs { arrtery.Downloader } fails { Broken } {
     let mine: Vec<arrtery.Job> = jobs(rule)?.filter({ j => j.id == id })
     if mine.len() > 1 { fail Broken { rule: "one download is one job", saw: "${mine.len()} jobs for $id" } }
     mine.get_cloned(0)
 }
-fn put(rule: str, o: arrtery.Download) -> () needs { arrtery.Downloader } fails { Broken } {
+priv fn put(rule: str, o: arrtery.Download) -> () needs { arrtery.Downloader } fails { Broken } {
     try { arrtery.Downloader.put(o)? } catch {
         arrtery.Fault { said, .. } => { fail Broken { rule: rule.clone(), saw: said } }
         arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } }
     }
 }
-fn drop(rule: str, id: str, when: arrtery.When) -> () needs { arrtery.Downloader } fails { Broken } {
+priv fn drop(rule: str, id: str, when: arrtery.When) -> () needs { arrtery.Downloader } fails { Broken } {
     try { arrtery.Downloader.drop(id, when)? } catch { arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } } }
 }
 /// The core takes a file away in the very moment in which it is `Lent` or `Yours`. One byte too early is too early.
-fn never_early(id: str) -> () needs { arrtery.Downloader, Environment } fails { Broken } {
+priv fn never_early(id: str) -> () needs { arrtery.Downloader, Environment } fails { Broken } {
     // Not knowing its files yet, or not being able to say, is fine.
     let fs = arrtery.Downloader.files(id) ?? []
     for f in fs { if !(f.hold is .Coming) && !Environment.whole(id, f.name) { fail Broken { rule: "a file is handed over only when all of it is there", saw: "$f" } } }
 }
 /// Time passes until the job is settled one way or the other.
-fn settle(rule: str, id: str) -> arrtery.State needs { arrtery.Downloader, Environment } fails { Broken } {
+priv fn settle(rule: str, id: str) -> arrtery.State needs { arrtery.Downloader, Environment } fails { Broken } {
     let last: arrtery.State = .Working { doing: "never seen" }
     never_early(id)?
     for _ in 0..PATIENCE {
@@ -57,12 +57,12 @@ fn settle(rule: str, id: str) -> arrtery.State needs { arrtery.Downloader, Envir
         never_early(id)?
         let .Some(j) = job(rule, id)? else { continue }
         last = j.state.clone()
-        if last is .Done | .Failed { .. } { return last }
+        if last is .Done | .Failed { return last }
     }
     last
 }
 /// Every file that was not skipped is whole and in a place of its own.
-fn whole(rule: str, id: str, skip: Vec<str>) -> Vec<arrtery.File> needs { arrtery.Downloader } fails { Broken } {
+priv fn whole(rule: str, id: str, skip: Vec<str>) -> Vec<arrtery.File> needs { arrtery.Downloader } fails { Broken } {
     let fs = try { arrtery.Downloader.files(id)? } catch { arrtery.Problem { said, .. } => { fail Broken { rule: rule.clone(), saw: said } } }
     if fs.len() == 0 { fail Broken { rule: rule.clone(), saw: "no files" } }
     for f in fs {
@@ -72,7 +72,7 @@ fn whole(rule: str, id: str, skip: Vec<str>) -> Vec<arrtery.File> needs { arrter
     }
     fs
 }
-fn sample(sort: Sort, name: str) -> arrtery.Payload needs { Environment } fails { Broken } {
+priv fn sample(sort: Sort, name: str) -> arrtery.Payload needs { Environment } fails { Broken } {
     Environment.payload(sort, name) ?? { fail Broken { rule: "every downloader has one of these", saw: "no $sort payload" } }
 }
 
@@ -92,7 +92,7 @@ pub fn first() -> () needs { arrtery.Downloader, Environment } fails { Broken } 
 
     put("a download is taken", download("dead", sample(.Dead, "dead")?))?
     let dead = settle("a dead post never looks like work", "dead")?
-    let honest = match dead { .Failed { .. } => true, .Waiting { on } => on.cause == .Supply, _ => false }
+    let honest = match dead { .Failed => true, .Waiting { on } => on.cause == .Supply, _ => false }
     if !honest { fail Broken { rule: "a dead post never looks like work", saw: "$dead" } }
     drop("a job can be dropped", "dead", .AfterUse)?
     drop("dropping twice, or something unknown, is fine", "dead", .Now)?
@@ -130,7 +130,7 @@ pub fn first() -> () needs { arrtery.Downloader, Environment } fails { Broken } 
     for _ in 0..20 {
         Environment.tick()
         let now = job("a missing disk is not the post's fault", "jam")?
-        let calm = now == still && (now is .Some(j) && j.state is .Waiting { .. })
+        let calm = now == still && (now is .Some(j) && j.state is .Waiting)
         still = now
         if calm { break }
     }
@@ -138,7 +138,7 @@ pub fn first() -> () needs { arrtery.Downloader, Environment } fails { Broken } 
         Environment.tick()
         never_early("jam")?
         let now = job("a missing disk is not the post's fault", "jam")?
-        if now is .Some(j) && j.state is .Failed { .. } | .Working { .. } | .Done { fail Broken { rule: "a missing disk is not the post's fault", saw: "$j" } }
+        if now is .Some(j) && j.state is .Failed | .Working | .Done { fail Broken { rule: "a missing disk is not the post's fault", saw: "$j" } }
         if now != still { fail Broken { rule: "a report changes only when something moved", saw: "$now" } }
     }
     Environment.jam(false)

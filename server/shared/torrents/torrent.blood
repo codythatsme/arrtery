@@ -5,36 +5,36 @@ pub const FILE: str = "application/x-bittorrent"
 pub const MAGNET: str = "x-scheme-handler/magnet"
 
 /// One file of a torrent, with the folders it is in.
-@derive(Eq, Show) pub struct Piece { path: str, bytes: u64 }
+@derive(Eq, Show) pub struct Piece { pub path: str, pub bytes: u64 }
 
 /// `v1` and `v2` are the info hashes, in small hexadecimal. A torrent has one of them or both. A magnet link says no more
 /// than those, a name and perhaps a size: `files` is empty until somebody hands over the rest.
 @derive(Eq, Show) pub struct Torrent {
-    v1: str = ""
-    v2: str = ""
-    name: str = ""
-    files: Vec<Piece> = []
-    bytes: u64 = 0
-    private: bool = false                 // its tracker wants nobody else to know who has it
+    pub v1: str = ""
+    pub v2: str = ""
+    pub name: str = ""
+    pub files: Vec<Piece> = []
+    pub bytes: u64 = 0
+    pub private: bool = false                 // its tracker wants nobody else to know who has it
 }
 
 /// More files than anybody has in one torrent. Whoever sends more wants something else.
-const MOST: u64 = 50_000
+priv const MOST: u64 = 50_000
 
 /// `.None`: it is no torrent, or it stops in the middle.
-pub fn read(body: Vec<u8>) -> Option<Torrent> {
+pub fn read(body: Vec<u8>) -> Option<Torrent> needs { digest.C } {
     let b = body.view_of()
     let all = value_at(b, 0)?
     let info = under(b, all, "info")?
     if !is_dictionary(b, info) { return .None }
     let t = Torrent { name: said_in(b, info, "name"), private: number_in(b, under(b, info, "private")) == 1 }
     if number_in(b, under(b, info, "meta version")) == 2 {
-        t.v2 = std.enc.hex_str(std.crypto.sha256(b[info.from..info.to]))
+        t.v2 = std.enc.hex_str(digest.sha256(b[info.from..info.to]))
         if under(b, info, "file tree") is .Some(tree) { files_in_tree(b, tree, mut t.files) }
     }
     // One that is both says everything twice, and the older way of saying it is the one that all programs read.
     if under(b, info, "pieces") is .Some(_) {
-        t.v1 = std.enc.hex_str(std.crypto.sha1(b[info.from..info.to]))
+        t.v1 = std.enc.hex_str(digest.sha1(b[info.from..info.to]))
         t.files = files_in_list(b, info, t.name)
     }
     if t.v1 == "" && t.v2 == "" { return .None }
@@ -42,11 +42,11 @@ pub fn read(body: Vec<u8>) -> Option<Torrent> {
     .Some(t)
 }
 /// Some write a name twice, and only the second time in letters everybody can read.
-fn said_in(b: [u8], s: Span, name: str) -> str {
+priv fn said_in(b: [u8], s: Span, name: str) -> str {
     let better = text_in(b, under(b, s, "$name.utf-8"))
     if better == "" { text_in(b, under(b, s, name)) } else { better }
 }
-fn files_in_list(b: [u8], info: Span, name: str) -> Vec<Piece> {
+priv fn files_in_list(b: [u8], info: Span, name: str) -> Vec<Piece> {
     let out: Vec<Piece> = []
     let .Some(files) = under(b, info, "files") else {
         if under(b, info, "length") is .Some(n) { out.push(Piece { path: name.clone(), bytes: number_in(b, .Some(n)) }) }
@@ -66,7 +66,7 @@ fn files_in_list(b: [u8], info: Span, name: str) -> Vec<Piece> {
     out
 }
 /// The newer way: folders in folders, and a file is a folder with a nameless thing in it.
-fn files_in_tree(b: [u8], tree: Span, mut out: Vec<Piece>) {
+priv fn files_in_tree(b: [u8], tree: Span, mut out: Vec<Piece>) {
     let todo: Vec<(Span, str)> = [(tree, "")]
     let seen: u64 = 0
     while todo.try_pop() is .Some((folder, path)) {
@@ -114,10 +114,10 @@ pub fn v1_of(said: str) -> str {
     let bytes = std.enc.base32_decode_vec(std.bytes.of_str(std.text.upper(s)), .StandardNoPad) catch { std.Malformed { .. } => return "" }
     std.enc.hex_str(bytes)
 }
-fn is_hash(s: str, digits: u64) -> bool { s.len() == digits && std.text.skip_bytes(s, 0, { b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) == digits }
+priv fn is_hash(s: str, digits: u64) -> bool { s.len() == digits && std.text.skip_bytes(s, 0, { b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) == digits }
 
 /// The torrent in a payload, whichever way it came.
-pub fn in_payload(p: arrtery.Payload) -> Option<Torrent> {
+pub fn in_payload(p: arrtery.Payload) -> Option<Torrent> needs { digest.C } {
     if p.kind == FILE { read(p.body) } else if p.kind == MAGNET { read_magnet(std.text.from_utf8_lossy(p.body)) } else { .None }
 }
 
@@ -133,17 +133,17 @@ pub fn Torrent.id(t: Torrent) -> str { if t.v1 != "" { t.v1.clone() } else { arr
 
 // ---- is it what it says -------------------------------------------------------------------------
 
-const VIDEOS: [str; 16] = ["mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mts", "mov", "wmv", "webm", "mpg", "mpeg", "divx", "ogv", "flv", "vob"]
-const PACKED: [str; 7] = ["rar", "zip", "7z", "tar", "gz", "001", "r00"]
-const PROGRAMS: [str; 10] = ["exe", "bat", "cmd", "com", "scr", "msi", "lnk", "js", "apk", "dmg"]
-const DISCS: [str; 3] = ["iso", "img", "nrg"]
+priv const VIDEOS: [str; 16] = ["mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mts", "mov", "wmv", "webm", "mpg", "mpeg", "divx", "ogv", "flv", "vob"]
+priv const PACKED: [str; 7] = ["rar", "zip", "7z", "tar", "gz", "001", "r00"]
+priv const PROGRAMS: [str; 10] = ["exe", "bat", "cmd", "com", "scr", "msi", "lnk", "js", "apk", "dmg"]
+priv const DISCS: [str; 3] = ["iso", "img", "nrg"]
 
-fn ending(path: str) -> str {
+priv fn ending(path: str) -> str {
     let name = arrtery.last_of(path)
     let at = name.rfind(".") ?? return ""
     std.text.lower(name[at + 1..])
 }
-pub fn is_video(path: str) -> bool {
+priv fn is_video(path: str) -> bool {
     let e = ending(path)
     VIDEOS.find_index({ v => v == e }) is .Some(_)
 }
@@ -166,9 +166,9 @@ pub fn doubt(files: Vec<Piece>, promised: u64) -> Option<arrtery.Fault> {
     if promised > 0 && video < promised / 3 { return unfit("Offered as ${said_bytes(promised)}, video is ${said_bytes(video)}") }
     .None
 }
-fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { fault_kind: .Unfit, said: said.clone() }) }
+priv fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { fault_kind: .Unfit, said: said.clone() }) }
 /// As disks are sold: "4 GB", "4.2 GB" and "740 MB".
-pub fn said_bytes(n: u64) -> str {
+priv fn said_bytes(n: u64) -> str {
     if n >= 10_000_000_000 { return "${n / 1_000_000_000} GB" }
     if n >= 1_000_000_000 { return if n / 100_000_000 % 10 == 0 { "${n / 1_000_000_000} GB" } else { "${n / 1_000_000_000}.${n / 100_000_000 % 10} GB" } }
     if n >= 1_000_000 { "${n / 1_000_000} MB" } else { "${n / 1_000} kB" }

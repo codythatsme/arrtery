@@ -1,8 +1,8 @@
 namespace core
 
-fn a_watchlist_item(key: str) -> arrtery.WatchlistItem { arrtery.WatchlistItem { key: key.clone(), who: arrtery.Person { id: "p1", name: "Ada" }, name: arrtery.Name { kind: .Film, title: "Film $key" } } }
+priv fn a_watchlist_item(key: str) -> arrtery.WatchlistItem { arrtery.WatchlistItem { key: key.clone(), who: arrtery.Person { id: "p1", name: "Ada" }, name: arrtery.Name { kind: .Film, title: "Film $key" } } }
 /// What the store does with a hearing.
-fn remember(mut known: Vec<WatchlistEntry>, all: Vec<arrtery.WatchlistItem>, now: u64) -> WatchlistChanges {
+priv fn remember(mut known: Vec<WatchlistEntry>, all: Vec<arrtery.WatchlistItem>, now: u64) -> WatchlistChanges {
     let h = hear(known, all, now)
     for i in h.new { known.push(WatchlistEntry { key: all[i].key.clone(), standing: .Taken, fleeting: all[i].fleeting }) }
     for w in mut known {
@@ -12,7 +12,10 @@ fn remember(mut known: Vec<WatchlistEntry>, all: Vec<arrtery.WatchlistItem>, now
             if w.missed == 0 { w.since = now }
             w.missed += 1
         }
-        if h.gone.contains(w.key) { w.standing = .Gone; w.missed = 0 }
+        if h.gone.contains(w.key) {
+            w.standing = .Gone
+            w.missed = 0
+        }
     }
     h
 }
@@ -20,28 +23,28 @@ fn remember(mut known: Vec<WatchlistEntry>, all: Vec<arrtery.WatchlistItem>, now
 test "a watchlist item is new once, gone after a while, and may come back" {
     let known: Vec<WatchlistEntry> = []
     let both: Vec<arrtery.WatchlistItem> = [a_watchlist_item("a"), a_watchlist_item("b")]
-    assert remember(mut known, both, JAN).new == [0u64, 1]
+    assert remember(mut known, both, JAN).new == [0, 1]
     let h = remember(mut known, both, JAN + MINUTE)
     assert h.new.is_empty() && h.missed.is_empty() && h.again.is_empty()
     // It is not there for a moment, and then it is.
     assert remember(mut known, [a_watchlist_item("a")], JAN + 2 * MINUTE).missed == ["b"]
     assert remember(mut known, both, JAN + 3 * MINUTE).back == ["b"]
     // Lists have slips that last longer than a moment. Two hours are no whim of a server.
-    for i in 1u64..24 { assert remember(mut known, [a_watchlist_item("a")], JAN + HOUR + i * 5 * MINUTE).gone.is_empty() }
+    for i in 1..24 { assert remember(mut known, [a_watchlist_item("a")], JAN + HOUR + i * 5 * MINUTE).gone.is_empty() }
     assert remember(mut known, [a_watchlist_item("a")], JAN + 4 * HOUR).gone == ["b"]
     assert remember(mut known, [a_watchlist_item("a")], JAN + 5 * HOUR).gone.is_empty()
-    assert remember(mut known, both, JAN + 6 * HOUR).again == [1u64]
+    assert remember(mut known, both, JAN + 6 * HOUR).again == [1]
 }
 test "a list that is unexpectedly empty is not believed so soon" {
     let known: Vec<WatchlistEntry> = []
     let _ = remember(mut known, [a_watchlist_item("a"), a_watchlist_item("b"), a_watchlist_item("c")], JAN)
-    for i in 1u64..24 { assert remember(mut known, [], JAN + i * HOUR).gone.is_empty() }
+    for i in 1..24 { assert remember(mut known, [], JAN + i * HOUR).gone.is_empty() }
     assert remember(mut known, [], JAN + 26 * HOUR).gone.len() == 3
 }
 test "what falls off a list of the newest is still wanted" {
     let known: Vec<WatchlistEntry> = []
     let _ = remember(mut known, [arrtery.WatchlistItem { fleeting: true, ..a_watchlist_item("a") }, a_watchlist_item("b")], JAN)
-    for i in 1u64..40 {
+    for i in 1..40 {
         let h = remember(mut known, [a_watchlist_item("b")], JAN + i * HOUR)
         assert h.missed.is_empty() && h.gone.is_empty()
     }
@@ -49,7 +52,7 @@ test "what falls off a list of the newest is still wanted" {
 test "a watchlist item without a name gets one, and the same key twice is one watchlist item" {
     let known: Vec<WatchlistEntry> = [WatchlistEntry { key: "a", standing: .Nameless }]
     let h = hear(known, [a_watchlist_item("a"), a_watchlist_item("b"), a_watchlist_item("b")], JAN)
-    assert h.named == [0u64] && h.new == [1u64]
+    assert h.named == [0] && h.new == [1]
 }
 
 test "who has to be asked" {
@@ -89,11 +92,14 @@ test "how much room a watchlist item would take" {
 }
 test "a list is left alone at first when it is long, or when it takes more room than a few films" {
     // Nobody said anything, and it was never looked at.
-    for (all, large, left) in [(3u64, false, false), (3, true, true), (10, false, false), (11, false, true)] { assert WatchlistStart.Careful.passes(true, true, all, large, false, 0) == left }
+    for (all, large, left) in [(3u64, false, false), (3, true, true), (10, false, false), (11, false, true)] { assert WatchlistStart.Careful.passes(WatchlistArrival { own: true, first: true, all, large }) == left }
     // Whoever connected it was told how much it is.
-    assert !WatchlistStart.Usual.passes(true, true, 3, true, false, 0) && WatchlistStart.Usual.passes(true, true, 11, true, false, 0) && !WatchlistStart.All.passes(true, true, 900, true, false, 0)
+    assert !WatchlistStart.Usual.passes(WatchlistArrival { own: true, first: true, all: 3, large: true })
+    assert WatchlistStart.Usual.passes(WatchlistArrival { own: true, first: true, all: 11, large: true })
+    assert !WatchlistStart.All.passes(WatchlistArrival { own: true, first: true, all: 900, large: true })
     // Later each watchlist item counts.
-    assert !WatchlistStart.Careful.passes(true, false, 1, true, false, 0) && WatchlistStart.Careful.passes(false, false, 20, false, true, 20)
+    assert !WatchlistStart.Careful.passes(WatchlistArrival { own: true, first: false, all: 1, large: true })
+    assert WatchlistStart.Careful.passes(WatchlistArrival { own: false, first: false, all: 20, large: false, stranger: true, theirs: 20 })
     let c = Choice { resolution: .P1080, size: .Standard }
     assert rough_bytes(.Film, 1, 0, c) < 10 * GIGA && rough_bytes(.Show, EPISODES_USUALLY, 0, c) > A_FEW_BYTES && rough_bytes(.Show, 10, 30, c) * 2 == rough_bytes(.Show, 20, 30, c)
 }

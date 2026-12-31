@@ -15,7 +15,7 @@ namespace arrtery
     HangsUp
 }
 /// One connection from beginning to end. With a `problem` there is none.
-pub struct CannedConnection { host: str, turns: Vec<CannedStep> = [], problem: Option<Problem> = .None }
+pub struct CannedConnection { pub host: str, pub turns: Vec<CannedStep> = [], pub problem: Option<Problem> = .None }
 
 pub shareable service CannedLine {
     /// What was dialled, in order, as "news.example:563".
@@ -40,8 +40,8 @@ pub layer Tcp.Canned(talks: Vec<CannedConnection>): Tcp, CannedLine {
     fn unmet() -> Vec<str> { desk.with { mut d => d.unmet() } }
 }
 
-priv struct Connected { n: u64, host: str, turns: Vec<CannedStep>, closed: bool = false }
-priv struct Switchboard { left: Vec<CannedConnection>, calls: Vec<Connected> = [], dialled: Vec<str> = [], strange: Vec<str> = [] }
+priv struct Connected { priv n: u64, priv host: str, priv turns: Vec<CannedStep>, priv closed: bool = false }
+priv struct Switchboard { priv left: Vec<CannedConnection>, priv calls: Vec<Connected> = [], priv dialled: Vec<str> = [], priv strange: Vec<str> = [] }
 priv fn open_switchboard(talks: Vec<CannedConnection>) -> std.sync.Mutex<Switchboard> { std.sync.Mutex.new(Switchboard { left: talks.clone() }) }
 priv fn close_switchboard(move d: std.sync.Mutex<Switchboard>) { let _ = std.sync.Mutex.into_inner(move d) }
 
@@ -66,7 +66,7 @@ priv fn Switchboard.hear(mut d: Switchboard, w: TcpSocket, bytes: Vec<u8>) -> ()
     let left = bytes.clone()
     while !left.is_empty() {
         // It may still have more to say, and hears all the same.
-        let .Some(k) = d.calls[i].turns.find_index({ t => t is .Hears { .. } }) else {
+        let .Some(k) = d.calls[i].turns.find_index({ t => t is .Hears }) else {
             d.strange.push("not expected: ${std.text.from_utf8_lossy(left).trim()}")
             fail over()
         }
@@ -86,8 +86,11 @@ priv fn Switchboard.say(mut d: Switchboard, w: TcpSocket, most: u64) -> Vec<u8> 
     match d.calls[i].turns[0].clone() {
         .HangsUp => fail over()
         // It waits for something, and so does whoever listens.
-        .Hears { .. } => []
-        .Rests => { let _ = d.calls[i].turns.try_remove(0); [] }
+        .Hears => []
+        .Rests => {
+            let _ = d.calls[i].turns.try_remove(0)
+            []
+        }
         .Says { bytes } => {
             let n = std.num.min(most, bytes.len())
             if n == bytes.len() { let _ = d.calls[i].turns.try_remove(0) } else { d.calls[i].turns[0] = .Says { bytes: bytes.slice(n, bytes.len()) } }

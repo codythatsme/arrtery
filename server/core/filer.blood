@@ -34,7 +34,7 @@ pub shareable service Disk {
 
 /// `dark`: the folders and videos in there that cannot be read. Both by their paths from the folder that was asked about, and
 /// that itself is "".
-pub struct FolderListing { videos: Vec<Entry> = [], dark: Vec<str> = [] }
+pub struct FolderListing { pub videos: Vec<Entry> = [], pub dark: Vec<str> = [] }
 
 /// What a file's name means for this title. `path` may have folders in it, and those may say more than the name.
 /// The store has the title's names and numbers, and `parse` does the reading.
@@ -46,35 +46,35 @@ pub shareable service Names {
 
 /// One file on its way to its place.
 pub struct Filing {
-    download: DownloadId
-    payload: str                           // what the downloader calls the file or folder it came in
-    from: arrtery.Place
-    to: arrtery.Place
-    bytes: u64
-    may_move: bool
-    file: Option<File> = .None            // the record it will have. `.None`: a sidecar
-    captions: Option<Track> = .None       // `beside` is `to`; `file` is filled in when their video has its number
-    probe: Option<Probe> = .None          // what opening it showed, so that nobody has to again
-    of: str = ""                          // for sidecars: the path of the video they go with
-    replaces: Vec<File> = []              // candidates for cleanup once this copy is on the books
-    done: bool = false
+    pub download: DownloadId
+    pub payload: str                           // what the downloader calls the file or folder it came in
+    pub from: arrtery.Place
+    pub to: arrtery.Place
+    pub bytes: u64
+    pub may_move: bool
+    pub file: Option<File> = .None            // the record it will have. `.None`: a sidecar
+    pub captions: Option<Track> = .None       // `beside` is `to`; `file` is filled in when their video has its number
+    pub probe: Option<Probe> = .None          // what opening it showed, so that nobody has to again
+    pub of: str = ""                          // for sidecars: the path of the video they go with
+    pub replaces: Vec<File> = []              // candidates for cleanup once this copy is on the books
+    pub done: bool = false
 }
 
 /// Everything about one title that filing asks for.
 pub struct TitleFiles {
-    title: Title
-    units: Vec<Unit>
-    files: Vec<File>
-    needed: Vec<UnitId>                   // units that would be welcome, besides those of the download
-    home: arrtery.Place
-    naming: FileNaming = FileNaming {}
-    measured: Vec<Measured> = []          // copies of it that were refused for how long they run, or for less than what is here
-    again: Vec<UnitId> = []               // these are here, and the owner wants another copy of them
-    sound: str = ""                       // the language people here want to hear. Empty: the one it was made in
+    pub title: Title
+    pub units: Vec<Unit>
+    pub files: Vec<File>
+    pub needed: Vec<UnitId>                   // units that would be welcome, besides those of the download
+    pub home: arrtery.Place
+    pub naming: FileNaming = FileNaming {}
+    pub measured: Vec<Measured> = []          // copies of it that were refused for how long they run, or for less than what is here
+    pub again: Vec<UnitId> = []               // these are here, and the owner wants another copy of them
+    pub sound: str = ""                       // the language people here want to hear. Empty: the one it was made in
 }
 
 /// `go_on`: the owner said that whatever may be in it is to be fetched all the same.
-pub struct UnreadableFolder { path: str, go_on: bool }
+pub struct UnreadableFolder { pub path: str, pub go_on: bool }
 
 /// What we have, kept by the store.
 pub shareable service Library {
@@ -121,7 +121,7 @@ pub layer Filer.Filing(): Filer needs { Disk, Library, Names } {
     fn carries(download: DownloadId) -> bool { false }
 }
 
-fn useless_of(o: Download, files: Vec<str>) -> Vec<str> needs { Library, Names } fails { arrtery.Problem } {
+priv fn useless_of(o: Download, files: Vec<str>) -> Vec<str> needs { Library, Names } fails { arrtery.Problem } {
     let out: Vec<str> = []
     let welcome: Option<Vec<UnitId>> = .None
     for file in files {
@@ -150,7 +150,7 @@ fn useless_of(o: Download, files: Vec<str>) -> Vec<str> needs { Library, Names }
     out
 }
 /// The units that still have use for a file: those of the download and those nobody has ordered yet, less what is here.
-fn TitleFiles.welcome(r: TitleFiles, o: Download) -> Vec<UnitId> {
+priv fn TitleFiles.welcome(r: TitleFiles, o: Download) -> Vec<UnitId> {
     let all = o.units.clone()
     for u in r.needed { if !all.contains(u) { all.push(u) } }
     all.retain({ u => !o.filled.contains(u) })
@@ -160,7 +160,7 @@ fn TitleFiles.welcome(r: TitleFiles, o: Download) -> Vec<UnitId> {
 }
 
 /// Finishes what was begun, then looks at what is left: at first that is everything, later whatever nobody could name.
-fn take_in(o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> FilingResult needs { Disk, Library, Names } fails { arrtery.Fault, arrtery.Problem } {
+priv fn take_in(o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> FilingResult needs { Disk, Library, Names } fails { arrtery.Fault, arrtery.Problem } {
     let begun = Library.filings(o.id, name)?
     let h = FilingResult { units: [] }
     think_again(mut begun)?
@@ -173,7 +173,7 @@ fn take_in(o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, ma
 
 /// What was written down and never moved is planned anew. The disk may have been full for a day, or arrtery only looked, and
 /// meanwhile another program may have brought the same or given the folder another name.
-fn think_again(mut begun: Vec<Filing>) needs { Disk, Library } fails { arrtery.Problem } {
+priv fn think_again(mut begun: Vec<Filing>) needs { Disk, Library } fails { arrtery.Problem } {
     let gone: Vec<Filing> = []
     for f in begun {
         if f.done || f.file is .None || Disk.stat(f.from)? is .None || Disk.stat(f.to)? is .Some(_) { continue }
@@ -187,7 +187,7 @@ fn think_again(mut begun: Vec<Filing>) needs { Disk, Library } fails { arrtery.P
 
 /// Looks at what arrived and is not `begun`, opens it, decides where each part goes, and writes that down.
 /// Nothing of it has moved yet.
-fn plan_filing(o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, begun: Vec<Filing>, mut h: FilingResult, now: u64) -> Vec<Filing> needs { Disk, Library, Names } fails { arrtery.Fault, arrtery.Problem } {
+priv fn plan_filing(o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, begun: Vec<Filing>, mut h: FilingResult, now: u64) -> Vec<Filing> needs { Disk, Library, Names } fails { arrtery.Fault, arrtery.Problem } {
     let seen = Disk.list(at)? ?? []
     if seen.is_empty() {
         if begun.len() > 0 { return [] }
@@ -211,7 +211,7 @@ fn plan_filing(o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place
         waiting.push((path, e.bytes, if called.contains("/") { called } else { "${o.post}/$path" }))
     }
     // The folder's name often says what the file's does not, and what one file leaves open the others may settle.
-    let read = Names.read_all(o.title, waiting.map({ w => w.2.clone() }), parse.read(o.post).says is .Seasons { .. })?
+    let read = Names.read_all(o.title, waiting.map({ w => w.2.clone() }), parse.read(o.post).says is .Seasons)?
     // Somebody looked at it and said what it is. Then a name that says something else is a name and no more.
     let only = o.chosen && waiting.count({ w => is_video(w.0) }) + siblings.len() == 1
     for i in 0..waiting.len() {
@@ -289,8 +289,8 @@ fn plan_filing(o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place
 }
 /// Only small, unambiguous companions in the same directory as the original video. The tail is from a
 /// closed list. Neither a download's other papers nor a similarly named video's artwork belongs here.
-fn plan_sidecars(mut all: Vec<Filing>, at: arrtery.Place, pieces: Vec<Piece>) needs { Disk } fails { arrtery.Problem } {
-    let videos: Map<str, u64> = Map.new()
+priv fn plan_sidecars(mut all: Vec<Filing>, at: arrtery.Place, pieces: Vec<Piece>) needs { Disk } fails { arrtery.Problem } {
+    let videos: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for p in pieces {
         if !is_video(p.path) { continue }
         let stem = without_ending(p.path)
@@ -318,7 +318,7 @@ fn plan_sidecars(mut all: Vec<Filing>, at: arrtery.Place, pieces: Vec<Piece>) ne
 /// Another program may have given the folder of this title another name since it was gone through last. Then nothing is put into
 /// a new one that has the old name, or the title lies in two from then on. The next look finds out where it went. When its files
 /// were missed by one already they are gone, and the folder is made again.
-fn stay_at_home(room: TitleFiles) needs { Disk, Library } fails { arrtery.Problem } {
+priv fn stay_at_home(room: TitleFiles) needs { Disk, Library } fails { arrtery.Problem } {
     let home = room.home
     if !room.files.any({ f => f.place.root == home.root && !f.suspect() && f.place.path.starts_with("${home.path}/") }) { return }
     if Disk.stat(home)? is .Some(_) { return }
@@ -329,7 +329,7 @@ fn stay_at_home(room: TitleFiles) needs { Disk, Library } fails { arrtery.Proble
 /// that it calls something else: "Paper Lanterns (2024) {tmdb-5}". What is there and on no book is found out before ours goes
 /// beside it. It is the look that is taken before anything is ordered, and what cannot be read counts as it does then. While nothing of
 /// a show is here, whatever is in a folder that is called like it says which folder is its own, or it would lie in two.
-fn beside_nobody(o: Download, room: TitleFiles, units: Vec<UnitId>) needs { Disk, Library, Names } fails { arrtery.Problem } {
+priv fn beside_nobody(o: Download, room: TitleFiles, units: Vec<UnitId>) needs { Disk, Library, Names } fails { arrtery.Problem } {
     let root = room.home.root
     let title = Title { home: .Some(room.home.clone()), ..room.title.clone() }
     let halls = halls_of(title, room.files, root, Disk.names(root, Library.drawers(root)?))
@@ -370,7 +370,7 @@ fn beside_nobody(o: Download, room: TitleFiles, units: Vec<UnitId>) needs { Disk
 /// Which files go for one that brings these units: those the download was made to take the place of, and what came from a download
 /// that gave way to it. None that turns out to be sharper than the new one goes, unless the owner saw how sharp it is and
 /// picked another all the same. Anything else is the owner's to decide.
-fn makes_way(room: TitleFiles, o: Download, units: Vec<UnitId>, resolution: Option<Resolution>) -> Vec<OutgoingFile> needs { Disk } fails { arrtery.Problem } {
+priv fn makes_way(room: TitleFiles, o: Download, units: Vec<UnitId>, resolution: Option<Resolution>) -> Vec<OutgoingFile> needs { Disk } fails { arrtery.Problem } {
     let out: Vec<OutgoingFile> = []
     for f in room.files {
         let seen = o.instead.find({ x => x.is(f) })
@@ -379,14 +379,14 @@ fn makes_way(room: TitleFiles, o: Download, units: Vec<UnitId>, resolution: Opti
         let g = OutgoingFile { file: f.clone(), probe: open_again(f)? }
         let sharp = g.look()
         let known = rival || (o.chosen && seen is .Some(x) && x.resolution == sharp)
-        if !known && step_of(sharp ?? Resolution.Sd) > step_of(resolution ?? Resolution.Sd) { continue }
+        if !known && step_of(sharp ?? .Sd) > step_of(resolution ?? .Sd) { continue }
         out.push(g)
     }
     out
 }
 /// What the books say of it may be from its name, or from a file that lay there before. `.None`: it does not open, or it is
 /// not there, or it is another one now, which stays where it is.
-fn open_again(f: File) -> Option<Probe> needs { Disk } fails { arrtery.Problem } {
+priv fn open_again(f: File) -> Option<Probe> needs { Disk } fails { arrtery.Problem } {
     if !(Disk.stat(f.place)? is .Some(there) && is_that(f, f.place, there)) { return .None }
     try { .Some(Disk.probe(f.place)?) } catch {
         arrtery.Fault { .. } => .None
@@ -394,18 +394,18 @@ fn open_again(f: File) -> Option<Probe> needs { Disk } fails { arrtery.Problem }
     }
 }
 /// What a file is called for `Names` and in the order: with the folder it came in, if it came in one.
-fn called(name: str, path: str) -> str { if name_of(name) == path { name.clone() } else { "$name/$path" } }
+priv fn called(name: str, path: str) -> str { if name_of(name) == path { name.clone() } else { "$name/$path" } }
 /// `at` was the file itself.
-fn is_single(seen: Vec<Entry>) -> bool { seen.len() == 1 && seen[0].path == "" }
-fn inside(at: arrtery.Place, path: str) -> arrtery.Place {
+priv fn is_single(seen: Vec<Entry>) -> bool { seen.len() == 1 && seen[0].path == "" }
+priv fn inside(at: arrtery.Place, path: str) -> arrtery.Place {
     if path == "" { at.clone() } else { arrtery.Place { root: at.root.clone(), path: "${at.path}/$path" } }
 }
 
 /// Always file beside an existing copy. Even a same-size replacement must leave the old name alone.
-fn free_place(room: TitleFiles, others: Vec<Filing>, units: Vec<Unit>, resolution: Option<Resolution>, e: str) -> arrtery.Place needs { Disk } fails { arrtery.Problem } {
+priv fn free_place(room: TitleFiles, others: Vec<Filing>, units: Vec<Unit>, resolution: Option<Resolution>, e: str) -> arrtery.Place needs { Disk } fails { arrtery.Problem } {
     let folder = room.home.path.clone()
     if room.title.name.kind == .Show && units.len() > 0 { folder = season_folder(folder, units[0].season() ?? 0, room.files.filter({ f => f.place.root == room.home.root && !f.suspect() }), room.units, room.naming.series) }
-    for n in 1u64..=99 {
+    for n in 1..=99 {
         let to = arrtery.Place { root: room.home.root.clone(), path: "$folder/${stem_for(room.title, units, resolution, n, room.naming)}.$e" }
         // Players pair subtitles and artwork by stem, even across different video extensions.
         let key = std.text.lower(nfc(without_ending(to.path)))
@@ -416,9 +416,9 @@ fn free_place(room: TitleFiles, others: Vec<Filing>, units: Vec<Unit>, resolutio
     fail arrtery.Problem { cause: .Storage, said: "Too many files with the same name" }
 }
 /// The same for subtitles. The number goes before the language: players read a name from its end.
-fn free_beside(video: arrtery.Place, tail: str, others: Vec<Filing>) -> arrtery.Place needs { Disk } fails { arrtery.Problem } {
+priv fn free_beside(video: arrtery.Place, tail: str, others: Vec<Filing>) -> arrtery.Place needs { Disk } fails { arrtery.Problem } {
     let stem = without_ending(video.path)
-    for n in 1u64..=99 {
+    for n in 1..=99 {
         let to = arrtery.Place { root: video.root.clone(), path: if n == 1 { "$stem$tail" } else { "$stem.$n$tail" } }
         if others.any({ f => same_place(f.to, to) }) { continue }
         if Disk.stat(to)? is .None { return to }
@@ -426,11 +426,11 @@ fn free_beside(video: arrtery.Place, tail: str, others: Vec<Filing>) -> arrtery.
     fail arrtery.Problem { cause: .Storage, said: "Too many subtitles with the same name" }
 }
 /// Whether what is there now is still the file we know. The owner may have put another in its place.
-fn is_that(f: File, at: arrtery.Place, there: Entry) -> bool { same_place(f.place, at) && f.bytes == there.bytes }
+priv fn is_that(f: File, at: arrtery.Place, there: Entry) -> bool { same_place(f.place, at) && f.bytes == there.bytes }
 
 /// Finishes what was written down, however far it had got, and adds the units it brought. True when something of it
 /// is nowhere to be found.
-fn carry_out(mut all: Vec<Filing>, mut h: FilingResult) -> bool needs { Disk, Library } fails { arrtery.Problem } {
+priv fn carry_out(mut all: Vec<Filing>, mut h: FilingResult) -> bool needs { Disk, Library } fails { arrtery.Problem } {
     let lost: Vec<str> = []
     for i in 0..all.len() {
         if !all[i].done {
@@ -449,7 +449,7 @@ fn carry_out(mut all: Vec<Filing>, mut h: FilingResult) -> bool needs { Disk, Li
 }
 /// Brings one to its place. When somebody put something there meanwhile, that stays, and another place is written
 /// down first. False when the file is neither where it was nor where it should be.
-fn settle_in(mut all: Vec<Filing>, i: u64, mut gone: Vec<str>) -> bool needs { Disk, Library } fails { arrtery.Problem } {
+priv fn settle_in(mut all: Vec<Filing>, i: u64, mut gone: Vec<str>) -> bool needs { Disk, Library } fails { arrtery.Problem } {
     for _ in 0..9 {
         match carry(all[i], mut gone)? {
             .Here => { return true }
@@ -464,7 +464,7 @@ fn settle_in(mut all: Vec<Filing>, i: u64, mut gone: Vec<str>) -> bool needs { D
     fail arrtery.Problem { cause: .Storage, said: "Another program keeps writing to the same place" }
 }
 /// Another place for one filing, and for the sidecars that go with it.
-fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails { arrtery.Problem } {
+priv fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails { arrtery.Problem } {
     let old = all[i].clone()
     if old.captions is .Some(c) {
         let .Some(v) = all.find({ f => f.file.is_some() && f.to.path == old.of }) else { return }
@@ -497,16 +497,16 @@ fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails {
     }
     Library.begin(new, gone)?
 }
-fn tail_of(f: Filing, c: Track) -> str { tail_for(c.language, c.foreign_only, c.for_sdh, ending(f.to.path)) }
+priv fn tail_of(f: Filing, c: Track) -> str { tail_for(c.language, c.foreign_only, c.for_sdh, ending(f.to.path)) }
 
 /// Those it replaces that are still what they were when that was decided. Somebody may have said since that one of them is something
 /// else, or arrtery has found that out itself, and then nobody ever meant to do without it.
-fn still_its(room: TitleFiles, f: Filing) -> Vec<File> { f.replaces.filter({ r => room.files.any({ x => x.id == r.id && x.bytes == r.bytes && same_place(x.place, r.place) }) }) }
+priv fn still_its(room: TitleFiles, f: Filing) -> Vec<File> { f.replaces.filter({ r => room.files.any({ x => x.id == r.id && x.bytes == r.bytes && same_place(x.place, r.place) }) }) }
 
-@derive(Copy, Eq, Show) enum MoveState { Here, Gone, Taken }
+@derive(Copy, Eq, Show) priv enum MoveState { Here, Gone, Taken }
 /// One go at one file. It is written down, so doing it again after being killed anywhere in here is fine. `gone` is told
 /// which earlier copies it supersedes.
-fn carry(f: Filing, mut gone: Vec<str>) -> MoveState needs { Disk, Library } fails { arrtery.Problem } {
+priv fn carry(f: Filing, mut gone: Vec<str>) -> MoveState needs { Disk, Library } fails { arrtery.Problem } {
     // Copying a film to another disk may take an hour, and a lot can be said in an hour.
     if !Library.is_welcome(f.download)? { return .Gone }
     let waiting = Disk.stat(f.from)?

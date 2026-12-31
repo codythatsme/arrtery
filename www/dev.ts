@@ -72,6 +72,7 @@ async function build() {
   if (!readFileSync('package.lock').equals(lock)) throw new Error('Review the changes to www/package.lock before building.')
   run(blood, '--frozen', 'check', '--all-errors')
   run(blood, 'lint', 'builder')
+  if (command === 'ci' || command === 'check') run(blood, '--frozen', 'test', 'builder')
   mkdirSync('target', { recursive: true })
   run(blood, '--frozen', 'build', 'www.main', '--opt', '1', '-o', 'target/render')
 

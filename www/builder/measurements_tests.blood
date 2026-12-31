@@ -1,0 +1,36 @@
+namespace www
+
+priv fn five_runs() -> Measurements {
+    let images: Map<str, Image> = Map.new()
+    for name in ["one", "two"] { images.insert(name.clone(), Image { version: "1" }) }
+    let samples: Vec<Map<str, Vec<Vec<u64>>>> = []
+    for n in [4u64, 1, 7, 3, 5] {
+        let run: Map<str, Vec<Vec<u64>>> = Map.new()
+        run.insert("one", [[n + i, 100 + i * n] for i in 0..13])
+        run.insert("two", [[13 - i, 200 + i] for i in 0..13])
+        samples.push(run)
+    }
+    Measurements { date: "", cpu: "", podman: "", images, samples }
+}
+
+test "the middle run totals simultaneous samples before taking the median" {
+    let runs = five_runs()
+    let both = usage(runs, ["one", "two"])?
+    assert both.bytes == 17 && both.micros == 60
+    let one = usage(runs, ["one"])?
+    assert one.bytes == 10 && one.micros == 48
+}
+
+test "missing runs and malformed or decreasing readings fail before indexing or subtracting" {
+    let runs = five_runs()
+    assert (try usage(runs, ["missing"])) is .Err(_)
+    let short: Vec<Vec<u64>> = Vec.filled(12, [1, 2])
+    runs.samples[0].insert("one", short)
+    assert (try usage(runs, ["one"])) is .Err(_)
+    let backwards: Vec<Vec<u64>> = Vec.filled(13, [1, 2])
+    backwards[5] = [1, 1]
+    runs.samples[0].insert("one", backwards)
+    assert (try usage(runs, ["one"])) is .Err(_)
+    runs.samples = []
+    assert (try usage(runs, ["two"])) is .Err(_)
+}

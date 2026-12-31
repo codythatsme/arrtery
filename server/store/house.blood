@@ -1,18 +1,21 @@
 /// The number that each episode goes by here, and the list of episodes that a show goes by.
 namespace store
 
-@derive(sql.Row) struct TagRow { id: u64, season: Option<u32>, episode: Option<u32>, day: str }
-@derive(Copy, sql.Row) struct PlaceOf { unit: u64, season: u32, episode: u32 }
+@derive(sql.Row) priv struct TagRow { priv id: u64, priv season: Option<u32>, priv episode: Option<u32>, priv day: str }
+@derive(Copy, sql.Row) priv struct PlaceOf { priv unit: u64, priv season: u32, priv episode: u32 }
 
 /// Whoever changes what is known of the episodes of a show, or of its videos, ends with this.
-fn number_units(mut tx: native.Tx, title: u64) needs { native.Db } fails { native.DbError } {
+priv fn number_units(mut tx: native.Tx, title: u64) needs { native.Db } fails { native.DbError } {
     let some = tx.rows<ListRow>(sql"SELECT kind, lead, goes_by FROM title WHERE id = $title")?
     let .Some(t) = some.get_view(0) else { return }
     if t.kind != "show" { return }
     let units = tx.rows<TagRow>(sql"SELECT u.id, u.season, u.episode, coalesce((SELECT substr(f.airs, 1, 10) FROM unit_facts f WHERE f.unit = u.id AND f.airs <> '' ORDER BY f.catalogue <> ${t.lead} LIMIT 1), '') AS day FROM unit u WHERE u.title = $title ORDER BY u.id")?
     let at: Map<u64, u64> = Map.new()
     let tags: Vec<core.Tagged> = []
-    for u in units { at.insert(u.id, tags.len()); tags.push(core.Tagged { day: u.day.clone() }) }
+    for u in units {
+        at.insert(u.id, tags.len())
+        tags.push(core.Tagged { day: u.day.clone() })
+    }
     let own = t.goes_by == ""
     for r in tx.rows<PlaceOf>(sql"SELECT unit, season, episode FROM number WHERE title = $title AND catalogue = ${t.lead} AND by = 'aired' ORDER BY season DESC, episode DESC")? {
         let i = at.get_cloned(r.unit) ?? continue
@@ -62,13 +65,13 @@ fn number_units(mut tx: native.Tx, title: u64) needs { native.Db } fails { nativ
         if best != w.season { tx.run(sql"UPDATE request SET season = $best WHERE id = ${w.id}")? }
     }
 }
-@derive(Copy, sql.Row) struct SeasonWant { id: u64, season: u32 }
-@derive(sql.Row) struct NamedFile { path: str, units: str }
-@derive(sql.Row) struct ListRow { kind: str, lead: str, goes_by: str }
+@derive(Copy, sql.Row) priv struct SeasonWant { priv id: u64, priv season: u32 }
+@derive(sql.Row) priv struct NamedFile { priv path: str, priv units: str }
+@derive(sql.Row) priv struct ListRow { priv kind: str, priv lead: str, priv goes_by: str }
 
 /// From now on a show goes by this list. "": by the one in charge. What only this one has are episodes like all others then, and when it
 /// is not gone by any more they go, unless somebody has something of them.
-fn follow_list(mut tx: native.Tx, title: u64, list: str) needs { native.Db } fails { native.DbError } {
+priv fn follow_list(mut tx: native.Tx, title: u64, list: str) needs { native.Db } fails { native.DbError } {
     tx.run(sql"UPDATE title SET goes_by = $list, laid = 0 WHERE id = $title")?
     // How people were heard to count was put in words that mean something else now.
     tx.run(sql"DELETE FROM season_numbering WHERE title = $title")?
@@ -90,14 +93,14 @@ fn follow_list(mut tx: native.Tx, title: u64, list: str) needs { native.Db } fai
     }
     number_units(mut tx, title)?
 }
-@derive(sql.Row) struct OnlyThere { season: u32, episode: u32, name: str, airs: str, minutes: u32, unit: Option<u64> }
+@derive(sql.Row) priv struct OnlyThere { priv season: u32, priv episode: u32, priv name: str, priv airs: str, priv minutes: u32, priv unit: Option<u64> }
 pub fn go_by(title: core.TitleId, list: str) needs { native.Db } fails { native.DbError } { native.write { mut tx => follow_list(mut tx, title.n, list)? }? }
 
 /// Both lists of a show, the one in charge first. `second`: empty when there is none, or when it says the same. `goes_by`: the one that its
 /// videos go by now, "" for the first.
-pub struct Lists { goes_by: str, first: Vec<core.Listed>, second: Vec<core.Listed>, name: str }
-@derive(sql.Row) struct ListedRow { season: u32, episode: u32, name: str, airs: str }
-@derive(sql.Row) struct NameRow { catalogue: str }
+pub struct Lists { pub goes_by: str, pub first: Vec<core.Listed>, pub second: Vec<core.Listed>, pub name: str }
+@derive(sql.Row) priv struct ListedRow { priv season: u32, priv episode: u32, priv name: str, priv airs: str }
+@derive(sql.Row) priv struct NameRow { priv catalogue: str }
 pub fn lists_of(title: core.TitleId) -> Lists needs { native.Db } fails { native.DbError } {
     native.read { mut tx =>
         let id = title.n
@@ -107,4 +110,4 @@ pub fn lists_of(title: core.TitleId) -> Lists needs { native.Db } fails { native
         Lists { goes_by: tx.value<str>(sql"SELECT coalesce((SELECT goes_by FROM title WHERE id = $id), '')")?, first: first.map({ r => r.listed() }), second: second.map({ r => r.listed() }), name: if name.get_view(0) is .Some(n) { n.catalogue.clone() } else { "" } }
     }?
 }
-fn ListedRow.listed(r: ListedRow) -> core.Listed { core.Listed { season: r.season, episode: r.episode, name: r.name.clone(), day: arrtery.day_of(r.airs) } }
+priv fn ListedRow.listed(r: ListedRow) -> core.Listed { core.Listed { season: r.season, episode: r.episode, name: r.name.clone(), day: arrtery.day_of(r.airs) } }

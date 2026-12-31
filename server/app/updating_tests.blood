@@ -10,7 +10,7 @@ test "install.sh's places are known, and no others" {
 }
 
 /// A home with one version in it, put there as install.sh does it.
-fn an_installation(top: str) -> Installation needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn an_installation(top: str) -> Installation needs { std.sys.Fs } fails { std.sys.IoError } {
     let base = "$top/share/arrtery"
     let folder = "$base/${folder_name("0.1.0", "linux-x86_64")}"
     std.sys.Fs.make_dir_all(folder)?
@@ -28,7 +28,10 @@ test "the link leads to one version or the other, and what an attempt left behin
         point_link(i.link, "${i.base}/arrtery-0.2.0-linux-x86_64")?
         assert std.sys.Fs.read_link(i.link)? == "${i.base}/arrtery-0.2.0-linux-x86_64/arrtery"
         assert std.sys.Fs.list("${t.path()}/bin")?.len() == 1
-        let why = try { point_link("${t.path()}/nowhere/arrtery", i.folder)?; "" } catch { StartupError { said } => said }
+        let why = try {
+            point_link("${t.path()}/nowhere/arrtery", i.folder)?
+            ""
+        } catch { StartupError { said } => said }
         assert why != ""
     } }
 }
@@ -43,7 +46,7 @@ test "what cannot be unpacked is put nowhere" {
     } }
 }
 
-fn a_record() -> UpdateRecord { UpdateRecord { from: "0.1.0", to: "0.2.0", previous: "/opt/arrtery/arrtery-0.1.0-linux-x86_64", link: "/usr/local/bin/arrtery" } }
+priv fn a_record() -> UpdateRecord { UpdateRecord { from: "0.1.0", to: "0.2.0", previous: "/opt/arrtery/arrtery-0.1.0-linux-x86_64", link: "/usr/local/bin/arrtery" } }
 test "the new version has three starts to prove itself, and then the one before comes back" {
     let r = a_record()
     assert after_update(.None, "0.2.0") is .Nothing
@@ -87,15 +90,17 @@ test "the checksum of one file among several" {
 }
 /// The third example of RFC 8032, section 7.1.
 test "a signature is good for one message and one key" {
-    let key = "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"        // check: invented
-    let signature: [u8; 64] = [0; 64]
-    std.enc.hex_decode("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a", mut signature)?        // check: invented
-    let message: [u8; 2] = [0xaf, 0x82]
-    assert is_signed(message, signature, key)
-    let (other, zeros): ([u8; 2], [u8; 64]) = ([0xaf, 0x83], [0; 64])
-    assert !is_signed(other, signature, key) && !is_signed(message, zeros, key) && !is_signed(message, message, key)
-    assert !is_signed(message, signature, "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf")        // check: invented
-    for no_key in ["", "fc51", "zz51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"] { assert !is_signed(message, signature, no_key) }
+    provide { crypto.awslc.Sys, crypto.awslc.Live } {
+        let key = "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"        // check: invented
+        let signature: [u8; 64] = [0; 64]
+        std.enc.hex_decode("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a", mut signature)?        // check: invented
+        let message: [u8; 2] = [0xaf, 0x82]
+        assert is_signed(message, signature, key)
+        let (other, zeros): ([u8; 2], [u8; 64]) = ([0xaf, 0x83], [0; 64])
+        assert !is_signed(other, signature, key) && !is_signed(message, zeros, key) && !is_signed(message, message, key)
+        assert !is_signed(message, signature, "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf")        // check: invented
+        for no_key in ["", "fc51", "zz51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"] { assert !is_signed(message, signature, no_key) }
+    }
 }
 
 test "while an update waits no file begins to move, and one that is under way is counted to its end" {
@@ -125,6 +130,19 @@ test "one update at a time" {
         UpdateJob.over()
         assert UpdateJob.asked() is .None && UpdateJob.progress() is .None
     }
+}
+
+test "a refused restart leaves a working link and no pending handoff" {
+    provide { std.sys.Host, native.C } { provide { native.Disk.Real, ProgramFiles.Real, UpdateJob.Kept } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-signal-")?
+        defer t.close()?
+        let i = an_installation(t.path())?
+        write_record(t.path(), UpdateRecord { from: "0.1.0", to: "0.2.0", previous: i.folder.clone(), link: i.link.clone() })?
+        point_link(i.link, "${i.base}/arrtery-0.2.0-linux-x86_64")?
+        assert (try restart(i, t.path(), { => false })) is .Err(_)
+        assert std.sys.Fs.read_link(i.link)? == "${i.folder}/arrtery"
+        assert UpdateJob.next_program() is .None && read_record(t.path()) is .None
+    } }
 }
 
 test "copies from before an upgrade have a name of their own" {

@@ -1,7 +1,7 @@
 /// How requests hand work to the tasks of the library, and how those tasks are told to stop.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum LibraryTask { Shows, Films, Reader, Painter, Finder, Opener, Texts }
+@derive(Copy, Eq, Show) priv enum LibraryTask { Shows, Films, Reader, Painter, Finder, Opener, Texts }
 
 pub shareable service LibrarySignals {
     /// There is something to do for this one now.
@@ -67,7 +67,7 @@ pub layer LibrarySignals.Handed: LibrarySignals {
         texts.close()
     }
 }
-fn ring_for(who: LibraryTask, shows: std.sync.Channel<bool>, films: std.sync.Channel<bool>, reader: std.sync.Channel<bool>, painter: std.sync.Channel<bool>, finder: std.sync.Channel<bool>, opener: std.sync.Channel<bool>, texts: std.sync.Channel<bool>) {
+priv fn ring_for(who: LibraryTask, shows: std.sync.Channel<bool>, films: std.sync.Channel<bool>, reader: std.sync.Channel<bool>, painter: std.sync.Channel<bool>, finder: std.sync.Channel<bool>, opener: std.sync.Channel<bool>, texts: std.sync.Channel<bool>) {
     match who {
         .Shows => nudge(shows)
         .Films => nudge(films)
@@ -78,25 +78,25 @@ fn ring_for(who: LibraryTask, shows: std.sync.Channel<bool>, films: std.sync.Cha
         .Texts => nudge(texts)
     }
 }
-fn nobody_woken() -> std.sync.Mutex<Vec<LibraryTask>> { std.sync.Mutex.new([]) }
-fn drop_woken(move w: std.sync.Mutex<Vec<LibraryTask>>) { let _ = std.sync.Mutex.into_inner(move w) }
-fn wait_ms(c: std.sync.Channel<bool>, ms: u64) -> bool { !(c.recv_timeout(ms * 1_000_000) is .Err(.Closed)) }
+priv fn nobody_woken() -> std.sync.Mutex<Vec<LibraryTask>> { std.sync.Mutex.new([]) }
+priv fn drop_woken(move w: std.sync.Mutex<Vec<LibraryTask>>) { let _ = std.sync.Mutex.into_inner(move w) }
+priv fn wait_ms(c: std.sync.Channel<bool>, ms: u64) -> bool { !(c.recv_timeout(ms * 1_000_000) is .Err(.Closed)) }
 
 // ---- looking for something that exists
 
 /// What came of looking for some words outside.
-pub struct Search {
-    words: str
-    kind: Option<arrtery.Kind>
-    looking: bool
-    at: u64
-    found: Vec<arrtery.Found> = []
-    problem: Option<arrtery.Problem> = .None
+priv struct Search {
+    priv words: str
+    priv kind: Option<arrtery.Kind>
+    priv looking: bool
+    priv at: u64
+    priv found: Vec<arrtery.Found> = []
+    priv problem: Option<arrtery.Problem> = .None
 }
 
 /// A search is a question and an answer that comes later: whoever asked is told that somebody is looking, and asks
 /// again when open pages hear `find`.
-pub shareable service Searches {
+priv shareable service Searches {
     /// What is known about these words. Nothing yet: the finder is sent for it.
     fn ask(words: str, kind: Option<arrtery.Kind>, now: u64) -> Search
     /// For the finder: the newest question nobody has answered. Older ones are of somebody who typed on.
@@ -107,8 +107,8 @@ pub shareable service Searches {
 }
 
 /// So many are remembered, and for so long.
-const REMEMBERED: u64 = 30
-const GOOD_FOR: u64 = 600
+priv const REMEMBERED: u64 = 30
+priv const GOOD_FOR: u64 = 600
 
 pub layer Searches.Remembered: Searches needs { LibrarySignals } {
     let all: std.sync.Mutex<Vec<Search>> = no_searches()
@@ -151,5 +151,5 @@ pub layer Searches.Remembered: Searches needs { LibrarySignals } {
         } }
     }
 }
-fn no_searches() -> std.sync.Mutex<Vec<Search>> { std.sync.Mutex.new([]) }
-fn drop_searches(move all: std.sync.Mutex<Vec<Search>>) { let _ = std.sync.Mutex.into_inner(move all) }
+priv fn no_searches() -> std.sync.Mutex<Vec<Search>> { std.sync.Mutex.new([]) }
+priv fn drop_searches(move all: std.sync.Mutex<Vec<Search>>) { let _ = std.sync.Mutex.into_inner(move all) }

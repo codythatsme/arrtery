@@ -1,6 +1,6 @@
 namespace tests
 
-fn revision_of(path: str) -> str needs { Effects } {
+priv fn revision_of(path: str) -> str needs { Effects } {
     let stamp = ask("GET","/api/$path","").header(FORM_HEADER)
     if stamp == "" { wrong("Missing revision for $path") }
     stamp
@@ -58,11 +58,11 @@ test "review protocol requires a private connection test and never accepts chang
     assert changed.status == 400 && revision_of("connections") == initial
     let made = post("/api/connections",request)
     assert made.text("name") == "Park" && made.is("settings/key/set")
-    assert refused(410,"POST","/api/connections",request).text("code") == "gone"
+    assert expect_refusal(410,"POST","/api/connections",request).text("code") == "gone"
     let res = post("/api/connections/try",body)
     let _ = connect("newznab2","{}")
     let stale = "{test:${quoted(res.text("test/id"))}}"
-    assert refused(409,"POST","/api/connections",stale).text("code") == "changed"
+    assert expect_refusal(409,"POST","/api/connections",stale).text("code") == "changed"
 } }
 
 test "review protocol expires approvals and tests and isolates provider sign-in" { provide { TestEnv.Set } {
@@ -76,7 +76,7 @@ test "review protocol expires approvals and tests and isolates provider sign-in"
     let headers = me().prepare(edit_at("POST","/api/keys"),bytes_of("{name: Wall, read_only:false}"))
     assert headers.any({ h => h.0 == REVIEW_HEADER && h.1 != "" })
     advance_clock("6m")
-    assert refused(410,"POST","/api/connections",save).text("code") == "gone"
+    assert expect_refusal(410,"POST","/api/connections",save).text("code") == "gone"
     let stale = me().ask_with("POST","/api/keys",bytes_of("{name: Wall, read_only:false}"),headers)
     assert stale.status == 409 && stale.json().text("error/code") == "stale_review"
     assert get("/api/keys").len("keys") == 0

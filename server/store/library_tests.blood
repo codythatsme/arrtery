@@ -1,22 +1,22 @@
 namespace store
 
-fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
+priv fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
 /// A filing in which nothing is as it would be by itself.
-fn a_filing(download: u64, unit: u64, to: str) -> core.Filing {
+priv fn a_filing(download: u64, unit: u64, to: str) -> core.Filing {
     let file = core.File {
         id: core.FileId { n: 0 }, title: core.TitleId { n: 1 }, units: [core.UnitId { n: unit }], place: place("tv", to), bytes: 700, resolution: .Some(.K4), length_ms: 9, credits_ms: 8, post: "The.Post", group: "GRP", repack: 2,
         download: .Some(core.DownloadId { n: download }), added: 44, absent: .Some(core.Absence { since: 3, looks: 2 }),
     }
     core.Filing { download: core.DownloadId { n: download }, payload: "pack", from: place("done", "x/$to"), to: place("tv", to), bytes: 700, may_move: true, file: .Some(file.clone()), of: "of", replaces: [core.File { id: core.FileId { n: 5 }, ..file }] }
 }
-fn subtitles(download: u64, of: str, to: str) -> core.Filing {
+priv fn subtitles(download: u64, of: str, to: str) -> core.Filing {
     let t = core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: 0 }, kind: .Subtitles, language: "nl", beside: .Some(place("tv", to)), for_sdh: true, foreign_only: true }
     core.Filing { download: core.DownloadId { n: download }, payload: "pack", from: place("done", "x/$to"), to: place("tv", to), bytes: 3, may_move: false, captions: .Some(t), of: of.clone() }
 }
-fn doc(f: core.Filing) -> str { "${std.json.encode(filing_doc(f))} ${f.download.n} ${f.payload} ${f.to} ${f.done}" }
+priv fn doc(f: core.Filing) -> str { "${std.json.encode(filing_doc(f))} ${f.download.n} ${f.payload} ${f.to} ${f.done}" }
 
 test "what is on its way is kept whole, and goes when it is given up or gone about differently" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return }
         let (a, b) = (a_filing(o.n, 1, "a.mkv"), subtitles(o.n, "a.mkv", "a.nl.srt"))
@@ -33,7 +33,7 @@ test "what is on its way is kept whole, and goes when it is given up or gone abo
     } }
 }
 test "what has arrived is ours once, with its subtitles, beside the original" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return }
         let old = put(core.TitleId { n: 1 }, 1, "old.mkv")?
@@ -42,7 +42,7 @@ test "what has arrived is ours once, with its subtitles, beside the original" {
         let b = subtitles(o.n, "a.mkv", "a.nl.srt")
         core.Library.begin([a.clone(), b.clone()], [])?
         assert core.Library.here([core.UnitId { n: 1 }, core.UnitId { n: 2 }])? == [core.Arrived { unit: core.UnitId { n: 1 }, by: .None }]
-        for _ in 0u64..2 {
+        for _ in 0..2 {
             assert core.Library.finish(a)?
             assert core.Library.finish(b)?
         }
@@ -54,7 +54,7 @@ test "what has arrived is ours once, with its subtitles, beside the original" {
     } }
 }
 test "subtitles that were met on the disk before they were written down are counted once" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return }
         let (a, b) = (a_filing(o.n, 1, "a.mkv"), subtitles(o.n, "a.mkv", "a.nl.srt"))
@@ -68,7 +68,7 @@ test "subtitles that were met on the disk before they were written down are coun
     } }
 }
 test "a title gets one folder, that is nobody else's, and keeps it" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         lay_out()?
         let ids: Vec<core.TitleId> = []
         for year in [2017u32, 2017, 2018] { ids.push(add_title(NewTitle { kind: .Film, lead: "tmdb", name: "Ember", year: .Some(year) }, 1)?) }
@@ -80,7 +80,7 @@ test "a title gets one folder, that is nobody else's, and keeps it" {
     } }
 }
 test "what else would be welcome is wanted, not here, and not on its way" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         lay_out()?
         let t = add_title(new_show(), 10)?
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01", "1x2 Glass 2020-01-08", "1x3 Salt 2020-01-15", "0x1 Extra 2020-01-01"])?), false, 1_000)?
@@ -93,7 +93,7 @@ test "what else would be welcome is wanted, not here, and not on its way" {
     } }
 }
 /// In November 2023.
-const NOW: u64 = 1_700_000_000
+priv const NOW: u64 = 1_700_000_000
 test "what the owner asks for last is what counts" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
@@ -112,7 +112,7 @@ test "what the owner asks for last is what counts" {
         assert ask_for(new_show(), .All, .None, NOW + 700)? == t
     } }
 }
-fn wanted_units(t: core.TitleId) -> str needs { native.Db } fails { native.DbError } {
+priv fn wanted_units(t: core.TitleId) -> str needs { native.Db } fails { native.DbError } {
     let .Some(f) = title_record(t)? else { return "" }
     std.text.join(f.units.map({ u => if core.wanted_since(f.title, u, f.around.requests).is_some() { "1" } else { "0" } }), "")
 }
@@ -138,7 +138,7 @@ test "asking for one season and part of another leaves earlier seasons alone whe
     } }
 }
 test "a title that is taken out leaves its videos alone, and goes when its downloads are over" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         let t = library()?
         let there = seen(["Harbour Lights/S01E01.mkv|700", "Harbour Lights/S01E02.mkv|800"])
         let _ = look_at("tv", 10, there)?
@@ -162,23 +162,25 @@ test "a title that is taken out leaves its videos alone, and goes when its downl
 }
 
 test "what comes for a title that was taken out, or for a download that was stopped, is not on the books" {
-    for removed in [true, false] {
-        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
-            furnish()?
-            let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return }
-            let a = Option.Some(a_filing(o.n, 1, "a.mkv")) ?? return
-            a.replaces = []
-            core.Library.begin([a.clone()], [])?
-            assert core.Library.is_welcome(o)?
-            if removed { let _ = remove_title(core.TitleId { n: 1 }, false, 9)? } else { assert core.cancel(o, 9)? }
-            assert !core.Library.is_welcome(o)? && !core.Library.finish(a)?
-            assert native.value<u64>(sql"SELECT count(*) FROM file")? == 0 && core.Library.filings(o, "pack")?.any({ f => !f.done })
-        } }
+    provide { Hashed, digest.C } {
+        for removed in [true, false] {
+            provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+                furnish()?
+                let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return }
+                let a = a_filing(o.n, 1, "a.mkv")
+                a.replaces = []
+                core.Library.begin([a.clone()], [])?
+                assert core.Library.is_welcome(o)?
+                if removed { let _ = remove_title(core.TitleId { n: 1 }, false, 9)? } else { assert core.cancel(o, 9)? }
+                assert !core.Library.is_welcome(o)? && !core.Library.finish(a)?
+                assert native.value<u64>(sql"SELECT count(*) FROM file")? == 0 && core.Library.filings(o, "pack")?.any({ f => !f.done })
+            } }
+        }
     }
 }
 
 test "of a download that is over nothing is on its way any more, whatever it had begun" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         let t = library()?
         let .Some(id) = core.DownloadStore.open(core.Download { title: t, ..a_download(1, "p") }, a_payload("p"), [], [])? else { return assert false }
         core.Library.begin([a_filing(id.n, 1, "Harbour Lights/S01E01.mkv")], [])?
@@ -191,7 +193,7 @@ test "of a download that is over nothing is on its way any more, whatever it had
     } }
 }
 test "stopped downloads cannot complete a replacement" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         for how in ["cancelled", "beaten"] {
             let .Some(o) = core.DownloadStore.open(a_download(1, how), a_payload(how), [], [])? else { return assert false }

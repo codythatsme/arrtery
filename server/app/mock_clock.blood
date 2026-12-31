@@ -3,20 +3,20 @@ namespace app
 /// The time of day as the mock server has it, for those who ask the system and not `Now`: extensions know only
 /// `std.sys.Clock`, and one that says "used up until six" must mean the same six. Seconds pass as they do anywhere,
 /// so whoever sleeps or measures notices nothing. `file` is as for `Now.Of`.
-pub layer MockClock(file: str): std.sys.Clock needs { std.sys.Clock, std.sys.Fs } {
+priv layer MockClock(file: str): std.sys.Clock needs { std.sys.Clock, std.sys.Fs } {
     fn now() -> u64 { std.sys.Clock.now() }
     fn wall() -> std.time.Timestamp {
         let real = std.sys.Clock.wall()
         if file.is_empty() || real.ns < 0 { return real }
         let there = shifted((real.ns / 1_000_000_000).to_u64(), std.sys.Fs.read_text(file) ?? "")
-        std.time.Timestamp { ns: std.num.min(there, 9_000_000_000).to_i64() * 1_000_000_000 }
+        timestamp(there)
     }
     fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }
     fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
 }
 
 /// Only the torrent client's elapsed time changes. Web requests still use Curl's own clock.
-layer TorrentClock: std.sys.Clock needs { std.sys.Clock, FaultInjection } {
+priv layer TorrentClock: std.sys.Clock needs { std.sys.Clock, FaultInjection } {
     fn now() -> u64 { std.sys.Clock.now() + FaultInjection.torrent_seconds() * 1_000_000_000 }
     fn wall() -> std.time.Timestamp { std.sys.Clock.wall() }
     fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }

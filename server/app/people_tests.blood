@@ -9,7 +9,10 @@ test "every answer about people has the shape of its example" {
 
 test "what somebody wants to be told" {
     let of = what_to_tell()
-    let .Choice { options } = of.input else { assert false; return }
+    let .Choice { options } = of.input else {
+        assert false
+        return
+    }
     assert valid_events(core.DEFAULT_EVENTS, options)
     assert valid_events("request.created,import.failed", options)
     assert !valid_events("request.created,request.created", options)
@@ -48,12 +51,15 @@ test "a film that is watched for an hour is written down once a minute, and not 
             let s = arrtery.Playback { id: "a", who: arrtery.Person { id: "1", name: "Sam" }, showing: arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: "Film" } }, at_ms: 0, length_ms: 7_200_000 }
             let writes: u64 = 0
             let last: u64 = 0
-            for i in 0u64..720 {
+            for i in 0..720 {
                 s.at_ms = i * 5_000
                 keep_up(v, mut m, [s.clone()], 1_000_000 + i * 5)?
                 let kept = store.plays_since(id, 0)?
                 assert kept.len() == 1
-                if kept[0].seen != last { writes += 1; last = kept[0].seen }
+                if kept[0].seen != last {
+                    writes += 1
+                    last = kept[0].seen
+                }
             }
             assert writes >= 59 && writes <= 61
             keep_up(v, mut m, [], 1_000_000 + 3_600)?
@@ -64,7 +70,10 @@ test "a film that is watched for an hour is written down once a minute, and not 
 }
 
 test "notification settings hide credentials and never reuse them at a different path" {
-    let part = part_of("webhook") ?? { assert false; return }
+    let part = part_of("webhook") ?? {
+        assert false
+        return
+    }
     let fields = std.json.decode<Map<str, std.json.Value>>(r#"{"address":"https://notify.example/a","kind":"other","headers":"{\"X-Group\":\"mock-private\"}","body":"{\"title\":\"{{title}}\"}"}"#)?
     let kept = checked(part, fields, .None, [])?
     let text = std.json.encode(shown(part, kept))

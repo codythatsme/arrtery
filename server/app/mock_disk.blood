@@ -4,7 +4,7 @@ namespace app
 /// next to nothing, so what this machine has free says nothing about what fits. `free_gb` is what every disk is said to
 /// have. 0: what it really has. When a test says so (fault_injection.blood), films, shows and downloads are on disks of their
 /// own, and copying from one to another takes a while.
-pub layer MockServerDisk(free_gb: u64): native.Disk needs { native.Disk, FaultInjection, std.sys.Clock } {
+priv layer MockServerDisk(free_gb: u64): native.Disk needs { native.Disk, FaultInjection, std.sys.Clock } {
     fn room(path: str) -> native.DiskSpace fails { native.DiskError } {
         let real = native.Disk.room(path)?
         if free_gb == 0 { real } else { native.DiskSpace { free: free_gb * 1_000_000_000, total: 4_000_000_000_000 } }
@@ -60,7 +60,7 @@ pub layer MockServerDisk(free_gb: u64): native.Disk needs { native.Disk, FaultIn
 }
 /// The same for the workspace of an engine, whose folder is `work`. It has the room that the disks above have. It is full or slow
 /// when a test says so, and each step that a crash could tear apart has a name.
-pub layer MockServerBench(work: str): arrtery.Workspace needs { arrtery.Workspace, native.Disk, FaultInjection, std.sys.Clock } {
+priv layer MockServerBench(work: str): arrtery.Workspace needs { arrtery.Workspace, native.Disk, FaultInjection, std.sys.Clock } {
     fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } { arrtery.Workspace.open(at, bytes)? }
     fn find(at: arrtery.WorkPath) -> Option<arrtery.OpenFile> fails { arrtery.Problem } { arrtery.Workspace.find(at)? }
     fn size(s: arrtery.OpenFile) -> u64 fails { arrtery.Problem } { arrtery.Workspace.size(s)? }
@@ -100,15 +100,15 @@ pub layer MockServerBench(work: str): arrtery.Workspace needs { arrtery.Workspac
         if shelf == .Work && (try native.Disk.room(work)) is .Ok(r) { arrtery.DiskSpace { free: r.free, all: r.total } } else { real }
     }
 }
-fn drag_along() needs { FaultInjection, std.sys.Clock } {
+priv fn drag_along() needs { FaultInjection, std.sys.Clock } {
     let ms = FaultInjection.drags()
     if ms > 0 { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
 }
 /// The mock server keeps films, shows and downloads in folders with these names.
-fn drive_in_mock(path: str) -> str {
+priv fn drive_in_mock(path: str) -> str {
     for d in ["/downloads/", "/media/films", "/media/tv"] { if path.contains(d) { return d.clone() } }
     ""
 }
-fn across(from: str, to: str) needs { FaultInjection } fails { native.DiskError } {
+priv fn across(from: str, to: str) needs { FaultInjection } fails { native.DiskError } {
     if FaultInjection.apart() && drive_in_mock(from) != drive_in_mock(to) { fail native.DiskError { why: .Apart, said: "The two are not on one disk." } }
 }

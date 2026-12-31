@@ -2,7 +2,7 @@
 /// arrive at apply time and are neither compared nor stored in a review.
 namespace app
 
-fn validate_ids(asked: Vec<u64>, eligible: Map<u64,bool>, field: str) fails { ApiError } {
+priv fn validate_ids(asked: Vec<u64>, eligible: Map<u64,bool>, field: str) fails { ApiError } {
     let seen: Map<u64,bool> = Map.new()
     for id in asked {
         if !eligible.contains(id) || seen.contains(id) { fail bad(field, "Choose each eligible title from this root once.") }
@@ -10,7 +10,7 @@ fn validate_ids(asked: Vec<u64>, eligible: Map<u64,bool>, field: str) fails { Ap
     }
 }
 
-fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> bool needs { native.Db, Imports, Now, DryRun } fails { native.DbError, ApiError } {
+priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> bool needs { native.Db, Imports, Now, DryRun } fails { native.DbError, ApiError } {
     if store.setup()? == "done" { fail bad("", "Setup has finished.") }
     if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
     let session = caller.session ?? { fail bad("", "Sign in to import.") }
@@ -51,7 +51,7 @@ fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> boo
         let tagged: Vec<u64> = []
         let skipped: Vec<u64> = []
         let paused: Vec<u64> = []
-        let (total, wanted) = (0u64, 0u64)
+        let (total, wanted): (u64, u64) = (0, 0)
         for row in preview.titles {
             if c.root == "" || row.root != c.root { continue }
             total += 1
@@ -83,7 +83,7 @@ fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> boo
             if selected.contains(i) { fail bad("links","Choose each connection once.") }
             selected.push(i)
             let addr = console.text(link,"address")
-            if (addr != "" || console.text(link,"folder") != "") && !(part_of(part.part) is .Some(p) && p.role is .Downloader { .. }) {
+            if (addr != "" || console.text(link,"folder") != "") && !(part_of(part.part) is .Some(p) && p.role is .Downloader) {
                 fail bad("links", "Only downloaders can change the address or folder.")
             }
             if addr != "" && source_address(addr).is_none() { fail bad("address", "Check the downloader address and port.") }

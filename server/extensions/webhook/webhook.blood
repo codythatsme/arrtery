@@ -36,9 +36,9 @@ pub layer Webhook(config: arrtery.PartConfig): arrtery.Notifier needs { arrtery.
     }
 }
 
-@derive(Copy, Eq, Show) enum Kind { Discord, Slack, Ntfy, Gotify, Plain }
+@derive(Copy, Eq, Show) priv enum Kind { Discord, Slack, Ntfy, Gotify, Plain }
 
-fn kind_of(chosen: str, address: str) -> Kind {
+priv fn kind_of(chosen: str, address: str) -> Kind {
     match chosen {
         "discord" => return .Discord
         "slack" => return .Slack
@@ -56,12 +56,12 @@ fn kind_of(chosen: str, address: str) -> Kind {
     if host.starts_with("gotify.") { return .Gotify }
     .Plain
 }
-fn name(kind: Kind) -> str { match kind { .Discord => "Discord", .Slack => "Slack", .Ntfy => "ntfy", .Gotify => "Gotify", .Plain => "the receiver" } }
+priv fn name(kind: Kind) -> str { match kind { .Discord => "Discord", .Slack => "Slack", .Ntfy => "ntfy", .Gotify => "Gotify", .Plain => "the receiver" } }
 
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
 
 /// With most of them the address is the key.
-fn refusal(kind: Kind, status: u32) -> arrtery.Problem {
+priv fn refusal(kind: Kind, status: u32) -> arrtery.Problem {
     let who = name(kind)
     match status {
         301 | 302 | 303 | 307 | 308 => problem(.Setup, "The service redirected the message. Enter the final address.")
@@ -72,7 +72,7 @@ fn refusal(kind: Kind, status: u32) -> arrtery.Problem {
     }
 }
 
-fn arrived(kind: Kind, a: arrtery.WebResponse) -> bool {
+priv fn arrived(kind: Kind, a: arrtery.WebResponse) -> bool {
     if kind == .Plain { return true }
     let text = std.text.from_utf8_lossy(a.body)
     if kind == .Slack { return !text.trim().starts_with("<") }
@@ -82,21 +82,21 @@ fn arrived(kind: Kind, a: arrtery.WebResponse) -> bool {
 
 // ---- the same message in five shapes --------------------------------------------------------------------------------
 
-@derive(std.Json) struct Discord { username: str = "arrtery", embeds: Vec<Embed>, allowed_mentions: Mentions = Mentions {} }
-@derive(std.Json) struct Embed { title: str, description: str, url: Option<str>, color: u32 }
+@derive(std.Json) priv struct Discord { priv username: str = "arrtery", priv embeds: Vec<Embed>, priv allowed_mentions: Mentions = Mentions {} }
+@derive(std.Json) priv struct Embed { priv title: str, priv description: str, priv url: Option<str>, priv color: u32 }
 /// Nobody is called by a message of ours, whatever a film is named.
-@derive(std.Json) struct Mentions { parse: Vec<str> = [] }
-@derive(std.Json) struct Slack { text: str }
-@derive(std.Json) struct Ntfy { topic: str, title: str, message: str, priority: u32, click: Option<str> }
-@derive(std.Json) struct Gotify { title: str, message: str, priority: u32, extras: Extras }
-@derive(std.Json) struct Extras { @std.Json(rename: "client::notification") notification: Tap }
-@derive(std.Json) struct Tap { click: Option<Click> }
-@derive(std.Json) struct Click { url: str }
-@derive(std.Json) struct Plain {
-    v: u64 = 1, from: str = "arrtery", event: str, id: str, subject: str, words: str, weight: str, link: str, events: Vec<arrtery.MessageEvent>
+@derive(std.Json) priv struct Mentions { priv parse: Vec<str> = [] }
+@derive(std.Json) priv struct Slack { priv text: str }
+@derive(std.Json) priv struct Ntfy { priv topic: str, priv title: str, priv message: str, priv priority: u32, priv click: Option<str> }
+@derive(std.Json) priv struct Gotify { priv title: str, priv message: str, priv priority: u32, priv extras: Extras }
+@derive(std.Json) priv struct Extras { @std.Json(rename: "client::notification") priv notification: Tap }
+@derive(std.Json) priv struct Tap { priv click: Option<Click> }
+@derive(std.Json) priv struct Click { priv url: str }
+@derive(std.Json) priv struct Plain {
+    priv v: u64 = 1, priv from: str = "arrtery", priv event: str, priv id: str, priv subject: str, priv words: str, priv weight: str, priv link: str, priv events: Vec<arrtery.MessageEvent>
 }
 
-fn letter(kind: Kind, address: str, key: str, note: arrtery.Message) -> arrtery.WebRequest fails { arrtery.Problem } {
+priv fn letter(kind: Kind, address: str, key: str, note: arrtery.Message) -> arrtery.WebRequest fails { arrtery.Problem } {
     let link: Option<str> = if note.link.is_empty() { .None } else { .Some(note.link.clone()) }
     // All but the last two want something in the place where the words are.
     let words = if note.words.trim().is_empty() { note.subject.clone() } else { note.words.clone() }
@@ -137,11 +137,12 @@ fn letter(kind: Kind, address: str, key: str, note: arrtery.Message) -> arrtery.
 }
 
 /// Slack takes these three for signs of its own: https://docs.slack.dev/messaging/formatting-message-text
-fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+/// Slack interprets only the three control characters. Leave quotes literal.
+priv fn plain(text: str) -> str { html.escape_text(text).replace("&quot;", "\"").replace("&#39;", "'") }
 
 /// At most so many characters. More is refused, and then nobody hears anything.
-fn cut(text: str, most: u64) -> str {
-    let n = 0u64
+priv fn cut(text: str, most: u64) -> str {
+    let n: u64 = 0
     let out = ""
     for c in text.chars() {
         n += 1

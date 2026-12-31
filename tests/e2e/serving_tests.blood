@@ -1,7 +1,7 @@
 /// The app itself: the right bytes with the right headers, to browsers near and phones far away.
 namespace tests
 
-fn serves_an_app(more: [(str, Vec<u8>)]) needs { Effects } {
+priv fn serves_an_app(more: [(str, Vec<u8>)]) needs { Effects } {
     start_mock([])
     small_app_with(more)
     Server.start()
@@ -51,7 +51,7 @@ test "a browser gets the smallest copy it takes, and nothing twice" { provide { 
     assert said.ends_with("\r\n\r\n")
 } }
 /// Until they hang up.
-fn all_that_comes(line: u64) -> str needs { Effects } {
+priv fn all_that_comes(line: u64) -> str needs { Effects } {
     let got = std.bytes.Bytes.new()
     let end = tick() + 10_000
     while tick() < end {
@@ -88,16 +88,19 @@ test "without the app everything else works, and the front page leads to the pla
 
 // ---- far away. Blood would cut an answer off after 30 seconds, or at 16 megabytes. This one is larger and takes longer
 
-const BIG: str = "/big.0123456789ab.bin"
-const BIG_BYTES: u64 = 20 * 1_048_576
-fn serves_something_big() needs { Effects } {
-    let once = std.sys.Random.bytes(1_048_576) ?? { give_up("no random bytes"); [] }
+priv const BIG: str = "/big.0123456789ab.bin"
+priv const BIG_BYTES: u64 = 20 * 1_048_576
+priv fn serves_something_big() needs { Effects } {
+    let once = std.sys.Random.bytes(1_048_576) ?? {
+        give_up("no random bytes")
+        []
+    }
     let all = std.bytes.Bytes.new()
     for _ in 0..20 { all.push_bytes(once.view_of()) }
     serves_an_app([(BIG[1..].clone(), std.bytes.Bytes.into_vec(move all))])
 }
 /// So many at once, and each has to get all of it.
-fn everybody_gets_it(many: u64) needs { Effects } {
+priv fn everybody_gets_it(many: u64) needs { Effects } {
     let whole = read("${app_folder()}$BIG")
     let asking: Vec<Asking> = []
     for _ in 0..many { asking.push(begin_call(Server.port(), Ask { path: BIG, secs: 60 * slowly() })) }
@@ -119,7 +122,10 @@ test "a slow phone gets everything and holds nobody up" { provide { TestEnv.Set 
     let (began, slowest) = (tick(), 0u64)
     // A hundred kilobytes a second.
     while tick() - began < 33_000 {
-        got.push_bytes((TestEnv.take(phone, 10_000) ?? { wrong("they hung up after ${got.len()} bytes"); break }).view_of())
+        got.push_bytes((TestEnv.take(phone, 10_000) ?? {
+            wrong("they hung up after ${got.len()} bytes")
+            break
+        }).view_of())
         let from = tick()
         let _ = get("/api/state")
         slowest = std.num.max(slowest, tick() - from)
@@ -147,7 +153,7 @@ test "a phone that stops reading does not keep it from stopping" { provide { Tes
     serves_something_big()
     let phone = TestEnv.dial(Server.port())
     say(phone, request(Server.port(), Ask { path: BIG }), std.sys.Clock.now() + 5_000_000_000)
-    let _ = eventually("the first of it", 10) { => TestEnv.take(phone, 1_000) ?? [] }
+    let _ = expect_eventually("the first of it", 10) { => TestEnv.take(phone, 1_000) ?? [] }
     assert Server.stop() < 8_000
 } }
 

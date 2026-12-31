@@ -1,15 +1,15 @@
 namespace native
 
 @derive(Copy) pub struct DbOptions {
-    read_only: bool = false
-    readers: u64 = 2
-    wait_ms: u32 = 10_000         // for a turn, and for other programs that hold the file
-    foreign_keys: bool = true     // off only while the schema is changed
+    pub read_only: bool = false
+    pub foreign_keys: bool = true     // off only during a schema change
+    pub readers: u64 = 2
+    pub wait_ms: u32 = 10_000         // for a turn, and for other programs that hold the file
 }
 
 /// Connections waiting to be lent. A channel and not a lock, because a transaction holds one across many calls,
 /// and because waiting on it lets other tasks have the thread.
-priv struct Pool { path: str, writer: std.sync.Channel<u64>, readers: std.sync.Channel<u64>, shared: bool, wait_ns: u64 }
+priv struct Pool { priv path: str, priv writer: std.sync.Channel<u64>, priv readers: std.sync.Channel<u64>, priv shared: bool, priv wait_ns: u64 }
 
 /// The database in the file at `path`, which is made if need be, readable by its owner alone.
 pub layer Db.Open(path: str, options: DbOptions): Db needs { C } fails { DbError } {
@@ -56,7 +56,7 @@ pub fn recover_journal(path: str) needs { C, std.sys.Fs } fails { DbError } {
 
 priv fn open_pool(path: str, options: DbOptions) -> Pool needs { C } fails { DbError } {
     let memory = path == ":memory:"
-    let count = if memory { 0u64 } else { std.num.clamp(options.readers, 1, 64) }
+    let count = if memory { 0 } else { std.num.clamp(options.readers, 1, 64) }
     let pool = Pool {
         path: path.clone()
         writer: std.sync.Channel.new(1)
@@ -79,7 +79,7 @@ priv fn open_pool(path: str, options: DbOptions) -> Pool needs { C } fails { DbE
 
 priv fn open_file(path: str, how: i32, wait_ms: u32) -> u64 needs { C } fails { DbError } {
     provide { std.mem.Arena } {
-        let rc = 0i32
+        let rc: i32 = 0
         let name = std.ffi.CStr.from_str(path) catch { _ => fail trouble(14, "the path holds a zero byte") }
         let h = C.db_open(name, how, std.num.min(wait_ms, 2_000_000_000).to_i32(), mut rc)
         if h == 0 { fail trouble(rc, words_of(rc)) }
@@ -154,13 +154,13 @@ priv fn pool_end(pool: Pool, h: u64, how: How, keep: bool) needs { C } fails { D
 // ---- one statement
 
 priv fn answer(h: u64, text: str, values: [sql.Val]) -> Answered needs { C } fails { DbError } {
-    let rc = 0i32
+    let rc: i32 = 0
     let st = C.db_prepare(h, text, mut rc)
     if rc == 21 { fail trouble(rc, "not exactly one statement: $text") }
     if rc != 0 { fail refusal(h, rc) }
     defer C.db_done(h, st)
     if C.db_params(st).to_i64() != values.len().to_i64() { fail trouble(21, "a hole without a value: $text") }
-    let at = 0i32
+    let at: i32 = 0
     for v in values {
         at += 1
         rc = match v {
@@ -170,7 +170,7 @@ priv fn answer(h: u64, text: str, values: [sql.Val]) -> Answered needs { C } fai
             .Real(f) => C.db_bind_real(st, at, f)
             .Text(s) => C.db_bind_text(st, at, s)
             .Bytes(b) => C.db_bind_blob(st, at, b)
-            .Ext { .. } => 21
+            .Ext => 21
         }
         if rc != 0 { fail trouble(rc, words_of(rc)) }
     }
