@@ -6,9 +6,9 @@ arrtery manages a film and TV library on your own machine. It searches Usenet an
 
 ## Install
 
-> **Unreleased.** The installer needs the first published release. To build from source, run `./dev setup` and then `./dev build`. Most integrations have only been tested with [mock services](docs/mock-server.md). Keep a backup of your media.
+> **Beta.** Most integrations have only been tested with [mock services](docs/mock-server.md). Keep a backup of your media.
 
-The [installer](install.sh) downloads the server and web app for Linux (x86-64 or ARM64 with systemd) or macOS 15+ (Apple silicon).
+The [installer](install.sh) downloads the [latest release](https://github.com/codythatsme/arrtery/releases/latest) for Linux (x86-64 or ARM64 with systemd) or macOS 15+ (Apple silicon).
 
 ```sh
 curl -fsSL https://arrtery.app/install.sh | sh
