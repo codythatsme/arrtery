@@ -37,6 +37,7 @@ import { Swarm } from './swarm.ts'
 import { Tmdb } from './tmdb.ts'
 import { Torznab } from './torznab.ts'
 import { Transmission } from './transmission.ts'
+import { MusicBrainz } from './music.ts'
 import { Tvmaze } from './tvmaze.ts'
 
 // The mock server itself: what everybody shares, and which service answers which address.
@@ -44,6 +45,7 @@ export const HOSTS = {
   'api.themoviedb.org': 'tmdb',
   'image.tmdb.org': 'tmdb',
   'api.tvmaze.com': 'tvmaze',
+  'musicbrainz.org': 'musicbrainz',
   'static.tvmaze.com': 'tvmaze',
   'plex.tv': 'plextv',
   'clients.plex.tv': 'plextv',
@@ -116,6 +118,7 @@ export class MockServer {
       jellyfin: this.jellyfin,
       tmdb: new Tmdb(this),
       tvmaze: new Tvmaze(this),
+      musicbrainz: new MusicBrainz(),
       opensubtitles: this.opensubtitles,
       hook: new Hook(),
       github: new Github(this),
@@ -236,6 +239,7 @@ export class MockServer {
     return this.hashes(post)[0]
   }
   hashes(post) {
+    if (post.title.kind === 'album') return []
     // Of its video as `posts/<id>` hands it over, and as it is on the disk of whoever downloaded it.
     const key = [post.id, post.trouble].join(',')
     if (!contains(this._hashes, key)) {

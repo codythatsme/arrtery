@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { present, contains, by, zip, integer, trimChars, escape, quoteattr } from './fixtures.ts'
+import { postMusic } from './music.ts'
 import { DAY, plain } from './catalogue.ts'
 import { rfc822 } from './clock.ts'
 import { Reply, as_xml } from './serve.ts'
@@ -23,6 +24,14 @@ export const CATEGORIES: [number, string, [number, string][]][] = [
       [2040, 'HD'],
       [2045, 'UHD'],
       [2050, 'BluRay'],
+    ],
+  ],
+  [
+    3000,
+    'Audio',
+    [
+      [3010, 'MP3'],
+      [3040, 'Lossless'],
     ],
   ],
   [
@@ -86,7 +95,8 @@ export class Indexer {
     if (refuse || r.arg('apikey') !== this.key) {
       return error(100, 'Incorrect user credentials')
     }
-    if (['search', 'tvsearch', 'movie'].includes(what)) {
+    if (what === 'music' && !this.by_id) return error(202, 'No such function (music)')
+    if (['search', 'tvsearch', 'movie', 'music'].includes(what)) {
       if (this.most_asks != null && this.asks >= this.most_asks) {
         return error(500, 'Request limit reached')
       }
@@ -122,7 +132,7 @@ export class Indexer {
       search: 'q',
       'tv-search': 'q,season,ep' + (present(this.by_id) ? ',tvdbid,tvmazeid,imdbid,tmdbid' : ''),
       'movie-search': 'q' + (present(this.by_id) ? ',imdbid,tmdbid' : ''),
-      'audio-search': null,
+      'audio-search': this.by_id ? 'q,artist,album' : null,
     }
     const searching = Object.entries(params)
       .map(([k, v]) => `    <${k} available="${present(v) ? 'yes' : 'no'}" supportedParams="${v || ''}"/>\n`)
@@ -140,11 +150,13 @@ export class Indexer {
   }
   search(r, what) {
     const [now, found] = [this.mock.now(), []]
-    const words = plain(r.arg('q', '') || '')
+    const words = plain(what === 'music' ? [r.arg('artist'), r.arg('album')].join(' ') : r.arg('q', '') || '')
       .trim()
       .split(/\s+/)
       .filter(Boolean)
     const cats = (r.arg('cat') || '').split(',').filter((c) => /^\d+$/.test(c))
+    if (what === 'music' && !cats.length) cats.push('3000')
+    if (cats.includes('3000')) postMusic(this.mock)
     const [season, episode] = [r.arg('season'), r.arg('ep')]
     const ids = [
       ['tvdbid', 'tvdb_id'],
@@ -162,6 +174,7 @@ export class Indexer {
       if (p.posted > now || (maxage && p.posted < now - maxage * DAY)) {
         continue
       }
+      if (p.title.kind === 'album' && !cats.includes('3000')) continue
       const film = p.title.kind === 'film'
       if ((what === 'movie' && !present(film)) || (what === 'tvsearch' && film)) {
         continue
@@ -259,6 +272,7 @@ export class Indexer {
     return contains(code, `E${String(integer(trimChars(episode, 'Ee', 'l') || 0)).padStart(2, '0')}`)
   }
   categories(p) {
+    if (p.title.kind === 'album') return [3000, 3040]
     const top = p.title.kind === 'film' ? 2000 : 5000
     const sub = p.height === 2160 ? 45 : p.height >= 720 ? 40 : 30
     if (p.title.kind === 'show' && p.title.anime) {
@@ -309,7 +323,7 @@ export class Indexer {
             ],
           )
         }
-      } else {
+      } else if (p.title.kind === 'film') {
         attrs.push(
           ...[
             ['imdb', p.title.imdb_id.slice(2)],

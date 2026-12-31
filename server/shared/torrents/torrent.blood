@@ -135,7 +135,6 @@ pub fn Torrent.id(t: Torrent) -> str { if t.v1 != "" { t.v1.clone() } else { arr
 
 priv const VIDEOS: [str; 16] = ["mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mts", "mov", "wmv", "webm", "mpg", "mpeg", "divx", "ogv", "flv", "vob"]
 priv const PACKED: [str; 7] = ["rar", "zip", "7z", "tar", "gz", "001", "r00"]
-priv const PROGRAMS: [str; 10] = ["exe", "bat", "cmd", "com", "scr", "msi", "lnk", "js", "apk", "dmg"]
 priv const DISCS: [str; 3] = ["iso", "img", "nrg"]
 
 priv fn ending(path: str) -> str {
@@ -147,23 +146,24 @@ priv fn is_video(path: str) -> bool {
     let e = ending(path)
     VIDEOS.find_index({ v => v == e }) is .Some(_)
 }
-/// Why nobody should fetch this. `.None`: it holds a video of about the size that was promised, as far as a list of names
-/// and sizes can say. `promised`: 0 when nobody said.
-pub fn doubt(files: Vec<Piece>, promised: u64) -> Option<arrtery.Fault> {
+/// Expect the requested media to account for most of the torrent and roughly the size promised.
+pub fn doubt(files: Vec<Piece>, promised: u64, audio: bool = false) -> Option<arrtery.Fault> {
     if files.is_empty() { return .Some(arrtery.Fault { fault_kind: .Damaged, said: "Empty torrent" }) }
-    let (all, video): (u64, u64) = (0, 0)
+    let (all, media): (u64, u64) = (0, 0)
     let (packed, programs, discs) = (false, false, false)
     for f in files {
         all = std.u64.saturating_add(all, f.bytes)
         let e = ending(f.path)
-        if is_video(f.path) { video = std.u64.saturating_add(video, f.bytes) }
+        if (if audio { arrtery.audio_extension(e) } else { is_video(f.path) }) { media = std.u64.saturating_add(media, f.bytes) }
         if PACKED.find_index({ x => x == e }) is .Some(_) { packed = true }
-        if PROGRAMS.find_index({ x => x == e }) is .Some(_) { programs = true }
+        if arrtery.program_extension(e) { programs = true }
         if DISCS.find_index({ x => x == e }) is .Some(_) { discs = true }
     }
-    if video == 0 { return unfit(if packed { "Packed files, cannot be unpacked" } else if programs { "Program, no video" } else if discs { "Disc copy, not a video" } else { "No video" }) }
-    if video < all / 2 { return unfit("Mostly other files: video is ${said_bytes(video)} of ${said_bytes(all)}") }
-    if promised > 0 && video < promised / 3 { return unfit("Offered as ${said_bytes(promised)}, video is ${said_bytes(video)}") }
+    let kind = if audio { "audio" } else { "video" }
+    if audio && programs { return unfit("Album contains a program") }
+    if media == 0 { return unfit(if packed { "Packed files, cannot be unpacked" } else if programs { "Program, no video" } else if discs { "Disc copy, not a $kind file" } else { "No $kind" }) }
+    if media < all / 2 { return unfit("Mostly other files: $kind is ${said_bytes(media)} of ${said_bytes(all)}") }
+    if promised > 0 && media < promised / 3 { return unfit("Offered as ${said_bytes(promised)}, $kind is ${said_bytes(media)}") }
     .None
 }
 priv fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { fault_kind: .Unfit, said: said.clone() }) }

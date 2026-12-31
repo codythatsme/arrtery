@@ -9,6 +9,23 @@ priv fn ways(q: arrtery.Query, c: Caps) -> Vec<Way> {
     let out: Vec<Way> = []
     match q.want {
         .Newest => {}
+        .Song { artist, song } => {
+            let cat = if c.music_in.is_empty() { "&cat=3000" } else { within(c.music_in) }
+            let words = plain("$artist $song")
+            if words != "" { out.push(Way { params: "t=search${text(words)}$cat" }) }
+        }
+        .Album { artist, album } => {
+            let cat = if c.music_in.is_empty() { "&cat=3000" } else { within(c.music_in) }
+            if c.music.contains("artist") && c.music.contains("album") {
+                let params = "t=music&artist="
+                std.enc.push_percent(mut params, artist, .Component)
+                params.push("&album=")
+                std.enc.push_percent(mut params, album, .Component)
+                out.push(Way { params: "$params$cat", sure: true })
+            }
+            let words = plain("$artist $album")
+            if words != "" { out.push(Way { params: "t=search${text(words)}$cat" }) }
+        }
         .Film => {
             let by = by_number(q, c.films, [("imdb", "imdbid"), ("tmdb", "tmdbid")])
             if !by.is_empty() { out.push(Way { params: "t=movie$by${within(c.films_in)}", sure: true }) }
