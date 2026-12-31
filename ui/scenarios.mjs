@@ -176,7 +176,7 @@ export const scenarios = {
     }
   },
   'first-half': async (p, mock) => {
-    const { home, services } = await told(mock)
+    const { services } = await told(mock)
     await p.loc('button', 'Press play').waitFor()
     await p.shoot('first-run-introduction')
     // Hold the intro in its idle state so a slow tap cannot race the end of playback.
@@ -189,12 +189,12 @@ export const scenarios = {
     await p.loc('dialog', 'Welcome to arrtery').waitFor({ state: 'hidden' })
     await p.shoot('first-run-welcome')
     await p.create()
-    for (const [label, path] of [
+    for (const [label, folder] of [
       ['Films', 'films'],
       ['TV shows', 'tv'],
     ]) {
       await p.button('Choose ' + label + ' folder')
-      await p.fill('Folder path', home + '/media/' + path)
+      await p.button(folder)
       await p.button('Use folder')
     }
     await p.shoot('first-run-folders')
