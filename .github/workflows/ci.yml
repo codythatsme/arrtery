@@ -26,14 +26,16 @@ env:
 
 jobs:
   verify:
+    name: verify (${{ matrix.os }}, ${{ matrix.os == 'macos-15' && 'all' || matrix.suite }})
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.system == 'macos' && '["macos-15"]' || inputs.system == 'linux' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15"]') }}
         suite: [checks, build, program, core, extensions, other]
-        # Group the same suites on two Macs. Additional Mac runners spend minutes in the queue.
+        # Request one Apple silicon runner. Its build job runs all six suites.
         exclude:
           - {os: macos-15, suite: checks}
+          - {os: macos-15, suite: program}
           - {os: macos-15, suite: core}
           - {os: macos-15, suite: extensions}
           - {os: macos-15, suite: other}
@@ -45,7 +47,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-tags: ${{ matrix.os == 'macos-15' || matrix.suite == 'checks' || matrix.suite == 'build' }}
+          fetch-tags: ${{ matrix.suite == 'checks' || matrix.suite == 'build' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.13.1'
@@ -59,8 +61,32 @@ jobs:
             ~/.cache/arrtery/tools
             ~/.cache/blood
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.ts', 'workspace.blood') }}
+      # Start a clean store on main each week so old objects don't accumulate in every snapshot.
+      # PRs can still use the most recent compatible snapshot until main saves a new one.
+      - name: Choose the Mac compiler cache
+        if: runner.os == 'macOS'
+        id: compiler
+        env:
+          PREFIX: compiled-${{ steps.tools.outputs.cache-primary-key }}-${{ hashFiles('package.lock') }}-
+        run: |
+          echo "key=$PREFIX$(date -u +%Y-%W)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then echo "fallback=$PREFIX" >> "$GITHUB_OUTPUT"; fi
+      - name: Restore compiled Mac code from main
+        if: runner.os == 'macOS'
+        id: compiled
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &compiled-path |
+            ~/.cache/arrtery/compiler
+            .dev/blood-*/k2
+            .dev/blood-*/k2-cache
+            .dev/blood-*/k2-objects
+            .dev/blood-*/k2-tests
+            .dev/blood-*/test-runs/timings.json
+          key: ${{ steps.compiler.outputs.key }}
+          restore-keys: ${{ steps.compiler.outputs.fallback }}
       - name: Browser dependencies, by package-lock.json
-        if: runner.os == 'macOS' || matrix.suite == 'build' || matrix.suite == 'checks'
+        if: matrix.suite == 'build' || matrix.suite == 'checks'
         id: npm
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -83,13 +109,22 @@ jobs:
       - name: Install dependencies
         run: |
           ./dev setup blood packages
-          if [[ "$RUNNER_OS" == macOS || "$SUITE" == build || "$SUITE" == checks ]]; then ./dev setup ui; fi
+          if [[ "$SUITE" == build || "$SUITE" == checks ]]; then ./dev setup ui; fi
       - name: Verify
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          # Run contract checks on the source examples. Stamp both programs and the update fixture for CD.
-          if [[ "$GITHUB_EVENT_NAME-$RUNNER_OS-$SUITE" == push-macOS-program ]]; then ./dev verify core other checks; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            # Keep compiled code separate from the tools cache. A fresh checkout otherwise gets an empty store.
+            export BLOOD_DB="$HOME/.cache/arrtery/compiler/db" BLOOD_OBJ_CACHE="$HOME/.cache/arrtery/compiler/objs"
+            # Blood leases workers for a whole batch. Allow three per build slot plus the mock and tools suites.
+            export BLOOD_JOBSERVER_SLOTS=12
+          fi
+          # The contract checks need the original source. Still run the stamped suites if those checks fail.
+          if [[ "$GITHUB_EVENT_NAME-$RUNNER_OS" == push-macOS ]]; then
+            result=0
+            ./dev verify core other checks || result=$?
+          fi
           if [[ "$GITHUB_EVENT_NAME" == push && ( "$SUITE" == build || "$SUITE" == program ) ]]; then
             node tools/release.ts stamp "$VERSION"
           fi
@@ -97,29 +132,44 @@ jobs:
             push-Linux-program)
               mkdir -p out .dev
               docker run --rm -v "$PWD:/src" node:26.13.1-bookworm-slim sh /src/tools/on_debian_12.sh ;;
-            push-macOS-program) ./dev verify program ;;
-            *-macOS-program) ./dev verify core other program checks ;;
-            *-macOS-build) ./dev verify extensions build ;;
+            push-macOS-build)
+              ./dev verify extensions build program || result=$?
+              exit "$result" ;;
+            *-macOS-build) ./dev verify extensions core other checks program build ;;
             *) ./dev verify "$SUITE" ;;
           esac
 
       # Only CD on main needs the update fixture and build artifacts. Keep executable modes in the tar.
       - name: Prepare the app for end-to-end tests
-        if: github.event_name == 'push' && matrix.suite == 'build'
+        if: &app github.event_name == 'push' && matrix.suite == 'build'
         run: |
           SOURCE_DATE_EPOCH=0 node tools/next_release.ts
           tar -cf out/build.tar out/arrtery out/arrtery-next out/next/built-from out/web
-      - name: Prepare the release for end-to-end tests
-        if: github.event_name == 'push' && matrix.suite == 'program'
-        run: tar -cf out/program.tar out/arrtery-release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push' && (matrix.suite == 'build' || matrix.suite == 'program')
+        if: *app
         with:
           overwrite: true
-          name: ${{ matrix.suite }}-${{ matrix.os }}
-          path: out/${{ matrix.suite }}.tar
+          name: build-${{ matrix.os }}
+          path: out/build.tar
           if-no-files-found: error
           retention-days: 7
+      - name: Prepare the release for end-to-end tests
+        if: &program github.event_name == 'push' && (matrix.suite == 'program' || runner.os == 'macOS')
+        run: tar -cf out/program.tar out/arrtery-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: *program
+        with:
+          overwrite: true
+          name: program-${{ matrix.os }}
+          path: out/program.tar
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save compiled Mac code
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'macOS' && steps.compiled.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *compiled-path
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
       - name: Save the tools
         if: github.ref == 'refs/heads/main' && matrix.suite == 'build' && steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
