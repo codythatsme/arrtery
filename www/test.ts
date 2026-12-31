@@ -159,6 +159,21 @@ async function compare(page: Page) {
   }
 }
 
+async function projector(page: Page) {
+  // A passing stripe changes the foreground from dark to light or vice versa, even with film grain.
+  const foregroundIs = (light: boolean) => {
+    const screen = document.querySelector<HTMLCanvasElement>('.projected')!
+    const { data } = screen.getContext('2d')!.getImageData(screen.width / 2, screen.height * 0.9, 1, 1)
+    return (data[1] > 128) === light
+  }
+  const light = await page.evaluate(foregroundIs, true)
+  const run = page.getByRole('button', { name: 'Run projector' })
+  await run.click()
+  await page.waitForFunction(foregroundIs, !light)
+  await page.getByRole('button', { name: 'Pause projector' }).click()
+  assert.ok(await run.isVisible())
+}
+
 async function request(page: Page) {
   const selected = page.locator('.book[aria-pressed=true]')
   const titles = await page.locator('.book strong').allTextContents()
@@ -215,6 +230,7 @@ async function exercise(width: number, scripting: boolean) {
   assert.equal(await command.locator('code').textContent(), commands[0])
   const copyInstall = hero.getByRole('button', { name: 'Copy install command' })
   if (scripting) {
+    await projector(page)
     const run = hero.getByRole('link', { name: 'Try a request' })
     const box = await command.boundingBox()
     const button = await run.boundingBox()
