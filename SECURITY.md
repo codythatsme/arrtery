@@ -16,7 +16,7 @@ Only the newest release is mended. arrtery is young, and there is one line of it
 
 ## What it does not
 
-- **Whoever is root, or runs programs as the same user**, can read its database, and with it every key. The same goes for a [backup](docs/backup.md).
-- **Plain http** is readable by whoever is on the way. At home that may be fine. From outside, [put https in front](docs/https.md).
+- **Whoever is root, or runs programs as the same user**, can read its database, and with it every key. The same goes for a backup.
+- **Plain http** is readable by whoever is on the way. At home that may be fine. For remote access, use an [HTTPS reverse proxy](tests/machine/proxies/).
 - **The download.** The installer and *Update* in Settings compare a checksum, but it comes from the same place as the archive. That finds one that broke on the way, and not one that somebody put there: whoever can publish a release here can put a program on every machine that installs or updates. Nobody signs the archives yet. Whoever wants to be sure [builds it](CONTRIBUTING.md#one-command).
 - **The first hour.** While there is no owner, whoever opens arrtery first can become it. It closes that door an hour after it starts.

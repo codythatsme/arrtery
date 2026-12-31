@@ -1,10 +1,10 @@
 # The examples
 
-One example of every answer in [docs/api.md](../docs/api.md). `index.json` says which request gets which file, with the body sent where there is one. A second example of the same request has a `when`.
+[index.json](index.json) pairs requests from the [HTTP contract](../ui/app/api/contract.ts) with responses. A second example of the same request has a `when`.
 
 - The app's tests read every file here into the types it draws from, and write every `body` back out of the types it sends (`ui/app/tests/contract.test.ts`).
 - The server's tests prove it writes these shapes.
-- The [command catalogue](../ui/cli/catalogue.ts) ties the terminal to these operations. Examples describe request bodies. For conditional and reviewed writes, use fresh [revision and review headers](../docs/api.md#editing-and-reviewing) from the same caller.
+- The [command catalogue](../ui/cli/catalogue.ts) ties the terminal to these operations. Examples describe request bodies. For conditional and reviewed writes, use fresh [revision and review headers](../tests/support/edits.blood) from the same caller.
 - The browser tests and `ui/serve.ts` draw from these files, so an example is also a screen.
 
 Change an example, the server and the app together. Times are around Thursday 24 December 2026, 19:40 UTC.

@@ -2,7 +2,7 @@
 #
 #   docker build -t arrtery -f docker/Dockerfile --build-context docker=docker out/arrtery-0.1.0-linux-x86_64
 #
-# docs/install.md says how it is used, and docker/compose.yaml shows it with a media server.
+# See docker/compose.yaml for an example with Jellyfin.
 FROM debian:13-slim
 
 RUN apt-get update \
@@ -12,7 +12,7 @@ RUN apt-get update \
 COPY . /app/
 COPY --from=docker --chmod=755 arrtery.sh /usr/local/bin/arrtery
 
-# Everything arrtery knows is in /config. /media is only where choosing a folder begins: see docs/folders.md.
+# Everything arrtery knows is in /config. /media is only where choosing a folder begins.
 RUN install -d -o 1000 -g 1000 -m 700 /config && install -d /media
 VOLUME /config
 ENV ARRTERY_CLIENT_HOME=/config/cli ARRTERY_HOME=/config ARRTERY_MEDIA=/media ARRTERY_IMAGE=1

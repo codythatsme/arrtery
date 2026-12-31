@@ -3,6 +3,9 @@ import './request.js'
 import './imports.js'
 import './cli.js'
 import { $, all } from './common.js'
+import { copyCommand } from './copy.js'
+
+copyCommand($('.hero'))
 
 for (const button of all('.station, .source, .machine')) button.disabled = false
 

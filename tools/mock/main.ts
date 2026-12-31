@@ -4,10 +4,23 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { left_at, moment } from './clock.ts'
-import { liven } from './control.ts'
+import { liven, PARTS } from './control.ts'
 import { MockServer } from './services.ts'
 import { start } from './serve.ts'
 async function ask(args: string[]) {
+  if (args[0] === '--help') {
+    console.log(`./dev mock [PATH] [key=value | key:=JSON ...] [-X GET|POST|DELETE]
+Run ./dev run first. With no path, list services and credentials.
+Read a path with GET or pass values to POST. Override the method with -X.
+
+  ./dev mock titles
+  ./dev mock clock advance=6h
+  ./dev mock trouble -X DELETE
+
+Paths in tools/mock/control.ts
+  ${Object.keys(PARTS).filter(Boolean).sort().join(' ')}`)
+    return
+  }
   const i = args.indexOf('-X'),
     forced = i < 0 ? null : args.splice(i, 2)[1]
   let path = (args.shift() || '').replace(/^\/+/, '')
