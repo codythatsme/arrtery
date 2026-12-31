@@ -2,9 +2,8 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { unzipSync } from 'fflate'
 import { chromium, type Page } from 'playwright-core'
-import type { Manifest, Sample } from './benchmarks/measure.ts'
+import { samples } from './test-files.ts'
 
 declare global {
   interface Window {
@@ -75,27 +74,7 @@ async function fits(page: Page) {
   assert.deepEqual(outside, [], 'Layout at ' + page.viewportSize()?.width + 'px')
 }
 
-const kit = unzipSync(readFileSync('dist/benchmark-kit.zip'))
-assert.deepEqual(Object.keys(kit).sort(), ['README.md', 'images.json', 'measure.ts', 'results.json'])
-for (const [name, bytes] of Object.entries(kit)) {
-  assert.ok(readFileSync('benchmarks/' + name).equals(bytes), name + ' differs in the benchmark kit')
-}
-
 // Independently calculate each series from the same readings that a visitor downloads.
-type Measurements = Manifest & { samples: Record<string, Sample[]>[] }
-const measurements: Measurements = JSON.parse(readFileSync('dist/benchmarks.json', 'utf8'))
-const manifest: Manifest = JSON.parse(readFileSync('benchmarks/images.json', 'utf8'))
-assert.deepEqual(measurements, JSON.parse(readFileSync('benchmarks/results.json', 'utf8')))
-assert.equal(measurements.commit, manifest.commit)
-for (const [name, { image_digest, ...image }] of Object.entries(measurements.images)) {
-  assert.match(image_digest ?? '', /^[a-f0-9]{64}$/)
-  assert.deepEqual(image, manifest.images[name])
-}
-const { samples } = measurements
-assert.equal(samples.length, 5)
-for (const run of samples) {
-  for (const name of Object.keys(manifest.images)) assert.equal(run[name].length, 13)
-}
 const median = (a: number[]) => a.toSorted((x, y) => x - y)[Math.floor(a.length / 2)]
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
 function expected(names: string[]) {
@@ -203,8 +182,6 @@ async function shareCard() {
     assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), canonical)
     const image = await page.locator('meta[property="og:image"]').getAttribute('content')
     assert.ok(image?.startsWith(canonical) && existsSync(path.join(dist, new URL(image).pathname)))
-    const sitemap = readFileSync('dist/sitemap.xml', 'utf8')
-    assert.deepEqual(sitemap.match(/<loc>[^<]*<\/loc>/g), ['<loc>' + canonical + '</loc>'])
   } else if (!local) {
     assert.equal(await page.locator('link[rel=canonical]').count(), 0)
     assert.ok(!existsSync('dist/sitemap.xml'))

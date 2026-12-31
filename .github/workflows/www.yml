@@ -41,8 +41,10 @@ jobs:
           package-manager-cache: false
       - name: Install site tools
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends clang libcurl4-openssl-dev
+          if ! command -v clang || ! test -f "/usr/include/$(gcc -dumpmachine)/curl/curl.h"; then
+            sudo apt-get update -q
+            sudo apt-get install -qy --no-install-recommends clang libcurl4-openssl-dev
+          fi
           ./dev setup www
       - name: Check the build and rehearse publishing offline
         if: github.ref != 'refs/heads/main'
@@ -63,7 +65,7 @@ jobs:
 
   deploy:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:

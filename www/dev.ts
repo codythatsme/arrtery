@@ -99,6 +99,6 @@ if (command === 'ci' || command === 'check') {
   if (command === 'check') {
     if (!process.env.ARRTERY_CHROME) run('node_modules/.bin/playwright-core', 'install', '--only-shell', '--no-remove', 'chromium')
     run(node, 'test.ts')
-  }
+  } else run(node, 'test-files.ts')
   run(node, '--import', './test-release.ts', './node_modules/.bin/alchemy', 'deploy', '--stage', 'production', '--yes', '--no-input')
 }
