@@ -398,6 +398,7 @@ const outputs: Record<string, z.ZodType> = {
     revoke_keys: z.boolean(),
     password_file: plain.nullable(),
   }),
+  start: z.object({ file: plain, url: plain }),
   'service status': z.object({ file: plain, installed: z.boolean(), running: z.boolean().nullable() }),
   'service install': serviceFile,
   'service remove': serviceFile,
@@ -440,8 +441,9 @@ const rootText = `arrtery   Find, organise and manage films and shows
 
 Usage     arrtery <command> [options]
 
-Start     status                 Check sign-in, setup and dry run
-          serve                  Start the server
+Start     start                  Run in the background and at login
+          serve                  Run in the foreground
+          status                 Check sign-in, setup and dry run
           login, logout, setup   Connect or finish setup
 
 Browse    overview, search, titles, tags, watching

@@ -41,7 +41,7 @@ async function simulate(input: RequestInfo | URL, init?: RequestInit) {
       return ok([{ id: 'arrtery-www', tag: '1'.repeat(32) }])
     case 'POST ' + script + '/assets-upload-session': {
       const { manifest } = await request.json()
-      assert.ok(manifest['/404.html'] && manifest['/benchmarks.json'] && manifest['/benchmark-kit.zip'])
+      assert.ok(manifest['/404.html'] && manifest['/benchmarks.json'] && manifest['/benchmark-kit.zip'] && manifest['/install.sh'])
       assert.ok(!manifest['/_headers'])
       index = manifest['/index.html'].hash
       return ok({ buckets: [[index]], jwt: 'upload' })

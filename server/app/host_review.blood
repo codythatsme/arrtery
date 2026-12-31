@@ -46,10 +46,12 @@ fn local_plan(c: console.Call, home: str, f: ServiceFlags, env: std.sys.EnvMap) 
         ])
         return LocalPlan { target: db.clone(), effect, stamp: mark }
     }
-    let m = service_manager()
-    let p = if path == "service install" { plan_install(m, service_user(m, f, env)?) } else {
-        let me = whoever_asks(env)?
-        plan_remove(m, ServiceUser { program: myself(), home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() })
+    let p = if path == "service install" {
+        let m = service_manager()
+        plan_install(m, service_user(m, f, env)?)
+    } else {
+        let (m, w) = managed_service(f, env)?
+        plan_remove(m, w)
     }
     let file = "${f.root ?? ""}${p.file}"
     let staged = f.root.is_some()

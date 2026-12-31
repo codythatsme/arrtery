@@ -219,6 +219,7 @@ These commands run on the machine where the executable was invoked. They reject 
 
 | Command | Behaviour |
 |---|---|
+| `start` | Start on localhost and at login using the current account. Return the service file and URL when the server responds. Leave existing service settings intact. |
 | `serve` | Start in the foreground. Keep `--home`, `--port`, `--address`, `--web`, `--media`, `--only-look` and their [environment settings](install.md#commands). |
 | `version` | Show the local executable version and build information without connecting. |
 | `completion bash/zsh/fish` | Print a [completion script](cli.md#shell-completion) for that shell. `completion suggest -- WORD…` lists possible next words offline. |
