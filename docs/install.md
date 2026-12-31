@@ -1,10 +1,8 @@
 # Installing arrtery
 
-> **Unreleased.** The installer and Docker image need the first published release. Until then, [build and install from source](../CONTRIBUTING.md#one-command).
-
 ## Linux and macOS
 
-Run the [installer](../install.sh) on a machine that can access your media folders. It downloads the archive for your machine, verifies its checksum and installs the CLI, server and web app together.
+Run the [installer](../install.sh) on a machine that can access your media folders. It downloads the archive for your machine from the [latest release](https://github.com/codythatsme/arrtery/releases/latest), verifies its checksum and installs the CLI, server and web app together.
 
 - Linux on x86-64 or ARM64 with glibc 2.34+, libcurl and a systemd user session
 - macOS 15+ on Apple silicon, signed in to a desktop session
