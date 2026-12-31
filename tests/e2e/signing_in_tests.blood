@@ -1,4 +1,4 @@
-/// The owner, their browsers and their keys, and everybody who is not the owner. These follow docs/api.md.
+/// The owner, their browsers and their keys, and everybody who is not the owner.
 namespace tests
 
 priv const INTRUDER: str = "{name: intruder, password: 'let me in please'}"
@@ -139,25 +139,19 @@ test "every address asks who you are" { provide { TestEnv.Set } {
     let secret = std.text.repeat("x", 43)
     let tokens = [("Cookie", ""), ("Cookie", "$cookie=1.$secret"), ("Authorization", "Bearer arrtery-1-$secret"), ("Authorization", "Basic cm93YW46eA==")]
     let asked: u64 = 0
-    for line in read_text("${root()}/docs/api.md").lines() {
-        let cells = line.split("`")
-        if !line.starts_with("| `") || cells.len() < 5 || !cells[3].starts_with("/api/") { continue }
-        let path = with_sevens(cells[3].split("?")[0])
-        for method in cells[1].split(" ") {
-            if !(method is "GET" | "POST" | "PUT" | "DELETE") || "$method $path" is "GET /api/state" | "POST /api/setup/owner" | "POST /api/session" { continue }
-            let a = another_browser("stranger").ask_with(method, path, if method == "GET" { [] } else { std.bytes.of_str("{}") }, [tokens[asked % 4].clone()])
-            if a.status != 401 || a.json().text("error/code") != "signed_out" { wrong("$method $path with ${tokens[asked % 4].1} answers a stranger ${a.shortly()}") }
-            asked += 1
-        }
+    for operation in OPERATIONS {
+        if operation is "GET state" | "POST setup/owner" | "POST session" { continue }
+        let parts = operation.split(" ")
+        let method = parts[0]
+        let path = "/api"
+        for segment in parts[1].split("/") { path.push(if segment.starts_with(":") { "/7" } else { "/$segment" }) }
+        let token = tokens[asked % tokens.len()]
+        let a = another_browser("stranger").ask_with(method, path, if method == "GET" { [] } else { std.bytes.of_str("{}") }, [token.clone()])
+        if a.status != 401 || a.json().text("error/code") != "signed_out" { wrong("$method $path with ${token.1} answers a stranger ${a.shortly()}") }
+        asked += 1
     }
     assert asked > 60
 } }
-/// `/api/titles/{id}` with a number in it.
-priv fn with_sevens(path: str) -> str {
-    let out = ""
-    for piece in path.split("{") { out.push(if out == "" { piece.clone() } else { "7${piece.split("}").get_cloned(1) ?? ""}" }) }
-    out
-}
 /// Behind its name is which arrtery it is, so that two of them on one machine keep out of each other's way.
 priv fn session_cookie(cookies: str) -> str { cookies.split("; ").find({ c => c.starts_with("arrtery-") }) ?? "" }
 

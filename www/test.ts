@@ -73,7 +73,7 @@ async function fits(page: Page) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'No horizontal page scroll')
   const outside = await page.evaluate(() => {
     const items = document.querySelectorAll(
-      'h1,h2,p,nav a,label,summary,table,pre,.actions,.features>div,.console,.command code',
+      'h1,h2,p,nav a,label,summary,table,pre,.actions,.features>div,.console,.command,code',
     )
     return [...items].filter(el => {
       const box = el.getBoundingClientRect()
@@ -84,7 +84,7 @@ async function fits(page: Page) {
 }
 
 async function zoom(page: Page) {
-  const sizes = () => page.locator('nav a, .hero h1, .words p, .actions button, .imports dd, .command code, footer a')
+  const sizes = () => page.locator('nav a, .hero h1, .words p, .actions .btn, .imports dd, .command code, footer a')
     .evaluateAll(items => items.map(el => parseFloat(getComputedStyle(el).fontSize)))
   await page.setViewportSize({ width: 1280, height: 900 })
   const normal = await sizes()
@@ -183,9 +183,9 @@ async function tryExamples(page: Page) {
   assert.deepEqual(await tabs.allTextContents(), examples.map(example => example.label))
   for (const [i, { command, data }] of examples.entries()) {
     await tabs.nth(i).click()
-    assert.equal(await page.locator('.command code').textContent(), command)
-    await page.locator('.copy-command').click()
-    await page.locator('.copy-command.copied').waitFor()
+    assert.equal(await page.locator('#cli .command code').textContent(), command)
+    await page.locator('#cli .copy-command').click()
+    await page.locator('#cli .copy-command.copied').waitFor()
     assert.equal(await page.evaluate(() => window.copied), command)
     await page.locator('.data-swap').click()
     const json = page.locator('.values')
@@ -209,9 +209,27 @@ async function exercise(width: number, scripting: boolean) {
     await accessible(page)
     await fits(page)
     await page.screenshot({ path: path.join(output, 'home-' + width + '.png'), fullPage: true })
-    if (width === 390) await pinchShelf(page)
   }
-  if (scripting) await request(page)
+  const hero = page.locator('.hero')
+  const command = hero.locator('.command')
+  assert.equal(await command.locator('code').textContent(), commands[0])
+  const copyInstall = hero.getByRole('button', { name: 'Copy install command' })
+  if (scripting) {
+    const run = hero.getByRole('link', { name: 'Try a request' })
+    const box = await command.boundingBox()
+    const button = await run.boundingBox()
+    assert.ok(box && button && button.y >= box.y + box.height)
+    await copyInstall.click()
+    await hero.getByText('Copied', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.copied), commands[0])
+    await run.click()
+    assert.ok(await page.locator('.add').evaluate(el => el === document.activeElement))
+    if (width === 390) await pinchShelf(page)
+    await request(page)
+  } else {
+    assert.ok(await command.locator('code').isVisible())
+    assert.ok(await command.locator('button').isHidden())
+  }
   await tour.first().focus()
   await page.keyboard.press('ArrowRight')
   assert.ok(await tour.nth(1).isChecked())
@@ -249,7 +267,7 @@ async function exercise(width: number, scripting: boolean) {
   await fits(page)
   if (scripting) await accessible(page)
   await page.locator('#readings button[aria-label=Close]').click()
-  await page.locator('.hero [commandfor=beta]').click()
+  await page.locator('nav [commandfor=beta]').click()
   await fits(page)
   if (scripting) await accessible(page)
   const setup = page.locator('#beta')
@@ -267,9 +285,11 @@ async function exercise(width: number, scripting: boolean) {
     }
   }
   await setup.getByRole('button', { name: 'Close' }).click()
+  const source = 'https://github.com/codythatsme/arrtery/blob/main/'
   const links = await page.locator('a').evaluateAll(anchors => anchors.map(a => a.getAttribute('href')))
   for (const href of links) {
     assert.ok(href)
+    if (href.startsWith(source)) assert.ok(existsSync('../' + href.slice(source.length)), href)
     if (href.startsWith('#')) assert.equal(await page.locator(href).count(), 1)
     if (href.startsWith('/')) assert.ok(existsSync(path.join(dist, href)), href)
   }

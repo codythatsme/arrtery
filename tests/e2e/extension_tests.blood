@@ -1,12 +1,11 @@
-/// docs/extensions.md, followed to the letter in a copy of arrtery: its files, its lines, its test, and then a doorbell that is
-/// connected and rings in the mock server.
+/// Build a server with an extra notifier and connect it using the unmodified client.
 namespace tests
 
 /// A copy of all that is needed to build arrtery.
 priv fn copy_of_arrtery() -> str needs { Effects } {
     let at = "${folder()}/copy"
     mkdir(at)
-    for name in ["server", "tools", "docs", "tests", "workspace.blood", "package.lock", "dev"] { let _ = expect_success(program(["cp", "-R", "${root()}/$name", "$at/$name"], [])) }
+    for name in ["server", "tools", "tests", "workspace.blood", "package.lock", "dev"] { let _ = expect_success(program(["cp", "-R", "${root()}/$name", "$at/$name"], [])) }
     at
 }
 /// What Blood remembers from one build to the next is a gigabyte or two. It is kept with that of the other tests, and not in
@@ -19,7 +18,7 @@ priv fn types_in(copy: str, words: [str]) -> str needs { Effects } {
     for w in words[1..] { c.args.push(w.clone()) }
     c.cwd = copy.clone()
     let env: Vec<str> = ["NO_COLOR=1", "BLOOD_CALLS=off"]
-    for (k, v) in std.sys.Env.vars() { if !["NO_COLOR", "BLOOD_CALLS", "ARRTERY_IN_SLOT"].any({ x => x == k }) { env.push("$k=$v") } }
+    for (k, v) in std.sys.Env.vars() { if !["NO_COLOR", "BLOOD_CALLS", "BLOOD_TOOLCHAIN_ACTIVE", "ARRTERY_IN_SLOT"].any({ x => x == k }) { env.push("$k=$v") } }
     c.env = .Some(env)
     let r = run_for(900, c)
     if r.code != 0 { wrong("${std.text.join(words.to_vec(), " ")} ended with ${r.code}:\n${last_part(r.said())}") }
@@ -31,35 +30,23 @@ priv fn last_part(said: str) -> str {
     let from = if lines.len() > 60 { lines.len() - 60 } else { 0 }
     std.text.join(lines[from..].to_vec(), "\n")
 }
-/// What stands in the page between each of these and the next `end`.
-priv fn in_the_page(page: str, start: str, end: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for part in page.split(start)[1..] { out.push(part.split(end)[0].clone()) }
-    out
-}
-
-test "whoever follows the page about extensions has a doorbell that rings" { provide { TestEnv.Set } {
-    // Once it has run, the mock server clears up after this test, however it ends.
+test "a new extension works with the existing client" { provide { TestEnv.Set } {
     start_mock([])
-    let page = read_text("${root()}/docs/extensions.md")
     let copy = copy_of_arrtery()
-    let files = in_the_page(page, "\n`server/extensions/doorbell/", "\n```\n")
-    assert files.len() == 3
-    mkdir("$copy/server/extensions/doorbell")
-    for f in files {
-        let parts = f.split("`:\n\n```blood\n")
-        write_text("$copy/server/extensions/doorbell/${parts[0]}", "${parts[1]}\n")
+    let _ = expect_success(program(["cp", "-R", "${root()}/tests/fixtures/doorbell", "$copy/server/extensions/doorbell"], []))
+    // Register the test notifier alongside the built-in webhook.
+    let package_file = "$copy/server/app/package.blood"
+    let dep = "Dep { name: \"webhook\", allow_ffi: true }"
+    write_text(package_file, read_text(package_file).replace(dep, "$dep\n        Dep { name: \"doorbell\" }"))
+    let registry = "$copy/server/app/extensions.blood"
+    let lines: Vec<str> = []
+    for line in read_text(registry).lines() {
+        lines.push(line.clone())
+        if line.contains("webhook.parts()") || line.contains("webhook.Webhook(") {
+            lines.push(line.replace("webhook", "doorbell").replace("Webhook", "Doorbell"))
+        }
     }
-    let lines = in_the_page(page, "\n```diff\n", "\n```\n")
-    assert lines.len() == 4
-    for i in 0..4 {
-        let file = if i < 3 { "$copy/server/app/extensions.blood" } else { "$copy/server/app/package.blood" }
-        let there = lines[i].lines()[0].trim()
-        let new = lines[i].lines()[1][1..]
-        let text = read_text(file)
-        if text.split(there).len() != 2 { wrong("${name_of(file)} has this line ${text.split(there).len() - 1} times, and the page says to write behind it:\n$there") }
-        write_text(file, text.replace(there, "$there\n$new"))
-    }
+    write_text(registry, std.text.join(lines, "\n"))
     let _ = types_in(copy, ["node", "tools/rules.ts", "packages", "words", "cuts"])
     let tried = types_in(copy, ["./dev", "slot", "blood", "--db", its_store(), "test", "doorbell"])
     if !tried.contains(" passed=") || tried.contains(" passed=0 ") { wrong("its own tests did not run:\n${last_part(tried)}") }

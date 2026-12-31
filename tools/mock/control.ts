@@ -40,7 +40,7 @@ import { KEY as SAB_KEY } from './sabnzbd.ts'
 import { Reply, Trouble } from './serve.ts'
 import { KEY as TMDB_KEY } from './tmdb.ts'
 
-// The strings behind the mock server: everything under /mock/. Described in docs/mock-server.md.
+// Handlers for /mock/. The PARTS registry also supplies ./dev mock --help.
 export class Wrong extends Error {}
 export function answer(mock, r) {
   // GET looks, POST changes, DELETE removes. What went wrong is said in words, with a 400.
