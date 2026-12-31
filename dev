@@ -10,6 +10,9 @@ usage() {
 ./dev ui                   the app, headless: browser workflows and screenshots in out/ui/
 ./dev run [--fresh]        everything on http://localhost:4747, until Ctrl-C
 ./dev look [--fresh]       only the app, with example data, on http://localhost:4749. --fresh begins with setup
+./dev www                  build the beta website in www/dist/
+./dev www check            build the site, test it in Chromium and rehearse an Alchemy release offline
+./dev www serve            serve the website locally on http://localhost:4750
 ./dev verify               all of the above. CI runs exactly this
 ./dev mock [path] [k=v]   talk to the mock server that ./dev run started. See docs/mock-server.md
 ./dev build                what people download, for this kind of machine: a folder and an archive of it in out/
@@ -27,6 +30,8 @@ TEXT
 
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+if [ "${1:-}" = www ]; then shift; exec node www/dev.ts "$@"; fi
+if [ "$#" = 2 ] && [ "$1" = setup ] && [ "$2" = www ]; then exec node www/dev.ts setup; fi
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 PYTHONUTF8=1
 # Blood treats the SQLite source as time-dependent unless the build has a fixed date.
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
@@ -141,6 +146,7 @@ stop_all() {
 # --- The parts --------------------------------------------------------------------------------------------------
 
 in_ui() { (cd ui && "$@"); }
+check_www() { ./dev setup www && ./dev www check; }
 have_blood() { command -v blood >/dev/null || { echo "Blood is not here yet. Run ./dev setup."; exit 1; }; }
 
 check_parts() {
@@ -368,6 +374,7 @@ case $command in
     # What computes and what mostly waits take turns, so that a machine with two processors is neither idle nor swamped.
     if [ "$failed" = 0 ]; then
       part build-server build_server; part build-ui build_ui; part build-next build_next
+      part www check_www
       check_parts; test_parts mock
       wait_for build-server build-ui
       if [ -x out/arrtery ]; then part cli-examples node ui/cli/exercise.ts out/arrtery; fi
