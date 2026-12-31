@@ -1,44 +1,42 @@
-# Every job runs `./dev verify`, so what is green here is green on your own machine. On Linux `./dev machine` comes after it:
-# the image, the service, old processors and proxies, which want a machine of their own. A push that touches none of that
-# goes without it. Somebody who starts this by hand gets it always, and so does every release.
 name: ci
 
 on:
-  push:
-    branches: [main]
   pull_request:
-  schedule:
-    - cron: "17 4 * * 1"
+  merge_group:
+  workflow_call: # CD also checks the commit that landed on main.
   workflow_dispatch:
     inputs:
       system:
         type: choice
-        options: [macos, linux, both]
+        options: [both, macos, linux]
 
 permissions:
   contents: read
 
-# A newer push makes the older run pointless. The weekly run is left alone.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BLOOD_NO_VERDICT_CACHE: '1'
 
 jobs:
-  linux:
-    if: github.event_name != 'schedule' && inputs.system != 'macos'
+  verify:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        os: ${{ fromJSON(inputs.system == 'macos' && '["macos-15"]' || inputs.system == 'linux' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15"]') }}
+        suite: [checks, build, program, core, extensions, other]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Kept apart from saving, so that a failed run need not build everything again.
-      - &tools
-        name: Toolchains and tools, by pinned version
+          fetch-tags: ${{ matrix.suite == 'checks' || matrix.suite == 'build' }}
+      - name: Toolchains and tools, by pinned version
         id: tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -47,81 +45,73 @@ jobs:
             ~/.cache/arrtery/tools
             ~/.cache/blood
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood') }}
-      - &built
-        name: Browser dependencies, by package-lock.json
-        id: built
+      - name: Browser dependencies, by package-lock.json
+        if: matrix.suite == 'build' || matrix.suite == 'checks'
+        id: npm
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: &built-path ~/.npm
+          path: ~/.npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-${{ runner.arch }}-
-      # The list is in tools/pins.py, where `./dev setup` on somebody's own Linux finds it too.
-      - name: System libraries
+      - name: Compiler and libcurl
+        if: runner.os == 'Linux'
         run: |
-          sudo apt-get -o Acquire::Retries=3 update -q
-          sudo apt-get -o Acquire::Retries=3 install -qy --no-install-recommends $(python3 tools/fetch.py apt)
-      - &verify
-        name: ./dev verify
-        run: ./dev verify
-      - name: Whether ./dev machine has anything new to try
-        id: machine
-        if: ${{ !cancelled() }}      # whatever else is wrong: one run should say everything
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang libcurl4-openssl-dev
+      - name: Install dependencies
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ] && gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename' >changed &&
-            [ "$(wc -l <changed)" -lt 300 ] && ! grep -qE '^(docker/|tests/machine/|server/app/(service|commands|checking|installation|updating|start)\.blood|docs/https\.md|tools/pack\.py|install\.sh|\.github/)' changed
-          then echo "Nothing of it was touched."
-          else echo run=yes >>"$GITHUB_OUTPUT"
-          fi
-          rm -f changed
-      - name: ./dev machine
-        if: ${{ !cancelled() && steps.machine.outputs.run == 'yes' }}
-        env:
-          ARRTERY_MACHINE: 1
-          ARRTERY_STRICT: 1
+          ./dev setup blood packages
+          if [[ "$SUITE" == build || "$SUITE" == checks ]]; then ./dev setup ui; fi
+      - run: ./dev verify "$SUITE"
+
+      # Only CD on main needs the update fixture and build artifacts. Keep executable modes in the tar.
+      - name: Prepare the app for end-to-end tests
+        if: github.event_name == 'push' && matrix.suite == 'build'
         run: |
-          sudo apt-get -o Acquire::Retries=3 install -qy --no-install-recommends qemu-user
-          ./dev machine
-      - &save-tools
-        name: Save the tools
-        if: ${{ !cancelled() && steps.tools.outputs.cache-hit != 'true' }}
+          python3 tools/next_release.py
+          tar -cf out/build.tar out/arrtery out/arrtery-next out/next/built-from out/web
+      - name: Prepare the release for end-to-end tests
+        if: github.event_name == 'push' && matrix.suite == 'program'
+        run: tar -cf out/program.tar out/arrtery-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && (matrix.suite == 'build' || matrix.suite == 'program')
+        with:
+          name: ${{ matrix.suite }}-${{ matrix.os }}
+          path: out/${{ matrix.suite }}.tar
+          if-no-files-found: error
+          retention-days: 1
+      - name: Save the tools
+        if: github.ref == 'refs/heads/main' && matrix.suite == 'build' && steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *tools-path
           key: ${{ steps.tools.outputs.cache-primary-key }}
-      - &save-built
-        name: Save the npm cache
-        if: ${{ !cancelled() && steps.built.outputs.cache-hit != 'true' }}
+      - name: Save the npm cache
+        if: github.ref == 'refs/heads/main' && matrix.suite == 'build' && steps.npm.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: *built-path
-          key: ${{ steps.built.outputs.cache-primary-key }}
-      - &keep
-        name: Keep the logs and pictures of a failure
+          path: ~/.npm
+          key: ${{ steps.npm.outputs.cache-primary-key }}
+      - name: Keep failure logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: out-${{ runner.os }}-${{ runner.arch }}-${{ github.run_attempt }}
+          name: logs-${{ matrix.os }}-${{ matrix.suite }}-${{ github.run_attempt }}
           path: |
             out/logs/
             out/e2e/
-            out/ui/browser-*.png
           retention-days: 7
 
-  # A minute of macOS costs as much as ten of Linux, so once a week and by hand.
-  macos:
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.system != 'linux')
-    runs-on: macos-15
-    timeout-minutes: 90
+  # Branch protection requires both names. Either check must also block a merge on a macOS failure.
+  linux:
+    if: always() && inputs.system != 'macos'
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *tools
-      - *built
-      - *verify
-      - *save-tools
-      - *save-built
-      - *keep
+      - name: Require every build, check and test
+        run: test "${{ needs.verify.result }}" = success

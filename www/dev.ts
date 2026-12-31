@@ -86,16 +86,19 @@ async function build() {
 }
 
 const command = process.argv[2] ?? 'build'
-if (!['setup', 'check', 'serve', 'build'].includes(command) || process.argv.length > 3) {
-  console.error('Usage: ./dev www [build|check|serve]')
+if (!['setup', 'ci', 'check', 'serve', 'build'].includes(command) || process.argv.length > 3) {
+  console.error('Usage: ./dev www [build|ci|check|serve]')
   process.exit(2)
 }
 if (command === 'setup' || !existsSync('node_modules/.bin/alchemy')) await setup()
 if (command === 'serve') run('node_modules/.bin/alchemy', 'dev')
-if (command === 'check') run('node_modules/.bin/tsc', '--noEmit')
-if (command === 'build' || command === 'check') await build()
-if (command === 'check') {
-  if (!process.env.ARRTERY_CHROME) run('node_modules/.bin/playwright-core', 'install', '--only-shell', '--no-remove', 'chromium')
-  run(node, 'test.ts')
+if (command === 'build') await build()
+if (command === 'ci' || command === 'check') {
+  run('node_modules/.bin/tsc', '--noEmit')
+  await build()
+  if (command === 'check') {
+    if (!process.env.ARRTERY_CHROME) run('node_modules/.bin/playwright-core', 'install', '--only-shell', '--no-remove', 'chromium')
+    run(node, 'test.ts')
+  }
   run(node, '--import', './test-release.ts', './node_modules/.bin/alchemy', 'deploy', '--stage', 'production', '--yes', '--no-input')
 }

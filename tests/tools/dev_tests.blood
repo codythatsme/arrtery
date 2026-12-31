@@ -113,6 +113,52 @@ test "the end-to-end tests are run in two halves, and none is left out or run tw
     assert same(all, END_TO_END)
 } }
 
+test "pull requests cover new packages once and leave end-to-end tests to main" { provide { TestEnv.Set } {
+    small_repository()
+    for name in ["core", "extensions", "new"] { mkdir("${folder()}/repo/server/$name") }
+    for name in ["checks", "build", "program", "core", "extensions", "other"] {
+        let result = dev_ends(["verify", name.clone()], 0)
+        assert !result.said().contains("e2e-") && !result.said().contains("ui-played")
+    }
+    let asked = read_text("${folder()}/home/blood.asked").lines()
+    let groups = asked.filter({ x => x.contains("--skip-tag sweep") })
+    assert groups.len() == 3
+    for target in ["server/core", "server/extensions", "server/new", "server/app", "server/native", "tools"] {
+        assert groups.count({ x => x.contains(" $target ") }) == 1
+    }
+    assert !asked.any({ x => x.contains("tests/e2e") || x.contains("tests/machine") })
+    blood_says("mock", "echo 'ok listed=0 picked=8 executed=7 passed=7 failed=0 skipped=1 refused=0'")
+    assert told_of(dev_ends(["verify", "checks"], 1), "FAIL", "mock-test")
+} }
+
+test "the CD runners share a complete plan and refuse a stale or incomplete one" { provide { TestEnv.Set } {
+    small_repository()
+    let repo = "${folder()}/repo"
+    write_text("$repo/tests/e2e/updates_installed_tests.blood", "test \"install\" {}")
+    let _ = dev_ends(["verify", "e2e-0"], 1)
+    let _ = dev_ends(["verify", "build"], 0)
+    write_program("$repo/out/arrtery-next", "#!/bin/sh\nexit 0\n")
+    let plan = program(["python3", "tools/e2e.py", "--plan"], [])
+    plan.cwd = repo.clone()
+    let suites = json(run_well(plan))
+    assert suites.len("") == 7
+    for name in ["browser", "updates", "release", "e2e-0", "e2e-1", "e2e-2", "e2e-3"] {
+        assert suites.all("").any({ entry => entry.text("") == name })
+        let _ = dev_ends(["verify", name.clone()], 0)
+    }
+    let asked = read_text("${folder()}/home/blood.asked").lines()
+    let all: Vec<str> = []
+    for h in asked.filter({ x => x.contains("--db .dev/blood-e2e-") }) {
+        for w in h.split(" ") { if w.ends_with("_tests.blood") { all.push(w.clone()) } }
+    }
+    all.sort()
+    assert same(all, END_TO_END)
+    assert asked.count({ x => x.contains("updates_installed_tests.blood") }) == 1
+    write_text("$repo/tests/support/new_tests.blood", "test \"new\" {}")
+    let bad = dev_ends(["verify", "e2e-0"], 1)
+    assert bad.said().contains("exactly one")
+} }
+
 test "a long test gets a group to itself, even in a small file" { provide { TestEnv.Set } {
     small_repository()
     let repo = "${folder()}/repo"
