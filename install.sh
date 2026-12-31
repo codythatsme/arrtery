@@ -209,7 +209,10 @@ main() {
   fi
   say "To start now and at login, run this as your regular user:"
   say "  $run start"
-  say "Then open http://localhost:4747"
+  say "Continue setup in the terminal"
+  say "  $run status --json"
+  say "  $run setup --help"
+  say "Or open http://localhost:4747"
 }
 
 # In one piece, so that half of a script that broke off on the way does nothing.

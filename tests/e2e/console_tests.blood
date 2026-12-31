@@ -24,6 +24,9 @@ priv fn sign_in_terminal() needs { Effects } {
 
 priv fn terminal_owner() needs { Effects } {
     arrtery()
+    let unclaimed = result_of(["status"],"",0)
+    assert unclaimed.text("next/0/1") == "setup" && unclaimed.text("next/0/2") == "owner"
+    assert unclaimed.text("next/0").contains("\"--help\"")
     let made = result_of(["setup", "owner", "Robin", "--password-fd", "0"], "Hollow green house\n", 0)
     assert made.text("data/name") == "Robin"
     assert cli_data(["status"]).text("access") == "owner"
@@ -47,7 +50,9 @@ test "terminal signs in independently and reads through the protected API" { pro
     assert cli_data(["settings", "theme", "show"]).text("theme") == "system"
     assert cli_data(["connections", "fields", "sabnzbd"]).text("id") == "sabnzbd"
     let _ = cli_data(["logout"])
-    assert cli_data(["status"]).text("access") == "anonymous"
+    let signed_out = result_of(["status"],"",0)
+    assert signed_out.text("data/access") == "anonymous" && signed_out.text("next/0/1") == "login"
+    assert signed_out.text("next/0").contains("\"--help\"")
     assert result_of(["settings", "quality", "show"], "", 3).text("error/code") == "signed_out"
     let _ = result_of(["login", "Robin", "--password-fd", "0"], "Hollow green house\r\n", 0)
     assert cli_data(["status"]).text("access") == "owner"

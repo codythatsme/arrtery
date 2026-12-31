@@ -70,10 +70,12 @@ const password = secret('password-fd', 'Read one password line from descriptor N
 const name = arg(text('name', 'Name'))
 const ref = arg(text('ref', 'Local reference from the previous step'))
 const words = text('words', 'Match words in the name')
-const cursor = text('after', 'Next cursor from the previous page with the same filters')
+const cursor = text('after', 'Use data.next from the last page with the same filters. Stop at null.')
 const kind = pick('kind', Kind.options, 'Kind of title')
 const role = pick('role', Role.options, 'Only this role')
 const roots = ['films', 'tv']
+const macFolderAccess =
+  'When arrtery first opens a network share, macOS may ask for access to network volumes even if Terminal can read the folder. Ask the user at the Mac running arrtery to watch for the prompt and allow access to the intended share.'
 const languages = [
   repeat(text('subtitle', 'Subtitle language code in order, such as en or pt-br')),
   flag('no-subtitles', 'Use an empty list'),
@@ -205,6 +207,7 @@ command('setup finish', 'POST setup/step', 'Finish setup and permanently close i
   action: 'done',
   review: 'Setup imports will close permanently.',
   check: 'status',
+  related: ['setup import list', 'recognition show', 'questions list', 'health'],
 })
 const duringSetup = {
   access: 'owner',
@@ -217,6 +220,8 @@ command('setup import find', 'POST setup/import', 'Find another app during setup
   args: [app],
   options: [text('address', 'Host to check')],
   action: 'find',
+  notes: 'Discovery finds addresses only. Use setup import read with the app API key before drafting.',
+  related: ['setup import read'],
 })
 command('setup import read', 'POST setup/import', 'Read a private import preview', {
   ...duringSetup,
@@ -228,7 +233,10 @@ command('setup import read', 'POST setup/import', 'Read a private import preview
     arg({ ...binding, help: 'Read the app key from key=N. Use key=0 for stdin.' }),
   ],
   action: 'read',
-  example: 'sonarr --address http://localhost:8989 --secret-fd key=0 --wait',
+  notes:
+    'Use the API key from the app’s general settings. Ask for history and blocks on this read. For a large library, omit --wait and run setup import show REF --section summary --wait. Each read or discovery replaces this app’s previous preview.',
+  related: ['setup import show', 'setup import draft'],
+  example: 'sonarr --address http://localhost:8989 --secret-fd key=0',
 })
 command('setup import show', 'POST setup/import', 'Check progress and inspect a preview', {
   args: [ref],
@@ -237,15 +245,28 @@ command('setup import show', 'POST setup/import', 'Check progress and inspect a 
   effect: 'Read pending import',
   wait: 'The preview is ready or failed.',
   options: [
-    pick('section', ['titles', 'quality', 'links', 'omissions'], 'Inspect one section'),
+    pick('section', ['summary', 'titles', 'blocks', 'quality', 'links', 'omissions'], 'Inspect one section'),
     words,
     flag('missing-only', 'Only titles with missing releases'),
-    field('page', 'id', 'Title page, starting at 1, 25 per page', { min: 1 }),
-    text('root', 'Only titles under this original folder'),
+    field('page', 'id', 'Titles or blocks, starting at 1, 25 per page', { min: 1 }),
+    text('root', 'Filter titles, quality or blocks by original folder'),
   ],
-  example: 'im4 --section titles --page 1',
+  notes:
+    'Summary shows counts, roots, history and block_notice. Check the notice even when the block count is zero. For blocks, copy each one-based position into choices[].blocks. Filtering and paging keep the original positions.',
+  example: 'im4 --section summary --wait',
 })
-command('setup import list', 'client', 'List local import references for this session', { access: 'owner' })
+command('setup import list', 'client', 'List import references for this session', {
+  access: 'owner',
+  effect:
+    'Inspect local references. Verification reads cached previews from arrtery and forgets expired references.',
+  options: [
+    control(flag('verify', 'Check each reference against this server without contacting the source apps')),
+  ],
+  notes:
+    'Use --verify before drafting. Only ready references with action read can be drafted. A find result contains addresses only. Gone means read the app again. Closed means setup finished. Local expiry times are Unix seconds.',
+  example: '--verify',
+  related: ['setup import show', 'setup import read'],
+})
 command('setup import draft', 'POST setup/import', 'Write an editable document for selected imports', {
   args: [repeat(ref)],
   options: [arg(file)],
@@ -254,6 +275,9 @@ command('setup import draft', 'POST setup/import', 'Write an editable document f
   effect: 'Write public choices to a new file',
   example: 'im4 --out choices.json',
   schema: 'draft',
+  notes:
+    'Edit the file to select links, notifications, missing titles, naming, history or blocks. Link and notification indices start at 0. Block positions start at 1. A source with no root needs an explicit selection.',
+  related: ['setup import show', 'setup import apply'],
 })
 command('setup import discard', 'POST setup/import', 'Forget one preview or explicitly discard them all', {
   args: [{ ...ref, required: false }],
@@ -268,13 +292,14 @@ command('setup import apply', 'POST setup/import', 'Apply reviewed imports while
   options: [binding],
   action: 'apply',
   access: 'owner',
-  review: 'Consumes previews and saves selected titles, monitoring, quality and connections.',
+  review:
+    'Consumes all pending previews for this session, including unselected apps. Saves the selected settings and titles.',
   input: 'imports',
   example: '--input choices.json --preview',
   notes:
-    'Run setup import draft first. For a private link use --secret-fd links.CHOICE.INDEX.key=N with zero-based indices.',
+    'Preview without credentials. For each non-null data.effects[].links[].secret_field, pass --secret-fd links.CHOICE.INDEX.key=N on confirmation. Both indices start at 0. Selected search sites can immediately use shared quota. Leave them out to set smaller limits in connections test first. Inspect data.conflict_details after applying.',
   check: 'status',
-  related: ['setup import draft', 'settings dry-run on'],
+  related: ['setup import draft', 'connections test', 'activity list', 'blocklist list', 'recognition show'],
 })
 
 command('settings folders show', 'GET folders', 'Inspect library folders, disks, space and unreadable files')
@@ -291,14 +316,17 @@ command('settings folders set', 'PUT folders', 'Change library locations or acce
   review: 'Changing an existing root, accepting a disk or overriding detection can forget files.',
   read: 'folders',
   check: 'settings folders show',
-  terms: 'replace disk location',
+  terms: 'replace disk location NAS permission consent',
+  notes: macFolderAccess + ' After a timeout, run arrtery settings folders show --json before retrying.',
   example: '--films /media/films --tv /media/tv --preview',
 })
 command('settings folders browse', 'GET browse', 'Browse folders on the server', {
   args: [text('path', 'Directory, default the configured media location')],
+  notes: macFolderAccess,
 })
 command('settings folders create', 'POST browse', 'Create subfolders on the server', {
   args: [arg(text('path', 'Parent folder')), arg(repeat(text('names', 'Subfolder names')))],
+  notes: macFolderAccess,
   example: '/media films tv',
   check: 'settings folders show',
 })
@@ -491,7 +519,11 @@ command('connections types', 'GET parts', 'List available parts, credits and res
 })
 command('connections fields', 'GET parts', 'Show this part’s current fields, choices and requirements', {
   args: [arg(part)],
+  terms: 'SABnzbd downloader import Plex watchlist Pulsarr',
   example: 'sabnzbd',
+  notes:
+    'Use sabnzbd for the downloader or plex.watchlist for Plex requests. A Sonarr or Radarr import can also offer a downloader. Check the selected link and any required credential before applying.',
+  related: ['connections types', 'connections test', 'setup import show'],
 })
 command('connections list', 'GET connections', 'Show saved connections in priority order', {
   options: [role],
@@ -691,6 +723,9 @@ command('titles remove', 'DELETE titles/:id', 'Remove a title from the library',
 })
 command('activity list', 'GET history', 'Search the timeline of operations and imported events', {
   access: 'owner',
+  terms: 'history logs archive imported Sonarr Radarr',
+  example: '--source sonarr --limit 100',
+  related: ['activity trace', 'blocklist list'],
   options: [
     text('action', 'Action code'),
     text('outcome', 'Outcome'),
@@ -701,7 +736,7 @@ command('activity list', 'GET history', 'Search the timeline of operations and i
     id('id', 'Event ID'),
     text('q', 'Search text'),
     ...['since', 'until'].map((k) => field(k, 'integer', 'Unix time', { min: 0 })),
-    text('before', 'Next page cursor'),
+    text('before', 'Use data.next from the last page with the same filters. Stop at null.'),
     field('limit', 'integer', 'Page size', { min: 1, max: 200 }),
   ],
 })
@@ -962,9 +997,11 @@ command('licences', 'GET licences.txt', 'Read notices and credits from this serv
 
 machine('start', 'Start arrtery in the background and at login', {
   options: [home, port, flag('only-look', 'Lock dry run on from startup')],
-  effect: 'Registers a systemd user service or macOS LaunchAgent that listens on localhost.',
-  notes:
-    'Run without sudo. Use service status to inspect it and service remove to stop it and disable login startup.',
+  effect:
+    'Registers a systemd user service or macOS LaunchAgent that listens on localhost. Run without sudo.',
+  notes: macFolderAccess,
+  check: 'service status',
+  related: ['service remove'],
 })
 machine('serve', 'Start the server in the foreground', {
   options: [...host, text('web', 'Directory containing the web app')],
@@ -1005,9 +1042,15 @@ machine('owner reset', 'Reset the owner password on this machine', {
 machine('service install', 'Install and start the background service', {
   options: service,
   review: 'Writes service files and enables automatic startup.',
+  notes: macFolderAccess,
 })
 machine('service remove', 'Stop and remove the background service', {
   options: service,
   review: 'Disables automatic startup. Keeps data and media.',
 })
-machine('service status', 'Check whether the background service runs', { options: service })
+machine('service status', 'Check whether the background service runs', {
+  options: service,
+  notes:
+    'Exit 1 with check_failed includes the service state in error.details. A server started with serve runs separately from the login service.',
+  related: ['status', 'check'],
+})

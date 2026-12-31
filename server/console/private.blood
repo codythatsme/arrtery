@@ -147,7 +147,7 @@ pub fn Vault.keep(v: Vault, kind: str, value: std.json.Value, lifetime: u64) -> 
     id
 }
 
-pub fn Vault.pending(v: Vault, kind: str, id: str) -> std.json.Value needs { native.C, std.sys.Fs, std.sys.Clock } fails { Failure } {
+priv fn pending_reference(v: Vault, kind: str, id: str) -> Pending needs { native.C, std.sys.Fs, std.sys.Clock } fails { Failure } {
     let gone = problem("gone", "This reference is missing or expired for this login and server. Repeat the preceding step.")
     if !valid_ref(id) || !id.starts_with(kind) { fail gone }
     let saved = v.load(id)? ?? { fail gone }
@@ -156,7 +156,11 @@ pub fn Vault.pending(v: Vault, kind: str, id: str) -> std.json.Value needs { nat
         if !native.forget(v.file(id)) { fail vault_error() }
         fail gone
     }
-    item.value
+    item
+}
+
+pub fn Vault.pending(v: Vault, kind: str, id: str) -> std.json.Value needs { native.C, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    pending_reference(v, kind, id)?.value
 }
 
 pub fn Vault.consume(v: Vault, id: str) -> bool needs { native.C } {
