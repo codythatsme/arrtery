@@ -75,6 +75,20 @@ test "help names only what a command takes" {
     assert help.page.contains("--port") && !help.page.contains("--web")
 }
 
+test "network volume guidance accompanies macOS login startup only" {
+    let commands: Vec<Vec<str>> = [["start"], ["service", "install"]]
+    for args in commands {
+        let .Run { call } = console.parse(args)? else { fail std.NotFound {} }
+        let note = startup_notice(call.leaf, .Launchd, false)
+        assert note.contains("macOS") && note.contains("network volumes") && note.contains("Ask the user")
+        assert startup_notice(call.leaf, .UserSystemd, false) == ""
+        assert startup_notice(call.leaf, .Systemd, false) == ""
+        assert startup_notice(call.leaf, .Launchd, true) == ""
+    }
+    let .Run { call } = console.parse(["service", "remove"])? else { fail std.NotFound {} }
+    assert startup_notice(call.leaf, .Launchd, false) == ""
+}
+
 test "an agent is a list that launchd reads" {
     let w = ServiceUser { own_home: "/Users/me", ..a_ward("/a & b/arrtery", "/Users/me/<x>", 4747) }
     let p = agent_text(w)

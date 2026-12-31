@@ -47,9 +47,10 @@ assert.deepEqual(claimed, web, 'Add the missing CLI mapping')
 assert.equal(paths.size, commands.length, 'Duplicate command')
 const aliases: Record<string, string> = { about: 'status', password: 'owner password' }
 const settings = Array.from(
-  read('ui/app/features/settings.tsx').matchAll(/^  \['([a-z-]+)', '([^']+)'/gm),
+  read('ui/app/features/settings.tsx').matchAll(/^[ \t]+\['([a-z-]+)', '([^']+)'/gm),
   ([, key, label]) => ({ key: key!, label: label! }),
 )
+assert(settings.length > 0, 'No settings sections found in the web app')
 const related = settings.map(
   ({ key }) => aliases[key] ?? (paths.has('settings ' + key + ' show') ? 'settings ' + key : key),
 )
@@ -316,10 +317,12 @@ function input(c: Entry) {
   }
   if (c.path === 'connections test') needs('choice', 'sign_in')
   if (c.path === 'setup import show') {
-    for (const key of ['words', 'missing_only', 'page'])
+    for (const key of ['words', 'missing_only'])
       clauses.push({ anyOf: [{ not: { required: [key] } }, when('section', 'titles')] })
+    const paged = [when('section', 'titles'), when('section', 'blocks')]
+    clauses.push({ anyOf: [{ not: { required: ['page'] } }, ...paged] })
     clauses.push({
-      anyOf: [{ not: { required: ['root'] } }, when('section', 'titles'), when('section', 'quality')],
+      anyOf: [{ not: { required: ['root'] } }, ...paged, when('section', 'quality')],
     })
   }
   if (clauses.length) doc.allOf = clauses
@@ -337,6 +340,15 @@ const handoff = z.object({ id: plain, expires_in_s: z.number() })
 const fileResult = z.object({ path: plain, bytes: z.number() })
 const question = s.Question.extend({ answers: z.array(plain) })
 const summary = s.ImportPreview.omit({ ticket: true }).extend({ ref: z.string() })
+const section = summary.pick({ ref: true, state: true })
+const page = section.extend({ page: z.number(), total: z.number(), next: z.number().nullable() })
+const titleCounts = z.object({
+  titles: z.number(),
+  outside: z.number(),
+  partial: z.number(),
+  paused: z.number(),
+  held: z.number(),
+})
 const report = s.Impact.extend({ review: handoff.nullable() })
 const serviceFile = z.object({ file: plain, installed: z.boolean(), staged: z.boolean() })
 const outputs: Record<string, z.ZodType> = {
@@ -346,11 +358,70 @@ const outputs: Record<string, z.ZodType> = {
   'connections sign-in': z.object({ ref: plain }),
   'connections test': s.Tried.extend({ test: handoff }),
   'connections poll': s.Passed.extend({ ref: plain, choices: z.array(s.Earned.extend({ id: plain })) }),
-  'setup import list': z.object({ imports: z.array(z.object({ ref: plain, app: plain })) }),
-  'setup import draft': fileResult,
+  'setup import list': z.object({
+    imports: z.array(
+      z.object({
+        ref: plain,
+        app: plain,
+        action: z.enum(['find', 'read']),
+        local_expires_at: z.number(),
+        state: z.enum(['unchecked', 'reading', 'ready', 'failed', 'gone', 'closed']),
+      }),
+    ),
+  }),
+  'setup import draft': fileResult.extend({
+    sources: z.array(
+      z.object({
+        choice: z.number(),
+        ref: plain,
+        app: plain,
+        selection_required: z.boolean(),
+        links: z.array(
+          s.ImportLink.pick({ name: true, part: true, needs_key: true }).extend({
+            index: z.number(),
+            secret_field: plain,
+          }),
+        ),
+      }),
+    ),
+  }),
   'setup import show': z.union([
     summary,
-    z.object({ ref: plain, state: plain, section: plain }).catchall(z.unknown()),
+    section.extend({
+      section: z.literal('summary'),
+      roots: summary.shape.roots,
+      addresses: summary.shape.addresses,
+      history: summary.shape.history,
+      block_notice: z.string(),
+      counts: z.object({
+        titles: z.number(),
+        blocks: z.number(),
+        links: z.number(),
+        notifications: z.number(),
+        omission_groups: z.number(),
+      }),
+    }),
+    section.extend({ section: z.literal('omissions'), omissions: summary.shape.omissions }),
+    section.extend({
+      section: z.literal('links'),
+      links: z.array(s.ImportLink.extend({ index: z.number() })),
+    }),
+    section.extend({
+      section: z.literal('quality'),
+      counts: titleCounts,
+      profiles: summary.shape.profiles,
+      groups: z.array(
+        s.ImportSummary.pick({ profile_id: true, profile: true, allowed: true, warnings: true }).extend({
+          ids: z.array(z.number()),
+        }),
+      ),
+    }),
+    page.extend({ section: z.literal('titles'), counts: titleCounts, titles: summary.shape.titles }),
+    page.extend({
+      section: z.literal('blocks'),
+      block_notice: z.string(),
+      blocks: z.array(summary.shape.blocks.element.extend({ position: z.number().int().positive() })),
+    }),
   ]),
   'titles show': z.union([s.TitleDetail, s.TitleDetail.partial().required({ id: true })]),
   'titles poster': fileResult.extend({ media_type: z.enum(['image/jpeg', 'image/png', 'image/webp']) }),
@@ -399,9 +470,9 @@ const outputs: Record<string, z.ZodType> = {
     revoke_keys: z.boolean(),
     password_file: plain.nullable(),
   }),
-  start: z.object({ file: plain, url: plain }),
+  start: z.object({ file: plain, url: plain, notice: plain.optional() }),
   'service status': z.object({ file: plain, installed: z.boolean(), running: z.boolean().nullable() }),
-  'service install': serviceFile,
+  'service install': serviceFile.extend({ notice: plain.optional() }),
   'service remove': serviceFile,
 }
 function output(c: Entry): z.ZodType {
@@ -434,7 +505,7 @@ const errors = [
   '5 gone',
   '6 changed or review_required',
   '7 invalid',
-  '8 unavailable or wait_timeout',
+  '8 busy, rate_limit, unavailable or wait_timeout',
   '9 partial or outcome_unknown',
   '130 interrupted',
 ]
@@ -450,7 +521,7 @@ Start     start                  Run in the background and at login
 Browse    overview, search, titles, tags, watching
 Manage    downloads, subtitles, suggestions, requests, questions, recognition
 Settings  settings, connections, people, owner, keys
-Inspect   health, news, events, licences
+Inspect   health, activity, blocklist, news, events, licences
 Local     check, backup, restore, service, version, completion
 
 Try       arrtery titles list --status missing
@@ -459,16 +530,32 @@ More      arrtery <command> --help     arrtery --help-all
 Agents    Add --json to a command or its help`
 const settingsText = `arrtery settings <section> <action>
 
-Library    folders, quality, languages, advanced
+Library    folders, naming, quality, languages, cleanup, advanced
 Server     address, dry-run, backups, updates
 Appearance theme
 
 Also in Settings
   Connections   arrtery connections      API keys   arrtery keys
   Tags          arrtery tags             Password   arrtery owner password
+  Blocked       arrtery blocklist        History    arrtery activity list
   People        arrtery people           About      arrtery status
 
 Try        arrtery settings quality --help`
+const guides: Record<string, string[]> = {
+  setup: [
+    'Run arrtery status --json. Use setup owner on an unclaimed server or login for an existing owner. Pipe the password to --password-fd 0.',
+    'Set library paths with settings folders set. On macOS, ask the user at the server Mac to watch for a network volume permission prompt before opening a share.',
+    'Review setup import and connections before changing quality or languages.',
+    'Check recognition show, questions list and health. Review pending imports before setup finish permanently closes imports.',
+  ],
+  'setup import': [
+    'Direct imports support Sonarr, Radarr and Prowlarr. For other apps, try arrtery help --search APP to find the corresponding settings.',
+    'Use read APP --address URL --secret-fd key=0 with the app’s API key on stdin. For Sonarr or Radarr, include --history and --blocklist on that read if needed.',
+    'Use show REF --section summary --wait to check counts and block_notice. Use list --verify to find ready read references, then draft them together.',
+    'Arrtery contacts selected search sites directly and shares account quota with Prowlarr. Leave sites out if you need to set lower limits before enabling them.',
+    'Edit the choices file, run apply --input FILE --preview, then supply the listed --secret-fd bindings with --confirm. Applying consumes all pending previews.',
+  ],
+}
 const descriptions: Record<string, string> = {
   setup: 'Claim the server, import another library or finish setup',
   'setup import': 'Inspect and transfer another library during setup',
@@ -551,7 +638,7 @@ const short = commands.map((c) => ({
   terms: [
     c.terms,
     c.notes,
-    ...(c.args ?? []).map((f) => f.help),
+    ...(c.args ?? []).map((f) => [f.help, ...(f.choices ?? [])].join(' ')),
     ...(c.options ?? []).map((f) => ['--' + f.name, f.key, f.help, ...(f.choices ?? [])].join(' ')),
   ]
     .filter(Boolean)
@@ -610,6 +697,7 @@ for (const path of groups) {
       rootText.split('\n')[0],
     ...(path ? { children } : { groups: children }),
     related: path === 'settings' ? related.filter((p) => !p.startsWith('settings ')).map(parts) : [],
+    ...(guides[path] ? { steps: guides[path] } : {}),
   }
   screens[path] = !path
     ? rootText
@@ -620,9 +708,16 @@ for (const path of groups) {
           '',
           'Choose a command',
           ...children.map((x) => row(x.path.at(-1)!, x.summary, 16)),
+          ...(guides[path] ?? []).map((step, i) => '\n' + wrapped(`${i + 1}. `, step.split(' '), 3)),
           '',
           'Try  arrtery ' + children[0]!.path.join(' ') + ' --help',
         ].join('\n')
+  if (!path || path === 'settings') {
+    for (const child of children) {
+      const word = child.path.at(-1)!
+      assert(screens[path]!.split(/[\s,]+/).includes(word), `Missing ${word} from arrtery ${path} help`)
+    }
+  }
 }
 const compact: Record<string, unknown> = {}
 const outputsByPath: Record<string, unknown> = {}
@@ -725,7 +820,14 @@ publish(
     '',
     'Generated from [the command catalogue](../ui/cli/catalogue.ts). Run \`arrtery help --search WORDS\` to find a task or add \`--help --json\` for its machine schema.',
     '',
-    ...commands.flatMap((c) => ['## ' + c.path, '', '```text', screens[c.path]!, '```', '']),
+    ...[...Object.keys(guides), ...paths].flatMap((path) => [
+      '## ' + path,
+      '',
+      '```text',
+      screens[path]!,
+      '```',
+      '',
+    ]),
   ].join('\n'),
 )
 

@@ -17,7 +17,12 @@ test "terminal imports inspect draft review and apply together without printing 
     let _ = choose_folders()
     let shows = import_from_terminal("sonarr").text("ref")
     let movies = import_from_terminal("radarr").text("ref")
-    assert cli_data(["setup","import","list"]).len("imports") == 2
+    let local = cli_data(["setup","import","list"])
+    assert local.len("imports") == 2 && local.text("imports/0/state") == "unchecked"
+    assert local.num("imports/0/local_expires_at") > 0
+    let checked = cli_data(["setup","import","list","--verify"])
+    assert checked.text("imports/0/state") == "ready" && checked.text("imports/1/state") == "ready"
+    assert !checked.encode().contains("ticket")
     let links = cli_data(["setup","import","show",shows.clone(),"--section","links"])
     assert links.num("links/0/index") == 0 && links.is("links/0/needs_key")
     let page = cli_data(["setup","import","show",movies.clone(),"--section","titles","--root",films(),"--page","1"])
@@ -25,7 +30,10 @@ test "terminal imports inspect draft review and apply together without printing 
     let group = cli_data(["setup","import","show",shows.clone(),"--section","quality"])
     assert group.num("counts/titles") == 1
     let file = "${folder()}/choices.json"
-    let _ = cli_data(["setup","import","draft",shows.clone(),movies.clone(),"--out",file.clone()])
+    let draft = cli_data(["setup","import","draft",shows.clone(),movies.clone(),"--out",file.clone()])
+    assert draft.text("sources/0/app") == "sonarr" && draft.text("sources/1/app") == "radarr"
+    assert draft.text("sources/0/links/0/secret_field") == "links.0.0.key"
+    assert !draft.is("sources/0/selection_required") && !draft.encode().contains("ticket")
     let document = read_text(file)
     assert !document.contains("ticket") && !document.contains("mock-preview")
     assert json(document).text("choices/1/local") == films()
@@ -38,6 +46,15 @@ test "terminal imports inspect draft review and apply together without printing 
     assert cli_data(["setup","import","list"]).len("imports") == 0
     let _ = result_of(["setup","import","apply","--input",file,"--preview"],"",5)
     assert titles("").len() == 5 && get("/api/dry-run").is("only")
+    let again = import_from_terminal("sonarr")
+    let retry = "${folder()}/review-again.json"
+    let _ = cli_data(["setup","import","draft",again.text("ref"),"--out",retry.clone()])
+    let second = result_of(reviewed(["setup","import","apply","--input",retry]),"",0)
+    let conflict = second.at("data/conflict_details/0")
+    assert second.num("data/conflicts") == 1 && conflict.text("app") == "sonarr" && conflict.text("kind") == "title"
+    assert conflict.num("source_id") == again.num("titles/0/id") && conflict.num("local_id") > 0
+    assert second.text("next/0/1") == "titles" && second.text("next/0/2") == "show"
+    assert second.text("next/0/3") == conflict.text("local_id") && titles("").len() == 5
     assert_no_strangers()
 } }
 
@@ -48,8 +65,44 @@ test "terminal imports expire and discard by reference" { provide { TestEnv.Set 
     let _ = result_of(["setup","import","show",id],"",5)
     let fresh = import_from_terminal("prowlarr").text("ref")
     advance_clock("61m")
+    let verified = cli_data(["setup","import","list","--verify"])
+    assert verified.text("imports/0/ref") == fresh && verified.text("imports/0/state") == "gone"
     let _ = result_of(["setup","import","show",fresh],"",5)
     assert cli_data(["setup","import","list"]).len("imports") == 0
+    let last = import_from_terminal("prowlarr").text("ref")
+    let _ = post("/api/setup/step", "{at: done}")
+    let closed = cli_data(["setup","import","list","--verify"])
+    assert closed.text("imports/0/ref") == last && closed.text("imports/0/state") == "closed"
+    assert_no_strangers()
+} }
+
+test "terminal imports distinguish discovery from a read and show omitted blocks without another source request" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let found = cli_data(["setup","import","find","sonarr","--wait"])
+    let first = cli_data(["setup","import","list","--verify"])
+    assert first.text("imports/0/action") == "find" && first.text("imports/0/state") == "ready"
+    let file = "${folder()}/discovery.json"
+    let bad = result_of(["setup","import","draft",found.text("ref"),"--out",file.clone()],"",2)
+    assert bad.text("error/said").contains("setup import read sonarr") && !exists(file)
+    let read = result_of(["setup","import","read","sonarr","--address",found.text("addresses/0"),"--secret-fd","key=0","--history","--blocklist"],"mock-preview\n",0)
+    let id = read.text("data/ref")
+    assert read.text("data/state") == "reading" && read.text("next/0/4") == id && read.text("next/0/5") == "--section=summary"
+    assert !read.at("next").encode().contains("secret-fd")
+    let short = cli_data(["setup","import","show",id.clone(),"--section","summary","--wait"])
+    let before = asked("setup-source","").len()
+    let checked = cli_data(["setup","import","list","--verify"])
+    assert checked.text("imports/0/action") == "read" && checked.text("imports/0/ref") == id
+    let hint = read.all("next/0").map({ v => v.text("") })
+    let again = command(hint.slice(1,hint.len()),"")
+    assert again.code == 0 && json(again.out).at("data") == short
+    assert short.num("counts/titles") == 1 && short.num("counts/blocks") == 2 && short.num("counts/omission_groups") > 0
+    assert short.num("history/ready") == 203 && short.text("block_notice").contains("skipped")
+    assert !short.has("titles") && !short.has("blocks") && !short.has("ticket")
+    let blocks = cli_data(["setup","import","show",id,"--section","blocks","--root",tv(),"--page","1"])
+    assert blocks.num("total") == 2 && blocks.is_null("next") && blocks.num("blocks/1/position") == 2
+    assert !blocks.text("blocks/0/release").is_empty()
+    assert blocks.text("block_notice") == short.text("block_notice") && !blocks.encode().contains("hidden.example")
+    assert asked("setup-source","").len() == before
     assert_no_strangers()
 } }
 
@@ -58,12 +111,21 @@ test "terminal imports bind credentials to source indices and read them only aft
     let id = import_from_terminal("prowlarr").text("ref")
     let _ = cli_data(["settings","dry-run","on"])
     let file = "${folder()}/sites.json"
-    let _ = cli_data(["setup","import","draft",id,"--out",file.clone()])
+    let draft = cli_data(["setup","import","draft",id,"--out",file.clone()])
+    assert draft.is("sources/0/selection_required") && draft.text("sources/0/links/1/secret_field") == "links.0.1.key"
+    let empty = result_of(["setup","import","apply","--input","-","--preview"],read_text(file),2)
+    assert empty.text("error/details/app") == "prowlarr" && empty.num("error/details/choice") == 0
+    assert empty.text("error/field") == "choices" && empty.text("error/said").contains("prowlarr") && empty.text("error/said").contains("choices[0]")
     let doc = read_text(file).replace("\"links\":[]","\"links\":[{\"index\":1}]")
     let preview = result_of(["setup","import","apply","--input","-","--preview"],doc,0).at("data")
     assert preview.is("effects/0/links/0/replace_credential")
+    assert preview.text("effects/0/links/0/secret_field") == "links.0.1.key"
+    assert preview.text("effects/[kind=search_quota]/said").contains("same account quota as Prowlarr")
+    assert asked("newznab2","").is_empty()
     let approve = preview.text("review/id")
-    let _ = result_of(["setup","import","apply","--input","-","--secret-fd","links.0.0.key=4","--confirm",approve.clone()],doc,2)
+    let missing = result_of(["setup","import","apply","--input","-","--secret-fd","links.0.0.key=4","--confirm",approve.clone()],doc,2)
+    assert missing.text("error/said").contains("links.0.1.key")
+    assert missing.text("error/details/missing_fields/0") == "links.0.1.key"
     let choice = "${folder()}/selected.json"
     write_text(choice,doc)
     let input = key_of("newznab2").text("key")

@@ -31,12 +31,102 @@ test "command catalogue help is offline and narrows by word or group" {
     assert result.page.contains("settings folders set")
     assert catalogue(.Some("--exclude-remux"))?.page.contains("settings quality set")
     assert catalogue(.Some("films.resolution"))?.page.contains("settings quality set")
+    assert catalogue(.Some("history sonarr"))?.page.contains("activity list")
+    for app in ["Sonarr","Radarr","Prowlarr"] {
+        assert catalogue(.Some("import $app"))?.page.contains("setup import read")
+    }
+    assert catalogue(.Some("Pulsarr"))?.page.contains("people requesters")
+    assert catalogue(.Some("Bazarr"))?.page.contains("settings languages set")
+    assert catalogue(.Some("SABnzb"))?.page.contains("connections fields")
+    assert screen("").contains("activity, blocklist")
+    assert screen("settings").contains("naming") && screen("settings").contains("cleanup")
+    assert help("settings")?.data.encode().contains("blocklist")
+    assert help("setup")?.data.encode().contains("network volume")
+    let guide = help("setup import")?.data.encode()
+    assert guide.contains("list --verify") && guide.contains("show REF --section summary --wait")
     assert !screen("owner password").contains("--key-file")
     assert !candidates(["login"])?.contains("--key-fd")
     assert candidates(["status"])?.contains("--key-fd")
     assert at(catalogue(.Some("no such command here"))?.data, "matches").len() == 0
     assert screen("").split("\n").len() < 20
     for line in screen("").split("\n") { assert line.len() <= 80 }
+}
+
+test "command catalogue page hints preserve public filters and do not copy access options" {
+    let token = object([("next",string("--a/b+c="))])
+    let history = invoked(["activity","list","--q=--one two","--source","radarr","--before","old","--limit","20","--server","http://localhost:4747"])?
+    let next = next_page(history,token)
+    assert next == ["arrtery","activity","list","--source=radarr","--q=--one two","--limit=20","--before=--a/b+c="]
+    let again = invoked(next.slice(1,next.len()))?
+    assert again.word("before") == "--a/b+c=" && again.word("q") == "--one two"
+    assert next_page(again,token).is_empty()
+    let titles = invoked(["titles","list","--kind","film","--key-file","never-open","--status","missing"])?
+    assert next_page(titles,token) == ["arrtery","titles","list","--kind=film","--status=missing","--after=--a/b+c="]
+    assert next_page(titles,object([("next",.Null)])).is_empty()
+    assert next_page(invoked(["downloads","list"])?,object([("next",array([]))])).is_empty()
+    let show = invoked(["setup","import","show","im123","--section","titles","--missing-only","--page","2"])?
+    let page = next_page(show,object([("section",string("titles")),("next",number(3))]))
+    assert page == ["arrtery","setup","import","show","im123","--section=titles","--missing-only","--page=3"]
+}
+
+test "command catalogue block pages keep original positions across folders and expose skipped reads" {
+    let first = invoked(["setup","import","show","im4","--section","blocks","--root","/media/TV shows"])?
+    let preview = literal(r#"{"ref":"im4","state":"ready","roots":["/media/TV shows","/other"],"titles":[{"id":1,"root":"/media/TV shows"},{"id":2,"root":"/other"}],"blocks":[],"block_notice":"More than 5,000 blocked releases. No blocks were imported."}"#)
+    let empty = import_section(first,preview)?
+    assert text(empty,"block_notice").contains("5,000") && at(empty,"blocks").len() == 0 && at(empty,"next").is_null()
+    let items: Vec<std.json.Value> = []
+    for i in 0..52 { items.push(object([("title",number(if i % 2 == 0 { 2 } else { 1 }))])) }
+    let full = put(put(preview,"block_notice",string("")),"blocks",array(items))
+    let page = import_section(first,full)?
+    assert count(page,"total") == 26 && at(page,"blocks").len() == 25
+    assert count(rows(at(page,"blocks"))[0],"position") == 2 && count(rows(at(page,"blocks"))[24],"position") == 50
+    let next = next_page(first,page)
+    assert next == ["arrtery","setup","import","show","im4","--section=blocks","--root=/media/TV shows","--page=2"]
+    let again = invoked(next.slice(1,next.len()))?
+    let last = import_section(again,full)?
+    assert count(rows(at(last,"blocks"))[0],"position") == 52 && next_page(again,last).is_empty()
+    assert (try invoked(["setup","import","show","im4","--section","blocks","--missing-only"])) is .Err(_)
+    assert (try invoked(["setup","import","show","im4","--section","summary","--page","1"])) is .Err(_)
+}
+
+test "command catalogue keeps saved subtitle choices and explains unmatched watchlist items" {
+    let saved = invoked(["settings","languages","outlook"])?
+    assert query(saved,"languages/outlook")? == "languages/outlook"
+    let tried = invoked(["settings","languages","outlook","--subtitle","en","--subtitle","nl"])?
+    assert query(tried,"languages/outlook")? == "languages/outlook?subtitles=en%2Cnl"
+    let waiting = object([("waiting",number(1)),("unclear",number(2)),("absent",number(3))])
+    let result = object([("requests",array([])),("watchlist",waiting)])
+    let page = collection("requests list",result) ?? ""
+    assert page.contains("No matching requests") && page.contains("1 awaiting lookup, 2 unclear, 3 absent")
+    assert exit_code(Failure { code:"busy",status:409,said:"" }) == 8
+    assert exit_code(Failure { code:"changed",status:409,said:"" }) == 6
+}
+
+test "network volume guidance is discoverable in text and machine help" {
+    let found = catalogue(.Some("macOS network volumes"))?
+    for path in ["start", "service install", "settings folders set", "settings folders browse", "settings folders create"] {
+        assert found.page.contains("arrtery $path")
+        let help = machine_help(definition(path)?)
+        assert text(help, "notes").contains("Ask the user") && text(help, "notes").contains("network volumes")
+        assert screen(path).contains("macOS")
+    }
+    assert at(literal(result_schema("start")), "properties").get_view("notice").is_some()
+    assert at(literal(result_schema("service install")), "properties").get_view("notice").is_some()
+}
+
+test "network volume guidance preserves the folder failure and recovery" {
+    let folder = definition("settings folders set")?
+    let uncertain = problem("outcome_unknown", "Check current state.")
+    let explained = explain_wait(folder, uncertain, true)
+    assert explained.code == uncertain.code && exit_code(explained) == 9
+    assert explained.said.starts_with(uncertain.said) && explained.said.contains("macOS")
+    assert explained.said.contains("arrtery settings folders show --json")
+    assert explain_wait(definition("settings quality set")?, uncertain, true).said == uncertain.said
+    let offline = problem("unavailable", "Cannot connect.")
+    assert explain_wait(folder, offline, false).said == offline.said
+    assert explain_wait(definition("settings folders browse")?, offline, true).said.contains("Ask the user")
+    let denied = Failure { code: "forbidden", status: 403, said: "Denied." }
+    assert explain_wait(folder, denied, true).said == denied.said
 }
 
 test "command catalogue rejects ambiguity before reading any input" {

@@ -37,9 +37,28 @@ priv fn quality_groups(titles: Vec<std.json.Value>) -> std.json.Value {
     array(groups)
 }
 
+priv fn import_page(c: Call, output: std.json.Value, items: Vec<std.json.Value>) -> std.json.Value {
+    let page = if c.has("page") { c.num("page") } else { 1 }
+    let first = std.num.min((page - 1)*25,items.len())
+    let end = std.num.min(first+25,items.len())
+    let result = put(output,"page",number(page))
+    result = put(result,"total",number(items.len()))
+    result = put(result,"next",if end < items.len() { number(page+1) } else { .Null })
+    put(result,c.word("section"),array(items.slice(first,end)))
+}
+
 priv fn import_section(c: Call, preview: std.json.Value) -> std.json.Value fails { Failure } {
     if text(preview,"state") != "ready" || !c.has("section") { return preview.clone() }
     let section = c.word("section")
+    if section == "summary" {
+        let counts = object([
+            ("titles",number(at(preview,"titles").len())), ("blocks",number(at(preview,"blocks").len())),
+            ("links",number(at(preview,"links").len())), ("notifications",number(at(preview,"notifications").len())),
+            ("omission_groups",number(at(preview,"omissions").len()))
+        ])
+        let info = select(preview,["ref","state","roots","addresses","history","block_notice"])
+        return put(put(info,"section",string(section)),"counts",counts)
+    }
     let output = put(select(preview,["ref","state"]),"section",string(section))
     if section == "omissions" { return put(output,section,at(preview,section)) }
     if section == "links" {
@@ -51,6 +70,19 @@ priv fn import_section(c: Call, preview: std.json.Value) -> std.json.Value fails
     if root != "" && !rows(at(preview,"roots")).any({ r => value_text(r) == root }) { fail invalid("root","Choose a root listed by setup import show.") }
     let all = rows(at(preview,"titles"))
     let titles = all.filter({ x => root == "" || text(x,"root") == root })
+    if section == "blocks" {
+        // Choices refer to the source preview. Filtering and paging must not renumber them.
+        let ids: Set<u64> = Set.new()
+        for title in titles { let _ = ids.insert(count(title,"id")) }
+        let selected: Vec<std.json.Value> = []
+        let blocks = rows(at(preview,"blocks"))
+        for i in 0..blocks.len() {
+            if root == "" || ids.contains(count(blocks[i],"title")) {
+                selected.push(put(blocks[i],"position",number(i+1)))
+            }
+        }
+        return import_page(c,put(output,"block_notice",at(preview,"block_notice")),selected)
+    }
     let stats = object([
         ("titles",number(titles.len())), ("outside",number(all.len()-titles.len())),
         ("partial",number(titles.count({ t => partial_title(t) }))),
@@ -67,11 +99,5 @@ priv fn import_section(c: Call, preview: std.json.Value) -> std.json.Value fails
         if partial_title(a) != partial_title(b) { if partial_title(a) { .Less } else { .Greater } }
         else { std.text.lower(text(a,"name")).cmp(std.text.lower(text(b,"name"))) }
     })
-    let page = if c.has("page") { c.num("page") } else { 1 }
-    let first = std.num.min((page - 1)*25,titles.len())
-    let end = std.num.min(first+25,titles.len())
-    output = put(output,"page",number(page))
-    output = put(output,"total",number(titles.len()))
-    output = put(output,"next",if end < titles.len() { number(page+1) } else { .Null })
-    put(output,"titles",array(titles.slice(first,end)))
+    import_page(c,output,titles)
 }
