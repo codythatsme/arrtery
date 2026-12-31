@@ -1,6 +1,7 @@
 import { $, all, lessMotion, goTo } from './common.js'
 import { library } from './catalogue.js'
 const demo = $('.demo'),
+  selection = $('.selection'),
   rack = $('.rack'),
   row = $('.row'),
   action = $('.add')
@@ -98,7 +99,6 @@ function select(index, scroll = false) {
   size = tv ? 1.2 + (pos % 6) * 0.28 : 4.9 + (pos % 9) * 0.25
   $('#folder-label').textContent = tv ? 'TV' : 'Films'
   $('.film').textContent = title
-  $('.film').classList.toggle('long', title.length > 18)
   $('.year').textContent = year
   $('#resolution').textContent = resolution
   $('.package').replaceChildren($('.case', selected).cloneNode(true))
@@ -128,6 +128,8 @@ rack.onkeydown = (e) => {
 let drag = null,
   dragged = false
 rack.addEventListener('pointerdown', (e) => {
+  // A second finger hands the gesture to browser zoom.
+  if (!e.isPrimary) return releaseDrag()
   if (e.button !== 0) return
   drag = { start: e.clientX, film: pos }
   dragged = false
@@ -192,18 +194,21 @@ const flight = $('.flight'),
   box = $('.caseClip'),
   papers = $('.sheets'),
   aux = $('.aux')
-const compact = matchMedia('(max-width:620px)')
 stops.forEach((el, i) => el.style.setProperty('--offset', unit(268 * i)))
 const surface = $('.flecks'),
   pen = surface.getContext('2d')
-function fitOverlay() {
-  surface.height = compact.matches ? 2891 : 1497
-}
-fitOverlay()
-compact.addEventListener('change', () => {
-  fitOverlay()
-  paint(state === 'add' ? -1 : clock)
-})
+// The illustrations start at y=554 in the drawing. Measure how far the
+// scaled shelf and wrapping controls move them in the actual layout.
+let shelfScale = 1,
+  journeyShift = 0
+new ResizeObserver(([entry]) => {
+  const { width, height } = entry.contentRect
+  if (!width) return
+  shelfScale = rack.getBoundingClientRect().width / width
+  journeyShift = height * 1440 / width - 554
+  surface.height = Math.ceil((998 + journeyShift) * 1.5)
+  if (state === 'resume') paint(clock)
+}).observe(selection)
 const screenGlass = $('.tvglass')
 const lines = all('#typeLines path')
 for (const line of lines) {
@@ -350,10 +355,8 @@ const leaps = [
 ]
 function pointAt(t) {
   const pose = pathAt(t)
-  if (compact.matches) {
-    pose.y += mix(pose.y, 758, ease(t, 0.58, 1.91))
-    pose.s *= 2 - ease(t, 0.67, 1.94)
-  }
+  pose.y += mix(pose.y * (shelfScale - 1), journeyShift, ease(t, 0.58, 1.91))
+  pose.s *= mix(shelfScale, 1, ease(t, 0.67, 1.94))
   return pose
 }
 function drawWake(t) {
@@ -576,7 +579,7 @@ function playFrom(seconds) {
       demoTop: rect.top + scrollY,
       ratio,
       height: rect.height,
-      selection: $('.selection').offsetHeight,
+      selection: selection.offsetHeight,
     }
     if (lessMotion) journey.scrollIntoView({ behavior: 'instant', block: 'nearest' })
   }

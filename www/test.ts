@@ -33,6 +33,7 @@ async function visit(width: number, scripting = true) {
     viewport: { width, height: 900 },
     javaScriptEnabled: scripting,
     reducedMotion: 'reduce',
+    isMobile: width < 640,
     hasTouch: width < 640,
   })
   page.setDefaultTimeout(5000)
@@ -69,14 +70,62 @@ async function accessible(page: Page) {
 }
 
 async function fits(page: Page) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'No horizontal page scroll')
   const outside = await page.evaluate(() => {
-    const items = document.querySelectorAll('h1,h2,p,nav a,label,summary,table,pre,.actions')
+    const items = document.querySelectorAll(
+      'h1,h2,p,nav a,label,summary,table,pre,.actions,.features>div,.console,.command code',
+    )
     return [...items].filter(el => {
       const box = el.getBoundingClientRect()
       return box.width && (box.left < -1 || box.right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 1)
     }).map(el => [el.tagName, el.className, el.textContent?.slice(0, 48)])
   })
   assert.deepEqual(outside, [], 'Layout at ' + page.viewportSize()?.width + 'px')
+}
+
+async function zoom(page: Page) {
+  const sizes = () => page.locator('nav a, .hero h1, .words p, .actions button, .imports dd, .command code, footer a')
+    .evaluateAll(items => items.map(el => parseFloat(getComputedStyle(el).fontSize)))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const normal = await sizes()
+  const heroWidth = () => page.locator('.hero').evaluate(el => el.clientWidth)
+  const desktopWidth = await heroWidth()
+  // At 200% browser zoom the layout sees half as many CSS pixels. Halving
+  // the CSS font size too would cancel the user's zoom.
+  for (const factor of [0.5, 1.25, 2, 4]) {
+    await page.setViewportSize({ width: 1280 / factor, height: 900 / factor })
+    await fits(page)
+    if (factor < 1) assert.equal(await heroWidth(), desktopWidth, 'Keep the hero bounded on wide screens')
+    if (factor <= 2) assert.deepEqual(await sizes(), normal, 'Text sizing at ' + factor * 100 + '%')
+  }
+  const client = await page.context().newCDPSession(page)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await client.send('Page.setFontSizes', { fontSizes: { standard: 32 } })
+  assert.deepEqual(await sizes(), normal.map(n => n * 2), 'Double the browser default font size')
+  await fits(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await fits(page)
+}
+
+async function pinchShelf(page: Page) {
+  const client = await page.context().newCDPSession(page)
+  await page.locator('.rack').evaluate(el => el.scrollIntoView({ block: 'center' }))
+  const { width, height } = page.viewportSize()!
+  async function pinch(spreads: number[]) {
+    for (const [i, spread] of spreads.entries()) {
+      await client.send('Input.dispatchTouchEvent', {
+        type: i === 0 ? 'touchStart' : 'touchMove',
+        touchPoints: [-spread, spread].map((dx, id) => ({ x: width / 2 + dx, y: height / 2, id })),
+      })
+    }
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  const spreads = [35, 55, 75, 95, 115, 135]
+  await pinch(spreads)
+  await page.waitForFunction(() => visualViewport!.scale > 1.5)
+  await pinch(spreads.toReversed())
+  await page.waitForFunction(() => visualViewport!.scale === 1)
+  assert.equal(await page.locator('.film').textContent(), 'Paris, Texas')
 }
 
 // Independently calculate each series from the same readings that a visitor downloads.
@@ -160,6 +209,7 @@ async function exercise(width: number, scripting: boolean) {
     await accessible(page)
     await fits(page)
     await page.screenshot({ path: path.join(output, 'home-' + width + '.png'), fullPage: true })
+    if (width === 390) await pinchShelf(page)
   }
   if (scripting) await request(page)
   await tour.first().focus()
@@ -261,10 +311,11 @@ try {
   for (const width of [1440, 390]) await exercise(width, true)
   await exercise(320, false)
   const page = await visit(768)
-  for (const width of [360, 640, 641, 768, 816, 817, 992, 1024, 1280, 1920]) {
+  for (const width of [360, 480, 481, 641, 768, 928, 929, 1200, 1920]) {
     await page.setViewportSize({ width, height: 850 })
     await fits(page)
   }
+  await zoom(page)
   await page.close()
   assert.deepEqual(errors, [])
   console.log('ok responsive layouts and local assets')
