@@ -74,6 +74,19 @@ test "what is fine takes one line" { provide { TestEnv.Set } {
     assert r.said().contains("all passed")
 } }
 
+test "a failure and its rerun command stay visible after many passing tests" { provide { TestEnv.Set } {
+    small_repository()
+    blood_says("mock", "echo '  fail cases=1: blood failure: assert failed (fixture.blood:74)'
+echo '  rerun: blood test kettle --engine native'
+for i in $(seq 1 50); do echo '  pass cases=1'; done
+echo 'listed=0 picked=51 executed=51 passed=50 failed=1 skipped=0 refused=0'
+exit 1")
+    let r = dev_ends(["test", "mock"], 1)
+    assert r.said().contains("fixture.blood:74")
+    assert r.said().contains("rerun: blood test kettle --engine native")
+    assert r.said().contains("passed=50 failed=1")
+} }
+
 test "a failure shows why, and what it left has the name of the test" { provide { TestEnv.Set } {
     small_repository()
     blood_says("e2e", "mkdir -p out/e2e/4711
