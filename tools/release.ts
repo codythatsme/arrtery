@@ -57,8 +57,25 @@ export function checksums(folder: string, next: string, commit: string) {
 }
 
 const gh = (...args: string[]) => run('gh', ...args)
-const view = (tag: string) =>
-  JSON.parse(gh('release', 'view', tag, '--json', 'isDraft,isPrerelease,targetCommitish,assets'))
+type Release = {
+  isDraft: boolean
+  isPrerelease: boolean
+  targetCommitish: string
+  assets: { name: string; state: string; size: number }[]
+}
+export function upload(tag: string, release: Release, files: string[], command = gh) {
+  if (!release.isDraft) return
+  const missing = files.filter((file) => {
+    const asset = release.assets.find((a) => a.name === file)
+    if (!asset) return true
+    if (asset.state === 'uploaded') return false
+    // GitHub can leave an empty reservation after an interrupted upload.
+    if (asset.state !== 'starter' || asset.size !== 0) throw Error('Incomplete upload of ' + file)
+    command('release', 'delete-asset', tag, file, '--yes')
+    return true
+  })
+  if (missing.length) command('release', 'upload', tag, ...missing.map((file) => 'archives/' + file))
+}
 export function publish(next: string) {
   const commit = git(ROOT, 'rev-parse', 'HEAD')
   if (
@@ -107,13 +124,11 @@ export function publish(next: string) {
       ...(notes ? ['--notes', notes] : ['--generate-notes']),
     )
   }
-  const release = view(tag)
+  const release: Release = JSON.parse(
+    gh('release', 'view', tag, '--json', 'isDraft,isPrerelease,targetCommitish,assets'),
+  )
   if (release.isPrerelease || release.targetCommitish !== commit) throw Error('Unexpected release for ' + tag)
-  if (release.isDraft) {
-    // Resume only our own draft. Never replace assets of a published version.
-    const missing = files.filter((file) => !release.assets.some((a) => a.name === file))
-    if (missing.length) gh('release', 'upload', tag, ...missing.map((file) => 'archives/' + file))
-  }
+  upload(tag, release, files)
   gh('release', 'download', tag, '--dir', 'remote')
   const remote = checksums('remote', next, commit)
   if (readFileSync('remote/SHA256SUMS', 'utf8') !== remote.sums) throw Error('Wrong SHA256SUMS')
