@@ -686,6 +686,29 @@ async function titleSearch({ page, goto, loc, see, button, section, shoot }) {
   assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
   await shoot('phone-long-titles')
 
+  // Enlarged text must leave enough room to read and focus a complete result.
+  await page.setViewportSize({ width: 568, height: 320 })
+  await page.evaluate(() => (document.documentElement.style.fontSize = '150%'))
+  await page.keyboard.press('ArrowDown')
+  const first = dialog.getByRole('link').first()
+  await first.and(page.locator(':focus')).waitFor()
+  assert.ok(
+    await first.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return (
+        box.top >= document.querySelector('.dialog-head').getBoundingClientRect().bottom &&
+        box.bottom <= innerHeight
+      )
+    }),
+  )
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  const long = loc('link', /The Unreasonably Long/, dialog)
+  await long.focus()
+  assert.ok((await long.boundingBox()).height < 500)
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+  await input.focus()
+
   // A library error must not turn into a false empty state when the catalogue answers first.
   await page.route('**/api/titles?words=zzz', (route) => route.abort(), { times: 1 })
   await input.fill('zzz')
@@ -845,6 +868,13 @@ async function navigation({ page, goto, loc, see, button }) {
   await loc('link', 'Library').click()
   await focused(main)
   await field.waitFor()
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  for (const width of [320, 801]) {
+    await page.setViewportSize({ width, height: 844 })
+    const banner = page.getByRole('banner')
+    assert.ok(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    assert.ok((await loc('button', 'Search films and shows', banner).boundingBox()).width >= 44)
+  }
 }
 
 async function examples({ page, goto, button, loc, see, fill, confirm, section, add, base, context }) {

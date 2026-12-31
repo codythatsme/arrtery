@@ -47,9 +47,9 @@ export function Frame({
   }
   useEffect(
     () =>
-      router.subscribe('onRendered', ({ pathChanged, hrefChanged }) => {
+      router.subscribe('onRendered', ({ fromLocation, pathChanged, hrefChanged }) => {
         // Changing a filter in the URL shouldn't move focus or close a search.
-        if (!pathChanged && hrefChanged) return
+        if (!fromLocation || (!pathChanged && hrefChanged)) return
         if (overlay) {
           closeForNavigation()
         } else if (pathChanged && !main.current?.contains(document.activeElement)) {
@@ -152,7 +152,11 @@ export function Frame({
             onOpenChange={(open) => show(open ? 'search' : null)}
             onCloseAutoFocus={restoreFocus}
             trigger={
-              <button className="search" aria-keyshortcuts="Control+K Meta+K">
+              <button
+                className="search"
+                aria-label="Search films and shows"
+                aria-keyshortcuts="Control+K Meta+K"
+              >
                 <Search />
                 <span>
                   Search<span className="search-scope"> films and shows</span>
