@@ -164,16 +164,18 @@ fn write_down(own: str, board: std.sync.Mutex<Board>, key: u64, by: str) needs {
     let k: Option<Kept> = board.with { mut b => if b.will_write(key) is .Some(i) { .Some(b.jobs[i].kept.clone()) } else { .None } }
     let k = k ?? return
     defer board.with { mut b => b.wrote(key_for(k.id)) }
-    write_kept(own, k, by)?
-    let gone = board.with { mut b => {
-        if b.find(key) is .Some(i) { b.jobs[i].unwritten = b.jobs[i].kept != k }
-        b.by_id(k.id) is .None
+    // Settle the file outside the lock. Publishing it and dropping the order must
+    // take turns, even if the program ends just after the rename.
+    let at = drawer(own, k.id).below(DOWNLOAD)
+    let new = stage_small(at, std.json.encode(k), by)?
+    let published = board.with { mut b => try {
+        if b.find(key) is .Some(i) {
+            arrtery.Workspace.rename(new, at)?
+            b.jobs[i].unwritten = b.jobs[i].kept != k
+            true
+        } else { false }
     } }
-    // It was let go meanwhile, and must not come back at the next start. The drawer is for whoever still clears up after it.
-    if gone {
-        let last = board.with { mut b => !b.leftovers.any({ l => l.key == key_for(k.id) }) }
-        arrtery.Workspace.remove(if last { drawer(own, k.id) } else { drawer(own, k.id).below(DOWNLOAD) })?
-    }
+    if !published? { arrtery.Workspace.remove(new)? }
 }
 
 /// Every file that lies there. Of those that came as they are, it is known which pieces are right. That goes by their names, so

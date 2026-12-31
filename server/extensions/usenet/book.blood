@@ -44,9 +44,12 @@ fn key_for(id: str) -> str {
     if out == id && id != "" && id.len() < 100 { out } else { "${arrtery.cut(out, 0, std.num.min(out.len(), 40))}_${std.hash.crc32(std.bytes.of_str(id))}" }
 }
 
-/// Writes a small file such that at any moment it is what it was, or all of the new one. `by`: two who may write it at the
-/// same time do not use the same name for what is not finished.
-fn write_small(at: arrtery.WorkPath, text: str, by: str = "new") needs { arrtery.Workspace } fails { arrtery.Problem } {
+/// Writes a small file such that at any moment it is what it was, or all of the new one.
+fn write_small(at: arrtery.WorkPath, text: str) needs { arrtery.Workspace } fails { arrtery.Problem } {
+    arrtery.Workspace.rename(stage_small(at, text, "new")?, at)?
+}
+/// Concurrent writers each have their own staging name until the rename.
+fn stage_small(at: arrtery.WorkPath, text: str, by: str) -> arrtery.WorkPath needs { arrtery.Workspace } fails { arrtery.Problem } {
     let new = arrtery.WorkPath { shelf: at.shelf, path: "${at.path}.$by" }
     {
         let s = arrtery.Workspace.open(new, 0)?
@@ -55,7 +58,7 @@ fn write_small(at: arrtery.WorkPath, text: str, by: str = "new") needs { arrtery
         arrtery.Workspace.write(s, 0, std.bytes.of_str(text))?
         arrtery.Workspace.settle(s)?
     }
-    arrtery.Workspace.rename(new, at)?
+    new
 }
 /// `.None`: it is not there.
 fn read_whole(at: arrtery.WorkPath) -> Option<Vec<u8>> needs { arrtery.Workspace } fails { arrtery.Problem } {
@@ -70,7 +73,7 @@ fn read_whole(at: arrtery.WorkPath) -> Option<Vec<u8>> needs { arrtery.Workspace
 /// Half a gigabyte of list would be a post of a hundred terabytes.
 const MOST_LIST: u64 = 536_870_912
 
-fn write_kept(own: str, k: Kept, by: str = "new") needs { arrtery.Workspace } fails { arrtery.Problem } { write_small(drawer(own, k.id).below(DOWNLOAD), std.json.encode(k), by)? }
+fn write_kept(own: str, k: Kept) needs { arrtery.Workspace } fails { arrtery.Problem } { write_small(drawer(own, k.id).below(DOWNLOAD), std.json.encode(k))? }
 /// Every download there is, the oldest first. What cannot be read counts as over: the core will order it again.
 fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let all: Vec<Kept> = []
