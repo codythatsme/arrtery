@@ -104,7 +104,7 @@ test "a key that is refused looks different at each service" { provide { TestEnv
         ("/newznab/api?t=search&apikey=mock-newznab-key", 200u64, "code=\"100\"")
         ("/plex/library/sections?X-Plex-Token=mock-plex-token", 401, "")
         ("/jellyfin/System/Info?api_key=mock-jellyfin-key", 401, "")
-        ("/at/api.themoviedb.org/3/configuration?api_key=mock-tmdb-key", 401, "\"status_code\": 7")
+        ("/at/api.themoviedb.org/3/configuration?api_key=mock-tmdb-key", 401, "\"status_code\":7")
     ] {
         let a = visit(path)
         if a.status != status || !a.text().contains(has) { wrong("$path is refused with ${a.shortly()}, not with $status $has") }
@@ -156,9 +156,9 @@ test "the mock server writes in its own folder only, and says what it does not u
 
 /// Begins one more mock server, called `name` here, that has to find a folder by itself below `temp`. Answers its number.
 fn start_own_mock(name: str, temp: str, flags: [str]) -> u32 needs { Effects } {
-    let c = std.sys.command("python3")
+    let c = std.sys.command("node")
     // It ends with this test, whatever becomes of that. Flags may name another friend.
-    c.args = ["${root()}/tools/mock", "--port", "0", "--with", "${std.sys.Process.pid()}"]
+    c.args = ["${root()}/tools/mock/main.ts", "--port", "0", "--with", "${std.sys.Process.pid()}"]
     for f in flags { c.args.push(f.clone()) }
     c.env = .Some(["TMPDIR=$temp", "PATH=${std.sys.Env.var("PATH") ?? ""}"])
     let pid = TestEnv.begin(name, c, "${folder()}/$name.log")
@@ -177,7 +177,6 @@ fn it_ends(name: str, secs: u64) -> i64 needs { Effects } {
 fn signalled(pid: u32, signal: i32) needs { Effects } { std.sys.Process.kill(pid.to_u64(), signal) catch { _ => wrong("there is no process $pid") } }
 
 test "the mock server ends quietly while people hang up on it" { provide { TestEnv.Set } {
-    // Once in a while Python aborted here, and a Mac told its owner that Python quit unexpectedly.
     make_folder("arrtery-e2e-")
     let pid = start_own_mock("rude", folder(), [])
     let said = read_text("${folder()}/rude.log")
@@ -211,8 +210,8 @@ test "the mock server is a program that can be talked to, and leaves nothing beh
     assert names_in(temp).len() == 1
     let there = "$temp/${names_in(temp)[0]}"
     for (words, code, has) in [("", 0i64, there.clone()), ("watching", 0, "\"plex-1\""), ("posts title=copperwing trouble=dead", 0, "\"dead\""), ("clock advance=soon", 1, "error")] {
-        let c = std.sys.command("python3")
-        c.args = ["${root()}/tools/mock", "ask"]
+        let c = std.sys.command("node")
+        c.args = ["${root()}/tools/mock/main.ts", "ask"]
         for w in words.split(" ") { c.args.push(w.clone()) }
         c.env = .Some(["ARRTERY_MOCK=$base", "PATH=${std.sys.Env.var("PATH") ?? ""}"])
         let r = run(c)

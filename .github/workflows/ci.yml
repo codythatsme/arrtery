@@ -36,6 +36,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
       # Kept apart from saving, so that a failed run need not build everything again.
       - &tools
         name: Toolchains and tools, by pinned version
@@ -46,7 +50,7 @@ jobs:
             ~/.blood
             ~/.cache/arrtery/tools
             ~/.cache/blood
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.ts', 'workspace.blood') }}
       - &built
         name: Browser dependencies, by package-lock.json
         id: built
@@ -55,11 +59,11 @@ jobs:
           path: &built-path ~/.npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-${{ runner.arch }}-
-      # The list is in tools/pins.py, where `./dev setup` on somebody's own Linux finds it too.
+      # The list is in tools/pins.ts, where `./dev setup` on somebody's own Linux finds it too.
       - name: System libraries
         run: |
           sudo apt-get -o Acquire::Retries=3 update -q
-          sudo apt-get -o Acquire::Retries=3 install -qy --no-install-recommends $(python3 tools/fetch.py apt)
+          sudo apt-get -o Acquire::Retries=3 install -qy --no-install-recommends $(node tools/fetch.ts apt)
       - &verify
         name: ./dev verify
         run: ./dev verify
@@ -71,7 +75,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ] && gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename' >changed &&
-            [ "$(wc -l <changed)" -lt 300 ] && ! grep -qE '^(docker/|tests/machine/|server/app/(service|commands|checking|installation|updating|start)\.blood|docs/https\.md|tools/pack\.py|install\.sh|\.github/)' changed
+            [ "$(wc -l <changed)" -lt 300 ] && ! grep -qE '^(docker/|tests/machine/|server/app/(service|commands|checking|installation|updating|start)\.blood|docs/https\.md|tools/pack\.ts|install\.sh|\.github/)' changed
           then echo "Nothing of it was touched."
           else echo run=yes >>"$GITHUB_OUTPUT"
           fi
@@ -119,6 +123,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
       - *tools
       - *built
       - *verify

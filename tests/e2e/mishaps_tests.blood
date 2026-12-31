@@ -21,6 +21,28 @@ test "killed at the worst moments nothing is lost or fetched twice" { provide { 
     let _ = eventually("what came along to be tidied up", 20) { => on_disk(Usenet.folder()).is_empty() }
 } }
 
+@tag("program") test "a slow first look after restarting does not send a download twice" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 6 })
+    let _ = mock_set("clock", "{stop: true}")
+    Server.die_when("sabnzbd", "addfile", "after", 0)
+    let id = ask_for("copperwing")
+    let _ = Server.wait_dead()
+    let since = last_asked()
+    trouble("sabnzbd", "how: slow, seconds: 1, times: 1")
+    Server.begin()
+    let _ = eventually("asking about the queue", 20) { => asked_since("sabnzbd", "", since).len() > 0 }
+    // The job leaves the queue while the first question is on its way. Hold it there, short of the history.
+    advance_clock("6")
+    let _ = eventually("three looks at the history", 20) { => history_checks_since(since) >= 3 }
+    assert Usenet.given().len() == 1
+    advance_clock("30")
+    let _ = ready(id, "")
+    assert Usenet.given().len() == 1
+} }
+fn history_checks_since(since: i64) -> u64 needs { Effects } {
+    asked_since("sabnzbd", "", since).count({ x => x.text("body").starts_with("mode=history") && !x.text("body").contains("archive=1") })
+}
+
 test "killed again and again while a season comes in" { provide { TestEnv.Set } {
     fetching_with(Household { seconds: 2 })
     let id = ask_for_with("moth-department", "{monitor: season, season: 2}")

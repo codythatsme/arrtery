@@ -1,6 +1,6 @@
 # The mock server
 
-One process that plays every outside service: two Newznab indexers, two news servers, two torrent sites, SABnzbd, qBittorrent, Transmission, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles, GitHub's releases and a webhook. Its seed data is 63 films and 18 shows that do not exist, about 1,600 posts and five people, and its clock can be moved. It is Python with nothing to install, in [`tools/mock/`](../tools/mock/).
+One process that plays every outside service: two Newznab indexers, two news servers, two torrent sites, SABnzbd, qBittorrent, Transmission, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles, GitHub's releases and a webhook. Its seed data is 63 films and 18 shows that do not exist, about 1,600 posts and five people, and its clock can be moved. It runs on Node.js, in [`tools/mock/`](../tools/mock/).
 
 ## One minute
 
@@ -115,13 +115,13 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 | `tomorrows-bread` | In cinemas; at home in nine days. Only a `CAM` post so far. |
 | `paper-astronaut` | Not out at all, and has no poster. |
 
-**Titles that only the lists know** are in [`namesakes.py`](../tools/mock/namesakes.py): nobody posts them and `titles` does not list them, but `titles/<key>` does. There are two films called The Glass Orchard from 2016, one that everybody has seen and one of nine minutes, 25 called Moss, four shows that are hard to look up, and The Attic, which is not what people have in a folder of that name. Larder and Cellar have an edition from elsewhere each, Harrow Lane and The Bake Marquee lack names that a show with a longer name has, and of the two Captain Gulls the old one has two seasons of 13 and the new one has one of 26. The Tin is only the beginning of what a list calls it, and what others call the second season of Quiet Boxer is a show of its own.
+**Titles that only the lists know** are in [`namesakes.ts`](../tools/mock/namesakes.ts): nobody posts them and `titles` does not list them, but `titles/<key>` does. There are two films called The Glass Orchard from 2016, one that everybody has seen and one of nine minutes, 25 called Moss, four shows that are hard to look up, and The Attic, which is not what people have in a folder of that name. Larder and Cellar have an edition from elsewhere each, Harrow Lane and The Bake Marquee lack names that a show with a longer name has, and of the two Captain Gulls the old one has two seasons of 13 and the new one has one of 26. The Tin is only the beginning of what a list calls it, and what others call the second season of Quiet Boxer is a show of its own.
 
 ## Where it differs from the real thing
 
 - What is downloaded is as large as the post says, and takes about 200 KB of the disk all the same: the rest of the file is a hole. It is valid Matroska with the right running time, picture size and languages. Moving it costs nothing, and so does copying where the disk can clone. Copied byte by byte all of it is written, so a test that has something copied calls `small_copies()` and posts something of 35 MB. Files in a finished collection (`shelve`, `mess`) are 200 KB long.
 - What the news servers send is as small as what is in it, about 250 KB for a film in 34 articles, and ten more to repair it with, while the NZB and the sites say what the post claims. So what arrives that way is small as well, and a development build takes it all the same, because it says who made it. A post that is `whole` is as large as it says, in articles of 700 KB. With a `box` it lies in archives and has something to repair it with, and all of it is held in memory for that, so sixty megabytes are enough.
-- The news servers send as fast as Python can: 300 MB a second over four plain connections, on a fast desktop processor. That is enough not to be what a test waits for, and too little to measure an engine with.
+- The news servers are intended for functional testing. Use the dedicated server in `server/extensions/usenet/weigh/` for throughput measurements.
 - TVmaze finds and does not find what the real one was seen to on 26 December 2026 (its page says only that it forgives typos): every word has to be in one name, a lone hyphen finds nothing, and so do initials with spaces between them. How it orders what it finds is a guess.
 - Every poster size is the same picture. There are no backdrops.
 - Of two films with one name and no year, Plex and Jellyfin take none here. A real one takes the better known.
@@ -178,6 +178,6 @@ An extension's own tests, in Blood, start a mock server for themselves with [`se
 
 `./dev test blood "a noisy server"` runs the eight default examples independently. To replay a Usenet seed across the disk, restart and noisy server scenarios, run `./dev slot blood test server/extensions/usenet --tag sweep --seed 8`. Use `--seeds 8:40` for 40 consecutive seeds starting at 8.
 
-Changing the mock server? Its shapes are pinned in [`tests/mock/`](../tests/mock/), from each service's public documentation. Correct the test only when the documentation says so. A new title may want a poster: see [`tools/mock/posters/make.py`](../tools/mock/posters/make.py).
+Changing the mock server? Its shapes are pinned in [`tests/mock/`](../tests/mock/), from each service's public documentation. Correct the test only when the documentation says so. A new title may want a poster: see [`tools/mock/posters/make.ts`](../tools/mock/posters/make.ts).
 
-Archives as posts have them, RAR in volumes, 7z and zip, locked or not, come from [`tools/mock/archives.py`](../tools/mock/archives.py). A mock film of 8 GB in 200 volumes takes no room there. What it writes was opened with the real programs, and `server/shared/unpack` is tested with it.
+Archives as posts have them, RAR in volumes, 7z and zip, locked or not, come from [`tools/mock/archives.ts`](../tools/mock/archives.ts). A mock film of 8 GB in 200 volumes takes no room there. What it writes was opened with the real programs, and `server/shared/unpack` is tested with it.
