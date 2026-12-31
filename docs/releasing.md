@@ -31,7 +31,7 @@ Its schema has a number: 1, and one more for each step in `STEPS` in [`upgrade.b
 
 `./dev freeze` fills a database with a small household and writes it down as SQL. The tests upgrade each of those files to the schema of today, compare the result with a new database, and look whether anything was lost. `./dev check` refuses a file that is not as it was at the tag it came with, and `release.yml` refuses a tag without the file of its version.
 
-Updating itself is tested with an invented next release, which [`tools/next_release.py`](../tools/next_release.py) builds: `./dev e2e -k updates_installed`.
+Updating itself is tested with an invented next release, which [`tools/next_release.ts`](../tools/next_release.ts) builds: `./dev e2e -k updates_installed`.
 
 ## What the archives are
 
@@ -55,14 +55,14 @@ To switch it on, once, on your own machine and with openssl 3 (the one that macO
 
 ```sh
 openssl genpkey -algorithm ed25519 -aes-256-cbc -out arrtery-release.key     # asks for a new password
-tools/signature.py public arrtery-release.key                                # goes into RELEASE_KEY
+node tools/signature.ts public arrtery-release.key                                # goes into RELEASE_KEY
 ```
 
 Keep the file and its password in two places, and neither here nor in the secrets of GitHub. Then for each draft, before it is published:
 
 ```sh
 gh release download v0.2.0 --pattern SHA256SUMS
-tools/signature.py sign arrtery-release.key SHA256SUMS
+node tools/signature.ts sign arrtery-release.key SHA256SUMS
 gh release upload v0.2.0 SHA256SUMS.sig
 ```
 

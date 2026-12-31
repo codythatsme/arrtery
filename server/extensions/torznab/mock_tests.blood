@@ -12,8 +12,8 @@ const WORD: str = "mock-torznab-key"
 test "Torznab keeps the rules of every source, whether a tracker has files or links, and with several behind one address" {
     for (site, kind) in [("1", torrents.FILE.clone()), ("2", torrents.MAGNET.clone()), ("all", torrents.FILE.clone())] {
         provide { std.sys.Host, native.C } {
-            let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
-            defer python.abort()
+            let (worker, base) = mock.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
+            defer worker.abort()
             provide { native.Curl(.OnlyThisMachine, "") } {
                 let kept = provide { mock.Rig(base, "torznab", "t=search", [WORD.clone()]), Torznab(mock_config(base, site)) } { trial.source()? }
                 provide { mock.Rig(base, "torznab", "t=search", [WORD.clone()]), Torznab(mock_config(base, site)) } {
@@ -30,8 +30,8 @@ test "Torznab keeps the rules of every source, whether a tracker has files or li
 }
 test "two trackers have the same film as two torrents, and each says whose it is" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
-        defer python.abort()
+        let (worker, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } { provide { Torznab(mock_config(base, "all")) } {
             let all = arrtery.Source.find(arrtery.Query { want: .Film, names: ["Copperwing"], year: .Some(2025) }, "")?.offers.filter({ o => o.title.contains("720p") })
             assert all.len() == 2 && all.all({ o => o.copies is .Some(n) && n > 3 })

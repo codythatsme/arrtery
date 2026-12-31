@@ -31,6 +31,8 @@ pub shareable service TestEnv {
     fn over(name: str) -> Option<std.sys.Exit>
     /// Ends it and all that it started, at once.
     fn end(name: str)
+    /// Keeps this port for the test, even while its server is stopped.
+    fn reserve_port(port: u16) -> bool
     /// A line to a port of this machine, by its number, or 0.
     fn dial(port: u16) -> u64
     /// A place where somebody may call: its number and its port.
@@ -64,6 +66,7 @@ pub layer TestEnv.Bare: TestEnv needs { std.sys.Process, std.sys.Fs, std.sys.Net
     fn begin(name: str, cmd: std.sys.Command, log: str) -> u32 { begin_child(state, name, cmd, log) }
     fn over(name: str) -> Option<std.sys.Exit> { child_over(state, name) }
     fn end(name: str) { end_child(state, name) }
+    fn reserve_port(port: u16) -> bool { reserve_for_test(state, port) }
     fn dial(port: u16) -> u64 { dial_port(state, port) }
     fn listen() -> (u64, u16) { listen_somewhere(state) }
     fn accept(place: u64) -> u64 { accept_there(state, place) }
@@ -135,6 +138,18 @@ fn notes_under(mut s: State, start: str) -> Vec<(str, str)> {
 }
 
 // ---- lines to somebody on this machine
+
+/// The tests claim the number on UDP so that arrtery can still bind it on TCP.
+/// Take the claim before probing TCP, or even the probe can race another test's restart.
+fn reserve_for_test(state: std.sync.Mutex<State>, port: u16) -> bool needs { std.sys.Net } {
+    let addr: std.sys.SocketAddr = .V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }
+    let claim = std.sys.Net.socket(.V4, .Datagram) catch { _ => return false }
+    std.sys.Net.bind(claim, addr) catch { _ => { std.sys.Net.close_quiet(move claim); return false } }
+    let probe = std.sys.Net.listen(addr, std.sys.ListenOptions {}) catch { _ => { std.sys.Net.close_quiet(move claim); return false } }
+    std.sys.Net.close_quiet(move probe)
+    let _ = keep_line(state, move claim)
+    true
+}
 
 fn dial_port(state: std.sync.Mutex<State>, port: u16) -> u64 needs { std.sys.Net } {
     let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .Some(std.os.Timespec { sec: 10, nsec: 0 })) catch { _ => return 0 }

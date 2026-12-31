@@ -4,12 +4,13 @@ namespace tests
 
 /// Two small files, in blocks of 200 bytes, as they were once given to a well known program too.
 const TIDE: str = r#"
-from mock import par2
-def steps(n, by): return bytes((i * i * by + i * 7) & 255 for i in range(n))
-files = [("Tide.bin", steps(1003, 31)), ("Tide é.nfo", steps(130, 5))]
-for name, data in par2.create(files, "Tide", 200, RECOVERY).items():
-    open(sys.argv[1] + "/" + name, "wb").write(data)
-    print(name)
+import * as par2 from './par2.ts'
+const steps=(n,by)=>Buffer.from(Array.from({length:n},(_,i)=>i*i*by+i*7))
+const files=[['Tide.bin',steps(1003,31)],['Tide é.nfo',steps(130,5)]]
+for(const [name,data] of Object.entries(par2.create(files,{base:'Tide',block:200,recovery:RECOVERY}))){
+    fs.writeFileSync(folder+'/'+name,data)
+    console.log(name)
+}
 "#
 /// Has a set written into the test's folder. Answers its names in their order. `recovery`: how many blocks, and more.
 fn tide_posted(recovery: str) -> Vec<str> needs { Effects } { mock_inside(TIDE.replace("RECOVERY", recovery)).trim().lines() }
@@ -63,7 +64,7 @@ test "every packet of a mending set is the one that a well known program writes"
 } }
 
 test "mending volumes are named by the blocks in them, and each says everything again" { provide { TestEnv.Set } {
-    let names = tide_posted("6, first=9")
+    let names = tide_posted("6, first:9")
     assert listed(names) == listed(["Tide.par2", "Tide.vol009+01.par2", "Tide.vol010+02.par2", "Tide.vol012+03.par2"])
     let exponents: Vec<u32> = []
     for name in names {
@@ -89,11 +90,10 @@ fn field_product(a: u32, b: u32) -> u32 {
 }
 test "a mending block is the sum of all blocks in the field of the specification" { provide { TestEnv.Set } {
     let said = json(mock_inside(r#"
-import json
-from mock import par2
-blocks = [bytes((i * i * by + i * 7) & 255 for i in range(8)) for by in (3, 5, 11)]
-print(json.dumps({"constants": [par2._powers[c] for c in par2.constants(11)], "blocks": [list(b) for b in blocks],
-                  "sums": [{"exponent": e, "is": list(par2.recovery_block(blocks, e))} for e in (0, 1, 2, 70)]}))
+import * as par2 from './par2.ts'
+const blocks=[3,5,11].map(by=>Buffer.from(Array.from({length:8},(_,i)=>i*i*by+i*7)))
+console.log(JSON.stringify({constants:Array.from(par2.constants(11),c=>par2.powers[c]),blocks:blocks.map(b=>[...b]),
+    sums:[0,1,2,70].map(e=>({exponent:e,is:[...par2.recovery_block(blocks,e)]}))}))
 "#))
     // The specification lists them: the powers of two whose exponent has nothing in common with 65535.
     assert said.at("constants").whole() == json("[2, 4, 16, 128, 256, 2048, 8192, 16384, 4107, 32856, 17132]").whole()
