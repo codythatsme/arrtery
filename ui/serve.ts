@@ -557,8 +557,10 @@ export class Handler {
         effects.push({ kind: 'close_imports', said: 'Finishing setup permanently closes imports.' })
       }
       if (op === 'POST setup/import') {
+        let hasSites = false
         for (const choice of data.choices) {
           const app = choice.ticket
+          if (app === 'prowlarr' && choice.links.length) hasSites = true
           const titles = w.imports[app].titles.filter((t) => t.root === choice.root)
           effects.push({
             kind: 'import',
@@ -579,6 +581,12 @@ export class Handler {
             held: titles
               .filter((t) => choice.quality && t.warnings && !contains(choice.relaxed, t.id))
               .map((t) => t.id),
+          })
+        }
+        if (hasSites) {
+          effects.push({
+            kind: 'search_quota',
+            said: 'Arrtery contacts the selected search sites directly and shares account quota with Prowlarr.',
           })
         }
         deferred.push('Check credentials, folder conflicts and local edits when applying. Dry run stays on.')
