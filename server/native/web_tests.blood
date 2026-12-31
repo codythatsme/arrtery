@@ -70,26 +70,28 @@ test "tracked writes start fresh and tracked reads share a connection" {
         let sent = false
         let read = arrtery.WebRequest { changes: false, ..get(at.plain, "echo") }
         for _ in 0..2 {
+            sent = false
             assert seen(send_tracked(.OnlyThisMachine, "", read, mut sent)?)?.visits == 1
             assert sent
         }
+        sent = false
         let write = arrtery.WebRequest { method: "POST", changes: true, ..get(at.plain, "echo") }
         assert seen(send_tracked(.OnlyThisMachine, "", write, mut sent)?)?.visits == 2
         assert sent
     }
 }
 
-test "a lost reply to a write is distinct from a connection that never opened" {
+test "a lost reply is distinct from a connection that never opened" {
     provide { std.sys.Host, C } {
         let (site, at) = open_site()?
         defer site.abort()
-        for method in ["POST", "DELETE"] {
+        for method in ["POST", "DELETE", "GET"] {
             let sent = false
             let body = if method == "POST" { std.bytes.of_str("a change") } else { [] }
-            let write = arrtery.WebRequest { method: method.clone(), changes: true, body, ..get(at.plain, "nothing") }
-            assert (try send_tracked(.OnlyThisMachine, "", write, mut sent)) is .Err(_)
+            let ask = arrtery.WebRequest { method: method.clone(), changes: method != "GET", body, ..get(at.plain, "nothing") }
+            assert (try send_tracked(.OnlyThisMachine, "", ask, mut sent)) is .Err(_)
             assert sent
-            let shut = arrtery.WebRequest { url: "http://127.0.0.1:${at.shut}/", ..write }
+            let shut = arrtery.WebRequest { url: "http://127.0.0.1:${at.shut}/", ..ask }
             assert (try send_tracked(.OnlyThisMachine, "", shut, mut sent)) is .Err(_)
             assert !sent
         }

@@ -383,7 +383,7 @@ typedef struct {
     uint8_t *body;
     size_t lines_len, size;
     int64_t until;
-    int with_body, stranger, ask_who, hop, redirects, fresh;
+    int with_body, stranger, ask_who, hop, redirects, tracked, fresh;
     origin at;
     /* What runs now, or 0. */
     handles on;
@@ -414,10 +414,10 @@ static void finish(request *r) {
     r->on = (handles){ 0 };
 }
 
-/* A peer can close immediately after receiving a change. Record the first
-   outgoing HTTP bytes while the transfer is live, including bodyless writes.
+/* The final request size can be zero even after a reply. Record outgoing
+   HTTP bytes as they leave, including when the peer drops the connection.
    Never log or keep the contents (which can include credentials). */
-static int track_write(CURL *curl, curl_infotype type, char *bytes, size_t n, void *user) {
+static int track_request(CURL *curl, curl_infotype type, char *bytes, size_t n, void *user) {
     (void)curl, (void)bytes;
     if (n && (type == CURLINFO_HEADER_OUT || type == CURLINFO_DATA_OUT)) ((call *)user)->sent = 1;
     return 0;
@@ -471,8 +471,8 @@ static void begin_hop(request *r) {
        A caller can also require a fresh connection to avoid libcurl replaying
        a write when the previous socket closes before the answer arrives. */
     if (c->outsider || r->fresh) SET(CURLOPT_FRESH_CONNECT, 1L);
-    if (r->fresh && !rc) {
-        rc = SET(CURLOPT_DEBUGFUNCTION, track_write);
+    if (r->tracked && !rc) {
+        rc = SET(CURLOPT_DEBUGFUNCTION, track_request);
         if (!rc) rc = SET(CURLOPT_DEBUGDATA, c);
         if (!rc) rc = SET(CURLOPT_VERBOSE, 1L);
     }
@@ -505,7 +505,6 @@ static void end_hop(request *r, CURLcode rc) {
     call *c = &r->of;
     CURL *curl = r->on.easy;
     char *to = 0;
-    if (!c->sent) curl_easy_getinfo(curl, CURLINFO_REQUEST_SIZE, &c->sent);
     c->code = rc;
     c->why = nwb_why_not(curl, rc, c);
     c->status = 0;
@@ -562,12 +561,13 @@ void nwb_free(uint64_t h) {
 /* Begins a request, to go on with until it is over, then to ask about and to free. 0 when memory ran out. */
 uint64_t nwb_begin(const char *method, const char *url, const uint8_t *lines, size_t lines_len, const uint8_t *body,
                    size_t size, int64_t wait_ms, uint64_t most, int32_t here_only, const char *trust, const char *pin,
-                   int32_t ask_who, int32_t redirects, int32_t fresh) {
+                   int32_t ask_who, int32_t redirects, int32_t tracked, int32_t fresh) {
     nwb_start_once();
     request *r = calloc(1, sizeof *r);
     if (!r) return 0;
     call *c = &r->of;
     r->redirects = redirects;
+    r->tracked = tracked;
     r->fresh = fresh;
     c->here_only = here_only;
     c->head.most = HEAD_MOST;
