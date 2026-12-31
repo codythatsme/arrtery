@@ -56,10 +56,16 @@ function Shell({ state, children, logout }: { state: ServerState; children: Reac
         Browse: [
           { to: '/', label: 'Overview', icon: 'overview' },
           { to: '/library', label: 'Library', icon: 'library' },
+          ...(state.music ? [{ to: '/music', label: 'Music', icon: 'music' } as const] : []),
           { to: '/watching', label: 'Watch history', icon: 'watching' },
         ],
         Manage: [
-          { to: '/activity', label: 'Activity', icon: 'activity', count: downloads.data?.now.length },
+          {
+            to: '/activity',
+            label: 'Activity',
+            icon: 'activity',
+            count: downloads.data && downloads.data.now.length + downloads.data.music.length,
+          },
           { to: '/requests', label: 'Requests', icon: 'requests', count: requests.data?.requests.length },
           {
             to: '/questions',

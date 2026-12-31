@@ -28,6 +28,7 @@ import { duration, resolution } from '../format'
 import { date, bytes, TitleLink, TitleRow, SearchTitles } from '../features/media'
 import { UnitsPicker } from '../features/choices'
 import { names } from '../features/units'
+import { MusicProgress } from '../features/music-artist'
 import { Timeline } from '../features/timeline'
 import { activityTarget, type ActivityTarget } from '../features/activity-filter'
 
@@ -63,10 +64,18 @@ function Queue() {
     <Data query={query}>
       {(d) => (
         <Stack gap="xl">
-          {d.now.length ? (
-            d.now.map((x) => <Transfer key={x.id} x={x} />)
-          ) : (
-            <Empty title="No active downloads" />
+          {!d.now.length && !d.music.length && <Empty title="No active downloads" />}
+          {d.now.map((x) => (
+            <Transfer key={x.id} x={x} />
+          ))}
+          {d.music.length > 0 && (
+            <Section title="Music downloads" actions={<Link to="/music">Music</Link>}>
+              {d.music.map((job) => (
+                <Panel key={job.id}>
+                  <MusicProgress job={job} />
+                </Panel>
+              ))}
+            </Section>
           )}
           {!!d.next.length && (
             <Section title="Waiting">
