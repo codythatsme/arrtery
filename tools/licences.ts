@@ -61,6 +61,7 @@ export function text() {
     ['AWS-LC', read('server/native/digest/vendor/LICENSE.aws-lc') + '\n\n' + read('server/native/digest/vendor/NOTICE.aws-lc')],
     ['Argon2', read('server/native/digest/vendor/LICENSE.argon2')],
     ['BLAKE2sp', read('server/native/digest/vendor/LICENSE.blake2')],
+    ['MiniZip', read('server/native/digest/vendor/LICENSE.zlib')],
     ['Inter, the typeface of the app', read('ui/node_modules/@fontsource-variable/inter/LICENSE')],
     ...gathered(packages()).map(([body, names]) => ['In the app: ' + names.join('\n            '), body]),
   ]
