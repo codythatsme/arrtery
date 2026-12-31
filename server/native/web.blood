@@ -58,11 +58,13 @@ priv fn transfer(reach: Reach, trust: str, ask: arrtery.WebRequest, fresh: bool,
     let call = begin_web(reach,trust,ask,3_600_000,fresh)?
     defer C.web_free(call)
     let pause: u64 = 1
-    while C.web_step(call).to_i64() == NOT_YET {
+    loop {
+        let step = C.web_step(call).to_i64()
+        sent = C.web_sent(call) != 0
+        if step != NOT_YET { break }
         if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
         wait_for_web(call, mut pause, LONGEST_WAIT)?
     }
-    sent = C.web_sent(call) != 0
     web_result(call,ask)?
 }
 

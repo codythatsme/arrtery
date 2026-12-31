@@ -79,6 +79,23 @@ test "tracked writes start fresh and tracked reads share a connection" {
     }
 }
 
+test "a lost reply to a write is distinct from a connection that never opened" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        for method in ["POST", "DELETE"] {
+            let sent = false
+            let body = if method == "POST" { std.bytes.of_str("a change") } else { [] }
+            let write = arrtery.WebRequest { method: method.clone(), changes: true, body, ..get(at.plain, "nothing") }
+            assert (try send_tracked(.OnlyThisMachine, "", write, mut sent)) is .Err(_)
+            assert sent
+            let shut = arrtery.WebRequest { url: "http://127.0.0.1:${at.shut}/", ..write }
+            assert (try send_tracked(.OnlyThisMachine, "", shut, mut sent)) is .Err(_)
+            assert !sent
+        }
+    }
+}
+
 test "every status is an answer" {
     provide { std.sys.Host, C } {
         let (site, at) = open_site()?
