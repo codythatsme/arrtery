@@ -582,6 +582,77 @@ async function sheets({ page, context, goto, loc, button, shoot }) {
   await dialog.waitFor({ state: 'hidden' })
 }
 
+async function titleSearch({ page, goto, loc, see, button, section, shoot }) {
+  await goto('library')
+  await page.keyboard.press('Control+k')
+  const dialog = loc('dialog', 'Search')
+  const input = dialog.getByRole('searchbox')
+  await dialog.getByText('Recently added').waitFor()
+  const fieldTop = (await input.boundingBox()).y
+  await input.fill('moth')
+  const local = loc('link', /Moth Season.*Film.*2026.*Wanted/, dialog)
+  const external = loc('link', /Moth Department.*TV show.*2025.*Add/, dialog)
+  await external.waitFor()
+  await local.waitFor()
+  assert.equal(await dialog.getByRole('link', { name: /Moth Season/ }).count(), 1)
+  assert.equal((await input.boundingBox()).y, fieldTop)
+  await page.keyboard.press('ArrowDown')
+  await local.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowDown')
+  await external.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowUp')
+  await local.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowUp')
+  await input.and(page.locator(':focus')).waitFor()
+
+  await page.setViewportSize({ width: 320, height: 568 })
+  await input.fill('letters')
+  await loc('link', /The Unreasonably Long/, dialog).waitFor()
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await shoot('phone-long-titles')
+
+  // A library error must not turn into a false empty state when the catalogue answers first.
+  await page.route('**/api/titles?words=zzz', (route) => route.abort(), { times: 1 })
+  await input.fill('zzz')
+  await dialog.getByText(/Library search failed/).waitFor()
+  assert.equal(await dialog.getByText('No matches', { exact: true }).count(), 0)
+  await button('Try again', dialog)
+  await dialog.getByText('No matches', { exact: true }).last().waitFor()
+  await page.keyboard.press('Escape')
+
+  // A failed poll keeps the previous reply in the cache. Stop announcing that search as in progress.
+  await goto('add')
+  let polls = 0
+  await page.route(
+    '**/api/find?words=Salt',
+    (route) =>
+      ++polls === 1 ? route.fulfill({ json: { looking: true, found: [], problem: null } }) : route.abort(),
+    { times: 2 },
+  )
+  const add = loc('searchbox', 'Search films and shows')
+  await add.fill('Salt')
+  await see('Searching catalogues…')
+  await see(/Catalogue search failed/)
+  assert.equal(await page.getByText('Searching catalogues…').count(), 0)
+  await button('Try again')
+  await loc('link', /Salt and Satellites/).waitFor()
+  await add.fill('鯨'.repeat(67))
+  await see('Shorten the title to search catalogues.')
+  assert.equal(await add.getAttribute('aria-invalid'), 'true')
+  assert.equal(await loc('link', /Salt and Satellites/).count(), 0)
+
+  await goto('activity?view=untracked')
+  await page.route('**/api/find?*', (route) => route.abort())
+  await button('Match manually', section(/Low.Tide.Radio/))
+  const match = loc('dialog', 'Match download')
+  await match.getByText(/Catalogue search failed/).waitFor()
+  await button(/Low Tide Radio.*Select/, match)
+  await loc('button', 'Import episodes', match).waitFor()
+  await button('Change title', match)
+  await match.getByRole('searchbox').and(page.locator(':focus')).waitFor()
+  assert.equal(await loc('button', 'Import episodes', match).count(), 0)
+}
+
 async function navigation({ page, goto, loc, see, button }) {
   const focused = (target) => target.and(page.locator(':focus')).waitFor()
   const main = page.getByRole('main')
@@ -1612,6 +1683,7 @@ async function basic({ loc }) {
 const examplesOnly = {
   examples,
   navigation,
+  titleSearch,
   tags,
   introduction,
   setup,
@@ -1635,6 +1707,7 @@ try {
       : [
           'examples',
           'navigation',
+          'titleSearch',
           'tags',
           'introduction',
           'setup',

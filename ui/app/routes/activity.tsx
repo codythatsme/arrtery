@@ -2,7 +2,7 @@ import { ReviewButton } from '../features/reviews'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useRead, useWrite, useAction, sendWith } from '../api/client'
-import type { UntrackedDownload, Download, Found } from '../api/schema'
+import type { UntrackedDownload, Download } from '../api/schema'
 import {
   Link,
   Page,
@@ -25,7 +25,9 @@ import {
   ErrorNote,
 } from '../design'
 import { duration, resolution } from '../format'
-import { date, bytes, TitleLink, TitleRow, SearchTitles } from '../features/media'
+import { date, bytes, TitleLink, TitleRow } from '../features/media'
+import { SearchTitles } from '../features/search'
+import type { SearchHit } from '../features/search-results'
 import { UnitsPicker } from '../features/choices'
 import { names } from '../features/units'
 import { Timeline } from '../features/timeline'
@@ -178,7 +180,7 @@ function Untracked() {
   )
 }
 function UntrackedItem({ x }: { x: UntrackedDownload }) {
-  const [found, set] = useState<Found | null>(null)
+  const [found, set] = useState<SearchHit | null>(null)
   const title = useRead('titles/:id', { id: found?.id ?? 0 }, !!found?.id)
   const save = useWrite('POST untracked-downloads/:id', { id: x.id })
   return (
@@ -191,15 +193,24 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
         {x.title && <TitleLink item={x.title} />}
         <Row>
           {x.can_file && <Button onClick={() => save.mutate({ do: 'file' })}>Import file</Button>}
-          <Modal title="Match download" trigger={<Button>Match manually</Button>}>
-            <SearchTitles initial={x.guess ?? x.title?.title} choose={set} />
-            {found && !found.id && <Notice>Add this title to the library first.</Notice>}
-            {found?.id && (
-              <Data query={title}>
-                {(t) => (
-                  <Row>
-                    <Text strong>{t.title}</Text>
-                    {t.unit ? (
+          <Modal
+            title="Match download"
+            trigger={<Button>Match manually</Button>}
+            onOpenChange={(open) => {
+              if (open) set(null)
+            }}
+          >
+            {found?.id ? (
+              <Stack>
+                <Row spread>
+                  <Text strong>{found.title}</Text>
+                  <Button autoFocus size="sm" onClick={() => set(null)}>
+                    Change title
+                  </Button>
+                </Row>
+                <Data query={title}>
+                  {(t) =>
+                    t.unit ? (
                       <Button onClick={() => save.mutate({ do: 'file', units: [t.unit!.id] })}>
                         Import film
                       </Button>
@@ -211,10 +222,12 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
                         items={names(t)}
                         onSave={(units) => save.mutateAsync({ do: 'file', units })}
                       />
-                    )}
-                  </Row>
-                )}
-              </Data>
+                    )
+                  }
+                </Data>
+              </Stack>
+            ) : (
+              <SearchTitles mode="import" initial={x.guess ?? x.title?.title} select={set} />
             )}
             <ErrorNote error={save.error} />
           </Modal>

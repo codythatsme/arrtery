@@ -6,7 +6,7 @@ import { Data, DesignProvider, Loading, ErrorNote, Field, Form, Notice, Panel, S
 import { Frame, Welcome } from '../design/layout'
 import { useRead, useWrite, useEvents } from '../api/client'
 import type { ServerState } from '../api/schema'
-import { SearchTitles } from './media'
+import { SearchTitles } from './search'
 import { Appearance } from './appearance'
 import { clearImports } from './import-storage'
 
@@ -51,7 +51,7 @@ function Shell({ state, children, logout }: { state: ServerState; children: Reac
       owner={owner.data?.name ?? 'Account'}
       version={state.version}
       logout={logout}
-      search={<SearchTitles />}
+      search={<SearchTitles mode="search" />}
       groups={{
         Browse: [
           { to: '/', label: 'Overview', icon: 'overview' },

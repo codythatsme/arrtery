@@ -185,8 +185,13 @@ export function useLatestActivity(params: Params<'history'>) {
     gcTime: 60000,
   })
 }
-export function usePages<K extends 'titles' | 'news' | 'plays' | 'blocklist'>(key: K, params?: Params<K>) {
+export function usePages<K extends 'titles' | 'news' | 'plays' | 'blocklist'>(
+  key: K,
+  params?: Params<K>,
+  enabled = true,
+) {
   return useInfiniteQuery({
+    enabled,
     queryKey: [key, params, 'pages'],
     queryFn: ({ signal, pageParam }) => get(key, { ...params, after: pageParam }, signal),
     initialPageParam: null as string | null,
@@ -351,6 +356,7 @@ export function useEvents(signedIn: boolean) {
         const [resource, id] = topic.split(':')
         const keys: Record<string, Read[]> = {
           title: ['titles/:id'],
+          titles: ['titles', 'find', 'find/:kind/:key'],
           tags: ['tags', 'titles', 'titles/:id'],
           subtitles: ['units/:id/subtitles'],
           offers: ['units/:id/offers'],
