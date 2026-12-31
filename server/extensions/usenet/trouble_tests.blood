@@ -22,10 +22,12 @@ layer Odd(refuses: str, huge: u64): arrtery.Workspace needs { arrtery.Workspace 
     fn room(shelf: arrtery.WorkArea) -> arrtery.DiskSpace fails { arrtery.Problem } { arrtery.Workspace.room(shelf)? }
 }
 /// Somebody lets go of this download while it is written down.
-layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Workspace needs { arrtery.Workspace } {
+layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Workspace needs { arrtery.Workspace, std.sys.Clock } {
     fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } { arrtery.Workspace.open(at, bytes)? }
     fn size(s: arrtery.OpenFile) -> u64 fails { arrtery.Problem } { arrtery.Workspace.size(s)? }
     fn rename(from: arrtery.WorkPath, to: arrtery.WorkPath) -> () fails { arrtery.Problem } {
+        // The metadata write was dropped while settling. It must never be published.
+        assert to.shelf == .Work
         board.with { mut b => {
             let _ = b.let_go(id)
             // Whoever asks again cannot reuse this drawer until the old write and its cleanup finish.
@@ -37,13 +39,17 @@ layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Workspace needs 
     fn write(s: arrtery.OpenFile, at: u64, bytes: [u8]) -> () fails { arrtery.Problem } { arrtery.Workspace.write(s, at, bytes)? }
     fn read(s: arrtery.OpenFile, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Problem } { arrtery.Workspace.read(s, at, n, mut into)? }
     fn cut(s: arrtery.OpenFile, bytes: u64) -> () fails { arrtery.Problem } { arrtery.Workspace.cut(s, bytes)? }
-    fn settle(s: arrtery.OpenFile) -> () fails { arrtery.Problem } { arrtery.Workspace.settle(s)? }
+    fn settle(s: arrtery.OpenFile) -> () fails { arrtery.Problem } {
+        arrtery.Workspace.settle(s)?
+        drop("c1", board, id)?
+        assert board.with({ mut b => !b.comes(key_for(id)) })
+    }
     fn close(s: arrtery.OpenFile) -> () { arrtery.Workspace.close(s) }
     fn list(at: arrtery.WorkPath) -> Vec<arrtery.DirEntry> fails { arrtery.Problem } { arrtery.Workspace.list(at)? }
     fn remove(at: arrtery.WorkPath) -> () fails { arrtery.Problem } { arrtery.Workspace.remove(at)? }
     fn room(shelf: arrtery.WorkArea) -> arrtery.DiskSpace fails { arrtery.Problem } { arrtery.Workspace.room(shelf)? }
 }
-fn write_down_while_let_go(board: std.sync.Mutex<Board>, id: str) needs { arrtery.Workspace } fails { arrtery.Problem } { provide { Impatient(board, id) } { write_down("c1", board, 1, "watch")? } }
+fn write_down_while_let_go(board: std.sync.Mutex<Board>, id: str) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } { provide { Impatient(board, id) } { write_down("c1", board, 1, "watch")? } }
 
 /// What the rooms and disks do meanwhile, in another task.
 @derive(Copy) enum Mishap { Quota, Full }

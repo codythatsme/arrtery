@@ -29,7 +29,7 @@ To exercise the running local Worker as well, run `cd www && node test.ts http:/
 
 ## Publish
 
-[Publish arrtery.app](../.github/workflows/www.yml) runs the website check on every pull request to `main`. A pull request never receives publishing credentials. A push to `main` that changes the site, shared artwork, build tools or this workflow builds and tests the site again. The same workflow can be started by hand from `main` to republish it.
+[Publish arrtery.app](../.github/workflows/www.yml) runs `./dev www ci` on pull requests to `main`. It checks types, builds the production site, verifies the benchmark kit and sitemap, and rehearses publishing offline. A pull request never receives publishing credentials. A push to `main` that changes the site, shared artwork, build tools or this workflow also runs the Chromium tests before publishing. The same workflow can be started by hand from `main` to republish it.
 
 The build sets `ARRTERY_WWW_DOMAIN=arrtery.app` for the canonical URL, social card, robots file and sitemap. Leave it unset locally to omit the production URLs. Cloudflare serves the files and headers built by Blood Web, including a custom 404 page.
 

@@ -379,6 +379,28 @@ fn about_to_be_placed(body: Vec<u8>, tries: u64) -> Kept needs { arrtery.Workspa
     write_kept("c1", k)?
     k
 }
+test "a dropped order cannot come back on restart while a writer holds its drawer" {
+    provide { std.sys.Clock.Live } {
+        let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
+        let r = try { provide { arrtery.Workspace.Mock(disk) } {
+            let k = about_to_be_placed([], MOST_TRIES)?
+            let board = std.sync.Mutex.new(Board.of([]))
+            defer close_board(move board)
+            open_book("c1", board)?
+            write_down_while_let_go(board, k.id)?
+            // The sweep cannot touch the drawer until the writer leaves.
+            assert read_whole(drawer("c1", k.id).below(LIST))? is .Some(_)
+            let restarted = std.sync.Mutex.new(Board.of([]))
+            defer close_board(move restarted)
+            open_book("c1", restarted)?
+            assert restarted.with({ mut b => b.jobs.is_empty() })
+            scan("c1", restarted, key_for(k.id))
+            assert read_whole(drawer("c1", k.id).below(LIST))? is .None
+        } }
+        std.sync.Shared.release_mutex(move disk)
+        r?
+    }
+}
 test "a finished folder that nobody was told of goes with its order" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
@@ -401,6 +423,7 @@ test "a finished folder that nobody was told of goes with its order" {
                 } catch { arrtery.Problem { said, .. } => seen.push(said.clone()) }
                 std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
             } }
+            provide { Usenet(of_k1(), "/work") } { assert arrtery.Downloader.look()?.jobs.is_empty() }
         } } catch { arrtery.Problem { said, .. } => seen.push(said.clone()) }
         seen.push(std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") })
         std.sync.Shared.release_mutex(move room)
