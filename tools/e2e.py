@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Divide whole test files between two Blood stores, using recent test times."""
+"""Balance whole files across local Blood stores or GitHub runners."""
 import argparse
 import json
 import pathlib
 import re
 
 STORES = (".dev/blood-e2e", ".dev/blood-e2e-two")
+PLAN = pathlib.Path("out/shards.json")
+SHARDS = [f"e2e-{i}" for i in range(4)]
 
 
-def durations():
+def durations(paths):
     samples = {}
-    for group, store in enumerate(STORES):
-        path = pathlib.Path(store) / "test-runs/timings.json"
+    for group, path in enumerate(paths):
         try:
             history = json.loads(path.read_bytes())
             if history["schema_version"] != 1:
@@ -30,8 +31,8 @@ def durations():
     return {name: (group, ms) for name, (_, _, group, ms) in samples.items()}
 
 
-def divide(files, skip):
-    times = durations()
+def divide(files, skip, paths):
+    times = durations(paths)
     measured, size, home = {}, {}, {}
     for name in files:
         text = pathlib.Path(name).read_text()
@@ -47,20 +48,57 @@ def divide(files, skip):
     # Estimate new files by size on the same scale as the measured ones.
     scale = sum(measured.values()) / sum(size[f] for f in measured) if measured else 1
     weight = {f: measured.get(f, size[f] * scale) for f in files}
-    half = sum(weight.values()) / 2
-    totals = [0, 0]
+    share = sum(weight.values()) / len(paths)
+    totals = [0] * len(paths)
+    groups = [[] for _ in paths]
     for name in sorted(files, key=weight.get, reverse=True):
         # Blood starts the longest cases first, but only in a store that has already seen them.
-        group = 0 if totals[0] <= totals[1] else 1
-        if name in home and totals[home[name]] + weight[name] <= half:
+        group = totals.index(min(totals))
+        if name in home and totals[home[name]] + weight[name] <= share:
             group = home[name]
         totals[group] += weight[name]
-        print(group, name)
+        groups[group].append(name)
+    return groups
+
+
+def ci_files():
+    # The installation tests need the invented next release and run in their own job.
+    return sorted(str(f) for folder in ("tests/e2e", "tests/support")
+                  for f in pathlib.Path(folder).glob("*_tests.blood")
+                  if str(f) != "tests/e2e/updates_installed_tests.blood")
+
+
+def check(plan):
+    if set(plan) != set(SHARDS) or not all(plan.values()) or sorted(f for group in plan.values() for f in group) != ci_files():
+        raise SystemExit("Every end-to-end file must appear in exactly one nonempty shard")
+
+
+def plan_ci():
+    paths = [pathlib.Path(f"out/timings/{name}.json") for name in SHARDS]
+    plan = dict(zip(SHARDS, divide(ci_files(), ("release", "week", "freeze"), paths), strict=True))
+    check(plan)
+    PLAN.write_text(json.dumps(plan))
+    print(json.dumps(["browser", "updates", "release", *SHARDS]))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-tag", action="append", default=[])
-    parser.add_argument("files", nargs="+")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--shard", metavar="NAME")
+    parser.add_argument("files", nargs="*")
     args = parser.parse_args()
-    divide(args.files, args.skip_tag)
+    if args.plan:
+        plan_ci()
+    elif args.shard:
+        plan = json.loads(PLAN.read_text())
+        check(plan)
+        print(*plan[args.shard], sep="\n")
+    elif args.files:
+        paths = [pathlib.Path(store) / "test-runs/timings.json" for store in STORES]
+        for group, files in enumerate(divide(args.files, args.skip_tag, paths)):
+            for name in files:
+                print(group, name)
+    else:
+        parser.error("Give the files to divide")
