@@ -25,6 +25,43 @@ priv fn schema_result(expression: str) -> str needs { Effects } {
 }
 priv fn release_problem() -> str needs { Effects } { schema_result("schemas.wrong(here,true).join(' ')") }
 
+priv fn macos_required() -> str needs { Effects } {
+    let cmd = program(["node", "${root()}/tools/macos.ts", "HEAD^"], [])
+    cmd.cwd = folder()
+    expect_success(cmd).trim()
+}
+
+test "moving a native file into docs still needs a Mac" { provide { TestEnv.Set } {
+    release_repo()
+    mkdir("${folder()}/server/native")
+    write_text("${folder()}/server/native/disk.blood", "disk")
+    release_tag("base")
+    mkdir("${folder()}/www")
+    write_text("${folder()}/www/site.css", "body {}")
+    release_tag("site")
+    assert macos_required() == "false"
+    mkdir("${folder()}/docs")
+    release_git(["mv", "server/native/disk.blood", "docs/example.md"])
+    release_tag("move")
+    assert macos_required() == "true"
+} }
+
+test "a platform or unknown input outweighs ordinary application changes" { provide { TestEnv.Set } {
+    release_repo()
+    release_tag("base")
+    mkdir("${folder()}/server/app")
+    write_text("${folder()}/server/app/activity.blood", "activity")
+    release_tag("activity")
+    assert macos_required() == "false"
+    for file in ["server/app/service.blood", "server/app/updating.blood", "server/app/small_buffers.blood", "server/app/new_darwin.blood", "server/core/package.blood", "www/dev.ts", "ui/app/new.input"] {
+        write_text("${folder()}/server/app/activity.blood", file)
+        mkdir(folder_of("${folder()}/$file"))
+        write_text("${folder()}/$file", file)
+        release_tag(file)
+        if macos_required() != "true" { wrong("CI did not request a Mac for $file") }
+    }
+} }
+
 test "a release needs its database, including after another step" { provide { TestEnv.Set } {
     release_repo()
     assert schema_result("schemas.wrong(here)") == "[]"
