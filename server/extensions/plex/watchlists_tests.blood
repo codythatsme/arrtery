@@ -1,14 +1,14 @@
 namespace plex
 
-const ME: str = "{\"id\": 7, \"uuid\": \"u-robin\", \"username\": \"robin\"}"
-fn asked(url: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: url.clone(), sends: [arrtery.Pair { key: "X-Plex-Token", value: "t0ken" }], answer: json(answer) } }
-fn posted(question: Question, answer: str) -> arrtery.Exchange {
+priv const ME: str = "{\"id\": 7, \"uuid\": \"u-robin\", \"username\": \"robin\"}"
+priv fn asked(url: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: url.clone(), sends: [arrtery.Pair { key: "X-Plex-Token", value: "t0ken" }], answer: json(answer) } }
+priv fn posted(question: Question, answer: str) -> arrtery.Exchange {
     arrtery.Exchange { method: "POST", url: COMMUNITY, sends: [arrtery.Pair { key: "X-Plex-Token", value: "t0ken" }, arrtery.Pair { key: "Content-Type", value: "application/json" }], body: .Some(std.bytes.of_str(std.json.encode(question))), answer: json(answer) }
 }
-fn whole(key: str, inside: str) -> arrtery.Exchange { asked("$DISCOVER/library/metadata/$key", "{\"MediaContainer\": {\"Metadata\": [{$inside}]}}") }
-fn own(inside: str) -> arrtery.Exchange { asked("$DISCOVER/library/sections/watchlist/all", "{\"MediaContainer\": {$inside}}") }
-fn watchlist_query(uuid: str, after: Option<str>) -> Question { Question { query: WATCHLIST_QUERY, variables: Variables { uuid: .Some(uuid.clone()), first: .Some(100), after: after.clone() } } }
-const ONE: str = "\"totalSize\": 1, \"Metadata\": [{\"ratingKey\": \"aa1\", \"type\": \"movie\", \"title\": \"Two Moons\", \"year\": 2022}]"
+priv fn whole(key: str, inside: str) -> arrtery.Exchange { asked("$DISCOVER/library/metadata/$key", "{\"MediaContainer\": {\"Metadata\": [{$inside}]}}") }
+priv fn own(inside: str) -> arrtery.Exchange { asked("$DISCOVER/library/sections/watchlist/all", "{\"MediaContainer\": {$inside}}") }
+priv fn watchlist_query(uuid: str, after: Option<str>) -> Question { Question { query: WATCHLIST_QUERY, variables: Variables { uuid: .Some(uuid.clone()), first: .Some(100), after: after.clone() } } }
+priv const ONE: str = "\"totalSize\": 1, \"Metadata\": [{\"ratingKey\": \"aa1\", \"type\": \"movie\", \"title\": \"Two Moons\", \"year\": 2022}]"
 
 test "what somebody and their friends would like, with the names others know it by" {
     let robin = arrtery.Person { id: "u-robin", name: "robin", own: true }
@@ -39,7 +39,7 @@ test "what somebody and their friends would like, with the names others know it 
     }
 }
 
-fn trouble(k: arrtery.PartConfig, all: Vec<arrtery.Exchange>) -> arrtery.Problem {
+priv fn trouble(k: arrtery.PartConfig, all: Vec<arrtery.Exchange>) -> arrtery.Problem {
     provide { arrtery.Web.Canned(all), Watchlists(k) } {
         match (try arrtery.Watchlist.items()) { .Ok(w) => problem(.Unclear, "${w.len()} items"), .Err(s) => s.clone() }
     }
@@ -119,7 +119,10 @@ test "friends have their turn one after the other, a new one at once, and after 
     r.begin()
     assert r.turn().contains(5)
     r.me = .Some(arrtery.Person { id: "me", name: "me" })
-    let kept = 0u64
-    while r.me is .Some(_) { r.begin(); kept += 1 }
+    let kept: u64 = 0
+    while r.me is .Some(_) {
+        r.begin()
+        kept += 1
+    }
     assert kept == 283 && r.friends is .None
 }

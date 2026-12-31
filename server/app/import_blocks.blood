@@ -2,21 +2,21 @@
 /// All choices refer to this one preview, never to an arbitrary release supplied by the browser.
 namespace app
 
-const BLOCK_LIMIT: u64 = 5_000
-@derive(std.Json) struct ImportBlock {
-    title: u64, release: str, way: str, site: str, reason: str, at: Option<u64>
+priv const BLOCK_LIMIT: u64 = 5_000
+@derive(std.Json) pub struct ImportBlock {
+    pub title: u64, pub release: str, pub way: str, pub site: str, pub reason: str, pub at: Option<u64>
 }
-struct BlockReview {
-    rows: Vec<ImportBlock> = []
-    duplicates: u64 = 0
-    skipped: Map<str, u64> = Map.new()
+priv struct BlockReview {
+    priv rows: Vec<ImportBlock> = []
+    priv duplicates: u64 = 0
+    priv skipped: std.BTreeMap<str, u64> = std.BTreeMap.new()
 }
-struct BlockIndex {
-    titles: Map<u64, u64> = Map.new()
-    episodes: Map<(u64, u64), (u64, u64)> = Map.new()
-    ambiguous: Set<u64> = Set.new()
+pub struct BlockIndex {
+    pub titles: Map<u64, u64> = Map.new()
+    pub episodes: Map<(u64, u64), (u64, u64)> = Map.new()
+    pub ambiguous: Set<u64> = Set.new()
 }
-fn BlockIndex.index_episodes(mut x: BlockIndex, series: u64, episodes: Vec<std.json.Value>) {
+pub fn BlockIndex.index_episodes(mut x: BlockIndex, series: u64, episodes: Vec<std.json.Value>) {
     for e in episodes {
         let id = field_n(e, "id")
         let key = (series, id)
@@ -26,8 +26,8 @@ fn BlockIndex.index_episodes(mut x: BlockIndex, series: u64, episodes: Vec<std.j
         if id > 0 { x.episodes.insert(key, n) }
     }
 }
-fn BlockIndex.index_titles(mut x: BlockIndex, data: Imported) {
-    let known: Map<str, u64> = Map.new()
+pub fn BlockIndex.index_titles(mut x: BlockIndex, data: Imported) {
+    let known: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for i in 0..data.preview.titles.len() {
         let id = data.preview.titles[i].id
         x.titles.insert(id, i)
@@ -43,7 +43,7 @@ fn BlockIndex.index_titles(mut x: BlockIndex, data: Imported) {
     }
 }
 
-fn BlockIndex.fits_episodes(x: BlockIndex, series: u64, v: std.json.Value, r: parse.Read) -> bool {
+pub fn BlockIndex.fits_episodes(x: BlockIndex, series: u64, v: std.json.Value, r: parse.Read) -> bool {
     let ids = v.get_view("episodeIds") ?? return false
     if !ids.is_array() || ids.len() == 0 || ids.len() > 500 { return false }
     let numbers: Set<(u64, u64)> = Set.new()
@@ -61,7 +61,7 @@ fn BlockIndex.fits_episodes(x: BlockIndex, series: u64, v: std.json.Value, r: pa
 }
 
 /// A free-form diagnostic may contain a download link, a local path or a credential.
-fn block_reason(message: str) -> str {
+priv fn block_reason(message: str) -> str {
     let text = std.text.lower(message)
     if text.contains("password") || text.contains("encrypted") { return "Password required" }
     if text.contains("manually") || text.contains("manual block") { return "Blocked manually" }
@@ -72,20 +72,20 @@ fn block_reason(message: str) -> str {
     if text.contains("fail") { return "Download failed" }
     "Reason unavailable"
 }
-fn block_time(date: str, now: u64) -> Option<u64> {
+priv fn block_time(date: str, now: u64) -> Option<u64> {
     if date.len() > 50 { return .None }
     let t = std.time.parse_rfc3339(date) ?? return .None
     if t.ns <= 0 { return .None }
     let at = (t.ns / 1_000_000_000).to_u64()
     if at > now { .None } else { .Some(at) }
 }
-fn block_label(v: std.json.Value, field: str, key: str) -> str {
+priv fn block_label(v: std.json.Value, field: str, key: str) -> str {
     let s = v.get_view(field) ?? return ""
     let text = (s.as_str() ?? "").trim()
     if !key.is_empty() && text.contains(key) { return "" }
     core.release_label(text, "")
 }
-fn block_entry(v: std.json.Value, s: SourceApp, data: Imported, x: BlockIndex, now: u64) -> ImportBlock fails { ApiError } {
+priv fn block_entry(v: std.json.Value, s: SourceApp, data: Imported, x: BlockIndex, now: u64) -> ImportBlock fails { ApiError } {
     let show = s.app == "sonarr"
     let title = field_n(v, if show { "seriesId" } else { "movieId" })
     let missing = bad("title", "Missing or conflicting library title")
@@ -120,15 +120,15 @@ fn block_entry(v: std.json.Value, s: SourceApp, data: Imported, x: BlockIndex, n
 }
 
 /// A changing, partial or repeated page invalidates only the blocklist. Keep compact, safe fields between pages.
-fn read_blocks(s: SourceApp, ticket: str, data: Imported, x: BlockIndex) -> BlockReview needs { arrtery.Web, Now, Imports } fails { ApiError } {
+priv fn read_blocks(s: SourceApp, ticket: str, data: Imported, x: BlockIndex) -> BlockReview needs { arrtery.Web, Now, Imports } fails { ApiError } {
     let out = BlockReview {}
     let entries: Set<u64> = Set.new()
     let seen: Map<(u64, str, str), u64> = Map.new()
-    let (total, size) = (0u64, 100u64)
+    let (total, size): (u64, u64) = (0, 100)
     let now = Now.seconds()
     let until = Now.running() + 120
     let changed = bad("blocklist", "The blocklist changed or a page was incomplete. Read the preview again.")
-    for page in 1u64..=100 {
+    for page in 1..=100 {
         if Now.running() >= until || !Imports.progress(ticket, "Reading blocked releases, page $page", Now.running()) { fail bad("blocklist", "Blocklist preview timed out. Try again.") }
         let response = s.get("blocklist?page=$page&pageSize=100&sortKey=id&sortDirection=ascending", 8_388_608) catch { _ => fail bad("blocklist", "Could not read the blocklist. Check access and read the preview again.") }
         let v = std.json.decode_bytes<std.json.Value>(response.body) catch { _ => fail changed }
@@ -167,7 +167,7 @@ fn read_blocks(s: SourceApp, ticket: str, data: Imported, x: BlockIndex) -> Bloc
     fail changed
 }
 
-fn ImportBlock.for_title(b: ImportBlock, app: str) -> store.ReleaseBlock {
+pub fn ImportBlock.for_title(b: ImportBlock, app: str) -> store.ReleaseBlock needs { core.ReleaseMarks, digest.C } {
     let kinds: Vec<str> = if b.way == "Usenet" { ["application/x-nzb"] } else { ["application/x-bittorrent", "x-scheme-handler/magnet"] }
     store.ReleaseBlock {
         post: b.release.clone(), kind: kinds[0].clone(), reason: b.reason.clone(), at: b.at, site: b.site.clone(),
@@ -175,7 +175,7 @@ fn ImportBlock.for_title(b: ImportBlock, app: str) -> store.ReleaseBlock {
     }
 }
 
-fn chosen_blocks(choice: ImportChoice, slot: ImportSlot) -> Vec<Vec<store.ReleaseBlock>> fails { ApiError } {
+priv fn chosen_blocks(choice: ImportChoice, slot: ImportSlot) -> Vec<Vec<store.ReleaseBlock>> needs { core.ReleaseMarks, digest.C } fails { ApiError } {
     let out: Vec<Vec<store.ReleaseBlock>> = []
     if choice.blocks.is_empty() { return out }
     let selected: Set<u64> = Set.new()

@@ -3,16 +3,16 @@
 namespace store
 
 /// Somebody, as every answer has them.
-@derive(Eq, Show, sql.Row) pub struct Somebody { id: u64, name: str }
+@derive(Eq, Show, sql.Row) pub struct Somebody { pub id: u64, pub name: str }
 /// What a person is called: the owner by the name they sign in with.
-fn called(r: str) -> sql.Query { sql"CASE ${sql.ident(r)}.owner WHEN 1 THEN coalesce((SELECT name FROM owner), ${sql.ident(r)}.name) ELSE ${sql.ident(r)}.name END" }
+priv fn called(r: str) -> sql.Query { sql"CASE ${sql.ident(r)}.owner WHEN 1 THEN coalesce((SELECT name FROM owner), ${sql.ident(r)}.name) ELSE ${sql.ident(r)}.name END" }
 
-@derive(sql.Row) struct KnownRow { id: u64, name: str, owner: bool, here: bool }
-@derive(sql.Row) struct NamedKey { requester: u64, name: str }
+@derive(sql.Row) priv struct KnownRow { priv id: u64, priv name: str, priv owner: bool, priv here: bool }
+@derive(sql.Row) priv struct NamedKey { priv requester: u64, priv name: str }
 
 /// Whom `connection` means. Somebody it never named before is one we know by another way, or somebody new.
 /// `asks`: people ask for things there.
-fn person_in(mut tx: native.Tx, connection: u64, who: arrtery.Person, asks: bool) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn person_in(mut tx: native.Tx, connection: u64, who: arrtery.Person, asks: bool) -> u64 needs { native.Db } fails { native.DbError } {
     if tx.first<NamedKey>(sql"SELECT requester, name FROM requester_key WHERE connection = $connection AND key = ${who.id}")? is .Some(k) {
         if k.name != who.name && who.name != "" {
             tx.run(sql"UPDATE requester_key SET name = ${who.name} WHERE connection = $connection AND key = ${who.id}")?
@@ -31,7 +31,7 @@ fn person_in(mut tx: native.Tx, connection: u64, who: arrtery.Person, asks: bool
 
 /// Everyone with a viewing or requesting identity can have history to join,
 /// including someone who is watching now and has no completed plays yet.
-@derive(sql.Row) pub struct HistoryPerson { id: u64, name: str, owner: bool }
+@derive(sql.Row) pub struct HistoryPerson { pub id: u64, pub name: str, pub owner: bool }
 pub fn history_person(id: u64) -> Option<HistoryPerson> needs { native.Db } fails { native.DbError } {
     native.first<HistoryPerson>(sql"SELECT r.id, ${called("r")} AS name, r.owner FROM requester r WHERE r.id = $id")?
 }
@@ -54,7 +54,7 @@ pub fn join_people(one: u64, other: u64) -> bool needs { native.Db } fails { nat
 }
 
 /// Somebody who can ask for things. `through`: the numbers of the connections they do it by, with commas between.
-@derive(Eq, Show, sql.Row) pub struct Asker { id: u64, name: str, trusted: bool, through: str, asked: u64 }
+@derive(Eq, Show, sql.Row) pub struct Asker { pub id: u64, pub name: str, pub trusted: bool, pub through: str, pub asked: u64 }
 /// Everybody who can ask by one of these connections, or did when there were others. Never the owner.
 pub fn askers_of(connections: Vec<u64>) -> Vec<Asker> needs { native.Db } fails { native.DbError } {
     let there = if connections.is_empty() { sql"0" } else { sql"k.connection IN ${sql.list(connections)}" }
@@ -73,7 +73,7 @@ pub fn trust(id: u64, yes: bool, now: u64) -> Option<Vec<u64>> needs { native.Db
 }
 
 /// Somebody who watched something.
-@derive(Eq, Show, sql.Row) pub struct Viewer { id: u64, name: str, plays: u64, minutes: u64, last: u64 }
+@derive(Eq, Show, sql.Row) pub struct Viewer { pub id: u64, pub name: str, pub plays: u64, pub minutes: u64, pub last: u64 }
 pub fn viewers() -> Vec<Viewer> needs { native.Db } fails { native.DbError } {
     native.rows<Viewer>(sql"SELECT r.id, ${called("r")} AS name, sum(p.plays) AS plays, sum(p.ms) / 60000 AS minutes, max(p.last) AS last
         FROM (SELECT server, person, count(*) AS plays, sum(${watched_for()}) AS ms, max(seen) AS last FROM play p GROUP BY server, person) p

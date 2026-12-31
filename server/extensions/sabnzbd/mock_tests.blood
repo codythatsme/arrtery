@@ -1,27 +1,27 @@
 /// What the rules do not ask: the many ways in which people set SABnzbd up. Against tools/mock, over the real libcurl.
 namespace sabnzbd
 
-fn with(config: arrtery.PartConfig, key: str, value: str) -> arrtery.PartConfig {
+priv fn with(config: arrtery.PartConfig, key: str, value: str) -> arrtery.PartConfig {
     let settings = config.settings.clone()
     settings.insert(key.clone(), value.clone())
     arrtery.PartConfig { settings, roots: config.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" }
 }
-fn download_of(base: str, id: str, sort: trial.Sort) -> arrtery.Download needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn download_of(base: str, id: str, sort: trial.Sort) -> arrtery.Download needs { arrtery.Web } fails { arrtery.Problem } {
     arrtery.Download { id: id.clone(), title: "Copperwing.2025.$id.1080p", payload: payload_of(base, sort, id) ?? fail problem(.Unclear, "no payload") }
 }
 /// Time passes until the job has come to its end.
-fn end_of_job(base: str, id: str) -> arrtery.State needs { arrtery.Downloader, arrtery.Web } fails { arrtery.Problem } {
+priv fn end_of_job(base: str, id: str) -> arrtery.State needs { arrtery.Downloader, arrtery.Web } fails { arrtery.Problem } {
     for _ in 0..40 {
         pull(base, "clock", TICK)
-        if arrtery.Downloader.look()?.jobs.find({ j => j.id == id }) is .Some(j) && (j.state is .Done | .Failed { .. }) { return j.state.clone() }
+        if arrtery.Downloader.look()?.jobs.find({ j => j.id == id }) is .Some(j) && (j.state is .Done | .Failed) { return j.state.clone() }
     }
     waits(.Unclear, "it never ended")
 }
 /// Where its files are, or the words for why nobody can say.
-fn handed(id: str) -> str needs { arrtery.Downloader } {
+priv fn handed(id: str) -> str needs { arrtery.Downloader } {
     try { std.text.show(arrtery.Downloader.files(id)?) } catch { arrtery.Problem { cause, said, .. } => "$cause: $said" }
 }
-fn mock_with(sab: str) -> str { "{\"seconds\": 6, $sab}" }
+priv fn mock_with(sab: str) -> str { "{\"seconds\": 6, $sab}" }
 
 test "from the first download to the last: a category is made, a container's folder is understood, and nothing is left" {
     provide { std.sys.Host, native.C } {
@@ -75,7 +75,10 @@ test "whatever a person has set up in SABnzbd is noticed, and nobody loses a fil
             // A script that always fails, and settings that may not be changed.
             mock.tell(base, "sab", "{\"script_fails\": 1, \"locked\": 1}")?
             provide { Sabnzbd(with(config, "category", "elsewhere")) } {
-                let blocked = try { arrtery.Downloader.put(download_of(base, "k3-4", .Good)?)?; false } catch {
+                let blocked = try {
+                    arrtery.Downloader.put(download_of(base, "k3-4", .Good)?)?
+                    false
+                } catch {
                     arrtery.Problem { cause: .Setup, .. } => true
                     _ => ?
                 }

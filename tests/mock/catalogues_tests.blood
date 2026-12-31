@@ -2,12 +2,12 @@
 /// expects. That arrtery understands them is tested beside each extension.
 namespace tests
 
-fn tmdb(path: str, query: str = "", status: u64 = 200) -> Json needs { Effects } {
+priv fn tmdb(path: str, query: str = "", status: u64 = 200) -> Json needs { Effects } {
     let a = visit("/at/api.themoviedb.org/3$path?api_key=mock-tmdb-key${if query == "" { "" } else { "&$query" }}")
     if a.status != status { wrong("TMDB answers $path $query with ${a.shortly()}, not with $status") }
     a.json()
 }
-fn tmdb_films(name: str, more: str = "") -> Json needs { Effects } { tmdb("/search/movie", "query=${in_url(name)}$more") }
+priv fn tmdb_films(name: str, more: str = "") -> Json needs { Effects } { tmdb("/search/movie", "query=${in_url(name)}$more") }
 
 test "searching at TMDB" { provide { TestEnv.Set } {
     start_stopped_mock()
@@ -82,18 +82,21 @@ test "a film and a show at TMDB with all that is asked for along with them" { pr
     assert named_oddly(several, "season/3").text("episodes/0/air_date") == "2023-06-05"
     // Twenty such things and no more, and that is no answer without the rest but none at all.
     let many = "season/0"
-    for n in 1u64..21 { many.push(",season/$n") }
+    for n in 1..21 { many.push(",season/$n") }
     assert tmdb("/tv/9500016", "append_to_response=$many", 400).num("status_code") == 27
 } }
 /// What an object has under a name with a stroke in it, which no path leads to.
-fn named_oddly(j: Json, name: str) -> Json needs { Effects } {
-    let at = j.names("").find_index({ n => n == name }) ?? { wrong("there is no $name among ${std.text.join(j.names(""), ", ")}"); return .Null }
+priv fn named_oddly(j: Json, name: str) -> Json needs { Effects } {
+    let at = j.names("").find_index({ n => n == name }) ?? {
+        wrong("there is no $name among ${std.text.join(j.names(""), ", ")}")
+        return .Null
+    }
     j.all("").get_cloned(at) ?? .Null
 }
 
 // ---- TVmaze
 
-fn maze(path: str, status: u64 = 200) -> Json needs { Effects } {
+priv fn maze(path: str, status: u64 = 200) -> Json needs { Effects } {
     let a = visit("/at/api.tvmaze.com$path")
     if a.status != status { wrong("TVmaze answers $path with ${a.shortly()}, not with $status") }
     a.json()
@@ -177,23 +180,23 @@ test "episodes at TVmaze without an hour, without a number, and by the day" { pr
 
 // ---- OpenSubtitles
 
-const SUBTITLES: str = "/at/api.opensubtitles.com/api/v1"
-const SUBTITLE_KEY: str = "Api-Key: mock-opensubtitles-key | User-Agent: arrtery test"
+priv const SUBTITLES: str = "/at/api.opensubtitles.com/api/v1"
+priv const SUBTITLE_KEY: str = "Api-Key: mock-opensubtitles-key | User-Agent: arrtery test"
 
-fn subtitles(query: str) -> Json needs { Effects } {
+priv fn subtitles(query: str) -> Json needs { Effects } {
     let a = visit("$SUBTITLES/subtitles?$query", SUBTITLE_KEY)
     if a.status != 200 { wrong("OpenSubtitles answers $query with ${a.shortly()}") }
     a.json()
 }
 /// Signs in, and answers the headers for whoever has.
-fn subtitle_login() -> str needs { Effects } {
+priv fn subtitle_login() -> str needs { Effects } {
     let a = submit("$SUBTITLES/login", "{username: rowanhale, password: 'mock-password'}", SUBTITLE_KEY).json()
     assert a.text("base_url") == "api.opensubtitles.com"
     "$SUBTITLE_KEY | Authorization: Bearer ${a.text("token")}"
 }
-fn subtitle_file(id: i64, headers: str) -> Answer needs { Effects } { submit("$SUBTITLES/download", "{file_id: $id}", headers) }
+priv fn subtitle_file(id: i64, headers: str) -> Answer needs { Effects } { submit("$SUBTITLES/download", "{file_id: $id}", headers) }
 /// What a link of theirs leads to.
-fn behind(link: str) -> Answer needs { Effects } { visit("/at/${link.replace("https://", "")}") }
+priv fn behind(link: str) -> Answer needs { Effects } { visit("/at/${link.replace("https://", "")}") }
 
 test "OpenSubtitles wants a key and a tidy question" { provide { TestEnv.Set } {
     start_stopped_mock()
@@ -210,7 +213,7 @@ test "OpenSubtitles wants a key and a tidy question" { provide { TestEnv.Set } {
     ] {
         let a = visit("$SUBTITLES/subtitles?$asked_for", SUBTITLE_KEY)
         let to = a.header("Location").replace("${mock_address()}$SUBTITLES/subtitles?", "")
-        if a.status != (if tidy == "" { 200u64 } else { 301 }) || to != tidy { wrong("$asked_for is answered with ${a.status} and sent to \"$to\", not \"$tidy\"") }
+        if a.status != (if tidy == "" { 200 } else { 301 }) || to != tidy { wrong("$asked_for is answered with ${a.status} and sent to \"$to\", not \"$tidy\"") }
     }
 } }
 
@@ -263,7 +266,10 @@ test "OpenSubtitles hands out so many a day" { provide { TestEnv.Set } {
     assert out.json().num("remaining") == -1
     let again = out.json().text("reset_time_utc")
     assert again.ends_with(".000Z")
-    let then_at = std.time.parse_rfc3339(again) catch { _ => { wrong("$again is no time"); return } }
+    let then_at = std.time.parse_rfc3339(again) catch { std.Malformed { .. } => {
+        wrong("$again is no time")
+        return
+    } }
     assert then_at.ns / 1_000_000_000 > mock_now()
     advance_clock("1441m")
     // A token is good for 24 hours. https://opensubtitles.stoplight.io/docs/opensubtitles-api: "Error codes"
@@ -274,9 +280,9 @@ test "OpenSubtitles hands out so many a day" { provide { TestEnv.Set } {
     assert subtitle_file(1, me_there).json().whole() == json("{message: 'Invalid file_id', status: 406}").whole()
     // Some keys allow a few without a login, counted by themselves.
     let _ = mock_set("limits", "{service: opensubtitles, anonymous: 1}")
-    for n in 1u64..7 {
+    for n in 1..7 {
         let status = subtitle_file(id, SUBTITLE_KEY).status
-        if status != (if n < 6 { 200u64 } else { 406 }) { wrong("without a login the ${n}th of a day is answered with $status") }
+        if status != (if n < 6 { 200 } else { 406 }) { wrong("without a login the ${n}th of a day is answered with $status") }
     }
     assert subtitle_file(id, me_there).json().num("remaining") == 18
     // An old file has the letters of its time.
@@ -315,13 +321,16 @@ test "a film is found by its checksum, and nobody has to wait while OpenSubtitle
 } }
 /// The checksum by which OpenSubtitles knows a video: its length, and the first and last 64 KiB as numbers, all added up.
 @overflow(wrap)
-fn movie_hash(length: u64, first: [u8], last: [u8]) -> str {
+priv fn movie_hash(length: u64, first: [u8], last: [u8]) -> str {
     let sum = length
     for part in [first, last] {
         let at: u64 = 0
-        while at + 8 <= part.len() { sum += std.bytes.load_u64_le(part, at); at += 8 }
+        while at + 8 <= part.len() {
+            sum += std.bytes.load_u64_le(part, at)
+            at += 8
+        }
     }
     let bytes: Vec<u8> = []
-    for i in 0u64..8 { bytes.push(((sum >> (56 - i * 8)) & 255).to_u8()) }
+    for i in 0..8 { bytes.push(((sum >> (56 - i * 8)) & 255).to_u8()) }
     std.enc.hex_str(bytes)
 }

@@ -1,21 +1,21 @@
 /// A folder that is not on a disk: for tests, and for measuring how fast this package is by itself.
 namespace unpack
 
-pub struct Held { name: str, bytes: Vec<u8> }
+pub struct Held { pub name: str, pub bytes: Vec<u8> }
 /// What it holds, and how it is to behave.
 pub struct Shelf {
-    came: Vec<Held> = []
-    made: Vec<Held> = []
-    keep: bool = true                 // false: what comes out is counted and thrown away
-    stop: u64 = 1_000_000_000         // `Stopped` at this `note`
-    room: u64 = 1_000_000_000_000     // the disk is full after so many bytes
-    rounds: u64 = MOST_TOIL           // so many are made to open locks, and no more
-    notes: u64 = 0
-    put: u64 = 0
-    last: str = ""                    // the last work that was noted, when `keep`
-    wrong: Vec<str> = []              // what a disk would not have put up with
+    pub came: Vec<Held> = []
+    pub made: Vec<Held> = []
+    pub keep: bool = true                 // false: what comes out is counted and thrown away
+    pub stop: u64 = 1_000_000_000         // `Stopped` at this `note`
+    pub room: u64 = 1_000_000_000_000     // the disk is full after so many bytes
+    pub rounds: u64 = MOST_TOIL           // so many are made to open locks, and no more
+    pub notes: u64 = 0
+    pub put: u64 = 0
+    pub last: str = ""                    // the last work that was noted, when `keep`
+    pub wrong: Vec<str> = []              // what a disk would not have put up with
 }
-pub shareable service Memory {
+priv shareable service Memory {
     /// All of it as it is now.
     fn shelf() -> Shelf
 }
@@ -58,26 +58,26 @@ pub layer Folder.InMemory(shelf: Shelf): Folder, Memory {
 }
 priv fn taken_up(shelf: Shelf) -> std.sync.Mutex<Shelf> { std.sync.Mutex.new(shelf.clone()) }
 priv fn let_go(move all: std.sync.Mutex<Shelf>) { let _ = std.sync.Mutex.into_inner(move all) }
-fn not_there(name: str) -> Trouble { Trouble { what: .Disk, said: "File not found", file: name.clone() } }
-fn held_at(all: [Held], name: str) -> Option<u64> { all.find_index({ h => h.name == name }) }
-fn Shelf.size_of(s: Shelf, file: File) -> Option<u64> {
+priv fn not_there(name: str) -> Trouble { Trouble { what: .Disk, said: "File not found", file: name.clone() } }
+priv fn held_at(all: [Held], name: str) -> Option<u64> { all.find_index({ h => h.name == name }) }
+priv fn Shelf.size_of(s: Shelf, file: File) -> Option<u64> {
     if file.made { return if held_at(s.made, file.name) is .Some(i) { .Some(s.made[i].bytes.len()) } else { .None } }
     if held_at(s.came, file.name) is .Some(i) { .Some(s.came[i].bytes.len()) } else { .None }
 }
-fn Shelf.piece_of(s: Shelf, file: File, at: u64, n: u64) -> Option<Vec<u8>> {
+pub fn Shelf.piece_of(s: Shelf, file: File, at: u64, n: u64) -> Option<Vec<u8>> {
     if file.made { return if held_at(s.made, file.name) is .Some(i) { .Some(between(s.made[i].bytes, at, plus(at, n)).to_vec()) } else { .None } }
     if held_at(s.came, file.name) is .Some(i) { .Some(between(s.came[i].bytes, at, plus(at, n)).to_vec()) } else { .None }
 }
-fn Shelf.make(mut s: Shelf, name: str, goes_on: bool) -> () {
+pub fn Shelf.make(mut s: Shelf, name: str, goes_on: bool) -> () {
     let i = s.made.find_index({ h => h.name == name })
     if goes_on && i is .None { s.wrong.push("$name should go on and is not there") }
     if i is .None { s.made.push(Held { name: name.clone(), bytes: [] }) } else if !goes_on { s.made[i ?? 0].bytes.clear() }
 }
-fn Shelf.write(mut s: Shelf, name: str, at: u64, bytes: [u8]) -> bool {
+pub fn Shelf.write(mut s: Shelf, name: str, at: u64, bytes: [u8]) -> bool {
     s.put += bytes.len
     if s.put > s.room { return false }
     if !s.keep { return true }
-    let Some(i) = s.made.find_index({ h => h.name == name }) else {
+    let .Some(i) = s.made.find_index({ h => h.name == name }) else {
         s.wrong.push("$name was written to before it was made")
         return true
     }

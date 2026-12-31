@@ -3,17 +3,17 @@
 namespace app
 
 @derive(Eq, Show) pub struct RootContent {
-    path: str
-    there: bool
-    writable: bool = false
-    free: Option<u64> = .None
-    total: u64 = 0
-    disk: u64 = 0
-    videos: u64 = 0
-    counting: bool = false
-    full: bool = false          // nothing more is put there until somebody makes room
-    problem: Option<arrtery.Problem> = .None
-    said: str = ""              // what the owner should know, whether it is there or not
+    pub path: str
+    pub there: bool
+    pub writable: bool = false
+    pub free: Option<u64> = .None
+    pub total: u64 = 0
+    pub disk: u64 = 0
+    pub videos: u64 = 0
+    pub counting: bool = false
+    pub full: bool = false          // nothing more is put there until somebody makes room
+    pub problem: Option<arrtery.Problem> = .None
+    pub said: str = ""              // what the owner should know, whether it is there or not
 }
 
 pub shareable service Roots {
@@ -42,18 +42,18 @@ pub shareable service Roots {
 
 /// In the order they are shown.
 pub const ROOTS: [str; 2] = ["tv", "films"]
-pub fn kind_in(id: str) -> arrtery.Kind { if id == "tv" { .Show } else { .Film } }
-pub fn what_is_in(id: str) -> str { if id == "tv" { "shows" } else { "films" } }
+priv fn kind_in(id: str) -> arrtery.Kind { if id == "tv" { .Show } else { .Film } }
+priv fn what_is_in(id: str) -> str { if id == "tv" { "shows" } else { "films" } }
 
 /// Longer than this without a sign of life, and the disk does not answer.
-const HANGS_NS: u64 = 30_000_000_000
-const OLD_NS: u64 = 3_000_000_000
-const SOON_NS: u64 = 1_000_000_000
+priv const HANGS_NS: u64 = 30_000_000_000
+priv const OLD_NS: u64 = 3_000_000_000
+priv const SOON_NS: u64 = 1_000_000_000
 
-struct RootState { seen: Option<RootContent> = .None, busy: bool = false, stale: bool = false, beat: u64 = 0, told: u64 = 0 }
-struct Watching { tv: RootState = RootState {}, films: RootState = RootState {}, closed: bool = false }
-fn Watching.of(w: Watching, id: str) -> RootState { if id == "tv" { w.tv.clone() } else { w.films.clone() } }
-fn Watching.set(mut w: Watching, id: str, move x: RootState) { if id == "tv" { w.tv = move x } else { w.films = move x } }
+priv struct RootState { priv seen: Option<RootContent> = .None, priv busy: bool = false, priv stale: bool = false, priv beat: u64 = 0, priv told: u64 = 0 }
+priv struct Watching { priv tv: RootState = RootState {}, priv films: RootState = RootState {}, priv closed: bool = false }
+priv fn Watching.of(w: Watching, id: str) -> RootState { if id == "tv" { w.tv.clone() } else { w.films.clone() } }
+priv fn Watching.set(mut w: Watching, id: str, move x: RootState) { if id == "tv" { w.tv = move x } else { w.films = move x } }
 
 pub layer Roots.Watched: Roots needs { std.sys.Clock, ChangeFeed } {
     let all: std.sync.Mutex<Watching> = nothing_seen()
@@ -138,7 +138,7 @@ pub layer Roots.Watched: Roots needs { std.sys.Clock, ChangeFeed } {
     }
 }
 
-fn last_seen(w: RootState, now: u64, id: str, path: str) -> Option<RootContent> {
+priv fn last_seen(w: RootState, now: u64, id: str, path: str) -> Option<RootContent> {
     if w.busy && now > w.beat + HANGS_NS {
         let problem = gone(.TimedOut, path, what_is_in(id))
         return .Some(RootContent { path: path.clone(), there: false, videos: if w.seen is .Some(s) { s.videos } else { 0 }, said: problem.said.clone(), problem: .Some(problem) })
@@ -147,27 +147,27 @@ fn last_seen(w: RootState, now: u64, id: str, path: str) -> Option<RootContent> 
     if s.path == path { .Some(s.clone()) } else { .None }
 }
 /// How much room there is changes all the time, and nobody waits for it.
-fn without_room(s: Option<RootContent>) -> Option<RootContent> { match s { .Some(x) => .Some(RootContent { free: .None, ..x.clone() }), .None => .None } }
-fn nothing_seen() -> std.sync.Mutex<Watching> { std.sync.Mutex.new(Watching {}) }
-fn forget_seen(move all: std.sync.Mutex<Watching>) { let _ = std.sync.Mutex.into_inner(move all) }
-fn wake_up() -> std.sync.Channel<bool> { std.sync.Channel.new(1) }
+priv fn without_room(s: Option<RootContent>) -> Option<RootContent> { match s { .Some(x) => .Some(RootContent { free: .None, ..x.clone() }), .None => .None } }
+priv fn nothing_seen() -> std.sync.Mutex<Watching> { std.sync.Mutex.new(Watching {}) }
+priv fn forget_seen(move all: std.sync.Mutex<Watching>) { let _ = std.sync.Mutex.into_inner(move all) }
+priv fn wake_up() -> std.sync.Channel<bool> { std.sync.Channel.new(1) }
 /// There is room for one. More would say the same.
-fn nudge(c: std.sync.Channel<bool>) { let _ = c.try_send(true) }
-fn wait_for(c: std.sync.Channel<bool>, wait_s: u64) -> bool { !(c.recv_timeout(wait_s * 1_000_000_000) is .Err(.Closed)) }
-fn throw_away(move c: std.sync.Channel<bool>) { std.sync.Channel.release(move c) }
+priv fn nudge(c: std.sync.Channel<bool>) { let _ = c.try_send(true) }
+priv fn wait_for(c: std.sync.Channel<bool>, wait_s: u64) -> bool { !(c.recv_timeout(wait_s * 1_000_000_000) is .Err(.Closed)) }
+priv fn throw_away(move c: std.sync.Channel<bool>) { std.sync.Channel.release(move c) }
 
 // ---- the task
 
-const DAY_S: u64 = 86_400
-const EVERY_S: u64 = 60
+priv const DAY_S: u64 = 86_400
+priv const EVERY_S: u64 = 60
 /// One that is away cannot be kept awake, and somebody waits for it.
-const AWAY_S: u64 = 10
+priv const AWAY_S: u64 = 10
 
 /// What the task remembers between two looks.
-struct Memory { counted: str = "", at: u64 = 0, away: bool = false, judged: Option<u64> = .None }
+priv struct Memory { priv counted: str = "", priv at: u64 = 0, priv away: bool = false, priv judged: Option<u64> = .None }
 
 /// One for each root, so that a disk that hangs hides nothing about the other.
-pub fn watch(id: str) needs { Roots, DryRun, ChangeFeed, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+priv fn watch(id: str) needs { Roots, DryRun, ChangeFeed, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     let m = Memory {}
     loop {
         try { watch_once(id, mut m)? } catch { native.DbError { said, .. } => log_error("Watching the ${what_is_in(id)} folder failed: $said") }
@@ -175,7 +175,7 @@ pub fn watch(id: str) needs { Roots, DryRun, ChangeFeed, Now, native.Db, native.
     }
 }
 
-fn watch_once(id: str, mut m: Memory) needs { Roots, DryRun, ChangeFeed, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn watch_once(id: str, mut m: Memory) needs { Roots, DryRun, ChangeFeed, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     Roots.begin(id)
     let .Some(r) = store.root(id)? else {
         if Roots.put(id, .None) { ChangeFeed.changed(["folders", "health"]) }
@@ -230,14 +230,14 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, DryRun, ChangeFeed, Now, na
     if Roots.put(id, .Some(RootContent { videos: n, counting: false, ..s })) { ChangeFeed.changed(["folders"]) }
 }
 
-@derive(Copy, Eq, Show) enum RootOwner {
+@derive(Copy, Eq, Show) priv enum RootOwner {
     Ours
     Unmarked    // we never left our file here
     Lost        // there is no file of ours any more
     Other       // there is one, and it belongs to another folder
 }
 /// Whether a folder that is there is the one we know. `mark` is what we remember.
-fn judge(mark: str, g: FolderCheck) -> RootOwner {
+priv fn judge(mark: str, g: FolderCheck) -> RootOwner {
     if mark.is_empty() { return .Unmarked }
     if g.mark == mark { return .Ours }
     if !g.mark.is_empty() { return .Other }
@@ -247,10 +247,10 @@ fn judge(mark: str, g: FolderCheck) -> RootOwner {
 
 /// The owner chose this folder when it could not be written to, or looked as if nothing was mounted. Now it can be
 /// marked, once there is something in it: an empty one might still be the wrong one.
-fn settle_mark(id: str, path: str, g: FolderCheck) needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbError } {
+priv fn settle_mark(id: str, path: str, g: FolderCheck) needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbError } {
     if !g.mark.is_empty() { return store.root_marked(id, path, g.mark)? }
     if g.empty || !g.writable || !g.doubt.is_empty() { return }
     let mark = new_mark() ?? return
     if leave_mark(path, mark) { store.root_marked(id, path, mark)? }
 }
-fn new_mark() -> str needs { std.sys.Random } fails { ApiError } { std.enc.hex_str(random_bytes(12)?) }
+priv fn new_mark() -> str needs { std.sys.Random } fails { ApiError } { std.enc.hex_str(random_bytes(12)?) }

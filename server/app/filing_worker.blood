@@ -8,23 +8,23 @@ namespace app
 
 /// So long whoever hands something over waits for it. A move within one disk is done by then, and nobody notices that
 /// somebody else did it.
-const FILING_WORKER_WAITS_MS: u64 = 3_000
+priv const FILING_WORKER_WAITS_MS: u64 = 3_000
 /// Answers nobody came for. Their downloads were stopped meanwhile.
-const UNCLAIMED: u64 = 8
+priv const UNCLAIMED: u64 = 8
 
-struct FilingJob { download: core.Download, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64 }
-enum Outcome { FilingResult { filing_result: core.FilingResult }, Fault { fault: arrtery.Fault }, Problem { problem: arrtery.Problem } }
+priv struct FilingJob { priv download: core.Download, priv file: str, priv job: Vec<arrtery.File>, priv at: arrtery.Place, priv may_move: bool, priv now: u64 }
+priv enum Outcome { FilingResult { filing_result: core.FilingResult }, Fault { fault: arrtery.Fault }, Problem { problem: arrtery.Problem } }
 /// `late`: whoever handed the load over went away without an answer, and wants to be called.
-struct FilingSlot { load: Option<FilingJob> = .None, begun: bool = false, late: bool = false, over: bool = false, here: Vec<(u64, str, Outcome)> = [] }
+pub struct FilingSlot { pub load: Option<FilingJob> = .None, pub begun: bool = false, pub late: bool = false, pub over: bool = false, pub here: Vec<(u64, str, Outcome)> = [] }
 
 /// Whoever does the carrying.
-pub shareable service FilingWorker {
+priv shareable service FilingWorker {
     /// Carries what is handed over, until `stop`.
     fn work()
     fn stop()
 }
 /// `who`: the name under which its downloader's task waits. `waits_ms`: `FILING_WORKER_WAITS_MS`, and less in tests.
-pub layer BackgroundFiler(who: str, waits_ms: u64): core.Filer, FilingWorker needs { core.Filer, TaskSignals, FileMoves, std.sys.Clock } {
+priv layer BackgroundFiler(who: str, waits_ms: u64): core.Filer, FilingWorker needs { core.Filer, TaskSignals, FileMoves, std.sys.Clock } {
     let filing_slot: std.sync.Mutex<FilingSlot> = empty_filing_slot()
     defer drop_filing_slot(move filing_slot)
     fn take(download: core.Download, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> core.FilingResult fails { arrtery.Fault, arrtery.Problem } {
@@ -75,26 +75,26 @@ pub layer BackgroundFiler(who: str, waits_ms: u64): core.Filer, FilingWorker nee
         TaskSignals.wake("load $who")
     }
 }
-fn empty_filing_slot() -> std.sync.Mutex<FilingSlot> { std.sync.Mutex.new(FilingSlot {}) }
-fn is_here(filing_slot: std.sync.Mutex<FilingSlot>, download: u64, file: str) -> bool { filing_slot.with { mut c => c.has(download, file) } }
-fn is_over(filing_slot: std.sync.Mutex<FilingSlot>) -> bool { filing_slot.with { mut c => c.over } }
-fn drop_filing_slot(move c: std.sync.Mutex<FilingSlot>) { let _ = std.sync.Mutex.into_inner(move c) }
+priv fn empty_filing_slot() -> std.sync.Mutex<FilingSlot> { std.sync.Mutex.new(FilingSlot {}) }
+priv fn is_here(filing_slot: std.sync.Mutex<FilingSlot>, download: u64, file: str) -> bool { filing_slot.with { mut c => c.has(download, file) } }
+priv fn is_over(filing_slot: std.sync.Mutex<FilingSlot>) -> bool { filing_slot.with { mut c => c.over } }
+priv fn drop_filing_slot(move c: std.sync.Mutex<FilingSlot>) { let _ = std.sync.Mutex.into_inner(move c) }
 
 /// True when there was room for it, and nothing known about it yet.
-fn FilingSlot.accept(mut c: FilingSlot, l: FilingJob) -> bool {
+pub fn FilingSlot.accept(mut c: FilingSlot, l: FilingJob) -> bool {
     if c.load.is_some() || c.has(l.download.id.n, l.file) { return false }
     c.load = .Some(l.clone())
     c.begun = false
     c.late = false
     true
 }
-fn FilingSlot.pick_up(mut c: FilingSlot) -> Option<FilingJob> {
+pub fn FilingSlot.pick_up(mut c: FilingSlot) -> Option<FilingJob> {
     if c.begun { return .None }
     c.begun = c.load.is_some()
     c.load.clone()
 }
 /// True when somebody wants to be called for it.
-fn FilingSlot.set_down(mut c: FilingSlot, b: Outcome) -> bool {
+pub fn FilingSlot.set_down(mut c: FilingSlot, b: Outcome) -> bool {
     let .Some(l) = c.load.clone() else { return false }
     c.load = .None
     c.begun = false
@@ -102,13 +102,13 @@ fn FilingSlot.set_down(mut c: FilingSlot, b: Outcome) -> bool {
     c.here.push((l.download.id.n, l.file.clone(), b.clone()))
     c.late
 }
-fn FilingSlot.has(c: FilingSlot, download: u64, file: str) -> bool { c.here.any({ x => x.0 == download && x.1 == file }) }
-fn FilingSlot.collect_or_leave(mut c: FilingSlot, download: u64, file: str) -> Option<Outcome> {
+pub fn FilingSlot.has(c: FilingSlot, download: u64, file: str) -> bool { c.here.any({ x => x.0 == download && x.1 == file }) }
+priv fn FilingSlot.collect_or_leave(mut c: FilingSlot, download: u64, file: str) -> Option<Outcome> {
     let got = c.collect(download, file)
     if got is .None { c.late = true }
     got
 }
-fn FilingSlot.collect(mut c: FilingSlot, download: u64, file: str) -> Option<Outcome> {
+pub fn FilingSlot.collect(mut c: FilingSlot, download: u64, file: str) -> Option<Outcome> {
     let .Some(i) = c.here.find_index({ x => x.0 == download && x.1 == file }) else { return .None }
     let .Some(x) = c.here.try_remove(i) else { return .None }
     .Some(x.2.clone())

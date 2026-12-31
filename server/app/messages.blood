@@ -2,24 +2,24 @@
 /// but before acknowledgement can repeat the same delivery, never a different batch with the same ID.
 namespace app
 
-const EVENTS_SETTING: str = "events"
-fn what_to_tell() -> arrtery.Setting {
+priv const EVENTS_SETTING: str = "events"
+priv fn what_to_tell() -> arrtery.Setting {
     arrtery.Setting { key: EVENTS_SETTING, label: "Send notifications for", input: .Choice { options: core.event_options() } }
 }
-fn valid_events(text: str, options: Vec<arrtery.ChoiceOption>) -> bool {
+priv fn valid_events(text: str, options: Vec<arrtery.ChoiceOption>) -> bool {
     let selected = text.split(",")
     if selected.is_empty() || selected.len() > options.len() { return false }
     options.count({ o => selected.contains(o.id) }) == selected.len()
 }
 
-const STALE: u64 = 86_400
-fn keep_told(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv const STALE: u64 = 86_400
+priv fn keep_told(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     while v.goes_on()? {
         if v.settings.lookup("paused") != .Some("true") { deliver(v)? }
         if !ActiveStreams.rest(1_000) { return }
     }
 }
-fn deliver(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn deliver(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let now = Now.seconds()
     let pending = store.pending(v.id)?
     if pending is .None {
@@ -63,15 +63,15 @@ fn deliver(v: ConnectionConfig) needs { arrtery.Notifier, DryRun, Deadline, Acti
 
 /// Trouble that needs somebody mends itself more often than not, if it is given a moment. What nobody but the owner can
 /// mend is said sooner.
-const SOON: u64 = 300
-const LATER: u64 = 3_600
+priv const SOON: u64 = 300
+priv const LATER: u64 = 3_600
 
 /// Paused is what somebody did on purpose, and may have forgotten since.
-const FORGOTTEN: u64 = 4 * 3_600
+priv const FORGOTTEN: u64 = 4 * 3_600
 
 /// Whether trouble that has gone on for so many seconds is worth telling somebody who is not looking, and as what.
 /// `source`: it is a site, which nobody at home can mend. `elsewhere`: another one answers. `waits`: something waits for it.
-fn worth_a_word(s: arrtery.Problem, lasted: u64, now: u64, source: bool, elsewhere: bool, waits: bool) -> Option<core.Topic> {
+priv fn worth_a_word(s: arrtery.Problem, lasted: u64, now: u64, source: bool, elsewhere: bool, waits: bool) -> Option<core.Topic> {
     if s.cause == .Paused { return if waits && lasted >= FORGOTTEN { .Some(.Needs) } else { .None } }
     if s.cause is .Login | .Setup { return if s.until <= now && lasted >= SOON { .Some(.Needs) } else { .None } }
     // What mends itself at a known time is no trouble, unless that time comes again and again.
@@ -80,7 +80,7 @@ fn worth_a_word(s: arrtery.Problem, lasted: u64, now: u64, source: bool, elsewhe
     if lasted >= LATER { .Some(.Needs) } else { .None }
 }
 
-fn note_what_matters() needs { native.Db, Roots, Now } fails { native.DbError } {
+priv fn note_what_matters() needs { native.Db, Now } fails { native.DbError } {
     let now = Now.seconds()
     while store.note_ready(now)? {}
     store.note_questions(store.setting(FIRST_DONE)? is .None, now)?
@@ -94,7 +94,7 @@ fn note_what_matters() needs { native.Db, Roots, Now } fails { native.DbError } 
         let key = "connection ${c.connection.id.n} ${store.cause_word(s.cause)} ${c.connection.since / 86_400}"
         let elsewhere = is_source(c) && all.any({ x => is_source(x) && x.connection.problem is .None })
         let waits = s.cause == .Paused && store.waits_for(c.connection.id.n)? > 0
-        if worth_a_word(s, now - std.num.min(now, c.connection.since), now, is_source(c), elsewhere, waits) is .Some(worth) { store.note_need(key, worth, core.told_by(c.connection.name, s.said), "settings/connection/${c.connection.id.n}", now)? }
+        if worth_a_word(s, now.saturating_sub(c.connection.since), now, is_source(c), elsewhere, waits) is .Some(worth) { store.note_need(key, worth, core.told_by(c.connection.name, s.said), "settings/connection/${c.connection.id.n}", now)? }
     }
     for l in store.looks()? {
         if l.away == "" || now < l.since + SOON { continue }

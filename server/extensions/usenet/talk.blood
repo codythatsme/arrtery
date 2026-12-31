@@ -2,12 +2,12 @@
 /// use the same ones for very different things, so their words are looked at too.
 namespace usenet
 
-const DIGITS: u64 = 3
-@derive(Eq, Show) struct Reply { code: u64, said: str }
+priv const DIGITS: u64 = 3
+@derive(Eq, Show) priv struct Reply { priv code: u64, priv said: str }
 /// `.None`: that is no answer, so whatever this is, it is no news server.
-fn read_reply(line: [u8]) -> Option<Reply> {
+priv fn read_reply(line: [u8]) -> Option<Reply> {
     if line.len < 3 { return .None }
-    let code = 0u64
+    let code: u64 = 0
     for i in 0..DIGITS {
         if line[i] < '0' || line[i] > '9' { return .None }
         code = code * 10 + (line[i] - '0').to_u64()
@@ -17,7 +17,7 @@ fn read_reply(line: [u8]) -> Option<Reply> {
 }
 
 /// Why a server is of no use just now.
-@derive(Copy, Eq, Show) enum Why {
+@derive(Copy, Eq, Show) pub enum Why {
     Refused                               // it does not know this name, or this password
     Crowded                               // the account has as many connections as it may
     Spent                                 // the account is over, or what was bought is used up
@@ -28,18 +28,18 @@ fn read_reply(line: [u8]) -> Option<Reply> {
     Stopping                              // arrtery is stopping
 }
 /// `inside`: it had let us in, and said so to a question about an article.
-@derive(Eq, Show) struct Barrier { why: Why, said: str, inside: bool = false }
+@derive(Eq, Show) pub struct Barrier { pub why: Why, pub said: str, pub inside: bool = false }
 /// It may mean the article and not us. That an account is over, or has too many connections, is about us, whatever was asked.
-fn Barrier.may_mean_the_post(b: Barrier) -> bool { b.inside && b.why is .Away | .Shut }
+pub fn Barrier.may_mean_the_post(b: Barrier) -> bool { b.inside && b.why is .Away | .Shut }
 
-const LIMIT: [str; 16] = ["too many", "connection limit", "max connection", "maximum number of", "maximum connections", "concurrent", "connections exceeded", "simultaneous", "session limit", "sessions exceeded", "maximum session", "max session", "maximum login", "max login", "logins exceeded", "rate limit"]
+priv const LIMIT: [str; 16] = ["too many", "connection limit", "max connection", "maximum number of", "maximum connections", "concurrent", "connections exceeded", "simultaneous", "session limit", "sessions exceeded", "maximum session", "max session", "maximum login", "max login", "logins exceeded", "rate limit"]
 /// It is these that are too many, whatever else the answer says: "481 Authentication failed (too many connections)". But "too
 /// many failed logins, closing connection" counts something else, and what becomes of the connection is another matter.
-const COUNTED: [str; 5] = ["connection", "session", "thread", "concurrent", "simultaneous"]
-const NOT_COUNTED: [str; 3] = ["time", "attempt", "failure"]
-fn is_about_connections(text: str) -> bool {
+priv const COUNTED: [str; 5] = ["connection", "session", "thread", "concurrent", "simultaneous"]
+priv const NOT_COUNTED: [str; 3] = ["time", "attempt", "failure"]
+priv fn is_about_connections(text: str) -> bool {
     for l in LIMIT {
-        let at = 0u64
+        let at: u64 = 0
         loop {
             let from = text.find_from(l, at) catch { std.NotFound { .. } => break }
             at = from + l.len()
@@ -47,7 +47,10 @@ fn is_about_connections(text: str) -> bool {
             let (first, end) = (text.len(), text.len())
             for w in COUNTED {
                 let i = text.find_from(w, from) ?? continue
-                if i < first { first = i; end = i + w.len() }
+                if i < first {
+                    first = i
+                    end = i + w.len()
+                }
             }
             if first == text.len() { continue }
             let between = if first > at { text[at..first].clone() } else { "" }
@@ -60,20 +63,20 @@ fn is_about_connections(text: str) -> bool {
     false
 }
 /// "Too many" of these are no connections. Whoever tries again soon after that keeps an account locked.
-const TRIES: [str; 11] = ["failed", "attempts", "password", "tries", "failures", "invalid", "incorrect", "wrong", "unsuccessful", "bad ", "errors"]
+priv const TRIES: [str; 11] = ["failed", "attempts", "password", "tries", "failures", "invalid", "incorrect", "wrong", "unsuccessful", "bad ", "errors"]
 /// It lets nobody stay for longer than so long, and has nothing against somebody who comes back.
-const ANEW: [str; 4] = ["reconnect", "session time", "session expired", "session timed out"]
-const OVER: [str; 20] = ["depleted", "no traffic", "traffic left", "limit reached", "no more data", "expired", "suspended", "cancelled", "canceled", "not active", "inactive", "disabled", "quota", "used up", "exceeded", "no credit", "out of credit", "gb left", "byte limit", "download limit"]
-const KEPT_OUT: [str; 6] = ["ip address", "blocked", "banned", "different ip", "account sharing", "multiple ip"]
+priv const ANEW: [str; 4] = ["reconnect", "session time", "session expired", "session timed out"]
+priv const OVER: [str; 20] = ["depleted", "no traffic", "traffic left", "limit reached", "no more data", "expired", "suspended", "cancelled", "canceled", "not active", "inactive", "disabled", "quota", "used up", "exceeded", "no credit", "out of credit", "gb left", "byte limit", "download limit"]
+priv const KEPT_OUT: [str; 6] = ["ip address", "blocked", "banned", "different ip", "account sharing", "multiple ip"]
 /// Some have one answer for everything that may be wrong with an account: "502 Account suspended / Wrong username/password".
-const NAMELY: [str; 6] = ["password", "username", "user name", "wrong login", "invalid login", "credentials"]
-fn says(text: str, any: [str]) -> bool {
+priv const NAMELY: [str; 6] = ["password", "username", "user name", "wrong login", "invalid login", "credentials"]
+priv fn says(text: str, any: [str]) -> bool {
     for w in any { if text.contains(w) { return true } }
     false
 }
 
 /// An answer that is a no, to whatever was asked while signing in.
-fn barrier_for(r: Reply, s: Server) -> Barrier {
+priv fn barrier_for(r: Reply, s: Server) -> Barrier {
     let text = std.text.lower(r.said)
     let at = s.address
     let words = its_words(r.said, s)
@@ -92,33 +95,36 @@ fn barrier_for(r: Reply, s: Server) -> Barrier {
         _ => Barrier { why: .Away, said: "$at: unexpected answer.$words" }
     }
 }
-fn its_words(said: str, s: Server) -> str {
+priv fn its_words(said: str, s: Server) -> str {
     let own = quoted(said, s)
     if own == "" { "" } else if own.ends_with(".") || own.ends_with("!") || own.ends_with("?") { " “$own”" } else { " “$own”." }
 }
 /// Its own words, as far as they fit on one line, and never with the name or the password in it.
-fn quoted(said: str, s: Server) -> str {
+priv fn quoted(said: str, s: Server) -> str {
     let out = ""
     for c in arrtery.without(arrtery.without(said, s.password), s.name).chars() {
-        if out.len() > 160 { out.push("…"); break }
+        if out.len() > 160 {
+            out.push("…")
+            break
+        }
         if c >= 32 && c != 127 && c != 0xFFFD { std.text.push_scalar(mut out, c) } else { out.push(" ") }
     }
     std.text.join(std.text.split_whitespace(out), " ")
 }
 /// No connection at all, or one that broke.
-fn barrier_of(s: arrtery.Problem) -> Barrier { Barrier { why: match s.cause { .Setup | .Login => .Wrong, .Stopping => .Stopping, _ => .Away }, said: s.said.clone() } }
+priv fn barrier_of(s: arrtery.Problem) -> Barrier { Barrier { why: match s.cause { .Setup | .Login => .Wrong, .Stopping => .Stopping, _ => .Away }, said: s.said.clone() } }
 
 /// For the core. `until`: when it is asked again.
-fn Barrier.problem(b: Barrier, until: u64) -> arrtery.Problem {
+pub fn Barrier.problem(b: Barrier, until: u64) -> arrtery.Problem {
     let cause: arrtery.Cause = match b.why { .Refused | .Shut => .Login, .Wrong => .Setup, .Crowded | .Spent | .Away | .Lost => .Offline, .Stopping => .Stopping }
     arrtery.Problem { cause, said: b.said.clone(), until: if b.why == .Spent { until } else { 0 } }
 }
 /// For whoever sits at the form. That an account is over, or that somebody may not come from here, is wrong in no field, and to
 /// look at the address again does not help.
-fn Barrier.at_the_form(b: Barrier) -> arrtery.Problem { if b.why is .Spent | .Shut { arrtery.Problem { cause: .Unclear, said: b.said.clone() } } else { b.problem(0) } }
+pub fn Barrier.at_the_form(b: Barrier) -> arrtery.Problem { if b.why is .Spent | .Shut { arrtery.Problem { cause: .Unclear, said: b.said.clone() } } else { b.problem(0) } }
 /// How many seconds to leave it alone after the `nth` time in a row. Asking again and again with a wrong password gets an
 /// account locked, and asking a server that is overwhelmed makes it worse.
-fn Barrier.pause(b: Barrier, nth: u64) -> u64 {
+pub fn Barrier.pause(b: Barrier, nth: u64) -> u64 {
     let (first, most): (u64, u64) = match b.why {
         .Refused | .Shut | .Spent => (900, 21_600)
         .Wrong => (60, 900)
@@ -126,12 +132,19 @@ fn Barrier.pause(b: Barrier, nth: u64) -> u64 {
         .Away => (5, 300)
         .Lost | .Stopping => (1, 60)
     }
-    std.num.min(first << std.num.min(nth, 12), most)
+    let driver = schedule.Driver.new(schedule.exponential(first * 1_000_000_000))
+    let delay = first
+    for _ in 0..=std.num.min(nth, 12) {
+        let .Continue { delay_ns, .. } = driver.step(0, 0, .None) else { return most }
+        delay = delay_ns / 1_000_000_000
+        if delay >= most { return most }
+    }
+    delay
 }
 
 /// What an answer to "BODY" or "STAT" means for the article that was asked for.
-@derive(Copy, Eq, Show) enum Heard { There, Lacking, SignIn, Busy, Nonsense }
-fn heard(code: u64) -> Heard {
+@derive(Copy, Eq, Show) priv enum Heard { There, Lacking, SignIn, Busy, Nonsense }
+priv fn heard(code: u64) -> Heard {
     match code {
         220 | 222 | 223 => .There
         // It has it not, never had it, or was told to forget it. 451 is what some say of what a rights holder had taken down.

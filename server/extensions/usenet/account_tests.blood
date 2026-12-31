@@ -3,12 +3,19 @@
 namespace usenet
 
 test "a server that allows fewer connections than were typed is not asked again and again, however it says so" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(5) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(5) } {
         let bytes = film(600_000, 1)
         let all: Vec<(str, str, u64)> = []
-        for no in ["481 Authentication failed\r\n", "482 Session limit reached\r\n", "400 Try again later\r\n", ""] { all.push((no.clone(), "8", 4)); all.push((no.clone(), "20", 5)) }
+        for no in ["481 Authentication failed\r\n", "482 Session limit reached\r\n", "400 Try again later\r\n", ""] {
+            all.push((no.clone(), "8", 4))
+            all.push((no.clone(), "20", 5))
+        }
         let outcomes = std.tasks.par_map_dynamic(all, 1) { x =>
-            fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([("connections", x.1.clone())]), OLD, 30_000, { all => all.clone() }, { mut r => { r.full = x.0.clone(); r.limit = x.2; r.takes_ms = 100 } })
+            fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([("connections", x.1.clone())]), OLD, 30_000, { all => all.clone() }, { mut r => {
+                r.full = x.0.clone()
+                r.limit = x.2
+                r.takes_ms = 100
+            } })
         }
         for i in 0..all.len() {
             let (no, typed, _) = all[i].clone()
@@ -20,7 +27,7 @@ test "a server that allows fewer connections than were typed is not asked again 
     } }
 }
 test "a server that hangs up after each article is not signed in to for each of them at once" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
         let bytes = film(120_000, 1)
         let began = std.sys.Clock.now()
         let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 60_000, { all => all.clone() }, { mut r => { r.each = 1 } })
@@ -31,7 +38,7 @@ test "a server that hangs up after each article is not signed in to for each of 
     } }
 }
 /// One download that comes to nothing because the server is away, and is let go of. Then the server is back, and another is asked for.
-fn after_a_bad_evening(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Vec<u8>) -> Vec<str> needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
+priv fn after_a_bad_evening(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Vec<u8>) -> Vec<str> needs { digest.C, arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
     provide { Usenet(servers([]), "/work") } { scope {
         let work = fork { arrtery.Downloader.work() }
         let out: Vec<str> = []
@@ -55,7 +62,7 @@ fn after_a_bad_evening(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Ve
     } }
 }
 test "trouble that is over does not keep the next download away for ever" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(90_000, 1))], 3_000, OLD) }
         let said = provide { News(room), arrtery.Workspace.Mock(disk) } { after_a_bad_evening(room, body) }
@@ -65,18 +72,18 @@ test "trouble that is over does not keep the next download away for ever" {
     } }
 }
 /// Two servers, the second only for what the first lacks, and something that happens to them after so many articles.
-fn held_back(more: Vec<(str, str)>) -> arrtery.PartConfig {
+priv fn held_back(more: Vec<(str, str)>) -> arrtery.PartConfig {
     let all: Vec<(str, str)> = [("address.2", "two.example"), ("name.2", "b"), ("password.2", "x"), ("connections.2", "2"), ("reserve.2", "true")]
     all.append_cloned(more)
     servers(all)
 }
-fn later(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, after: u64, ms: i64, what: |mut Newsroom| -> () from {}, then: |mut Newsroom| -> () from {}) needs { std.sys.Clock } {
+priv fn later(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, after: u64, ms: i64, what: (mut Newsroom) -> () from {}, then: (mut Newsroom) -> () from {}) needs { std.sys.Clock } {
     wait_for_served(room, after)
     std.sync.Shared.with_mutex(room) { mut r => what(mut r) }
     std.sys.Clock.sleep(std.time.millis(ms))
     std.sync.Shared.with_mutex(room) { mut r => then(mut r) }
 }
-fn with_an_event(bytes: Vec<u8>, config: arrtery.PartConfig, looks: u64, at_first: |mut Newsroom| -> () from {}, after: u64, ms: i64, what: |mut Newsroom| -> () from {}, then: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn with_an_event(bytes: Vec<u8>, config: arrtery.PartConfig, looks: u64, at_first: (mut Newsroom) -> () from {}, after: u64, ms: i64, what: (mut Newsroom) -> () from {}, then: (mut Newsroom) -> () from {}) -> Outcome needs { digest.C, std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 60 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
     std.sync.Shared.with_mutex(room) { mut r => at_first(mut r) }
@@ -92,25 +99,33 @@ fn with_an_event(bytes: Vec<u8>, config: arrtery.PartConfig, looks: u64, at_firs
     o
 }
 test "a refused sign-in to the second server costs a quarter of an hour before retrying" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
         let bytes = film(120_000, 1)
         let lacks: Vec<(str, str)> = [ ("one.example", "p.0.$k@news.example") for k in [3u64, 9, 30] ]
         // It is well again a few seconds after it said no.
-        let o = with_an_event(bytes, held_back([]), 200_000, { mut r => { r.locked = ["two.example"]; r.full = "481 Authentication failed\r\n"; r.lacks = lacks.clone() } }, 30, 8_000, { mut _r => {} }, { mut r => { r.locked = [] } })
+        let o = with_an_event(bytes, held_back([]), 200_000, { mut r => {
+            r.locked = ["two.example"]
+            r.full = "481 Authentication failed\r\n"
+            r.lacks = lacks.clone()
+        } }, 30, 8_000, { mut _r => {} }, { mut r => { r.locked = [] } })
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" && o.by.count({ h => h == "two.example" }) == 3
     } }
 }
 test "one refused sign-in after another on the second server does not condemn an upload" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
         let bytes = film(120_000, 1)
         let lacks: Vec<(str, str)> = [ ("one.example", "p.0.$k@news.example") for k in [3u64, 9, 30] ]
         // One that stays locked is not waited for all day. Nobody says that the upload is bad because of it.
-        let p = with_an_event(bytes, held_back([]), 400_000, { mut r => { r.locked = ["two.example"]; r.full = "481 Authentication failed\r\n"; r.lacks = lacks.clone() } }, 30, 1, { mut _r => {} }, { mut _r => {} })
+        let p = with_an_event(bytes, held_back([]), 400_000, { mut r => {
+            r.locked = ["two.example"]
+            r.full = "481 Authentication failed\r\n"
+            r.lacks = lacks.clone()
+        } }, 30, 1, { mut _r => {} }, { mut _r => {} })
         assert p.said.starts_with("failed FaultKind.Unasked: 3 of 40 articles missing from the news server") && p.said.contains("two.example: wrong name or password") && p.refused <= 4
     } }
 }
 test "a server that is held back is not asked for what the first one has, even when that one dies in the middle" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(50) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(50) } {
         let bytes = film(300_000, 1)
         let o = with_an_event(bytes, held_back([]), 200_000, { mut r => r.lacks = [("one.example", "p.0.2@news.example")] }, 40, 900_000, { mut r => { r.down = ["one.example"] } }, { mut r => { r.down = [] } })
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
@@ -118,7 +133,7 @@ test "a server that is held back is not asked for what the first one has, even w
     } }
 }
 test "a line at home that is dead for a while condemns nothing" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(50) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(50) } {
         let bytes = film(300_000, 1)
         let both: Vec<(str, str)> = [("one.example", "p.0.2@news.example"), ("one.example", "p.0.90@news.example"), ("two.example", "p.0.4@news.example"), ("two.example", "p.0.91@news.example")]
         let o = with_an_event(bytes, two_servers("3", "3"), 200_000, { mut r => r.lacks = both.clone() }, 30, 390_000, { mut r => { r.down = ["one.example", "two.example"] } }, { mut r => { r.down = [] } })
@@ -126,7 +141,7 @@ test "a line at home that is dead for a while condemns nothing" {
     } }
 }
 /// The disk goes for a moment in the middle, and soon after that the server refuses everything for some seconds.
-fn a_router_that_restarts(bytes: Vec<u8>, at: u64) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn a_router_that_restarts(bytes: Vec<u8>, at: u64) -> Outcome needs { digest.C, std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 150 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
     let said = scope {
@@ -150,22 +165,26 @@ fn a_router_that_restarts(bytes: Vec<u8>, at: u64) -> Outcome needs { std.sys.Cl
     o
 }
 test "a disk that is away for a moment and a server that refuses soon after leave nothing hanging" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
         let bytes = film(300_000, 1)
         let all = std.tasks.par_map_dynamic([20u64, 35, 50], 1) { at => a_router_that_restarts(bytes, at) }
         for o in all { assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" }
     } }
 }
 test "a second server that lets nobody in does not hold up the first look" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
         let bytes = film(300_000, 1)
         // Nothing is missing at the first but one of those that are asked about, and that one is there when it is asked for.
-        let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], two_servers("3", "2"), OLD, 30_000, { all => all.clone() }, { mut r => { r.locked = ["two.example"]; r.full = "481 no\r\n"; r.stat_lacks = "p.0.5@news.example" } })
+        let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], two_servers("3", "2"), OLD, 30_000, { all => all.clone() }, { mut r => {
+            r.locked = ["two.example"]
+            r.full = "481 no\r\n"
+            r.stat_lacks = "p.0.5@news.example"
+        } })
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
     } }
 }
 test "a server that does not like several questions at once is asked one at a time" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
         let bytes = film(90_000, 1)
         let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 60_000, { all => all.clone() }, { mut r => { r.single = true } })
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"

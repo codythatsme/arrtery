@@ -2,16 +2,18 @@
 namespace app
 
 /// For whoever is reading, on standard output. What goes wrong is on standard error, as when arrtery runs.
-fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
+priv fn say(line: str) needs { std.sys.Stdio } fails { StartupError } {
+    std.sys.Stdio.write_out("$line\n") catch { std.sys.IoError { .. } => fail StartupError { said: "Cannot write command output." } }
+}
 
 /// Where this program really is. It may have been started through a link, and its other files lie beside it and not beside
 /// the link.
-fn myself() -> str needs { std.sys.Process, std.sys.Fs } {
+priv fn myself() -> str needs { std.sys.Process, std.sys.Fs } {
     let me = std.sys.Process.self_path() ?? ""
     std.sys.Fs.resolve(me) ?? me
 }
 
-pub fn home_of(said: Option<str>, env: std.sys.EnvMap) -> str fails { StartupError } {
+priv fn home_of(said: Option<str>, env: std.sys.EnvMap) -> str fails { StartupError } {
     if said is .Some(h) && !h.is_empty() { return h.clone() }
     let user = env.get("HOME") ?? ""
     if user.is_empty() { fail StartupError { said: "No home folder. Set --home FOLDER or ARRTERY_HOME." } }
@@ -20,11 +22,11 @@ pub fn home_of(said: Option<str>, env: std.sys.EnvMap) -> str fails { StartupErr
 
 /// Opens an arrtery that is there already. Somebody else's folder is left alone: what root writes there, arrtery could not
 /// read any more.
-fn its_folder(home: str) needs { std.sys.Fs, native.C } fails { StartupError } {
+priv fn its_folder(home: str) needs { std.sys.Fs, native.C } fails { StartupError } {
     if !(std.sys.Fs.exists("$home/arrtery.db") ?? false) { fail StartupError { said: "No database in $home. Set another folder with --home." } }
     not_somebody_elses(home)?
 }
-fn not_somebody_elses(home: str) needs { native.C } fails { StartupError } {
+priv fn not_somebody_elses(home: str) needs { native.C } fails { StartupError } {
     let (.Some(theirs), .Some(me)) = (native.owner_of(home), native.person("")) else { return }
     if theirs != me.id { fail StartupError { said: "$home belongs to another user. Run this as the user arrtery runs as: sudo -u NAME arrtery …" } }
 }

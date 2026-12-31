@@ -2,7 +2,7 @@ namespace fakes
 
 pub const KIND: str = "application/x-nzb"
 
-pub fn parts() -> Vec<arrtery.Part> {
+priv fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "fakes", name: "Mock Usenet client", role: .Downloader { accepts: [KIND.clone()] },
         settings: [
@@ -13,34 +13,37 @@ pub fn parts() -> Vec<arrtery.Part> {
 }
 
 /// The client. It outlives arrtery's crashes, as SABnzbd would.
-pub struct Item { id: str, title: str, payload: arrtery.Payload, got: u64 = 0, failed: Option<arrtery.Fault> = .None }
+pub struct Item { pub id: str, pub title: str, pub payload: arrtery.Payload, pub got: u64 = 0, pub failed: Option<arrtery.Fault> = .None }
 pub struct Client {
-    items: Vec<Item> = []
-    adds: u64 = 0                 // downloads ever begun
-    hidden: bool = false
-    jammed: bool = false
-    doubts: bool = false          // it is jammed by the one job it has, and does not know whether another would come
-    paused: bool = false
-    full: bool = false            // it takes no more downloads
-    tries: u64 = 0                // how often it was asked to take one
+    pub items: Vec<Item> = []
+    pub adds: u64 = 0                 // downloads ever begun
+    pub hidden: bool = false
+    pub jammed: bool = false
+    pub doubts: bool = false          // it is jammed by the one job it has, and does not know whether another would come
+    pub paused: bool = false
+    pub full: bool = false            // it takes no more downloads
+    pub tries: u64 = 0                // how often it was asked to take one
     // Ways in which real clients tell only half of it, for a while.
-    proud: bool = false           // paused or jammed, its jobs still say that they work
-    mute: bool = false            // it lists no files
-    slow: bool = false            // it lists one more file that is still coming, even when it is done
-    unlisted: Vec<Item> = []      // what was there a moment ago, as the adapter still knows it
-    fault: Bug = .None
-    clock: u64 = 0
+    pub proud: bool = false           // paused or jammed, its jobs still say that they work
+    pub mute: bool = false            // it lists no files
+    pub slow: bool = false            // it lists one more file that is still coming, even when it is done
+    pub unlisted: Vec<Item> = []      // what was there a moment ago, as the adapter still knows it
+    pub fault: Bug = .None
+    pub clock: u64 = 0
 }
 /// Mistakes a real adapter could make. The rules must catch every one.
 @derive(Copy, Eq, Show) pub enum Bug { None, Doubles, Forgets, Empties, Blames, Fidgets, Grabs, Shares, Nods, Hastes, Climbs, Crowds }
 
-fn size(i: Item) -> u64 { 3 }
-fn is(i: Item, sort: str) -> bool { i.payload.prints.any({ p => p.starts_with(sort) }) }
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+priv fn size(i: Item) -> u64 { 3 }
+priv fn is(i: Item, sort: str) -> bool { i.payload.prints.any({ p => p.starts_with(sort) }) }
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
 
 pub fn Client.tick(mut c: Client) -> () {
     c.clock += 1
-    if c.doubts && c.items.len() > 1 { c.jammed = false; c.doubts = false }
+    if c.doubts && c.items.len() > 1 {
+        c.jammed = false
+        c.doubts = false
+    }
     if c.paused { return }
     if c.jammed {
         if c.fault == .Blames { for i in mut c.items { if i.got < 3 { i.failed = .Some(arrtery.Fault { fault_kind: .Damaged, said: "disk error" }) } } }
@@ -56,7 +59,7 @@ pub fn Client.tick(mut c: Client) -> () {
         return
     }
 }
-fn state(c: Client, n: u64) -> arrtery.State {
+priv fn state(c: Client, n: u64) -> arrtery.State {
     let i = c.items[n]
     if i.failed is .Some(f) { return .Failed { fault: f.clone() } }
     if i.got >= size(i) { return .Done }
@@ -66,7 +69,7 @@ fn state(c: Client, n: u64) -> arrtery.State {
     for k in 0..n { if c.items[k].failed is .None && c.items[k].got < 3 { return .Waiting { on: problem(.Turn, "others go first") } } }
     .Working { doing: "Fetching" }
 }
-fn view(c: Client) -> arrtery.DownloaderView {
+priv fn view(c: Client) -> arrtery.DownloaderView {
     let jobs: Vec<arrtery.Job> = []
     let busy: u64 = 0
     for n in 0..c.items.len() {
@@ -78,7 +81,7 @@ fn view(c: Client) -> arrtery.DownloaderView {
     let stuck: Option<arrtery.Problem> = if c.jammed { .Some(problem(.Storage, "the disk is not there")) } else if c.paused { .Some(problem(.Paused, "the queue is paused")) } else { .None }
     arrtery.DownloaderView { jobs, room: if busy < 3 { 3 - busy } else { 0 }, problem: stuck, doubt: c.doubts }
 }
-fn files(c: Client, id: str) -> Vec<arrtery.File> {
+priv fn files(c: Client, id: str) -> Vec<arrtery.File> {
     for i in c.items { if i.id == id {
         let folder = arrtery.Place { root: "done", path: if c.fault == .Shares { "tv" } else if c.fault == .Climbs { "../${i.title}.[$id]" } else { "${i.title}.[$id]" } }
         if is(i, "half") { return [
@@ -93,16 +96,19 @@ fn files(c: Client, id: str) -> Vec<arrtery.File> {
     } }
     []
 }
-fn add(mut c: Client, o: arrtery.Download) -> () {
+priv fn add(mut c: Client, o: arrtery.Download) -> () {
     if c.fault != .Doubles { for i in mut c.items { if i.id == o.id {
-        if i.failed.is_some() && i.payload.passwords != o.payload.passwords { i.failed = .None; i.got = 2 }
+        if i.failed.is_some() && i.payload.passwords != o.payload.passwords {
+            i.failed = .None
+            i.got = 2
+        }
         i.payload = o.payload.clone()
         return
     } } }
     c.adds += 1
     c.items.push(Item { id: o.id.clone(), title: o.title.clone(), payload: o.payload.clone() })
 }
-fn remove(mut c: Client, id: str) -> () {
+priv fn remove(mut c: Client, id: str) -> () {
     let all = c.fault == .Grabs
     c.items.retain({ i => i.id != id && !(all && i.id.starts_with("nzo_")) })
 }

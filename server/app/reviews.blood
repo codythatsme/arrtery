@@ -2,25 +2,25 @@
 /// contact a provider. The real handler still validates the submitted values.
 namespace app
 
-const REVIEWS: u32 = 102
-bundle ReviewServices = { Forms, Edits, Imports, Fetching, SubtitleOffers, ChangeFeed, store.TitleSummaries, std.sys.Random }
+priv const REVIEWS: u32 = 102
+priv bundle ReviewServices = { Forms, Edits, Imports, Fetching, SubtitleOffers, ChangeFeed, store.TitleSummaries, std.sys.Random }
 
-@derive(std.Json) struct Proposal {
-    operation: str
-    target: str
-    choice: str
-    input: std.json.Value
+@derive(std.Json) priv struct Proposal {
+    priv operation: str
+    priv target: str
+    priv choice: str
+    priv input: std.json.Value
 }
-@derive(std.Json) struct Difference { path: str, before: std.json.Value, after: std.json.Value }
-@derive(std.Json) struct Impact {
-    changes: Vec<Difference> = []
-    effects: Vec<std.json.Value> = []
-    deferred: Vec<str> = []
-    review: Option<Receipt> = .None
+@derive(std.Json) priv struct Difference { priv path: str, priv before: std.json.Value, priv after: std.json.Value }
+@derive(std.Json) priv struct Impact {
+    priv changes: Vec<Difference> = []
+    priv effects: Vec<std.json.Value> = []
+    priv deferred: Vec<str> = []
+    priv review: Option<Receipt> = .None
 }
-struct Inspected { revision: str, impact: Impact, required: bool, binding: str }
+priv struct Inspected { priv revision: str, priv impact: Impact, priv required: bool, priv binding: str }
 
-fn difference(mut report: Impact, path: str, before: std.json.Value, after: std.json.Value) {
+priv fn difference(mut report: Impact, path: str, before: std.json.Value, after: std.json.Value) {
     if before.is_object() && after.is_object() {
         for k in console.keys_of(after) {
             let key = if path == "" { k.clone() } else { "$path.$k" }
@@ -31,20 +31,20 @@ fn difference(mut report: Impact, path: str, before: std.json.Value, after: std.
     }
 }
 
-fn effect(mut report: Impact, kind: str, details: std.json.Value) {
+priv fn effect(mut report: Impact, kind: str, details: std.json.Value) {
     report.effects.push(console.put(details, "kind", console.string(kind)))
 }
-fn explanation(mut report: Impact, kind: str, said: str) {
+priv fn explanation(mut report: Impact, kind: str, said: str) {
     effect(mut report, kind, console.object([("said", console.string(said))]))
 }
 
-fn decode_form<T: std.Json>(v: std.json.Value) -> T fails { ApiError } {
+priv fn decode_form<T: std.Json>(v: std.json.Value) -> T fails { ApiError } {
     std.json.decode<T>(v.encode()) catch { b => fail bad(b.field ?? "", "Invalid input. Check the form and try again.") }
 }
 
 /// Do not retain passwords or supplied keys in a decision, even hashed. Each
 /// review names the fields, and the commit authenticates their actual values.
-fn public_input(op: str, body: std.json.Value) -> std.json.Value {
+priv fn public_input(op: str, body: std.json.Value) -> std.json.Value {
     if op == "PUT owner" { return console.object([("end_keys", console.boolean(console.yes(body,"end_keys")))]) }
     if op == "POST questions/:id" && body.get_view("password").is_some() { return console.put(body, "password", console.boolean(true)) }
     if op != "POST setup/import" { return body.clone() }
@@ -60,7 +60,7 @@ fn public_input(op: str, body: std.json.Value) -> std.json.Value {
     console.put(body, "choices", console.array(choices))
 }
 
-fn can_review(p: Proposal, caller: Caller) fails { ApiError } {
+priv fn can_review(p: Proposal, caller: Caller) fails { ApiError } {
     if !can_preview(p.operation) { fail bad("operation", "Choose an operation that supports preview.") }
     if p.operation.contains(":id") != (p.target != "") || p.target.len() > 1024 || !one_line(p.target) { fail bad("target", "Choose the item to change.") }
     if caller.read_only { fail ApiError { status: 403, code: "read_only", said: "This key is read-only" } }
@@ -75,7 +75,7 @@ fn can_review(p: Proposal, caller: Caller) fails { ApiError } {
 
 /// A preview must give the same refusal as the eventual action, without
 /// logging a refused write. The handlers still check again at the effect.
-fn dry_operation(p: Proposal) -> str {
+priv fn dry_operation(p: Proposal) -> str {
     let action = console.text(p.input,"do")
     match p.operation {
         "DELETE titles/:id" => if p.choice is "delete" | "bin" { "delete_files" } else { "" }
@@ -90,7 +90,7 @@ fn dry_operation(p: Proposal) -> str {
     }
 }
 
-fn inspect_change(p: Proposal, caller: Caller, here: ServerContext, expected: str, applying: bool) -> Inspected needs { ReviewServices } fails { native.DbError, ApiError } {
+priv fn inspect_change(p: Proposal, caller: Caller, here: ServerContext, expected: str, applying: bool) -> Inspected needs { core.ReleaseMarks, ReviewServices } fails { native.DbError, ApiError } {
     can_review(p, caller)?
     if DryRun.only() {
         let blocked = dry_operation(p)
@@ -116,7 +116,7 @@ fn inspect_change(p: Proposal, caller: Caller, here: ServerContext, expected: st
     Inspected { revision, impact, required, binding }
 }
 
-fn preview(req: http.Request, caller: Caller, here: ServerContext) -> http.Response needs { ReviewServices } fails { native.DbError, ApiError } {
+priv fn preview(req: http.Request, caller: Caller, here: ServerContext) -> http.Response needs { core.ReleaseMarks, ReviewServices } fails { native.DbError, ApiError } {
     let proposal = body_of<Proposal>(req)?
     proposal.input = public_input(proposal.operation, proposal.input)
     let checked = inspect_change(proposal, caller, here, req.header(REVISION) ?? "", false)?
@@ -126,7 +126,7 @@ fn preview(req: http.Request, caller: Caller, here: ServerContext) -> http.Respo
     (move result).with_added_header(REVISION, checked.revision)
 }
 
-fn check_change(req: http.Request, op: str, target: str, caller: Caller, here: ServerContext) needs { ReviewServices } fails { native.DbError, ApiError } {
+priv fn check_change(req: http.Request, op: str, target: str, caller: Caller, here: ServerContext) needs { core.ReleaseMarks, ReviewServices } fails { native.DbError, ApiError } {
     let form = editable_form(op)
     let expected = req.header(REVISION) ?? ""
     if !can_preview(op) {
@@ -136,8 +136,8 @@ fn check_change(req: http.Request, op: str, target: str, caller: Caller, here: S
     let value = if req.body_bytes().is_empty() { std.json.Value.Null } else { body_of<std.json.Value>(req)? }
     if !console.unique_keys(value) { fail bad("", "Remove duplicate fields.") }
     if op == "POST setup/import" && console.text(value, "action") != "apply" { return }
-    let choice = if op == "DELETE titles/:id" { asked_in(req)?.lookup("files") ?? "keep" }
-        else if op == "DELETE downloads/:id" { asked_in(req)?.lookup("then") ?? "next" } else { "" }
+    let choice = if op == "DELETE titles/:id" { asked_in(req)?.get_cloned("files") ?? "keep" }
+        else if op == "DELETE downloads/:id" { asked_in(req)?.get_cloned("then") ?? "next" } else { "" }
     let proposal = Proposal { operation: op.clone(), target: target.clone(), choice, input: public_input(op, value) }
     let checked = inspect_change(proposal, caller, here, expected, true)?
     let reference = req.header(REVIEW) ?? ""

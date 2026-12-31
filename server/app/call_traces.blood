@@ -2,36 +2,36 @@
 /// Calls belong to one sequential source or downloader worker. No network addresses or external names cross here.
 namespace app
 
-const TRACE_DETAIL: u32 = 85
-const TRACE_COUNT: u64 = 256
-const TRACE_CALLS: u64 = 32
+priv const TRACE_DETAIL: u32 = 85
+priv const TRACE_COUNT: u64 = 256
+priv const TRACE_CALLS: u64 = 32
 
-@derive(std.Json) struct TimedCall {
-    offset_ms: u64
-    duration_ms: u64
-    method: str
-    status: Option<u32>
-    cause: str
+@derive(std.Json) priv struct TimedCall {
+    priv offset_ms: u64
+    priv duration_ms: u64
+    priv method: str
+    priv status: Option<u32>
+    priv cause: str
 }
-@derive(std.Json) struct CallTrace {
-    id: str
-    connection: u64
-    attempt: u64 = 1
-    previous: str = ""
-    cause: str = ""
-    retry_at: Option<u64> = .None
-    calls: Vec<TimedCall> = []
-    omitted: u64 = 0
+@derive(std.Json) priv struct CallTrace {
+    priv id: str
+    priv connection: u64
+    priv attempt: u64 = 1
+    priv previous: str = ""
+    priv cause: str = ""
+    priv retry_at: Option<u64> = .None
+    priv calls: Vec<TimedCall> = []
+    priv omitted: u64 = 0
 }
-@derive(std.Json) struct TraceAnswer { trace: Option<CallTrace> }
+@derive(std.Json) priv struct TraceAnswer { priv trace: Option<CallTrace> }
 
-shareable service CallTraces {
+priv shareable service CallTraces {
     fn remember(t: CallTrace)
     fn get(id: str) -> Option<CallTrace>
 }
-fn no_traces() -> std.sync.Mutex<Vec<CallTrace>> { std.sync.Mutex.new([]) }
-fn discard_traces(move all: std.sync.Mutex<Vec<CallTrace>>) { let _ = std.sync.Mutex.into_inner(move all) }
-layer CallTraces.Kept: CallTraces {
+priv fn no_traces() -> std.sync.Mutex<Vec<CallTrace>> { std.sync.Mutex.new([]) }
+priv fn discard_traces(move all: std.sync.Mutex<Vec<CallTrace>>) { let _ = std.sync.Mutex.into_inner(move all) }
+pub layer CallTraces.Kept: CallTraces {
     let traces: std.sync.Mutex<Vec<CallTrace>> = no_traces()
     defer discard_traces(move traces)
     fn remember(t: CallTrace) {
@@ -43,37 +43,40 @@ layer CallTraces.Kept: CallTraces {
     fn get(id: str) -> Option<CallTrace> { traces.with { mut all => all.find({ t => t.id == id }) } }
 }
 
-struct CallBatch { began: u64 = 0, calls: Vec<TimedCall> = [], omitted: u64 = 0 }
-struct PreviousAttempt { action: str, job: str, id: str, at: u64, cause: str, attempt: u64 }
-struct WorkerClock { batch: CallBatch = CallBatch {}, failed: Vec<PreviousAttempt> = [] }
-fn new_worker_clock() -> std.sync.Mutex<WorkerClock> { std.sync.Mutex.new(WorkerClock {}) }
-fn drop_worker_clock(move w: std.sync.Mutex<WorkerClock>) { let _ = std.sync.Mutex.into_inner(move w) }
-fn elapsed_ms(start: u64, end: u64) -> u64 { (end - std.num.min(start, end)) / 1_000_000 }
-fn CallBatch.note(mut b: CallBatch, began: u64, end: u64, method: str, status: Option<u32>, cause: str) {
-    if b.calls.len() >= TRACE_CALLS { b.omitted += 1; return }
+pub struct CallBatch { pub began: u64 = 0, pub calls: Vec<TimedCall> = [], pub omitted: u64 = 0 }
+priv struct PreviousAttempt { priv action: str, priv job: str, priv id: str, priv at: u64, priv cause: str, priv attempt: u64 }
+pub struct WorkerClock { pub batch: CallBatch = CallBatch {}, pub failed: Vec<PreviousAttempt> = [] }
+priv fn new_worker_clock() -> std.sync.Mutex<WorkerClock> { std.sync.Mutex.new(WorkerClock {}) }
+priv fn drop_worker_clock(move w: std.sync.Mutex<WorkerClock>) { let _ = std.sync.Mutex.into_inner(move w) }
+priv fn elapsed_ms(start: u64, end: u64) -> u64 { (end.saturating_sub(start)) / 1_000_000 }
+pub fn CallBatch.note(mut b: CallBatch, began: u64, end: u64, method: str, status: Option<u32>, cause: str) {
+    if b.calls.len() >= TRACE_CALLS {
+        b.omitted += 1
+        return
+    }
     let verb = if method is "GET" | "POST" | "HEAD" | "PUT" | "PATCH" | "DELETE" { method.clone() } else { "HTTP" }
     b.calls.push(TimedCall { offset_ms: elapsed_ms(b.began, began), duration_ms: elapsed_ms(began, end), method: verb, status, cause: cause.clone() })
 }
 
-struct Operation {
-    action: str
-    label: str
-    download: str = ""
-    title: Option<u64> = .None
-    cause: str = ""
-    until: u64 = 0
+pub struct Operation {
+    pub action: str
+    pub label: str
+    pub download: str = ""
+    pub title: Option<u64> = .None
+    pub cause: str = ""
+    pub until: u64 = 0
 }
-fn Operation.problem(o: Operation, s: arrtery.Problem) -> Operation {
+pub fn Operation.problem(o: Operation, s: arrtery.Problem) -> Operation {
     Operation { cause: store.cause_word(s.cause), until: s.until, ..o.clone() }
 }
-fn Operation.fault(o: Operation, k: arrtery.FaultKind) -> Operation {
+pub fn Operation.fault(o: Operation, k: arrtery.FaultKind) -> Operation {
     Operation { cause: std.text.ascii_lower_str("$k"), ..o.clone() }
 }
 
-struct Observed { event: store.Event, detail: CallTrace }
+priv struct Observed { priv event: store.Event, priv detail: CallTrace }
 /// Ordinary polls are silent. Record a failure, a changed reason and recovery, without flooding the log while
 /// a client stays down. Only the same action for the same local job on this worker can be a retry.
-fn WorkerClock.finish(mut w: WorkerClock, o: Operation, id: str, connection: u64, job: str, now: u64, end: u64) -> Option<Observed> {
+pub fn WorkerClock.finish(mut w: WorkerClock, o: Operation, id: str, connection: u64, job: str, now: u64, end: u64) -> Option<Observed> {
     if o.cause == "stopping" { return .None }
     let poll = o.action == "download.poll"
     let linked = poll || job.starts_with("download:") || o.action == "source.feed"

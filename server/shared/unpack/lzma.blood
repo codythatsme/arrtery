@@ -2,64 +2,64 @@
 /// for is told there; here they lie behind one another.
 namespace unpack
 
-const IS_MATCH: u64 = 0
-const IS_REP: u64 = 192
-const IS_REP_0: u64 = 204
-const IS_REP_1: u64 = 216
-const IS_REP_2: u64 = 228
-const IS_REP_0_LONG: u64 = 240
-const SLOT: u64 = 432
-const NEAR: u64 = 687                 // the trees for the lower digits of a distance. Their first is never used
-const ALIGN: u64 = 802
-const LENGTH: u64 = 818
-const REP_LENGTH: u64 = 1_332
-const LITERAL: u64 = 1_846
+priv const IS_MATCH: u64 = 0
+priv const IS_REP: u64 = 192
+priv const IS_REP_0: u64 = 204
+priv const IS_REP_1: u64 = 216
+priv const IS_REP_2: u64 = 228
+priv const IS_REP_0_LONG: u64 = 240
+priv const SLOT: u64 = 432
+priv const NEAR: u64 = 687                 // the trees for the lower digits of a distance. Their first is never used
+priv const ALIGN: u64 = 802
+priv const LENGTH: u64 = 818
+priv const REP_LENGTH: u64 = 1_332
+priv const LITERAL: u64 = 1_846
 
 /// No symbol needs more bytes than this.
-const SYMBOL: u64 = 24
+priv const SYMBOL: u64 = 24
 
-struct Lzma {
-    probs: Vec<u16> = []
-    lc: u64 = 0
-    lp: u64 = 0
-    pb: u64 = 0
-    state: u64 = 0
-    rep0: u64 = 0
-    rep1: u64 = 0
-    rep2: u64 = 0
-    rep3: u64 = 0
-    range: u32 = 0
-    code: u32 = 0
-    ended: bool = false               // it said so itself
-    since: u64 = 0                    // where in the window the dictionary begins
+priv struct Lzma {
+    priv probs: Vec<u16> = []
+    priv lc: u64 = 0
+    priv lp: u64 = 0
+    priv pb: u64 = 0
+    priv state: u64 = 0
+    priv rep0: u64 = 0
+    priv rep1: u64 = 0
+    priv rep2: u64 = 0
+    priv rep3: u64 = 0
+    priv range: u32 = 0
+    priv code: u32 = 0
+    priv ended: bool = false               // it said so itself
+    priv since: u64 = 0                    // where in the window the dictionary begins
 }
 
 /// One byte says how much of what was before counts for what comes. False when no program writes that.
-fn Lzma.shape(mut l: Lzma, b: u64, most: u64) -> bool {
+priv fn Lzma.shape(mut l: Lzma, b: u64, most: u64) -> bool {
     if b >= 225 { return false }
     l.lc = b % 9
     l.lp = b / 9 % 5
     l.pb = b / 45
     l.lc + l.lp <= most
 }
-fn Lzma.reset(mut l: Lzma) -> () {
-    l.probs = Vec.filled(LITERAL + (0x300u64 << (l.lc + l.lp)), 1_024)
+priv fn Lzma.reset(mut l: Lzma) -> () {
+    l.probs = Vec.filled(LITERAL + (0x300 << (l.lc + l.lp)), 1_024)
     l.state = 0
     l.rep0 = 0
     l.rep1 = 0
     l.rep2 = 0
     l.rep3 = 0
 }
-fn Lzma.begin(mut l: Lzma, b: [u8]) -> bool {
+priv fn Lzma.begin(mut l: Lzma, b: [u8]) -> bool {
     if b.len < 5 || b[0] != 0 { return false }
     l.range = 0xFFFF_FFFF
     l.code = std.bytes.load_u32_be(b, 1)
     l.code != 0xFFFF_FFFF
 }
 
-@derive(Copy) struct Range { range: u32, code: u32, at: u64 }
+@derive(Copy) priv struct Range { priv range: u32, priv code: u32, priv at: u64 }
 
-@inline(always) @overflow(wrap) fn Range.bit(mut r: Range, src: [u8], mut probs: [u16], i: u64) -> u64 {
+@inline(always) @overflow(wrap) priv fn Range.bit(mut r: Range, src: [u8], mut probs: [u16], i: u64) -> u64 {
     if r.range < 0x0100_0000 {
         r.range = r.range << 8
         r.code = r.code << 8 | src[r.at].to_u32()
@@ -78,14 +78,14 @@ fn Lzma.begin(mut l: Lzma, b: [u8]) -> bool {
         1
     }
 }
-@inline(always) @overflow(wrap) fn Range.tree(mut r: Range, src: [u8], mut probs: [u16], base: u64, bits: u64) -> u64 {
+@inline(always) @overflow(wrap) priv fn Range.tree(mut r: Range, src: [u8], mut probs: [u16], base: u64, bits: u64) -> u64 {
     let m: u64 = 1
     for _ in 0..bits { m = m << 1 | r.bit(src, mut probs, base + m) }
-    m - (1u64 << bits)
+    m - (1 << bits)
 }
 /// The same, the smallest digit first.
-@inline(always) @overflow(wrap) fn Range.tree_back(mut r: Range, src: [u8], mut probs: [u16], base: u64, bits: u64) -> u64 {
-    let (m, out) = (1u64, 0u64)
+@inline(always) @overflow(wrap) priv fn Range.tree_back(mut r: Range, src: [u8], mut probs: [u16], base: u64, bits: u64) -> u64 {
+    let (m, out): (u64, u64) = (1, 0)
     for i in 0..bits {
         let b = r.bit(src, mut probs, base + m)
         m = m << 1 | b
@@ -93,12 +93,12 @@ fn Lzma.begin(mut l: Lzma, b: [u8]) -> bool {
     }
     out
 }
-@overflow(wrap) fn Range.length(mut r: Range, src: [u8], mut probs: [u16], base: u64, pos: u64) -> u64 {
+@overflow(wrap) priv fn Range.length(mut r: Range, src: [u8], mut probs: [u16], base: u64, pos: u64) -> u64 {
     if r.bit(src, mut probs, base) == 0 { return r.tree(src, mut probs, base + 2 + pos * 8, 3) }
     if r.bit(src, mut probs, base + 1) == 0 { return 8 + r.tree(src, mut probs, base + 130 + pos * 8, 3) }
     16 + r.tree(src, mut probs, base + 258, 8)
 }
-@overflow(wrap) fn Range.distance(mut r: Range, src: [u8], mut probs: [u16], length: u64) -> u64 {
+@overflow(wrap) priv fn Range.distance(mut r: Range, src: [u8], mut probs: [u16], length: u64) -> u64 {
     let slot = r.tree(src, mut probs, SLOT + least(length, 3) * 64, 6)
     if slot < 4 { return slot }
     let bits = (slot >> 1) - 1
@@ -124,11 +124,11 @@ fn Lzma.begin(mut l: Lzma, b: [u8]) -> bool {
 /// Goes on until `goal` bytes were unpacked altogether or `stop` in `src` is passed, and answers how far it came in `src`,
 /// which has more behind `stop`. The last copy may go past the goal. None when it cannot be right.
 @overflow(wrap)
-fn Lzma.run(mut l: Lzma, src: [u8], stop: u64, mut w: Window, goal: u64) -> Option<u64> {
+priv fn Lzma.run(mut l: Lzma, src: [u8], stop: u64, mut w: Window, goal: u64) -> Option<u64> {
     let r = Range { range: l.range, code: l.code, at: 0 }
     let (state, rep0) = (l.state, l.rep0)
     let (at, total, since, size) = (w.at, w.total, l.since, w.size)
-    let (lc, lp_mask, pb_mask) = (l.lc, (1u64 << l.lp) - 1, (1u64 << l.pb) - 1)
+    let (lc, lp_mask, pb_mask) = (l.lc, (1 << l.lp) - 1, (1 << l.pb) - 1)
     let probs = l.probs.view_of_mut()
     let buf = w.buf.view_of_mut()
     let good = true
@@ -216,7 +216,7 @@ fn Lzma.run(mut l: Lzma, src: [u8], stop: u64, mut w: Window, goal: u64) -> Opti
 
 // ---- as it lies in a file
 
-fn unlzma(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
+priv fn unlzma(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { digest.C, Folder } fails { Trouble } {
     let l = Lzma {}
     if about.len < 5 || !l.shape(about[0].to_u64(), 12) { fail foreign("Unusual LZMA settings") }
     let x = Window.new(le(about, 1, 4), d.still(), memory)?
@@ -229,7 +229,7 @@ fn unlzma(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> (
         if f.left() < SYMBOL { f.more()? }
         let there = f.left()
         let stop = if f.ended { there } else { there - least(there, SYMBOL) }
-        let Some(used) = l.run(f.ahead(), stop, mut x, least(x.goal(), end)) else { fail f.broken() }
+        let .Some(used) = l.run(f.ahead(), stop, mut x, least(x.goal(), end)) else { fail f.broken() }
         if used > there { fail f.broken() }
         f.at += used
         if x.total > end { fail f.broken() }
@@ -237,7 +237,7 @@ fn unlzma(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> (
     }
 }
 
-fn unlzma2(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
+priv fn unlzma2(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { digest.C, Folder } fails { Trouble } {
     let n = byte_at(about, 0)
     if n > 40 { fail foreign("Unusual LZMA2 settings") }
     let x = Window.new(if n == 40 { 0xFFFF_FFFF } else { (2 | n & 1) << (n / 2 + 11) }, d.still(), memory)?
@@ -281,7 +281,7 @@ fn unlzma2(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> 
         if f.left() < n || !l.begin(f.view()[0..n]) { fail f.broken() }
         let (used, end) = (5u64, x.total + out)
         while x.total < end {
-            let Some(more) = l.run(f.ahead()[used..], n - used, mut x, least(x.goal(), end)) else { fail f.broken() }
+            let .Some(more) = l.run(f.ahead()[used..], n - used, mut x, least(x.goal(), end)) else { fail f.broken() }
             used += more
             if used > n || x.total > end || l.ended { fail f.broken() }
             x.send(mut d, mut w)?
@@ -290,7 +290,7 @@ fn unlzma2(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> 
     }
 }
 /// Bytes that were not packed belong to what may be copied later, too.
-fn Window.keep(mut x: Window, b: [u8]) -> () {
+pub fn Window.keep(mut x: Window, b: [u8]) -> () {
     let n = least(b.len, x.buf.len() - x.at)
     let buf = x.buf.view_of_mut()
     for i in 0..n { buf[x.at + i] = b[i] }

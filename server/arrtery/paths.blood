@@ -38,7 +38,10 @@ pub fn longest_word(title: str) -> str {
     let best = ""
     let word = ""
     for c in title.chars() {
-        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if std.text.is_alphanumeric(c) {
+            std.text.push_scalar(mut word, c)
+            continue
+        }
         if word.len() > best.len() { best = word.clone() }
         word = ""
     }
@@ -56,4 +59,12 @@ pub fn numbers_in(path: str) -> Option<(u32, u32)> {
         return .Some(((std.num.parse_u64(name[i + 1..e]) ?? continue).to_u32(), (std.num.parse_u64(name[e + 1..end]) ?? continue).to_u32()))
     }
     .None
+}
+
+/// Remote paths keep Unix backslashes literal. Some torrent clients send a
+/// drive letter with a mix of slash styles.
+@derive(Copy) pub enum RemotePath { MixedDrive, AbsoluteDrive }
+pub fn remote_path(path: str, source: RemotePath) -> str {
+    let windows = path.starts_with("\\\\") || (path.len() > 2 && path.byte(1) == ':' && (source is .MixedDrive || path.byte(2) == '\\'))
+    if windows { path.replace("\\", "/") } else { path.clone() }
 }

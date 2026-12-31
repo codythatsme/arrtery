@@ -1,12 +1,12 @@
 namespace native
 
-fn at(path: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Work, path: path.clone() } }
-fn read_back(s: arrtery.OpenFile, from: u64, n: u64) -> Vec<u8> needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn at(path: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Work, path: path.clone() } }
+priv fn read_back(s: arrtery.OpenFile, from: u64, n: u64) -> Vec<u8> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let b = std.bytes.Bytes.new()
     let _ = arrtery.Workspace.read(s, from, n, mut b)?
     b.view_of().to_vec()
 }
-fn why(r: Result<arrtery.OpenFile, arrtery.Problem>) -> str { match r { .Ok(_) => "it worked", .Err(s) => "${s.cause}: ${s.said}" } }
+priv fn why(r: Result<arrtery.OpenFile, arrtery.Problem>) -> str { match r { .Ok(_) => "it worked", .Err(s) => "${s.cause}: ${s.said}" } }
 
 test "files grow in any order, by several hands, and are known again" {
     provide { std.sys.Host, C, std.tasks.PoolTasks } {
@@ -17,7 +17,7 @@ test "files grow in any order, by several hands, and are known again" {
         std.sys.Fs.make_dir_all("$top/work")?
         provide { WorkspaceFolders("$top/home", "$top/work") } {
             let s = arrtery.Workspace.open(at("k3-1/film.mkv"), 100_000)?
-            assert arrtery.Workspace.size(s)? == 100_000 && read_back(s, 99_990, 100)? == Vec.filled(10u64, 0u8)
+            assert arrtery.Workspace.size(s)? == 100_000 && read_back(s, 99_990, 100)? == Vec.filled(10, 0)
             scope {
                 let one = fork { try arrtery.Workspace.write(s, 50_000, b"later") }
                 let two = fork { try arrtery.Workspace.write(s, 0, b"first") }
@@ -91,12 +91,12 @@ test "what cannot be deleted keeps nothing else" {
         let top = t.path().clone()
         std.sys.Fs.make_dir_all("$top/home")?
         // Nothing can be taken out of these folders, and they lie between the others whatever order the disk lists them in.
-        let shut: Vec<str> = [ "$top/work/k/in/shut$i" for i in 0..5u64 ]
+        let shut: Vec<str> = [ "$top/work/k/in/shut$i" for i in 0..5 ]
         for path in shut {
             std.sys.Fs.make_dir_all(path)?
             std.sys.write_text("$path/film.rar", "x")?
         }
-        for i in 0..40u64 { std.sys.write_text("$top/work/k/in/film.part$i.rar", "x")? }
+        for i in 0..40 { std.sys.write_text("$top/work/k/in/film.part$i.rar", "x")? }
         std.sys.Fs.make_dir_all("$top/work/k/out/deep/er")?
         std.sys.write_text("$top/work/k/out/deep/er/film.mkv", "x")?
         for path in shut { chmod(path, 0o555)? }

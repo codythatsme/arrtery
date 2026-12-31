@@ -18,7 +18,7 @@ pub fn parts() -> Vec<arrtery.Part> {
     }]
 }
 
-pub layer Qbittorrent(config: arrtery.PartConfig): arrtery.Downloader needs { arrtery.Web, std.sys.Clock } {
+pub layer Qbittorrent(config: arrtery.PartConfig): arrtery.Downloader needs { digest.C, arrtery.Web, std.sys.Clock } {
     let client: Client = Client.of(config)
     let memory: std.sync.Mutex<Memory> = open_memory(config)
     defer close_memory(move memory)
@@ -29,7 +29,7 @@ pub layer Qbittorrent(config: arrtery.PartConfig): arrtery.Downloader needs { ar
 }
 
 /// Hears what is new, and sees to whatever only needs a push.
-fn survey(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> (Vec<torrents.Held>, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn survey(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> (Vec<torrents.Held>, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     listen(c, memory)?
     let all = memory.with { mut m => m.held(s) }
@@ -49,7 +49,7 @@ fn survey(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>)
     (move all, move s)
 }
 /// What was still to be said of those that were handed over a moment ago and are listed now.
-fn settle(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn settle(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     for x in memory.with({ mut m => m.notes.coming.clone() }) {
         let there = all.find({ h => h.hash == x.hash })
         let done = if there is .Some(h) {
@@ -60,17 +60,17 @@ fn settle(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>,
     }
 }
 
-fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> arrtery.DownloaderView needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> arrtery.DownloaderView needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let (all, s) = survey(c, config, memory)?
     let now = std.sys.Clock.now()
-    let (jobs, ours, stands) = memory.with { mut m => (m.notes.jobs(all, config.me, "qBittorrent"), folder_of(m.category, m.categories.lookup(m.category) ?? "", s), m.stands_still(s)) }
+    let (jobs, ours, stands) = memory.with { mut m => (m.notes.jobs(all, config.me, "qBittorrent"), folder_of(m.category, m.categories.get_cloned(m.category) ?? "", s), m.stands_still(s)) }
     jobs.append_cloned(memory.with { mut m => m.notes.missed(all, jobs, now) })
     arrtery.DownloaderView { jobs, room: torrents.room_left(all), problem: stands, hints: s.hints.clone(), puts: puts(config, s, ours) }
 }
 
 /// A look asks for the files of each job right after it saw all of them, so nobody has to ask for the list again.
-const FRESH: u64 = 2_000_000_000
-fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv const FRESH: u64 = 2_000_000_000
+priv fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     let now = std.sys.Clock.now()
     if memory.with({ mut m => now >= m.seen_at + FRESH }) { listen(c, memory)? }
@@ -83,7 +83,7 @@ fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, 
     torrents.files_of(h, parts, at, places_of(config, s), config.me)?
 }
 /// Empty while nobody has said what is in it.
-fn parts_of(c: Client, memory: std.sync.Mutex<Memory>, hash: str) -> Vec<torrents.Part> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn parts_of(c: Client, memory: std.sync.Mutex<Memory>, hash: str) -> Vec<torrents.Part> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let a = ask(c, memory, "GET", "torrents/files?hash=$hash", "", [])?
     // It went in this very moment.
     if a.status == 404 || a.status == 409 { return [] }

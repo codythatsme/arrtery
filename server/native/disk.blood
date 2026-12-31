@@ -1,7 +1,7 @@
 /// The disk calls that filing needs and `std.sys.Fs` does not have, or not in this shape.
 namespace native
 
-@derive(Eq, Show) pub struct DiskError { why: DiskErrorKind, said: str }
+@derive(Eq, Show) pub struct DiskError { pub why: DiskErrorKind, pub said: str }
 @derive(Copy, Eq, Show) pub enum DiskErrorKind {
     Missing     // the file, or the folder it should go in
     Taken       // something has that name already
@@ -27,13 +27,13 @@ pub fn DiskError.problem(t: DiskError) -> arrtery.Problem {
     arrtery.Problem { cause, said: t.said.clone() }
 }
 
-@derive(Copy, Eq, Show) pub struct DiskSpace { free: u64, total: u64 }
+@derive(Copy, Eq, Show) pub struct DiskSpace { pub free: u64, pub total: u64 }
 @derive(Copy) pub struct Copying { priv k: u64, priv total: u64 }
 /// A file that is open for reading. `bytes`: how large it was then.
-@derive(Copy) pub struct Reading { priv h: i64, bytes: u64 }
+@derive(Copy) pub struct Reading { priv h: i64, pub bytes: u64 }
 
 /// One recorded regular file. A target names a new entry inside the private bin.
-pub struct MediaChange { top: str, dev: u64, ino: u64, path: str, stamp: str, target: str = "", purge: bool = false }
+pub struct MediaChange { pub top: str, pub dev: u64, pub ino: u64, pub path: str, pub stamp: str, pub target: str = "", pub purge: bool = false }
 
 pub shareable service Disk {
     fn media(change: MediaChange) fails { DiskError }
@@ -76,11 +76,11 @@ priv const PIECE: u64 = 67_108_864
 /// Copies a file to a new name. Where the disk can share the blocks this takes no time and no space. `tell` hears how
 /// far it is, and stops it by answering false. When this returns the copy is whole and safe on the disk; when it
 /// fails there is none. A crash on the way leaves a part of it, so copy to a name of arrtery's own and rename.
-pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { Disk } fails { DiskError } {
+pub fn copy(from: str, to: str, tell: (u64, u64) -> bool from { tell }) needs { Disk } fails { DiskError } {
     let k = Disk.copy_begin(from, to)?
     let whole = false
     defer { if !whole { Disk.copy_end(k, to, false) ?? () } }
-    let done = 0u64
+    let done: u64 = 0
     loop {
         done = Disk.copy_some(k, to, PIECE)?
         if !tell(done, k.total) { fail DiskError { why: .Stopped, said: "Copying to $to was stopped." } }
@@ -92,13 +92,13 @@ pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { 
 
 /// Whether two files hold the same bytes. It reads both side by side, to the first difference. `go_on` is asked every
 /// few megabytes, because films are large and disks are slow.
-pub fn same_bytes(a: str, b: str, go_on: |u64| -> bool from {}) -> bool needs { Disk } fails { DiskError } {
+pub fn same_bytes(a: str, b: str, go_on: u64 -> bool from {}) -> bool needs { Disk } fails { DiskError } {
     let x = Disk.read_begin(a, false, false)?
     defer Disk.read_end(x)
     let y = Disk.read_begin(b, false, false)?
     defer Disk.read_end(y)
     if x.bytes != y.bytes { return false }
-    let at = 0u64
+    let at: u64 = 0
     while at < x.bytes {
         let (p, q) = (Disk.read_some(x, at, PIECE_READ)?, Disk.read_some(y, at, PIECE_READ)?)
         if p.is_empty() || p != q { return false }
@@ -185,7 +185,7 @@ priv fn free_on(free: std.sync.Mutex<Map<str, u64>>, drive: str) -> u64 { free.w
 priv fn take_from(free: std.sync.Mutex<Map<str, u64>>, drive: str, bytes: u64) {
     free.with { mut m =>
         let left = m.get_cloned(drive) ?? MOCK_TOTAL
-        m.insert(drive.clone(), left - std.num.min(left, bytes))
+        m.insert(drive.clone(), left.saturating_sub(bytes))
     }
 }
 priv fn forget_drives(move free: std.sync.Mutex<Map<str, u64>>) { let _ = std.sync.Mutex.into_inner(move free) }
@@ -246,7 +246,7 @@ priv fn real_remove(path: str) -> bool needs { C } fails { DiskError } {
 }
 priv fn real_read_begin(path: str, follow: bool, pieces: bool) -> Reading needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
-        let bytes = 0u64
+        let bytes: u64 = 0
         let h = C.disk_read_begin(c_path(path)?, if follow { 1 } else { 0 }, if pieces { 1 } else { 0 }, mut bytes)
         if h < 0 { fail disk_trouble((-h).to_i32(), path) }
         Reading { h, bytes }
@@ -262,8 +262,8 @@ priv fn real_read_some(r: Reading, at: u64, n: u64) -> Vec<u8> needs { C } fails
 }
 priv fn real_copy_begin(from: str, to: str) -> Copying needs { C } fails { DiskError } {
     provide { std.mem.Arena } {
-        let total = 0u64
-        let rc = 0i32
+        let total: u64 = 0
+        let rc: i32 = 0
         let k = C.disk_copy_begin(c_path(from)?, c_path(to)?, mut total, mut rc)
         check_both(rc, from, to)?
         Copying { k, total }

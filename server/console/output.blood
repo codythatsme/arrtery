@@ -2,13 +2,13 @@
 namespace console
 
 pub struct Context {
-    machine: bool
-    server: str = ""
-    revision: str = ""
-    next: Vec<Vec<str>> = []
+    pub machine: bool
+    pub server: str = ""
+    pub revision: str = ""
+    pub next: Vec<Vec<str>> = []
 }
 
-pub fn exit_code(e: Failure) -> u8 {
+priv fn exit_code(e: Failure) -> u8 {
     match e.code {
         "usage" => 2
         "signed_out" | "wrong_password" | "bad_key" => 3
@@ -43,14 +43,14 @@ pub fn safe(s: str) -> str {
     out
 }
 
-fn meta(ctx: Context) -> std.json.Value {
+priv fn meta(ctx: Context) -> std.json.Value {
     let b = std.json.object()
     if ctx.server != "" { b.push("server", string(ctx.server)) }
     if ctx.revision != "" { b.push("revision", string(ctx.revision)) }
     (move b).finish()
 }
 
-fn envelope(ctx: Context, ok: bool, data: std.json.Value) -> str {
+priv fn envelope(ctx: Context, ok: bool, data: std.json.Value) -> str {
     let key = if ok { "data" } else { "error" }
     object([("ok", boolean(ok)), (key, data.clone()), ("meta", meta(ctx)), ("next", json(ctx.next))]).encode()
 }
@@ -64,7 +64,7 @@ pub fn failed(ctx: Context, e: Failure) -> u8 needs { std.sys.Stdio } {
             ("retry_after_s", json(e.retry))
         ])
         if !e.details.is_null() { error = put(error, "details", e.details) }
-        print_line(envelope(ctx, false, error))
+        if !print_line(envelope(ctx, false, error)) { return 1 }
     } else {
         let field = if e.field != "" { "${safe(e.field)}: " } else { "" }
         std.sys.Stdio.eprintln("$field${safe(e.said)}")
@@ -76,14 +76,13 @@ pub fn failed(ctx: Context, e: Failure) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn success(ctx: Context, data: std.json.Value, page: str) -> u8 needs { std.sys.Stdio } {
-    if ctx.machine { print_line(envelope(ctx, true, data)) }
-    else if !page.is_empty() { print_line(page) }
-    0
+    if !ctx.machine && page.is_empty() { return 0 }
+    if print_line(if ctx.machine { envelope(ctx, true, data) } else { page.clone() }) { 0 } else { 1 }
 }
 
-fn plain_key(k: str) -> str { safe(k.replace("_", " ")) }
+priv fn plain_key(k: str) -> str { safe(k.replace("_", " ")) }
 
-fn format_value(value: std.json.Value, indent: str) -> str {
+priv fn format_value(value: std.json.Value, indent: str) -> str {
     let out = ""
     match value {
         .Object { keys, values } => {
@@ -102,7 +101,10 @@ fn format_value(value: std.json.Value, indent: str) -> str {
             if items.len() == 0 { return "none" }
             for i in 0..items.len() {
                 if i > 0 { out.push("\n$indent") }
-                if i >= 50 { out.push("${items.len() - i} more. Use --json for this whole page."); break }
+                if i >= 50 {
+                    out.push("${items.len() - i} more. Use --json for this whole page.")
+                    break
+                }
                 let item = items.get(i)
                 if item.is_object() && item.get_view("name").is_some() && item.get_view("id").is_some() {
                     let detail = ""
@@ -120,7 +122,7 @@ fn format_value(value: std.json.Value, indent: str) -> str {
     out
 }
 
-pub fn describe(value: std.json.Value) -> str { format_value(value, "") }
+priv fn describe(value: std.json.Value) -> str { format_value(value, "") }
 
 pub fn summary(c: Call, ctx: Context, data: std.json.Value) -> str {
     let page = ""
@@ -143,6 +145,10 @@ pub fn summary(c: Call, ctx: Context, data: std.json.Value) -> str {
     page
 }
 
-fn print_line(line: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? ()
+priv fn print_line(line: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("Cannot write command output.")
+        return false
+    } }
+    true
 }

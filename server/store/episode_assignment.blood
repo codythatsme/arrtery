@@ -19,19 +19,19 @@ pub fn videos_waiting(title: core.TitleId) -> Vec<core.Entry> needs { native.Db 
 }
 
 /// A video that no list has, with what its name says of it.
-pub struct Unlisted { path: str, season: u32, episode: Option<u32>, name: str }
+pub struct Unlisted { pub path: str, pub season: u32, pub episode: Option<u32>, pub name: str }
 /// What came of looking at all videos of a show. `was`: the files it had then, with their units. One that has changed since is
 /// left as it is.
-pub struct EpisodeAssignment { was: Vec<core.File>, placed: Vec<Placed> = [], unsure: Vec<Unsure> = [], unlisted: Vec<Unlisted> = [] }
+pub struct EpisodeAssignment { pub was: Vec<core.File>, pub placed: Vec<Placed> = [], pub unsure: Vec<Unsure> = [], pub unlisted: Vec<Unlisted> = [] }
 /// What that changed, for whoever tells people.
-@derive(Eq, Show) pub struct AssignmentChanges { placed: u64 = 0, moved: Vec<str> = [], unlisted: Vec<str> = [], asked: Vec<str> = [] }
+@derive(Eq, Show) pub struct AssignmentChanges { pub placed: u64 = 0, pub moved: Vec<str> = [], pub unlisted: Vec<str> = [], pub asked: Vec<str> = [] }
 
 pub fn keep_laying(title: core.TitleId, l: EpisodeAssignment, now: u64) -> AssignmentChanges needs { native.Db } fails { native.DbError } { native.write { mut tx => lay_in(mut tx, title, l, now)? }? }
-fn lay_in(mut tx: native.Tx, title: core.TitleId, l: EpisodeAssignment, now: u64) -> AssignmentChanges needs { native.Db } fails { native.DbError } {
+priv fn lay_in(mut tx: native.Tx, title: core.TitleId, l: EpisodeAssignment, now: u64) -> AssignmentChanges needs { native.Db } fails { native.DbError } {
     let out = AssignmentChanges {}
     if tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${title.n}")? == 0 { return out }
     let files = files_where(mut tx, sql"f.title = ${title.n}")?
-    let same: Map<str, u64> = Map.new()
+    let same: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for i in 0..files.len() { if l.was.any({ w => w.id == files[i].id && w.units == files[i].units && w.place == files[i].place }) { same.insert(files[i].place.path.clone(), i) } }
     let folders: Vec<str> = []
     let all: Vec<Placed> = l.placed.map({ p => Placed { path: p.path.clone(), units: p.units.clone() } })
@@ -82,14 +82,14 @@ pub fn settle_unlisted(title: core.TitleId, path: str, now: u64) -> bool needs {
     let of = native.write { mut tx =>
         if tx.value<u64>(sql"SELECT count(*) FROM unclear_name WHERE title = ${title.n} AND name = $path")? == 0 { return Option<u64>.None }
         let c = core.disk_name_of(path)
-        Option.Some(unlisted_unit(mut tx, title.n, Unlisted { path: path.clone(), season: c.season, episode: c.episode, name: c.name })?)
+        .Some(unlisted_unit(mut tx, title.n, Unlisted { path: path.clone(), season: c.season, episode: c.episode, name: c.name })?)
     }?
     if of is .Some(unit) { settle_name(title, path, [core.UnitId { n: unit }], now)? } else { false }
 }
-fn same_units(a: Vec<core.UnitId>, b: Vec<core.UnitId>) -> bool { a.len() == b.len() && a.all({ u => b.contains(u) }) }
+priv fn same_units(a: Vec<core.UnitId>, b: Vec<core.UnitId>) -> bool { a.len() == b.len() && a.all({ u => b.contains(u) }) }
 
 /// The unit of a video that no list has. Another copy of the same is the same unit.
-fn unlisted_unit(mut tx: native.Tx, title: u64, x: Unlisted) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn unlisted_unit(mut tx: native.Tx, title: u64, x: Unlisted) -> u64 needs { native.Db } fails { native.DbError } {
     let name = core.plain_words(x.name)
     for r in tx.rows<UnlistedRow>(sql"SELECT u.id, coalesce(f.name, '') AS name, coalesce(n.season, 0) AS season, coalesce(n.episode, 0) AS episode FROM unit u LEFT JOIN unit_facts f ON f.unit = u.id AND f.catalogue = '' LEFT JOIN number n ON n.unit = u.id AND n.catalogue = '' WHERE u.title = $title AND u.unlisted = 1")? {
         let other = core.plain_words(r.name)
@@ -101,14 +101,14 @@ fn unlisted_unit(mut tx: native.Tx, title: u64, x: Unlisted) -> u64 needs { nati
     if x.episode is .Some(n) { tx.run(sql"INSERT OR REPLACE INTO number(title, catalogue, by, season, episode, unit) VALUES ($title, '', 'aired', ${x.season}, $n, $id)")? }
     id
 }
-@derive(sql.Row) struct UnlistedRow { id: u64, name: str, season: u32, episode: u32 }
+@derive(sql.Row) priv struct UnlistedRow { priv id: u64, priv name: str, priv season: u32, priv episode: u32 }
 /// Those whose video is gone. What somebody has watched stays, so that it still says what it was.
-fn drop_unlisted(mut tx: native.Tx, title: u64) -> bool needs { native.Db } fails { native.DbError } {
+priv fn drop_unlisted(mut tx: native.Tx, title: u64) -> bool needs { native.Db } fails { native.DbError } {
     tx.run(sql"DELETE FROM unit WHERE title = $title AND unlisted = 1 AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM play p WHERE p.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM name_answer s, json_each(s.units) e WHERE s.title = $title AND e.value = unit.id)")?.changed > 0
 }
 
 /// A file is another episode than it was taken for. It stays the same file, with all that is known of it.
-fn set_units(mut tx: native.Tx, title: u64, f: core.File, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
+priv fn set_units(mut tx: native.Tx, title: u64, f: core.File, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     forget_numbers(mut tx, title, f)?
     // Subtitles that arrtery put beside it were for what it was taken for. They fit no video any more, and go: see `adrift`.
     if !units.any({ u => f.units.contains(u) }) { tx.run(sql"UPDATE placed_subtitle SET video_bytes = 0, video_ms = 0 WHERE file = ${f.id.n} AND done = 1")? }
@@ -117,20 +117,20 @@ fn set_units(mut tx: native.Tx, title: u64, f: core.File, units: Vec<core.UnitId
     keep_numbers(mut tx, title, f.place.path, units)?
 }
 /// What the name on disk says is ours to keep, whichever catalogue comes and goes.
-fn keep_numbers(mut tx: native.Tx, title: u64, path: str, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
+priv fn keep_numbers(mut tx: native.Tx, title: u64, path: str, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     let l = core.label_of(path)
     // One that is counted as two there has both numbers.
     if units.is_empty() || l.counted.len() != units.len() && units.len() > 1 { return }
     for i in 0..l.counted.len() { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES ($title, '', 'aired', ${l.counted[i].0}, ${l.counted[i].1}, ${units[if units.len() == 1 { 0 } else { i }].n})")? }
 }
 /// And what it seemed to say, while it was taken for something else.
-fn forget_numbers(mut tx: native.Tx, title: u64, f: core.File) needs { native.Db } fails { native.DbError } {
+priv fn forget_numbers(mut tx: native.Tx, title: u64, f: core.File) needs { native.Db } fails { native.DbError } {
     for (season, episode) in core.label_of(f.place.path).counted {
         for u in f.units { tx.run(sql"DELETE FROM number WHERE title = $title AND catalogue = '' AND season = $season AND episode = $episode AND unit = ${u.n}")? }
     }
 }
 /// A file is not what it was taken for, and nobody knows what it is: an unmatched folder again, of which only the episode is in question.
-fn wonder_about(mut tx: native.Tx, title: u64, f: core.File) needs { native.Db } fails { native.DbError } {
+priv fn wonder_about(mut tx: native.Tx, title: u64, f: core.File) needs { native.Db } fails { native.DbError } {
     forget_numbers(mut tx, title, f)?
     tx.run(sql"DELETE FROM file WHERE id = ${f.id.n}")?
     let folder = core.home_around(.Show, f.place.path)

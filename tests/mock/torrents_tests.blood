@@ -2,51 +2,61 @@
 /// and Transmission's rpc-spec.md.
 namespace tests
 
-const TIDE_POOL: str = "1"      // private, answers by id and hands out torrents
-const OPEN_QUAY: str = "2"      // public, and has only magnet links
+priv const TIDE_POOL: str = "1"      // private, answers by id and hands out torrents
+priv const OPEN_QUAY: str = "2"      // public, and has only magnet links
 
-fn tracker_asked(site: str, query: str, status: u64 = 200) -> str needs { Effects } {
+priv fn tracker_asked(site: str, query: str, status: u64 = 200) -> str needs { Effects } {
     let a = visit("/torznab/$site/api?apikey=mock-torznab-key&$query")
     if a.status != status { wrong("the torrent site $site answers $query with ${a.shortly()}, not with $status") }
     a.text()
 }
 /// The items that a site has for these words, those of one name if there is one.
-fn tracked(site: str, words: str, name: str = "") -> Vec<str> needs { Effects } {
+priv fn tracked(site: str, words: str, name: str = "") -> Vec<str> needs { Effects } {
     let found = xml_tags(tracker_asked(site, "t=search&q=${in_url(words)}"), "item").filter({ i => name == "" || xml_text(i, "title") == name })
     if found.is_empty() { give_up("the torrent site $site has nothing for $words $name") }
     found
 }
 /// What an item says about itself under that name, or "".
-fn tracked_as(item: str, name: str) -> str {
+priv fn tracked_as(item: str, name: str) -> str {
     for a in xml_tags(item, "torznab:attr") { if xml_attr(a, "name") == name { return xml_attr(a, "value") } }
     ""
 }
-fn link_in(item: str) -> str needs { Effects } { xml_text(item, "link").replace(mock_address(), "") }
+priv fn link_in(item: str) -> str needs { Effects } { xml_text(item, "link").replace(mock_address(), "") }
 
 // ---- what is in a .torrent
 
 /// A torrent file as JSON, with the bytes of `info` for its hash. Whatever is not as the specification has it is wrong: a
 /// client that writes it again would get another hash.
-struct Torn { all: Json, hash: str }
-struct Bencode { of: Vec<u8>, at: u64 = 0, out: str = "", info_from: u64 = 0, info_to: u64 = 0, wrong: str = "" }
-fn Bencode.next(b: Bencode) -> u8 { b.of.get_cloned(b.at) ?? 0 }
-fn Bencode.number(mut b: Bencode, end: u8) -> str {
+priv struct Torn { priv all: Json, priv hash: str }
+priv struct Bencode { priv of: Vec<u8>, priv at: u64 = 0, priv out: str = "", priv info_from: u64 = 0, priv info_to: u64 = 0, priv wrong: str = "" }
+priv fn Bencode.next(b: Bencode) -> u8 { b.of.get_cloned(b.at) ?? 0 }
+priv fn Bencode.number(mut b: Bencode, end: u8) -> str {
     let from = b.at
     while b.at < b.of.len() && b.next() != end { b.at += 1 }
     let said = std.text.from_utf8_lossy(b.of.view_of()[from..b.at])
     b.at += 1
     said
 }
-fn Bencode.bytes(mut b: Bencode) -> str {
+priv fn Bencode.bytes(mut b: Bencode) -> str {
     let n = std.num.parse_u64(b.number(':')) ?? std.u64.MAX
-    if b.of.len() < b.at || n > b.of.len() - b.at { b.wrong = "a text of $n bytes at ${b.at}"; b.at = b.of.len(); return "" }
+    if b.of.len() < b.at || n > b.of.len() - b.at {
+        b.wrong = "a text of $n bytes at ${b.at}"
+        b.at = b.of.len()
+        return ""
+    }
     b.at += n
     std.text.from_utf8_lossy(b.of.view_of()[b.at - n..b.at])
 }
-fn Bencode.read(mut b: Bencode) -> () {
-    if b.at >= b.of.len() { b.wrong = "it ends too early"; return }
+priv fn Bencode.read(mut b: Bencode) -> () {
+    if b.at >= b.of.len() {
+        b.wrong = "it ends too early"
+        return
+    }
     match b.next() {
-        'i' => { b.at += 1; b.out.push(b.number('e')) }
+        'i' => {
+            b.at += 1
+            b.out.push(b.number('e'))
+        }
         'l' => {
             b.at += 1
             b.out.push("[")
@@ -70,16 +80,22 @@ fn Bencode.read(mut b: Bencode) -> () {
                 b.out.push("${quoted(name)}:")
                 let from = b.at
                 b.read()
-                if name == "info" { b.info_from = from; b.info_to = b.at }
+                if name == "info" {
+                    b.info_from = from
+                    b.info_to = b.at
+                }
                 last = if name == "" { "\0" } else { name }
             }
             b.at += 1
             b.out.push("}")
         }
-        _ => { let said = b.bytes(); b.out.push(quoted(said)) }
+        _ => {
+            let said = b.bytes()
+            b.out.push(quoted(said))
+        }
     }
 }
-fn torn(body: Vec<u8>) -> Torn needs { Effects } {
+priv fn torn(body: Vec<u8>) -> Torn needs { Effects } {
     let b = Bencode { of: body.clone() }
     b.read()
     if b.wrong == "" && b.at != body.len() { b.wrong = "${body.len() - b.at} bytes too many" }
@@ -88,8 +104,8 @@ fn torn(body: Vec<u8>) -> Torn needs { Effects } {
 }
 
 /// A torrent that somebody can hand to one of the programs.
-struct Handed { name: str, body: Vec<u8>, hash: str, magnet: str, size: i64, first: str }
-fn handed(words: str, site: str = TIDE_POOL) -> Handed needs { Effects } {
+priv struct Handed { priv name: str, priv body: Vec<u8>, priv hash: str, priv magnet: str, priv size: i64, priv first: str }
+priv fn handed(words: str, site: str = TIDE_POOL) -> Handed needs { Effects } {
     let item = tracked(site, words)[0].clone()
     let name = xml_text(item, "title")
     let a = visit(link_in(item))
@@ -102,7 +118,7 @@ fn handed(words: str, site: str = TIDE_POOL) -> Handed needs { Effects } {
     let size = if one_file { t.all.num("info/length") } else { t.all.all("info/files").fold(0, { n, f => n + f.num("length") }) }
     Handed { name: name.clone(), body: a.body.clone(), hash: t.hash, magnet: "", size, first: if one_file { t.all.text("info/name") } else { "$name/${t.all.text("info/files/0/path/0")}" } }
 }
-const COPPERWING: str = "Copperwing.2025.720p.WEB-DL.DDP5.1.H.264-KITE"
+priv const COPPERWING: str = "Copperwing.2025.720p.WEB-DL.DDP5.1.H.264-KITE"
 
 test "a torrent site says what it can do, and what it refuses is a status too" { provide { TestEnv.Set } {
     start_stopped_mock()
@@ -167,11 +183,11 @@ test "a public site leads to a magnet link" { provide { TestEnv.Set } {
 
 // ---- qBittorrent
 
-const QBIT: str = "/qbittorrent/api/v2"
-const QBIT_OWNER: str = "username=admin&password=mock-qbittorrent-password"
+priv const QBIT: str = "/qbittorrent/api/v2"
+priv const QBIT_OWNER: str = "username=admin&password=mock-qbittorrent-password"
 
 /// Asks it something, with the cookie of the last to sign in. `form` is what is sent, or "" for a mere look.
-fn qbit_asked(name: str, status: u64, form: str = "", headers: str = "") -> Answer needs { Effects } {
+priv fn qbit_asked(name: str, status: u64, form: str = "", headers: str = "") -> Answer needs { Effects } {
     let cookie = "${if headers == "" { "" } else { "$headers | " }}Cookie: ${TestEnv.noted("qbit")}"
     let a = if form == "" { visit("$QBIT/$name", cookie) } else { submit("$QBIT/$name", form, cookie) }
     if a.status != status { wrong("qBittorrent answers $name $form with ${a.shortly()}, not with $status") }
@@ -179,9 +195,9 @@ fn qbit_asked(name: str, status: u64, form: str = "", headers: str = "") -> Answ
     a
 }
 /// A place in its folder. The folder of a torrent is `folder` below it.
-fn qbit_folder(folder: str = "") -> str needs { Effects } { "${tests.folder()}/mock/torrents/qbittorrent$folder" }
+priv fn qbit_folder(folder: str = "") -> str needs { Effects } { "${tests.folder()}/mock/torrents/qbittorrent$folder" }
 /// Hands it a torrent, with these fields beside it.
-fn qbit_add(t: Handed, folder: str, status: u64, fields: [(str, str)]) -> Answer needs { Effects } {
+priv fn qbit_add(t: Handed, folder: str, status: u64, fields: [(str, str)]) -> Answer needs { Effects } {
     let all = fields.to_vec()
     all.push(("savepath", qbit_folder("/$folder")))
     if t.magnet != "" { all.push(("urls", t.magnet.clone())) }
@@ -191,10 +207,13 @@ fn qbit_add(t: Handed, folder: str, status: u64, fields: [(str, str)]) -> Answer
     a
 }
 /// How it says that one of its torrents is, or null when it has none of that name.
-fn qbit_has(t: Handed) -> Json needs { Effects } { qbit_asked("torrents/info", 200).json().all("").filter({ x => x.text("hash") == t.hash }).get_cloned(0) ?? .Null }
-fn qbit_state(t: Handed) -> str needs { Effects } { let x = qbit_has(t); if x is .Null { "" } else { x.text("state") } }
+priv fn qbit_has(t: Handed) -> Json needs { Effects } { qbit_asked("torrents/info", 200).json().all("").filter({ x => x.text("hash") == t.hash }).get_cloned(0) ?? .Null }
+priv fn qbit_state(t: Handed) -> str needs { Effects } {
+    let x = qbit_has(t)
+    if x is .Null { "" } else { x.text("state") }
+}
 /// What a file begins with. A film begins with 1a45dfa3.
-fn file_begins(path: str) -> str needs { Effects } { std.enc.hex_str(piece_of(path, 0, 4)) }
+priv fn file_begins(path: str) -> str needs { Effects } { std.enc.hex_str(piece_of(path, 0, 4)) }
 
 test "how somebody signs in at qBittorrent goes by its version" { provide { TestEnv.Set } {
     start_stopped_mock()
@@ -329,12 +348,12 @@ test "older versions of qBittorrent have other words" { provide { TestEnv.Set } 
 
 // ---- Transmission
 
-const TRANSMISSION_OWNER: str = "Basic dHJhbnNtaXNzaW9uOm1vY2stdHJhbnNtaXNzaW9uLXBhc3N3b3Jk"
+priv const TRANSMISSION_OWNER: str = "Basic dHJhbnNtaXNzaW9uOm1vY2stdHJhbnNtaXNzaW9uLXBhc3N3b3Jk"
 
 /// Sends it a question as it is, with the number of the session that was noted last.
-fn rpc_raw(body: str) -> Answer needs { Effects } { submit("/transmission/rpc", body, "Authorization: $TRANSMISSION_OWNER | X-Transmission-Session-Id: ${TestEnv.noted("rpc")}") }
+priv fn rpc_raw(body: str) -> Answer needs { Effects } { submit("/transmission/rpc", body, "Authorization: $TRANSMISSION_OWNER | X-Transmission-Session-Id: ${TestEnv.noted("rpc")}") }
 /// All of the answer. Whoever is sent back with a number asks again with it.
-fn rpc_said(body: str) -> Json needs { Effects } {
+priv fn rpc_said(body: str) -> Json needs { Effects } {
     let a = rpc_raw(body)
     if a.status == 409 {
         TestEnv.note("rpc", a.header("X-Transmission-Session-Id"))
@@ -344,14 +363,14 @@ fn rpc_said(body: str) -> Json needs { Effects } {
     a.json()
 }
 /// In the way of 4.1, and in the way of all before it.
-fn rpc(method: str, params: str) -> Json needs { Effects } { rpc_said("{jsonrpc: '2.0', method: $method, params: $params, id: 7}") }
-fn old_rpc(method: str, arguments: str) -> Json needs { Effects } { rpc_said("{method: $method, arguments: $arguments, tag: 7}") }
-fn rpc_folder(folder: str) -> str needs { Effects } { "${tests.folder()}/mock/torrents/transmission$folder" }
-fn rpc_add(t: Handed, folder: str, more: str = "{}") -> Json needs { Effects } {
+priv fn rpc(method: str, params: str) -> Json needs { Effects } { rpc_said("{jsonrpc: '2.0', method: $method, params: $params, id: 7}") }
+priv fn old_rpc(method: str, arguments: str) -> Json needs { Effects } { rpc_said("{method: $method, arguments: $arguments, tag: 7}") }
+priv fn rpc_folder(folder: str) -> str needs { Effects } { "${tests.folder()}/mock/torrents/transmission$folder" }
+priv fn rpc_add(t: Handed, folder: str, more: str = "{}") -> Json needs { Effects } {
     rpc("torrent_add", json("{metainfo: '${std.enc.base64_str(t.body.view_of(), .Standard)}', download_dir: ${quoted(rpc_folder("/$folder"))}}").with(more).encode())
 }
 /// What it says of one of its torrents, or null.
-fn rpc_has(t: Handed, fields: str) -> Json needs { Effects } { rpc("torrent_get", "{ids: ['${t.hash}'], fields: [$fields]}").all("result/torrents").get_cloned(0) ?? .Null }
+priv fn rpc_has(t: Handed, fields: str) -> Json needs { Effects } { rpc("torrent_get", "{ids: ['${t.hash}'], fields: [$fields]}").all("result/torrents").get_cloned(0) ?? .Null }
 
 test "Transmission sends the first question back with a number, and an older one has other names for everything" { provide { TestEnv.Set } {
     start_stopped_mock()

@@ -1,7 +1,7 @@
 namespace tests
 
-fn notify_stream(log: str) needs { Effects } {
-    let _ = eventually("a live CLI event",10) { =>
+priv fn notify_stream(log: str) needs { Effects } {
+    let _ = expect_eventually("a live CLI event",10) { =>
         if exists(log) && read_text(log).contains("\"type\":\"changed\"") { true }
         else {
             let _ = post("/api/tags","{name:'Shade ${tick()}'}")
@@ -10,8 +10,8 @@ fn notify_stream(log: str) needs { Effects } {
     }
 }
 
-fn stream_exit(name: str) -> i64 needs { Effects } {
-    let _ = eventually("event stream to end",10) { => TestEnv.over(name).is_some() }
+priv fn stream_exit(name: str) -> i64 needs { Effects } {
+    let _ = expect_eventually("event stream to end",10) { => TestEnv.over(name).is_some() }
     if TestEnv.over(name) is .Some(how) { return code_of(how) }
     255
 }
@@ -43,8 +43,8 @@ test "terminal events report a gap on disconnect and stop when authority is revo
     let _ = terminal_process("observer",["events","--key-file",key,"--jsonl","--timeout","30"],log)
     notify_stream(log)
     Server.restart()
-    let _ = eventually("one gap",10) { => read_text(log).contains("\"type\":\"gap\"") }
-    let _ = eventually("subscribing again",10) { =>
+    let _ = expect_eventually("one gap",10) { => read_text(log).contains("\"type\":\"gap\"") }
+    let _ = expect_eventually("subscribing again",10) { =>
         let _ = post("/api/tags","{name:'Colour ${tick()}'}")
         read_text(log).split("\"type\":\"gap\"")[1].contains("\"type\":\"changed\"")
     }

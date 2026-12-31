@@ -2,27 +2,27 @@
 namespace native
 
 /// One fingerprint. libcurl would take several, or the name of a file.
-fn is_print(s: str) -> bool {
+priv fn is_print(s: str) -> bool {
     if s.len() != 52 || !s.starts_with("sha256//") || !s.ends_with("=") { return false }
     for b in std.bytes.of_str(s[8..51]) { if !(std.text.is_ascii_alnum(b) || b == '+' || b == '/') { return false } }
     true
 }
 
 /// Out of a certificate as PEM. `.None` when it is none.
-fn print_of(pem: Vec<u8>) -> Option<str> {
+priv fn print_of(pem: Vec<u8>) -> Option<str> needs { digest.C } {
     let text = std.text.from_utf8_lossy(pem)
     let body = ""
     for line in text.split("\n") { if !line.starts_with("-----") { body.push(line.trim()) } }
     if body.is_empty() { return .None }
     let der = std.enc.base64_decode_vec(body, .Standard) catch { std.Malformed { .. } => return .None }
     let key = public_key(der)?
-    let sum = std.crypto.sha256(der.view_of()[key.0..key.1])
+    let sum = digest.sha256(der.view_of()[key.0..key.1])
     .Some("sha256//${std.enc.base64_str(sum, .Standard)}")
 }
 
 /// Where the public key begins and ends in a certificate: after the version, when there is one, come number, way of
 /// signing, issuer, days and name, and then the key (RFC 5280, 4.1).
-fn public_key(der: Vec<u8>) -> Option<(u64, u64)> {
+priv fn public_key(der: Vec<u8>) -> Option<(u64, u64)> {
     let whole = piece(der, 0)?
     let inner = piece(der, whole.1)?
     let at = inner.1
@@ -32,7 +32,7 @@ fn public_key(der: Vec<u8>) -> Option<(u64, u64)> {
     .Some((at, piece(der, at)?.2))
 }
 /// A value in DER: its kind, where what is in it begins, and where it ends.
-fn piece(der: Vec<u8>, at: u64) -> Option<(u8, u64, u64)> {
+priv fn piece(der: Vec<u8>, at: u64) -> Option<(u8, u64, u64)> {
     let kind = der.get_cloned(at)?
     let first = der.get_cloned(at + 1)?.to_u64()
     let (size, from) = (first, at + 2)

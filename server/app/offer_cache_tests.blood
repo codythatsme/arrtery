@@ -1,6 +1,6 @@
 namespace app
 
-fn an_offered(source: u64, key: str, at: u64) -> Offered { Offered { source: core.ConnectionId { n: source }, offer: arrtery.Offer { key: key.clone(), title: "$key at $at", kind: "x" }, at } }
+priv fn an_offered(source: u64, key: str, at: u64) -> Offered { Offered { source: core.ConnectionId { n: source }, offer: arrtery.Offer { key: key.clone(), title: "$key at $at", kind: "x" }, at } }
 
 test "offers are kept for some hours, each once, and by whom they are from" {
     let p = OfferPool {}
@@ -16,7 +16,7 @@ test "neither titles nor offers pile up" {
         // The first is in use all the time.
         p.put(0, [an_offered(1, "k", 1)])
     }
-    assert p.heaps.len() == MOST_TITLES && p.held(0, 1).len() == 1 && p.held(1, 1).is_empty()
+    assert p.heaps is .Some(h) && h.len() == MOST_TITLES && p.held(0, 1).len() == 1 && p.held(1, 1).is_empty()
     let many: Vec<Offered> = []
     for i in 0..MOST_OFFERS + 50 { many.push(an_offered(1, "k$i", 1)) }
     p.put(0, many)
@@ -36,9 +36,20 @@ test "a look goes on once, the newest request first" {
     assert p.ask(1) && !p.ask(1) && p.ask(2)
     assert p.begin_look() == .Some(2) && p.begin_look() == .Some(1) && p.begin_look() is .None && !p.ask(2)
     p.end_look(2, 50, .None)
-    assert p.looks.find({ l => l.unit == 2 }) == .Some(OfferSearch { unit: 2, at: 50 }) && p.ask(2)
+    assert p.search(2) == .Some(OfferSearch { unit: 2, at: 50 }) && p.ask(2)
 }
 test "an offer keeps its name, and shares it with no other" {
     let c = core.ConnectionId { n: 3 }
     assert offer_id(c, "abc") == offer_id(c, "abc") && offer_id(c, "abc") != offer_id(c, "abd") && offer_id(c, "abc") != offer_id(core.ConnectionId { n: 4 }, "abc")
+}
+
+test "the oldest in-flight search survives overload and result eviction" {
+    let p = OfferPool {}
+    assert p.ask(1) && p.begin_look() == .Some(1)
+    for i in 2..=MOST_LOOKS { assert p.ask(i) }
+    assert !p.ask(MOST_LOOKS + 1) && p.begin_look() == .Some(MOST_LOOKS)
+    for i in 2..=MOST_LOOKS { p.end_look(i, 42, .None) }
+    assert !p.ask(1) && p.search(1) is .Some(first) && first.looking
+    p.end_look(1, 43, .None)
+    assert p.search(1) is .Some(done) && done.at == 43
 }

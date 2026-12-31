@@ -3,11 +3,11 @@
 namespace app
 
 pub struct LibraryProgress {
-    walking: u64 = 0                      // roots that are being gone through just now
-    met: u64 = 0                          // videos met on the way, in roots that were never gone through before
-    each_ms: u64 = 0                      // how long one folder took lately. 0: nobody knows yet
-    films: Option<arrtery.Problem> = .None   // why films cannot be looked up
-    shows: Option<arrtery.Problem> = .None
+    pub walking: u64 = 0                      // roots that are being gone through just now
+    pub met: u64 = 0                          // videos met on the way, in roots that were never gone through before
+    pub each_ms: u64 = 0                      // how long one folder took lately. 0: nobody knows yet
+    pub films: Option<arrtery.Problem> = .None   // why films cannot be looked up
+    pub shows: Option<arrtery.Problem> = .None
 }
 pub fn LibraryProgress.problem(d: LibraryProgress, kind: arrtery.Kind) -> Option<arrtery.Problem> { if kind == .Film { d.films.clone() } else { d.shows.clone() } }
 
@@ -28,8 +28,8 @@ pub layer LibraryProgressStore.Remembered: LibraryProgressStore {
     fn met(videos: u64) { all.with { mut d => { d.met += videos } } }
     fn walk_ends(videos: u64) {
         all.with { mut d => {
-            d.walking -= std.num.min(d.walking, 1)
-            d.met -= std.num.min(d.met, videos)
+            d.walking = d.walking.saturating_sub(1)
+            d.met = d.met.saturating_sub(videos)
         } }
     }
     fn took(ms: u64) { all.with { mut d => { d.each_ms = if d.each_ms == 0 { ms } else { (d.each_ms * 9 + ms) / 10 } } } }
@@ -41,5 +41,5 @@ pub layer LibraryProgressStore.Remembered: LibraryProgressStore {
         } }
     }
 }
-fn no_doing() -> std.sync.Mutex<LibraryProgress> { std.sync.Mutex.new(LibraryProgress {}) }
-fn drop_doing(move all: std.sync.Mutex<LibraryProgress>) { let _ = std.sync.Mutex.into_inner(move all) }
+priv fn no_doing() -> std.sync.Mutex<LibraryProgress> { std.sync.Mutex.new(LibraryProgress {}) }
+priv fn drop_doing(move all: std.sync.Mutex<LibraryProgress>) { let _ = std.sync.Mutex.into_inner(move all) }

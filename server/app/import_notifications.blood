@@ -2,13 +2,13 @@
 /// Never store a source's request headers, scripts or message templates.
 namespace app
 
-@derive(std.Json) struct ImportNotification {
-    name: str, service: str, events: Vec<str>, origin: str = "", needs_key: bool = false, skipped: Vec<str> = []
+@derive(std.Json) priv struct ImportNotification {
+    priv name: str, priv service: str, priv events: Vec<str>, priv origin: str = "", priv needs_key: bool = false, priv skipped: Vec<str> = []
 }
 
-const MAX_NOTIFICATIONS: u64 = 64
+priv const MAX_NOTIFICATIONS: u64 = 64
 
-fn notification_actions(v: std.json.Value) -> Vec<core.Action> {
+priv fn notification_actions(v: std.json.Value) -> Vec<core.Action> {
     let actions: Vec<core.Action> = []
     if field_on(v, "onGrab") { actions.push(.DownloadQueued) }
     if field_on(v, "onDownload") || field_on(v, "onImportComplete") { actions.push(.ImportCompleted) }
@@ -22,7 +22,7 @@ fn notification_actions(v: std.json.Value) -> Vec<core.Action> {
 
 /// Only a bare, public origin explicitly marked normal is safe to show. Treat other addresses
 /// (including every webhook path) as credentials. Re-enter those after setup.
-fn notification_origin(v: std.json.Value, key: str) -> str {
+priv fn notification_origin(v: std.json.Value, key: str) -> str {
     let origin = ""
     for f in field_list(v, "fields") {
         let name = std.text.lower(field_text(f, "name"))
@@ -36,7 +36,7 @@ fn notification_origin(v: std.json.Value, key: str) -> str {
     origin
 }
 
-fn Imported.notifications_from(mut a: Imported, entries: Vec<std.json.Value>, key: str) {
+pub fn Imported.notifications_from(mut a: Imported, entries: Vec<std.json.Value>, key: str) {
     if entries.len() > MAX_NOTIFICATIONS {
         a.skip("notification", "Only the first $MAX_NOTIFICATIONS destinations were reviewed", "${entries.len() - MAX_NOTIFICATIONS} more destinations")
     }

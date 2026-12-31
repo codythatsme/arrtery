@@ -1,6 +1,6 @@
 namespace app
 
-fn block_movie() -> Imported fails { std.json.Bad, ApiError } {
+priv fn block_movie() -> Imported fails { std.json.Bad, ApiError } {
     let data = Imported { preview: ImportPreview { roots: ["/films"] } }
     let title = std.json.decode<std.json.Value>(r#"{"id":7,"title":"One Light","tmdbId":8,"year":2024,"rootFolderPath":"/films"}"#)?
     data.add_title(title, [], [], .Film, 1, "", Map.new())?
@@ -19,28 +19,30 @@ test "release blocklist validates episode references without expanding a pack in
 }
 
 test "release blocklist excludes ambiguous identities, links and credentials and preserves protocol scope" {
-    let data = block_movie()?
-    let x = BlockIndex {}
-    x.index_titles(data)
-    let s = SourceApp { app: "radarr", address: "http://films.example", key: "mock-input" }
-    let text = r#"{"movieId":7,"movie":{"tmdbId":8},"sourceTitle":"One.Light.2024.1080p.WEB-WIND","protocol":"torrent","message":"Damaged archive https://hidden.example/","date":"2023-03-04T05:06:07Z","indexer":"mock-input"}"#
-    let v = std.json.decode<std.json.Value>(text)?
-    let b = block_entry(v, s, data, x, TODAY)?
-    assert b.site.is_empty() && b.reason == "Damaged" && b.at == .Some(1_677_906_367)
-    assert !std.json.encode(b).contains("hidden") && !std.json.encode(b).contains(s.key)
-    let stored = b.for_title(s.app)
-    assert stored.marks.contains(core.named_release("application/x-bittorrent", b.release))
-    assert stored.marks.contains(core.named_release("x-scheme-handler/magnet", b.release))
-    assert !stored.marks.contains(core.named_release("application/x-nzb", b.release))
-    for other in [text.replace("One.Light", "Two.Lights"), text.replace("torrent", "unknown"), text.replace("WIND", s.key), text.replace("WIND", "https://hidden.example"), text.replace(":8", ":9"), text.replace("2024", "2004"), text.replace(b.release, "One Light")] {
-        let item = std.json.decode<std.json.Value>(other)?
-        assert (try block_entry(item, s, data, x, TODAY)) is .Err(_)
+    provide { store.Hashed, digest.C } {
+        let data = block_movie()?
+        let x = BlockIndex {}
+        x.index_titles(data)
+        let s = SourceApp { app: "radarr", address: "http://films.example", key: "mock-input" }
+        let text = r#"{"movieId":7,"movie":{"tmdbId":8},"sourceTitle":"One.Light.2024.1080p.WEB-WIND","protocol":"torrent","message":"Damaged archive https://hidden.example/","date":"2023-03-04T05:06:07Z","indexer":"mock-input"}"#
+        let v = std.json.decode<std.json.Value>(text)?
+        let b = block_entry(v, s, data, x, TODAY)?
+        assert b.site.is_empty() && b.reason == "Damaged" && b.at == .Some(1_677_906_367)
+        assert !std.json.encode(b).contains("hidden") && !std.json.encode(b).contains(s.key)
+        let stored = b.for_title(s.app)
+        assert stored.marks.contains(core.named_release("application/x-bittorrent", b.release))
+        assert stored.marks.contains(core.named_release("x-scheme-handler/magnet", b.release))
+        assert !stored.marks.contains(core.named_release("application/x-nzb", b.release))
+        for other in [text.replace("One.Light", "Two.Lights"), text.replace("torrent", "unknown"), text.replace("WIND", s.key), text.replace("WIND", "https://hidden.example"), text.replace(":8", ":9"), text.replace("2024", "2004"), text.replace(b.release, "One Light")] {
+            let item = std.json.decode<std.json.Value>(other)?
+            assert (try block_entry(item, s, data, x, TODAY)) is .Err(_)
+        }
+        let _ = x.ambiguous.insert(7)
+        assert (try block_entry(v, s, data, x, TODAY)) is .Err(_)
     }
-    let _ = x.ambiguous.insert(7)
-    assert (try block_entry(v, s, data, x, TODAY)) is .Err(_)
 }
 
-fn block_page(page: u64, body: str) -> arrtery.Exchange {
+priv fn block_page(page: u64, body: str) -> arrtery.Exchange {
     arrtery.Exchange { url: "http://films.example/api/v3/blocklist?page=$page&pageSize=100&sortKey=id&sortDirection=ascending", answer: std.bytes.of_str(body) }
 }
 test "release blocklist discards changing, repeated and oversized pages and only uses bounded reads" {

@@ -2,16 +2,16 @@
 namespace store
 
 @derive(sql.Row, std.Json, Eq, Show) pub struct Cleanup {
-    root: str
-    path: str
-    revision: u64
-    recycle: bool
-    purge: bool
-    days: u64
-    pending: u64
-    retained: u64
-    scheduled: u64
-    problem: str
+    pub root: str
+    pub path: str
+    pub revision: u64
+    pub recycle: bool
+    pub purge: bool
+    pub days: u64
+    pub pending: u64
+    pub retained: u64
+    pub scheduled: u64
+    pub problem: str
 }
 pub fn cleanup() -> Vec<Cleanup> needs { native.Db } fails { native.DbError } {
     native.rows<Cleanup>(sql"SELECT r.id AS root, r.path, r.cleanup_rev AS revision, r.recycle, r.purge, r.days,
@@ -21,27 +21,29 @@ pub fn cleanup() -> Vec<Cleanup> needs { native.Db } fails { native.DbError } {
         coalesce((SELECT trouble FROM removed_video WHERE root = r.id AND top = r.path AND mark = r.mark AND trouble <> '' LIMIT 1), '') AS problem
         FROM root r ORDER BY r.id DESC")?
 }
-pub fn set_cleanup(root: str, path: str, mark: str, revision: u64, recycle: bool, purge: bool, days: u64) -> bool needs { native.Db } fails { native.DbError } {
+@derive(Copy) pub struct CleanupPolicy { pub recycle: bool, pub purge: bool, pub days: u64 }
+pub fn set_cleanup(root: str, path: str, mark: str, revision: u64, policy: CleanupPolicy) -> bool needs { native.Db } fails { native.DbError } {
+    let CleanupPolicy { recycle, purge, days } = policy
     native.write { mut tx =>
         if tx.run(sql"UPDATE root SET cleanup_rev = cleanup_rev + 1, recycle = $recycle, purge = $purge, days = $days WHERE id = $root AND path = $path AND mark = $mark AND cleanup_rev = $revision")?.changed == 0 { return false }
         disarm(mut tx, root)?
         true
     }?
 }
-fn disarm(mut tx: native.Tx, root: str) needs { native.Db } fails { native.DbError } {
+priv fn disarm(mut tx: native.Tx, root: str) needs { native.Db } fails { native.DbError } {
     tx.run(sql"DELETE FROM removed_video WHERE root = $root AND moved = 0")?
     let _ = tx.run(sql"UPDATE removed_video SET due = 0, trouble = '' WHERE root = $root AND due > 0")?
 }
 
 @derive(sql.Row) pub struct Removal {
-    file: u64, root: str, top: str, mark: str, revision: u64, original: str, stamp: str,
-    replacement: u64, moved: u64, due: u64, retry: u64, trouble: str
+    pub file: u64, pub root: str, pub top: str, pub mark: str, pub revision: u64, pub original: str, pub stamp: str,
+    pub replacement: u64, pub moved: u64, pub due: u64, pub retry: u64, pub trouble: str
 }
 pub fn Removal.name(r: Removal) -> str { "${r.file}--${core.name_of(r.original)}" }
 
 /// Never claim a scanned video for automatic cleanup. Both copies must still belong to the same title,
 /// and every unit of the original must be in the replacement, even after a manual rematch.
-fn queue_replacement(mut tx: native.Tx, old: core.File, fresh: core.File, id: u64) needs { native.Db } fails { native.DbError } {
+priv fn queue_replacement(mut tx: native.Tx, old: core.File, fresh: core.File, id: u64) needs { native.Db } fails { native.DbError } {
     if old.download.is_none() || old.suspect() || old.title != fresh.title || old.place.root != fresh.place.root || old.stamp == "" || fresh.stamp == "" || old.stamp == fresh.stamp || old.units.is_empty() || !old.units.all({ u => fresh.units.contains(u) }) { return }
     let _ = tx.run(sql"INSERT OR IGNORE INTO removed_video(file, root, top, mark, revision, original, stamp, replacement)
         SELECT f.id, r.id, r.path, r.mark, r.cleanup_rev, f.path, f.stamp, $id FROM file f JOIN root r ON f.root = r.id
@@ -70,7 +72,7 @@ pub fn current_removal(r: Removal) -> bool needs { native.Db } fails { native.Db
         AND d.away = '' AND d.blind = '' AND (d.odd = 0 OR d.sure = d.path)
         AND (${r.moved} = 0 AND (${r.replacement} = 0 OR d.recycle = 1) OR v.due > 0 AND d.purge = 1 AND v.due = ${r.due} AND v.due = v.moved + d.days * 86400))")?
 }
-@derive(sql.Row) pub struct Successor { path: str, stamp: str }
+@derive(sql.Row) pub struct Successor { pub path: str, pub stamp: str }
 pub fn successor(r: Removal) -> Option<Successor> needs { native.Db } fails { native.DbError } {
     native.first<Successor>(sql"SELECT n.path, n.stamp FROM file f JOIN file n ON n.title = f.title AND n.root = f.root
         WHERE f.id = ${r.file} AND f.root = ${r.root} AND f.path = ${r.original} AND f.stamp = ${r.stamp}

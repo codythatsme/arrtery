@@ -3,7 +3,7 @@
 namespace native
 
 /// `reach` and `trust` as for `Curl`.
-pub layer TcpClient(reach: Reach, trust: str): arrtery.Tcp needs { C, std.sys.Poll, std.sys.Clock } {
+pub layer TcpClient(reach: Reach, trust: str): arrtery.Tcp needs { digest.C, C, std.sys.Poll, std.sys.Clock } {
     let ears: std.sync.Mutex<Vec<SocketWait>> = no_ears()
     defer hang_up_all(move ears)
     fn open(to: arrtery.TcpAddress) -> arrtery.TcpSocket fails { arrtery.Problem } { open_line(ears, reach, trust, to)? }
@@ -13,23 +13,23 @@ pub layer TcpClient(reach: Reach, trust: str): arrtery.Tcp needs { C, std.sys.Po
 }
 
 /// What a socket waits with. The task it belongs to takes it out while it waits.
-struct SocketWait { n: u64, poll: Option<std.sys.Poller> }
-fn no_ears() -> std.sync.Mutex<Vec<SocketWait>> { std.sync.Mutex.new([]) }
-fn hang_up_all(move ears: std.sync.Mutex<Vec<SocketWait>>) needs { C, std.sys.Poll } { for e in move std.sync.Mutex.into_inner(move ears) { let_go(move e) } }
-fn let_go(move e: SocketWait) needs { C, std.sys.Poll } {
+priv struct SocketWait { priv n: u64, priv poll: Option<std.sys.Poller> }
+priv fn no_ears() -> std.sync.Mutex<Vec<SocketWait>> { std.sync.Mutex.new([]) }
+priv fn hang_up_all(move ears: std.sync.Mutex<Vec<SocketWait>>) needs { C, std.sys.Poll } { for e in move std.sync.Mutex.into_inner(move ears) { let_go(move e) } }
+priv fn let_go(move e: SocketWait) needs { C, std.sys.Poll } {
     if e.poll is .Some(_) { if std.mem.take(mut e.poll) is .Some(p) { close_ear(move p) } }
     C.line_close(e.n)
 }
-fn close_ear(move p: std.sys.Poller) needs { std.sys.Poll } { std.sys.Poll.close(mut p) ?? () }
+priv fn close_ear(move p: std.sys.Poller) needs { std.sys.Poll } { std.sys.Poll.close(mut p) ?? () }
 
-fn open_line(ears: std.sync.Mutex<Vec<SocketWait>>, reach: Reach, trust: str, to: arrtery.TcpAddress) -> arrtery.TcpSocket needs { C, std.sys.Clock } fails { arrtery.Problem } {
+priv fn open_line(ears: std.sync.Mutex<Vec<SocketWait>>, reach: Reach, trust: str, to: arrtery.TcpAddress) -> arrtery.TcpSocket needs { digest.C, C, std.sys.Clock } fails { arrtery.Problem } {
     if !is_host(to.host) || to.port == 0 || to.port > 65_535 { fail unusable("Enter a server name such as news.example.com, and a port such as 563") }
     let (pin, ask_who) = match to.trust {
         .Usual => ("", false)
         .Own => ("", true)
         .Key { print } => (print.clone(), true)
     }
-    if to.trust is .Key { .. } && !is_print(pin) { fail unusable("Enter a fingerprint, from sha256// to =") }
+    if to.trust is .Key && !is_print(pin) { fail unusable("Enter a fingerprint, from sha256// to =") }
     let wait_ms = std.num.clamp(to.wait_ms, 1, 600_000)
     let n = provide { std.mem.Arena } {
         // An address in the newer way of writing goes in brackets.
@@ -63,34 +63,37 @@ fn open_line(ears: std.sync.Mutex<Vec<SocketWait>>, reach: Reach, trust: str, to
     done = true
     arrtery.TcpSocket { n }
 }
-fn is_host(h: str) -> bool {
+priv fn is_host(h: str) -> bool {
     if h.is_empty() || h.len() > 253 { return false }
     for b in std.bytes.of_str(h) { if b <= ' ' || b == 127 || "/?#@%\\\"<>^`{|}".contains(std.text.from_scalar(b.to_u32())) { return false } }
     true
 }
-fn line_part(n: u64, which: i32) -> Vec<u8> needs { C } {
+priv fn line_part(n: u64, which: i32) -> Vec<u8> needs { C } {
     let none: Vec<u8> = []
     let out: Vec<u8> = Vec.filled(C.line_part(n, which, mut none).to_u64(), 0)
     let _ = C.line_part(n, which, mut out)
     out
 }
-fn line_text(n: u64) -> str needs { C } { std.text.from_utf8_lossy(line_part(n, 2)) }
-fn hung_up(n: u64, why: i64) -> arrtery.Problem needs { C } {
+priv fn line_text(n: u64) -> str needs { C } { std.text.from_utf8_lossy(line_part(n, 2)) }
+priv fn hung_up(n: u64, why: i64) -> arrtery.Problem needs { C } {
     let at = line_text(n)
     if why == 15 { trouble_with(15, 0, at, 0) } else { arrtery.Problem { cause: .Offline, said: if at == "" { "Connection closed" } else { "$at closed the connection" } } }
 }
 
-fn send_on(ears: std.sync.Mutex<Vec<SocketWait>>, w: arrtery.TcpSocket, bytes: [u8], wait_ms: u64) needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+priv fn send_on(ears: std.sync.Mutex<Vec<SocketWait>>, w: arrtery.TcpSocket, bytes: [u8], wait_ms: u64) needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     let end = std.sys.Clock.now() + wait_ms * 1_000_000
-    let at = 0u64
+    let at: u64 = 0
     while at < bytes.len {
         let n = C.line_send(w.n, bytes[at..])
-        if n > 0 { at += n.to_u64(); continue }
+        if n > 0 {
+            at += n.to_u64()
+            continue
+        }
         if n != NOT_YET && n < 0 { fail hung_up(w.n, -n) }
         if !wait_for_line(ears, w.n, .Writable, end)? { fail trouble_with(5, 0, line_text(w.n), wait_ms) }
     }
 }
-fn receive_on(ears: std.sync.Mutex<Vec<SocketWait>>, w: arrtery.TcpSocket, mut into: [u8], wait_ms: u64) -> u64 needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+priv fn receive_on(ears: std.sync.Mutex<Vec<SocketWait>>, w: arrtery.TcpSocket, mut into: [u8], wait_ms: u64) -> u64 needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     if into.len == 0 { return 0 }
     let end = std.sys.Clock.now() + wait_ms * 1_000_000
     loop {
@@ -100,12 +103,12 @@ fn receive_on(ears: std.sync.Mutex<Vec<SocketWait>>, w: arrtery.TcpSocket, mut i
         if !wait_for_line(ears, w.n, .Readable, end)? { return 0 }
     }
 }
-const NOT_YET: i64 = -1_000
+priv const NOT_YET: i64 = -1_000
 /// Nothing wakes a wait when arrtery is told to stop and nobody cancels it. TLS may also want something else than it seems.
-const LONGEST_WAIT: u64 = 1_000_000_000
+priv const LONGEST_WAIT: u64 = 1_000_000_000
 
 /// Waits until the socket may have something, or until `end`. False: time is up.
-fn wait_for_line(ears: std.sync.Mutex<Vec<SocketWait>>, n: u64, want: std.sys.InterestFlag, end: u64) -> bool needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+priv fn wait_for_line(ears: std.sync.Mutex<Vec<SocketWait>>, n: u64, want: std.sys.InterestFlag, end: u64) -> bool needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     if now >= end { return false }
     if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
@@ -126,9 +129,9 @@ fn wait_for_line(ears: std.sync.Mutex<Vec<SocketWait>>, n: u64, want: std.sys.In
     if move spare is .Some(p) { close_ear(move p) }
     true
 }
-fn no_poll(e: std.sys.IoError) -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "Cannot wait for a connection: ${e.kind}" } }
+priv fn no_poll(e: std.sys.IoError) -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "Cannot wait for a connection: ${e.kind}" } }
 
-fn close_line(ears: std.sync.Mutex<Vec<SocketWait>>, w: arrtery.TcpSocket) needs { C, std.sys.Poll } {
+priv fn close_line(ears: std.sync.Mutex<Vec<SocketWait>>, w: arrtery.TcpSocket) needs { C, std.sys.Poll } {
     let mine: Option<SocketWait> = ears.with { mut all => if all.find_index({ e => e.n == w.n }) is .Some(i) { all.try_remove(i) } else { .None } }
     if move mine is .Some(e) { let_go(move e) }
 }

@@ -1,7 +1,7 @@
 namespace app
 
 /// Goes on until it is told to stop, and counts how often it was woken.
-fn count_calls(who: str, heard: std.sync.Latch) -> u64 needs { TaskSignals } {
+priv fn count_calls(who: str, heard: std.sync.Latch) -> u64 needs { TaskSignals } {
     let n: u64 = 0
     while TaskSignals.rest(who, 60_000) {
         n += 1
@@ -15,11 +15,11 @@ test "whoever waits is woken by name, and everybody goes when it is over" {
         let heard = std.sync.Latch.new(20)
         scope {
             let all: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<u64, std.tasks.NoError>>()
-            for i in 0u64..40 {
+            for i in 0..40 {
                 let t: std.tasks.Task<u64, std.tasks.NoError> = fork { count_calls("downloader $i", heard) }
                 all.push_linear(move t)
             }
-            for i in 0u64..20 { TaskSignals.wake("downloader $i") }
+            for i in 0..20 { TaskSignals.wake("downloader $i") }
             assert heard.wait_timeout(std.time.seconds(5))
             assert TaskSignals.open()
             TaskSignals.close()
@@ -33,7 +33,7 @@ test "a call that comes before anybody waits is not lost, and a name can be give
         // Whatever were lost here would be waited for a minute.
         let waited = scope {
             let t = fork {
-                for i in 0u64..1_000 {
+                for i in 0..1_000 {
                     TaskSignals.wake("answer $i")
                     let _ = TaskSignals.rest("answer $i", 60_000)
                     TaskSignals.leave("answer $i")

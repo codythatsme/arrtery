@@ -1,7 +1,7 @@
 /// An independent terminal against the same disposable server the web tests use.
 namespace tests
 
-fn result_of(words: [str], input: str, ends: i64) -> Json needs { Effects } {
+priv fn result_of(words: [str], input: str, ends: i64) -> Json needs { Effects } {
     let args = words.to_vec()
     args.push("--json")
     let r = command(args, input)
@@ -14,15 +14,15 @@ fn result_of(words: [str], input: str, ends: i64) -> Json needs { Effects } {
     response
 }
 
-fn cli_data(words: [str]) -> Json needs { Effects } { result_of(words, "", 0).at("data") }
+priv fn cli_data(words: [str]) -> Json needs { Effects } { result_of(words, "", 0).at("data") }
 
 /// A second, independent session for the owner made by owner().
-fn sign_in_terminal() needs { Effects } {
+priv fn sign_in_terminal() needs { Effects } {
     let person = json(OWNER)
     let _ = result_of(["login",person.text("name"),"--password-fd","0"],"${person.text("password")}\n",0)
 }
 
-fn terminal_owner() needs { Effects } {
+priv fn terminal_owner() needs { Effects } {
     arrtery()
     let made = result_of(["setup", "owner", "Robin", "--password-fd", "0"], "Hollow green house\n", 0)
     assert made.text("data/name") == "Robin"
@@ -69,7 +69,7 @@ test "terminal service review is specific and consumed once" { provide { TestEnv
     let _ = result_of(args, "", 6)
 } }
 
-fn browser_and_terminal() needs { Effects } {
+priv fn browser_and_terminal() needs { Effects } {
     terminal_owner()
     let _ = post("/api/session", "{name:Robin,password:'Hollow green house'}")
 }
@@ -162,7 +162,7 @@ test "terminal connections test once and save privately with a short-lived local
     let _ = cli_data(["connections","order",id.clone()])
     let _ = cli_data(reviewed(["connections","remove",id.clone()]))
     assert connected().is_empty()
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "terminal connections hand the sign-in URL to a private file and use the earned credential" { provide { TestEnv.Set } {
@@ -178,5 +178,5 @@ test "terminal connections hand the sign-in URL to a private file and use the ea
     let checked = cli_data(["connections","test","--part","plex","--sign-in",reference.clone()])
     let made = cli_data(["connections","add","plex","--tested",checked.text("test/id")])
     assert made.is("settings/token/set") && connected().len() == 1
-    no_strangers()
+    assert_no_strangers()
 } }

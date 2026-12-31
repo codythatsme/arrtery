@@ -1,12 +1,12 @@
 namespace console
 
-fn subscribe(client: Client, millis: u64) -> native.Stream needs { native.C } fails { Failure } {
+priv fn subscribe(client: Client, millis: u64) -> native.Stream needs { native.C } fails { Failure } {
     let headers = client.headers()
     headers[0] = pair("Accept","text/event-stream")
     native.open_stream(client.reach,"${client.base}/api/events",headers,millis) catch { _ => fail problem("unavailable","Cannot open the event stream. Check the server address.") }
 }
 
-fn read_events(client: Client, mut stream: native.Stream, mut frames: Frames, millis: u64, mut connected: bool, mut ended: bool) -> Vec<std.json.Value> needs { std.sys.Host, native.C } fails { Failure } {
+priv fn read_events(client: Client, mut stream: native.Stream, mut frames: Frames, millis: u64, mut connected: bool, mut ended: bool) -> Vec<std.json.Value> needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let chunk = stream.read(millis) catch { _ => fail problem("unavailable","Lost the event stream. Check the server and refresh current state.") }
     ended = chunk.ended
     let r = chunk.response
@@ -31,18 +31,18 @@ fn read_events(client: Client, mut stream: native.Stream, mut frames: Frames, mi
     events
 }
 
-fn send_event(c: Call, e: std.json.Value) needs { std.sys.Stdio } fails { Failure } {
+priv fn send_event(c: Call, e: std.json.Value) needs { std.sys.Stdio } fails { Failure } {
     let line = if c.on("jsonl") { e.encode() } else if text(e,"type") == "gap" { "Connection lost. Fetch current state again." } else {
         "${text(e,"type")}  ${describe(at(e,"data"))}"
     }
     std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? { fail problem("output","Cannot write the event stream.") }
 }
 
-fn interrupted(signals: std.sys.SignalWatcher) needs { std.sys.Signals } fails { Failure } {
+priv fn interrupted(signals: std.sys.SignalWatcher) needs { std.sys.Signals } fails { Failure } {
     if (std.sys.Signals.try_recv(signals) ?? .None).is_some() { fail problem("interrupted","Stopped.") }
 }
 
-fn follow(c: Call, client: Client, signals: std.sys.SignalWatcher, mut seen: u64, mut started: bool) needs { std.sys.Host, native.C } fails { Failure } {
+priv fn follow(c: Call, client: Client, signals: std.sys.SignalWatcher, mut seen: u64, mut started: bool) needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let stream = subscribe(client,client.remaining())?
     defer native.close_stream(move stream)
     let frames = Frames {}
@@ -61,12 +61,13 @@ fn follow(c: Call, client: Client, signals: std.sys.SignalWatcher, mut seen: u64
     if !connected && client.remaining() > 0 { fail problem("unavailable","Cannot reach the event stream. Check the address and service.") }
 }
 
-fn events(c: Call, client: Client) -> u8 needs { std.sys.Host, native.C } fails { Failure } {
+priv fn events(c: Call, client: Client) -> u8 needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let signals = std.sys.Signals.open([.Int,.Term]) catch { _ => fail problem("local","Cannot listen for stop signals.") }
     defer std.sys.Signals.close(move signals) ?? ()
     let target = client.clone()
-    let delay = 250u64
-    let seen = 0u64
+    let retry_delays = retries(250, 5_000)
+    let delay = next_wait(mut retry_delays, 5_000)
+    let seen: u64 = 0
     let started = false
     let gap = false
     loop {
@@ -74,10 +75,17 @@ fn events(c: Call, client: Client) -> u8 needs { std.sys.Host, native.C } fails 
         let was = seen
         follow(c,target,signals,mut seen,mut started) catch { e => {
             if !started || !delayed(e) { fail e }
-            if e.retry is .Some(s) { delay = std.num.max(delay,std.num.min(86_400,s)*1000) }
+            if e.retry is .Some(s) && std.num.min(s, 86_400) * 1000 > delay {
+                delay = std.num.min(s, 86_400) * 1000
+                retry_delays = retries(delay * 2, 5_000)
+            }
         } }
         if (c.has("count") && seen >= c.num("count")) || (c.has("timeout") && target.remaining() == 0) { return 0 }
-        if seen > was { gap = false; delay = 250 }
+        if seen > was {
+            gap = false
+            retry_delays = retries(250, 5_000)
+            delay = next_wait(mut retry_delays, 5_000)
+        }
         if !gap {
             send_event(c,object([("type",string("gap")),("data",.Null)]))?
             gap = true
@@ -86,6 +94,6 @@ fn events(c: Call, client: Client) -> u8 needs { std.sys.Host, native.C } fails 
         }
         if (std.sys.Signals.wait(signals,.Some(std.num.min(delay,target.remaining())*1_000_000)) ?? .None).is_some() { return 130 }
         if c.has("timeout") && target.remaining() == 0 { return 0 }
-        delay = std.num.min(5_000,delay*2)
+        delay = next_wait(mut retry_delays, 5_000)
     }
 }

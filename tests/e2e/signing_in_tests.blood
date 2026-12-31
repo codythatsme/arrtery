@@ -1,12 +1,15 @@
 /// The owner, their browsers and their keys, and everybody who is not the owner. These follow docs/api.md.
 namespace tests
 
-const INTRUDER: str = "{name: intruder, password: 'let me in please'}"
-const LATER_PASSWORD: str = "staple battery horse"
+priv const INTRUDER: str = "{name: intruder, password: 'let me in please'}"
+priv const LATER_PASSWORD: str = "staple battery horse"
 
-fn owned() needs { Effects } { arrtery(); owner() }
-fn signs_in(c: Client) needs { Effects } { let _ = c.post("/api/session", OWNER) }
-fn is_in(c: Client) -> bool needs { Effects } { c.get("/api/state").is("signed_in") }
+priv fn owned() needs { Effects } {
+    arrtery()
+    owner()
+}
+priv fn signs_in(c: Client) needs { Effects } { let _ = c.post("/api/session", OWNER) }
+priv fn is_in(c: Client) -> bool needs { Effects } { c.get("/api/state").is("signed_in") }
 
 test "the owner can be set once" { provide { TestEnv.Set } {
     arrtery()
@@ -57,7 +60,7 @@ test "rubbish is refused and not the end" { provide { TestEnv.Set } {
     arrtery()
     let bodies: Vec<Vec<u8>> = [std.bytes.of_str("{"), std.bytes.of_str("[]"), std.bytes.of_str("{\"name\": 7}"), [0xff, 0xfe], [], std.bytes.of_str("{\"name\": \"x\"}"), std.bytes.of_str("null"), Vec.filled(60_000, '[')]
     for body in bodies {
-        let a = me().ask_with("POST", "/api/setup/owner", body.clone(), [])
+        let a = me().ask_with("POST", "/api/setup/owner", body, [])
         if a.status != 400 { wrong("${cut_at(std.text.from_utf8_lossy(body), 20)} is answered ${a.shortly()}") }
         assert a.json().names("error") == ["code", "said", "field"]
     }
@@ -89,7 +92,7 @@ test "an owner is made within an hour, or after a restart" { provide { TestEnv.S
     assert Server.tail(40).contains("within an hour")
     advance_clock("59m")
     advance_clock("2m")
-    let why = refused(403, "POST", "/api/setup/owner", OWNER)
+    let why = expect_refusal(403, "POST", "/api/setup/owner", OWNER)
     assert why.text("code") == "too_late"
     assert why.text("said").contains("Restart it")
     assert get("/api/state").text("setup") == "owner"
@@ -107,7 +110,7 @@ test "setup carries on where it was" { provide { TestEnv.Set } {
     assert get("/api/state").text("setup") == "folders"
     let _ = post("/api/setup/step", "{at: done}")
     // A page left open somewhere cannot begin it again for everybody.
-    assert refused(409, "POST", "/api/setup/step", "{at: source}").text("code") == "done"
+    assert expect_refusal(409, "POST", "/api/setup/step", "{at: source}").text("code") == "done"
     let _ = post("/api/setup/step", "{at: done}")
     assert get("/api/state").text("setup") == "done"
 } }
@@ -122,7 +125,7 @@ test "no step leads around the owner" { provide { TestEnv.Set } {
             if why.text("code") != "signed_out" { wrong("step \"$step\" of a stranger: ${why.encode()}") }
         }
     }
-    for step in ["owner", "nonsense", "", "Done", "folders "] { assert refused(400, "POST", "/api/setup/step", "{at: '$step'}").text("field") == "at" }
+    for step in ["owner", "nonsense", "", "Done", "folders "] { assert expect_refusal(400, "POST", "/api/setup/step", "{at: '$step'}").text("field") == "at" }
     assert get("/api/state").text("setup") == "folders"
     assert stranger.refused(409, "POST", "/api/setup/owner", INTRUDER).text("code") == "taken"
 } }
@@ -150,13 +153,13 @@ test "every address asks who you are" { provide { TestEnv.Set } {
     assert asked > 60
 } }
 /// `/api/titles/{id}` with a number in it.
-fn with_sevens(path: str) -> str {
+priv fn with_sevens(path: str) -> str {
     let out = ""
     for piece in path.split("{") { out.push(if out == "" { piece.clone() } else { "7${piece.split("}").get_cloned(1) ?? ""}" }) }
     out
 }
 /// Behind its name is which arrtery it is, so that two of them on one machine keep out of each other's way.
-fn session_cookie(cookies: str) -> str { cookies.split("; ").find({ c => c.starts_with("arrtery-") }) ?? "" }
+priv fn session_cookie(cookies: str) -> str { cookies.split("; ").find({ c => c.starts_with("arrtery-") }) ?? "" }
 
 /// What a page of another site could make a browser send, with its cookies along.
 test "only the app can change something" { provide { TestEnv.Set } {
@@ -173,11 +176,7 @@ test "only the app can change something" { provide { TestEnv.Set } {
     ]
     for (headers, status) in cases {
         let a = me().ask_with("POST", "/api/setup/step", std.bytes.of_str("{\"at\": \"source\"}"), headers.clone())
-        if a.status != status {
-            let sent = ""
-            for (k, v) in headers { sent.push("$k: $v, ") }
-            wrong("with ${sent}it is answered ${a.shortly()}, not $status")
-        }
+        assert a.status == status
     }
 } }
 
@@ -203,15 +202,15 @@ test "what the cookie says" { provide { TestEnv.Set } {
     // By https it is protected, and has another name: an unprotected page could not replace it.
     let ways: Vec<Vec<(str, str)>> = [[("X-Forwarded-Proto", "https")], [("Forwarded", "for=192.0.2.1;proto=https")], [("Origin", "https://arrtery.example"), ("Sec-Fetch-Site", "same-origin")]]
     for way in ways {
-        let c = cookie_for(way.clone(), "__Host-arrtery-")
+        let c = cookie_for(way, "__Host-arrtery-")
         assert c.contains("; Secure")
         assert c.contains("HttpOnly")
         assert another_browser("that one").ask_with("GET", "/api/state", [], [("Cookie", c.split(";")[0].clone())]).json().is("signed_in")
     }
 } }
 /// What a browser is told to keep when it signs in and sends these along: the one whose name begins like this.
-fn cookie_for(headers: Vec<(str, str)>, begins: str) -> str needs { Effects } {
-    let a = another_browser("new").ask_with("POST", "/api/session", std.bytes.of_str(json(OWNER).encode()), headers.clone())
+priv fn cookie_for(headers: Vec<(str, str)>, begins: str) -> str needs { Effects } {
+    let a = another_browser("new").ask_with("POST", "/api/session", std.bytes.of_str(json(OWNER).encode()), headers)
     for c in a.headers_called("Set-Cookie") { if c.starts_with(begins) { return c.clone() } }
     wrong("no cookie called $begins… in ${a.status} ${a.headers_called("Set-Cookie")}")
     ""
@@ -249,12 +248,12 @@ test "it remembers where it was reached" { provide { TestEnv.Set } {
     assert address_after([("Host", "192.0.2.11:4747")]).text("seen") == "http://192.0.2.10:4747"
     assert address_after([("Host", "127.0.0.1"), ("X-Forwarded-Host", "arrtery.example"), ("X-Forwarded-Proto", "https")]).text("seen") == "https://arrtery.example"
     assert put("/api/address", "{address: 'https://films.example/?view=grid'}").text("address") == "https://films.example"
-    assert refused(400, "PUT", "/api/address", "{address: films.example}").text("field") == "address"
+    assert expect_refusal(400, "PUT", "/api/address", "{address: films.example}").text("field") == "address"
     assert !put("/api/address", "{address: null, links: false}").is("links")
     assert put("/api/address", "{address: null, links: true}") == json("{address: null, seen: 'https://arrtery.example', links: true}")
 } }
-fn address_after(headers: Vec<(str, str)>) -> Json needs { Effects } {
-    let _ = me().ask_with("GET", "/api/state", [], headers.clone())
+priv fn address_after(headers: Vec<(str, str)>) -> Json needs { Effects } {
+    let _ = me().ask_with("GET", "/api/state", [], headers)
     get("/api/address")
 }
 
@@ -285,9 +284,12 @@ test "a session lasts while it is used and no longer" { provide { TestEnv.Set } 
     }
     assert !is_in(idle)
     assert is_in(me())
-    let _ = eventually("the idle page to recheck its session", 10) { => page.changed("state") }
+    let _ = expect_eventually("the idle page to recheck its session", 10) { => page.changed("state") }
     // However often it is used, after a year it is over.
-    for _ in 0..7 { advance_clock("40d"); let _ = ask("GET", "/api/state", "") }
+    for _ in 0..7 {
+        advance_clock("40d")
+        let _ = ask("GET", "/api/state", "")
+    }
     assert !is_in(me())
 } }
 
@@ -339,12 +341,12 @@ test "a password from a dearer or cheaper day still fits" { provide { TestEnv.Se
     assert now.split("$$")[3] == was.split("$$")[3]
     assert now != was
 } }
-fn kept_password() -> str needs { Effects } { db_texts(sql"SELECT password FROM owner")[0].clone() }
+priv fn kept_password() -> str needs { Effects } { db_texts(sql"SELECT password FROM owner")[0].clone() }
 
 // ---- guessing
 
 /// What a wrong password is answered.
-fn guesses(who: Client, name: str) -> Answer needs { Effects } { who.ask("POST", "/api/session", "{name: '$name', password: guess}") }
+priv fn guesses(who: Client, name: str) -> Answer needs { Effects } { who.ask("POST", "/api/session", "{name: '$name', password: guess}") }
 
 test "guessing gets slower and the owner still gets in" { provide { TestEnv.Set } {
     owned()
@@ -363,13 +365,19 @@ test "guessing gets slower and the owner still gets in" { provide { TestEnv.Set 
     let _ = delete("/api/session")
     signs_in(me())
     // And nobody waits longer than a minute.
-    for _ in 0..12 { let _ = guesses(stranger, "rowan"); advance_clock("61s") }
+    for _ in 0..12 {
+        let _ = guesses(stranger, "rowan")
+        advance_clock("61s")
+    }
     signs_in(stranger)
 } }
 
 test "neither a cookie that somebody made up nor another name each time helps" { provide { TestEnv.Set } {
     owned()
-    let known = me().cookies().split("; ").find({ c => c.starts_with("arrtery_known-") }) ?? { wrong("no browser is known: ${me().cookies()}"); "" }
+    let known = me().cookies().split("; ").find({ c => c.starts_with("arrtery_known-") }) ?? {
+        wrong("no browser is known: ${me().cookies()}")
+        ""
+    }
     let seen: Vec<u64> = []
     for n in 0..12 { seen.push(another_browser("made up $n").ask_with("POST", "/api/session", std.bytes.of_str("{\"name\": \"rowan\", \"password\": \"guess\"}"), [("Cookie", "${known.split("=")[0]}=browser$n.${std.text.repeat("A", 43)}")]).status) }
     assert seen.contains(429)
@@ -425,7 +433,7 @@ test "a key does what a browser does until it is dropped" { provide { TestEnv.Se
     assert script.refused(403, "PUT", "/api/owner", "{password: 'correct horse battery', new: '$LATER_PASSWORD'}").text("code") == "not_with_a_key"
     let _ = delete("/api/keys/$id")
     let _ = script.refused(401, "GET", "/api/owner", "")
-    let _ = refused(404, "DELETE", "/api/keys/$id", "")
+    let _ = expect_refusal(404, "DELETE", "/api/keys/$id", "")
     assert get("/api/keys") == json("{keys: []}")
 } }
 
@@ -443,8 +451,8 @@ test "what is almost a key" { provide { TestEnv.Set } {
     // A proxy with a sign-in of its own passes it on. That is nothing to us, for better or worse.
     assert me().ask_with("GET", "/api/owner", [], [("Authorization", "Basic cm93YW46eA==")]).status == 200
     assert another_browser("stranger").ask_with("GET", "/api/owner", [], [("Authorization", "Basic cm93YW46eA==")]).status == 401
-    for name in ["", "  ", "a\nb", std.text.repeat("x", 61)] { let _ = refused(400, "POST", "/api/keys", "{name: ${quoted(name)}}") }
-    for number in ["0", "-1", "x", "99999999999999999999999"] { let _ = refused(404, "DELETE", "/api/keys/$number", "") }
+    for name in ["", "  ", "a\nb", std.text.repeat("x", 61)] { let _ = expect_refusal(400, "POST", "/api/keys", "{name: ${quoted(name)}}") }
+    for number in ["0", "-1", "x", "99999999999999999999999"] { let _ = expect_refusal(404, "DELETE", "/api/keys/$number", "") }
 } }
 
 test "whoever is signed out, or whose key is dropped, hears nothing more" { provide { TestEnv.Set } {
@@ -453,20 +461,20 @@ test "whoever is signed out, or whose key is dropped, hears nothing more" { prov
     signs_in(other)
     let made = post("/api/keys", "{name: doorbell}")
     let (mine, theirs, scripts) = (open_page(), other.opens_a_page(), with_key(made.text("key")).opens_a_page())
-    for p in [mine, theirs, scripts] { let _ = eventually("page ${p.line} to hear a bell", 20) { => hears_bell(p) } }
+    for p in [mine, theirs, scripts] { let _ = expect_eventually("page ${p.line} to hear a bell", 20) { => hears_bell(p) } }
     let _ = other.delete("/api/session")
     let _ = delete("/api/keys/${made.text("id")}")
-    let _ = eventually("both pages to recheck access", 10) { => theirs.changed("state") && scripts.changed("state") }
+    let _ = expect_eventually("both pages to recheck access", 10) { => theirs.changed("state") && scripts.changed("state") }
     let (had, scripts_had) = (theirs.heard("changed").len(), scripts.heard("changed").len())
-    let _ = eventually("the owner to hear one", 20) { => hears_bell(mine) }
-    never("a sound for whoever was signed out", 1) { => theirs.heard("changed").len() > had || scripts.heard("changed").len() > scripts_had }
+    let _ = expect_eventually("the owner to hear one", 20) { => hears_bell(mine) }
+    assert_never("a sound for whoever was signed out", 1) { => theirs.heard("changed").len() > had || scripts.heard("changed").len() > scripts_had }
 } }
 /// A new key is something that every page hears of. A page may be answered a moment before it begins to hear, so whoever
 /// waits for this rings again and again.
-fn hears_bell(p: Page) -> bool needs { Effects } {
+priv fn hears_bell(p: Page) -> bool needs { Effects } {
     let had = bells(p)
     let _ = post("/api/keys", "{name: bell}")
     rest(50)
     bells(p) > had
 }
-fn bells(p: Page) -> u64 needs { Effects } { p.heard("changed").count({ e => e.all("what").contains(json("keys")) }) }
+priv fn bells(p: Page) -> u64 needs { Effects } { p.heard("changed").count({ e => e.all("what").contains(json("keys")) }) }

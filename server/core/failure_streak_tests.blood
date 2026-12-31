@@ -1,9 +1,9 @@
 namespace core
 
-fn an_end(id: u64, title: u64, end: End, at: u64) -> Ended { Ended { id: DownloadId { n: id }, title: TitleId { n: title }, end, at } }
+priv fn an_end(id: u64, title: u64, end: End, at: u64) -> Ended { Ended { id: DownloadId { n: id }, title: TitleId { n: title }, end, at } }
 /// One for each letter, the last first: m is missing, u unclear, f filed, x whole and no good, c stopped by somebody.
 /// Each is another title, or all of them one.
-fn a_row(letters: str, one_title: bool) -> Vec<Ended> {
+priv fn a_row(letters: str, one_title: bool) -> Vec<Ended> {
     let out: Vec<Ended> = []
     for i in 0..letters.len() {
         let end: End = match letters.byte(i) { 'm' => .Bad { fault_kind: .Missing }, 'u' => .Bad { fault_kind: .Unclear }, 'f' => .Filed, 'x' => .Bad { fault_kind: .Unfit }, _ => .Cancelled }
@@ -35,13 +35,13 @@ test "the pauses grow with every one that fails, up to six hours" {
 }
 
 /// Seven titles with a download each at the first downloader, none of which has all its parts there today.
-fn a_bad_day(b: Bench) -> Mind {
+priv fn a_bad_day(b: Bench) -> Mind {
     let m = a_mind("a1")
-    for i in 1u64..=7 { let _ = m.write_for(i, "dead-$i") }
+    for i in 1..=7 { let _ = m.write_for(i, "dead-$i") }
     for _ in 0..40 { b.turn(mut m) }
     m
 }
-fn Mind.write_for(mut m: Mind, title: u64, post: str) -> u64 {
+pub fn Mind.write_for(mut m: Mind, title: u64, post: str) -> u64 {
     let o = Download { title: TitleId { n: title }, units: [u(title * 10)], made: m.now, ..a_plain_download(post, 0, HANDS) }
     if m.pages.open(o, fakes.payload(post), [], []) is .Some(x) { x.n } else { 0 }
 }
@@ -66,37 +66,45 @@ test "on a bad day nothing more is handed over but one at a time, and when it is
     assert failed_since(SearchRecord { unit: u(10), looked: JAN + 60 }, failed_at(tried, u(10)))
     assert m.said(.Back) == ["Downloads work again, retrying ${failed.len()}"]
     // Once. What fails on another such day is more likely gone.
-    for i in 1u64..=7 { let _ = m.write_for(i, "dead-$i") }
+    for i in 1..=7 { let _ = m.write_for(i, "dead-$i") }
     m.now += 7 * DAY
-    for _ in 0..60 { m.now += HOUR; b.turn(mut m) }
+    for _ in 0..60 {
+        m.now += HOUR
+        b.turn(mut m)
+    }
     let _ = m.write_for(9, "good-9")
-    for _ in 0..12 { m.now += HOUR; b.turn(mut m) }
+    for _ in 0..12 {
+        m.now += HOUR
+        b.turn(mut m)
+    }
     b.end()
-    assert m.pages.tried(TitleId { n: 1 }).map({ t => t.end }) == [End.Excused, .Bad { fault_kind: .Missing }] && m.said(.Back).len() == 1
+    assert m.pages.tried(TitleId { n: 1 }).map({ t => t.end }) == [.Excused, .Bad { fault_kind: .Missing }] && m.said(.Back).len() == 1
 }
 
 test "a downloader that is disconnected and connected again goes on with what it has, and nothing is fetched twice" {
-    let b = Bench.new()
-    let m = a_mind("a1")
-    let _ = b.chase(mut m, [u(1)], [hands("good-1")])
-    b.turn(mut m)
-    m.owner(.Disconnect)
-    assert m.end(1) == .Some(.Unplaced)
-    // The same client under another number.
-    let again = ConnectionId { n: 7 }
-    m.downloader_statuses = [DownloaderStatus { id: again, accepts: [fakes.KIND.clone()], met: false }]
-    assert b.chase(mut m, [u(1)], [hands("good-1")]).downloads.is_empty()
-    for _ in 0..6 {
-        std.sync.Shared.with_mutex(b.client) { mut c => c.tick() }
-        m.now += 30
-        let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
-        provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(again, m.me, { => m.now }) }
-        m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
-        std.sync.Shared.release_mutex(move pages)
-        m.downloader_statuses[0].met = m.hands.met
+    provide { TestMarks } {
+        let b = Bench.new()
+        let m = a_mind("a1")
         let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+        b.turn(mut m)
+        m.owner(.Disconnect)
+        assert m.end(1) == .Some(.Unplaced)
+        // The same client under another number.
+        let again = ConnectionId { n: 7 }
+        m.downloader_statuses = [DownloaderStatus { id: again, accepts: [fakes.KIND.clone()], met: false }]
+        assert b.chase(mut m, [u(1)], [hands("good-1")]).downloads.is_empty()
+        for _ in 0..6 {
+            std.sync.Shared.with_mutex(b.client) { mut c => c.tick() }
+            m.now += 30
+            let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
+            provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(again, m.me, { => m.now }) }
+            m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
+            std.sync.Shared.release_mutex(move pages)
+            m.downloader_statuses[0].met = m.hands.met
+            let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+        }
+        let (adds, left) = (b.adds(), b.left())
+        b.end()
+        assert adds == 1 && left == 0 && m.pages.downloads.len() == 1 && m.end(1) == .Some(.Filed) && m.hands.untracked_downloads.is_empty()
     }
-    let (adds, left) = (b.adds(), b.left())
-    b.end()
-    assert adds == 1 && left == 0 && m.pages.downloads.len() == 1 && m.end(1) == .Some(.Filed) && m.hands.untracked_downloads.is_empty()
 }

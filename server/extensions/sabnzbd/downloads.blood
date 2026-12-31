@@ -2,11 +2,11 @@
 namespace sabnzbd
 
 /// How long to leave a download alone that could not be written, before trying it again.
-const BREATHER: u64 = 300_000_000_000
+priv const BREATHER: u64 = 300_000_000_000
 
 /// What needs a push and no decision: the next password, a download that failed while the disk was full, one that was
 /// let go while SABnzbd was busy with it.
-fn push_on(c: Client, memory: std.sync.Mutex<Memory>, mut v: Survey) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn push_on(c: Client, memory: std.sync.Mutex<Memory>, mut v: Survey) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let leaving = memory.with { mut m => m.leaving.clone() }
     for id in leaving {
         let all = v.entries.filter({ e => e.download == id })
@@ -30,7 +30,7 @@ fn push_on(c: Client, memory: std.sync.Mutex<Memory>, mut v: Survey) needs { arr
 }
 
 /// Tries one more password on a job that stopped for want of it. What was downloaded is kept. Answers the job's number.
-fn unlock(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, word: str) -> str needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn unlock(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, word: str) -> str needs { arrtery.Web } fails { arrtery.Problem } {
     let nzo = e.nzo.clone()
     if e.stage == .Fetching {
         let _ = c.ask("queue", [say("name", "rename"), say("value", e.nzo), say("value2", e.name), say("value3", word)])?
@@ -40,7 +40,7 @@ fn unlock(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, word: str) -> str
     nzo
 }
 /// "Retry" in SABnzbd. The job may come back under another number, and this answers it.
-fn again(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, password: str) -> str needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn again(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, password: str) -> str needs { arrtery.Web } fails { arrtery.Problem } {
     let ask = [say("value", e.nzo)].to_vec()
     if !password.is_empty() { ask.push(say("password", password)) }
     let v = c.ask("retry", ask)?
@@ -49,12 +49,12 @@ fn again(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, password: str) -> 
     memory.with { mut m => m.know(e.download) { mut k => k.nzo = nzo.clone() } }
     nzo
 }
-fn in_its_words(v: std.json.Value) -> str {
+priv fn in_its_words(v: std.json.Value) -> str {
     let said = text(v, "error")
     if said.is_empty() { "No reason given." } else { "Reason: “$said”" }
 }
 
-fn priority_for(config: arrtery.PartConfig, u: arrtery.Urgency) -> (str, str) {
+priv fn priority_for(config: arrtery.PartConfig, u: arrtery.Urgency) -> (str, str) {
     let choice = config.settings.get("priority") ?? ""
     // Never "Force", which goes on when everything is paused.
     if choice == "first" { return ("1", "High") }
@@ -62,7 +62,7 @@ fn priority_for(config: arrtery.PartConfig, u: arrtery.Urgency) -> (str, str) {
     match u { .Now => ("1", "High"), .Soon => ("0", "Normal"), .Whenever => ("-1", "Low") }
 }
 
-fn put(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, o: arrtery.Download) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+priv fn put(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, o: arrtery.Download) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     if o.payload.kind != KIND { fail arrtery.Fault { fault_kind: .Unfit, said: "Not an NZB" } }
     if memory.with({ mut m => m.leaving.contains(o.id) }) { fail problem(.Turn, "SABnzbd is still removing the last try") }
     let (v, s) = all_of(c, config, memory)?
@@ -78,7 +78,7 @@ fn put(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, o:
 }
 
 /// It has the job. Whatever differs from the download is set right.
-fn change(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, o: arrtery.Download, number: str, name: str) needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn change(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, o: arrtery.Download, number: str, name: str) needs { arrtery.Web } fails { arrtery.Problem } {
     let k = memory.with { mut m => m.find(o.id) } ?? Known { download: o.id.clone(), nzo: e.nzo.clone() }
     let fresh = o.payload.passwords.filter({ w => !w.is_empty() && w != e.password && !k.tried.contains(w) })
     memory.with { mut m => m.know(o.id) { mut k => k.left = fresh.clone() } }
@@ -94,7 +94,7 @@ fn change(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, o: arrtery.Downlo
     }
 }
 
-fn add(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, s: Setup, o: arrtery.Download, number: str) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+priv fn add(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, s: Setup, o: arrtery.Download, number: str) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let words = o.payload.passwords.filter({ w => !w.is_empty() })
     let name = job_name(o.title, o.id)
     // Unpacking and tidying up are asked for whatever its categories say, and no script of the owner's has to run.
@@ -125,7 +125,7 @@ fn add(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, s:
 }
 
 /// SABnzbd tries every password it finds in the head of the list, and takes only one beside it.
-fn with_passwords(body: Vec<u8>, words: Vec<str>) -> Vec<u8> {
+priv fn with_passwords(body: Vec<u8>, words: Vec<str>) -> Vec<u8> {
     if words.len() < 2 { return body.clone() }
     let meta = std.bytes.Bytes.new()
     for w in words { meta.push_str("<meta type=\"password\">${escaped(w)}</meta>") }
@@ -147,17 +147,19 @@ fn with_passwords(body: Vec<u8>, words: Vec<str>) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 /// Where `piece` ends, looking from `from`. 0 when it is not there.
-fn after(all: Vec<u8>, piece: Vec<u8>, from: u64) -> u64 {
-    for i in from..all.len() {
-        if i + piece.len() > all.len() { break }
-        if all.view_of()[i..i + piece.len()] == piece.view_of() { return i + piece.len() }
-    }
-    0
+priv fn after(all: Vec<u8>, piece: Vec<u8>, from: u64) -> u64 {
+    if from >= all.len() { return 0 }
+    let at = std.bytes.find(all, from, all.len(), piece)
+    if at == all.len() { 0 } else { at + piece.len() }
 }
-fn escaped(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").clone() }
+priv fn escaped(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    xml.escape_text(mut out, text)
+    std.text.from_utf8_lossy(out.view_of())
+}
 
 /// Only what carries the download's number in its name. Whatever a person added stays, even when it is the same thing.
-fn drop(c: Client, memory: std.sync.Mutex<Memory>, id: str) needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn drop(c: Client, memory: std.sync.Mutex<Memory>, id: str) needs { arrtery.Web } fails { arrtery.Problem } {
     let before = memory.with { mut m => if m.setup is .Some(s) { s.theirs.clone() } else { [] } }
     let v = try { survey(c, memory, before)? } catch { arrtery.Problem { cause, said, until } => fail c.explain(arrtery.Problem { cause, said, until }) }
     let mine = v.entries.filter({ e => !id.is_empty() && e.download == id })
@@ -172,7 +174,7 @@ fn drop(c: Client, memory: std.sync.Mutex<Memory>, id: str) needs { arrtery.Web 
         if later { m.leaving.push(id.clone()) }
     }
 }
-fn remove(c: Client, e: Entry) needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn remove(c: Client, e: Entry) needs { arrtery.Web } fails { arrtery.Problem } {
     match e.stage {
         // What has arrived of it is of no use to anybody.
         .Fetching => { let _ = c.ask("queue", [say("name", "delete"), say("value", e.nzo), say("del_files", "1")])? }
@@ -187,7 +189,7 @@ fn remove(c: Client, e: Entry) needs { arrtery.Web } fails { arrtery.Problem } {
     }
 }
 
-fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     if memory.with({ mut m => m.is_busy(id, now) }) { return [] }
     let (v, s) = all_of(c, config, memory)?
@@ -203,9 +205,9 @@ fn files(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, 
     [place(config, s.complete, e)?]
 }
 /// The folder of one finished job. SABnzbd is done with it for good, so it is ours to move, if it is this job's alone.
-fn place(config: arrtery.PartConfig, complete: str, e: Entry) -> arrtery.File fails { arrtery.Problem } {
+priv fn place(config: arrtery.PartConfig, complete: str, e: Entry) -> arrtery.File fails { arrtery.Problem } {
     let own = if e.download.is_empty() { Option<str>.None } else { own_folder(e.at, e.download) }
-    let path = match own { .Some(p) => p.clone(), .None => e.at.clone() }
+    let path = if own is .Some(p) { p.clone() } else { e.at.clone() }
     let .Some(at) = place_of(config, complete, path) else { fail problem(.Setup, "Cannot find $path, where SABnzbd put “${e.title}”. $SAY_WHERE") }
     let name = last_part(path)
     if own is .Some(_) { return arrtery.File { name, bytes: e.bytes, hold: .Yours { at } } }

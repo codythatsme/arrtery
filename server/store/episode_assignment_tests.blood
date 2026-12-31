@@ -1,9 +1,9 @@
 namespace store
 
-const FOLDER: str = "Harbour Lights"
-fn at_path(name: str) -> str { "$FOLDER/Season 1/Harbour Lights - $name.mkv" }
+priv const FOLDER: str = "Harbour Lights"
+priv fn at_path(name: str) -> str { "$FOLDER/Season 1/Harbour Lights - $name.mkv" }
 /// The library of unmatched_folders_tests, with these videos found and known to be of its show.
-fn found_there(names: [str]) -> core.TitleId needs { native.Db } fails { native.DbError, std.Malformed, std.Overflow } {
+priv fn found_there(names: [str]) -> core.TitleId needs { native.Db } fails { native.DbError, std.Malformed, std.Overflow } {
     let t = library()?
     let there: Vec<core.Entry> = []
     for n in names { there.push(core.Entry { path: at_path(n), bytes: 100 }) }
@@ -14,16 +14,16 @@ fn found_there(names: [str]) -> core.TitleId needs { native.Db } fails { native.
     }
     t
 }
-fn is_of(t: core.TitleId, name: str) -> Vec<u64> needs { native.Db } fails { native.DbError } {
+priv fn is_of(t: core.TitleId, name: str) -> Vec<u64> needs { native.Db } fails { native.DbError } {
     let .Some(f) = title_record(t)? else { return [] }
     if f.around.files.find({ x => x.place.path == at_path(name) }) is .Some(x) { x.units.map({ u => u.n }) } else { [] }
 }
-fn laid_at(name: str, units: [u64]) -> Placed {
+priv fn laid_at(name: str, units: [u64]) -> Placed {
     let p = Placed { path: at_path(name), units: [] }
     for n in units { p.units.push(core.UnitId { n }) }
     p
 }
-fn files_now(t: core.TitleId) -> Vec<core.File> needs { native.Db } fails { native.DbError } { if title_record(t)? is .Some(f) { f.around.files.clone() } else { [] } }
+priv fn files_now(t: core.TitleId) -> Vec<core.File> needs { native.Db } fails { native.DbError } { if title_record(t)? is .Some(f) { f.around.files.clone() } else { [] } }
 
 test "a season is put to its episodes in one step, and what nobody can tell is asked once" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
@@ -86,7 +86,7 @@ test "what no list has is kept with the others, and goes with its video" {
         let .Some(g) = title_record(t)? else { return }
         assert !core.needed(g.title, g.units, core.TitleState { files: [], ..g.around.clone() }, 2_000_000_000).contains(u.id)
         // When its videos are gone it is gone as well.
-        for i in 1u64..=4 { let _ = look_at("tv", i * 2 * D, seen(["Harbour Lights/Season 1/Harbour Lights - S01E01.mkv|100"]))? }
+        for i in 1..=4 { let _ = look_at("tv", i * 2 * D, seen(["Harbour Lights/Season 1/Harbour Lights - S01E01.mkv|100"]))? }
         let _ = answer_vanished("tv", true, 9 * D)?
         let _ = look_at("tv", 10 * D, seen(["Harbour Lights/Season 1/Harbour Lights - S01E01.mkv|100"]))?
         assert (title_record(t)? ?? { return }).units.all({ u => !u.unlisted })
@@ -99,7 +99,7 @@ test "a list that has it one day has it from then on" {
         let unit = is_of(t, "S01E10 - The Reunion")?
         assert next_to_lay()? is .None
         let list: Vec<str> = []
-        for e in 1u64..=9 { list.push("1x$e Night$e 2020-01-0$e #$e") }
+        for e in 1..=9 { list.push("1x$e Night$e 2020-01-0$e #$e") }
         // The same again is no reason to look at anything again.
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 30)?
         assert next_to_lay()? is .None

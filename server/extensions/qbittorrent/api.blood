@@ -2,28 +2,28 @@
 namespace qbittorrent
 
 /// Where it is, and what must never be said aloud.
-struct Client { base: str, host: str, name: str, secret: str, trust: arrtery.Trust }
+pub struct Client { pub base: str, pub host: str, pub name: str, pub secret: str, pub trust: arrtery.Trust }
 
-fn Client.of(config: arrtery.PartConfig) -> Client {
+pub fn Client.of(config: arrtery.PartConfig) -> Client {
     let base = arrtery.address(config.setting("address"), "/api/v2")
     let host = (base.split("://").get_cloned(1) ?? "").split("/")[0].split("@")
     let print = config.setting("trust").trim()
     Client { base, host: host[host.len() - 1].clone(), name: config.setting("name").trim(), secret: config.setting("password").trim(), trust: if print == "" { .Own } else { .Key { print } } }
 }
 /// Its API keys all look like this. One goes into every question, and nobody signs in.
-fn Client.has_key(c: Client) -> bool { c.secret.len() == 32 && c.secret.starts_with("qbt_") }
+pub fn Client.has_key(c: Client) -> bool { c.secret.len() == 32 && c.secret.starts_with("qbt_") }
 
-fn say(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
-fn form(all: Vec<arrtery.Pair>) -> Vec<u8> {
+priv fn say(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+priv fn form(all: Vec<arrtery.Pair>) -> Vec<u8> {
     let q = arrtery.query(all)
     std.bytes.of_str(arrtery.cut(q, 1, q.len()))
 }
-const AS_FORM: str = "application/x-www-form-urlencoded"
+priv const AS_FORM: str = "application/x-www-form-urlencoded"
 
 /// One question, signed in for if need be. Any answer but a refusal is the caller's to judge.
-fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, path: str, kind: str, body: Vec<u8>) -> arrtery.WebResponse needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, path: str, kind: str, body: Vec<u8>) -> arrtery.WebResponse needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     if c.base == "" { fail arrtery.Problem { cause: .Setup, said: "The address of qBittorrent is missing." } }
-    for turn in 1u64..=2 {
+    for turn in 1..=2 {
         // Without the first of these it takes a question for one that a page of another site sends in somebody's name.
         let headers: Vec<arrtery.Pair> = [say("Referer", c.base)]
         if kind != "" { headers.push(say("Content-Type", kind)) }
@@ -33,14 +33,17 @@ fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, path: str, kind: 
         if a.status == 401 || a.status == 403 {
             if c.has_key() { fail arrtery.Problem { cause: .Login, said: "qBittorrent rejects this API key. Copy it from Options, Web UI." } }
             if a.status == 401 { fail arrtery.Problem { cause: .Setup, said: "qBittorrent rejects the host name “${c.host}”. Add it under Options, Web UI, “Server domains”, or use the IP address." } }
-            if turn == 1 { sign_in(c, memory)?; continue }
+            if turn == 1 {
+                sign_in(c, memory)?
+                continue
+            }
             fail arrtery.Problem { cause: .Setup, said: "qBittorrent sign-in does not last. A proxy may be removing cookies." }
         }
         return a
     }
     fail c.stranger()
 }
-fn Client.send(c: Client, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { arrtery.Web } fails { arrtery.Problem } {
+pub fn Client.send(c: Client, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { arrtery.Web } fails { arrtery.Problem } {
     try { arrtery.Web.send(ask)? } catch { arrtery.Problem { cause, said, until } => {
         if said.contains("sha256//") { fail arrtery.Problem { cause, said: "$said. If it is yours, copy sha256… into “Trust this certificate”.", until } }
         fail arrtery.Problem { cause, said, until }
@@ -49,9 +52,9 @@ fn Client.send(c: Client, ask: arrtery.WebRequest) -> arrtery.WebResponse needs 
 
 /// After a wrong password nobody tries again for so long: with five wrong ones qBittorrent shuts everybody at this
 /// address out, the owner's own browser on this machine among them.
-const NOT_AGAIN: u64 = 900_000_000_000
+priv const NOT_AGAIN: u64 = 900_000_000_000
 
-fn sign_in(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn sign_in(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     let before = memory.with { mut m => m.still_refused(now) }
     if before is .Some(s) { fail s.clone() }
@@ -74,23 +77,23 @@ fn sign_in(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.s
     let cookies = a.headers.filter({ h => std.text.eq_ignore_ascii_case(h.key, "set-cookie") }).map({ h => h.value.split(";")[0].trim() })
     memory.with { mut m => m.signed_in(std.text.join(cookies, "; ")) }
 }
-fn wrong_word() -> arrtery.Problem { arrtery.Problem { cause: .Login, said: "qBittorrent: wrong name or password." } }
-fn Client.stranger(c: Client) -> arrtery.Problem { arrtery.Problem { cause: .Setup, said: "That is not qBittorrent 4.2 or newer. Its address looks like http://192.0.2.10:8080." } }
-fn Client.trouble(c: Client, status: u32) -> arrtery.Problem { arrtery.Problem { cause: .Offline, said: "qBittorrent has a problem (error $status). It may be starting." } }
+priv fn wrong_word() -> arrtery.Problem { arrtery.Problem { cause: .Login, said: "qBittorrent: wrong name or password." } }
+pub fn Client.stranger(c: Client) -> arrtery.Problem { arrtery.Problem { cause: .Setup, said: "That is not qBittorrent 4.2 or newer. Its address looks like http://192.0.2.10:8080." } }
+pub fn Client.trouble(c: Client, status: u32) -> arrtery.Problem { arrtery.Problem { cause: .Offline, said: "qBittorrent has a problem (error $status). It may be starting." } }
 
-fn get(c: Client, memory: std.sync.Mutex<Memory>, path: str) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn get(c: Client, memory: std.sync.Mutex<Memory>, path: str) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let a = ask(c, memory, "GET", path, "", [])?
     if a.status == 200 { return a.body.clone() }
     fail if a.status == 404 || a.status == 405 { c.stranger() } else { c.trouble(a.status) }
 }
 /// Tells it to do something. Answers its status, because what "not found" means depends on what was asked.
-fn post(c: Client, memory: std.sync.Mutex<Memory>, path: str, all: Vec<arrtery.Pair>) -> u32 needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn post(c: Client, memory: std.sync.Mutex<Memory>, path: str, all: Vec<arrtery.Pair>) -> u32 needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let a = ask(c, memory, "POST", path, AS_FORM, form(all))?
     if a.status >= 500 { fail c.trouble(a.status) }
     a.status
 }
 /// The same with a file. `file`: nothing when there is none.
-fn upload(c: Client, memory: std.sync.Mutex<Memory>, path: str, all: Vec<arrtery.Pair>, field: str, file: Vec<u8>) -> arrtery.WebResponse needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn upload(c: Client, memory: std.sync.Mutex<Memory>, path: str, all: Vec<arrtery.Pair>, field: str, file: Vec<u8>) -> arrtery.WebResponse needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     // The file comes from a stranger. Did it hold the line that keeps the parts apart, it could add parts of its own.
     let line = "arrtery-0"
     let n: u64 = 0

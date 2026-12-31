@@ -2,20 +2,20 @@
 namespace app.kill
 
 /// One file: where it is, and what is in it. `minutes` 0: no video, but these words.
-struct Lies { path: str, minutes: u64 = 43, words: str = "" }
-struct Tale {
-    film: bool = false
-    units: Vec<u64> = [1]                 // what was ordered: numbers of episodes
-    job: Vec<Lies>
-    library: Vec<Lies> = []               // files in the library that are not arrtery's
-    ours: Vec<(Lies, Vec<u64>)> = []      // and files we know, with their episodes
-    lends: bool = false
-    one_disk: bool = false                // the downloader leaves its things on the disk of the library
-    replaces: bool = false
+priv struct Lies { priv path: str, priv minutes: u64 = 43, priv words: str = "" }
+priv struct Tale {
+    priv film: bool = false
+    priv units: Vec<u64> = [1]                 // what was ordered: numbers of episodes
+    priv job: Vec<Lies>
+    priv library: Vec<Lies> = []               // files in the library that are not arrtery's
+    priv ours: Vec<(Lies, Vec<u64>)> = []      // and files we know, with their episodes
+    priv lends: bool = false
+    priv one_disk: bool = false                // the downloader leaves its things on the disk of the library
+    priv replaces: bool = false
 }
 
-const STEM: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E0"
-fn tale(name: str) -> Tale {
+priv const STEM: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E0"
+priv fn tale(name: str) -> Tale {
     match name {
         // A film with everything that comes along.
         "film" => Tale {
@@ -54,16 +54,16 @@ fn tale(name: str) -> Tale {
     }
 }
 
-fn put_down(at: str, l: Lies, seed: u8) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn put_down(at: str, l: Lies, seed: u8) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.parent(at) ?? "/")?
     let b = if l.minutes == 0 { std.bytes.of_str(l.words) } else { sample_video.SampleVideo { minutes: l.minutes, seed, bytes: l.minutes * 500, captions: ["dut"], width: if l.minutes == 42 { 1280 } else { 1920 }, height: if l.minutes == 42 { 720 } else { 1080 } }.file() }
     std.sys.Fs.write(at, b)?
 }
 
-fn down(top: str, t: Tale) -> arrtery.Place { if t.one_disk { arrtery.Place { root: root_for(t), path: "down" } } else { arrtery.Place { root: arrtery.MACHINE, path: arrtery.cut("$top/down", 1, "$top/down".len()) } } }
-fn root_for(t: Tale) -> str { if t.film { "films" } else { "tv" } }
+priv fn down(top: str, t: Tale) -> arrtery.Place { if t.one_disk { arrtery.Place { root: root_for(t), path: "down" } } else { arrtery.Place { root: arrtery.MACHINE, path: arrtery.cut("$top/down", 1, "$top/down".len()) } } }
+priv fn root_for(t: Tale) -> str { if t.film { "films" } else { "tv" } }
 
-fn lay_out(top: str, t: Tale) needs { native.Db, core.DownloadStore, std.sys.Fs } fails { native.DbError, arrtery.Problem, std.sys.IoError } {
+priv fn lay_out(top: str, t: Tale) needs { native.Db, core.DownloadStore, std.sys.Fs } fails { native.DbError, arrtery.Problem, std.sys.IoError } {
     store.lay_out()?
     for id in app.ROOTS {
         std.sys.Fs.make_dir_all("$top/$id")?
@@ -101,20 +101,20 @@ fn lay_out(top: str, t: Tale) needs { native.Db, core.DownloadStore, std.sys.Fs 
         put_down("$top/${root_for(t)}/${l.path}", l, seed)?
     }
     // All that we have, as it is now.
-    let old: Vec<core.ReplacedFile> = if t.replaces && store.title_record(title)? is .Some(now) { now.around.files.map({ x => x.as_old() }) } else { [] }
+    let old: Vec<core.ReplacedFile> = if t.replaces && store.title_record(title)? is .Some(now) { now.around.files.map({ x => x.to_replaced_file() }) } else { [] }
     let download = core.Download { instead: old, title, units: some_of(units, t.units), what: "It", downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "$POST", prints: ["p"], resolution: .Some(.P1080), made: 5, replaces: t.replaces }
     let _ = core.DownloadStore.open(download, arrtery.Payload { kind: "text/x-kill", body: [1], prints: ["p"] }, [], [])?
 }
-fn some_of(units: Vec<core.UnitId>, numbers: Vec<u64>) -> Vec<core.UnitId> { numbers.map({ n => units[n - 1] }) }
+priv fn some_of(units: Vec<core.UnitId>, numbers: Vec<u64>) -> Vec<core.UnitId> { numbers.map({ n => units[n - 1] }) }
 
 /// What a server does that was started just now: it goes through its folders, and looks at its downloader again and again.
-fn go(top: str) needs { std.sys.Host, native.Db, native.Disk, core.Library, core.DownloadStore, core.Names, app.Roots, app.DownloadFolders, app.LibrarySignals, app.LibraryProgressStore, app.ChangeFeed, app.Now, Steps } fails { native.DbError, arrtery.Problem, std.sys.IoError, std.Malformed } {
+priv fn go(top: str) needs { std.sys.Host, native.Db, native.Disk, core.Library, core.DownloadStore, core.Names, app.Roots, app.DownloadFolders, app.LibrarySignals, app.LibraryProgressStore, app.ChangeFeed, app.Now, Steps } fails { native.DbError, arrtery.Problem, std.sys.IoError, std.Malformed } {
     let t = tale(std.sys.Fs.read_text("$top/tale")?)
     for r in store.roots()? { let _ = app.go_through(r) { => "" }? }
     // Whoever reads names has asked about what lies there already, and nobody has answered.
     let _ = native.run(sql"UPDATE unmatched_folder SET asked = 5 WHERE asked IS NULL")?
     provide { Finished(top, t.lends, down(top, t)) } { provide { app.TracksDownloadFolder(1), MortalDisk, MortalLibrary, MortalLedger } { provide { app.Disk.Rooted(true) } { provide { core.Filer.Filing } {
-        for _ in 0u64..12 {
+        for _ in 0..12 {
             let r = core.tend(core.ConnectionId { n: 1 }, "k1", { => app.Now.seconds() })
             if r.ours is .Some(s) { fail s.clone() }
             if core.DownloadStore.running(.None)?.is_empty() { break }
@@ -125,16 +125,19 @@ fn go(top: str) needs { std.sys.Host, native.Db, native.Disk, core.Library, core
     say("steps ${Steps.taken()}")?
 }
 
-fn check(top: str) needs { native.Db, std.sys.Fs, std.sys.Stdio } fails { native.DbError, std.sys.IoError } { for l in things(top)? { say(l)? } }
+priv fn check(top: str) needs { native.Db, std.sys.Fs, std.sys.Stdio } fails { native.DbError, std.sys.IoError } { for l in things(top)? { say(l)? } }
 
 /// One line for each thing there is, in an order of its own.
-fn things(top: str) -> Vec<str> needs { native.Db, std.sys.Fs } fails { native.DbError, std.sys.IoError } {
+priv fn things(top: str) -> Vec<str> needs { native.Db, std.sys.Fs } fails { native.DbError, std.sys.IoError } {
     let out: Vec<str> = []
     let todo: Vec<str> = ["films", "tv", "down"]
     while todo.try_pop() is .Some(d) {
         for e in std.sys.Fs.list("$top/$d") ?? [] {
             let p = "$d/${e.name}"
-            if e.kind == .Dir { todo.push(p); continue }
+            if e.kind == .Dir {
+                todo.push(p)
+                continue
+            }
             let h = std.hash.Xxh64.new(0)
             h.update(std.sys.Fs.read("$top/$p")?)
             out.push("disk ${h.finish()} $p")

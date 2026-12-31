@@ -2,7 +2,7 @@ namespace store
 
 /// The download book in the database. Everything `core.download_store_rules` asks, and `may_open` is asked inside the same write
 /// that opens the download, so two writers never open what only one may.
-pub layer DbDownloads: core.DownloadStore needs { native.Db } {
+pub layer DbDownloads: core.DownloadStore needs { core.ReleaseMarks, native.Db } {
     fn open(download: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> fails { arrtery.Problem } {
         open_download(download, payload, beside, news) catch { t => fail t.problem() }
     }
@@ -25,9 +25,9 @@ pub layer DbDownloads: core.DownloadStore needs { native.Db } {
     fn take_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool fails { arrtery.Problem } { take_download_up(id, downloader, now) catch { t => fail t.problem() } }
 }
 
-fn download_columns() -> sql.Query { sql"id, rev, title, downloader, source, stage, how, post, season, crew, resolution, urgency, bytes, made, ended, blocked_by, rest" }
+priv fn download_columns() -> sql.Query { sql"id, rev, title, downloader, source, stage, how, post, season, crew, resolution, urgency, bytes, made, ended, blocked_by, rest" }
 
-fn open_download(o: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> needs { native.Db } fails { native.DbError } {
+priv fn open_download(o: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> needs { core.ReleaseMarks, native.Db } fails { native.DbError } {
     native.write { mut tx =>
         // Includes a choice made by hand, even one already being fetched when the owner blocked it.
         let marks = core.release_marks(o.prints)
@@ -42,11 +42,11 @@ fn open_download(o: core.Download, payload: arrtery.Payload, beside: Vec<core.Do
         let rest = PayloadDoc { kind: payload.kind.clone(), prints: payload.prints.clone(), bytes: payload.bytes, passwords: payload.passwords.clone(), extras: pair_docs(payload.extras) }
         tx.run(sql"INSERT INTO payload(download, body, rest) VALUES ($id, ${payload.body}, ${std.json.encode(rest)})")?
         add_news(mut tx, news)?
-        Option.Some(core.DownloadId { n: id })
+        .Some(core.DownloadId { n: id })
     }?
 }
 
-fn save_download(o: core.Download, news: Vec<core.News>) -> bool needs { native.Db } fails { native.DbError } {
+priv fn save_download(o: core.Download, news: Vec<core.News>) -> bool needs { core.ReleaseMarks, native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let (stage, how) = stage_words(o.stage)
         let .Some(was) = tx.first<PreviousDownload>(sql"SELECT stage, json_array_length(rest, '$$.refused') AS refused, coalesce(json_extract(rest, '$$.last_problem.cause'), '') AS trouble FROM download WHERE id = ${o.id.n} AND rev = ${o.rev}")? else { return false }
@@ -68,7 +68,7 @@ fn save_download(o: core.Download, news: Vec<core.News>) -> bool needs { native.
     }?
 }
 
-fn running_in(mut tx: native.Tx, downloader: Option<core.ConnectionId>) -> Vec<core.Download> needs { native.Db } fails { native.DbError } {
+priv fn running_in(mut tx: native.Tx, downloader: Option<core.ConnectionId>) -> Vec<core.Download> needs { native.Db } fails { native.DbError } {
     let all = tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE stage <> 'closed' ORDER BY id")?
     let out: Vec<core.Download> = []
     for r in all {
@@ -77,20 +77,20 @@ fn running_in(mut tx: native.Tx, downloader: Option<core.ConnectionId>) -> Vec<c
     }
     out
 }
-@derive(sql.Row) struct EndedRow { id: u64, title: u64, how: str, ended: i64 }
-fn ends_at(downloader: core.ConnectionId, most: u64) -> Vec<core.Ended> needs { native.Db } fails { native.DbError } {
+@derive(sql.Row) priv struct EndedRow { priv id: u64, priv title: u64, priv how: str, priv ended: i64 }
+priv fn ends_at(downloader: core.ConnectionId, most: u64) -> Vec<core.Ended> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Ended> = []
     for r in native.rows<EndedRow>(sql"SELECT id, title, how, ended FROM download WHERE downloader = ${downloader.n} AND stage IN ('leaving', 'closed') ORDER BY ended DESC, id DESC LIMIT $most")? { out.push(core.Ended { id: core.DownloadId { n: r.id }, title: core.TitleId { n: r.title }, end: end_of(r.how)?, at: unsigned(r.ended) }) }
     out
 }
-fn excuse_downloads(ids: Vec<core.DownloadId>, now: u64, news: Vec<core.News>) needs { native.Db } fails { native.DbError } {
+priv fn excuse_downloads(ids: Vec<core.DownloadId>, now: u64, news: Vec<core.News>) needs { native.Db } fails { native.DbError } {
     if ids.is_empty() { return }
     native.write { mut tx =>
         tx.run(sql"UPDATE download SET rev = rev + 1, how = 'excused', ended = ${signed(now)} WHERE id IN ${sql.list(ids.map({ x => x.n }))} AND stage IN ('leaving', 'closed')")?
         add_news(mut tx, news)?
     }?
 }
-fn take_download_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+priv fn take_download_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let .Some(r) = tx.first<DownloadRow>(sql"SELECT ${download_columns()} FROM download o WHERE id = ${id.n} AND EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL)")? else { return false }
         let o = r.download()?
@@ -101,7 +101,7 @@ fn take_download_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64
     }?
 }
 /// Whether the owner has let go of all that a download was still to bring, since it was made.
-fn was_let_go(mut tx: native.Tx, o: core.Download) -> bool needs { native.Db } fails { native.DbError } {
+priv fn was_let_go(mut tx: native.Tx, o: core.Download) -> bool needs { native.Db } fails { native.DbError } {
     let all = title_records_in(mut tx, .These { ids: [o.title.n] })?
     let .Some(f) = all.get_view(0) else { return false }
     let open = f.units.filter({ u => o.units.contains(u.id) && !o.filled.contains(u.id) })
@@ -114,13 +114,13 @@ pub fn downloads_waiting(downloader: u64) -> u64 needs { native.Db } fails { nat
     // The first half is what the index is about.
     native.value<u64>(sql"SELECT count(*) FROM download WHERE stage <> 'closed' AND stage = 'asked' AND downloader = $downloader")?
 }
-fn get_download(id: core.DownloadId) -> Option<core.Download> needs { native.Db } fails { native.DbError } {
+priv fn get_download(id: core.DownloadId) -> Option<core.Download> needs { native.Db } fails { native.DbError } {
     let .Some(r) = native.first<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE id = ${id.n}")? else { return .None }
     .Some(r.download()?)
 }
 
-@derive(sql.Row) struct PayloadRow { body: Vec<u8>, rest: str }
-fn get_payload(id: core.DownloadId) -> arrtery.Payload needs { native.Db } fails { native.DbError } {
+@derive(sql.Row) priv struct PayloadRow { priv body: Vec<u8>, priv rest: str }
+priv fn get_payload(id: core.DownloadId) -> arrtery.Payload needs { native.Db } fails { native.DbError } {
     let .Some(r) = native.first<PayloadRow>(sql"SELECT body, rest FROM payload WHERE download = ${id.n}")? else {
         fail native.DbError { why: .Absent, said: "Download data of download ${id.n} is gone" }
     }
@@ -129,7 +129,7 @@ fn get_payload(id: core.DownloadId) -> arrtery.Payload needs { native.Db } fails
 }
 
 /// What was noted, and what became of every download that is settled. The oldest first.
-fn tried_in(mut tx: native.Tx, title: core.TitleId) -> Vec<core.Tried> needs { native.Db } fails { native.DbError } {
+priv fn tried_in(mut tx: native.Tx, title: core.TitleId) -> Vec<core.Tried> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Tried> = []
     for r in tx.rows<NotedRow>(sql"SELECT blocked_by, post, kind, title, downloader, season, crew, how, at, prints, units, filled FROM rejected_post WHERE title = ${title.n} ORDER BY id")? { out.push(r.tried()?) }
     for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE title = ${title.n} AND stage IN ('leaving', 'closed') ORDER BY id")? {
@@ -138,7 +138,7 @@ fn tried_in(mut tx: native.Tx, title: core.TitleId) -> Vec<core.Tried> needs { n
     out.sort_by({ (a: core.Tried, b: core.Tried) -> Ordering => a.at.cmp(b.at) })
     out
 }
-fn note_tried(t: core.Tried) needs { native.Db } fails { native.DbError } {
+priv fn note_tried(t: core.Tried) needs { core.ReleaseMarks, native.Db } fails { native.DbError } {
     let downloader: Option<u64> = if t.downloader is .Some(g) { .Some(g.n) } else { .None }
     native.write { mut tx =>
         let post = core.release_label(t.post, "")
@@ -149,7 +149,7 @@ fn note_tried(t: core.Tried) needs { native.Db } fails { native.DbError } {
 
 /// What was found and what is ready of one show is one line for each day, however many episodes it is. A line that names a
 /// file that was deleted stays as it is.
-fn folded(mut tx: native.Tx, n: core.News) -> core.News needs { native.Db } fails { native.DbError } {
+priv fn folded(mut tx: native.Tx, n: core.News) -> core.News needs { native.Db } fails { native.DbError } {
     let .Some(t) = n.title else { return n.clone() }
     if !(n.what is .Ordered | .Here) || n.units.is_empty() || n.said.contains("deleted") { return n.clone() }
     let .Some(last) = tx.first<FoldRow>(sql"SELECT n.id, n.said, n.units FROM news n JOIN title t ON t.id = n.title WHERE n.title = ${t.n} AND n.what = ${what_word(n.what)} AND t.kind = 'show' AND date(n.at, 'unixepoch', 'localtime') = date(${n.at}, 'unixepoch', 'localtime') ORDER BY n.id DESC LIMIT 1")? else { return n.clone() }
@@ -163,9 +163,9 @@ fn folded(mut tx: native.Tx, n: core.News) -> core.News needs { native.Db } fail
     tx.run(sql"DELETE FROM news WHERE id = ${last.id}")?
     core.News { said: "${c.name}: ${units.len()} episodes ${if n.what == .Here { "ready to watch" } else { "found" }}", units, ..n.clone() }
 }
-@derive(sql.Row) struct FoldRow { id: u64, said: str, units: str }
+@derive(sql.Row) priv struct FoldRow { priv id: u64, priv said: str, priv units: str }
 
-fn add_news(mut tx: native.Tx, news: Vec<core.News>) needs { native.Db } fails { native.DbError } {
+priv fn add_news(mut tx: native.Tx, news: Vec<core.News>) needs { native.Db } fails { native.DbError } {
     for one in news {
         let n = folded(mut tx, one)?
         let title: Option<u64> = if n.title is .Some(t) { .Some(t.n) } else { .None }
@@ -175,8 +175,8 @@ fn add_news(mut tx: native.Tx, news: Vec<core.News>) needs { native.Db } fails {
 
 /// Only transitions that survive the revision check may be announced. The downloader can report the same job
 /// hundreds of times, and a stalled import may be retried until the disk is back.
-@derive(sql.Row) struct PreviousDownload { stage: str, refused: u64, trouble: str }
-fn download_events(mut tx: native.Tx, o: core.Download, was: PreviousDownload) needs { native.Db } fails { native.DbError } {
+@derive(sql.Row) priv struct PreviousDownload { priv stage: str, priv refused: u64, priv trouble: str }
+priv fn download_events(mut tx: native.Tx, o: core.Download, was: PreviousDownload) needs { native.Db } fails { native.DbError } {
     let job = "download:${o.id.n}"
     let at = std.num.max(o.made, o.looked)
     if was.stage == "asked" && o.stage == .Held && !o.is_adopted() { title_event(mut tx, .DownloadQueued, o.title.n, job, at)? }
@@ -185,10 +185,10 @@ fn download_events(mut tx: native.Tx, o: core.Download, was: PreviousDownload) n
     if o.refused.len() > was.refused || blocked { title_event(mut tx, .ImportFailed, o.title.n, job, at)? }
     if was.stage is "leaving" | "closed" { return }
     let how = match o.stage { .Leaving { how } => how, .Closed { how } => how, _ => return }
-    if done && how is .Bad { .. } && o.refused.is_empty() { title_event(mut tx, .ImportFailed, o.title.n, job, o.ended)? }
+    if done && how is .Bad && o.refused.is_empty() { title_event(mut tx, .ImportFailed, o.title.n, job, o.ended)? }
     let action: core.Action = match how {
         .Filed => .DownloadCompleted
-        .Bad { .. } | .Stalled | .Unplaced => .DownloadFailed
+        .Bad | .Stalled | .Unplaced => .DownloadFailed
         .Removed | .Beaten | .Cancelled | .Excused => .DownloadCancelled
     }
     title_event(mut tx, action, o.title.n, job, o.ended)?

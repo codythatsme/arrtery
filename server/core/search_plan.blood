@@ -3,25 +3,25 @@ namespace core
 
 /// What is remembered of looking for one unit.
 @derive(Eq, Show) pub struct SearchRecord {
-    unit: UnitId
-    looked: u64 = 0                       // when a source was last asked. 0: never
-    tries: u32 = 0                        // looks since somebody asked, or since it came out
-    found: u32 = 0                        // posts that claimed to be it, last time
-    asks: u32 = 0                         // how many of those the owner could settle
-    said: str = ""                        // why the best of them will not do, or not yet
-    until: u64 = 0                        // when it will, if nothing better comes. 0: never
-    turn: bool = false                    // something good was found, and waits for room in the line
-    would: u64 = 0                        // while arrtery only looks: how large the copy is that it would have ordered. 0: none
+    pub unit: UnitId
+    pub looked: u64 = 0                       // when a source was last asked. 0: never
+    pub tries: u32 = 0                        // looks since somebody asked, or since it came out
+    pub found: u32 = 0                        // posts that claimed to be it, last time
+    pub asks: u32 = 0                         // how many of those the owner could settle
+    pub said: str = ""                        // why the best of them will not do, or not yet
+    pub until: u64 = 0                        // when it will, if nothing better comes. 0: never
+    pub turn: bool = false                    // something good was found, and waits for room in the line
+    pub would: u64 = 0                        // while arrtery only looks: how large the copy is that it would have ordered. 0: none
 }
 /// Whether that is settled. Nobody looks for it again then, as nobody does for what is on its way, until something is to be worked out
 /// anew: the owner likes something else, or arrtery may do more.
 pub fn SearchRecord.found_in_dry_run(h: SearchRecord) -> bool { h.would > 0 && h.looked > 0 }
-pub const NEVER: u64 = std.u64.MAX
+priv const NEVER: u64 = std.u64.MAX
 
 /// Minutes, hours, a day, a week, and then every week for good.
-const GAPS: [u64; 10] = [10 * MINUTE, 30 * MINUTE, HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 4 * DAY, 7 * DAY]
+priv const GAPS: [u64; 10] = [10 * MINUTE, 30 * MINUTE, HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 4 * DAY, 7 * DAY]
 
-pub fn gap(tries: u32) -> u64 {
+priv fn gap(tries: u32) -> u64 {
     let i = tries.to_u64()
     if i == 0 { return 0 }
     GAPS[std.num.min(i, 10) - 1]
@@ -65,11 +65,11 @@ pub fn SearchRecord.after(h: SearchRecord, since: u64, found: u32, asks: u32, no
 /// Nothing was found, and somebody who was asked did not answer. They may have what nobody else has. When they have trouble for
 /// longer they are known for it by then, and asked again when it is over; when it was a moment, that is over soon.
 pub fn SearchRecord.half_done(h: SearchRecord) -> SearchRecord { if h.found == 0 && h.until == 0 { SearchRecord { until: h.looked + MOMENT, ..h.clone() } } else { h.clone() } }
-const MOMENT: u64 = 20
+priv const MOMENT: u64 = 20
 /// A little later for each unit in its own way, always the same way, so that a hundred units asked for together do
 /// not come back together for ever.
 @overflow(wrap)
-fn jitter(u: UnitId, tries: u32, most: u64) -> u64 {
+priv fn jitter(u: UnitId, tries: u32, most: u64) -> u64 {
     if most == 0 { return 0 }
     let x = u.n * 0x9E3779B97F4A7C15 + tries.to_u64() * 0xBF58476D1CE4E5B9
     let y = (x ^ (x >> 31)) * 0x94D049BB133111EB
@@ -78,34 +78,34 @@ fn jitter(u: UnitId, tries: u32, most: u64) -> u64 {
 
 /// How much one source may still be asked today.
 @derive(Copy, Eq, Show) pub struct SearchBudget {
-    source: ConnectionId
-    per_day: u64 = 0                      // 0: as much as we like
-    used: u64 = 0                         // since the day began
-    renews: u64 = 0                       // when the next day begins
-    well: bool = true                     // it can be asked at all
+    pub source: ConnectionId
+    pub per_day: u64 = 0                      // 0: as much as we like
+    pub used: u64 = 0                         // since the day began
+    pub renews: u64 = 0                       // when the next day begins
+    pub well: bool = true                     // it can be asked at all
 }
 /// A back catalogue may use most of a day and never all of it: something is kept for what is asked tonight.
-fn SearchBudget.left(b: SearchBudget, u: arrtery.Urgency, now: u64) -> u64 {
+pub fn SearchBudget.left(b: SearchBudget, u: arrtery.Urgency, now: u64) -> u64 {
     if !b.well { return 0 }
     if b.per_day == 0 { return std.u64.MAX }
     let used = if b.renews <= now { 0 } else { b.used }
     // Some sites say "no limit" with the largest number there is.
     let top = if u == .Whenever { std.num.min(b.per_day, 1_000_000_000) * 3 / 4 } else { b.per_day }
-    top - std.num.min(top, used)
+    top.saturating_sub(used)
 }
 
 /// One unit that is wanted and not on its way.
-pub struct SearchTarget { title: Title, unit: Unit, search_record: SearchRecord, since: u64, failed_at: u64 = 0, urgency: arrtery.Urgency }
+pub struct SearchTarget { pub title: Title, pub unit: Unit, pub search_record: SearchRecord, pub since: u64, pub failed_at: u64 = 0, pub urgency: arrtery.Urgency }
 
 /// One question to put to some sources.
-pub struct Search { title: TitleId, units: Vec<UnitId>, urgency: arrtery.Urgency, queries: Vec<arrtery.Query>, sources: Vec<ConnectionId> }
+pub struct Search { pub title: TitleId, pub units: Vec<UnitId>, pub urgency: arrtery.Urgency, pub queries: Vec<arrtery.Query>, pub sources: Vec<ConnectionId> }
 pub struct Plan {
-    searches: Vec<Search> = []            // in the order to do them
-    next: Option<u64> = .None             // when there is something to do again, apart from what these searches lead to
+    pub searches: Vec<Search> = []            // in the order to do them
+    pub next: Option<u64> = .None             // when there is something to do again, apart from what these searches lead to
 }
 
 /// With this many episodes of a season due, the season is asked for as a whole.
-const SEASON_AT: u64 = 3
+priv const SEASON_AT: u64 = 3
 
 /// What to look for now: at most `most` searches, what matters most first, inside every source's budget.
 pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, now: u64) -> Plan {
@@ -153,8 +153,8 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
     }
     p
 }
-fn together(a: SearchTarget, b: SearchTarget) -> bool { a.title.id == b.title.id && a.unit.season() == b.unit.season() }
-fn sooner(a: Option<u64>, b: u64) -> Option<u64> {
+priv fn together(a: SearchTarget, b: SearchTarget) -> bool { a.title.id == b.title.id && a.unit.season() == b.unit.season() }
+priv fn sooner(a: Option<u64>, b: u64) -> Option<u64> {
     if a is .Some(x) && x <= b { a } else { .Some(b) }
 }
 
@@ -165,7 +165,7 @@ pub fn queries_for(t: Title, u: Unit, whole_season: bool) -> Vec<arrtery.Query> 
     let season = u.season()
     // Whoever counts otherwise has another number for it, and nobody finds that one by ours.
     let others: Vec<Number> = []
-    for x in u.numbers { if x.by is .Other { .. } && (x.season, x.episode) != (n.season, n.episode) && !others.any({ o => o.season == x.season && o.episode == x.episode }) { others.push(x.clone()) } }
+    for x in u.numbers { if x.by is .Other && (x.season, x.episode) != (n.season, n.episode) && !others.any({ o => o.season == x.season && o.episode == x.episode }) { others.push(x.clone()) } }
     if whole_season {
         let out: Vec<arrtery.Query> = [query_of(t, season, .Season { season: n.season })]
         for x in others { if x.season != n.season { out.push(query_of(t, season, .Season { season: x.season })) } }
@@ -176,7 +176,7 @@ pub fn queries_for(t: Title, u: Unit, whole_season: bool) -> Vec<arrtery.Query> 
     let out: Vec<arrtery.Query> = [query_of(t, season, .Episode { season: n.season, episode: n.episode })]
     for x in others { out.push(query_of(t, season, .Episode { season: x.season, episode: x.episode })) }
     // Long-running shows are often posted under a running number alone.
-    let through = u.numbers.find({ x => x.by is .Absolute | .Running { .. } })
+    let through = u.numbers.find({ x => x.by is .Absolute | .Running })
     if through is .Some(a) && a.episode > 0 {
         let q = query_of(t, season, .Words)
         q.names = q.names.map({ x => "$x ${two(a.episode)}" })
@@ -184,7 +184,7 @@ pub fn queries_for(t: Title, u: Unit, whole_season: bool) -> Vec<arrtery.Query> 
     }
     out
 }
-fn query_of(t: Title, season: Option<u32>, move want: arrtery.QueryKind) -> arrtery.Query {
+priv fn query_of(t: Title, season: Option<u32>, move want: arrtery.QueryKind) -> arrtery.Query {
     let names: Vec<str> = [t.name.title.clone()]
     for a in t.aliases {
         if a.season.is_some() && a.season != season { continue }

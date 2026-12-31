@@ -10,3 +10,22 @@ test "event frames handle split UTF-8, comments, extra fields and multiple notif
     assert text(all[1],"type") == "playing"
     assert (try frame.accept(std.bytes.of_str("event: changed\ndata: {}\n\n"))) is .Err(_)
 }
+
+test "event boundaries include CR and empty data fields across chunks" {
+    let f = Frames {}
+    let bytes = b"event: changed\rdata:\rdata: {\"what\":[]}\r\r"
+    assert f.accept(bytes)?.len() == 1
+    assert (try f.accept(b"event: changed\ndata: {\"what\":[],\"what\":[]}\n\n")) is .Err(_)
+    let comment: Vec<u8> = Vec.filled(1_048_576, 'x')
+    let g = Frames {}
+    assert g.accept(b":")?.is_empty()
+    assert (try g.accept(comment)) is .Err(_)
+    let split = Frames {}
+    let line: Vec<u8> = Vec.filled(1_022, 'x')
+    for i in 0..1_024 {
+        assert split.accept(line)?.is_empty()
+        assert split.accept(b"\r")?.is_empty()
+        assert split.accept(b"\n")?.is_empty()
+    }
+    assert (try split.accept(b":")) is .Err(_)
+}

@@ -1,7 +1,7 @@
 namespace usenet
 
-fn said_of(x: Post) -> str { std.text.join(x.files.map({ f => "${f.said} ${f.name} ${f.size} ${f.here} ${f.gone} ${f.wanted} ${f.kind}" }), "\n") }
-fn logged(i: u64, text: str) -> str { "g $i ${i * 3} 3 ${std.hash.crc32(std.bytes.of_str(text))}\n" }
+priv fn said_of(x: Post) -> str { std.text.join(x.files.map({ f => "${f.said} ${f.name} ${f.size} ${f.here} ${f.gone} ${f.wanted} ${f.kind}" }), "\n") }
+priv fn logged(i: u64, text: str) -> str { "g $i ${i * 3} 3 ${std.hash.crc32(std.bytes.of_str(text))}\n" }
 
 test "a log says everything again, up to where it stops making sense" (seed: u64) {
     let rng = std.rand.seeded(seed)
@@ -24,7 +24,7 @@ test "a log says everything again, up to where it stops making sense" (seed: u64
     let bytes = std.bytes.of_str(log)
     for b in b"g 3 0 9" { bytes.push(b) }
     let (sound, unsure) = q.replay(bytes)
-    assert sound == log.len() && unsure.len() <= p.files.fold(0u64, { n, f => n + f.here })
+    assert sound == log.len() && unsure.len() <= p.files.fold(0, { n, f => n + f.here })
     assert said_of(q) == said_of(p) && q.riddles == p.riddles
     for i in 0..p.state.len() { assert q.state[i] == (if p.state[i] == OUT { FRESH } else { p.state[i] }) && q.got[i] == p.got[i] }
     // And it can be brought to an end from there.
@@ -78,7 +78,7 @@ test "after a power cut what was not settled is held against its sum" {
     r?
 }
 test "a post of a hundred gigabytes is no more trouble than a small one" {
-    let files: Vec<(str, u64)> = [ ("film.part$i.rar", 100u64) for i in 0..1_400 ]
+    let files: Vec<(str, u64)> = [ ("film.part$i.rar", 100) for i in 0..1_400 ]
     files.push(("film.par2", 1))
     let l = listed(files)
     assert l.articles.len() == 140_001
@@ -88,7 +88,10 @@ test "a post of a hundred gigabytes is no more trouble than a small one" {
     while p.next(n % 2, both) is .Some(a) {
         if n % 50 == 0 { p.lacking(a, n % 2, both) } else { comes(mut p, a, "Rar!") }
         n += 1
-        if n % 1_000 == 0 { let _ = (p.is_done(), p.is_beyond(), p.progress()); log.push_str(std.mem.take(mut p.lines)) }
+        if n % 1_000 == 0 {
+            let _ = (p.is_done(), p.is_beyond(), p.progress())
+            log.push_str(std.mem.take(mut p.lines))
+        }
     }
     while p.next(0, both) is .Some(a) { comes(mut p, a, "") }
     while p.next(1, both) is .Some(a) { comes(mut p, a, "") }

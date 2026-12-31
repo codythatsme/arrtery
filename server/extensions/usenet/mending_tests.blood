@@ -14,7 +14,7 @@ test "a folder's name has the download's number, and nothing that a disk refuses
 
 /// A download of which all has come, and nothing is settled yet. It is mended, and the power goes after so many changes of the
 /// disk. Answers whether anybody had written down that its files may have other names by now, and whether the film is still there.
-fn half_mended(changes: u64) -> (bool, bool) needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn half_mended(changes: u64) -> (bool, bool) needs { digest.C, std.sys.Clock, std.tasks.Tasks } {
     let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
     let board = std.sync.Mutex.new(Board.of([]))
     board.with { mut b => {
@@ -33,7 +33,10 @@ fn half_mended(changes: u64) -> (bool, bool) needs { std.sys.Clock, std.tasks.Ta
         std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(changes) } }
         let k: Option<Kept> = board.with { mut b => .Some(b.jobs[0].kept.clone()) }
         if k is .Some(k) { let _ = try mend_it(k, board) }
-        std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .None; d.power_cut() } }
+        std.sync.Shared.with_mutex(disk) { mut d => {
+            d.changes = .None
+            d.power_cut()
+        } }
         read_kept("c1")?.any({ k => k.touched })
     } }
     let there = std.sync.Shared.with_mutex(disk) { mut d => d.names().any({ n => n.starts_with("Work/") && d.read(arrtery.WorkPath { shelf: .Work, path: n["Work/".len()..].clone() }) == film }) }
@@ -41,13 +44,13 @@ fn half_mended(changes: u64) -> (bool, bool) needs { std.sys.Clock, std.tasks.Ta
     close_board(move board)
     (r.ok() ?? false, there)
 }
-fn mend_it(k: Kept, board: std.sync.Mutex<Board>) -> End needs { arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Problem } {
+priv fn mend_it(k: Kept, board: std.sync.Mutex<Board>) -> End needs { digest.C, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Problem } {
     provide { Watched(board, 1, LONGEST_NS), Written("c1", board, 1) } { mend_one("c1", k, board, 1)? }
 }
 test "before any file gets another name all of them are on the disk for good" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
-        let (before, after) = (0u64, 0u64)
-        for n in 0..40u64 {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (before, after): (u64, u64) = (0, 0)
+        for n in 0..40 {
             let (touched, there) = half_mended(n)
             assert "$n $touched ${there || !touched}" == "$n $touched true"
             if touched { after += 1 } else { before += 1 }
@@ -57,7 +60,7 @@ test "before any file gets another name all of them are on the disk for good" {
 }
 
 /// Which files on the disk come with a word from the log about which of their pieces are right.
-fn vouched_for(stirred: Vec<str>, anew: bool) -> Vec<str> fails { arrtery.Problem } {
+priv fn vouched_for(stirred: Vec<str>, anew: bool) -> Vec<str> fails { arrtery.Problem } {
     let p = Post.of(listed([("a.rar", 2), ("b.rar", 2)]), 1)
     while p.next(0, ONE) is .Some(a) { comes(mut p, a, "") }
     let sizes = p.files.map({ f => (f.name.clone(), f.size) })

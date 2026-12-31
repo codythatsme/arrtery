@@ -2,15 +2,15 @@
 /// cookie that needs https, and what happens has to arrive as it happens.
 namespace tests
 
-const THEIR_NAME: str = "arrtery.example.com"
-fn example_for(proxy: str) -> str needs { Effects } { between(read_text("${root()}/docs/https.md"), "```$proxy\n", "```") }
+priv const THEIR_NAME: str = "arrtery.example.com"
+priv fn example_for(proxy: str) -> str needs { Effects } { between(read_text("${root()}/docs/https.md"), "```$proxy\n", "```") }
 /// Connect on a free local port while keeping the public name, TLS and Origin as a browser would send them.
-fn through_the_proxy(target: str, method: str, path: str, body: str) -> Answer needs { Effects } {
+priv fn through_the_proxy(target: str, method: str, path: str, body: str) -> Answer needs { Effects } {
     ask_by_curl("https://$THEIR_NAME", method, path, body, ["-k", "--connect-to", target.clone(), "-H", "Origin: https://$THEIR_NAME"])
 }
 
 /// `there` is where it reads its configuration, `quiet` for how many seconds a page only listens.
-fn works_behind(image: str, port: u16, configuration: str, there: str, more: [str], quiet: u64) needs { Effects } {
+priv fn works_behind(image: str, port: u16, configuration: str, there: str, more: [str], quiet: u64) needs { Effects } {
     let target = "$THEIR_NAME:443:127.0.0.1:$port"
     write_text("${folder()}/config", configuration.replace("127.0.0.1:4747", "127.0.0.1:${Server.port()}"))
     let container = "arrtery-test-proxy-${std.sys.Process.pid()}"
@@ -34,19 +34,19 @@ fn works_behind(image: str, port: u16, configuration: str, there: str, more: [st
     rest(1000)
     let before = read_text(line).split("keys").len()
     assert through_the_proxy(target, "POST", "/api/keys", "{name: Doorbell, read_only:true}").status == 200
-    let _ = eventually_every(50, "news of the key, and not gathered up on the way", 1) { => read_text(line).split("keys").len() > before }
+    let _ = expect_eventually_every(50, "news of the key, and not gathered up on the way", 1) { => read_text(line).split("keys").len() > before }
     // A line that is silent but for a sign of life every twenty seconds has to stay, also after the minute that some give it.
     let had = size_of(line)
-    never("the proxy to end a quiet line", quiet) { => TestEnv.over("line").is_some() }
+    assert_never("the proxy to end a quiet line", quiet) { => TestEnv.over("line").is_some() }
     assert size_of(line) > had
 }
-fn through_the_proxy_patiently(target: str) -> u64 needs { Effects } {
+priv fn through_the_proxy_patiently(target: str) -> u64 needs { Effects } {
     TestEnv.note("patient", "yes")
     let status = through_the_proxy(target, "GET", "/api/state", "").status
     TestEnv.note("patient", "")
     status
 }
-fn a_certificate() needs { Effects } {
+priv fn a_certificate() needs { Effects } {
     let _ = must(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=$THEIR_NAME", "-keyout", "${folder()}/cert.key", "-out", "${folder()}/cert.pem"])
     write_text("${folder()}/both.pem", "${read_text("${folder()}/cert.pem")}${read_text("${folder()}/cert.key")}")
 }

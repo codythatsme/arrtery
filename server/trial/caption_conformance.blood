@@ -7,18 +7,30 @@ pub shareable service Shelf {
     fn use_up(on: bool) -> ()               // nothing more may be fetched today
 }
 
-fn found(rule: str, about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Subtitles, Stage } fails { Broken } {
-    try { arrtery.Subtitles.find(about, languages)? } catch { s => { let s = hushed(s)?; fail broken(rule, s.said) } }
+priv fn found(rule: str, about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Subtitles, Stage } fails { Broken } {
+    try { arrtery.Subtitles.find(about, languages)? } catch { s => {
+        let s = hushed(s)?
+        fail broken(rule, s.said)
+    } }
 }
-fn nothing_found(about: arrtery.VideoFile) -> Option<arrtery.Problem> needs { arrtery.Subtitles } { try { let _ = arrtery.Subtitles.find(about, ["en"])?; .None } catch { s => .Some(s) } }
-fn not_fetched(rule: str, key: str) -> Option<arrtery.Problem> needs { arrtery.Subtitles } fails { Broken } {
-    try { let _ = arrtery.Subtitles.fetch(key)?; .None } catch {
+priv fn nothing_found(about: arrtery.VideoFile) -> Option<arrtery.Problem> needs { arrtery.Subtitles } { try {
+    let _ = arrtery.Subtitles.find(about, ["en"])?
+    .None
+} catch { s => .Some(s) } }
+priv fn not_fetched(rule: str, key: str) -> Option<arrtery.Problem> needs { arrtery.Subtitles } fails { Broken } {
+    try {
+        let _ = arrtery.Subtitles.fetch(key)?
+        .None
+    } catch {
         arrtery.Problem { cause, said, until } => .Some(arrtery.Problem { cause, said, until })
         arrtery.Fault { said, .. } => fail broken(rule, "it blames the subtitles: $said")
     }
 }
-fn allowed(rule: str) -> Option<arrtery.DownloadQuota> needs { arrtery.Subtitles, Stage } fails { Broken } {
-    try { arrtery.Subtitles.allowance()? } catch { s => { let s = hushed(s)?; fail broken(rule, s.said) } }
+priv fn allowed(rule: str) -> Option<arrtery.DownloadQuota> needs { arrtery.Subtitles, Stage } fails { Broken } {
+    try { arrtery.Subtitles.allowance()? } catch { s => {
+        let s = hushed(s)?
+        fail broken(rule, s.said)
+    } }
 }
 
 pub fn subtitles() needs { arrtery.Subtitles, Stage, Shelf } fails { Broken } {
@@ -36,7 +48,10 @@ pub fn subtitles() needs { arrtery.Subtitles, Stage, Shelf } fails { Broken } {
         arrtery.Fault { said, .. } => fail broken("what was found can be fetched", said)
     }
     if text.is_empty() { fail broken("what was found can be fetched", "it is empty") }
-    let blamed = try { let _ = arrtery.Subtitles.fetch("999999999999")?; false } catch { arrtery.Problem { .. } => false, arrtery.Fault { .. } => true }
+    let blamed = try {
+        let _ = arrtery.Subtitles.fetch("999999999999")?
+        false
+    } catch { arrtery.Problem { .. } => false, arrtery.Fault { .. } => true }
     if !blamed { fail broken("one that is not there is no trouble of ours", "it is said to be") }
 
     let whole = allowed("what may be fetched can be asked")?

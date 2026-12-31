@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 const head = Buffer.from('302a300506032b6570032100', 'hex')
 export function releaseKey() {
   return readFileSync(join(import.meta.dirname, '../server/app/updates.blood'), 'utf8').match(
-    /^const RELEASE_KEY: str = "([0-9a-f]*)"$/m,
+    /^priv const RELEASE_KEY: str = "([0-9a-f]*)"$/m,
   )![1]
 }
 function openssl(...args: string[]) {

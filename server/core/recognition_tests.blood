@@ -1,6 +1,6 @@
 namespace core
 
-fn on_disk(paths: [str]) -> Vec<Entry> {
+priv fn on_disk(paths: [str]) -> Vec<Entry> {
     let out: Vec<Entry> = []
     for p in paths {
         // "path|5" is a file of five; the others are of a hundred.
@@ -10,7 +10,7 @@ fn on_disk(paths: [str]) -> Vec<Entry> {
     out
 }
 /// "Folder: Title (year) [ids] <- file, file; beside file"
-fn told(kind: arrtery.Kind, paths: [str]) -> Vec<str> {
+priv fn told(kind: arrtery.Kind, paths: [str]) -> Vec<str> {
     video_groups_of(kind, on_disk(paths)).map({ b => {
         let g = std.text.join(b.guesses.map({ g => {
             let year = if g.year is .Some(y) { " ($y)" } else { "" }
@@ -36,7 +36,10 @@ test "how people keep films" {
     assert told(.Film, ["The Hunting Season 2016/a.mkv"]) == ["The Hunting Season 2016: The Hunting Season (2016) <- a.mkv"]
     assert told(.Film, ["Slow Thunder 2/a.mkv"]) == ["Slow Thunder 2: Slow Thunder 2 <- a.mkv"]
 }
-fn guessed(kind: arrtery.Kind, name: str) -> str { let g = guess_of(kind, name, true); "${g.title}|${g.year ?? 0}|${g.country}|${g.whole}" }
+priv fn guessed(kind: arrtery.Kind, name: str) -> str {
+    let g = guess_of(kind, name, true)
+    "${g.title}|${g.year ?? 0}|${g.country}|${g.whole}"
+}
 test "a title keeps its signs, its country and what is part of its name" {
     for (name, wanted) in [
         ("K.T. Moss", "K.T. Moss|0||"), ("Harbour Lights - The Return", "Harbour Lights - The Return|0||"), ("Harbour Lights (US)", "Harbour Lights|0|US|"), ("Harbour Lights US", "Harbour Lights|0|US|Harbour Lights US"), ("Harbour Lights (UK) (2021)", "Harbour Lights|2021|GB|")
@@ -89,9 +92,9 @@ test "samples and extras are left alone" {
 }
 
 /// Which of these videos of a show are left alone. All of them lie in "Harbour Lights/Season 4" with four of a hundred each.
-fn left_alone(names: [str]) -> Vec<str> {
+priv fn left_alone(names: [str]) -> Vec<str> {
     let all: Vec<str> = []
-    for e in 1u64..=4 { all.push("Harbour Lights/Season 4/Harbour Lights - S04E0$e - Night $e WEBDL-1080p.mkv|100") }
+    for e in 1..=4 { all.push("Harbour Lights/Season 4/Harbour Lights - S04E0$e - Night $e WEBDL-1080p.mkv|100") }
     // One evening of three hours, and a season in poor quality, say nothing about how large the others are.
     all.push("Harbour Lights/Specials/Harbour Lights - S00E01 - The Film of It Bluray-2160p.mkv|2000")
     for n in names { all.push("Harbour Lights/Season 4/$n") }
@@ -117,7 +120,10 @@ test "an episode that is called a trailer is an episode, and a sample is none" {
     assert told(.Show, ["Harbour.Lights.S01E02.1080p.WEB-GRP/harbour.lights.s01e02.1080p.web-grp.mkv", "Harbour.Lights.S01E02.1080p.WEB-GRP/harbour.lights.s01e02.sample.mkv|3"])[0].ends_with("beside harbour.lights.s01e02.sample.mkv")
     // A pack with a sample for each says how large an episode is all the same.
     let pack: Vec<str> = []
-    for e in 1u64..=5 { pack.push("Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E0$e.1080p-GRP.mkv"); pack.push("Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E0$e.Sample.mkv|3") }
+    for e in 1..=5 {
+        pack.push("Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E0$e.1080p-GRP.mkv")
+        pack.push("Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E0$e.Sample.mkv|3")
+    }
     let b = video_groups_of(.Show, on_disk(pack[..]))
     assert b.len() == 1 && (b[0].videos.len(), b[0].beside.len()) == (5, 5)
 }
@@ -134,7 +140,7 @@ test "folders that were chosen the wrong way round are noticed" {
     assert !looks_swapped(.Show, entries(shows)) && looks_swapped(.Film, entries(shows))
     assert !looks_swapped(.Film, entries(["A.S01E01.mkv", "A.S01E02.mkv"])) && !looks_swapped(.Show, entries(["Ember (2017).mkv"]))
 }
-fn entries(paths: [str]) -> Vec<Entry> {
+priv fn entries(paths: [str]) -> Vec<Entry> {
     let out: Vec<Entry> = []
     for p in paths { out.push(Entry { path: p.clone(), bytes: 1 }) }
     out
@@ -159,7 +165,7 @@ test "a shared subtitle suffix says the same thing in different folders but a gu
 }
 test "ten thousand films in one folder, each with subtitles, are no more work than in folders of their own" {
     let (films, texts): (Vec<File>, Vec<str>) = ([], [])
-    for i in 0..10_000u64 {
+    for i in 0..10_000 {
         films.push(a_file_at(i + 1, "All/Film Number $i (${1950 + i % 70}).mkv"))
         texts.push("All/Film Number $i (${1950 + i % 70}).en.srt")
     }
@@ -195,13 +201,13 @@ test "a folder that cannot be read may hold anything, unless its name says what 
     assert may_be_drawer(.Show, "Harbour Lights")
 }
 /// "1", "1?" when it is only likely, or "-" for nobody's.
-fn whose_are(films: Vec<File>, captions: str) -> str {
+priv fn whose_are(films: Vec<File>, captions: str) -> str {
     let found = captions_beside(films, [captions.clone()])
     if found.get_view(0) is .Some(x) { "${x.file.n}${if x.sure { "" } else { "?" }}" } else { "-" }
 }
-fn a_file_at(n: u64, path: str) -> File { File { id: FileId { n }, title: TitleId { n: 1 }, units: [], place: arrtery.Place { root: "tv", path: path.clone() }, bytes: 1 } }
+priv fn a_file_at(n: u64, path: str) -> File { File { id: FileId { n }, title: TitleId { n: 1 }, units: [], place: arrtery.Place { root: "tv", path: path.clone() }, bytes: 1 } }
 
-fn a_volume() -> TitleUnits {
+priv fn a_volume() -> TitleUnits {
     let s = a_show(1)
     let v = TitleUnits { title: s.clone(), units: [] }
     for season in 0u32..=2 { for e in 1u32..=4 {
@@ -216,7 +222,7 @@ fn a_volume() -> TitleUnits {
     }
     v
 }
-fn holds(v: TitleUnits, path: str) -> Vec<u64> {
+priv fn holds(v: TitleUnits, path: str) -> Vec<u64> {
     let m = place_in(known_here(v), v, path, true)
     if m.sure == .Certain { m.units.map({ u => u.n }) } else { [] }
 }
@@ -305,7 +311,7 @@ test "whatever is on a disk, every video is in one video group and no other" {
             if !seen.any({ e => e.path == path }) { seen.push(Entry { path, bytes: t.pick(1_000) }) }
         }
         let fine = true
-        for kind in [arrtery.Kind.Film, arrtery.Kind.Show] {
+        for kind in [arrtery.Kind.Film, .Show] {
             let video_groups = video_groups_of(kind, seen)
             for e in seen {
                 let n: u64 = 0
@@ -335,7 +341,7 @@ test "numbers that somebody wrote down beside a video" {
         assert "$text: ${noted(.Show, text)}" == "$text: $shows"
     }
 }
-fn noted(kind: arrtery.Kind, text: str) -> str {
+priv fn noted(kind: arrtery.Kind, text: str) -> str {
     let all = ids_in_note(kind, text).map({ p => "${p.key}=${p.value}" })
     all.sort()
     std.text.join(all, " ")

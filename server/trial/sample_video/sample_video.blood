@@ -2,17 +2,17 @@ namespace sample_video
 
 /// What a video says of itself. `sound` and `captions` are as files write them: "eng", "dut".
 pub struct SampleVideo {
-    minutes: u64 = 43
-    width: u64 = 1_920
-    height: u64 = 1_080
-    sound: Vec<str> = ["eng"]
-    captions: Vec<str> = []
-    drawn: bool = false                   // the captions are pictures, as on a disc
-    picture_ns: u64 = 0                   // how long one picture is shown. 0: it does not say
-    credits_at: u64 = 0                   // a chapter of that name, in minutes. 0: there is none
-    made_by: str = "arrtery mock server"
-    seed: u8 = 1                          // two reels with the same are the same file
-    bytes: u64 = 20_000                   // how large it is to be at least
+    pub minutes: u64 = 43
+    pub width: u64 = 1_920
+    pub height: u64 = 1_080
+    pub sound: Vec<str> = ["eng"]
+    pub captions: Vec<str> = []
+    pub drawn: bool = false                   // the captions are pictures, as on a disc
+    pub picture_ns: u64 = 0                   // how long one picture is shown. 0: it does not say
+    pub credits_at: u64 = 0                   // a chapter of that name, in minutes. 0: there is none
+    pub made_by: str = "arrtery mock server"
+    pub seed: u8 = 1                          // two reels with the same are the same file
+    pub bytes: u64 = 20_000                   // how large it is to be at least
 }
 
 /// There is a header, and then noise where the pictures would be.
@@ -27,7 +27,7 @@ pub fn SampleVideo.file(r: SampleVideo) -> Vec<u8> {
         let atom = el([0xB6], all([num([0x91], r.credits_at * 60_000_000_000), el([0x80], word([0x85], "Credits"))]))
         body.append_cloned(el([0x10, 0x43, 0xA7, 0x70], el([0x45, 0xB9], move atom)))
     }
-    let noise: Vec<u8> = Vec.filled(r.bytes - std.num.min(r.bytes, body.len()), r.seed)
+    let noise: Vec<u8> = Vec.filled(r.bytes.saturating_sub(body.len()), r.seed)
     body.append_cloned(el([0x1F, 0x43, 0xB6, 0x75], all([num([0xE7], 0), el([0xA3], move noise)])))
     all([el([0x1A, 0x45, 0xDF, 0xA3], word([0x42, 0x82], "matroska")), el([0x18, 0x53, 0x80, 0x67], move body)])
 }
@@ -39,6 +39,6 @@ priv fn all(parts: Vec<Vec<u8>>) -> Vec<u8> {
 }
 priv fn digits(n: u64, wide: u64) -> Vec<u8> { [(n >> ((wide - 1 - i) * 8) & 255).to_u8() for i in 0..wide] }
 /// A length is always written in eight bytes, which is allowed.
-priv fn el(id: Vec<u8>, move body: Vec<u8>) -> Vec<u8> { all([id.clone(), digits(1u64 << 56 | body.len(), 8), body]) }
+priv fn el(id: Vec<u8>, move body: Vec<u8>) -> Vec<u8> { all([id.clone(), digits(1 << 56 | body.len(), 8), body]) }
 priv fn num(id: Vec<u8>, n: u64) -> Vec<u8> { el(id, digits(n, 8)) }
 priv fn word(id: Vec<u8>, s: str) -> Vec<u8> { el(id, std.bytes.of_str(s)) }

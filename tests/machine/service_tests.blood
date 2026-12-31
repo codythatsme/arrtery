@@ -1,9 +1,9 @@
 /// arrtery as a service of systemd: what the unit says, and that arrtery can do its work inside of it.
 namespace tests
 
-const UNIT: str = "/etc/systemd/system/arrtery.service"
+priv const UNIT: str = "/etc/systemd/system/arrtery.service"
 
-fn with_consent(words: [str]) -> Vec<str> needs { Effects } {
+priv fn with_consent(words: [str]) -> Vec<str> needs { Effects } {
     let preview = words.to_vec()
     preview.append_move(["--preview", "--json"])
     let reply = may(preview)
@@ -15,20 +15,20 @@ fn with_consent(words: [str]) -> Vec<str> needs { Effects } {
     approved
 }
 
-fn nothing_installed() needs { Effects } {
+priv fn nothing_installed() needs { Effects } {
     let _ = may(with_consent(["sudo", "${unpacked()}/arrtery", "service", "remove"]))
     let _ = may(["sudo", "rm", "-rf", "$UNIT.d"])
 }
 /// Without an owner it asks nobody anything, so the real one can run here.
-fn install_the_service(more: [str]) -> str needs { Effects } {
+priv fn install_the_service(more: [str]) -> str needs { Effects } {
     let words: Vec<str> = ["sudo", "${unpacked()}/arrtery", "service", "install", "--home", "${folder()}/home"]
     for w in more { words.push(w.clone()) }
     must(with_consent(words))
 }
-fn answers_on(port: u16) needs { Effects } { let _ = eventually("arrtery to answer on port $port", 60) { => call(port, Ask { path: "/api/state", secs: 5 }).json().text("setup") == "owner" } }
-fn of_the_unit(what: str) -> str needs { Effects } { must(["systemctl", "show", "-p", what.clone(), "--value", "arrtery"]).trim() }
+priv fn answers_on(port: u16) needs { Effects } { let _ = expect_eventually("arrtery to answer on port $port", 60) { => call(port, Ask { path: "/api/state", secs: 5 }).json().text("setup") == "owner" } }
+priv fn of_the_unit(what: str) -> str needs { Effects } { must(["systemctl", "show", "-p", what.clone(), "--value", "arrtery"]).trim() }
 /// What the kernel says of the service's process, such as "Uid".
-fn of_its_process(what: str) -> str needs { Effects } { between(read_text("/proc/${of_the_unit("MainPID")}/status"), "\n$what:", "\n").trim() }
+priv fn of_its_process(what: str) -> str needs { Effects } { between(read_text("/proc/${of_the_unit("MainPID")}/status"), "\n$what:", "\n").trim() }
 
 test "it comes back whatever happens, and goes when told" { provide { TestEnv.Set } {
     on_a_machine_of_its_own()
@@ -48,7 +48,7 @@ test "it comes back whatever happens, and goes when told" { provide { TestEnv.Se
     assert of_its_process("NoNewPrivs") == "1"
     assert must(["${unpacked()}/arrtery", "service", "status"]).contains("\nRunning\n")
     let _ = must(["sudo", "kill", "-9", pid.clone()])
-    let _ = eventually("it to come back", 60) { => is_another_process(of_the_unit("MainPID"), pid) }
+    let _ = expect_eventually("it to come back", 60) { => is_another_process(of_the_unit("MainPID"), pid) }
     answers_on(4747)
     assert of_the_unit("UnitFileState") == "enabled"
     let _ = must(["sudo", "systemctl", "stop", "arrtery"])
@@ -59,7 +59,7 @@ test "it comes back whatever happens, and goes when told" { provide { TestEnv.Se
     let gone = may(["${unpacked()}/arrtery", "service", "status"])
     assert gone.code == 1 && gone.said().contains("Not installed")
 } }
-fn is_another_process(now: str, before: str) -> bool { now != "0" && now != before }
+priv fn is_another_process(now: str, before: str) -> bool { now != "0" && now != before }
 
 test "what the service may do is little" { provide { TestEnv.Set } {
     on_a_machine_of_its_own()

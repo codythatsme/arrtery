@@ -1,14 +1,14 @@
 /// How this Transmission is set up: how old it is, where it puts things, and what of it would hurt.
 namespace transmission
 
-struct Setup { hints: Vec<str> = [], folder: str = "", until_whole: str = "", labels_with_it: bool = false }
+pub struct Setup { pub hints: Vec<str> = [], pub folder: str = "", pub until_whole: str = "", pub labels_with_it: bool = false }
 
 /// The first with labels, 3.0, and the first that takes them together with a torrent, 4.0.
-const OLDEST: u64 = 16
-const TAKES_LABELS: u64 = 17
+priv const OLDEST: u64 = 16
+priv const TAKES_LABELS: u64 = 17
 
-const TEN_MINUTES: u64 = 600_000_000_000
-fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv const TEN_MINUTES: u64 = 600_000_000_000
+priv fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     let known = memory.with { mut m => m.setup_at_hand(now) }
     if known is .Some(s) { return s.clone() }
@@ -27,18 +27,18 @@ fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.
     }
     s
 }
-fn Memory.setup_at_hand(m: Memory, now: u64) -> Option<Setup> { if now < m.setup_at + TEN_MINUTES { m.setup.clone() } else { .None } }
+pub fn Memory.setup_at_hand(m: Memory, now: u64) -> Option<Setup> { if now < m.setup_at + TEN_MINUTES { m.setup.clone() } else { .None } }
 
 /// Settings that would hurt.
-fn hints_from(n: std.json.DocNode) -> Vec<str> {
+priv fn hints_from(n: std.json.DocNode) -> Vec<str> {
     let most = number(n, "download_queue_size")
     if !yes(n, "download_queue_enabled") || yes(n, "queue_stalled_enabled") || most == 0 || most >= 10 { return [] }
     ["Turn on “queue-stalled-enabled” in Transmission's settings."]
 }
 
-fn joined(top: str, name: str) -> str { if top.ends_with("/") { "$top$name" } else { "$top/$name" } }
+priv fn joined(top: str, name: str) -> str { if top.is_empty() { "/$name" } else { std.path.join(top, name) } }
 /// Ours go into a folder of their own beside the others.
-fn folder_for(s: Setup) -> str { joined(s.folder, "arrtery") }
-fn places_of(config: arrtery.PartConfig, s: Setup) -> torrents.Places {
+priv fn folder_for(s: Setup) -> str { joined(s.folder, "arrtery") }
+priv fn places_of(config: arrtery.PartConfig, s: Setup) -> torrents.Places {
     torrents.Places { client: "Transmission", top: s.folder.clone(), config: arrtery.PartConfig { settings: config.settings.clone(), roots: config.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" } }
 }

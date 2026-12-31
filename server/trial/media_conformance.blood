@@ -9,22 +9,37 @@ pub shareable service House {
     fn looked() -> Vec<str>                 // where it was sent to look since this was last asked. "*" = through all of it
 }
 
-const MANY: u32 = 230
+priv const MANY: u32 = 230
 
-fn playbacks(rule: str) -> Vec<arrtery.Playback> needs { arrtery.MediaServer, Stage } fails { Broken } {
-    try { arrtery.MediaServer.playbacks()? } catch { s => { let s = hushed(s)?; fail broken(rule, s.said) } }
+priv fn playbacks(rule: str) -> Vec<arrtery.Playback> needs { arrtery.MediaServer, Stage } fails { Broken } {
+    try { arrtery.MediaServer.playbacks()? } catch { s => {
+        let s = hushed(s)?
+        fail broken(rule, s.said)
+    } }
 }
-fn past(rule: str, since: u64) -> Vec<arrtery.PastPlay> needs { arrtery.MediaServer, Stage } fails { Broken } {
-    try { arrtery.MediaServer.past(since)? } catch { s => { let s = hushed(s)?; fail broken(rule, s.said) } }
+priv fn past(rule: str, since: u64) -> Vec<arrtery.PastPlay> needs { arrtery.MediaServer, Stage } fails { Broken } {
+    try { arrtery.MediaServer.past(since)? } catch { s => {
+        let s = hushed(s)?
+        fail broken(rule, s.said)
+    } }
 }
-fn shows(rule: str, at: arrtery.Place) -> bool needs { arrtery.MediaServer, Stage } fails { Broken } {
-    try { arrtery.MediaServer.shows(at)? } catch { s => { let s = hushed(s)?; fail broken(rule, s.said) } }
+priv fn shows(rule: str, at: arrtery.Place) -> bool needs { arrtery.MediaServer, Stage } fails { Broken } {
+    try { arrtery.MediaServer.shows(at)? } catch { s => {
+        let s = hushed(s)?
+        fail broken(rule, s.said)
+    } }
 }
-fn no_playbacks() -> Option<arrtery.Problem> needs { arrtery.MediaServer } { try { let _ = arrtery.MediaServer.playbacks()?; .None } catch { s => .Some(s) } }
-fn not_told(places: Vec<arrtery.Place>) -> Option<arrtery.Problem> needs { arrtery.MediaServer } { try { arrtery.MediaServer.changed(places)?; .None } catch { s => .Some(s) } }
+priv fn no_playbacks() -> Option<arrtery.Problem> needs { arrtery.MediaServer } { try {
+    let _ = arrtery.MediaServer.playbacks()?
+    .None
+} catch { s => .Some(s) } }
+priv fn not_told(places: Vec<arrtery.Place>) -> Option<arrtery.Problem> needs { arrtery.MediaServer } { try {
+    arrtery.MediaServer.changed(places)?
+    .None
+} catch { s => .Some(s) } }
 
 /// All that it takes our files for, portion by portion, and where it says that each of its files lies.
-fn all_held() -> (Vec<arrtery.FileMatch>, Vec<arrtery.ServerFile>) needs { arrtery.MediaServer } fails { arrtery.Problem, Broken } {
+priv fn all_held() -> (Vec<arrtery.FileMatch>, Vec<arrtery.ServerFile>) needs { arrtery.MediaServer } fails { arrtery.Problem, Broken } {
     let (out, there): (Vec<arrtery.FileMatch>, Vec<arrtery.ServerFile>) = ([], [])
     let after = ""
     for _ in 0..PORTIONS {
@@ -36,9 +51,9 @@ fn all_held() -> (Vec<arrtery.FileMatch>, Vec<arrtery.ServerFile>) needs { arrte
     }
     fail broken("what it has comes to an end", "still more after $PORTIONS portions")
 }
-const PORTIONS: u64 = 50
+priv const PORTIONS: u64 = 50
 /// One that cannot say what it has says nothing at all. One that does says all of it, and what it says is of use.
-fn holds(at: arrtery.Place) needs { arrtery.MediaServer, Stage } fails { Broken } {
+priv fn holds(at: arrtery.Place) needs { arrtery.MediaServer, Stage } fails { Broken } {
     let (all, there) = all_held() catch {
         arrtery.Problem { cause, said, until } => fail broken("what it has can be asked for", hushed(arrtery.Problem { cause, said, until })?.said)
         Broken { rule, saw } => fail Broken { rule, saw }
@@ -53,7 +68,10 @@ fn holds(at: arrtery.Place) needs { arrtery.MediaServer, Stage } fails { Broken 
     // A program on Windows writes them its own way.
     for h in all { if !there.any({ t => t.path.replace("\\", "/").ends_with("/${h.place.path}") && t.kind == h.name.kind }) { fail broken("what it has lies somewhere", "it does not say where ${h.place} is there") } }
     Stage.hide(true)
-    let blind: Option<arrtery.Problem> = try { let _ = arrtery.MediaServer.held("")?; .None } catch { s => .Some(s) }
+    let blind: Option<arrtery.Problem> = try {
+        let _ = arrtery.MediaServer.held("")?
+        .None
+    } catch { s => .Some(s) }
     Stage.hide(false)
     refused("a server that cannot be reached says so", blind, .Offline)?
 }
@@ -122,7 +140,11 @@ pub fn media_server() needs { arrtery.MediaServer, Stage, House } fails { Broken
     if where_to.is_empty() { fail broken("a new file can be told", "it was not told") }
     if where_to.contains("*") { fail broken("nobody asks for everything to be gone through", "it did, for $at") }
     let seen = false
-    for _ in 0..PATIENCE { if seen { break }; Stage.tick(); seen = shows("what it was told of can be watched soon", at)? }
+    for _ in 0..PATIENCE {
+        if seen { break }
+        Stage.tick()
+        seen = shows("what it was told of can be watched soon", at)?
+    }
     if !seen { fail broken("what it was told of can be watched soon", "$at is not there") }
 
     holds(at)?

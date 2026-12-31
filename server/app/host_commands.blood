@@ -2,14 +2,14 @@
 /// dispatch path which can start a server or touch its database directly.
 namespace app
 
-fn supplied(c: console.Call, key: str, env: std.sys.EnvMap, variable: str) -> Option<str> {
+priv fn supplied(c: console.Call, key: str, env: std.sys.EnvMap, variable: str) -> Option<str> {
     if c.has(key) { c.option(key) } else { env.get(variable) }
 }
 
-fn host_flags(c: console.Call, env: std.sys.EnvMap) -> Flags fails { StartupError } {
+priv fn host_flags(c: console.Call, env: std.sys.EnvMap) -> Flags fails { StartupError } {
     let port = if c.has("port") { c.num("port").to_u16() } else if c.leaf.path is "start" | "serve" | "check" || c.leaf.path.starts_with("service ") {
         std.num.parse_u16(env.get("ARRTERY_PORT") ?? "4747") ?? 0
-    } else { 4747u16 }
+    } else { 4747 }
     if port == 0 { fail StartupError { said: "Choose a port between 1 and 65535." } }
     let lock = std.text.lower(env.get("ARRTERY_ONLY_LOOK") ?? "false")
     if !(lock is "true" | "1" | "false" | "0" | "") && c.leaf.path is "start" | "serve" | "service install" {
@@ -24,21 +24,21 @@ fn host_flags(c: console.Call, env: std.sys.EnvMap) -> Flags fails { StartupErro
     }
 }
 
-fn service_flags(c: console.Call, flags: Flags) -> ServiceFlags {
+priv fn service_flags(c: console.Call, flags: Flags) -> ServiceFlags {
     ServiceFlags {
         home: flags.home.clone(), port: flags.port, address: flags.address.clone(), media: flags.media.clone(),
         only_look: flags.only_look, root: c.option("root"), user: c.option("user")
     }
 }
 
-fn start_here(c: console.Call, env: std.sys.EnvMap, development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
+priv fn start_here(c: console.Call, env: std.sys.EnvMap, development: bool) -> u8 needs { digest.C, crypto.Crypto, std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     let s = settle(host_flags(c, env)?, development, myself(), env)?
     let home = s.home.clone()
     if run(s)? is .Some(program) { go_on_as(home, program)? }
     0
 }
 
-pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
+pub fn start(development: bool) -> u8 needs { digest.C, crypto.Crypto, std.sys.Host, std.tasks.Tasks, native.C } {
     let args = std.os.args()
     let ctx = console.Context { machine: console.wants_json(args) }
     try {
@@ -51,7 +51,10 @@ pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, nat
         let env = std.sys.Env.snapshot()
         if c.leaf.route != "local" { return console.remote(c, env, development, mut ctx)? }
         if c.leaf.path == "serve" {
-            return start_here(c, env, development) catch { StartupError { said } => { log_error(said); 1 } }
+            return start_here(c, env, development) catch { StartupError { said } => {
+                log_error(said)
+                1
+            } }
         }
         local_command(c, env, development, mut ctx)?
     } catch {
@@ -60,9 +63,9 @@ pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, nat
     }
 }
 
-struct LocalResult { data: std.json.Value, status: u8 = 0 }
+priv struct LocalResult { priv data: std.json.Value, priv status: u8 = 0 }
 
-fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ctx: console.Context) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } fails { console.Failure, StartupError } {
+priv fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ctx: console.Context) -> u8 needs { digest.C, crypto.Crypto, std.sys.Host, std.tasks.Tasks, native.C } fails { console.Failure, StartupError } {
     let path = c.leaf.path
     if path == "completion" {
         let lines = console.completion(c)?
@@ -104,17 +107,18 @@ fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ct
             }
             "check" => {
                 let s = settle(flags, development, myself(), env)?
-                let report = if c.on("alive") { answers(s) } else { check(s) }
+                let report = if c.on("alive") { answers(s)? } else { check(s)? }
                 LocalResult { data:console.json(report), status:if report.problems > 0 { 1 } else { 0 } }
             }
             "owner reset" => {
-                let value = password.clone()
+                let value = std.mem.take(mut password)
+                defer std.text.zeroize(mut value)
                 if c.has("out") {
                     let to = console.reserve(c, "out")?
                     defer to.release()
                     value = made_up() catch { ApiError { said, .. } => fail StartupError { said } }
                     if !to.give(value) { fail StartupError { said: "Cannot write the password file. Nothing was changed." } }
-                    say("Password written to ${c.word("out")}. Change it in Settings, Password.")
+                    say("Password written to ${c.word("out")}. Change it in Settings, Password.")?
                 }
                 let name = reset_owner(home, value, c.on("end-keys"), if development { LIGHT_COST } else { COST })?
                 LocalResult { data:console.object([("home",console.string(home)),("owner",console.string(name)),
@@ -143,7 +147,10 @@ fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ct
     ctx.revision = ""
     let page = std.text.join(lines.map({ line => console.safe(line) }),"\n")
     if result.status != 0 {
-        if !ctx.machine { std.sys.Stdio.eprintln(page); return result.status }
+        if !ctx.machine {
+            std.sys.Stdio.eprintln(page)
+            return result.status
+        }
         fail console.Failure { code: "check_failed", said: "The local check failed. See the report.", details: result.data }
     }
     console.success(ctx,result.data,page)

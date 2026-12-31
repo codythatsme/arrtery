@@ -2,43 +2,45 @@
 /// read back from qBittorrent.
 namespace qbittorrent
 
-struct Memory {
-    category: str
-    cookie: str = ""
-    no: Option<arrtery.Problem> = .None      // why nobody could sign in, and when that was
-    no_at: u64 = 0
+pub struct Memory {
+    pub category: str
+    pub cookie: str = ""
+    pub no: Option<arrtery.Problem> = .None      // why nobody could sign in, and when that was
+    pub no_at: u64 = 0
     // What it has, as it told us bit by bit.
-    rid: u64 = 0
-    all: Map<str, Torrent> = Map.new()
-    categories: Map<str, str> = Map.new()
-    free: Option<u64> = .None             // bytes on its disk
-    alone: bool = false                   // it is connected to nobody at all
-    seen_at: u64 = 0
-    setup: Option<Setup> = .None
-    setup_at: u64 = 0
-    notes: torrents.Notes = torrents.Notes {}
+    pub rid: u64 = 0
+    // Keep first-seen order independently of the index used for external keys.
+    pub order: Vec<str> = []
+    pub all: std.BTreeMap<str, Torrent> = std.BTreeMap.new()
+    pub categories: std.BTreeMap<str, str> = std.BTreeMap.new()
+    pub free: Option<u64> = .None             // bytes on its disk
+    pub alone: bool = false                   // it is connected to nobody at all
+    pub seen_at: u64 = 0
+    pub setup: Option<Setup> = .None
+    pub setup_at: u64 = 0
+    pub notes: torrents.Notes = torrents.Notes {}
 }
 
-fn open_memory(config: arrtery.PartConfig) -> std.sync.Mutex<Memory> {
+priv fn open_memory(config: arrtery.PartConfig) -> std.sync.Mutex<Memory> {
     let own = config.setting("category").trim()
     std.sync.Mutex.new(Memory { category: if own == "" { "arrtery" } else { own } })
 }
-fn close_memory(move m: std.sync.Mutex<Memory>) { let _ = std.sync.Mutex.into_inner(move m) }
+priv fn close_memory(move m: std.sync.Mutex<Memory>) { let _ = std.sync.Mutex.into_inner(move m) }
 
-fn Memory.still_refused(m: Memory, now: u64) -> Option<arrtery.Problem> { if now < m.no_at + NOT_AGAIN { m.no.clone() } else { .None } }
-fn Memory.refuse(mut m: Memory, s: arrtery.Problem, now: u64) {
+pub fn Memory.still_refused(m: Memory, now: u64) -> Option<arrtery.Problem> { if now < m.no_at + NOT_AGAIN { m.no.clone() } else { .None } }
+pub fn Memory.refuse(mut m: Memory, s: arrtery.Problem, now: u64) {
     m.no = .Some(s.clone())
     m.no_at = now
     m.cookie = ""
 }
-fn Memory.signed_in(mut m: Memory, cookie: str) {
+pub fn Memory.signed_in(mut m: Memory, cookie: str) {
     m.cookie = cookie.clone()
     m.no = .None
     // Another session knows nothing of what the last one was told.
     m.rid = 0
 }
 /// It is gone, and whatever was remembered of it.
-fn Memory.forget(mut m: Memory, hash: str) {
-    let _ = m.all.remove(hash)
+pub fn Memory.forget(mut m: Memory, hash: str) {
+    if m.all.remove(hash) is .Some(_) { m.order.retain({ key => key != hash }) }
     m.notes.forget(hash)
 }

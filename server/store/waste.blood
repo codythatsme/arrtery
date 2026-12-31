@@ -1,12 +1,12 @@
 /// Copies that came whole and were no good, and what the owner said about going on. The rules are in core/waste_limit.blood.
 namespace store
 
-const THROWN: str = "thrown.pardoned"
+priv const THROWN: str = "thrown.pardoned"
 
-@derive(Copy, sql.Row) struct ThrownRow { copies: u64, bytes: u64, last: u64 }
+@derive(Copy, sql.Row) priv struct ThrownRow { priv copies: u64, priv bytes: u64, priv last: u64 }
 /// All of the last day together, or since the owner said to go on.
 pub fn thrown(now: u64) -> core.WasteTotal needs { native.Db } fails { native.DbError } {
-    let from = std.num.max(now - std.num.min(now, 86_400), std.num.parse_u64(setting(THROWN)? ?? "") ?? 0)
+    let from = std.num.max(now.saturating_sub(86_400), std.num.parse_u64(setting(THROWN)? ?? "") ?? 0)
     let r = native.first<ThrownRow>(sql"SELECT count(*) AS copies, coalesce(sum(max(min(bytes, 1000000000000), 0)), 0) AS bytes, coalesce(max(ended), 0) AS last FROM download WHERE how IN ('bad damaged', 'bad unfit') AND ended > $from")? ?? ThrownRow { copies: 0, bytes: 0, last: 0 }
     let out = core.WasteTotal { copies: r.copies, bytes: r.bytes, last: r.last }
     // What waits for a password, or for somebody to say what is in it, has cost its whole size as well.
@@ -23,7 +23,7 @@ pub fn go_on_with_all(now: u64) needs { native.Db } fails { native.DbError } { s
 
 /// Titles of which so many copies were no good lately that some of their units may have to rest.
 pub fn often_spoilt(now: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } {
-    let since = now - std.num.min(now, 40 * 86_400)
+    let since = now.saturating_sub(40 * 86_400)
     native.column<u64>(sql"SELECT o.title FROM download o JOIN title t ON t.id = o.title WHERE o.how IN ('bad damaged', 'bad unfit') AND o.ended > $since AND t.removed IS NULL GROUP BY o.title HAVING count(*) > 2 ORDER BY o.title")?
 }
 /// The owner says to go on with these: what was no good until now does not count any more.

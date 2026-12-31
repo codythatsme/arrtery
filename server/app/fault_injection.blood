@@ -16,7 +16,7 @@
 /// Every place that was passed is written behind each other into `<file>.passed`. What people run has no such file.
 namespace app
 
-pub shareable service FaultInjection {
+priv shareable service FaultInjection {
     fn passes(place: str)
     fn apart() -> bool
     /// How long a copy stands still, in milliseconds.
@@ -55,14 +55,14 @@ pub layer FaultInjection.In(file: str): FaultInjection needs { std.sys.Fs, std.s
     fn torrent_seconds() -> u64 { if file == "" { 0 } else { amount_after(strings_in(file), "torrent seconds ") } }
     fn drags() -> u64 { if file == "" { 0 } else { amount_after(strings_in(file), "drag ") } }
 }
-fn amount_after(lines: Vec<str>, word: str) -> u64 { std.num.min(std.num.parse_u64(said_after(lines, word)) ?? 0, 60_000) }
+priv fn amount_after(lines: Vec<str>, word: str) -> u64 { std.num.min(std.num.parse_u64(said_after(lines, word)) ?? 0, 60_000) }
 
-struct Countdown { download: str = "", seen: u64 = 0 }
-fn nobody_counts() -> std.sync.Mutex<Countdown> { std.sync.Mutex.new(Countdown {}) }
-fn stop_counting(move c: std.sync.Mutex<Countdown>) { let _ = std.sync.Mutex.into_inner(move c) }
+pub struct Countdown { pub download: str = "", pub seen: u64 = 0 }
+priv fn nobody_counts() -> std.sync.Mutex<Countdown> { std.sync.Mutex.new(Countdown {}) }
+priv fn stop_counting(move c: std.sync.Mutex<Countdown>) { let _ = std.sync.Mutex.into_inner(move c) }
 
 /// `download`: "after download.held 2" or "any 40".
-fn Countdown.is_up(mut c: Countdown, download: str, place: str) -> bool {
+pub fn Countdown.is_up(mut c: Countdown, download: str, place: str) -> bool {
     if c.download != download { c = Countdown { download: download.clone() } }
     let words = download.split(" ").filter({ w => w != "" })
     let n = std.num.parse_u64(words.get_cloned(std.u64.saturating_sub(words.len(), 1)) ?? "") ?? 0
@@ -72,12 +72,12 @@ fn Countdown.is_up(mut c: Countdown, download: str, place: str) -> bool {
     c.seen += 1
     c.seen >= std.num.max(n, 1)
 }
-fn strings_in(file: str) -> Vec<str> needs { std.sys.Fs } { (std.sys.Fs.read_text(file) ?? "").split("\n").map({ l => l.trim() }).filter({ l => l != "" }) }
-fn said_after(lines: Vec<str>, word: str) -> str {
+priv fn strings_in(file: str) -> Vec<str> needs { std.sys.Fs } { (std.sys.Fs.read_text(file) ?? "").split("\n").map({ l => l.trim() }).filter({ l => l != "" }) }
+priv fn said_after(lines: Vec<str>, word: str) -> str {
     let .Some(l) = lines.find({ l => l.starts_with(word) }) else { return "" }
     arrtery.cut(l, word.len(), l.len())
 }
-fn note_place(file: str, place: str) needs { std.sys.Fs } {
+priv fn note_place(file: str, place: str) needs { std.sys.Fs } {
     let f = std.sys.Fs.open(file, .Append) ?? return
     std.sys.Fs.write_all(f, std.bytes.of_str("$place\n")) ?? ()
     std.sys.Fs.close_quiet(move f)
@@ -85,7 +85,7 @@ fn note_place(file: str, place: str) needs { std.sys.Fs } {
 
 // ---- the places. Each has a moment before it, when nothing has happened yet, and one after it, when nobody knows yet
 
-layer NamedLedger: core.DownloadStore needs { core.DownloadStore, FaultInjection } {
+priv layer NamedLedger: core.DownloadStore needs { core.DownloadStore, FaultInjection } {
     fn open(download: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> fails { arrtery.Problem } {
         FaultInjection.passes("before download.open")
         let id = core.DownloadStore.open(download, payload, beside, news)?
@@ -93,7 +93,7 @@ layer NamedLedger: core.DownloadStore needs { core.DownloadStore, FaultInjection
         id
     }
     fn save(download: core.Download, news: Vec<core.News>) -> bool fails { arrtery.Problem } {
-        let place = match download.stage { .Asked => "download.asked", .Held => "download.held", .Leaving { .. } => "download.leaving", .Closed { .. } => "download.closed" }
+        let place = match download.stage { .Asked => "download.asked", .Held => "download.held", .Leaving => "download.leaving", .Closed => "download.closed" }
         FaultInjection.passes("before $place")
         let done = core.DownloadStore.save(download, news)?
         FaultInjection.passes("after $place")
@@ -114,7 +114,7 @@ layer NamedLedger: core.DownloadStore needs { core.DownloadStore, FaultInjection
     fn excuse(ids: Vec<core.DownloadId>, now: u64, news: Vec<core.News>) -> () fails { arrtery.Problem } { core.DownloadStore.excuse(ids, now, news)? }
     fn take_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool fails { arrtery.Problem } { core.DownloadStore.take_up(id, downloader, now)? }
 }
-layer NamedLibrary: core.Library needs { core.Library, FaultInjection } {
+priv layer NamedLibrary: core.Library needs { core.Library, FaultInjection } {
     fn begin(all: Vec<core.Filing>, instead: Vec<core.Filing>) -> () fails { arrtery.Problem } {
         FaultInjection.passes("before filing.begin")
         core.Library.begin(all, instead)?
@@ -143,7 +143,7 @@ layer NamedLibrary: core.Library needs { core.Library, FaultInjection } {
     fn unread(root: str) -> Vec<core.UnreadableFolder> fails { arrtery.Problem } { core.Library.unread(root)? }
     fn look_again(root: str) -> () fails { arrtery.Problem } { core.Library.look_again(root)? }
 }
-layer NamedSources: core.Sources needs { core.Sources, FaultInjection } {
+priv layer NamedSources: core.Sources needs { core.Sources, FaultInjection } {
     fn find(source: core.ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Problem } {
         FaultInjection.passes("before site.find")
         let p = core.Sources.find(source, query, after)?
@@ -157,7 +157,7 @@ layer NamedSources: core.Sources needs { core.Sources, FaultInjection } {
         p
     }
 }
-layer NamedDownloader: arrtery.Downloader needs { arrtery.Downloader, FaultInjection } {
+priv layer NamedDownloader: arrtery.Downloader needs { arrtery.Downloader, FaultInjection } {
     fn look() -> arrtery.DownloaderView fails { arrtery.Problem } {
         let view = arrtery.Downloader.look()?
         FaultInjection.listing(view)

@@ -12,9 +12,9 @@ test "friends are asked about and the owner is not" { provide { TestEnv.Set } {
     // What waits is no part of the library yet, and has a page all the same.
     assert title("The Moth Department") is .Null
     let moth = w[if w[0].text("who/name") == "imke.osei" { 0 } else { 1 }].num("title/id")
-    let _ = eventually("its page to be whole", 20) { => one(moth).is("about") && one(moth).is("poster") }
+    let _ = expect_eventually("its page to be whole", 20) { => one(moth).is("about") && one(moth).is("poster") }
     assert one(moth).show("status | asked_by") == "unwanted | [\"imke.osei\"]"
-    let _ = eventually("what the film is about", 20) { => is_told_of(wish_of("teodorv")) }
+    let _ = expect_eventually("what the film is about", 20) { => is_told_of(wish_of("teodorv")) }
     let film = wish_of("teodorv")
     assert film.show("part | state | title/kind") == "all | asked | film"
     let bytes = film.float("about_bytes")
@@ -28,11 +28,11 @@ test "friends are asked about and the owner is not" { provide { TestEnv.Set } {
     assert requester("teodorv").with("{id: 0}").whole() == json("{id: 0, name: teodorv, through: Plex watchlists, approve: ask, asked: 1}").whole()
     let said = news()
     for line in ["You requested Marrow & Tin", "imke.osei requested The Moth Department", "You approved Grandmother Versus the Moon"] { if !said.contains(line) { wrong("nobody said \"$line\", only: ${std.text.join(said, " / ")}") } }
-    no_strangers()
+    assert_no_strangers()
 } }
 /// The first thing that waits for a yes to this person.
-fn wish_of(who: str) -> Json needs { Effects } { get("/api/requests?state=asked").at("requests/[who/name=$who]") }
-fn is_told_of(w: Json) -> bool needs { Effects } { w.is("about") && w.is("about_bytes") && w.is("title/poster") }
+priv fn wish_of(who: str) -> Json needs { Effects } { get("/api/requests?state=asked").at("requests/[who/name=$who]") }
+priv fn is_told_of(w: Json) -> bool needs { Effects } { w.is("about") && w.is("about_bytes") && w.is("title/poster") }
 
 test "a list of years does not come all at once" { provide { TestEnv.Set } {
     watchlist_household()
@@ -50,17 +50,17 @@ test "a list of years does not come all at once" { provide { TestEnv.Set } {
     let bytes = t.float("list/about_bytes")
     if bytes < 5e10 || bytes > 3e11 { wrong("fifteen films of $bytes bytes") }
     let id = post("/api/connections","{test:${quoted(t.text("test/id"))}, begin:usual}").num("id")
-    let _ = eventually("the list to be left alone", 20) { => connection(id).at("list") == json("{begin: usual, passed: 18}") }
+    let _ = expect_eventually("the list to be left alone", 20) { => connection(id).at("list") == json("{begin: usual, passed: 18}") }
     assert news().contains("Watchlist: 18 older titles skipped")
     add_to_watchlist("rowan", last.text("key"))
-    let _ = eventually("what is added now", 20) { => title(last.text("title")) }
+    let _ = expect_eventually("what is added now", 20) { => title(last.text("title")) }
     assert titles("").len() == had.len() + 1
     assert requests("asked").is_empty()
     // And then all of it, without saying the secret again.
     assert put("/api/connections/$id", list.with("{settings: {}, begin: all}").encode()).text("list/begin") == "all"
-    let _ = eventually("all of it", 40) { => titles("").len() == had.len() + 16 && connection(id).num("list/passed") == 0 }
-    let _ = refused(400, "PUT", "/api/connections/$id", list.with("{settings: {}, begin: soon}").encode())
-    no_strangers()
+    let _ = expect_eventually("all of it", 40) { => titles("").len() == had.len() + 16 && connection(id).num("list/passed") == 0 }
+    let _ = expect_refusal(400, "PUT", "/api/connections/$id", list.with("{settings: {}, begin: soon}").encode())
+    assert_no_strangers()
 } }
 
 /// Of one the household has kept the last season, as people do who delete what they have seen.
@@ -70,7 +70,7 @@ test "three titles are a short list and a long evening" { provide { TestEnv.Set 
     let show = names_in(tv()).filter({ d => d.starts_with("Sable") })[0]
     for s in ["Season 01", "Season 02"] { remove("${tv()}/$show/$s") }
     look_now()
-    let _ = eventually("what is left of the show to be known", 20) { => title("Sable Junction").num("here") > 3 }
+    let _ = expect_eventually("what is left of the show to be known", 20) { => title("Sable Junction").num("here") > 3 }
     for t in ["sable-junction", "kettle-and-co", "copperwing"] { add_to_watchlist("rowan", t) }
     let tried = post("/api/connections/try", "{part: plex.watchlist, settings: {token: ${quoted(key_of("plex").text("token"))}}}")
     let t = tried.at("list")
@@ -78,9 +78,9 @@ test "three titles are a short list and a long evening" { provide { TestEnv.Set 
     if t.num("episodes") <= 15 || t.num("episodes") >= 60 || t.float("about_bytes") < 5e10 { wrong("that is no long evening: ${t.encode()}") }
     // A large transfer requires an explicit choice before saving.
     let receipt = quoted(tried.text("test/id"))
-    let _ = refused(400,"POST","/api/connections","{test:$receipt}")
+    let _ = expect_refusal(400,"POST","/api/connections","{test:$receipt}")
     let id = post("/api/connections","{test:$receipt, begin:new}").num("id")
-    let _ = eventually("the list to be left alone", 20) { => connection(id).num("list/passed") == 3 }
+    let _ = expect_eventually("the list to be left alone", 20) { => connection(id).num("list/passed") == 3 }
     assert title("Sable Junction").text("monitor") == "none"
     // Put on the list later it is about what comes next: nobody watches a show from the beginning that they are in the middle of.
     let _ = mock_delete("watchlist?who=rowan&title=sable-junction")
@@ -88,13 +88,13 @@ test "three titles are a short list and a long evening" { provide { TestEnv.Set 
     advance_clock("3h")
     lists_looked_at()
     add_to_watchlist("rowan", "sable-junction")
-    let _ = eventually("what comes out next to be wanted", 40) { => title("Sable Junction").text("monitor") == "new" }
+    let _ = expect_eventually("what comes out next to be wanted", 40) { => title("Sable Junction").text("monitor") == "new" }
     assert news().contains("You requested Sable Junction · new episodes only")
     for (which, u) in units_in(title("Sable Junction")) { if (which.starts_with("1x") || which.starts_with("2x")) && u.text("status") != "unwanted" { wrong("$which is ${u.text("status")}, and nobody asked for it") } }
     // And whoever wants all of it says so.
     let _ = put("/api/connections/$id", "{part: plex.watchlist, settings: {}, begin: all}")
-    let _ = eventually("all of the list to be wanted", 40) { => title("Kettle & Co.").text("monitor") == "all" }
-    no_strangers()
+    let _ = expect_eventually("all of the list to be wanted", 40) { => title("Kettle & Co.").text("monitor") == "all" }
+    assert_no_strangers()
 } }
 
 test "no is not asked again and always is not asked at all" { provide { TestEnv.Set } {
@@ -113,7 +113,7 @@ test "no is not asked again and always is not asked at all" { provide { TestEnv.
     assert requested_by("asked").is_empty()
     assert same(requested_by("approved"), ["imke.osei: Grandmother Versus the Moon"])
     add_to_watchlist("imke", "marrow-and-tin")
-    let _ = eventually("the next one to be taken", 20) { => requested_by("approved").len() == 2 }
+    let _ = expect_eventually("the next one to be taken", 20) { => requested_by("approved").len() == 2 }
     assert requested_by("asked").is_empty()
     assert requested_by("declined").len() == 1
     assert title("Marrow & Tin").text("asked_by") == "[\"imke.osei\"]"
@@ -124,7 +124,7 @@ test "a yes to less of a long show" { provide { TestEnv.Set } {
     add_to_watchlist("imke", "sable-junction")
     let _ = lists()
     let w = waiting(["imke.osei: Sable Junction"])[0]
-    let _ = eventually("how long it is", 20) { => wish_of("imke.osei").is("much") }
+    let _ = expect_eventually("how long it is", 20) { => wish_of("imke.osei").is("much") }
     assert wish_of("imke.osei").text("much") == "4 seasons, 40 episodes"
     let _ = post("/api/requests/${w.num("id")}", "{do: approve, only: latest}")
     // The third is the latest that has begun.
@@ -152,8 +152,8 @@ test "a request taken back" { provide { TestEnv.Set } {
     assert requested_by("asked").len() == 1
     advance_clock("3h")
     let _ = waiting([])
-    let _ = refused(404, "GET", "/api/titles/$id", "")
-    let _ = eventually("the owner's own to go", 20) { => title("Marrow & Tin") is .Null }
+    let _ = expect_refusal(404, "GET", "/api/titles/$id", "")
+    let _ = expect_eventually("the owner's own to go", 20) { => title("Marrow & Tin") is .Null }
     assert news().contains("You withdrew Marrow & Tin")
 } }
 
@@ -161,7 +161,7 @@ test "what the owner took out stays out" { provide { TestEnv.Set } {
     watchlist_household()
     add_to_watchlist("rowan", "marrow-and-tin")
     let _ = lists()
-    let id = eventually("the film", 20) { => title("Marrow & Tin") }.num("id")
+    let id = expect_eventually("the film", 20) { => title("Marrow & Tin") }.num("id")
     let _ = delete("/api/titles/$id?files=delete")
     lists_looked_at()
     Server.restart()
@@ -174,7 +174,7 @@ test "what the owner took out stays out" { provide { TestEnv.Set } {
     advance_clock("3h")
     lists_looked_at()
     add_to_watchlist("rowan", "marrow-and-tin")
-    let _ = eventually("it to be asked for again", 20) { => title("Marrow & Tin") }
+    let _ = expect_eventually("it to be asked for again", 20) { => title("Marrow & Tin") }
 } }
 
 test "numbers that come later and numbers that never come" { provide { TestEnv.Set } {
@@ -197,15 +197,15 @@ test "a list that cannot be read takes nothing back" { provide { TestEnv.Set } {
     let list = lists()
     let _ = waiting(["imke.osei: The Moth Department"])
     trouble("plextv", "how: error")
-    let _ = eventually("the trouble to be said", 20) { => problem_of(list) }
+    let _ = expect_eventually("the trouble to be said", 20) { => problem_of(list) }
     advance_clock("3h")
     Server.restart()
     assert same(requested_by("asked"), ["imke.osei: The Moth Department"])
     // Without a look at it since the start this would prove nothing.
-    let _ = eventually("the trouble to be said again", 20) { => problem_of(list) }
+    let _ = expect_eventually("the trouble to be said again", 20) { => problem_of(list) }
     assert same(requested_by("asked"), ["imke.osei: The Moth Department"])
     no_trouble()
-    let _ = eventually("all to be well", 20) { => problem_of(list) == .Null }
+    let _ = expect_eventually("all to be well", 20) { => problem_of(list) == .Null }
     assert requested_by("asked").len() == 1
     // Neither does an end in the middle of it ask anybody twice.
     add_to_watchlist("imke", "grandmother-moon")
@@ -261,22 +261,22 @@ test "one person on a server and on a list" { provide { TestEnv.Set } {
     assert same(people, ["1", "$imke"])
 } }
 /// The number and the name of whoever watches this.
-fn who_watches(name: str) -> str needs { Effects } {
+priv fn who_watches(name: str) -> str needs { Effects } {
     let s = get("/api/now").at("playbacks/[title/title=$name]")
     "${s.num("who/id")} ${s.text("who/name")}"
 }
 
 test "answers to requests that nobody can mean are refused" { provide { TestEnv.Set } {
     watchlist_household()
-    let _ = refused(400, "GET", "/api/requests?state=maybe", "")
+    let _ = expect_refusal(400, "GET", "/api/requests?state=maybe", "")
     for (method, path, body) in [("POST", "requests/99", "{do: approve}"), ("POST", "requests/x", "{do: approve}"), ("PUT", "requesters/99", "{approve: ask}"), ("PUT", "requesters/1", "{approve: ask}"), ("POST", "requests/99999999999999999999", "{do: decline}")] {
-        let _ = refused(404, method, "/api/$path", body)
+        let _ = expect_refusal(404, method, "/api/$path", body)
     }
     add_to_watchlist("imke", "moth-department")
     let _ = lists()
     let id = waiting(["imke.osei: The Moth Department"])[0].num("id")
-    for body in ["{do: maybe}", "{}", "{do: approve, resolution: 8k}", "{do: approve, size: huge}"] { let _ = refused(400, "POST", "/api/requests/$id", body) }
-    let _ = refused(400, "PUT", "/api/requesters/${requester("imke.osei").num("id")}", "{approve: maybe}")
+    for body in ["{do: maybe}", "{}", "{do: approve, resolution: 8k}", "{do: approve, size: huge}"] { let _ = expect_refusal(400, "POST", "/api/requests/$id", body) }
+    let _ = expect_refusal(400, "PUT", "/api/requesters/${requester("imke.osei").num("id")}", "{approve: maybe}")
     assert requested_by("asked").len() == 1
 } }
 
@@ -290,7 +290,7 @@ test "every answer about people fits its example" { provide { TestEnv.Set } {
     let _ = watch("who: imke, unit: kettle-and-co/s02e03, at: 60, delivery: convert, captions: nl")
     let _ = shown(1)
     let _ = waiting(["imke.osei: The Moth Department", "imke.osei: Sable Junction"])
-    let _ = eventually("all that is said of them", 20) { => all_told_of(requests("asked")) }
+    let _ = expect_eventually("all that is said of them", 20) { => all_told_of(requests("asked")) }
     let w = get("/api/requests?state=asked")
     let real: Vec<(str, str)> = [("/71", "/${w.text("requests/[title/title=The Moth Department]/id")}"), ("/69", "/${w.text("requests/[title/title=Sable Junction]/id")}"), ("/requesters/3", "/requesters/${requester("imke.osei").text("id")}")]
     let seen: u64 = 0
@@ -305,18 +305,18 @@ test "every answer about people fits its example" { provide { TestEnv.Set } {
     }
     assert seen > 12
 } }
-fn all_told_of(all: Vec<Json>) -> bool needs { Effects } {
+priv fn all_told_of(all: Vec<Json>) -> bool needs { Effects } {
     for w in all { if !w.is("about_bytes") || !w.is("title/poster") || !w.is("much") { return false } }
     all.len() == 2
 }
 
 // ---- messages
 
-const NEEDS_YOU: str = "connection.problem,folder.problem,question.raised"
-const IS_READY: str = "request.ready"
+priv const NEEDS_YOU: str = "connection.problem,folder.problem,question.raised"
+priv const IS_READY: str = "request.ready"
 
 /// Somebody who is told, about everything or about `what` alone. It hears of what comes from now on, so this waits until it listens.
-fn messenger(name: str, what: str) needs { Effects } {
+priv fn messenger(name: str, what: str) needs { Effects } {
     let settings = json("{address: ${quoted("${mock_address()}/hook/$name")}, kind: other}")
     if what != "" { settings = settings.with("{events: ${quoted(what)}}") }
     let _ = post("/api/connections", "{part: webhook, name: $name, settings: ${settings.encode()}}")
@@ -324,16 +324,16 @@ fn messenger(name: str, what: str) needs { Effects } {
     let tests = asked("hook", "/$name")
     assert tests.len() == 1 && tests[0].num("status") == 200
     TestEnv.note("test message $name",tests[0].text("n"))
-    let _ = eventually("$name to listen", 20) { => db_number(sql"SELECT count(*) FROM subscription n JOIN connection c ON c.id = n.connection WHERE c.name = $name") > 0 }
+    let _ = expect_eventually("$name to listen", 20) { => db_number(sql"SELECT count(*) FROM subscription n JOIN connection c ON c.id = n.connection WHERE c.name = $name") > 0 }
 }
 /// What it was told, and took.
-fn told_to(name: str) -> Vec<Json> needs { Effects } {
+priv fn told_to(name: str) -> Vec<Json> needs { Effects } {
     let out: Vec<Json> = []
     let since = std.num.parse_i64(TestEnv.noted("test message $name")) ?? 0
     for q in asked_since("hook", "/$name", since) { if q.num("status") == 200 { out.push(json(q.text("body"))) } }
     out
 }
-fn is_noted(topic: str) -> bool needs { Effects } { db_number(sql"SELECT count(*) FROM notice WHERE topic = $topic") > 0 }
+priv fn is_noted(topic: str) -> bool needs { Effects } { db_number(sql"SELECT count(*) FROM notice WHERE topic = $topic") > 0 }
 
 test "several requests are one message and none comes twice" { provide { TestEnv.Set } {
     watchlist_household()
@@ -341,21 +341,21 @@ test "several requests are one message and none comes twice" { provide { TestEnv
     messenger("needs", NEEDS_YOU)
     for t in ["moth-department", "grandmother-moon", "marrow-and-tin"] { add_to_watchlist("imke", t) }
     let _ = lists()
-    let _ = eventually("three requests", 20) { => requests("asked").len() == 3 }
-    never("a message while more may follow", 2) { => told_to("all") }
+    let _ = expect_eventually("three requests", 20) { => requests("asked").len() == 3 }
+    assert_never("a message while more may follow", 2) { => told_to("all") }
     advance_clock("2m")
-    let m = eventually("a message", 20) { => told_to("all") }[0]
+    let m = expect_eventually("a message", 20) { => told_to("all") }[0]
     assert m.text("weight") == "quiet"
     let said = m.text("subject")
     assert said.starts_with("imke.osei requests ") && said.contains(", ") && said.contains(" and ")
     for t in ["The Moth Department", "Grandmother Versus the Moon", "Marrow & Tin"] { if !said.contains(t) { wrong("$t is not in: $said") } }
     // The hook sees the message before the sender has recorded its acknowledgement.
-    let _ = eventually("the digest to be acknowledged", 20) { =>
+    let _ = expect_eventually("the digest to be acknowledged", 20) { =>
         db_number(sql"SELECT count(*) FROM dispatch d JOIN connection c ON c.id = d.connection WHERE c.name = 'all'") == 0
     }
     Server.restart()
     advance_clock("1h")
-    never("it to be said twice, or to whoever did not want to hear it", 3) { => told_to("all").len() > 1 || told_to("needs").len() > 0 }
+    assert_never("it to be said twice, or to whoever did not want to hear it", 3) { => told_to("all").len() > 1 || told_to("needs").len() > 0 }
 } }
 
 test "what was asked for is ready" { provide { TestEnv.Set } {
@@ -363,17 +363,17 @@ test "what was asked for is ready" { provide { TestEnv.Set } {
     messenger("ready", IS_READY)
     add_to_watchlist("imke", "marrow-and-tin")
     let _ = lists()
-    let w = eventually("the request", 20) { => requests("asked") }[0]
+    let w = expect_eventually("the request", 20) { => requests("asked") }[0]
     // Whoever says yes on a phone has come by an address that a phone knows.
     let _ = me().ask_with("GET", "/api/state", [], [("Host", "192.0.2.10:4747")])
     let _ = post("/api/requests/${w.num("id")}", "{do: approve}")
     // Nobody downloads anything yet, so somebody puts it there.
     let _ = shelve(films(), "[marrow-and-tin, harbour-nine-2025]", "film")
     look_now()
-    let _ = eventually("the film to be here", 20) { => title("Marrow & Tin").text("status") == "here" }
-    let _ = eventually("the other film to be known as well", 20) { => title("Harbour Nine").is("id") && is_noted("ready") }
+    let _ = expect_eventually("the film to be here", 20) { => title("Marrow & Tin").text("status") == "here" }
+    let _ = expect_eventually("the other film to be known as well", 20) { => title("Harbour Nine").is("id") && is_noted("ready") }
     advance_clock("2m")
-    let m = eventually("a message", 20) { => told_to("ready") }
+    let m = expect_eventually("a message", 20) { => told_to("ready") }
     assert m.len() == 1
     assert m[0].show("subject | words | link") == "Marrow & Tin: ready to watch | Requested by imke.osei | http://192.0.2.10:4747/title/${title("Marrow & Tin").num("id")}"
 } }
@@ -386,18 +386,18 @@ test "arrtery needs somebody and the messenger was away" { provide { TestEnv.Set
     read_through([plex])
     trouble("plex", "how: refuse")
     trouble("hook", "how: error")
-    let _ = eventually("the trouble to be seen", 20) { => problem_of(plex) }
-    never("a message about what may mend itself", 2) { => asked_since("hook", "", after) }
+    let _ = expect_eventually("the trouble to be seen", 20) { => problem_of(plex) }
+    assert_never("a message about what may mend itself", 2) { => asked_since("hook", "", after) }
     advance_clock("6m")
-    let _ = eventually("it to be worth a message", 20) { => is_noted("needs") }
+    let _ = expect_eventually("it to be worth a message", 20) { => is_noted("needs") }
     advance_clock("2m")
-    let _ = eventually("the messenger to be tried", 20) { => asked_since("hook", "", after) }
+    let _ = expect_eventually("the messenger to be tried", 20) { => asked_since("hook", "", after) }
     let _ = mock_delete("trouble?service=hook")
-    let m = eventually("a message", 30) { => told_to("needs") }[0]
+    let m = expect_eventually("a message", 30) { => told_to("needs") }[0]
     assert m.show("subject | weight") == "arrtery needs you | normal"
     assert m.text("words").contains("Plex rejects this token")
     advance_clock("3h")
-    never("it to be said twice", 2) { => told_to("needs").len() > 1 }
+    assert_never("it to be said twice", 2) { => told_to("needs").len() > 1 }
 } }
 
 test "notification testing and history require the owner and respect dry run" { provide { TestEnv.Set } {
@@ -406,8 +406,8 @@ test "notification testing and history require the owner and respect dry run" { 
     let body = "{part: webhook, settings: {address: '${mock_address()}/hook/test', kind: other, events: 'request.created,import.failed'}}"
     let _ = script.refused(403, "GET", "/api/history", "")
     for path in ["/api/connections", "/api/connections/try"] { let _ = script.refused(403, "POST", path, body) }
-    let _ = refused(400, "GET", "/api/history?before=broken", "")
-    let _ = refused(400, "GET", "/api/history?limit=201", "")
+    let _ = expect_refusal(400, "GET", "/api/history?before=broken", "")
+    let _ = expect_refusal(400, "GET", "/api/history?limit=201", "")
     let _ = put("/api/dry-run", "{only: true}")
     if !post("/api/connections/try", body).is("ok") || !asked("hook", "").is_empty() { wrong("Dry run sent a test") }
     let _ = put("/api/dry-run", "{only: false}")
@@ -417,5 +417,5 @@ test "notification testing and history require the owner and respect dry run" { 
     let id = saved.num("id")
     let _ = script.refused(403, "DELETE", "/api/connections/$id", "")
     let _ = script.refused(403, "POST", "/api/connections/order", "{ids: [$id]}")
-    no_strangers()
+    assert_no_strangers()
 } }

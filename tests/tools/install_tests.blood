@@ -3,8 +3,8 @@
 namespace tests
 
 /// Somebody's machine, as the programs say that the script asks.
-struct Computer { system: str = "Linux", processor: str = "x86_64", ldd: str = "ldd (GNU libc) 2.41", bits: str = "64", macos: str = "15.2" }
-fn a_computer(m: Computer) needs { Effects } {
+priv struct Computer { priv system: str = "Linux", priv processor: str = "x86_64", priv ldd: str = "ldd (GNU libc) 2.41", priv bits: str = "64", priv macos: str = "15.2" }
+priv fn a_computer(m: Computer) needs { Effects } {
     fake_program("uname", "case $${1:-} in -m) echo ${m.processor} ;; *) echo ${m.system} ;; esac")
     fake_program("ldd", "echo '${m.ldd}'")
     fake_program("getconf", "echo ${m.bits}")
@@ -12,8 +12,8 @@ fn a_computer(m: Computer) needs { Effects } {
     fake_program("sysctl", "echo 0")
     TestEnv.note("kind", match "${m.system} ${m.processor}" { "Darwin arm64" => "macos-arm64", "Linux x86_64" => "linux-x86_64", "Linux aarch64" => "linux-arm64", _ => "none" })
 }
-fn fake_program(name: str, does: str) needs { Effects } { write_program("${folder()}/fakes/$name", "#!/bin/sh\n$does\n") }
-fn somebody_who_installs() needs { Effects } {
+priv fn fake_program(name: str, does: str) needs { Effects } { write_program("${folder()}/fakes/$name", "#!/bin/sh\n$does\n") }
+priv fn somebody_who_installs() needs { Effects } {
     begin_alone()
     if run(program(["id", "-u"], [])).out.trim() == "0" { give_up("As root it installs into /opt, and this is somebody's machine.") }
     mkdir(their_home())
@@ -21,40 +21,40 @@ fn somebody_who_installs() needs { Effects } {
     a_computer(Computer {})
 }
 /// With a space in it, as some have.
-fn their_home() -> str needs { Effects } { "${folder()}/my home" }
-fn installed_at() -> str needs { Effects } { "${their_home()}/.local/share/arrtery" }
-fn their_link() -> str needs { Effects } { "${their_home()}/.local/bin/arrtery" }
+priv fn their_home() -> str needs { Effects } { "${folder()}/my home" }
+priv fn installed_at() -> str needs { Effects } { "${their_home()}/.local/share/arrtery" }
+priv fn their_link() -> str needs { Effects } { "${their_home()}/.local/bin/arrtery" }
 
 /// As tools/pack.ts makes it, with a program that only knows its version.
-fn an_archive(version: str) needs { Effects } { an_archive_with("arrtery-$version-${TestEnv.noted("kind")}", "#!/bin/sh\necho arrtery $version\n") }
-fn an_archive_with(inside: str, text: str) needs { Effects } {
+priv fn an_archive(version: str) needs { Effects } { an_archive_with("arrtery-$version-${TestEnv.noted("kind")}", "#!/bin/sh\necho arrtery $version\n") }
+priv fn an_archive_with(inside: str, text: str) needs { Effects } {
     let name = "arrtery-${TestEnv.noted("kind")}.tar.gz"
     write_program("${folder()}/packing/$inside/arrtery", text)
-    let _ = run_well(program(["tar", "-czf", "${folder()}/out/$name", "-C", "${folder()}/packing", inside.clone()], []))
+    let _ = expect_success(program(["tar", "-czf", "${folder()}/out/$name", "-C", "${folder()}/packing", inside.clone()], []))
     write_text("${folder()}/out/$name.sha256", "${sum_of("${folder()}/out/$name")}  $name\n")
 }
-fn sum_of(path: str) -> str needs { Effects } { std.enc.hex_str(std.crypto.sha256(read(path))) }
+priv fn sum_of(path: str) -> str needs { Effects } { std.enc.hex_str(std.crypto.sha256(read(path))) }
 
-fn around_them() -> Vec<(str, str)> needs { Effects } {
+priv fn around_them() -> Vec<(str, str)> needs { Effects } {
     [("HOME", their_home()), ("PATH", "${folder()}/fakes:/usr/bin:/bin"), ("TMPDIR", folder()),
         ("SHELL", "/bin/bash"), ("XDG_CONFIG_HOME", ""), ("XDG_DATA_HOME", ""), ("ZDOTDIR", "")]
 }
 /// Runs the script. Answers all that it said.
-fn script(words: [str], ends: i64) -> str needs { Effects } {
+priv fn script(words: [str], ends: i64) -> str needs { Effects } {
     let all: Vec<str> = ["/bin/sh", "${root()}/install.sh"]
     for w in words { all.push(w.clone()) }
     let r = run(program(all, around_them()))
     if r.code != ends { wrong("install.sh ${std.text.join(words.to_vec(), " ")} ended with ${r.code}, not $ends:\n${r.said()}") }
     r.said()
 }
-fn install(ends: i64) -> str needs { Effects } { script(["--from", "${folder()}/out"], ends) }
-fn versions_there() -> Vec<str> needs { Effects } {
+priv fn install(ends: i64) -> str needs { Effects } { script(["--from", "${folder()}/out"], ends) }
+priv fn versions_there() -> Vec<str> needs { Effects } {
     let all = if exists(installed_at()) { names_in(installed_at()) } else { [] }
     all.sort()
     all
 }
 /// What the program says to whoever calls it by its name.
-fn arrtery_says() -> str needs { Effects } { run_well(program([their_link()], [])).trim() }
+priv fn arrtery_says() -> str needs { Effects } { expect_success(program([their_link()], [])).trim() }
 
 test "installer help never runs a service command" { provide { TestEnv.Set } {
     somebody_who_installs()
@@ -95,7 +95,7 @@ test "a piped install starts by absolute path and prepares future shells only on
     let first = read_text(profile)
     assert first.starts_with("# keep me\n") && first.contains(".local/bin")
     assert !install(0).contains("started") && read_text(profile) == first
-    assert run_well(program(["/bin/sh", "-c", ". \"$$HOME/.bashrc\"; command -v arrtery"], around_them())).trim() == their_link()
+    assert expect_success(program(["/bin/sh", "-c", ". \"$$HOME/.bashrc\"; command -v arrtery"], around_them())).trim() == their_link()
     remove(profile)
     let _ = script(["--from", "${folder()}/out", "--no-modify-path"], 0)
     assert !exists(profile)
@@ -206,18 +206,18 @@ test "from an address, and through a pipe" { provide { TestEnv.Set } {
     an_archive("0.1.0")
     let port = free_port()
     watch_over(TestEnv.begin("site", program(["node", "${root()}/tests/tools/site.ts", "${folder()}/out", "$port"], []), "${folder()}/site.log"))
-    let _ = eventually("the site to be there", 10) { => call(port, Ask { path: "/" }).status == 200 }
-    let _ = run_well(program(["/bin/sh", "-c", "/bin/sh -s -- --from http://127.0.0.1:$port <\"$$0\"", "${root()}/install.sh"], around_them()))
+    let _ = expect_eventually("the site to be there", 10) { => call(port, Ask { path: "/" }).status == 200 }
+    let _ = expect_success(program(["/bin/sh", "-c", "/bin/sh -s -- --from http://127.0.0.1:$port <\"$$0\"", "${root()}/install.sh"], around_them()))
     assert versions_there() == ["arrtery-0.1.0-linux-x86_64"]
 } }
 
-fn release_targets() -> str needs { Effects } {
-    run_well(program(["node", "--input-type=module", "-e", "import {PROCESSORS} from '${root()}/tools/pack.ts'; console.log(Object.keys(PROCESSORS).sort().join(' '))"], [])).trim()
+priv fn release_targets() -> str needs { Effects } {
+    expect_success(program(["node", "--input-type=module", "-e", "import {PROCESSORS} from '${root()}/tools/pack.ts'; console.log(Object.keys(PROCESSORS).sort().join(' '))"], [])).trim()
 }
 
 /// Wherever people are sent, in every file, it is where arrtery says that it is made.
 test "every address leads to where arrtery is made" { provide { TestEnv.Set } {
-    let made_at = between(read_text("${root()}/server/app/updates.blood"), "pub const MADE_AT: str = \"", "\"")
+    let made_at = between(read_text("${root()}/server/app/updates.blood"), "priv const MADE_AT: str = \"", "\"")
     assert made_at.ends_with("/arrtery")
     let install = read_text("${root()}/install.sh")
     assert install.contains("\nrepo=$made_at\n")
@@ -228,7 +228,7 @@ test "every address leads to where arrtery is made" { provide { TestEnv.Set } {
     let places: u64 = 0
     let c = program(["git", "grep", "-howE", "(github(usercontent)?\\.com|ghcr\\.io)/[A-Za-z0-9_-]+/arrtery", "--", ":!tests", ":!tools/mock"], [])
     c.cwd = root()
-    for found in run_well(c).lines() {
+    for found in expect_success(c).lines() {
         if !found.ends_with("/$made_at") { wrong("somewhere it says $found, and arrtery is made at $made_at") }
         places += 1
     }
@@ -236,13 +236,13 @@ test "every address leads to where arrtery is made" { provide { TestEnv.Set } {
 } }
 
 /// Packs a small program in place of ours. Answers where the archive is.
-fn packed_into(out: str) -> str needs { Effects } {
+priv fn packed_into(out: str) -> str needs { Effects } {
     mkdir("${folder()}/web/js")
     write_text("${folder()}/web/licences.txt", "everybody's")
     write_text("${folder()}/web/js/a.js", "1")
     // It says what build.json beside it says, as the real one does.
     write_program("${folder()}/program", "#!/bin/sh\necho \"arrtery ${our_version()}\"\ncat \"$$(dirname \"$$0\")/build.json\"\n")
-    let _ = run_well(program(["node", "${root()}/tools/pack.ts", "--out", "${folder()}/$out", "--program", "${folder()}/program", "--web", "${folder()}/web"], []))
+    let _ = expect_success(program(["node", "${root()}/tools/pack.ts", "--out", "${folder()}/$out", "--program", "${folder()}/program", "--web", "${folder()}/web"], []))
     for name in names_in("${folder()}/$out") { if name.ends_with(".tar.gz") { return "${folder()}/$out/$name" } }
     wrong("nothing was packed")
     ""
@@ -253,7 +253,7 @@ test "all of it is packed, and nothing says who did" { provide { TestEnv.Set } {
     let archive = packed_into("a")
     let names: Vec<str> = []
     // "-rwxr-xr-x 0/0 123 2026-01-01 00:00 arrtery-0.1.0-linux-x86_64/arrtery", and on a Mac with more columns.
-    for line in run_well(program(["tar", "--numeric-owner", "-tvzf", archive.clone()], [])).lines() {
+    for line in expect_success(program(["tar", "--numeric-owner", "-tvzf", archive.clone()], [])).lines() {
         let words = line.split(" ").filter({ w => w != "" })
         if !(words[1] == "0/0" || words[2] == "0" && words[3] == "0") { wrong("somebody owns this: $line") }
         let path = last_of(words)
@@ -286,7 +286,7 @@ test "the release, installer and updater use the same files" { provide { TestEnv
     let kinds = release_targets()
     let source = read_text("${root()}/server/app/installation.blood")
     let list = between(source, "const KINDS: ", "\n").split(" = ")[1].clone()
-    assert run_well(program(["node", "-e", "console.log(JSON.parse(process.argv[1]).sort().join(' '))", list], [])).trim() == kinds
+    assert expect_success(program(["node", "-e", "console.log(JSON.parse(process.argv[1]).sort().join(' '))", list], [])).trim() == kinds
     let script = read_text("${root()}/install.sh")
     for place in [".local/bin/arrtery", "/usr/local/bin/arrtery", ".arrtery.new"] {
         assert source.contains(place) && script.contains(place)

@@ -2,26 +2,26 @@
 namespace tests
 
 /// "Harbour Nine: There are 2 films …" of each that only the owner can name, in alphabetical order.
-fn asked_names() -> Vec<str> needs { Effects } {
+priv fn asked_names() -> Vec<str> needs { Effects } {
     let out = recognition().rows("unclear", "name")
     out.sort()
     out
 }
-fn sorted_titles(query: str) -> Vec<str> needs { Effects } {
+priv fn sorted_titles(query: str) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for t in titles(query) { out.push(t.text("title")) }
     out.sort()
     out
 }
 /// "Copperwing: here" of each.
-fn how_titles_are() -> Vec<str> needs { Effects } {
+priv fn how_titles_are() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for t in titles("") { out.push(t.show("title | status | here")) }
     out.sort()
     out
 }
 /// Every video with its number on the disk and when it was changed.
-fn fingerprints() -> Vec<str> needs { Effects } {
+priv fn fingerprints() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for top in [films(), tv()] {
         for f in on_disk(top) {
@@ -59,7 +59,7 @@ test "a neat collection is known whole" { provide { TestEnv.Set } {
     assert news()[0].contains("Library read: $all videos")
     // Nothing was touched, and nobody else was asked.
     assert same(fingerprints(), before)
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "how people keep things" { provide { TestEnv.Set } {
@@ -102,13 +102,13 @@ test "what is not clear is asked once" { provide { TestEnv.Set } {
     let guesses = nine.rows("guesses", "title | year | id")
     guesses.sort()
     assert same(guesses, ["Harbour Nine | 2017 | null", "Harbour Nine | 2025 | null"])
-    let _ = eventually("the pictures of both", 20) { => posters_of_guesses("Harbour Nine").len() == 2 }
+    let _ = expect_eventually("the pictures of both", 20) { => posters_of_guesses("Harbour Nine").len() == 2 }
     assert ask("GET", posters_of_guesses("Harbour Nine")[0], "").header("Content-Type") == "image/jpeg"
     // One of the two, and the holiday is nobody's business.
     let _ = post("/api/recognition/${nine.text("id")}", "{kind: film, ids: ${nine.at("guesses/[year=2025]/ids").encode()}}")
     let _ = post("/api/recognition/${r.text("unclear/[name=holiday]/id")}", "{never: true}")
-    let _ = refused(404, "POST", "/api/recognition/${nine.num("id") + 1000}", "{never: true}")
-    let _ = eventually("the film to be known", 20) { => title_of("Harbour Nine", "2025") }
+    let _ = expect_refusal(404, "POST", "/api/recognition/${nine.num("id") + 1000}", "{never: true}")
+    let _ = expect_eventually("the film to be known", 20) { => title_of("Harbour Nine", "2025") }
     assert title_of("Harbour Nine", "2017") == .Null
     // Nobody is asked about either again, not after a restart and not after another look.
     Server.restart_gently()
@@ -125,7 +125,7 @@ test "what is not clear is asked once" { provide { TestEnv.Set } {
     assert title("Kettle & Co.").len("unsure") == 0
 } }
 /// Where the pictures are of what a question offers.
-fn posters_of_guesses(name: str) -> Vec<str> needs { Effects } {
+priv fn posters_of_guesses(name: str) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for g in recognition().all("unclear/[name=$name]/guesses") { if !g.is_null("poster") { out.push(g.text("poster")) } }
     out
@@ -159,7 +159,7 @@ test "killed in the middle it goes on where it was" { provide { TestEnv.Set } {
 } }
 
 /// "The Moth Department (2025)" is the only one that is asked about, once the others are done.
-fn moth_set_aside() -> Json needs { Effects } {
+priv fn moth_set_aside() -> Json needs { Effects } {
     let r = recognition()
     // Nobody waits for the pauses in between.
     advance_clock("2m")
@@ -171,14 +171,14 @@ test "one show the list stumbles over does not hold up the rest" { provide { Tes
     let _ = shelve(tv(), "[kettle-and-co, glass-parish-2021, moth-department]", "show")
     trouble("tvmaze", "how: error, only: '/shows/${mock("titles/moth-department").text("tvmaze")}/episodes'")
     let _ = choose_folders()
-    let r = eventually_every(500, "it to be set aside", 60) { => moth_set_aside() }
+    let r = expect_eventually_every(500, "it to be set aside", 60) { => moth_set_aside() }
     assert same(r.rows("unclear", "name"), ["The Moth Department (2025)"])
     assert r.text("unclear/0/said").contains("Lookup keeps failing")
     assert r.is_null("problem")
     assert get("/api/connections").is_null("connections/[part=tvmaze]/problem")
     trouble("tvmaze", "how: fine")
     advance_clock("25h")
-    let _ = eventually("it to be known after all", 20) { => title("The Moth Department").has("id") && !recognition().is("unclear") }
+    let _ = expect_eventually("it to be known after all", 20) { => title("The Moth Department").has("id") && !recognition().is("unclear") }
 } }
 
 /// Nobody knows of such an answer. Should there be one, all the other shows must be known all the same.
@@ -191,13 +191,13 @@ test "one show that ends arrtery each time is left alone, and not its list" { pr
     for _ in 0..3 {
         let before = asked("tvmaze", bad).len()
         if !Server.alive() { Server.start() }
-        let _ = eventually("it to be asked", 20) { => asked("tvmaze", bad).len() > before }
+        let _ = expect_eventually("it to be asked", 20) { => asked("tvmaze", bad).len() > before }
         Server.kill()
     }
     no_trouble()
     let before = asked("tvmaze", bad).len()
     Server.start()
-    let r = eventually_every(500, "it to be set aside", 60) { => moth_set_aside() }
+    let r = expect_eventually_every(500, "it to be set aside", 60) { => moth_set_aside() }
     assert same(r.rows("unclear", "name"), ["The Moth Department (2025)"])
     assert title("Kettle & Co.").is("id") && title("The Glass Parish").is("id")
     assert get("/api/connections").is_null("connections/[part=tvmaze]/problem")
@@ -209,7 +209,7 @@ test "it stops in the middle of recognising when asked" { provide { TestEnv.Set 
     let _ = shelve(films(), "all", "film")
     let _ = shelve(tv(), "all", "show")
     let _ = choose_folders()
-    let _ = eventually_every(20, "it to be in the middle", 20) { => recognition().num("known") > 20 }
+    let _ = expect_eventually_every(20, "it to be in the middle", 20) { => recognition().num("known") > 20 }
     let _ = Server.stop()
     let said = Server.tail(15)
     assert said.contains("arrtery stopped")
@@ -223,29 +223,29 @@ test "it rests when told to and when nobody answers" { provide { TestEnv.Set } {
     let made = shelve(films(), "all", "film").len()
     let _ = post("/api/recognition", "{do: stop}")
     let _ = choose_folders()
-    let r = eventually("all of them to be counted", 20) { => counted_and_resting(made) }
+    let r = expect_eventually("all of them to be counted", 20) { => counted_and_resting(made) }
     assert r.show("known | problem/cause") == "0 | paused"
     Server.restart()
-    never("one of them to be recognised", 2) { => recognition().is("known") }
+    assert_never("one of them to be recognised", 2) { => recognition().is("known") }
     trouble("tmdb", "how: error")
     let _ = post("/api/recognition", "{do: go}")
     // "Go" looks through the folders as well, and that may end a moment after the first film could not be looked up.
-    let waits = eventually("it to say that nobody answers, and to rest", 20) { => at_rest(snagged("offline")) }
+    let waits = expect_eventually("it to say that nobody answers, and to rest", 20) { => at_rest(snagged("offline")) }
     assert waits.show("known | first") == "0 | true"
     // It does not go on asking somebody who has trouble.
     let before = asked("tmdb", "").len()
-    never("the list to be asked on and on", 2) { => asked("tmdb", "").len() > before + 4 }
+    assert_never("the list to be asked on and on", 2) { => asked("tmdb", "").len() > before + 4 }
     no_trouble()
     advance_clock("20m")
     assert settled().num("known") == made.to_i64()
 } }
-fn counted_and_resting(n: u64) -> Json needs { Effects } {
+priv fn counted_and_resting(n: u64) -> Json needs { Effects } {
     let r = recognition()
     if r.num("of") == n.to_i64() && !r.is("busy") && !r.is_null("problem") { r } else { .Null }
 }
-fn at_rest(r: Json) -> Json needs { Effects } { if r is .Null || r.is("busy") { .Null } else { r } }
+priv fn at_rest(r: Json) -> Json needs { Effects } { if r is .Null || r.is("busy") { .Null } else { r } }
 /// The answer, once it says that this is what recognising waits for.
-fn snagged(cause: str) -> Json needs { Effects } {
+priv fn snagged(cause: str) -> Json needs { Effects } {
     let r = recognition()
     if !r.is_null("problem") && r.text("problem/cause") == cause { r } else { .Null }
 }
@@ -297,7 +297,7 @@ test "behind a link to a disk that is away nothing is gone" { provide { TestEnv.
     assert problem.contains("disk2") || problem.contains("Marrow")
     rename("$there-unplugged", there)
     sweep("7h")
-    let _ = eventually("nothing to be wrong any more", 20) { => get("/api/health").is_null("roots/[id=films]/problem") }
+    let _ = expect_eventually("nothing to be wrong any more", 20) { => get("/api/health").is_null("roots/[id=films]/problem") }
     assert same(how_titles_are(), all_here)
 } }
 
@@ -315,14 +315,14 @@ test "a folder it may only read is away when it is empty" { provide { TestEnv.Se
     mkdir(films())
     permit(films(), "0555")
     advance_clock("1d")
-    let _ = eventually("the empty folder to be seen through", 20) { => !get("/api/folders").is("films/there") }
+    let _ = expect_eventually("the empty folder to be seen through", 20) { => !get("/api/folders").is("films/there") }
     assert get("/api/folders").text("films/said").contains("empty")
     assert get("/api/health").show("roots/[id=films]/there | roots/[id=films]/problem/cause") == "false | storage"
-    let _ = eventually("both films to be missed", 20) { => how_titles_are() == ["Copperwing | suspect | 1", "Slow Thunder | suspect | 1"] }
+    let _ = expect_eventually("both films to be missed", 20) { => how_titles_are() == ["Copperwing | suspect | 1", "Slow Thunder | suspect | 1"] }
     remove(films())
     rename("${films()}-unplugged", films())
     advance_clock("2m")
-    let _ = eventually("the disk to be back", 20) { => how_titles_are() == ["Copperwing | here | 1", "Slow Thunder | here | 1"] }
+    let _ = expect_eventually("the disk to be back", 20) { => how_titles_are() == ["Copperwing | here | 1", "Slow Thunder | here | 1"] }
 } }
 
 test "another folder forgets the old one" { provide { TestEnv.Set } {
@@ -336,7 +336,7 @@ test "another folder forgets the old one" { provide { TestEnv.Set } {
     mkdir(other)
     let _ = shelve(other, "[quillfeather]", "show")
     let _ = put("/api/folders", "{tv: ${quoted(other)}, films: ${quoted(films())}}")
-    let _ = eventually("only what is in the new folder", 20) { => sorted_titles("?kind=show") == ["Quillfeather"] }
+    let _ = expect_eventually("only what is in the new folder", 20) { => sorted_titles("?kind=show") == ["Quillfeather"] }
     let _ = settled()
     let o = get("/api/overview")
     assert o.show("shows/count | films/count") == "1 | 1"
@@ -346,13 +346,13 @@ test "another folder forgets the old one" { provide { TestEnv.Set } {
     let empty = "${folder()}/mock/media/empty"
     mkdir(empty)
     let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: ${quoted(films())}}")
-    let _ = eventually("the shows to be forgotten", 20) { => titles("?kind=show").is_empty() }
+    let _ = expect_eventually("the shows to be forgotten", 20) { => titles("?kind=show").is_empty() }
     // And nor does a folder that is not looked after any more.
     let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: null}")
     assert titles("").is_empty()
     // The library itself in a new place is the same library.
     let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: ${quoted(films())}}")
-    let _ = eventually("the film to be known again", 20) { => title("Copperwing") }
+    let _ = expect_eventually("the film to be known again", 20) { => title("Copperwing") }
     let _ = settled()
     let id = title("Copperwing").text("id")
     let moved = "${folder()}/mock/media/bigger"
@@ -360,7 +360,7 @@ test "another folder forgets the old one" { provide { TestEnv.Set } {
     let before = db_number(sql"SELECT coalesce(max(id), 0) FROM event")
     let _ = put("/api/folders", "{tv: ${quoted(empty)}, films: ${quoted(moved)}}")
     // Changing folders wakes both scanners. Let them schedule their next pass before moving the clock.
-    let _ = eventually("both scans after the move", 40) { =>
+    let _ = expect_eventually("both scans after the move", 40) { =>
         db_number(sql"SELECT count(DISTINCT job) FROM event
             WHERE id > $before AND action = 'scan.completed' AND job IN ('scan:films', 'scan:tv')") == 2
     }
@@ -373,7 +373,7 @@ test "a folder that somebody only looked into during setup leaves nothing" { pro
     let _ = shelve(tv(), "[kettle-and-co]", "show")
     let _ = shelve(films(), "[copperwing]", "film")
     let _ = put("/api/folders", "{tv: ${quoted(folder_of(films()))}, films: null}")
-    let _ = eventually("something in it to be recognised", 20) { => recognition().is("known") }
+    let _ = expect_eventually("something in it to be recognised", 20) { => recognition().is("known") }
     let _ = choose_folders()
     let _ = settled()
     assert same(sorted_titles(""), ["Copperwing", "Kettle & Co."])
@@ -385,7 +385,7 @@ test "folders the wrong way round are noticed and changed in one go" { provide {
     let movies = shelve(films(), "[copperwing, slow-thunder, marrow-and-tin, two-moons]", "film").len()
     let _ = put_file(films(), "Harbour Nine/Harbour Nine.mkv", 100_000)
     let _ = put("/api/folders", "{tv: ${quoted(films())}, films: ${quoted(tv())}}")
-    let r = eventually("somebody to notice", 20) { => both_odd() }
+    let r = expect_eventually("somebody to notice", 20) { => both_odd() }
     // Nobody is asked about each of them meanwhile, neither here nor outside.
     assert r.show("unclear | more | known | problem") == "[] | 0 | 0 | null"
     assert same(film_searches(), [])
@@ -395,13 +395,13 @@ test "folders the wrong way round are noticed and changed in one go" { provide {
     assert same(after.rows("unclear", "name"), ["Harbour Nine"])
     assert get("/api/folders").text("films/path") == films()
 } }
-fn both_odd() -> Json needs { Effects } {
+priv fn both_odd() -> Json needs { Effects } {
     let r = recognition()
     let odd = r.rows("odd", "")
     if odd.len() == 2 && odd.contains("films") && odd.contains("tv") && !r.is("busy") { r } else { .Null }
 }
 /// What was looked for by name. Whoever connects the list tries it with one film.
-fn film_searches() -> Vec<str> needs { Effects } {
+priv fn film_searches() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for q in asked("tmdb", "/3/search") { if q.text("query/query") != "metropolis" { out.push(q.text("query/query")) } }
     out
@@ -411,7 +411,7 @@ test "the owner may say that the folders are right" { provide { TestEnv.Set } {
     library()
     for n in 1..=6 { let _ = put_file(films(), "The Long Concert/The Long Concert S01E0$n.mkv", 100_000) }
     let _ = choose_folders()
-    let _ = eventually("somebody to notice", 20) { => recognition().rows("odd", "") == ["films"] }
+    let _ = expect_eventually("somebody to notice", 20) { => recognition().rows("odd", "") == ["films"] }
     let _ = put("/api/folders", "{tv: ${quoted(tv())}, films: ${quoted(films())}, sure: [films]}")
     let r = settled()
     assert r.text("odd") == "[]"
@@ -431,8 +431,8 @@ test "what is there and has no name yet is found all the same" { provide { TestE
     let _ = shelve(tv(), "[kettle-and-co]", "show")
     let _ = choose_folders()
     // The shows go on although the films have to wait, and only when they are done it is said what for.
-    let _ = eventually("the shows to be known", 40) { => recognition().num("known") == 24 }
-    let r = eventually("it to say what it waits for", 20) { => at_rest(snagged("setup")) }
+    let _ = expect_eventually("the shows to be known", 40) { => recognition().num("known") == 24 }
+    let r = expect_eventually("it to say what it waits for", 20) { => at_rest(snagged("setup")) }
     assert r.num("of") == 26
     let t = get("/api/titles?words=THUND")
     assert t.show("titles | unknown") == "[] | 2"
@@ -446,7 +446,7 @@ test "what is there and has no name yet is found all the same" { provide { TestE
     assert parts.is("parts/[id=tmdb]/settings/0/needed")
     assert parts.text("parts/[id=opensubtitles]/not_yet").contains("Not available yet")
     knows_films()
-    let _ = eventually("the films to have their names", 60) { => get("/api/titles?words=thunder").show("total | unknown | unnamed") == "2 | 0 | []" }
+    let _ = expect_eventually("the films to have their names", 60) { => get("/api/titles?words=thunder").show("total | unknown | unnamed") == "2 | 0 | []" }
 } }
 
 /// Every question fails while arrtery stops, and that says nothing about the title it was about.
@@ -455,7 +455,7 @@ test "being stopped holds nobody back" { provide { TestEnv.Set } {
     let made = shelve(films(), "all", "film").len()
     trouble("tmdb", "how: slow, seconds: 8")
     let _ = choose_folders()
-    let _ = eventually("a film to be looked up", 20) { => film_searches() }
+    let _ = expect_eventually("a film to be looked up", 20) { => film_searches() }
     let _ = Server.stop()
     assert db_number(sql"SELECT count(*) FROM unmatched_folder") == made.to_i64()
     assert db_number(sql"SELECT count(*) FROM unmatched_folder WHERE tries > 0 OR next > 0") == 0
@@ -479,7 +479,7 @@ test "the last one says until when it waits" { provide { TestEnv.Set } {
 // ---- what changes on the disk changes here, and a disk that is away changes nothing
 
 /// One show and three films, all of them known.
-fn small_collection() needs { Effects } {
+priv fn small_collection() needs { Effects } {
     library()
     let _ = shelve(tv(), "[kettle-and-co]", "show")
     let _ = shelve(films(), "[copperwing, slow-thunder, marrow-and-tin]", "film")
@@ -532,7 +532,7 @@ test "moved, new and gone" { provide { TestEnv.Set } {
     let _ = put_file(films(), "Two Moons over Kessel (2022)/film.mkv", 100_000)
     remove("${films()}/Copperwing (2025)/Copperwing (2025) 1080p.mkv")
     sweep("7h")
-    let _ = eventually("the new film to be found", 20) { => title("Two Moons over Kessel") }
+    let _ = expect_eventually("the new film to be found", 20) { => title("Two Moons over Kessel") }
     let after = title("Kettle & Co.")
     assert after.text("id") == k.text("id")
     assert same(unit_states(after), unit_states(k))
@@ -543,7 +543,7 @@ test "moved, new and gone" { provide { TestEnv.Set } {
     assert news_with("removed from its folder").len() == 1
 } }
 /// "41 here" of every episode, by its number in the books.
-fn unit_states(t: Json) -> Vec<str> needs { Effects } { units_in(t).map({ x => "${x.1.text("id")} ${x.1.text("status")}" }) }
+priv fn unit_states(t: Json) -> Vec<str> needs { Effects } { units_in(t).map({ x => "${x.1.text("id")} ${x.1.text("status")}" }) }
 
 test "a disk that is away takes nothing with it" { provide { TestEnv.Set } {
     small_collection()
@@ -551,16 +551,16 @@ test "a disk that is away takes nothing with it" { provide { TestEnv.Set } {
     rename(films(), away)
     mkdir(films())
     advance_clock("1d")
-    let _ = eventually("the film to be missed", 20) { => title("Copperwing").text("status") == "suspect" }
+    let _ = expect_eventually("the film to be missed", 20) { => title("Copperwing").text("status") == "suspect" }
     assert title("Copperwing").text("said") == "Folder unavailable"
     assert title("Copperwing").is("unit/folder_unavailable")
     for _ in 0..4 { advance_clock("1d") }
-    never("a film to be forgotten", 1) { => titles("?kind=film").len() != 3 }
+    assert_never("a film to be forgotten", 1) { => titles("?kind=film").len() != 3 }
     assert recognition().num("known") == 24 + 3
     remove(films())
     rename(away, films())
     advance_clock("2m")
-    let _ = eventually("the disk to be back", 20) { => title("Copperwing").text("status") == "here" }
+    let _ = expect_eventually("the disk to be back", 20) { => title("Copperwing").text("status") == "here" }
 } }
 
 test "facts are asked for again in time and not all at once" { provide { TestEnv.Set } {
@@ -568,10 +568,10 @@ test "facts are asked for again in time and not all at once" { provide { TestEnv
     // A finished show and old films: nobody asks for weeks.
     let before = facts_asked()
     advance_clock("30d")
-    never("a list to be asked again after a month", 2) { => facts_asked() > before }
+    assert_never("a list to be asked again after a month", 2) { => facts_asked() > before }
     advance_clock("120d")
     let _ = post("/api/session", OWNER)
-    let _ = eventually("all four to be asked about again", 20) { => facts_asked() >= before + 8 }
+    let _ = expect_eventually("all four to be asked about again", 20) { => facts_asked() >= before + 8 }
     assert recognition().num("known") == 24 + 3
 } }
-fn facts_asked() -> u64 needs { Effects } { asked("tmdb", "").len() + asked("tvmaze", "").len() }
+priv fn facts_asked() -> u64 needs { Effects } { asked("tmdb", "").len() + asked("tvmaze", "").len() }

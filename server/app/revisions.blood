@@ -2,16 +2,16 @@
 /// free space, playback and the time a connection was checked are observations.
 namespace app
 
-bundle Forms = { native.Db, DryRun, Roots, Now, DownloaderStates, UpdateJob, std.sys.Fs }
-const REVISION: str = "X-Arrtery-Revision"
-const REVIEW: str = "X-Arrtery-Review"
+priv bundle Forms = { digest.C, crypto.Crypto, native.Db, DryRun, Roots, Now, DownloaderStates, UpdateJob, std.sys.Fs }
+priv const REVISION: str = "X-Arrtery-Revision"
+priv const REVIEW: str = "X-Arrtery-Review"
 
-fn answer_value(r: http.Response) -> std.json.Value {
+priv fn answer_value(r: http.Response) -> std.json.Value {
     if r.body is .Text(body) { return std.json.Value.parse(body) ?? .Null }
     .Null
 }
 
-fn form_now(key: str, target: str, here: ServerContext) -> std.json.Value needs { Forms } fails { native.DbError, ApiError } {
+priv fn form_now(key: str, target: str, here: ServerContext) -> std.json.Value needs { Forms } fails { native.DbError, ApiError } {
     match key {
         "naming" => console.json(store.naming()?)
         "cleanup" => answer_value(cleanup_settings()?)
@@ -35,7 +35,7 @@ fn form_now(key: str, target: str, here: ServerContext) -> std.json.Value needs 
     }
 }
 
-fn canonical(v: std.json.Value) -> str {
+priv fn canonical(v: std.json.Value) -> str {
     if v.is_array() {
         let parts = console.rows(v).map({ item => canonical(item) })
         return "[${std.text.join(parts, ",")}]"
@@ -50,8 +50,9 @@ fn canonical(v: std.json.Value) -> str {
 
 /// The client never learns a hash of just a secret. Use the server's private
 /// keying material and include all entered values, even masked credentials.
-fn connection_stamp(data: std.json.Value, records: Vec<store.SavedConnection>) -> str needs { native.Db } fails { native.DbError } {
+priv fn connection_stamp(data: std.json.Value, records: Vec<store.SavedConnection>) -> str needs { crypto.Crypto, native.Db } fails { native.DbError } {
     let form = ""
+    defer std.text.zeroize(mut form)
     for saved in records {
         let c = saved.connection
         form.push("${c.id.n}:${std.json.encode(c.part)}:${std.json.encode(c.name)}:${canonical(console.json(saved.settings))}\n")
@@ -60,10 +61,11 @@ fn connection_stamp(data: std.json.Value, records: Vec<store.SavedConnection>) -
         form.push("${console.count(c, "id")}:${console.text(console.at(c, "list"), "begin")}\n")
     }
     let owner = store.owner()? ?? { return "" }
-    std.enc.hex_32(std.crypto.hmac_sha256(owner.password, form))
+    let mac = crypto.hmac.sha256(owner.password, form) catch { _ => fail native.DbError { why: .Wrong, said: "Could not authenticate connection settings." } }
+    std.enc.hex_32(mac)
 }
 
-fn title_stamp(data: std.json.Value) -> str {
+priv fn title_stamp(data: std.json.Value) -> str {
     let base = console.select(data, ["id","monitor","quality","languages","tags","folders","asked_by"])
     // The owner matches a video by name to explicit episode IDs. Suggested
     // episodes can change as recognition catches up with the previous match.
@@ -86,7 +88,7 @@ fn title_stamp(data: std.json.Value) -> str {
     std.text.join(parts, "\n")
 }
 
-fn form_stamp(key: str, data: std.json.Value) -> str needs { native.Db } fails { native.DbError } {
+priv fn form_stamp(key: str, data: std.json.Value) -> str needs { digest.C, crypto.Crypto, native.Db } fails { native.DbError } {
     if key == "" || data.is_null() { return "" }
     let state = match key {
         "connections" => return connection_stamp(data,store.connections()?)?
@@ -103,7 +105,7 @@ fn form_stamp(key: str, data: std.json.Value) -> str needs { native.Db } fails {
 /// Reserve every form this operation can replace, atomically. Distinct
 /// titles can be edited at once. An add by catalogue ID can affect an
 /// existing title, and an import can replace several settings together.
-fn write_keys(operation: str, id: str, req: http.Request) -> Vec<str> {
+priv fn write_keys(operation: str, id: str, req: http.Request) -> Vec<str> {
     if operation == "" || operation.starts_with("GET ") || operation == "POST connections/try" { return [] }
     match operation {
         "POST keys" | "DELETE keys/:id" => return ["keys"]
@@ -129,7 +131,7 @@ fn write_keys(operation: str, id: str, req: http.Request) -> Vec<str> {
     ["$operation/$id"]
 }
 
-fn attach_stamp(move r: http.Response, operation: str, target: str, here: ServerContext) -> http.Response needs { Forms } fails { native.DbError, ApiError } {
+priv fn attach_stamp(move r: http.Response, operation: str, target: str, here: ServerContext) -> http.Response needs { Forms } fails { native.DbError, ApiError } {
     let key = editable_form(operation)
     if key == "" || (operation is "DELETE titles/:id" | "GET connections") { return r }
     let data = if operation.starts_with("GET ") || operation == "PUT $key" { answer_value(r) } else {

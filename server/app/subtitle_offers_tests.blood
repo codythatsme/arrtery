@@ -1,6 +1,6 @@
 namespace app
 
-fn an_offered_text(key: str, language: str) -> arrtery.Caption { arrtery.Caption { key: key.clone(), language: language.clone(), title: "T$key" } }
+priv fn an_offered_text(key: str, language: str) -> arrtery.Caption { arrtery.Caption { key: key.clone(), language: language.clone(), title: "T$key" } }
 test "a page asks every site once, and what each says stands beside the others" {
     let (f, nl) = (core.FileId { n: 7 }, core.Need { language: "nl" })
     provide { SubtitleOffers.Kept } {
@@ -17,7 +17,7 @@ test "a page asks every site once, and what each says stands beside the others" 
         SubtitleOffers.leave(1)
         assert SubtitleOffers.next(1) is .None && SubtitleOffers.next(2) is .Some(_) && SubtitleOffers.look(f, nl) is .Some(x) && x.problem is .None
         for i in 0..MOST_TEXT_LOOKS + 5 { SubtitleOffers.heard(1, core.FileId { n: 100 + i }, nl, [], .None, 60) }
-        assert SubtitleOffers.look(f, nl) is .None && SubtitleOffers.look(core.FileId { n: 104 + MOST_TEXT_LOOKS }, nl) is .Some(_)
+        assert SubtitleOffers.look(f, nl) is .Some(p) && p.waits == [2] && SubtitleOffers.look(core.FileId { n: 104 + MOST_TEXT_LOOKS }, nl) is .Some(_)
     }
 }
 test "whoever hurries is heard by each site, once" {
@@ -25,5 +25,17 @@ test "whoever hurries is heard by each site, once" {
         assert SubtitleOffers.hurried(1) && !SubtitleOffers.hurried(1) && SubtitleOffers.hurried(2)
         SubtitleOffers.hurry()
         assert SubtitleOffers.hurried(1) && SubtitleOffers.hurried(2) && !SubtitleOffers.hurried(2)
+    }
+}
+
+test "a full queue declines new subtitle work while keeping each pending source" {
+    provide { SubtitleOffers.Kept } {
+        let need = core.Need { language: "nl" }
+        for i in 0..MOST_TEXT_LOOKS { assert SubtitleOffers.look_for(core.FileId { n: i }, need, [1, 2]) }
+        assert !SubtitleOffers.look_for(core.FileId { n: MOST_TEXT_LOOKS }, need, [1])
+        SubtitleOffers.leave(1)
+        assert SubtitleOffers.look(core.FileId { n: 0 }, need) is .Some(l) && l.waits == [2]
+        SubtitleOffers.leave(2)
+        assert SubtitleOffers.look_for(core.FileId { n: MOST_TEXT_LOOKS }, need, [1])
     }
 }

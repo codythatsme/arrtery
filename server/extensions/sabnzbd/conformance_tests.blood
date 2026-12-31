@@ -3,10 +3,10 @@ namespace sabnzbd
 
 /// The mock server's clock stands still, and one tick is this many seconds of it: longer than SABnzbd takes from the queue
 /// to the history, and shorter than anything it does there.
-const TICK: str = "{\"advance\": 2}"
+priv const TICK: str = "{\"advance\": 2}"
 
 /// The mock server outside SABnzbd, and SABnzbd's own window. It asks the mock server directly and never the layer under test.
-layer Rig(base: str): trial.Environment needs { arrtery.Web } {
+priv layer Rig(base: str): trial.Environment needs { arrtery.Web } {
     fn payload(sort: trial.Sort, name: str) -> Option<arrtery.Payload> { payload_of(base, sort, name) }
     fn tick() -> () { pull(base, "clock", TICK) }
     // SABnzbd stops by itself when its disk is full. That it goes on by itself is a setting of its own.
@@ -19,14 +19,14 @@ layer Rig(base: str): trial.Environment needs { arrtery.Web } {
     }
     fn whole(id: str, name: str) -> bool { is_whole(base, id) }
 }
-const KEY: str = "mock-sabnzbd-key"
+priv const KEY: str = "mock-sabnzbd-key"
 
-fn pull(base: str, path: str, body: str) needs { arrtery.Web } {
+priv fn pull(base: str, path: str, body: str) needs { arrtery.Web } {
     let done: Option<str> = try mock.tell(base, path, body)
     assert done.is_some()
 }
 /// A post of its own for each name, as the mock Newznab hands it out.
-fn payload_of(base: str, sort: trial.Sort, name: str) -> Option<arrtery.Payload> needs { arrtery.Web } {
+priv fn payload_of(base: str, sort: trial.Sort, name: str) -> Option<arrtery.Payload> needs { arrtery.Web } {
     let title = "Copperwing.2025.$name.1080p.WEB-DL-TRIAL"
     // Asked for twice, it is there already. That is fine.
     let _: Option<str> = try mock.tell(base, "posts/new", "{\"name\": \"$title\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\"}")
@@ -37,24 +37,24 @@ fn payload_of(base: str, sort: trial.Sort, name: str) -> Option<arrtery.Payload>
     let body = sent(arrtery.WebRequest { url: "$base/newznab/api?t=get&id=$id&apikey=mock-newznab-key" })?
     .Some(arrtery.Payload { kind: KIND.clone(), body, prints: ["post:$name"] })
 }
-fn sent(ask: arrtery.WebRequest) -> Option<Vec<u8>> needs { arrtery.Web } {
+priv fn sent(ask: arrtery.WebRequest) -> Option<Vec<u8>> needs { arrtery.Web } {
     let a: Option<arrtery.WebResponse> = try arrtery.Web.send(ask)
     if a is .Some(x) { .Some(x.body.clone()) } else { .None }
 }
 /// Whether SABnzbd's own list says that it is finished and all of it lies in a folder that is not one it still works in.
-fn is_whole(base: str, id: str) -> bool needs { arrtery.Web } {
+priv fn is_whole(base: str, id: str) -> bool needs { arrtery.Web } {
     let about: Option<str> = try mock.look(base, "sab")
-    let v = std.json.Value.parse(about ?? "") ?? std.json.Value.Null
+    let v = std.json.Value.parse(about ?? "") ?? .Null
     list(v, "history").any({ h => text(h, "name").contains("[$id]") && text(h, "status") == "Completed" && text(h, "folder").contains("[$id]") && !text(h, "folder").contains("_UNPACK_") })
 }
 
-fn config_for(base: str, home: str) -> arrtery.PartConfig {
+priv fn config_for(base: str, home: str) -> arrtery.PartConfig {
     let settings = Map.new<str, str>()
     settings.insert("address", "$base/sabnzbd/")
     settings.insert("key", KEY.clone())
     arrtery.PartConfig { settings, roots: [arrtery.Root { id: "done", theirs: "$home/downloads/complete" }], home: "" }
 }
-fn home_of(base: str) -> str needs { arrtery.Web } fails { arrtery.Problem } { text(std.json.Value.parse(mock.look(base, "")?) ?? std.json.Value.Null, "home") }
+priv fn home_of(base: str) -> str needs { arrtery.Web } fails { arrtery.Problem } { text(std.json.Value.parse(mock.look(base, "")?) ?? .Null, "home") }
 
 test "SABnzbd keeps the rules of every downloader" {
     for pauses in ["1", "2", "0"] {

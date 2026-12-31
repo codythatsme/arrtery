@@ -2,10 +2,12 @@
 namespace plex
 
 /// What a session does not say of itself: outside ids, the year, and where the credits begin.
-struct Known { ids: Vec<arrtery.Pair> = [], year: Option<u32> = .None, credits_ms: u64 = 0 }
+priv struct Known { priv ids: Vec<arrtery.Pair> = [], priv year: Option<u32> = .None, priv credits_ms: u64 = 0 }
+
+priv const BOOK_LIMIT: u64 = 5_000
 
 pub layer Server(config: arrtery.PartConfig): arrtery.MediaServer needs { arrtery.Web } {
-    let book: std.sync.Mutex<Map<str, Known>> = open_book()
+    let book: std.sync.Mutex<std.BTreeMap<str, Known>> = open_book()
     defer close_book(move book)
 
     fn playbacks() -> Vec<arrtery.Playback> fails { arrtery.Problem } {
@@ -17,24 +19,26 @@ pub layer Server(config: arrtery.PartConfig): arrtery.MediaServer needs { arrter
             missing.push(n.key.clone())
         } }
         // A playback without its ids is still a playback, so trouble here is not trouble.
-        let found = look_up(config, missing) ?? Map.new()
-        book.with { mut b => {
-            if b.len() > 5_000 { b.clear() }
-            for s in on { for n in s.things() {
-                let k = found.lookup(n.key) ?? continue
-                if !k.ids.is_empty() || k.credits_ms > 0 { b.insert(n.name(), k) }
-            } }
-        } }
+        let found = look_up(config, missing) ?? std.BTreeMap.new()
         let out: Vec<arrtery.Playback> = []
         for s in on {
-            let title = book.with { mut b => b.lookup(s.title.name()) } ?? Known {}
-            let leaf = book.with { mut b => b.lookup(s.leaf.name()) } ?? Known {}
+            let title = book.with { mut b => b.get_cloned(s.title.name()) } ?? found.get_cloned(s.title.key) ?? Known {}
+            let leaf = book.with { mut b => b.get_cloned(s.leaf.name()) } ?? found.get_cloned(s.leaf.key) ?? Known {}
             let playback = s.playback.clone()
             if playback.showing.name.ids.is_empty() { playback.showing.name.ids = title.ids.clone() }
             if playback.showing.name.year is .None { playback.showing.name.year = title.year }
             playback.credits_ms = leaf.credits_ms
             out.push(playback)
         }
+        // Only evict after every session has used this batch of metadata.
+        book.with { mut b => {
+            for s in on { for n in s.things() {
+                let k = found.get_view(n.key) ?? continue
+                if k.ids.is_empty() && k.credits_ms == 0 { continue }
+                if b.len() >= BOOK_LIMIT { b.clear() }
+                b.insert(n.name(), k.to_owned())
+            } }
+        } }
         out
     }
     fn past(since: u64) -> Vec<arrtery.PastPlay> fails { arrtery.Problem } { history(config, since)? }
@@ -47,28 +51,31 @@ pub layer Server(config: arrtery.PartConfig): arrtery.MediaServer needs { arrter
         let missing: Vec<str> = []
         for f in files { if f.held.name.ids.is_empty() && !f.title.key.is_empty() && !missing.contains(f.title.key) && !book.with({ mut b => b.contains(f.title.name()) }) { missing.push(f.title.key.clone()) } }
         let found = look_up(config, missing)?
-        book.with { mut b => {
-            if b.len() > 5_000 { b.clear() }
-            for f in files { if found.lookup(f.title.key) is .Some(k) { b.insert(f.title.name(), k) } }
-        } }
         let out: Vec<arrtery.FileMatch> = []
         for f in files {
-            let known = book.with { mut b => b.lookup(f.title.name()) } ?? Known {}
+            let known = book.with { mut b => b.get_cloned(f.title.name()) } ?? found.get_cloned(f.title.key) ?? Known {}
             let h = f.held.clone()
             if h.name.ids.is_empty() { h.name.ids = known.ids.clone() }
             if h.name.year is .None { h.name.year = known.year }
             out.push(h)
         }
+        book.with { mut b => {
+            for f in files {
+                let k = found.get_view(f.title.key) ?? continue
+                if b.len() >= BOOK_LIMIT { b.clear() }
+                b.insert(f.title.name(), k.to_owned())
+            }
+        } }
         arrtery.FileMatches { files: out, there, more }
     }
 }
 
 /// One of our files as it is in a library there.
-struct Shelved { held: arrtery.FileMatch, title: Thing }
+priv struct Shelved { priv held: arrtery.FileMatch, priv title: Thing }
 /// So many in one portion. A list of episodes takes a good deal of making over there.
-const PORTION: u64 = 200
+priv const PORTION: u64 = 200
 /// "2:400": the second library that has films or shows, from its 400th file on.
-fn portion(config: arrtery.PartConfig, after: str) -> (Vec<Shelved>, Vec<arrtery.ServerFile>, str) needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn portion(config: arrtery.PartConfig, after: str) -> (Vec<Shelved>, Vec<arrtery.ServerFile>, str) needs { arrtery.Web } fails { arrtery.Problem } {
     let bits = after.split(":")
     let (at, start): (u64, u64) = if bits.len() == 2 { (std.num.parse_u64(bits[0]) ?? 0, std.num.parse_u64(bits[1]) ?? 0) } else { (0, 0) }
     let all = sections(config)?
@@ -98,25 +105,25 @@ fn portion(config: arrtery.PartConfig, after: str) -> (Vec<Shelved>, Vec<arrtery
     let next = start + got
     (files, there, if got > 0 && next < total { "$at:$next" } else if at + 1 < halls.len() { "${at + 1}:0" } else { "" })
 }
-fn files_of(m: std.json.DocNode) -> Vec<str> {
+priv fn files_of(m: std.json.DocNode) -> Vec<str> {
     let out: Vec<str> = []
     arrtery.each(m, "Media", { v => arrtery.each(v, "Part", { p => if arrtery.text(p, "file") != "" { out.push(arrtery.text(p, "file")) } }) })
     out
 }
 
-priv fn open_book() -> std.sync.Mutex<Map<str, Known>> { std.sync.Mutex.new(Map.new<str, Known>()) }
-priv fn close_book(move book: std.sync.Mutex<Map<str, Known>>) { let _ = std.sync.Mutex.into_inner(move book) }
+priv fn open_book() -> std.sync.Mutex<std.BTreeMap<str, Known>> { std.sync.Mutex.new(std.BTreeMap.new<str, Known>()) }
+priv fn close_book(move book: std.sync.Mutex<std.BTreeMap<str, Known>>) { let _ = std.sync.Mutex.into_inner(move book) }
 
 // ---- asking -------------------------------------------------------------------------------------------------------
 
-fn at(config: arrtery.PartConfig) -> str { arrtery.address(config.setting("address"), "/web") }
-fn trust(config: arrtery.PartConfig) -> arrtery.Trust {
+priv fn at(config: arrtery.PartConfig) -> str { arrtery.address(config.setting("address"), "/web") }
+priv fn trust(config: arrtery.PartConfig) -> arrtery.Trust {
     let print = config.setting("trust").trim()
     if print.is_empty() { .Own } else { .Key { print } }
 }
 
 /// `.None` when Plex does not know what was asked for.
-fn send(config: arrtery.PartConfig, method: str, path: str, more: Vec<arrtery.Pair>) -> Option<arrtery.WebResponse> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn send(config: arrtery.PartConfig, method: str, path: str, more: Vec<arrtery.Pair>) -> Option<arrtery.WebResponse> needs { arrtery.Web } fails { arrtery.Problem } {
     let all = headers(config, config.setting("token"))
     all.append_cloned(more)
     let a = arrtery.Web.send(arrtery.WebRequest { method: method.clone(), url: "${at(config)}$path", headers: all, most: 67_108_864, trust: trust(config), changes: method != "GET" }) catch {
@@ -130,16 +137,16 @@ fn send(config: arrtery.PartConfig, method: str, path: str, more: Vec<arrtery.Pa
 
 /// Trouble at an address where Plex may not be at all. It says who it is to anybody, without a token, and before an
 /// owner is told to sign in again they should know that they are at the wrong door.
-fn or_stranger(config: arrtery.PartConfig, s: arrtery.Problem) -> arrtery.Problem needs { arrtery.Web } {
+priv fn or_stranger(config: arrtery.PartConfig, s: arrtery.Problem) -> arrtery.Problem needs { arrtery.Web } {
     if s.cause != .Login && s.cause != .Unclear { return s.clone() }
     let a = arrtery.Web.send(arrtery.WebRequest { url: "${at(config)}/identity", headers: headers(config, ""), wait_ms: 10_000, trust: trust(config), changes: false }) catch { arrtery.Problem { .. } => return s.clone() }
     let doc = std.json.Doc.parse_bytes(a.body) catch { std.json.Bad { .. } => return not_plex() }
     if a.status == 200 && doc.root().get("MediaContainer") is .Some(c) && arrtery.text(c, "machineIdentifier") != "" { s.clone() } else { not_plex() }
 }
-fn not_plex() -> arrtery.Problem { problem(.Setup, "That is not Plex. Its port is usually 32400.") }
+priv fn not_plex() -> arrtery.Problem { problem(.Setup, "That is not Plex. Its port is usually 32400.") }
 
 /// Reads something. `f` gets the container that everything of theirs comes in.
-fn read<T>(config: arrtery.PartConfig, path: str, more: Vec<arrtery.Pair>, f: |std.json.DocNode| -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn read<T>(config: arrtery.PartConfig, path: str, more: Vec<arrtery.Pair>, f: std.json.DocNode -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Problem } {
     let .Some(a) = send(config, "GET", path, more)? else { return .None }
     let doc = document(a, "Plex")?
     let root = doc.root()
@@ -148,11 +155,11 @@ fn read<T>(config: arrtery.PartConfig, path: str, more: Vec<arrtery.Pair>, f: |s
 }
 
 /// A long list, page by page. The whole of it or a failure: they say how many there are.
-fn pages<T: std.Storable>(config: arrtery.PartConfig, path: str, f: |std.json.DocNode| -> Option<T> from { f }) -> Vec<T> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn pages<T: std.Storable>(config: arrtery.PartConfig, path: str, f: std.json.DocNode -> Option<T> from { f }) -> Vec<T> needs { arrtery.Web } fails { arrtery.Problem } {
     let out: Vec<T> = []
-    let start = 0u64
+    let start: u64 = 0
     loop {
-        let got = 0u64
+        let got: u64 = 0
         let total = read(config, path, page(start, 200), { c => {
             arrtery.each(c, "Metadata", { m => {
                 got += 1
@@ -167,9 +174,9 @@ fn pages<T: std.Storable>(config: arrtery.PartConfig, path: str, f: |std.json.Do
 }
 
 /// Facts about any number of things by their `ratingKey`. What Plex no longer knows is left out.
-fn look_up(config: arrtery.PartConfig, keys: Vec<str>) -> Map<str, Known> needs { arrtery.Web } fails { arrtery.Problem } {
-    let out: Map<str, Known> = Map.new()
-    let i = 0u64
+priv fn look_up(config: arrtery.PartConfig, keys: Vec<str>) -> std.BTreeMap<str, Known> needs { arrtery.Web } fails { arrtery.Problem } {
+    let out: std.BTreeMap<str, Known> = std.BTreeMap.new()
+    let i: u64 = 0
     while i < keys.len() {
         let some = keys.slice(i, std.num.min(i + 40, keys.len()))
         i += some.len()
@@ -185,15 +192,15 @@ fn look_up(config: arrtery.PartConfig, keys: Vec<str>) -> Map<str, Known> needs 
 // ---- who is watching ----------------------------------------------------------------------------------------------
 
 /// Something in the library. `key` changes when a library is made again and may then mean another film; `guid` does not.
-struct Thing { key: str, guid: str }
-fn Thing.name(t: Thing) -> str { "${t.guid} ${t.key}" }
+priv struct Thing { priv key: str, priv guid: str }
+priv fn Thing.name(t: Thing) -> str { "${t.guid} ${t.key}" }
 
 /// `title` is the film itself, or the show.
-struct Session { playback: arrtery.Playback, leaf: Thing, title: Thing }
-fn Session.things(s: Session) -> Vec<Thing> { [s.leaf.clone(), s.title.clone()] }
+priv struct Session { priv playback: arrtery.Playback, priv leaf: Thing, priv title: Thing }
+priv fn Session.things(s: Session) -> Vec<Thing> { [s.leaf.clone(), s.title.clone()] }
 
 /// Films and episodes. Music, photos and trailers are none of our business.
-fn read_session(config: arrtery.PartConfig, m: std.json.DocNode) -> Option<Session> {
+priv fn read_session(config: arrtery.PartConfig, m: std.json.DocNode) -> Option<Session> {
     let episode = arrtery.text(m, "type") == "episode"
     if !episode && arrtery.text(m, "type") != "movie" { return .None }
     let part = first_part(m)
@@ -204,7 +211,7 @@ fn read_session(config: arrtery.PartConfig, m: std.json.DocNode) -> Option<Sessi
     let id = arrtery.text(m, "sessionKey")
     let away = false
     let (player, address) = ("", "")
-    let kbps = 0u64
+    let kbps: u64 = 0
     if m.get("Player") is .Some(p) {
         player = player_name(arrtery.text(p, "title"), arrtery.text(p, "product"))
         away = p.get("local") is .Some(_) && !arrtery.yes(p, "local")
@@ -224,16 +231,16 @@ fn read_session(config: arrtery.PartConfig, m: std.json.DocNode) -> Option<Sessi
 }
 
 /// The owner is always account 1 on their own server, here and in the history.
-fn person(m: std.json.DocNode) -> arrtery.Person {
+priv fn person(m: std.json.DocNode) -> arrtery.Person {
     let .Some(u) = m.get("User") else { return arrtery.Person { id: "", name: SOMEBODY } }
     let name = arrtery.text(u, "title")
     arrtery.Person { id: arrtery.text(u, "id"), name: if name.is_empty() { SOMEBODY } else { name }, own: arrtery.text(u, "id") == OWNER }
 }
-const SOMEBODY: str = "Somebody"
-const OWNER: str = "1"
+priv const SOMEBODY: str = "Somebody"
+priv const OWNER: str = "1"
 
 /// What a session and a line of the history have in common.
-fn showing(m: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.PlayedItem {
+priv fn showing(m: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.PlayedItem {
     let key = arrtery.text(m, "ratingKey")
     if arrtery.text(m, "type") != "episode" {
         return arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: arrtery.text(m, "title"), year: year(m), ids: ids(m) }, place, key }
@@ -245,7 +252,7 @@ fn showing(m: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.Pl
     }
 }
 
-fn first_part(m: std.json.DocNode) -> str {
+priv fn first_part(m: std.json.DocNode) -> str {
     let files = arrtery.gather(m, "Media", { v => {
         let own = arrtery.gather(v, "Part", { p => if arrtery.text(p, "file").is_empty() { .None } else { .Some(arrtery.text(p, "file")) } })
         if own.is_empty() { .None } else { .Some(own[0].clone()) }
@@ -253,15 +260,15 @@ fn first_part(m: std.json.DocNode) -> str {
     if files.is_empty() { "" } else { files[0].clone() }
 }
 
-fn player_name(title: str, product: str) -> str {
+priv fn player_name(title: str, product: str) -> str {
     if title.is_empty() || product.is_empty() || title == product { return if title.is_empty() { product.clone() } else { title.clone() } }
     "$title ($product)"
 }
 
 /// How it gets to the screen.
-struct Tone { video: arrtery.Delivery = .Direct, sound: arrtery.Delivery = .Direct, captions: str = "", burned: bool = false, from: str = "", to: str = "", sound_from: str = "", sound_to: str = "" }
+priv struct Tone { priv video: arrtery.Delivery = .Direct, priv sound: arrtery.Delivery = .Direct, priv captions: str = "", priv burned: bool = false, priv from: str = "", priv to: str = "", priv sound_from: str = "", priv sound_to: str = "" }
 
-fn tone(m: std.json.DocNode) -> Tone {
+priv fn tone(m: std.json.DocNode) -> Tone {
     let t = Tone {}
     let turned = false
     let (video, sound) = ("", "")
@@ -288,13 +295,16 @@ fn tone(m: std.json.DocNode) -> Tone {
         t.sound_to = arrtery.text(x, "audioCodec")
     }
     // Without any of this it goes out as it is on disk, whatever the streams say of themselves.
-    if turned { t.video = delivery(video); t.sound = delivery(sound) }
+    if turned {
+        t.video = delivery(video)
+        t.sound = delivery(sound)
+    }
     t
 }
-fn delivery(how: str) -> arrtery.Delivery { match how { "transcode" | "burn" => .Converted, "copy" => .Remuxed, _ => .Direct } }
+priv fn delivery(how: str) -> arrtery.Delivery { match how { "transcode" | "burn" => .Converted, "copy" => .Remuxed, _ => .Direct } }
 
 /// Plex does not say why. This is what can be seen from outside, and no more than that.
-fn why(t: Tone) -> str {
+priv fn why(t: Tone) -> str {
     let all: Vec<str> = []
     if t.video == .Converted {
         all.push(if t.burned { "burning in subtitles" }
@@ -307,7 +317,7 @@ fn why(t: Tone) -> str {
     if all.is_empty() && (t.video == .Remuxed || t.sound == .Remuxed) { return "unsupported container" }
     std.text.join(all, ", ")
 }
-fn codec(c: str) -> str {
+priv fn codec(c: str) -> str {
     match c {
         "h264" => "H.264", "hevc" | "h265" => "HEVC", "av1" => "AV1", "vc1" => "VC-1", "mpeg2video" => "MPEG-2", "mpeg4" => "MPEG-4", "vp9" => "VP9"
         "aac" => "AAC", "ac3" => "Dolby Digital", "eac3" => "Dolby Digital Plus", "truehd" => "Dolby TrueHD", "dca" | "dts" => "DTS", "flac" => "FLAC", "opus" => "Opus", "mp3" => "MP3", "pcm" => "PCM"
@@ -318,7 +328,7 @@ fn codec(c: str) -> str {
 // ---- what was watched before --------------------------------------------------------------------------------------
 
 /// Plex writes a play down when it was nearly finished, and says who by a number.
-fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> needs { arrtery.Web } fails { arrtery.Problem } {
     let names = accounts(config)?
     // The documentation has it as `viewedAt>=…`: the name of the question ends in ">".
     let ask: Vec<arrtery.Pair> = if since == 0 { [] } else { [arrtery.Pair { key: "viewedAt>", value: "$since" }] }
@@ -329,7 +339,7 @@ fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> need
         if at < since || !(kind is "movie" | "episode") { return .None }
         let who = arrtery.text(m, "accountID")
         let key = arrtery.last_of(arrtery.text(m, "historyKey"))
-        let past = arrtery.PastPlay { key: if key.is_empty() { "$who $at" } else { key }, who: arrtery.Person { name: names.lookup(who) ?? SOMEBODY, own: who == OWNER, id: who }, showing: showing(m, .None), at }
+        let past = arrtery.PastPlay { key: if key.is_empty() { "$who $at" } else { key }, who: arrtery.Person { name: names.get_cloned(who) ?? SOMEBODY, own: who == OWNER, id: who }, showing: showing(m, .None), at }
         .Some((past, if kind == "movie" { arrtery.text(m, "ratingKey") } else { arrtery.last_of(arrtery.text(m, "grandparentKey")) }))
     } })?
     // Once a file is gone Plex has no key for it any more, and a name is all that is left.
@@ -339,7 +349,10 @@ fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> need
     let out: Vec<arrtery.PastPlay> = []
     for l in lines {
         let p = l.0.clone()
-        if found.lookup(l.1) is .Some(k) { p.showing.name.ids = k.ids; p.showing.name.year = k.year }
+        if found.get_cloned(l.1) is .Some(k) {
+            p.showing.name.ids = k.ids
+            p.showing.name.year = k.year
+        }
         out.push(p)
     }
     out.sort_by({ (a: arrtery.PastPlay, b: arrtery.PastPlay) -> std.Ordering => a.at.cmp(b.at) })
@@ -347,17 +360,17 @@ fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> need
 }
 
 /// A server without this still has a history worth having.
-fn accounts(config: arrtery.PartConfig) -> Map<str, str> needs { arrtery.Web } fails { arrtery.Problem } {
-    let names: Map<str, str> = Map.new()
+priv fn accounts(config: arrtery.PartConfig) -> std.BTreeMap<str, str> needs { arrtery.Web } fails { arrtery.Problem } {
+    let names: std.BTreeMap<str, str> = std.BTreeMap.new()
     let _ = read(config, "/accounts", [], { c => arrtery.each(c, "Account", { a => if arrtery.text(a, "name") != "" { names.insert(arrtery.text(a, "id"), arrtery.text(a, "name")) } }) })?
     names
 }
 
 // ---- new files ------------------------------------------------------------------------------------------------------
 
-struct Section { id: str, films: bool, folder: str }
+priv struct Section { priv id: str, priv films: bool, priv folder: str }
 
-fn sections(config: arrtery.PartConfig) -> Vec<Section> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn sections(config: arrtery.PartConfig) -> Vec<Section> needs { arrtery.Web } fails { arrtery.Problem } {
     let out: Vec<Section> = []
     read(config, "/library/sections/all", [], { c => arrtery.each(c, "Directory", { d => {
         let kind = arrtery.text(d, "type")
@@ -369,7 +382,7 @@ fn sections(config: arrtery.PartConfig) -> Vec<Section> needs { arrtery.Web } fa
 }
 
 /// Of all libraries that look into this place, the one that looks closest.
-fn section_of(all: Vec<Section>, path: str) -> Option<Section> {
+priv fn section_of(all: Vec<Section>, path: str) -> Option<Section> {
     let best: Option<Section> = .None
     for s in all {
         if !arrtery.below(s.folder, path) { continue }
@@ -380,7 +393,7 @@ fn section_of(all: Vec<Section>, path: str) -> Option<Section> {
 }
 /// The one folder worth looking into: that of the film or the show. A season's folder may have gone with its last
 /// episode, and then only the show's knows.
-fn folder_of(path: str, library: str) -> str {
+priv fn folder_of(path: str, library: str) -> str {
     let own = arrtery.above(path)
     let show = if arrtery.is_season(own) { arrtery.above(own) } else { own.clone() }
     for f in [show, own] { if arrtery.below(library, f) { return f.clone() } }
@@ -389,14 +402,20 @@ fn folder_of(path: str, library: str) -> str {
     path.clone()
 }
 
-fn look_again(config: arrtery.PartConfig, places: Vec<arrtery.Place>) needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn look_again(config: arrtery.PartConfig, places: Vec<arrtery.Place>) needs { arrtery.Web } fails { arrtery.Problem } {
     if places.is_empty() { return }
     let all = sections(config)?
     let trouble: Option<arrtery.Problem> = .None
     let asked: Vec<str> = []
     for p in places {
-        let .Some(path) = config.theirs(p) else { trouble = .Some(problem(.Setup, "A folder's name in Plex is unknown")); continue }
-        let .Some(s) = section_of(all, path) else { trouble = .Some(problem(.Setup, "No Plex library has ${arrtery.above(path)}. Add it in Plex, or enter its name there.")); continue }
+        let .Some(path) = config.theirs(p) else {
+            trouble = .Some(problem(.Setup, "A folder's name in Plex is unknown"))
+            continue
+        }
+        let .Some(s) = section_of(all, path) else {
+            trouble = .Some(problem(.Setup, "No Plex library has ${arrtery.above(path)}. Add it in Plex, or enter its name there."))
+            continue
+        }
         let there = "/library/sections/${s.id}/refresh${arrtery.query([arrtery.Pair { key: "path", value: folder_of(path, s.folder) }])}"
         if asked.contains(there) { continue }
         // What went wrong with one place must not keep the others waiting.
@@ -407,7 +426,7 @@ fn look_again(config: arrtery.PartConfig, places: Vec<arrtery.Place>) needs { ar
 }
 
 /// Looks where a new or changed file must be, then under its title. Never through the whole library.
-fn is_there(config: arrtery.PartConfig, place: arrtery.Place) -> bool needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn is_there(config: arrtery.PartConfig, place: arrtery.Place) -> bool needs { arrtery.Web } fails { arrtery.Problem } {
     let path = config.theirs(place) ?? fail problem(.Setup, "A folder's name in Plex is unknown")
     let s = section_of(sections(config)?, path) ?? return false
     let all = "/library/sections/${s.id}/all"
@@ -422,7 +441,7 @@ fn is_there(config: arrtery.PartConfig, place: arrtery.Place) -> bool needs { ar
     }
     holds(config, "$all${arrtery.query(by_name)}", path)?
 }
-fn holds(config: arrtery.PartConfig, question: str, path: str) -> bool needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn holds(config: arrtery.PartConfig, question: str, path: str) -> bool needs { arrtery.Web } fails { arrtery.Problem } {
     let found = false
     let _ = read(config, question, page(0, 100), { c => arrtery.each(c, "Metadata", { m => arrtery.each(m, "Media", { v => arrtery.each(v, "Part", { p => found = found || arrtery.text(p, "file") == path }) }) }) })?
     found

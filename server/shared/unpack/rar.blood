@@ -4,51 +4,51 @@
 namespace unpack
 
 /// One header, and what lies behind it.
-struct Head { kind: u64, flags: u64, body: Header, extra: Header, data: u64, packed: u64 }
+priv struct Head { priv kind: u64, priv flags: u64, priv body: Header, priv extra: Header, priv data: u64, priv packed: u64 }
 /// Where in the set we are.
-@derive(Copy) struct Spot { volume: u64, at: u64, more: bool }
+@derive(Copy) pub struct Spot { pub volume: u64, pub at: u64, pub more: bool }
 
-struct Rar {
-    files: Vec<File>
-    ring: Ring
-    five: bool = false
-    solid: bool = false
-    locked: bool = false              // the headers as well
-    key: Vec<u8> = []                 // RAR 5: the one for the headers of this volume
-    spot: Spot = Spot { volume: 0, at: 0, more: false }
-    size: u64 = 0                     // of the volume
-    ahead: std.bytes.Bytes = std.bytes.Bytes.new()   // a little of it, from `from` on
-    from: u64 = 0
-    name: Vec<u8> = []                // the file at hand,
-    sum: Option<u32> = .None          // and its checksums, which stand where it ends
-    blake: Vec<u8> = []
-    hidden: bool = false
+pub struct Rar {
+    pub files: Vec<File>
+    pub ring: Ring
+    pub five: bool = false
+    pub solid: bool = false
+    pub locked: bool = false              // the headers as well
+    pub key: Vec<u8> = []                 // RAR 5: the one for the headers of this volume
+    pub spot: Spot = Spot { volume: 0, at: 0, more: false }
+    pub size: u64 = 0                     // of the volume
+    pub ahead: std.bytes.Bytes = std.bytes.Bytes.new()   // a little of it, from `from` on
+    pub from: u64 = 0
+    pub name: Vec<u8> = []                // the file at hand,
+    pub sum: Option<u32> = .None          // and its checksums, which stand where it ends
+    pub blake: Vec<u8> = []
+    pub hidden: bool = false
 }
-struct Lock { salt: Vec<u8>, rounds: u64 = 0, first: Vec<u8> = [], check: Vec<u8> = [] }
-struct Entry {
-    name: str
-    raw: Vec<u8>
-    size: Option<u64>
-    sum: Option<u32> = .None
-    blake: Vec<u8> = []
-    has_blake: bool = false
-    folder: bool = false
-    why: str = ""
-    version: u64                      // of the way it is packed: 29 and 50 are known here
-    method: u64                       // 0: it lies there as it is
-    window: u64
-    solid: bool                       // it may copy from what was unpacked before it
-    lock: Option<Lock> = .None
-    piece: Piece
-    before: bool                      // this is not the beginning of it,
-    after: bool                       // or not the end
+priv struct Lock { priv salt: Vec<u8>, priv rounds: u64 = 0, priv first: Vec<u8> = [], priv check: Vec<u8> = [] }
+priv struct Entry {
+    priv name: str
+    priv raw: Vec<u8>
+    priv size: Option<u64>
+    priv sum: Option<u32> = .None
+    priv blake: Vec<u8> = []
+    priv has_blake: bool = false
+    priv folder: bool = false
+    priv why: str = ""
+    priv version: u64                      // of the way it is packed: 29 and 50 are known here
+    priv method: u64                       // 0: it lies there as it is
+    priv window: u64
+    priv solid: bool                       // it may copy from what was unpacked before it
+    priv lock: Option<Lock> = .None
+    priv piece: Piece
+    priv before: bool                      // this is not the beginning of it,
+    priv after: bool                       // or not the end
 }
 
-fn Rar.new(files: Vec<File>, ring: Ring) -> Rar { Rar { files: files.clone(), ring: ring.clone() } }
-fn Rar.here(r: Rar) -> str { r.files[least(r.spot.volume, r.files.len() - 1)].name.clone() }
+pub fn Rar.new(files: Vec<File>, ring: Ring) -> Rar { Rar { files: files.clone(), ring: ring.clone() } }
+pub fn Rar.here(r: Rar) -> str { r.files[least(r.spot.volume, r.files.len() - 1)].name.clone() }
 
 /// Up to `n` bytes of the volume.
-fn Rar.read(mut r: Rar, at: u64, n: u64) -> Vec<u8> needs { Folder } fails { Trouble } {
+pub fn Rar.read(mut r: Rar, at: u64, n: u64) -> Vec<u8> needs { Folder } fails { Trouble } {
     if at < r.from || at + n > r.from + r.ahead.len() {
         r.ahead.clear()
         r.from = at
@@ -58,7 +58,7 @@ fn Rar.read(mut r: Rar, at: u64, n: u64) -> Vec<u8> needs { Folder } fails { Tro
     between(r.ahead.view_of(), at - r.from, at - r.from + n).to_vec()
 }
 /// Opens the volume that `spot` names, and reads what stands in front of all others.
-fn Rar.open(mut r: Rar) -> () needs { Folder } fails { Trouble } {
+pub fn Rar.open(mut r: Rar) -> () needs { digest.C, Folder } fails { Trouble } {
     let v = r.spot.volume
     if v >= r.files.len() {
         fail Trouble { what: .Missing, said: "A volume is missing", file: following(r.files) }
@@ -75,7 +75,7 @@ fn Rar.open(mut r: Rar) -> () needs { Folder } fails { Trouble } {
     r.spot.at = if five { 8 } else { 7 }
     // The first header says what holds for all of them. In front of it may be another that locks it.
     loop {
-        let Some(h) = r.head()? else { fail damaged("Truncated", r.here()) }
+        let .Some(h) = r.head()? else { fail damaged("Truncated", r.here()) }
         let body = h.body.clone()
         if r.five && h.kind == 4 {
             let _ = body.vint()
@@ -98,18 +98,18 @@ fn Rar.open(mut r: Rar) -> () needs { Folder } fails { Trouble } {
         fail r.broken()
     }
 }
-fn Rar.broken(r: Rar) -> Trouble { damaged("Invalid header", r.here()) }
+pub fn Rar.broken(r: Rar) -> Trouble { damaged("Invalid header", r.here()) }
 /// The name of the volume behind the last one there is, or "" when names say nothing.
-fn following(files: Vec<File>) -> str {
+priv fn following(files: Vec<File>) -> str {
     let last = files[files.len() - 1].name
-    let Some(p) = place_of(lower(last)) else { return "" }
+    let .Some(p) = place_of(lower(last)) else { return "" }
     let next = called(last, p.number + 1)
     // "name.rar" is followed by "name.r00".
     if next == last && lower(last).ends_with(".rar") { "${without_end(last, 4)}.r00" } else { next }
 }
 
 /// The next header of this volume, and none behind the last. `spot` goes to what is behind it and all that belongs to it.
-fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
+pub fn Rar.head(mut r: Rar) -> Option<Head> needs { digest.C, Folder } fails { Trouble } {
     if r.spot.at + 7 > r.size { return .None }
     let (at, chain, front) = (r.spot.at, Option<Chain>.None, 0u64)
     let b = r.read(at, 48)?
@@ -122,8 +122,9 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
     some.truncate(some.len() / 16 * 16)
     if !r.locked { some = b.clone() }
     if chain is .Some(c) {
-        let on = c
-        on.open(mut some)
+        let on = c.clone()
+        defer wipe_chain(mut on)
+        open_chain(mut on, mut some)?
     }
     let h = Header.of(some)
     let sum = h.num(if r.five { 4 } else { 2 })
@@ -137,8 +138,9 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
     let all = r.read(at, whole)?
     if chain is .Some(c) {
         all = between(all, front, all.len()).to_vec()
-        let on = c
-        on.open(mut all)
+        let on = c.clone()
+        defer wipe_chain(mut on)
+        open_chain(mut on, mut all)?
     }
     all.truncate(size)
     let right = if r.five { crc(0, all.view_of()[4..]) == sum.to_u32() } else { crc(0, all.view_of()[2..]).to_u64() & 0xFFFF == sum }
@@ -172,17 +174,18 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
     if r.locked { r.ring.fits = true }
     .Some(out)
 }
-const WRONG: str = "wrong"
+priv const WRONG: str = "wrong"
 /// What a header that makes no sense means: with a password nothing vouches for yet, that it is the wrong one.
-fn Rar.damage(r: Rar, locked: bool) -> Trouble { if locked && !r.ring.fits { Trouble { what: .Locked, said: WRONG } } else { r.broken() } }
-fn Rar.chain(mut r: Rar, front: [u8]) -> Chain needs { Folder } fails { Trouble } {
-    if r.five { return Chain.new(r.key, front) }
+priv fn Rar.damage(r: Rar, locked: bool) -> Trouble { if locked && !r.ring.fits { Trouble { what: .Locked, said: WRONG } } else { r.broken() } }
+pub fn Rar.chain(mut r: Rar, front: [u8]) -> Chain needs { digest.C, Folder } fails { Trouble } {
+    if r.five { return new_chain(r.key, front) }
     let s = r.ring.secret(.Rar4, front)?
-    Chain.new(s.key, s.first)
+    defer s.wipe()
+    new_chain(s.key, s.first)
 }
 
 /// The next header of a file or a folder, in whichever volume it is.
-fn Rar.entry(mut r: Rar) -> Option<Entry> needs { Folder } fails { Trouble } {
+pub fn Rar.entry(mut r: Rar) -> Option<Entry> needs { digest.C, Folder } fails { Trouble } {
     loop {
         if r.spot.at == 0 { r.open()? }
         let h = r.head()?
@@ -209,15 +212,15 @@ fn Rar.entry(mut r: Rar) -> Option<Entry> needs { Folder } fails { Trouble } {
     }
 }
 /// The same file in the next volume.
-fn Rar.goes_on(mut r: Rar) -> Option<Piece> needs { Folder } fails { Trouble } {
+pub fn Rar.goes_on(mut r: Rar) -> Option<Piece> needs { digest.C, Folder } fails { Trouble } {
     if !r.spot.more { return .None }
     let name = r.name.clone()
-    let Some(e) = r.entry()? else { fail damaged("Truncated", r.here()) }
+    let .Some(e) = r.entry()? else { fail damaged("Truncated", r.here()) }
     if !e.before || e.raw != name { fail damaged("Volumes do not fit together", r.here()) }
     .Some(e.piece)
 }
 
-fn Rar.entry5(r: Rar, move h: Head) -> Entry fails { Trouble } {
+priv fn Rar.entry5(r: Rar, move h: Head) -> Entry fails { Trouble } {
     let b = h.body
     let (flags, size, about) = (b.vint(), b.vint(), b.vint())
     if flags & 2 != 0 { b.skip(4) }
@@ -229,7 +232,7 @@ fn Rar.entry5(r: Rar, move h: Head) -> Entry fails { Trouble } {
     let (split, method) = (h.flags & 0x10 != 0, packed_as >> 7 & 7)
     let newer = packed_as & 0x3F
     // The newest way has larger windows with steps in between, and may be unpacked like the one before it all the same.
-    let window = if newer == 0 { 0x2_0000u64 << (packed_as >> 10 & 15) } else { (0x2_0000u64 << (packed_as >> 10 & 31)) / 32 * (32 + (packed_as >> 15 & 31)) }
+    let window = if newer == 0 { 0x2_0000 << (packed_as >> 10 & 15) } else { (0x2_0000 << (packed_as >> 10 & 31)) / 32 * (32 + (packed_as >> 15 & 31)) }
     let e = Entry {
         name: std.text.from_utf8_lossy(raw), raw, size: if flags & 8 != 0 { .None } else { .Some(size) }, sum: if split { .None } else { sum }
         folder: flags & 1 != 0, version: if newer == 0 || (newer == 1 && packed_as >> 20 & 1 != 0) { 50 } else { 50 + newer }, method, window, solid: packed_as & 0x40 != 0
@@ -264,7 +267,7 @@ fn Rar.entry5(r: Rar, move h: Head) -> Entry fails { Trouble } {
     }
     e
 }
-fn Rar.entry4(r: Rar, move h: Head) -> Entry fails { Trouble } {
+priv fn Rar.entry4(r: Rar, move h: Head) -> Entry fails { Trouble } {
     let (b, f) = (h.body, h.flags)
     let size = b.num(4)
     let system = b.num(1)
@@ -291,7 +294,7 @@ fn Rar.entry4(r: Rar, move h: Head) -> Entry fails { Trouble } {
 }
 /// A name as RAR 4 writes it when it has more than plain letters: those of an old PC, a nought, and then what is different
 /// in two bytes each, packed.
-fn of_rar4(b: [u8]) -> str {
+priv fn of_rar4(b: [u8]) -> str {
     let end = b.find_byte(0, b.len, 0)
     if end == b.len { return std.text.from_utf8_lossy(b) }
     let out: Vec<u16> = []
@@ -321,7 +324,7 @@ fn of_rar4(b: [u8]) -> str {
             _ => {
                 let n = byte_at(b, at)
                 at += 1
-                let (add, top) = (0u64, 0u64)
+                let (add, top): (u64, u64) = (0, 0)
                 if n & 0x80 != 0 {
                     add = byte_at(b, at)
                     top = high
@@ -334,12 +337,12 @@ fn of_rar4(b: [u8]) -> str {
             }
         }
     }
-    of_wide(out)
+    std.utf16.utf16_to_utf8_lossy(out)
 }
 
 /// The how manieth volume it is, when only the file itself can say so.
-const UNKNOWN: u64 = 1_000_000_000
-fn number_of(f: File) -> u64 needs { Folder } fails { Trouble } {
+priv const UNKNOWN: u64 = 1_000_000_000
+priv fn number_of(f: File) -> u64 needs { digest.C, Folder } fails { Trouble } {
     let r = Rar.new([f.clone()], Ring.new([], .None))
     let size = Folder.size(f)?
     r.size = size
@@ -349,7 +352,7 @@ fn number_of(f: File) -> u64 needs { Folder } fails { Trouble } {
         if x.what is .Disk | .Stopped { fail x }
         .None
     } }
-    let Some(h) = first else { return UNKNOWN }
+    let .Some(h) = first else { return UNKNOWN }
     if r.five {
         let b = h.body.clone()
         if h.kind != 1 { return UNKNOWN }
@@ -362,17 +365,18 @@ fn number_of(f: File) -> u64 needs { Folder } fails { Trouble } {
     for i in 0..n - least(n, 7) {
         let (flags, k) = (le(end, i + 3, 2), le(end, i + 5, 2))
         if end[i + 2] != 0x7B || i + k > n || k < 7 || crc(0, end.view_of()[i + 2..i + k]).to_u64() & 0xFFFF != le(end, i, 2) || flags & 8 == 0 { continue }
-        return le(end, i + 7 + (if flags & 2 != 0 { 4u64 } else { 0u64 }), 2)
+        return le(end, i + 7 + (if flags & 2 != 0 { 4 } else { 0 }), 2)
     }
     UNKNOWN
 }
 
 /// What was unpacked is kept from one file to the next where files were packed as one.
-struct Loaf { window: Window, five: Five, four: Four }
+priv struct Loaf { priv window: Window, priv five: Five, priv four: Four }
 
-fn unrar(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } fails { Trouble } {
+priv fn unrar(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { digest.C, Folder } fails { Trouble } {
     let files = w.jobs[j].files.clone()
     let f = Feed.new(files)
+    defer f.wipe_keys()
     // The first header shows whether a password fits, where headers are locked at all.
     let first: Option<Entry> = .None
     loop {
@@ -400,15 +404,15 @@ fn unrar(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
     }
     if f.volumes is .Some(r) { ring = r.ring.clone() }
 }
-fn Feed.entry(mut f: Feed) -> Option<Entry> needs { Folder } fails { Trouble } {
-    let Some(r) = std.mem.take(mut f.volumes) else { return .None }
+pub fn Feed.entry(mut f: Feed) -> Option<Entry> needs { digest.C, Folder } fails { Trouble } {
+    let .Some(r) = std.mem.take(mut f.volumes) else { return .None }
     let on = r
     let e = on.entry()?
     f.volumes = .Some(on)
     e
 }
-fn Feed.ring(f: Feed) -> Ring { if f.volumes is .Some(r) { r.ring.clone() } else { Ring.new([], .None) } }
-fn Feed.set_ring(mut f: Feed, ring: Ring) -> () {
+pub fn Feed.ring(f: Feed) -> Ring { if f.volumes is .Some(r) { r.ring.clone() } else { Ring.new([], .None) } }
+pub fn Feed.set_ring(mut f: Feed, ring: Ring) -> () {
     if std.mem.take(mut f.volumes) is .Some(r) {
         let on = r
         on.ring = ring.clone()
@@ -416,7 +420,7 @@ fn Feed.set_ring(mut f: Feed, ring: Ring) -> () {
     }
 }
 
-fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { Trouble } {
+priv fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: Work, j: u64, t: Terms) -> () needs { digest.C, Folder } fails { Trouble } {
     let packed = e.method != 0
     let solid = if f.volumes is .Some(r) { r.solid } else { false }
     // Something that is here already is gone through once more only where what comes next may copy from it.
@@ -460,12 +464,12 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
     }
 }
 /// Back to a volume that was opened before.
-fn Rar.turn_to(mut r: Rar, spot: Spot) -> () needs { Folder } fails { Trouble } {
+priv fn Rar.turn_to(mut r: Rar, spot: Spot) -> () needs { digest.C, Folder } fails { Trouble } {
     r.spot = Spot { at: 0, ..spot }
     r.open()?
     r.spot = spot
 }
-fn unrar_so(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut d: Drain, mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } {
+priv fn unrar_so(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut d: Drain, mut w: Work, t: Terms) -> () needs { digest.C, Folder } fails { Trouble } {
     let half = w.jobs[d.job].half
     let from = if half is .Some(h) && e.method == 0 && to.wanted { h.at } else { 0 }
     let ring = f.ring()
@@ -474,7 +478,8 @@ fn unrar_so(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut d: Dr
         let five = e.version >= 50
         let secret = if !five { ring.secret(.Rar4, k.salt)? } else if k.check.is_empty() { ring.secret(.Rar5 { rounds: k.rounds }, k.salt)? } else { ring.checked(.Rar5 { rounds: k.rounds }, k.salt, k.check)? }
         f.set_ring(ring)
-        f.chain = .Some(Chain.new(secret.key, if five { k.first } else { secret.first }))
+        defer secret.wipe()
+        f.chain = .Some(new_chain(secret.key, if five { k.first } else { secret.first }))
         // Whether a checksum was made secret is said in each volume, and differs between them.
         f.tag = secret.tag.clone()
         if from == 0 && e.method == 0 && !ring.fits {
@@ -507,7 +512,7 @@ fn unrar_so(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut d: Dr
         let uses = if solid { std.u64.MAX } else { e.size ?? std.u64.MAX }
         loaf = .Some(Loaf { window: Window.new(std.num.max(e.window, 0x40_0000), uses, t.memory)?, five: Five.new(), four: Four.new() })
     }
-    let Some(l) = std.mem.take(mut loaf) else { return }
+    let .Some(l) = std.mem.take(mut loaf) else { return }
     let on = l
     if e.window > on.window.size && e.solid { fail damaged("Damaged data", f.name()) }
     if e.version == 50 { unrar5(mut f, mut on.five, mut on.window, mut d, mut w, solid)? } else { unrar4(mut f, mut on.four, mut on.window, mut d, mut w, e.solid, solid, t.memory)? }
@@ -515,7 +520,7 @@ fn unrar_so(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut d: Dr
     f.last_word(mut d, mut w)?
 }
 /// Goes to where the file ends, and holds what came out against what is said there.
-fn Feed.last_word(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+pub fn Feed.last_word(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { digest.C, Folder } fails { Trouble } {
     while f.another()? {}
     if f.volumes is .Some(r) {
         let tag: Vec<u8> = if r.hidden { f.tag.clone() } else { [] }

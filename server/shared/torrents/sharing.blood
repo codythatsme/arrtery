@@ -4,13 +4,13 @@ namespace torrents
 
 /// What a site wants before somebody stops. Ratios are in thousandths, so that nobody has to compare fractions.
 @derive(Copy, Eq, Show) pub struct Owed {
-    ratio: Option<u64> = .None            // how much to give back of what was taken
-    seconds: Option<u64> = .None          // how long to share
-    both: bool = false                    // one of the two is enough, unless this
+    pub ratio: Option<u64> = .None            // how much to give back of what was taken
+    pub seconds: Option<u64> = .None          // how long to share
+    pub both: bool = false                    // one of the two is enough, unless this
 }
-const RATIO: str = "share_ratio"
-const SECONDS: str = "share_seconds"
-const BOTH: str = "share_both"
+priv const RATIO: str = "share_ratio"
+priv const SECONDS: str = "share_seconds"
+priv const BOTH: str = "share_both"
 
 /// How a source tells a downloader: `Payload.extras`, which nobody reads in between.
 pub fn Owed.extras(o: Owed) -> Vec<arrtery.Pair> {
@@ -23,7 +23,7 @@ pub fn Owed.extras(o: Owed) -> Vec<arrtery.Pair> {
 pub fn Owed.read(extras: Vec<arrtery.Pair>) -> Owed {
     Owed { ratio: thousandths(said(extras, RATIO)), seconds: whole(said(extras, SECONDS)), both: said(extras, BOTH) == "true" }
 }
-fn said(all: Vec<arrtery.Pair>, key: str) -> str { if all.find({ p => p.key == key }) is .Some(p) { p.value.clone() } else { "" } }
+priv fn said(all: Vec<arrtery.Pair>, key: str) -> str { if all.find({ p => p.key == key }) is .Some(p) { p.value.clone() } else { "" } }
 /// "1.5" as 1500. Nothing for nothing, and for nought, which asks for nothing.
 pub fn thousandths(said: str) -> Option<u64> {
     let n = std.num.parse_f64(said.trim()) ?? return .None
@@ -33,7 +33,7 @@ pub fn thousandths(said: str) -> Option<u64> {
 /// 1500 as "1.500".
 pub fn said_ratio(r: u64) -> str {
     let rest = "${r % 1_000}"
-    "${r / 1_000}.${"0".repeat(3 - std.num.min(rest.len(), 3))}$rest"
+    "${r / 1_000}.${"0".repeat(std.u64.saturating_sub(3, rest.len()))}$rest"
 }
 pub fn whole(said: str) -> Option<u64> {
     let n = std.num.parse_f64(said.trim()) ?? return .None
@@ -42,13 +42,13 @@ pub fn whole(said: str) -> Option<u64> {
 
 /// When sharing is over. `.None`: that is no reason to stop.
 @derive(Copy, Eq, Show) pub struct Until {
-    ratio: Option<u64> = .None
-    seconds: Option<u64> = .None
-    both: bool = false
-    theirs: bool = false                  // the program's own limits hold, and the two above are not told
+    pub ratio: Option<u64> = .None
+    pub seconds: Option<u64> = .None
+    pub both: bool = false
+    pub theirs: bool = false                  // the program's own limits hold, and the two above are not told
 }
 
-const DAY: u64 = 86_400
+priv const DAY: u64 = 86_400
 
 /// How long to seed. `client` is a name such as "Transmission".
 pub fn setting(client: str) -> arrtery.Setting {
@@ -64,7 +64,7 @@ pub fn until(choice: str, owed: Owed) -> Until {
     // A limit that the site said nothing of must not end what it asks for.
     Until { ratio: larger(own.ratio, owed.ratio), seconds: if owed.both { owed.seconds } else { larger(own.seconds, owed.seconds) }, both: owed.both && owed.ratio is .Some(_) && owed.seconds is .Some(_) }
 }
-fn larger(own: Option<u64>, owed: Option<u64>) -> Option<u64> { if owed is .Some(o) { .Some(std.num.max(o, own ?? 0)) } else { .None } }
+priv fn larger(own: Option<u64>, owed: Option<u64>) -> Option<u64> { if owed is .Some(o) { .Some(std.num.max(o, own ?? 0)) } else { .None } }
 
 /// Whether enough was given back.
 pub fn Until.is_over(u: Until, ratio: u64, seconds: u64) -> bool {

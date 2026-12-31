@@ -5,27 +5,27 @@ namespace core
 @derive(Copy, Eq, Show) pub enum Answer { Asked, Approved, Declined }
 
 pub struct Request {
-    id: RequestId
-    title: TitleId
-    who: RequesterId
-    of: Of
-    answer: Answer = .Asked
-    at: u64                       // when it was asked
-    key: str = ""                 // the request source's own, so that the same watchlist item is one Request
-    early: bool = false           // look for it at once, though it is not out yet
-    back: bool = true             // it brings back what the owner had let go of. A list alone does not
+    pub id: RequestId
+    pub title: TitleId
+    pub who: RequesterId
+    pub of: Of
+    pub answer: Answer = .Asked
+    pub at: u64                       // when it was asked
+    pub key: str = ""                 // the request source's own, so that the same watchlist item is one Request
+    pub early: bool = false           // look for it at once, though it is not out yet
+    pub back: bool = true             // it brings back what the owner had let go of. A list alone does not
 }
 
 /// Whoever asks. Not always somebody who can sign in.
-pub struct Requester {
-    id: RequesterId
-    name: str
-    trusted: bool = false         // their Requests need no yes from the owner
-    keys: Vec<arrtery.Pair> = []  // what each connection calls them
+priv struct Requester {
+    priv id: RequesterId
+    priv name: str
+    priv trusted: bool = false         // their Requests need no yes from the owner
+    priv keys: Vec<arrtery.Pair> = []  // what each connection calls them
 }
 
 /// A new Request of a trusted Requester is approved as it is made.
-pub fn Requester.answer(r: Requester) -> Answer { if r.trusted { .Approved } else { .Asked } }
+priv fn Requester.answer(r: Requester) -> Answer { if r.trusted { .Approved } else { .Asked } }
 
 /// Whether this Request is for that unit, were it approved.
 pub fn Request.covers(w: Request, t: Title, u: Unit) -> bool {
@@ -39,7 +39,7 @@ pub fn Request.covers(w: Request, t: Title, u: Unit) -> bool {
         .One { unit } => unit == u.id
     }
 }
-fn comes_after(t: Title, u: Unit, at: u64) -> bool {
+priv fn comes_after(t: Title, u: Unit, at: u64) -> bool {
     match out_at(t, u) {
         .Some(out) => out > at
         .None => true
@@ -63,15 +63,15 @@ pub fn wanted_since(t: Title, u: Unit, requests: Vec<Request>) -> Option<u64> {
     since
 }
 /// True when somebody asked and the owner has not answered.
-pub fn is_asked(t: Title, u: Unit, requests: Vec<Request>) -> bool {
+priv fn is_asked(t: Title, u: Unit, requests: Vec<Request>) -> bool {
     requests.any({ w => w.answer == .Asked && w.covers(t, u) })
 }
 
 /// How much a unit matters now. `among_first`: it is in the earliest season still wanted, where people begin.
 pub fn urgency(t: Title, u: Unit, requests: Vec<Request>, among_first: bool, now: u64) -> arrtery.Urgency {
     let .Some(since) = wanted_since(t, u, requests) else { return .Whenever }
-    let asked_ago = now - std.num.min(now, since)
-    let out_ago = if out_at(t, u) is .Some(at) { now - std.num.min(now, at) } else { 0 }
+    let asked_ago = now.saturating_sub(since)
+    let out_ago = if out_at(t, u) is .Some(at) { now.saturating_sub(at) } else { 0 }
     let by_name = requests.any({ w => w.answer == .Approved && w.at == since && w.of is .One { unit } && w.covers(t, u) })
     if out_ago < 2 * DAY { return .Now }
     if asked_ago < DAY && (t.name.kind == .Film || by_name || among_first) { return .Now }

@@ -6,27 +6,27 @@ pub const KIND: str = "application/x-nzb"
 
 /// A post. The names of its articles stand one behind the other in one buffer, because there may be very many.
 pub struct List {
-    files: Vec<Listed> = []
-    articles: Vec<Article> = []           // those of one file together, in the order of their numbers
-    names: std.bytes.Bytes = std.bytes.Bytes.new()
-    others: Map<u64, Vec<Article>> = Map.new()   // posted once more under the same number, by where the first one stands in `articles`
-    passwords: Vec<str> = []
-    title: str = ""
-    whole: bool = false                   // everything that was opened was closed again
-    root: str = ""                        // what it really was, when it was no list
+    pub files: Vec<Listed> = []
+    pub articles: Vec<Article> = []           // those of one file together, in the order of their numbers
+    pub names: std.bytes.Bytes = std.bytes.Bytes.new()
+    pub others: Map<u64, Vec<Article>> = Map.new()   // posted once more under the same number, by where the first one stands in `articles`
+    pub passwords: Vec<str> = []
+    pub title: str = ""
+    pub whole: bool = false                   // everything that was opened was closed again
+    pub root: str = ""                        // what it really was, when it was no list
 }
 /// One file of it.
 @derive(Eq, Show) pub struct Listed {
-    subject: str = ""
-    name: str = ""                        // as far as its subject says one. It may be a riddle, or empty
-    posted: u64 = 0                       // seconds since 1970. 0: it does not say
-    groups: Vec<str> = []
-    first: u64 = 0                        // its articles are `first..first + count` of the list
-    count: u64 = 0
-    bytes: u64 = 0                        // as posted, which is a few in a hundred more than the file
-    lost: u64 = 0                         // so many more there seem to be, going by the subject. Some count something else there
+    pub subject: str = ""
+    pub name: str = ""                        // as far as its subject says one. It may be a riddle, or empty
+    pub posted: u64 = 0                       // seconds since 1970. 0: it does not say
+    pub groups: Vec<str> = []
+    pub first: u64 = 0                        // its articles are `first..first + count` of the list
+    pub count: u64 = 0
+    pub bytes: u64 = 0                        // as posted, which is a few in a hundred more than the file
+    pub lost: u64 = 0                         // so many more there seem to be, going by the subject. Some count something else there
 }
-@derive(Copy, Eq, Show) pub struct Article { priv at: u64, priv long: u32, number: u32, bytes: u64 }
+@derive(Copy, Eq, Show) pub struct Article { priv at: u64, priv long: u32, pub number: u32, pub bytes: u64 }
 
 /// Its name without the brackets: "part1.x@news.example".
 pub fn List.name(l: List, a: Article) -> str { std.text.from_utf8_lossy(l.name_of(a)) }
@@ -34,35 +34,35 @@ pub fn List.name_of(l: List, a: Article) -> [u8] from { l } { l.names.view_of()[
 pub fn List.of_file(l: List, f: Listed) -> [Article] from { l } { l.articles.view_of()[f.first..f.first + f.count] }
 /// What it comes to without what is only there to repair the rest, which never ends up on the disk.
 pub fn List.bytes(l: List) -> u64 {
-    let n = 0u64
+    let n: u64 = 0
     for f in l.files { if !std.text.lower(f.subject).contains(".par2") { n = std.u64.saturating_add(n, f.bytes) } }
     n
 }
 /// When the last of it was posted.
 pub fn List.posted(l: List) -> u64 {
-    let last = 0u64
+    let last: u64 = 0
     for f in l.files { last = std.num.max(last, f.posted) }
     last
 }
 
 /// More articles than any post has. Four million would be three terabytes.
-const MOST: u64 = 4_000_000
-const MOST_FILES: u64 = 200_000
+priv const MOST: u64 = 4_000_000
+priv const MOST_FILES: u64 = 200_000
 /// So many are kept of those that were posted again under the same number.
-const MOST_OTHERS: u64 = 4
+priv const MOST_OTHERS: u64 = 4
 /// An article's name has at most 250 letters (RFC 3977, 3.6).
-const LONGEST: u64 = 250
+priv const LONGEST: u64 = 250
 /// Nobody posts a larger one, and whoever says so wants a sum to go wrong.
-const LARGEST: u64 = 1 << 40
+priv const LARGEST: u64 = 1 << 40
 
 pub fn read(body: [u8]) -> List {
     let l = List {}
     let scan = scanner_of(body)
-    let depth = 0u64
+    let depth: u64 = 0
     let f = Listed {}
     let here: Vec<Article> = []
     let (inside, text) = ("", std.bytes.Bytes.new())
-    let (number, bytes, meta, broken) = (0u64, 0u64, "", false)
+    let (number, bytes, meta, broken): (u64, u64, str, bool) = (0, 0, "", false)
     loop {
         let step = scan.next() catch { xml.Error.Malformed { .. } | xml.Error.Truncated { .. } | xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } | xml.Error.WrongState { .. } => {
             broken = true
@@ -84,7 +84,10 @@ pub fn read(body: [u8]) -> List {
                     _ => {}
                 }
                 text.clear()
-                if token.kind == .StartTag { depth += 1; inside = name }
+                if token.kind == .StartTag {
+                    depth += 1
+                    inside = name
+                }
             }
             .Text => if inside is "segment" | "meta" | "group" {
                 let raw = token.content(b)
@@ -92,7 +95,7 @@ pub fn read(body: [u8]) -> List {
             }
             .Cdata => if inside is "segment" | "meta" | "group" { text.push_bytes(token.content(b)) }
             .EndTag => {
-                depth -= std.num.min(depth, 1)
+                depth = depth.saturating_sub(1)
                 match inside {
                     "segment" => if l.names.len() < std.u32.MAX.to_u64() && l.articles.len() + here.len() < MOST { l.keep(mut here, text, number, bytes) }
                     "group" => {
@@ -119,7 +122,7 @@ pub fn read(body: [u8]) -> List {
 }
 
 /// Control characters turn up in subjects. They are not allowed in XML, and nobody misses them.
-fn scanner_of(body: [u8]) -> xml.Scanner {
+priv fn scanner_of(body: [u8]) -> xml.Scanner {
     let scan = xml.Scanner.new()
     if !std.bytes.is_valid_utf8(body) || body.to_vec().any({ b => b < 32 && b != '\t' && b != '\n' && b != '\r' }) {
         let clean = std.bytes.of_str(std.text.from_utf8_lossy(body))
@@ -129,17 +132,17 @@ fn scanner_of(body: [u8]) -> xml.Scanner {
     scan.finish()
     move scan
 }
-fn named(local: [u8]) -> str { std.text.ascii_lower_str(std.text.from_utf8_lossy(local)) }
-fn said(t: xml.Token, b: [u8], key: str) -> str { if t.attr(b, key) is .Some(a) { a.value(b) } else { "" } }
-fn count(text: str) -> u64 { std.num.parse_u64(text.trim()) ?? 0 }
+priv fn named(local: [u8]) -> str { std.text.ascii_lower_str(std.text.from_utf8_lossy(local)) }
+priv fn said(t: xml.Token, b: [u8], key: str) -> str { if t.attr(b, key) is .Some(a) { a.value(b) } else { "" } }
+priv fn count(text: str) -> u64 { std.num.parse_u64(text.trim()) ?? 0 }
 /// Seconds since 1970, and nothing before Usenet or after everybody's clocks.
-fn moment(text: str) -> u64 {
+priv fn moment(text: str) -> u64 {
     let n = count(text)
     if n < 315_532_800 || n > 4_102_444_800 { 0 } else { n }
 }
 
 /// An article's name goes to the server on a line of its own. So what could be anything else than a name is none.
-fn List.keep(mut l: List, mut here: Vec<Article>, text: std.bytes.Bytes, number: u64, bytes: u64) {
+pub fn List.keep(mut l: List, mut here: Vec<Article>, text: std.bytes.Bytes, number: u64, bytes: u64) {
     let (raw, from, to) = (text.view_of(), 0u64, text.len())
     while from < to && (raw[from] <= ' ' || raw[from] == '<') { from += 1 }
     while to > from && (raw[to - 1] <= ' ' || raw[to - 1] == '>') { to -= 1 }
@@ -149,7 +152,7 @@ fn List.keep(mut l: List, mut here: Vec<Article>, text: std.bytes.Bytes, number:
     here.push(Article { at: l.names.len(), long: name.len.to_u32(), number: std.num.min(number, std.u32.MAX.to_u64()).to_u32(), bytes })
     l.names.push_bytes(name)
 }
-fn List.finish(mut l: List, move f: Listed, mut here: Vec<Article>) {
+pub fn List.finish(mut l: List, move f: Listed, mut here: Vec<Article>) {
     // Nearly always in order already.
     here.sort_by({ (a: Article, b: Article) -> std.Ordering => a.number.cmp(b.number) })
     f.first = l.articles.len()
@@ -159,7 +162,10 @@ fn List.finish(mut l: List, move f: Listed, mut here: Vec<Article>) {
         // are taken as they come.
         if a.number > 0 && last == .Some(a.number) {
             let more = l.others.get_cloned(l.articles.len() - 1) ?? []
-            if more.len() < MOST_OTHERS { more.push(a); l.others.insert(l.articles.len() - 1, more) }
+            if more.len() < MOST_OTHERS {
+                more.push(a)
+                l.others.insert(l.articles.len() - 1, more)
+            }
             continue
         }
         last = .Some(a.number)
@@ -169,7 +175,7 @@ fn List.finish(mut l: List, move f: Listed, mut here: Vec<Article>) {
     here.clear()
     f.count = l.articles.len() - f.first
     f.name = name_in(f.subject)
-    f.lost = pieces_in(f.subject) - std.num.min(pieces_in(f.subject), f.count)
+    f.lost = pieces_in(f.subject).saturating_sub(f.count)
     // A riddle for a number is no reason to believe that a million are missing.
     if f.lost > f.count + 100 { f.lost = 0 }
     if f.count > 0 || f.lost > 0 { l.files.push(move f) }

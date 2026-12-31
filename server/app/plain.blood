@@ -3,13 +3,13 @@
 /// part of the program and needs no script, no picture and no other file.
 namespace app
 
-const PLAIN: u32 = 19
-const PLAIN_IN: u32 = 96        // it takes a password: see `lanes`
-const PLAIN_AT: str = "/plain"
+priv const PLAIN: u32 = 19
+priv const PLAIN_IN: u32 = 96        // it takes a password: see `lanes`
+priv const PLAIN_AT: str = "/plain"
 
 /// A form of plain HTML cannot send our header. So whatever is sent here has to come with the browser's own word that it was
 /// this page that sent it, and a browser that says nothing is not believed.
-fn is_from_our_page(req: http.Request) -> bool {
+priv fn is_from_our_page(req: http.Request) -> bool {
     // Over https it says so itself. Then nobody has to compare names, which a proxy may have changed.
     if req.header("Sec-Fetch-Site") is .Some(s) { return s == "same-origin" }
     let origin = req.header("Origin")
@@ -17,7 +17,7 @@ fn is_from_our_page(req: http.Request) -> bool {
 }
 
 /// The same colours as ui/app/src/look/mod.rs.
-const PLAIN_STYLE: str = ":root{--bg:#f9f4f7;--raised:#fffdfe;--ink:#27151f;--soft:#695660;--line:#dfd6db;--edge:#8a7b83;--amber:#8a560c;--wash:#f8ebd7}
+priv const PLAIN_STYLE: str = ":root{--bg:#f9f4f7;--raised:#fffdfe;--ink:#27151f;--soft:#695660;--line:#dfd6db;--edge:#8a7b83;--amber:#8a560c;--wash:#f8ebd7}
 @media (prefers-color-scheme:dark){:root{--bg:#140b10;--raised:#21151c;--ink:#f5eef2;--soft:#b9abb2;--line:#362930;--edge:#796a72;--amber:#f2be62;--wash:#2a1e0c}}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:600px;padding:44px 20px 64px;background:var(--bg);color:var(--ink);font:16px/24px system-ui,sans-serif;overflow-wrap:anywhere}
@@ -38,7 +38,7 @@ li .wrong{margin-top:6px}
 a{color:inherit}
 "
 
-fn page(status: u16, move inside: html.Html) -> http.Response {
+priv fn page(status: u16, move inside: html.Html) -> http.Response {
     let b = html.Buffer.new()
     b.raw_trusted("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>arrtery</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><style>")
     b.raw_trusted(PLAIN_STYLE)
@@ -49,7 +49,7 @@ fn page(status: u16, move inside: html.Html) -> http.Response {
 }
 
 /// `wrong` is what did not work about signing in, and `name` what they typed.
-fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
+priv fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
     let b = html.Buffer.new()
     if setup == "owner" {
         b.element("h1", [], "Not set up")
@@ -71,14 +71,14 @@ fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
     page(status, (move b).finish())
 }
 
-fn line_of(mut b: html.Buffer, name: str, second: str, problem: Option<ProblemSaid>) {
+priv fn line_of(mut b: html.Buffer, name: str, second: str, problem: Option<ProblemSaid>) {
     b.raw_trusted("<li>")
     b.element("b", [], name)
     if second != "" { b.element("small", [], second) }
     if problem is .Some(s) { b.element("div", [("class", "wrong")], s.said) }
     b.raw_trusted("</li>")
 }
-fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
+priv fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
     let b = html.Buffer.new()
     let broken = h.connections.filter({ c => c.problem is .Some(_) }).len() + h.roots.filter({ r => r.problem is .Some(_) }).len() + (if h.backups.problem is .Some(_) { 1 } else { 0 })
     b.element("h1", [], match broken {
@@ -101,12 +101,12 @@ fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
     page(200, (move b).finish())
 }
 
-fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun, Roots } fails { native.DbError } {
+priv fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun, Roots } fails { native.DbError } {
     if caller is .Some(_) { health_page(health_now()?, build, DryRun.only()) } else { door_page(200, store.setup()?, "", "") }
 }
 
 /// Signing in and out by a form. The answer leads back to the page, so that loading it again sends nothing twice.
-fn plain_sent(req: http.Request, caller: Option<Caller>, cost: HashCost) -> http.Response needs { native.Db, Edits, Now, LoginLimits, Pages, std.sys.Random } fails { native.DbError } {
+priv fn plain_sent(req: http.Request, caller: Option<Caller>, cost: HashCost) -> http.Response needs { digest.C, crypto.Crypto, native.Db, Edits, Now, LoginLimits, Pages, std.sys.Random } fails { native.DbError } {
     let sent = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
     if http.Form.get_cloned(sent, "leave") is .Some(_) {
         return back_to_it(if caller is .Some(c) { sign_out(c)? } else { answer(Nothing {}) })
@@ -119,7 +119,7 @@ fn plain_sent(req: http.Request, caller: Option<Caller>, cost: HashCost) -> http
     if r.status == 200 { back_to_it(move r) } else { door_page(r.status, store.setup()?, "Too many attempts. Try again in a minute.", name) }
 }
 /// Keeps the cookies. Every way out of this page is written from where it is, because arrtery may live below a path.
-fn back_to_it(move r: http.Response) -> http.Response {
+priv fn back_to_it(move r: http.Response) -> http.Response {
     r.status = 303
     r.body = .Empty
     (move r).with_header("Location", "plain")

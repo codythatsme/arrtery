@@ -4,18 +4,18 @@ namespace app
 
 /// `ask`: it is more than somebody expects tonight, so they say what should count. `about_bytes` is about everything of theirs
 /// that is out and not here.
-@derive(std.Json, Copy, Eq, Show) struct WatchlistSize { count: u64, yours: u64, films: u64, episodes: u64, about_bytes: u64, ask: bool }
+@derive(std.Json, Copy, Eq, Show) priv struct WatchlistSize { priv count: u64, priv yours: u64, priv films: u64, priv episodes: u64, priv about_bytes: u64, priv ask: bool }
 
 /// So many titles that are not in the library are looked up while somebody waits, and for so long. Of the others nobody knows
 /// how much there is, and they count as what such things usually are.
-const LOOKED_UP: u64 = 10
-const LOOKING_S: u64 = 8
+priv const LOOKED_UP: u64 = 10
+priv const LOOKING_S: u64 = 8
 
 /// `mine`: what the owner put there, which needs nobody's yes. `count`: how many titles there are of everybody.
-fn measured(mine: Vec<arrtery.Name>, count: u64, home: str) -> WatchlistSize needs { native.Db, Outside, Now, ChangeFeed, std.sys.Fs, std.sys.Random } fails { native.DbError } {
+priv fn measured(mine: Vec<arrtery.Name>, count: u64, home: str) -> WatchlistSize needs { native.Db, Outside, Now, ChangeFeed, std.sys.Fs, std.sys.Random } fails { native.DbError } {
     let out = WatchlistSize { count, yours: mine.len(), films: 0, episodes: 0, about_bytes: 0, ask: count > core.A_FEW }
     let (q, now, began) = (store.quality()?, Now.seconds(), Now.running())
-    let asked = 0u64
+    let asked: u64 = 0
     for n in mine {
         let (units, bytes): (u64, u64) = (0, 0)
         let ours: Option<store.TitleRecord> = if store.titled(n.kind, n.ids)? is .Some(t) { store.title_record(t)? } else { .None }
@@ -40,11 +40,11 @@ fn measured(mine: Vec<arrtery.Name>, count: u64, home: str) -> WatchlistSize nee
     out
 }
 /// Specials are not counted, and nor is what has no day yet.
-fn episodes_out(x: arrtery.Facts, today: str) -> u64 { x.episodes.count({ e => e.season > 0 && e.airs != "" && arrtery.cut(e.airs, 0, std.num.min(e.airs.len(), 10)) <= today }) }
+priv fn episodes_out(x: arrtery.Facts, today: str) -> u64 { x.episodes.count({ e => e.season > 0 && e.airs != "" && arrtery.cut(e.airs, 0, std.num.min(e.airs.len(), 10)) <= today }) }
 
 /// Everything that is wanted, out, and not here.
-struct WantedTotals { films: u64 = 0, episodes: u64 = 0, bytes: u64 = 0 }
-fn all_wanted() -> WantedTotals needs { native.Db, Now } fails { native.DbError } {
+@derive(Copy) priv struct WantedTotals { priv films: u64 = 0, priv episodes: u64 = 0, priv bytes: u64 = 0 }
+priv fn all_wanted() -> WantedTotals needs { native.Db, Now } fails { native.DbError } {
     let (q, now, all) = (store.quality()?, Now.seconds(), WantedTotals {})
     for s in store.sought()? {
         let .Some(f) = store.title_record(core.TitleId { n: s.id })? else { continue }
@@ -56,14 +56,14 @@ fn all_wanted() -> WantedTotals needs { native.Db, Now } fails { native.DbError 
     all
 }
 /// What begins to come as soon as the first downloader is connected. `.None`: nothing that anybody would be surprised by.
-fn waiting_for_one() -> Option<str> needs { native.Db, Now, DryRun } fails { native.DbError } {
+priv fn waiting_for_one() -> Option<str> needs { native.Db, Now, DryRun } fails { native.DbError } {
     if DryRun.only() || store.connections()?.any({ c => is_downloader(c) }) { return .None }
     let w = all_wanted()?
     if w.bytes <= core.A_FEW_BYTES { return .None }
     .Some("${how_many(w.films, w.episodes)}, about ${core.said_bytes(w.bytes)}")
 }
 /// "3 films and 124 episodes".
-fn how_many(films: u64, episodes: u64) -> str {
+priv fn how_many(films: u64, episodes: u64) -> str {
     let some: Vec<str> = []
     if films > 0 { some.push("$films ${if films == 1 { "film" } else { "films" }}") }
     if episodes > 0 { some.push("$episodes ${if episodes == 1 { "episode" } else { "episodes" }}") }

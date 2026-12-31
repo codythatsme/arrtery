@@ -7,19 +7,19 @@ pub shareable service Sources {
     fn fetch(source: ConnectionId, key: str) -> arrtery.Payload fails { arrtery.Fault, arrtery.Problem }
 }
 
-const MOST_AT_ONCE: u64 = 3
+priv const MOST_AT_ONCE: u64 = 3
 /// What is locked, or does not say what is in it, waits for a person and is in nobody's way.
 pub fn Download.waits_for_a_word(o: Download) -> bool { o.is_locked() || o.is_asking() }
 
 /// True when nothing we can hope for is coming of this download for now, so that another may start beside it.
-pub fn stuck(o: Download, downloader_statuses: Vec<DownloaderStatus>, now: u64) -> bool {
+priv fn stuck(o: Download, downloader_statuses: Vec<DownloaderStatus>, now: u64) -> bool {
     // Not seen is not gone. And what is finished only waits for us.
     if !o.is_live() || o.absent > 0 { return false }
     let wait = patience(o.urgency).beside
     match o.stage {
         .Asked => {
             // Standing in line for a downloader that works is not being stuck.
-            downloader_statuses.any({ d => d.id == o.downloader && d.problem.is_some() }) && now - std.num.min(now, o.made) > wait
+            downloader_statuses.any({ d => d.id == o.downloader && d.problem.is_some() }) && now.saturating_sub(o.made) > wait
         }
         .Held => {
             // An answer may take days. Whoever waits for the unit should not.
@@ -27,9 +27,9 @@ pub fn stuck(o: Download, downloader_statuses: Vec<DownloaderStatus>, now: u64) 
             let .Some(job) = o.job else { return false }
             let its_turn = job.state is .Waiting { on } && on.cause == .Turn
             if its_turn || job.state is .Done { return false }
-            now - std.num.min(now, o.moved) > wait
+            now.saturating_sub(o.moved) > wait
         }
-        .Leaving { .. } | .Closed { .. } => false
+        .Leaving | .Closed => false
     }
 }
 /// When a download that does not move from now on will count as stuck.
@@ -50,7 +50,7 @@ pub fn needs_more(unit: UnitId, running: Vec<Download>, downloader_statuses: Vec
 /// a job under the very number that the next download gets, and would hand us that one's files.
 /// It never learns what a kind means. `any`: one that cannot work right now will do, so that the download keeps its place.
 /// Whether there is room in the line of the one it answers is for whoever asks.
-pub fn downloader_status_for(b: SearchContext, running: Vec<Download>, prints: Vec<str>, kind: str, units: Vec<UnitId>, any: bool) -> Option<ConnectionId> {
+priv fn downloader_status_for(b: SearchContext, running: Vec<Download>, prints: Vec<str>, kind: str, units: Vec<UnitId>, any: bool) -> Option<ConnectionId> {
     let waiting: Option<ConnectionId> = .None
     for d in b.downloader_statuses {
         if !d.accepts.contains(kind) || !d.met { continue }
@@ -64,15 +64,15 @@ pub fn downloader_status_for(b: SearchContext, running: Vec<Download>, prints: V
 
 /// What came of trying to download.
 pub struct StartedDownloads {
-    blocks_changed: bool = false
-    downloads: Vec<DownloadId> = []
-    problems: Vec<arrtery.Problem> = []
-    left: Vec<UnitId> = []                // something good is there for these, and there was no room for more downloads
+    pub blocks_changed: bool = false
+    pub downloads: Vec<DownloadId> = []
+    pub problems: Vec<arrtery.Problem> = []
+    pub left: Vec<UnitId> = []                // something good is there for these, and there was no room for more downloads
 }
 
 /// Downloads the best for every needed unit that has nothing promising on its way. Downloaders hear of it at their next look.
 /// `verdicts` are what `decide` made of the same context and candidates.
-pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Vec<Verdict>) -> StartedDownloads needs { DownloadStore, Sources } fails { arrtery.Problem } {
+pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Vec<Verdict>) -> StartedDownloads needs { ReleaseMarks, DownloadStore, Sources } fails { arrtery.Problem } {
     let done = StartedDownloads {}
     for d in b.downloader_statuses {
         if !d.met { done.problems.push(d.problem.clone() ?? arrtery.Problem { cause: .Turn, said: "Checking downloaders" }) }
@@ -170,7 +170,7 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
         // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
         if DownloadStore.open(download, payload, beside, told_people(download, .Ordered, "{it}: download queued", b.now))? is .Some(id) {
             done.downloads.push(id)
-            for d in mut b.downloader_statuses { if d.id == downloader_status { d.room -= std.num.min(d.room, 1) } }
+            for d in mut b.downloader_statuses { if d.id == downloader_status { d.room = d.room.saturating_sub(1) } }
             done.left.retain({ u => !units.contains(u) })
             if b.space is .Some(s) { b.space = .Some(s.with(download.bytes)) }
             needed.retain({ u => !units.contains(u) })
@@ -180,41 +180,41 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
     }
     done
 }
-fn SearchContext.line_is_full(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuses.any({ d => d.id == downloader_status && d.room == 0 }) }
-fn SearchContext.works(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuses.any({ d => d.id == downloader_status && d.problem is .None }) }
-fn Candidate.of_size(c: Candidate, bytes: u64) -> Candidate { if bytes == 0 { c.clone() } else { Candidate { offer: arrtery.Offer { bytes, ..c.offer.clone() }, ..c.clone() } } }
+priv fn SearchContext.line_is_full(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuses.any({ d => d.id == downloader_status && d.room == 0 }) }
+priv fn SearchContext.works(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuses.any({ d => d.id == downloader_status && d.problem is .None }) }
+priv fn Candidate.of_size(c: Candidate, bytes: u64) -> Candidate { if bytes == 0 { c.clone() } else { Candidate { offer: arrtery.Offer { bytes, ..c.offer.clone() }, ..c.clone() } } }
 /// Whether what was opened is not the size that was offered, and that size will not do. A tenth more or less is only
 /// another way of counting.
-fn SearchContext.is_other_size(b: SearchContext, offered: Candidate, real: Candidate) -> bool {
+priv fn SearchContext.is_other_size(b: SearchContext, offered: Candidate, real: Candidate) -> bool needs { ReleaseMarks } {
     let (said, is) = (offered.offer.bytes, real.offer.bytes)
     if said > 0 && far_from(is, said) <= said / 10 { return false }
-    b.judge(0, real, b.paces()).no.any({ n => n is .TooSmall { .. } | .TooBig { .. } })
+    b.judge(0, real, b.paces()).no.any({ n => n is .TooSmall | .TooBig })
 }
 /// Why the disk it would go to cannot take it. `.None`: it can, or nobody could look.
 pub fn SearchContext.no_room_for(b: SearchContext, c: Candidate) -> Option<arrtery.Problem> { if b.space is .Some(s) { s.refuses(c.offer.bytes, whose_of(b.title.name.kind)) } else { .None } }
 /// True when a unit that was needed has arrived since the context was made.
-fn SearchContext.came(b: SearchContext, u: UnitId, running: Vec<Download>) -> bool {
+pub fn SearchContext.came(b: SearchContext, u: UnitId, running: Vec<Download>) -> bool {
     running.any({ o => o.filled.contains(u) }) || b.tried.any({ t => t.at >= b.now && t.filled.contains(u) })
 }
-fn shares_unit(o: Download, units: Vec<UnitId>) -> bool { o.units.any({ u => units.contains(u) }) }
+priv fn shares_unit(o: Download, units: Vec<UnitId>) -> bool { o.units.any({ u => units.contains(u) }) }
 pub fn End.blames(e: End) -> bool {
     match e {
         .Beaten | .Unplaced | .Excused | .Filed => false
-        .Bad { .. } | .Stalled | .Removed | .Cancelled => true
+        .Bad | .Stalled | .Removed | .Cancelled => true
     }
 }
-fn SearchContext.not_worth(b: SearchContext, c: Candidate, units: Vec<UnitId>, downloader: Option<ConnectionId>, end: End) -> Tried {
+priv fn SearchContext.not_worth(b: SearchContext, c: Candidate, units: Vec<UnitId>, downloader: Option<ConnectionId>, end: End) -> Tried {
     Tried {
         title: b.title.id, units: units.clone(), prints: [offer_print(c.source, c.offer.key)], downloader, post: c.offer.title.clone(), kind: c.offer.kind.clone(),
         season: b.season_of(units), group: c.read.group.clone(), end, at: b.now,
     }
 }
-fn SearchContext.season_of(b: SearchContext, units: Vec<UnitId>) -> Option<u32> {
+priv fn SearchContext.season_of(b: SearchContext, units: Vec<UnitId>) -> Option<u32> {
     let .Some(id) = units.get_cloned(0) else { return .None }
     let .Some(x) = b.unit(id) else { return .None }
     x.season()
 }
-fn SearchContext.download_of(b: SearchContext, c: Candidate, payload: arrtery.Payload, prints: Vec<str>, units: Vec<UnitId>, downloader_status: ConnectionId) -> Download {
+priv fn SearchContext.download_of(b: SearchContext, c: Candidate, payload: arrtery.Payload, prints: Vec<str>, units: Vec<UnitId>, downloader_status: ConnectionId) -> Download {
     Download {
         title: b.title.id, units: units.clone(), what: b.what(units), downloader: downloader_status, source: c.source,
         post: c.offer.title.clone(), prints: prints.clone(), season: b.season_of(units), group: c.read.group.clone(),
@@ -223,12 +223,12 @@ fn SearchContext.download_of(b: SearchContext, c: Candidate, payload: arrtery.Pa
     }
 }
 /// The units in words: "Harbour Lights, season 1, episode 2", or "8 episodes of Harbour Lights".
-fn SearchContext.what(b: SearchContext, units: Vec<UnitId>) -> str {
+pub fn SearchContext.what(b: SearchContext, units: Vec<UnitId>) -> str {
     if units.len() == 1 && b.unit(units[0]) is .Some(x) { return said_unit(b.title, x) }
     if units.len() < 2 { return b.title.name.title.clone() }
     "${units.len()} episodes of ${b.title.name.title}"
 }
-fn SearchContext.urgency_of(b: SearchContext, units: Vec<UnitId>) -> arrtery.Urgency {
+priv fn SearchContext.urgency_of(b: SearchContext, units: Vec<UnitId>) -> arrtery.Urgency {
     let best: arrtery.Urgency = .Whenever
     for x in b.urgent {
         if units.contains(x.unit) && rank_of(x.urgency) < rank_of(best) { best = x.urgency }
@@ -260,7 +260,7 @@ pub fn hurry(b: SearchContext) -> u64 needs { DownloadStore } fails { arrtery.Pr
 /// The owner picked this very post for these units. What arrtery thinks of it does not count, and neither does what
 /// became of it before. Whatever was on its way for them gives way, and no post is blamed for that.
 /// `instead`: the files it takes the place of, as the owner saw them. A `Fault`: its source says that it is no good.
-pub fn download_this(b: SearchContext, c: Candidate, units: Vec<UnitId>, instead: Vec<ReplacedFile>) -> StartedDownloads needs { DownloadStore, Sources } fails { arrtery.Fault, arrtery.Problem } {
+pub fn download_this(b: SearchContext, c: Candidate, units: Vec<UnitId>, instead: Vec<ReplacedFile>) -> StartedDownloads needs { ReleaseMarks, DownloadStore, Sources } fails { arrtery.Fault, arrtery.Problem } {
     let done = StartedDownloads {}
     if b.blocks.matching(c.source, c.offer) is .Some(block) { fail blocked_fault(block) }
     if b.no_room_for(c) is .Some(full) {
@@ -298,9 +298,9 @@ pub fn download_this(b: SearchContext, c: Candidate, units: Vec<UnitId>, instead
     }
     done
 }
-fn blocked_fault(b: Block) -> arrtery.Fault { arrtery.Fault { fault_kind: .Unfit, said: "Blocked: ${b.reason}. Unblock this release first." } }
+priv fn blocked_fault(b: Block) -> arrtery.Fault { arrtery.Fault { fault_kind: .Unfit, said: "Blocked: ${b.reason}. Unblock this release first." } }
 /// One that has more to bring than these units goes on.
-fn give_way(mut o: Download, units: Vec<UnitId>, now: u64) -> bool {
+priv fn give_way(mut o: Download, units: Vec<UnitId>, now: u64) -> bool {
     let open = o.units.filter({ u => !o.filled.contains(u) })
     if !o.is_live() || !open.all({ u => units.contains(u) }) { return false }
     o.stage = .Leaving { how: .Beaten }
@@ -321,7 +321,7 @@ pub fn adopt(b: SearchContext, downloader: ConnectionId, job: arrtery.Job, units
 }
 
 /// Changes a download whoever else is busy with it. `.None`: there is no such download, or it has ended.
-fn change(id: DownloadId, news: Option<(NewsKind, str)>, now: u64, how: |mut Download| -> bool) -> Option<Download> needs { DownloadStore } fails { arrtery.Problem } {
+priv fn change(id: DownloadId, news: Option<(NewsKind, str)>, now: u64, how: (mut Download) -> bool) -> Option<Download> needs { DownloadStore } fails { arrtery.Problem } {
     for _ in 0..5 {
         let .Some(o) = DownloadStore.get(id)? else { return .None }
         if !o.is_open() || !how(mut o) { return .None }
@@ -343,7 +343,7 @@ pub fn cancel(id: DownloadId, now: u64) -> bool needs { DownloadStore } fails { 
     r.is_some()
 }
 /// One more password to try. What was fetched so far is kept.
-pub fn add_password(id: DownloadId, word: str, now: u64) -> bool needs { DownloadStore } fails { arrtery.Problem } {
+priv fn add_password(id: DownloadId, word: str, now: u64) -> bool needs { DownloadStore } fails { arrtery.Problem } {
     let r = change(id, .Some((.Answered, "{it}: trying your password")), now) { mut o =>
         if !o.is_live() || word == "" { false } else {
             if !o.passwords.contains(word) { o.passwords.push(word.clone()) }

@@ -2,41 +2,41 @@
 /// post them follow the one or the other.
 namespace tmdb
 
-@derive(std.Json) struct Show {
-    id: u64
-    name: str
-    @std.Json(rename: "original_name") original: Option<str>
-    @std.Json(rename: "original_language") language: Option<str>
-    @std.Json(rename: "first_air_date") first: Option<str>        // null when nobody knows
-    overview: Option<str>
-    status: Option<str>
-    @std.Json(rename: "origin_country") origin: Option<Vec<str>>
-    seasons: Option<Vec<Season>>
-    @std.Json(rename: "external_ids") others: Option<Outside>
-    @std.Json(rename: "episode_groups") groups: Option<Groups>
+@derive(std.Json) priv struct Show {
+    priv id: u64
+    priv name: str
+    @std.Json(rename: "original_name") priv original: Option<str>
+    @std.Json(rename: "original_language") priv language: Option<str>
+    @std.Json(rename: "first_air_date") priv first: Option<str>        // null when nobody knows
+    priv overview: Option<str>
+    priv status: Option<str>
+    @std.Json(rename: "origin_country") priv origin: Option<Vec<str>>
+    priv seasons: Option<Vec<Season>>
+    @std.Json(rename: "external_ids") priv others: Option<Outside>
+    @std.Json(rename: "episode_groups") priv groups: Option<Groups>
 }
-@derive(std.Json) struct Outside { @std.Json(rename: "imdb_id") imdb: Option<str>, @std.Json(rename: "tvdb_id") tvdb: Option<u64> }
+@derive(std.Json) priv struct Outside { @std.Json(rename: "imdb_id") priv imdb: Option<str>, @std.Json(rename: "tvdb_id") priv tvdb: Option<u64> }
 /// The same shape in the list of seasons, where the episodes are left out, and by itself.
-@derive(std.Json) struct Season { @std.Json(rename: "season_number") number: u32, episodes: Option<Vec<Episode>> }
-@derive(std.Json) struct Episode {
-    id: u64
-    name: Option<str>
-    @std.Json(rename: "air_date") day: Option<str>
-    @std.Json(rename: "season_number") season: u32
-    @std.Json(rename: "episode_number") number: u32
-    runtime: Option<u32>
+@derive(std.Json) priv struct Season { @std.Json(rename: "season_number") priv number: u32, priv episodes: Option<Vec<Episode>> }
+@derive(std.Json) priv struct Episode {
+    priv id: u64
+    priv name: Option<str>
+    @std.Json(rename: "air_date") priv day: Option<str>
+    @std.Json(rename: "season_number") priv season: u32
+    @std.Json(rename: "episode_number") priv number: u32
+    priv runtime: Option<u32>
 }
 /// Other ways of counting the same episodes, made by whoever looks after the show there. `kind`: 1 as first shown, 2 counted
 /// through from the first one on, 3 on discs, 4 at a streaming service, 5 by story, 6 as produced, 7 on television.
-@derive(std.Json) struct Groups { results: Option<Vec<Group>> }
-@derive(std.Json) struct Group { id: str, @std.Json(rename: "type") kind: u32, @std.Json(rename: "episode_count") count: Option<u32>, groups: Option<Vec<Part>> }
-@derive(std.Json) struct Part { name: Option<str>, order: Option<u32>, episodes: Option<Vec<Turn>> }
-@derive(std.Json) struct Turn { id: u64, order: Option<u32> }
+@derive(std.Json) priv struct Groups { priv results: Option<Vec<Group>> }
+@derive(std.Json) priv struct Group { priv id: str, @std.Json(rename: "type") priv kind: u32, @std.Json(rename: "episode_count") priv count: Option<u32>, priv groups: Option<Vec<Part>> }
+@derive(std.Json) priv struct Part { priv name: Option<str>, priv order: Option<u32>, priv episodes: Option<Vec<Turn>> }
+@derive(Copy, std.Json) priv struct Turn { priv id: u64, priv order: Option<u32> }
 
 /// Every one of these is a page of its own that goes along with one question, and it takes twenty at a time.
-const PAGES: u64 = 20
+priv const PAGES: u64 = 20
 
-fn facts_of_show(key: Key, name: arrtery.Name) -> Option<arrtery.Facts> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn facts_of_show(key: Key, name: arrtery.Name) -> Option<arrtery.Facts> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let .Some(id) = number_of_show(key, name)? else { return .None }
     let .Some(s) = read<Show>(key, "/tv/$id?append_to_response=external_ids,episode_groups")? else { return .None }
     let numbers = (s.seasons ?? []).map({ x => x.number })
@@ -44,10 +44,10 @@ fn facts_of_show(key: Key, name: arrtery.Name) -> Option<arrtery.Facts> needs { 
     for i in 0..(numbers.len() + PAGES - 1) / PAGES {
         let some = numbers.slice(i * PAGES, std.num.min((i + 1) * PAGES, numbers.len()))
         let wanted = std.text.join(some.map({ n => "season/$n" }), ",")
-        let .Some(page) = read<std.json.Value>(key, "/tv/$id?append_to_response=$wanted")? else { return .None }
+        let .Some(page) = fetch_page(key, "/tv/$id?append_to_response=$wanted")? else { return .None }
+        let seasons = read_seasons(page, some) catch { _ => fail unreadable() }
         for n in some {
-            let .Some(x) = page.get_view("season/$n") else { continue }
-            let season = std.json.decode<Season>(x.encode()) catch { std.json.Bad { .. } => fail arrtery.Problem { cause: .Unclear, said: "TMDB sent an unreadable answer" } }
+            let .Some(season) = seasons.get_view(n) else { continue }
             episodes.append_cloned(season.episodes ?? [])
         }
     }
@@ -61,8 +61,8 @@ fn facts_of_show(key: Key, name: arrtery.Name) -> Option<arrtery.Facts> needs { 
     .Some(s.facts(episodes, running))
 }
 
-fn Show.year(s: Show) -> Option<u32> { year_said(some(s.first)) }
-fn Show.facts(s: Show, all: Vec<Episode>, running: Map<u64, u32>) -> arrtery.Facts {
+priv fn Show.year(s: Show) -> Option<u32> { year_said(some(s.first)) }
+priv fn Show.facts(s: Show, all: Vec<Episode>, running: Map<u64, u32>) -> arrtery.Facts {
     let ids: Vec<arrtery.Pair> = [arrtery.Pair { key: "tmdb", value: "${s.id}" }]
     if s.others is .Some(o) {
         if o.imdb is .Some(i) && !i.is_empty() { ids.push(arrtery.Pair { key: "imdb", value: i.clone() }) }
@@ -75,7 +75,7 @@ fn Show.facts(s: Show, all: Vec<Episode>, running: Map<u64, u32>) -> arrtery.Fac
     }
 }
 /// The parts in their order, and the episodes of each in theirs. Specials have a part of their own, and are not counted.
-fn Group.running(g: Group) -> Map<u64, u32> {
+priv fn Group.running(g: Group) -> Map<u64, u32> {
     let out: Map<u64, u32> = Map.new()
     let parts = g.groups ?? []
     parts.sort_by_key({ p => p.order ?? 0 })
@@ -93,17 +93,17 @@ fn Group.running(g: Group) -> Map<u64, u32> {
     out
 }
 
-@derive(std.Json) struct ShowResults { results: Vec<Listed> }
+@derive(std.Json) priv struct ShowResults { priv results: Vec<Listed> }
 /// A show in a list of results. Its name is the one it has in English, and it is found by any other as well.
-@derive(std.Json) struct Listed {
-    id: u64
-    name: str
-    @std.Json(rename: "first_air_date") first: Option<str>
-    @std.Json(rename: "origin_country") origin: Option<Vec<str>>
-    overview: Option<str>
-    @std.Json(rename: "vote_count") votes: Option<u64>
+@derive(std.Json) priv struct Listed {
+    priv id: u64
+    priv name: str
+    @std.Json(rename: "first_air_date") priv first: Option<str>
+    @std.Json(rename: "origin_country") priv origin: Option<Vec<str>>
+    priv overview: Option<str>
+    @std.Json(rename: "vote_count") priv votes: Option<u64>
 }
-fn shows_called(key: Key, words: str) -> Vec<arrtery.Found> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn shows_called(key: Key, words: str) -> Vec<arrtery.Found> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let q = ""
     std.enc.push_percent(mut q, words, .Component)
     let .Some(r) = read<ShowResults>(key, "/search/tv?query=$q&include_adult=false")? else { return [] }
@@ -112,13 +112,13 @@ fn shows_called(key: Key, words: str) -> Vec<arrtery.Found> needs { arrtery.Web,
         about: some(s.overview), country: if s.origin is .Some(o) && o.get_view(0) is .Some(c) { c.to_owned() } else { "" }, votes: s.votes
     } })
 }
-fn year_said(day: str) -> Option<u32> { .Some((std.num.parse_u64(arrtery.cut(day, 0, 4)) ?? return .None).to_u32()) }
+priv fn year_said(day: str) -> Option<u32> { .Some((std.num.parse_u64(arrtery.cut(day, 0, 4)) ?? return .None).to_u32()) }
 
-@derive(std.Json) struct MatchedShow { @std.Json(rename: "tv_results") shows: Option<Vec<Hit>> }
-@derive(std.Json) struct Hit { id: u64 }
+@derive(std.Json) priv struct MatchedShow { @std.Json(rename: "tv_results") priv shows: Option<Vec<Hit>> }
+@derive(Copy, std.Json) priv struct Hit { priv id: u64 }
 /// Only by a number that somebody else has for it as well. Two shows of one name are counted in two ways, and nothing
 /// would tell that it is the wrong one.
-fn number_of_show(key: Key, name: arrtery.Name) -> Option<u64> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn number_of_show(key: Key, name: arrtery.Name) -> Option<u64> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     for id in name.ids {
         if id.key != "tmdb" { continue }
         let n = std.num.parse_u64(id.value) ?? 0
@@ -133,4 +133,19 @@ fn number_of_show(key: Key, name: arrtery.Name) -> Option<u64> needs { arrtery.W
         }
     }
     .None
+}
+
+priv fn read_seasons(page: [u8], wanted: Vec<u32>) -> Map<u32, Season> fails { std.json.Bad, arrtery.Problem } {
+    let p = std.json.Pull.new(page)
+    let scratch = std.bytes.Bytes.new()
+    let out: Map<u32, Season> = Map.new()
+    p.enter_object()?
+    while p.next_field_key_bytes(mut scratch)? is .Some(raw) {
+        let key = std.text.from_utf8_lossy(raw)
+        if wanted.find({ n => key == "season/$n" }) is .Some(number) && !out.contains(number) {
+            out.insert(number, p.decode<Season>()?)
+        } else { p.skip_value()? }
+    }
+    if !p.at_end() { fail unreadable() }
+    out
 }

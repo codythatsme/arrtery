@@ -6,7 +6,7 @@ test "what is new is asked for often while somebody waits, and never with more t
     for n in [1u64, 5, 24, 100, 1_000, 1_000_000_000] { assert 86_400 / new_every(n, true) <= std.num.max(n / 3, 1) }
 }
 
-fn a_download(id: u64, state: arrtery.State) -> core.Download {
+priv fn a_download(id: u64, state: arrtery.State) -> core.Download {
     core.Download {
         id: core.DownloadId { n: id }, rev: 1, title: core.TitleId { n: 7 }, units: [core.UnitId { n: 1 }], downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: [], stage: .Held
         job: .Some(arrtery.Job { id: "a", title: "p", state: state.clone() })
@@ -52,7 +52,7 @@ test "how fast something comes in is said once there is something to go by" {
     note_pace(mut all, 2, 17_060_000_000, 7_000)
     assert all[1].rate > 19_000_000 && all[1].rate < 21_000_000
 }
-fn a_linked(part: str, problem: Option<arrtery.Problem>) -> store.SavedConnection {
+priv fn a_linked(part: str, problem: Option<arrtery.Problem>) -> store.SavedConnection {
     store.SavedConnection { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: part.clone(), name: "It", problem: problem.clone() }, settings: Map.new(), found: Map.new() }
 }
 test "what keeps everything from being looked for is said, the first reason first" {
@@ -68,9 +68,9 @@ test "what keeps everything from being looked for is said, the first reason firs
     assert kept_from(.Film, [a_linked("newznab", trouble), site, client], ["films"], ["tv"], ["tv"]) == ""
 }
 
-fn a_problem(cause: arrtery.Cause, until: u64) -> arrtery.Problem { arrtery.Problem { cause, said: "x", until } }
+priv fn a_problem(cause: arrtery.Cause, until: u64) -> arrtery.Problem { arrtery.Problem { cause, said: "x", until } }
 test "trouble is worth a message when somebody can do something about it, or when it lasts" {
-    let hour = 3_600u64
+    let hour: u64 = 3_600
     let cases: Vec<(str, Option<core.Topic>, Option<core.Topic>)> = [
         // A site that is down: nobody at home can mend it, so nobody is called.
         ("a site, and another one works, for 5 hours", worth_a_word(a_problem(.Offline, 0), 5 * hour, 9, true, true, false), .None)
@@ -89,11 +89,21 @@ test "trouble is worth a message when somebody can do something about it, or whe
 test "nobody was looking until everything is listed that will be, and for two minutes after that" {
     let w = PollMemory { t: PolledDownloader { id: 1 } }
     assert w.back_since(1_000, 10) == .Some(1_000)
-    w.heard(true, false, 1_000, 10)
+    w.heard(core.PollResult { met: true }, 1_000, 10)
     assert w.back_since(1_100, 110) == .Some(1_000) && w.back_since(1_200, 210) is .None
     // It is started anew, and for ten minutes something is not listed.
-    w.heard(false, false, 2_000, 1_010)
-    for i in 0u64..=10 { w.heard(true, true, 2_010 + i * 60, 1_020 + i * 60) }
-    w.heard(true, false, 2_620, 1_630)
+    w.heard(core.PollResult {}, 2_000, 1_010)
+    for i in 0..=10 { w.heard(core.PollResult { met: true, unlisted: true }, 2_010 + i * 60, 1_020 + i * 60) }
+    w.heard(core.PollResult { met: true }, 2_620, 1_630)
     assert w.back_since(2_630, 1_640) == .Some(2_010) && w.back_since(2_800, 1_810) is .None
+}
+
+test "a missing guard table refuses each marker operation" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Now.At(90) } {
+        // An empty database fails reads as well as writes. No SQL reaches the caller.
+        for result in [try beware(1), try relax(1), try finish_probe("sample")] {
+            assert result is .Err(e) && e.cause == .Storage && !e.said.contains("SQL")
+        }
+        assert (try begin_probe("sample")) is .Err(e) && e.cause == .Storage
+    } }
 }

@@ -2,25 +2,25 @@
 namespace tests
 
 /// An owner who has connected nothing. What these say of a downloader is about SABnzbd, whoever fetches in other tests.
-fn nothing_connected() needs { Effects } {
+priv fn nothing_connected() needs { Effects } {
     Usenet.is("sabnzbd")
     arrtery()
     owner()
 }
 /// What trying it says. It always says something.
-fn try_out(form: Json) -> Json needs { Effects } {
+priv fn try_out(form: Json) -> Json needs { Effects } {
     let t = post("/api/connections/try", form.encode())
     if t.said("said") == "" { wrong("trying ${form.encode()} says nothing: ${t.encode()}") }
     t
 }
 /// Without the catalogues, which are there from the start.
-fn connected() -> Vec<Json> needs { Effects } { get("/api/connections").all("connections").filter({ c => c.text("role") != "catalogue" }) }
-fn ids_connected() -> Vec<i64> needs { Effects } {
+priv fn connected() -> Vec<Json> needs { Effects } { get("/api/connections").all("connections").filter({ c => c.text("role") != "catalogue" }) }
+priv fn ids_connected() -> Vec<i64> needs { Effects } {
     let out: Vec<i64> = []
     for c in connected() { out.push(c.num("id")) }
     out
 }
-fn address_of(service: str) -> str needs { Effects } { key_of(service).text("address") }
+priv fn address_of(service: str) -> str needs { Effects } { key_of(service).text("address") }
 
 // ---- trying
 
@@ -31,7 +31,7 @@ test "what works says so and is kept nowhere" { provide { TestEnv.Set } {
         if t.show("ok | field") != "true | null" { wrong("$service: ${t.encode()}") }
     }
     assert connected().is_empty()
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "torrents are connected like everything else and say what is wrong" { provide { TestEnv.Set } {
@@ -116,10 +116,10 @@ test "what is not filled in is a 400 with its field" { provide { TestEnv.Set } {
         ("{part: newznab, settings: {address: 'http://x', key: '${std.text.repeat("k", 5000)}'}}", "key")
     ]
     for (body, field) in cases {
-        let why = refused(400, "POST", "/api/connections/try", body)
+        let why = expect_refusal(400, "POST", "/api/connections/try", body)
         if why.text("field") != field { wrong("Connection test blames ${why.text("field")}, not $field") }
     }
-    assert refused(404, "POST", "/api/connections/try", form_of("newznab", "{}").with("{id: 999}").encode()).text("code") == "nothing"
+    assert expect_refusal(404, "POST", "/api/connections/try", form_of("newznab", "{}").with("{id: 999}").encode()).text("code") == "nothing"
     assert connected().is_empty()
 } }
 
@@ -130,10 +130,10 @@ test "a paused queue is connected and worth knowing" { provide { TestEnv.Set } {
     assert t.is("ok")
     assert std.text.lower(t.text("hints")).contains("paused")
     let id = connect("sabnzbd", "{}")
-    assert eventually("it to be a problem", 20) { => problem_of(id) }.text("cause") == "paused"
+    assert expect_eventually("it to be a problem", 20) { => problem_of(id) }.text("cause") == "paused"
     Usenet.paused(false)
     advance_clock("61s")
-    let _ = eventually("it to be well", 20) { => problem_of(id) == .Null }
+    let _ = expect_eventually("it to be well", 20) { => problem_of(id) == .Null }
 } }
 
 test "somebody slow is given up on and holds nobody up" { provide { TestEnv.Set } {
@@ -141,7 +141,7 @@ test "somebody slow is given up on and holds nobody up" { provide { TestEnv.Set 
     trouble("newznab", "how: slow, seconds: 60")
     let began = tick()
     let trying = me().begin("POST", "/api/connections/try", form_of("newznab", "{}").encode())
-    let _ = eventually("the question to be on its way", 20) { => asked("newznab", "") }
+    let _ = expect_eventually("the question to be on its way", 20) { => asked("newznab", "") }
     for path in ["/api/connections", "/api/folders", "/api/health", "/api/state"] {
         let from = tick()
         let _ = get(path)
@@ -156,7 +156,7 @@ test "it stops while something is being tried" { provide { TestEnv.Set } {
     nothing_connected()
     trouble("newznab", "how: slow, seconds: 60")
     let _ = me().begin("POST", "/api/connections/try", form_of("newznab", "{}").encode())
-    let _ = eventually("the question to be on its way", 20) { => asked("newznab", "") }
+    let _ = expect_eventually("the question to be on its way", 20) { => asked("newznab", "") }
     assert Server.stop() < 9_000
     assert Server.ended_with() == 0
 } }
@@ -214,11 +214,11 @@ test "changing a connection" { provide { TestEnv.Set } {
     let same = json("{part: newznab, settings: {address: ${quoted(address)}}}")
     assert put(there, same.with("{name: Harbour}").encode()).text("name") == "Harbour"
     assert put(there, same.encode()).text("name") == "Harbour"
-    let _ = refused(400, "PUT", there, "{part: plex, settings: {address: 'http://x', token: t}}")
-    let _ = refused(404, "PUT", "/api/connections/999", whole)
+    let _ = expect_refusal(400, "PUT", there, "{part: plex, settings: {address: 'http://x', token: t}}")
+    let _ = expect_refusal(404, "PUT", "/api/connections/999", whole)
     assert delete(there) == json("{}")
-    let _ = refused(404, "DELETE", there, "")
-    let _ = refused(404, "PUT", there, whole)
+    let _ = expect_refusal(404, "DELETE", there, "")
+    let _ = expect_refusal(404, "PUT", there, whole)
     assert connected().is_empty()
 } }
 
@@ -231,7 +231,7 @@ test "the order of the connections is the owner's" { provide { TestEnv.Set } {
     assert ids_connected() == [one, plex, two, three]
     assert post("/api/connections/order", "{ids: [$three, $one, $two]}") == json("{}")
     assert ids_connected() == [three, plex, one, two]
-    for ids in ["[$three, $one]", "[$three, $one, $two, $two]", "[$three, $one, $plex]", "[$three, $one, 999]", "[x]", "7"] { let _ = refused(400, "POST", "/api/connections/order", "{ids: $ids}") }
+    for ids in ["[$three, $one]", "[$three, $one, $two, $two]", "[$three, $one, $plex]", "[$three, $one, 999]", "[x]", "7"] { let _ = expect_refusal(400, "POST", "/api/connections/order", "{ids: $ids}") }
     Server.restart()
     assert ids_connected() == [three, plex, one, two]
 } }
@@ -242,10 +242,10 @@ test "catalogues are there from the start" { provide { TestEnv.Set } {
     assert there.len("connections") == 2
     let tmdb = there.num("connections/[part=tmdb]/id")
     assert there.text("connections/[part=tmdb]/role") == "catalogue" && there.text("connections/[part=tvmaze]/role") == "catalogue"
-    let _ = refused(409, "POST", "/api/connections", "{part: tmdb, settings: {key: ${quoted(key_of("tmdb").text("key"))}}}")
+    let _ = expect_refusal(409, "POST", "/api/connections", "{part: tmdb, settings: {key: ${quoted(key_of("tmdb").text("key"))}}}")
     let got = put("/api/connections/$tmdb", "{part: tmdb, settings: {key: ${quoted(key_of("tmdb").text("key"))}}}")
     assert got.at("settings") == json("{key: {set: true}}")
-    let _ = eventually("it to be asked", 20) { => asked("tmdb", "") }
+    let _ = expect_eventually("it to be asked", 20) { => asked("tmdb", "") }
     assert problem_of(tmdb) == .Null
     // Taken away, it only forgets what was filled in.
     let _ = delete("/api/connections/$tmdb")
@@ -265,7 +265,7 @@ test "a secret is not sent to another address" { provide { TestEnv.Set } {
         let id = connect(part, "{}")
         for address in [theirs.clone(), "$theirs/?x=${mock_address()}", "${mock_address()}@${theirs.replace("http://", "")}"] {
             let form = json("{part: $part, settings: {address: ${quoted(address)}}}")
-            for why in [refused(400, "POST", "/api/connections/try", form.with("{id: $id}").encode()), refused(400, "PUT", "/api/connections/$id", form.encode())] {
+            for why in [expect_refusal(400, "POST", "/api/connections/try", form.with("{id: $id}").encode()), expect_refusal(400, "PUT", "/api/connections/$id", form.encode())] {
                 if why.show("code | field") != "say_again | $secret" { wrong("$part at $address: ${why.encode()}") }
             }
         }
@@ -285,7 +285,7 @@ test "no answer and no log has a secret in it" { provide { TestEnv.Set } {
     trouble("plex", "how: refuse")
     let key = key_of("newznab").text("key")
     let seen = "${try_out(form_of("newznab", "{}")).encode()}${try_out(form_of("newznab", "{address: '${address_of("newznab")}/api?apikey=$key'}")).encode()}"
-    let _ = eventually("a line about it in the log", 5) { => Server.tail(40).contains("error:") }
+    let _ = expect_eventually("a line about it in the log", 5) { => Server.tail(40).contains("error:") }
     for path in ["/api/connections", "/api/health", "/api/parts", "/api/state", "/api/keys"] { seen.push(get(path).encode()) }
     assert seen.contains("\"set\": true")
     // Said by whoever asked, in the address.
@@ -295,7 +295,7 @@ test "no answer and no log has a secret in it" { provide { TestEnv.Set } {
 
 /// Start with an address the mock provider accepts. Changing an endpoint or
 /// trust setting must require fresh credentials before any provider call.
-fn working_settings(part: str) -> Json needs { Effects } {
+priv fn working_settings(part: str) -> Json needs { Effects } {
     match part {
         "plex.watchlist" => json("{token:${quoted(key_of("plex").text("token"))}}")
         "webhook" => json("{address:'${mock_address()}/hook/discord/1/sample',kind:discord,key:sample}")
@@ -351,7 +351,7 @@ test "a site that repeats the key does not give it away" { provide { TestEnv.Set
     let _ = post("/api/connections","{test:${quoted(good.text("test/id"))}}")
     let seen = try_out(form).encode()
     assert parrot.heard().contains("efgh")
-    let _ = eventually("a line about it in the log", 20) { => parrot.times() > 1 && Server.tail(40).contains("error:") }
+    let _ = expect_eventually("a line about it in the log", 20) { => parrot.times() > 1 && Server.tail(40).contains("error:") }
     let userinfo = "rowan:${key_of("newznab").text("key")}@"
     let target = address_of("sabnzbd").replace("http://","http://$userinfo")
     let c = post("/api/connections",form_of("sabnzbd","{address:${quoted(target)}}").encode())
@@ -359,7 +359,7 @@ test "a site that repeats the key does not give it away" { provide { TestEnv.Set
     assert c.text("settings/address") == target.replace(userinfo,"rowan:…@")
     trouble("sabnzbd","how: refuse")
     advance_clock("1h")
-    let _ = eventually("it to be a problem", 20) { => problem_of(id) }
+    let _ = expect_eventually("it to be a problem", 20) { => problem_of(id) }
     seen.push("${get("/api/connections").encode()}${get("/api/health").encode()}${Server.tail(500)}")
     assert seen.contains("Wrong: ")
     keeps_quiet(seen, ["efgh", key_of("newznab").text("key")])
@@ -385,8 +385,8 @@ test "an odd letter in a date ends nothing" { provide { TestEnv.Set } {
         // Killed three times in the middle of a question, it would not ask any more.
         Server.restart_gently()
         // Everybody is asked once after a start.
-        let _ = eventually("the site to be asked", 20) { => odd.times() > before }
-        never("arrtery to end:\n${Server.tail(20)}", 1) { => !Server.alive() }
+        let _ = expect_eventually("the site to be asked", 20) { => odd.times() > before }
+        assert_never("arrtery to end:\n${Server.tail(20)}", 1) { => !Server.alive() }
     }
     assert odd.heard().contains("t=search")
 } }
@@ -399,20 +399,20 @@ test "somebody whose answers end arrtery is left alone, and not for good" { prov
     let (site, plex) = (connect("newznab", "{}"), connect("plex", "{}"))
     let good = connect("sabnzbd", "{}")
     // Whoever is connected is asked for what is new at once. Killed in the middle of that, arrtery counts one more.
-    let _ = eventually("the site to be asked", 20) { => asked("newznab", "") }
+    let _ = expect_eventually("the site to be asked", 20) { => asked("newznab", "") }
     let _ = settles("the questions to the site", 1) { => "${times_asked("newznab")}" }
     Server.kill()
     for s in ["newznab", "plex"] { trouble(s, "how: slow, seconds: 15") }
     for _ in 0..3 {
         let (a, b) = (times_asked("newznab"), times_asked("plex"))
         Server.start()
-        let _ = eventually("both to be asked", 20) { => times_asked("newznab") > a && times_asked("plex") > b }
+        let _ = expect_eventually("both to be asked", 20) { => times_asked("newznab") > a && times_asked("plex") > b }
         Server.kill()
     }
     no_trouble()
     Server.start()
     for id in [site, plex] {
-        let s = eventually("connection $id to be left alone", 20) { => problem_of(id) }
+        let s = expect_eventually("connection $id to be left alone", 20) { => problem_of(id) }
         assert s.text("said").contains("Crashed arrtery repeatedly")
         let hour = s.num("until") - mock_now()
         assert hour > 3540 && hour < 3660
@@ -420,15 +420,15 @@ test "somebody whose answers end arrtery is left alone, and not for good" { prov
     assert problem_of(good) == .Null
     let (a, b) = (times_asked("newznab"), times_asked("plex"))
     advance_clock("40m")
-    never("a question to them", 3) { => times_asked("newznab") > a || times_asked("plex") > b }
+    assert_never("a question to them", 3) { => times_asked("newznab") > a || times_asked("plex") > b }
     // Saved again it is asked again, and the other when the hour is over.
     let _ = put("/api/connections/$site", form_of("newznab", "{}").encode())
-    let _ = eventually("the site to be well", 20) { => problem_of(site) == .Null && times_asked("newznab") > a }
+    let _ = expect_eventually("the site to be well", 20) { => problem_of(site) == .Null && times_asked("newznab") > a }
     assert problem_of(plex) != .Null
     advance_clock("21m")
-    let _ = eventually("Plex to be well", 20) { => problem_of(plex) == .Null && times_asked("plex") > b }
+    let _ = expect_eventually("Plex to be well", 20) { => problem_of(plex) == .Null && times_asked("plex") > b }
 } }
-fn times_asked(service: str) -> u64 needs { Effects } { asked(service, "").len() }
+priv fn times_asked(service: str) -> u64 needs { Effects } { asked(service, "").len() }
 
 test "somebody who wants quiet for days is not waited for" { provide { TestEnv.Set } {
     nothing_connected()
@@ -440,16 +440,16 @@ test "somebody who wants quiet for days is not waited for" { provide { TestEnv.S
         assert tick() - began < 22_000
     }
     let began = tick()
-    let _ = refused(503, "GET", "/api/find/show/tvmaze:1", "")
+    let _ = expect_refusal(503, "GET", "/api/find/show/tvmaze:1", "")
     assert tick() - began < 22_000
 } }
 
 // ---- signing in elsewhere
 
-fn open_door() -> str needs { Effects } { post("/api/connections/door", "{part: plex}").text("ticket") }
-fn through_door(ticket: str) -> Json needs { Effects } { post("/api/connections/door/$ticket", "") }
+priv fn open_door() -> str needs { Effects } { post("/api/connections/door", "{part: plex}").text("ticket") }
+priv fn through_door(ticket: str) -> Json needs { Effects } { post("/api/connections/door/$ticket", "") }
 /// The first of them says yes on Plex's page.
-fn says_yes() needs { Effects } { let _ = mock_set("signin", "{service: plex, who: ${quoted(mock("").text("people/0"))}}") }
+priv fn says_yes() needs { Effects } { let _ = mock_set("signin", "{service: plex, who: ${quoted(mock("").text("people/0"))}}") }
 
 test "through the door and connected" { provide { TestEnv.Set } {
     nothing_connected()
@@ -466,8 +466,8 @@ test "through the door and connected" { provide { TestEnv.Set } {
     assert post("/api/connections", form).at("settings") == got.at("settings")
     // It is the same person at the other door of the same house.
     assert try_out(json("{part: plex.watchlist, settings: {}, ticket: $ticket}")).is("ok")
-    let _ = refused(404, "POST", "/api/connections/try", "{part: newznab, settings: {address: 'http://x'}, ticket: $ticket}")
-    no_strangers()
+    let _ = expect_refusal(404, "POST", "/api/connections/try", "{part: newznab, settings: {address: 'http://x'}, ticket: $ticket}")
+    assert_no_strangers()
 } }
 
 test "tickets nobody was given" { provide { TestEnv.Set } {
@@ -476,19 +476,19 @@ test "tickets nobody was given" { provide { TestEnv.Set } {
         let a = ask("POST", "/api/connections/door/$ticket", "")
         if a.status != 404 { wrong("the ticket ${cut_at(ticket, 20)} was answered ${a.shortly()}") }
     }
-    assert refused(404, "POST", "/api/connections", "{part: plex, settings: {}, ticket: '1'}").text("code") == "door_gone"
-    for part in ["newznab", "nonsense", "''"] { assert refused(400, "POST", "/api/connections/door", "{part: $part}").text("field") == "part" }
+    assert expect_refusal(404, "POST", "/api/connections", "{part: plex, settings: {}, ticket: '1'}").text("code") == "door_gone"
+    for part in ["newznab", "nonsense", "''"] { assert expect_refusal(400, "POST", "/api/connections/door", "{part: $part}").text("field") == "part" }
     // Nobody at Plex was asked about one of them.
     assert asked("plextv", "/pins").is_empty()
     let ticket = open_door()
     advance_clock("2h")
-    assert refused(404, "POST", "/api/connections/door/$ticket", "").text("code") == "door_gone"
+    assert expect_refusal(404, "POST", "/api/connections/door/$ticket", "").text("code") == "door_gone"
 } }
 
 test "the other side is down, and the network blinks while somebody types their password" { provide { TestEnv.Set } {
     nothing_connected()
     trouble("plextv", "how: away")
-    let why = refused(503, "POST", "/api/connections/door", "{part: plex}")
+    let why = expect_refusal(503, "POST", "/api/connections/door", "{part: plex}")
     assert why.text("code") == "in_trouble" && why.said("said") != ""
     no_trouble()
     let ticket = open_door()
@@ -504,52 +504,52 @@ test "the other side is down, and the network blinks while somebody types their 
 test "a connection that breaks and mends, and open pages hear of it" { provide { TestEnv.Set } {
     nothing_connected()
     let plex = connect("plex", "{}")
-    let _ = eventually("Plex to be asked", 20) { => asked("plex", "") }
+    let _ = expect_eventually("Plex to be asked", 20) { => asked("plex", "") }
     assert problem_of(plex) == .Null
     let page = open_page()
     let _ = settles("what the page hears", 1) { => "${tells_of_health(page)}" }
     let before = tells_of_health(page)
     trouble("plex", "how: away")
     advance_clock("61s")
-    let s = eventually("Plex to be missed", 20) { => problem_of(plex) }
+    let s = expect_eventually("Plex to be missed", 20) { => problem_of(plex) }
     assert s.show("cause | until") == "offline | null"
     assert get("/api/connections").at("connections/-1/problem") == s
-    let _ = eventually("the page to hear that it is gone", 20) { => tells_of_health(page) > before }
+    let _ = expect_eventually("the page to hear that it is gone", 20) { => tells_of_health(page) > before }
     before = tells_of_health(page)
     no_trouble()
     advance_clock("61s")
-    let _ = eventually("Plex to be well again", 20) { => problem_of(plex) == .Null }
+    let _ = expect_eventually("Plex to be well again", 20) { => problem_of(plex) == .Null }
     assert Server.tail(40).contains("Plex: fixed")
-    let _ = eventually("the page to hear that it is back", 20) { => tells_of_health(page) > before }
+    let _ = expect_eventually("the page to hear that it is back", 20) { => tells_of_health(page) > before }
 } }
 /// How often a page was told, in one breath, to look at the connections and at how they are.
-fn tells_of_health(page: Page) -> u64 needs { Effects } { page.heard("changed").filter({ e => e.all("what").contains(json("connections")) && e.all("what").contains(json("health")) }).len() }
+priv fn tells_of_health(page: Page) -> u64 needs { Effects } { page.heard("changed").filter({ e => e.all("what").contains(json("connections")) && e.all("what").contains(json("health")) }).len() }
 
 /// Many allow a hundred questions a day.
 test "a site is not asked again and again" { provide { TestEnv.Set } {
     nothing_connected()
     let id = connect("newznab", "{}")
-    let _ = eventually("the site to be asked", 20) { => asked("newznab", "") }
+    let _ = expect_eventually("the site to be asked", 20) { => asked("newznab", "") }
     let _ = settles("the questions", 1) { => "${times_asked("newznab")}" }
     // What is new, now and then, and nothing else.
     let most = times_asked("newznab")
     for _ in 0..4 {
         most += 1
         advance_clock("6h")
-        never("more than one question in six hours", 2) { => times_asked("newznab") > most }
+        assert_never("more than one question in six hours", 2) { => times_asked("newznab") > most }
     }
     // A key that is no good is noticed, and not tried until the account is locked.
     trouble("newznab", "how: refuse")
     advance_clock("6h")
-    assert eventually("the key to be refused", 20) { => problem_of(id) }.text("cause") == "login"
+    assert expect_eventually("the key to be refused", 20) { => problem_of(id) }.text("cause") == "login"
     let before = times_asked("newznab")
     for _ in 0..3 {
         advance_clock("1h")
-        never("a question with the wrong key", 2) { => times_asked("newznab") > before }
+        assert_never("a question with the wrong key", 2) { => times_asked("newznab") > before }
     }
     no_trouble()
     let _ = put("/api/connections/$id", form_of("newznab", "{}").encode())
-    let _ = eventually("it to be well", 20) { => problem_of(id) == .Null && times_asked("newznab") > before }
+    let _ = expect_eventually("it to be well", 20) { => problem_of(id) == .Null && times_asked("newznab") > before }
 } }
 
 // ---- what somebody likes
@@ -563,13 +563,13 @@ test "quality saves release exclusions across restarts" { provide { TestEnv.Set 
     assert q.at("exclude") == example("quality.json", []).at("exclude")
     assert q.at("holds") == example("quality.json", []).at("holds")
     let body = "$tv, films: {resolution: '4k', size: best}, exclude: {full_disc: true, remux: false, three_d: true}"
-    let _ = refused(409, "PUT", "/api/quality", "{$body, resume_scores: 1}")
+    let _ = expect_refusal(409, "PUT", "/api/quality", "{$body, resume_scores: 1}")
     assert get("/api/quality") == q
     let got = put("/api/quality", "{$body, resume_scores: 0}")
     assert got.show("exclude/full_disc | exclude/remux | exclude/three_d") == "true | false | true"
     assert got.show("tv/resolution | tv/size | films/resolution | films/size") == "720p | small | 4k | best"
-    for bad in ["{resolution: '8k', size: best}", "{resolution: '4k', size: huge}", "{resolution: SD, size: best}"] { assert refused(400, "PUT", "/api/quality", "{$tv, films: $bad}").text("field") == "films" }
-    let _ = refused(400, "PUT", "/api/quality", "{$tv}")
+    for bad in ["{resolution: '8k', size: best}", "{resolution: '4k', size: huge}", "{resolution: SD, size: best}"] { assert expect_refusal(400, "PUT", "/api/quality", "{$tv, films: $bad}").text("field") == "films" }
+    let _ = expect_refusal(400, "PUT", "/api/quality", "{$tv}")
     Server.restart()
     assert get("/api/quality") == got
 } }
@@ -584,9 +584,9 @@ test "languages" { provide { TestEnv.Set } {
     let got = put("/api/languages", "{subtitles: [en, nl, pt-br], sound: en}")
     assert got.show("sdh | foreign") == "never | true"
     let many: Vec<str> = Vec.filled(31, "en")
-    for bad in ["[klingon]", "['']", listed(many)] { assert refused(400, "PUT", "/api/languages", "{subtitles: $bad, sound: null}").text("field") == "subtitles" }
-    assert refused(400, "PUT", "/api/languages", "{subtitles: [en], sound: x}").text("field") == "sound"
-    let _ = refused(400, "PUT", "/api/languages", "{subtitles: en, sound: null}")
+    for bad in ["[klingon]", "['']", listed(many)] { assert expect_refusal(400, "PUT", "/api/languages", "{subtitles: $bad, sound: null}").text("field") == "subtitles" }
+    assert expect_refusal(400, "PUT", "/api/languages", "{subtitles: [en], sound: x}").text("field") == "sound"
+    let _ = expect_refusal(400, "PUT", "/api/languages", "{subtitles: en, sound: null}")
     Server.restart()
     assert get("/api/languages") == got
 } }
@@ -600,8 +600,8 @@ test "advanced" { provide { TestEnv.Set } {
     assert got == json("{avoid: [cam], prefer: [repack], most_gb_per_hour: 4.5, replace_by_itself: true}")
     // One does not forget the other.
     assert get("/api/languages").text("sound") == "nl"
-    for bad in ["0", "-1", "1000000000", "'4'"] { let _ = refused(400, "PUT", "/api/advanced", none.with("{most_gb_per_hour: $bad}").encode()) }
-    let _ = refused(400, "PUT", "/api/advanced", none.with("{avoid: [${quoted("a\nb")}]}").encode())
+    for bad in ["0", "-1", "1000000000", "'4'"] { let _ = expect_refusal(400, "PUT", "/api/advanced", none.with("{most_gb_per_hour: $bad}").encode()) }
+    let _ = expect_refusal(400, "PUT", "/api/advanced", none.with("{avoid: [${quoted("a\nb")}]}").encode())
     Server.restart()
     assert get("/api/advanced") == got
     assert put("/api/advanced", none.encode()) == none

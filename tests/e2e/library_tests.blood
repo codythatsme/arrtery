@@ -2,14 +2,14 @@
 namespace tests
 
 /// What there is of that name, once somebody has looked.
-fn found_by(words: str) -> Json needs { Effects } {
-    let _ = eventually("somebody to have looked", 20) { => !find_now(words).is("looking") }
+priv fn found_by(words: str) -> Json needs { Effects } {
+    let _ = expect_eventually("somebody to have looked", 20) { => !find_now(words).is("looking") }
     find_now(words)
 }
-fn find_now(words: str) -> Json needs { Effects } { get("/api/find?words=${in_url(words)}&kind=") }
-fn found_moth() -> Json needs { Effects } { found_by("moth").at("found/[title=The Moth Department]") }
+priv fn find_now(words: str) -> Json needs { Effects } { get("/api/find?words=${in_url(words)}&kind=") }
+priv fn found_moth() -> Json needs { Effects } { found_by("moth").at("found/[title=The Moth Department]") }
 /// "1: wanted" of each season and of every way its episodes are.
-fn seasons_are(t: Json) -> Vec<str> needs { Effects } {
+priv fn seasons_are(t: Json) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for s in t.all("seasons") {
         for u in s.all("units") {
@@ -25,19 +25,19 @@ test "what is found can be asked for" { provide { TestEnv.Set } {
     assert found_by("moth").is_null("problem")
     let moth = found_moth()
     assert moth.show("kind | id | status | year") == "show | null | null | 2025"
-    let _ = eventually("its picture", 20) { => found_moth().said("poster").starts_with("/api/posters/x") }
+    let _ = expect_eventually("its picture", 20) { => found_moth().said("poster").starts_with("/api/posters/x") }
     let whole = get("/api/find/show/${moth.text("ids/0/key")}%3A${moth.text("ids/0/value")}")
     assert same(whole.rows("seasons", "number | units"), ["1 | 8", "2 | 8"])
-    let _ = refused(404, "GET", "/api/find/show/tvmaze%3A1", "")
+    let _ = expect_refusal(404, "GET", "/api/find/show/tvmaze%3A1", "")
     // Asked for, it has its name at once and its episodes in a moment.
     let ids = moth.text("ids")
     let id = post("/api/titles", "{kind: show, ids: $ids, monitor: season, season: 2, quality: {resolution: 4k, size: small}}").num("id")
     let t = one(id)
     assert t.show("title | monitor") == "The Moth Department | some"
     assert t.at("quality") == json("{resolution: 4k, size: small, own: true, allowed: [], hold: ''}")
-    let _ = eventually("its episodes", 20) { => one(id).is("seasons") }
+    let _ = expect_eventually("its episodes", 20) { => one(id).is("seasons") }
     assert same(seasons_are(one(id)), ["2: wanted", "1: unwanted"])
-    let _ = eventually("its picture", 20) { => one(id).said("poster") == "/api/posters/$id" }
+    let _ = expect_eventually("its picture", 20) { => one(id).said("poster") == "/api/posters/$id" }
     assert found_moth().show("id | status") == "$id | wanted"
     assert post("/api/titles", "{kind: show, ids: $ids, monitor: all}").num("id") == id
     for (wanted, status) in [("new", "unwanted"), ("none", "unwanted"), ("all", "wanted")] {
@@ -56,16 +56,16 @@ test "library tags can be created, assigned, filtered, renamed and deleted" { pr
     let _ = settled()
     let id = title("Copperwing").num("id")
     let path = "/api/titles/$id/tags"
-    let _ = refused(400, "POST", "/api/tags", "{name: '   '}")
+    let _ = expect_refusal(400, "POST", "/api/tags", "{name: '   '}")
     let _ = post("/api/tags", "{name: ' Weekend '}")
-    let _ = refused(400, "POST", "/api/tags", "{name: weekend}")
+    let _ = expect_refusal(400, "POST", "/api/tags", "{name: weekend}")
     let tag = get("/api/tags").num("tags/0/id")
     let _ = put(path, "{tags: [$tag], create: [Family, FAMILY]}")
     if one(id).rows("tags", "name") != ["Family", "Weekend"] { wrong("Title did not keep its tags") }
-    let _ = refused(404, "PUT", path, "{tags: [9999], create: [River]}")
-    let _ = refused(400, "PUT", path, "{tags: [], create: ['']}")
-    let _ = refused(400, "GET", "/api/titles?tag=not-a-number", "")
-    let _ = refused(400, "PUT", "/api/tags/$tag", "{name: family}")
+    let _ = expect_refusal(404, "PUT", path, "{tags: [9999], create: [River]}")
+    let _ = expect_refusal(400, "PUT", path, "{tags: [], create: ['']}")
+    let _ = expect_refusal(400, "GET", "/api/titles?tag=not-a-number", "")
+    let _ = expect_refusal(400, "PUT", "/api/tags/$tag", "{name: family}")
     let _ = put("/api/tags/$tag", "{name: Saturdays}")
     let filtered = get("/api/titles?tag=$tag&kind=film&words=cop&sort=year&status=here")
     if filtered.show("total | here | titles/0/id") != "1 | 1 | $id" || get("/api/titles?tag=$tag&kind=show").num("total") != 0 { wrong("Tag filter did not combine with library filters") }
@@ -84,21 +84,21 @@ test "a number alone will do" { provide { TestEnv.Set } {
     library()
     let nobodys = post("/api/titles", "{kind: film, ids: [{key: tmdb, value: '9000999'}], monitor: all}").text("id")
     assert get("/api/titles/$nobodys").text("title") == "A film (tmdb 9000999)"
-    let _ = eventually("it to be said that nobody knows it", 20) { => news_with("not found. Search for it again.") }
+    let _ = expect_eventually("it to be said that nobody knows it", 20) { => news_with("not found. Search for it again.") }
     let said = get("/api/news").all("news").filter({ n => n.encode().contains("not found. Search for it again.") })
     assert said[0].text("title") == nobodys
     let id = post("/api/titles", "{kind: film, ids: [{key: tmdb, value: '9000004'}], monitor: all}").num("id")
-    let _ = eventually("what it is about", 20) { => one(id).is("about") }
+    let _ = expect_eventually("what it is about", 20) { => one(id).is("about") }
 } }
 
 test "nonsense about titles is refused" { provide { TestEnv.Set } {
     library()
     let good = json("{kind: film, ids: [{key: tmdb, value: '9000004'}], monitor: all}")
     for change in ["{kind: song}", "{ids: []}", "{ids: [{key: '', value: ''}]}", "{monitor: maybe}", "{monitor: season}", "{quality: {resolution: 8k, size: small}}", "{kind: 7}", "{ids: x}"] {
-        let _ = refused(400, "POST", "/api/titles", good.with(change).encode())
+        let _ = expect_refusal(400, "POST", "/api/titles", good.with(change).encode())
     }
-    for path in ["titles?kind=song", "titles?status=lost", "titles?sort=size", "titles?after=x", "titles?after=1-x", "news?after=x"] { let _ = refused(400, "GET", "/api/$path", "") }
-    for path in ["titles/99", "titles/0", "titles/x", "titles/99999999999999999999", "posters/99", "posters/arrtery.db", "posters/x", "find/song/tmdb:1", "find/film/tmdb"] { let _ = refused(404, "GET", "/api/$path", "") }
+    for path in ["titles?kind=song", "titles?status=lost", "titles?sort=size", "titles?after=x", "titles?after=1-x", "news?after=x"] { let _ = expect_refusal(400, "GET", "/api/$path", "") }
+    for path in ["titles/99", "titles/0", "titles/x", "titles/99999999999999999999", "posters/99", "posters/arrtery.db", "posters/x", "find/song/tmdb:1", "find/film/tmdb"] { let _ = expect_refusal(404, "GET", "/api/$path", "") }
     assert titles("").is_empty()
 } }
 
@@ -144,7 +144,7 @@ test "a page of somebody else cannot even ask" { provide { TestEnv.Set } {
 
 // ---- taking out
 
-fn take_out(name: str, files: str) needs { Effects } { let _ = delete("/api/titles/${title(name).text("id")}?files=$files") }
+priv fn take_out(name: str, files: str) needs { Effects } { let _ = delete("/api/titles/${title(name).text("id")}?files=$files") }
 
 test "what is not the title's stays when it is deleted" { provide { TestEnv.Set } {
     library()
@@ -168,7 +168,7 @@ test "a video that somebody replaced is not deleted" { provide { TestEnv.Set } {
     let _ = choose_folders()
     let _ = settled()
     let theirs = put_file(films(), "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 777)
-    assert refused(409, "DELETE", "/api/titles/${title("Copperwing").text("id")}?files=delete", "").text("code") == "changed"
+    assert expect_refusal(409, "DELETE", "/api/titles/${title("Copperwing").text("id")}?files=delete", "").text("code") == "changed"
     assert size_of(theirs) == 777
     // It is still on the books, and can be taken out again.
     assert title("Copperwing").is("id")
@@ -187,8 +187,8 @@ test "nothing is deleted while the disk is away" { provide { TestEnv.Set } {
     let film = "Copperwing (2025)/Copperwing (2025) 1080p.mkv"
     let _ = put_file(films(), film, size_of("$away/$film"))
     advance_clock("2m")
-    let _ = eventually("the disk to be missed", 20) { => !get("/api/folders").is("films/there") }
-    assert refused(409, "DELETE", "/api/titles/$id?files=delete", "").text("code") == "away"
+    let _ = expect_eventually("the disk to be missed", 20) { => !get("/api/folders").is("films/there") }
+    assert expect_refusal(409, "DELETE", "/api/titles/$id?files=delete", "").text("code") == "away"
     assert same(on_disk(films()), [film])
     assert on_disk(away).len() == 3
     assert title("Copperwing").is("id")
@@ -204,18 +204,18 @@ test "a title that is taken out comes back only when it is asked for" { provide 
     let id = title("Copperwing").text("id")
     take_out("Copperwing", "keep")
     take_out("Slow Thunder", "delete")
-    let _ = refused(404, "GET", "/api/titles/$id", "")
+    let _ = expect_refusal(404, "GET", "/api/titles/$id", "")
     assert titles("").is_empty()
     assert exists("${films()}/Copperwing (2025)/Copperwing (2025) 1080p.mkv")
     assert exists("${films()}/Slow Thunder (2013)/Slow Thunder (2013) 1080p.en.srt")
     // Not by itself, whoever looks through the folders.
     sweep("7h")
     let _ = settled()
-    never("it to come back by itself", 2) { => titles("") }
+    assert_never("it to come back by itself", 2) { => titles("") }
     let film = found_by("copperwing").at("found/[title=Copperwing]")
     assert film.is_null("id")
     let _ = post("/api/titles", "{kind: film, ids: ${film.text("ids")}, monitor: all}")
-    let _ = eventually("its file to be found again", 20) { => title("Copperwing").text("status") == "here" }
+    let _ = expect_eventually("its file to be found again", 20) { => title("Copperwing").text("status") == "here" }
 } }
 
 // ---- posters and lists
@@ -225,7 +225,7 @@ test "a poster is sent once" { provide { TestEnv.Set } {
     let _ = shelve(films(), "[copperwing]", "film")
     let _ = choose_folders()
     let _ = settled()
-    let address = eventually("its poster", 20) { => title("Copperwing").said("poster") }
+    let address = expect_eventually("its poster", 20) { => title("Copperwing").said("poster") }
     let a = ask("GET", address, "")
     assert a.status == 200
     assert a.header("Content-Type") == "image/jpeg"

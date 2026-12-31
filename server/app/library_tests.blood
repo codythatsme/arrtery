@@ -52,21 +52,21 @@ test "the newest of equivalent copies is shown regardless of file order" {
 
 test "a poster that is too large is made smaller, and what is no picture is none" {
     let big = image.Image { w: 900, h: 1350, pixels: Vec.filled(900 * 1350 * 4, 90) }
-    let .Some(p) = as_poster(image.png_encode(big)?) else { return }
+    let .Some(p) = Picture.from_bytes(image.png_encode(big)?) else { return }
     let h = image.inspect(p.bytes, image.Caps.default())?
     assert (h.w, h.h) == (480, 720) && p.kind == "image/jpeg" && p.ending == "jpg"
     // One that is small already stays as it came.
     let small = image.jpeg_encode_420(image.Image { w: 300, h: 450, pixels: Vec.filled(300 * 450 * 4, 90) }, 80)?
-    let .Some(q) = as_poster(small) else { return }
+    let .Some(q) = Picture.from_bytes(small) else { return }
     assert q.bytes == small
-    assert as_poster(std.bytes.of_str("<html>Sorry</html>")) is .None && as_poster([]) is .None
+    assert Picture.from_bytes(std.bytes.of_str("<html>Sorry</html>")) is .None && Picture.from_bytes([]) is .None
 }
 
 test "a picture that is small to send and huge to unpack is no poster" {
     // Nothing but the beginning of a PNG: 500 wide, and 700 or 60,000 high.
     let fine = std.enc.hex_decode_vec("89504e470d0a1a0a0000000d49484452000001f4000002bc08000000003c5e12ca0000000b49444154789c6360800100000a00017f80745e0000000049454e44ae426082")?
     let huge = std.enc.hex_decode_vec("89504e470d0a1a0a0000000d49484452000001f40000ea60080000000069ed26ee0000000b49444154789c6360800100000a00017f80745e0000000049454e44ae426082")?
-    assert as_poster(fine) is .Some(_) && as_poster(huge) is .None
+    assert Picture.from_bytes(fine) is .Some(_) && Picture.from_bytes(huge) is .None
 }
 
 test "somebody who types on is only told about the last words" {

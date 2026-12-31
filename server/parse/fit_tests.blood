@@ -2,7 +2,7 @@
 namespace parse
 
 /// Seasons with so many episodes each. A unit's id is its title, season and episode: 10203 is title 1, S02E03.
-fn aired(id: u64, seasons: Vec<u32>) -> Numbering {
+priv fn aired(id: u64, seasons: Vec<u32>) -> Numbering {
     let n = Numbering { name: "aired" }
     for s in 0..seasons.len() {
         for e in 1..=seasons[s] {
@@ -12,22 +12,22 @@ fn aired(id: u64, seasons: Vec<u32>) -> Numbering {
     }
     n
 }
-fn counted_from_first(aired: Numbering) -> Numbering {
+priv fn counted_from_first(aired: Numbering) -> Numbering {
     let n = Numbering { name: "absolute", seasons: false }
     for s in aired.spots {
         n.spots.push(Spot { episode: n.spots.len().to_u32() + 1, unit: s.unit })
     }
     n
 }
-fn a_show(id: u64, name: str, year: u32, country: str, seasons: Vec<u32>) -> Title {
+priv fn a_show(id: u64, name: str, year: u32, country: str, seasons: Vec<u32>) -> Title {
     let n = aired(id, seasons)
     let units: Vec<Unit> = [Unit { id: s.unit } for s in n.spots]
     Title { id, kind: .Show, name: name.clone(), year: .Some(year), country: country.clone(), units, numberings: [n] }
 }
-fn a_film(id: u64, name: str, year: u32) -> Title {
+priv fn a_film(id: u64, name: str, year: u32) -> Title {
     Title { id, kind: .Film, name: name.clone(), year: .Some(year), units: [Unit { id: id * 10000 }] }
 }
-fn call(mut t: Title, unit: u64, name: str, airs: str) {
+priv fn call(mut t: Title, unit: u64, name: str, airs: str) {
     for u in mut t.units {
         if u.id == unit {
             u.name = name.clone()
@@ -36,7 +36,7 @@ fn call(mut t: Title, unit: u64, name: str, airs: str) {
     }
 }
 
-fn library() -> Vec<Title> {
+priv fn library() -> Vec<Title> {
     let lanterns = a_show(1, "Paper Lanterns", 2014, "US", [3, 3])
     call(mut lanterns, 10101, "The Long Road", "2014-03-01")
     call(mut lanterns, 10102, "Glass", "2014-03-08")
@@ -76,20 +76,20 @@ fn library() -> Vec<Title> {
 }
 
 /// The answer as short text: "sure 1: 10102", "unsure 1: 10102 or 1: 10203", "no".
-fn short(f: Fit) -> str {
+priv fn short(f: Fit) -> str {
     match f {
         .Sure { title, units, pack, .. } => "sure $title:${if pack { " pack" } else { "" }}${ids(units)}",
         .Unsure { maybe, .. } => "unsure ${std.text.join(maybe.map { g => "${g.title}:${ids(g.units)}" }, " or ")}",
-        .No { .. } => "no",
+        .No => "no",
     }
 }
-fn ids(units: Vec<u64>) -> str { std.text.join(units.map { u => " $u" }, "") }
-fn why(f: Fit) -> str {
+priv fn ids(units: Vec<u64>) -> str { std.text.join(units.map { u => " $u" }, "") }
+priv fn why(f: Fit) -> str {
     match f { .Sure { why, .. } | .Unsure { why, .. } | .No { why } => why.clone() }
 }
-fn ask(k: Known, name: str) -> str { short(k.fit(read(name))) }
+priv fn ask(k: Known, name: str) -> str { short(k.fit(read(name))) }
 
-const WEB: str = "1080p.WEB.h264-GRP"
+priv const WEB: str = "1080p.WEB.h264-GRP"
 
 test "one unit" {
     let k = Known.of(library())
@@ -324,10 +324,10 @@ test "specials are asked about" {
     assert ask(k, "[Grp] Hoshi no Umi - OVA 1 [1080p]") == "no" && ask(k, "[Grp] Hoshi no Umi - NCOP01 [1080p]") == "no"
     assert ask(k, "Paper.Lanterns.S02E00.Special.$WEB") == "unsure 1:"
 }
-fn second_season(name: str, episodes: Vec<u32>) -> Numbering { Numbering { name: name.clone(), spots: episodes.map({ e => Spot { season: 2, episode: e, unit: 100 + e.to_u64() } }) } }
-fn eight(move numberings: Vec<Numbering>) -> Known {
+priv fn second_season(name: str, episodes: Vec<u32>) -> Numbering { Numbering { name: name.clone(), spots: episodes.map({ e => Spot { season: 2, episode: e, unit: 100 + e.to_u64() } }) } }
+priv fn eight(move numberings: Vec<Numbering>) -> Known {
     let t = Title { id: 1, kind: .Show, name: "Paper Lanterns", numberings: move numberings }
-    for e in 1u64..=9 { t.units.push(Unit { id: 100 + e, name: "" }) }
+    for e in 1..=9 { t.units.push(Unit { id: 100 + e, name: "" }) }
     Known.of([t])
 }
 test "of a season that two lists have in two lengths only what both have is sure to be in it" {

@@ -3,16 +3,16 @@
 namespace tests
 
 /// A still mock server in which articles come as fast as they can.
-fn quick_news() needs { Effects } {
+priv fn quick_news() needs { Effects } {
     start_stopped_mock()
     let _ = mock_set("news", "{seconds: 0}")
 }
 
 /// Just enough of a client to look at what comes.
-struct Newsreader { line: u64, heard: Vec<u8> = [], at: u64 = 0, gone: bool = false, greeting: str = "", let_in: str = "" }
+priv struct Newsreader { priv line: u64, priv heard: Vec<u8> = [], priv at: u64 = 0, priv gone: bool = false, priv greeting: str = "", priv let_in: str = "" }
 
 /// Somebody at the door of "news" or "news2", signed in unless told otherwise.
-fn at_news(server: str = "news", sign_in: bool = true) -> Newsreader needs { Effects } {
+priv fn at_news(server: str = "news", sign_in: bool = true) -> Newsreader needs { Effects } {
     let about = mock("news").at(server)
     let r = Newsreader { line: TestEnv.dial(about.num("port").to_u16()) }
     // One that goes away may do so before anybody has come in.
@@ -23,11 +23,11 @@ fn at_news(server: str = "news", sign_in: bool = true) -> Newsreader needs { Eff
     }
     r
 }
-fn Newsreader.send(r: Newsreader, lines: [str]) needs { Effects } {
+priv fn Newsreader.send(r: Newsreader, lines: [str]) needs { Effects } {
     say(r.line, std.bytes.of_str(std.text.join(lines.to_vec().map({ l => "$l\r\n" }), "")), std.sys.Clock.now() + 10_000_000_000)
 }
 /// Everything up to these bytes, which go too. When they hang up before, or nothing comes for so long, there is nothing.
-fn Newsreader.until(mut r: Newsreader, mark: [u8], ms: u64 = 10_000) -> Option<Vec<u8>> needs { Effects } {
+priv fn Newsreader.until(mut r: Newsreader, mark: [u8], ms: u64 = 10_000) -> Option<Vec<u8>> needs { Effects } {
     let end = tick() + ms
     let from = r.at
     loop {
@@ -53,20 +53,32 @@ fn Newsreader.until(mut r: Newsreader, mark: [u8], ms: u64 = 10_000) -> Option<V
     }
 }
 /// One line, or "" when they have hung up.
-fn Newsreader.hear(mut r: Newsreader) -> str needs { Effects } {
+priv fn Newsreader.hear(mut r: Newsreader) -> str needs { Effects } {
     if r.until(std.bytes.of_str("\r\n").view_of()) is .Some(l) { return std.text.from_utf8_lossy(l.view_of()) }
     if !r.gone { give_up("the news server says nothing for ten seconds") }
     ""
 }
-fn Newsreader.ask(mut r: Newsreader, line: str) -> str needs { Effects } { r.send([line.clone()]); r.hear() }
+priv fn Newsreader.ask(mut r: Newsreader, line: str) -> str needs { Effects } {
+    r.send([line.clone()])
+    r.hear()
+}
 /// The three digits with which it answers.
-fn Newsreader.code(mut r: Newsreader, line: str) -> str needs { Effects } { let said = r.ask(line); if said.len() < 3 { said } else { said[0..3].clone() } }
+priv fn Newsreader.code(mut r: Newsreader, line: str) -> str needs { Effects } {
+    let said = r.ask(line)
+    if said.len() < 3 { said } else { said[0..3].clone() }
+}
 /// What comes after the first line, with its dots put right.
-fn Newsreader.block(mut r: Newsreader) -> Vec<u8> needs { Effects } {
+priv fn Newsreader.block(mut r: Newsreader) -> Vec<u8> needs { Effects } {
     // An empty one has only its dot.
     while r.heard.len() - r.at < 3 && !r.gone { let _ = r.until(std.bytes.of_str("\0never").view_of(), 1) }
-    if r.heard.len() - r.at >= 3 && std.text.from_utf8_lossy(r.heard.view_of()[r.at..r.at + 3]) == ".\r\n" { r.at += 3; return [] }
-    let all = r.until(std.bytes.of_str("\r\n.\r\n").view_of()) ?? { give_up("an article without an end"); [] }
+    if r.heard.len() - r.at >= 3 && std.text.from_utf8_lossy(r.heard.view_of()[r.at..r.at + 3]) == ".\r\n" {
+        r.at += 3
+        return []
+    }
+    let all = r.until(std.bytes.of_str("\r\n.\r\n").view_of()) ?? {
+        give_up("an article without an end")
+        []
+    }
     let out: Vec<u8> = []
     let i: u64 = 0
     while i < all.len() {
@@ -77,12 +89,12 @@ fn Newsreader.block(mut r: Newsreader) -> Vec<u8> needs { Effects } {
     out
 }
 /// The article, or nothing and what was said instead.
-fn Newsreader.body(mut r: Newsreader, id: str) -> (Vec<u8>, str) needs { Effects } {
+priv fn Newsreader.body(mut r: Newsreader, id: str) -> (Vec<u8>, str) needs { Effects } {
     let said = r.ask("BODY <$id>")
     if said.starts_with("222") { (r.block(), "") } else { ([], said) }
 }
 /// Which of these are there: "+" for each that is, "-" for each that is not.
-fn Newsreader.has(mut r: Newsreader, ids: Vec<str>) -> str needs { Effects } {
+priv fn Newsreader.has(mut r: Newsreader, ids: Vec<str>) -> str needs { Effects } {
     r.send(ids.map({ i => "STAT <$i>" }).view_of())
     let out = ""
     for _ in ids { out.push(if r.hear().starts_with("223") { "+" } else { "-" }) }
@@ -90,7 +102,7 @@ fn Newsreader.has(mut r: Newsreader, ids: Vec<str>) -> str needs { Effects } {
 }
 
 /// What somebody hears who comes only for that.
-fn there_at(server: str, ids: Vec<str>) -> str needs { Effects } {
+priv fn there_at(server: str, ids: Vec<str>) -> str needs { Effects } {
     let r = at_news(server)
     let out = r.has(ids)
     TestEnv.hang_up(r.line)
@@ -100,18 +112,24 @@ fn there_at(server: str, ids: Vec<str>) -> str needs { Effects } {
 // ---- an article
 
 /// What one yEnc article has in it, as http://www.yenc.org/yenc-draft.1.3.txt says.
-struct Uncoded { name: str, size: u64, at: u64, data: Vec<u8>, fits: bool }
-fn yenc_word(line: str, name: str) -> str { (line.split(" $name=").get_cloned(1) ?? "").split(" ")[0].clone() }
-fn yenc_number(line: str, name: str) -> u64 needs { Effects } { std.num.parse_u64(yenc_word(line, name)) ?? { give_up("no $name in $line"); 0 } }
+priv struct Uncoded { priv name: str, priv size: u64, priv at: u64, priv data: Vec<u8>, priv fits: bool }
+priv fn yenc_word(line: str, name: str) -> str { (line.split(" $name=").get_cloned(1) ?? "").split(" ")[0].clone() }
+priv fn yenc_number(line: str, name: str) -> u64 needs { Effects } { std.num.parse_u64(yenc_word(line, name)) ?? {
+    give_up("no $name in $line")
+    0
+} }
 /// The numbers of its lines go from the first byte of each to behind its last.
-fn lines_of(a: Vec<u8>) -> Vec<(u64, u64)> {
+priv fn lines_of(a: Vec<u8>) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let from: u64 = 0
-    for i in 0..a.len() { if a[i] == '\n' && i > 0 && a[i - 1] == '\r' { out.push((from, i - 1)); from = i + 1 } }
+    for i in 0..a.len() { if a[i] == '\n' && i > 0 && a[i - 1] == '\r' {
+        out.push((from, i - 1))
+        from = i + 1
+    } }
     out.push((from, a.len()))
     out
 }
-fn uncoded(a: Vec<u8>) -> Uncoded needs { Effects } {
+priv fn uncoded(a: Vec<u8>) -> Uncoded needs { Effects } {
     let lines = lines_of(a)
     if lines.len() < 4 { give_up("that is no article: ${std.text.from_utf8_lossy(a.view_of())}") }
     let line = lines.map({ l => if l.0 == lines[0].0 || l.0 == lines[1].0 || l.0 == lines[lines.len() - 1].0 { std.text.from_utf8_lossy(a.view_of()[l.0..l.1]) } else { "" } })
@@ -125,7 +143,10 @@ fn uncoded(a: Vec<u8>) -> Uncoded needs { Effects } {
         let i = from
         while i < to {
             let b = a[i].to_u32()
-            if b == 61 { i += 1; b = a[i].to_u32() + 192 }
+            if b == 61 {
+                i += 1
+                b = a[i].to_u32() + 192
+            }
             data.push(((b + 214) % 256).to_u8())
             i += 1
         }
@@ -135,15 +156,15 @@ fn uncoded(a: Vec<u8>) -> Uncoded needs { Effects } {
     let fits = yenc_word(end, "pcrc32") == hex8(std.hash.crc32(data.view_of()))
     Uncoded { name: begin.split(" name=")[1].clone(), size: yenc_number(begin, "size"), at: first - 1, fits, data: move data }
 }
-fn hex8(n: u32) -> str { std.enc.hex_str([((n >> 24) & 255).to_u8(), ((n >> 16) & 255).to_u8(), ((n >> 8) & 255).to_u8(), (n & 255).to_u8()]) }
+priv fn hex8(n: u32) -> str { std.enc.hex_str([((n >> 24) & 255).to_u8(), ((n >> 16) & 255).to_u8(), ((n >> 8) & 255).to_u8(), (n & 255).to_u8()]) }
 
 // ---- a post
 
-struct Listed { subject: str, ids: Vec<str>, bytes: i64 }
-struct Posted { id: str, name: str, bytes: i64, nzb: str, inside: Json, files: Vec<Listed> }
+priv struct Listed { priv subject: str, priv ids: Vec<str>, priv bytes: i64 }
+priv struct Posted { priv id: str, priv name: str, priv bytes: i64, priv nzb: str, priv inside: Json, priv files: Vec<Listed> }
 /// Everything that is known of a post. `change` is what is done to it before: by itself it is a zip, for that is what
 /// others can open too.
-fn news_post(words: str, change: str = "{box: zip}") -> Posted needs { Effects } {
+priv fn news_post(words: str, change: str = "{box: zip}") -> Posted needs { Effects } {
     let about = mock("posts?words=${in_url(words)}").at("0")
     let id = about.text("id")
     if change != "" { let _ = mock_set("posts/$id", change) }
@@ -151,21 +172,24 @@ fn news_post(words: str, change: str = "{box: zip}") -> Posted needs { Effects }
     let files = xml_tags(p.text("nzb"), "file").map({ f => listed_file(f) })
     Posted { id, name: p.text("name"), bytes: p.num("bytes"), nzb: p.text("nzb"), inside: p.at("inside"), files: move files }
 }
-fn listed_file(f: str) -> Listed {
+priv fn listed_file(f: str) -> Listed {
     let ids: Vec<str> = []
     let bytes: i64 = 0
-    for s in xml_tags(f, "segment") { ids.push(xml_text(s, "segment")); bytes += std.num.parse_i64(xml_attr(s, "bytes")) ?? 0 }
+    for s in xml_tags(f, "segment") {
+        ids.push(xml_text(s, "segment"))
+        bytes += std.num.parse_i64(xml_attr(s, "bytes")) ?? 0
+    }
     Listed { subject: xml_attr(f, "subject"), ids, bytes }
 }
-fn is_for_mending(f: Listed) -> bool { f.subject.contains(".par2") }
+priv fn is_for_mending(f: Listed) -> bool { f.subject.contains(".par2") }
 /// The ids of all that is in it, without what is there to mend it.
-fn Posted.ids(p: Posted) -> Vec<str> {
+priv fn Posted.ids(p: Posted) -> Vec<str> {
     let out: Vec<str> = []
     for f in p.files { if !is_for_mending(f) { for i in f.ids { out.push(i.clone()) } } }
     out
 }
 /// Fetches all of its files, those for mending only when asked to. The checksum of every article has to fit.
-fn Posted.fetched(p: Posted, mut r: Newsreader, all: bool = false) -> Vec<(str, Vec<u8>)> needs { Effects } {
+priv fn Posted.fetched(p: Posted, mut r: Newsreader, all: bool = false) -> Vec<(str, Vec<u8>)> needs { Effects } {
     let out: Vec<(str, Vec<u8>)> = []
     for f in p.files {
         if is_for_mending(f) && !all { continue }
@@ -188,14 +212,14 @@ fn Posted.fetched(p: Posted, mut r: Newsreader, all: bool = false) -> Vec<(str, 
     out
 }
 /// The same for whoever comes only for that.
-fn Posted.fetched_alone(p: Posted, all: bool = false) -> Vec<(str, Vec<u8>)> needs { Effects } {
+priv fn Posted.fetched_alone(p: Posted, all: bool = false) -> Vec<(str, Vec<u8>)> needs { Effects } {
     let r = at_news()
     let got = p.fetched(mut r, all)
     TestEnv.hang_up(r.line)
     got
 }
 /// What a reader of zips that is not ours says is in one: the MD5 of each file by its name, or what it could not read.
-fn zip_opened(bytes: Vec<u8>) -> Json needs { Effects } {
+priv fn zip_opened(bytes: Vec<u8>) -> Json needs { Effects } {
     write("${folder()}/post.zip", bytes)
     json(mock_inside(r#"
 import {createHash} from 'node:crypto'
@@ -208,7 +232,7 @@ for(const name of execFileSync('unzip',['-Z1',file],{encoding:'utf8'}).trim().sp
 console.log(JSON.stringify(out))
 "#))
 }
-const HARBR: str = "copperwing 1080p web-dl harbr"
+priv const HARBR: str = "copperwing 1080p web-dl harbr"
 
 // ---- speaking
 
@@ -238,7 +262,7 @@ test "a news server answers many questions in their order" { provide { TestEnv.S
     let ids = news_post(HARBR).ids()
     let r = at_news()
     let lines = ["STAT <${ids[0]}>", "BODY <${ids[0]}>", "BODY <nobody@mock.example>", "HEAD <${ids[1]}>", "ARTICLE <${ids[2]}>"].to_vec()
-    for _ in 0..200 { for i in 0u64..6 { lines.push("STAT <${ids[i]}>") } }
+    for _ in 0..200 { for i in 0..6 { lines.push("STAT <${ids[i]}>") } }
     r.send(lines.view_of())
     assert r.hear() == "223 0 <${ids[0]}>"
     assert r.hear().starts_with("222")
@@ -251,7 +275,7 @@ test "a news server answers many questions in their order" { provide { TestEnv.S
     let body = after_head(article.view_of(), 0)
     assert std.text.from_utf8_lossy(article.view_of()[0..body]).contains("Newsgroups: alt.binaries.example\r\n")
     assert uncoded(article.view_of()[body..].to_vec()).at > 0
-    for n in 0u64..1200 {
+    for n in 0..1200 {
         let said = r.hear()
         if said != "223 0 <${ids[n % 6]}>" { give_up("the answer $n of 1200 is $said") }
     }
@@ -263,7 +287,7 @@ test "a post on the news servers is whole, and it is known how much of it was fe
     quick_news()
     let p = news_post("two moons 1080p web-dl harbr")
     // Both the site and the list say the same, and it is what a film would have.
-    assert p.files.filter({ f => !is_for_mending(f) }).fold(0i64, { n, f => n + f.bytes }) == p.bytes
+    assert p.files.filter({ f => !is_for_mending(f) }).fold(0, { n, f => n + f.bytes }) == p.bytes
     assert p.bytes > 1_000_000_000
     let got = p.fetched_alone()
     assert got.len() == 1
@@ -277,7 +301,7 @@ test "a post on the news servers is whole, and it is known how much of it was fe
     assert mock("news").at("given/${p.name}").whole() == given.whole()
     // A half of it after each of two ends is what was lost there. All of it in one go is somebody who began anew.
     for (from, to, again, anew) in [(0u64, 12u64, 12i64, 0i64), (12, 24, 24, 0), (0, 24, 48, 1)] {
-        let _ = eventually("everybody to have left", 5) { => mock("news").num("news/open") == 0 }
+        let _ = expect_eventually("everybody to have left", 5) { => mock("news").num("news/open") == 0 }
         let r = at_news()
         for i in from..to { let _ = r.body(ids[i]) }
         TestEnv.hang_up(r.line)
@@ -309,7 +333,7 @@ test "every group packs its posts in its own way" { provide { TestEnv.Set } {
         if holds(all.view_of(), some.view_of()) != as_it_is { wrong("a piece of the film should${if as_it_is { "" } else { " not" }} be found in a post packed as $kind") }
     }
 } }
-fn holds(all: [u8], piece: [u8]) -> bool {
+priv fn holds(all: [u8], piece: [u8]) -> bool {
     let i: u64 = 0
     while i + piece.len() <= all.len() {
         if all[i] == piece[0] && all[i..i + piece.len()] == piece { return true }
@@ -322,7 +346,7 @@ test "a group that hides every name hides it in its list and in every article" {
     quick_news()
     let p = news_post("slow thunder 2013 mossy")
     // Nobody can tell which files are there for mending, so the size is that of all.
-    assert p.files.fold(0i64, { n, f => n + f.bytes }) == p.bytes
+    assert p.files.fold(0, { n, f => n + f.bytes }) == p.bytes
     let got = p.fetched_alone(true)
     let said = [p.nzb[p.nzb.find("<file") ?? 0..].clone()].to_vec()
     for (name, _) in got { said.push(name.clone()) }
@@ -371,7 +395,7 @@ test "a post that is really as large as it says is made while it is sent" { prov
 // ---- what goes wrong with articles
 
 /// Of 24 articles the first `n`, as `has` tells it.
-fn first_ones(n: u64) -> str { "${"+".repeat(n)}${"-".repeat(24 - n)}" }
+priv fn first_ones(n: u64) -> str { "${"+".repeat(n)}${"-".repeat(24 - n)}" }
 test "articles are missing for good, at one server, or in a row" { provide { TestEnv.Set } {
     quick_news()
     let p = news_post(HARBR)
@@ -416,7 +440,7 @@ test "articles are damaged, and their checksum says so or does not" { provide { 
     assert broken.all("").any({ x => x.text("") == "damaged" })
 } }
 /// Each of them as the first server has it now.
-fn articles_of(ids: Vec<str>) -> Vec<Uncoded> needs { Effects } {
+priv fn articles_of(ids: Vec<str>) -> Vec<Uncoded> needs { Effects } {
     let r = at_news()
     let out: Vec<Uncoded> = []
     for i in ids {
@@ -427,14 +451,14 @@ fn articles_of(ids: Vec<str>) -> Vec<Uncoded> needs { Effects } {
     TestEnv.hang_up(r.line)
     out
 }
-fn differing(a: Vec<Uncoded>, b: Vec<Uncoded>) -> u64 {
+priv fn differing(a: Vec<Uncoded>, b: Vec<Uncoded>) -> u64 {
     let n: u64 = 0
     for i in 0..a.len() { if a[i].data != b[i].data { n += 1 } }
     n
 }
 
 /// A post of its own group, that of its name.
-fn own_post(group: str, more: str) -> Posted needs { Effects } {
+priv fn own_post(group: str, more: str) -> Posted needs { Effects } {
     let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB.H264-$group", json("{group: $group, bytes: 5000000000}").with(more).encode())
     news_post("copperwing ${std.text.lower(group)}")
 }
@@ -489,7 +513,7 @@ test "a news server has so many places, and one is paid by the byte" { provide {
     assert c.ask("DATE") == ""
     assert c.gone
     TestEnv.hang_up(b.line)
-    let _ = eventually("a place to be free", 5) { => mock("news").num("news2/open") == 1 }
+    let _ = expect_eventually("a place to be free", 5) { => mock("news").num("news2/open") == 1 }
     assert at_news("news2").let_in.starts_with("281")
     assert mock("news").num("news2/most_open") == 2
 
@@ -499,7 +523,10 @@ test "a news server has so many places, and one is paid by the byte" { provide {
     let came: u64 = 0
     for i in ids {
         let (article, said) = r.body(i)
-        if article.len() == 0 { assert said == "502 Your block is used up"; break }
+        if article.len() == 0 {
+            assert said == "502 Your block is used up"
+            break
+        }
         came += 1
     }
     if came == 0 || came >= ids.len() { wrong("the allowance should have run out in the middle, and $came of ${ids.len()} articles came") }
@@ -526,7 +553,7 @@ test "a news server refuses, goes away, breaks off or says nothing" { provide { 
 
     let _ = mock_set("news", "{server: news, cuts: 2}")
     let r = at_news()
-    for n in 0u64..2 { assert r.body(ids[n]).1 == "" }
+    for n in 0..2 { assert r.body(ids[n]).1 == "" }
     // The third comes to its middle, and they are gone.
     r.send(["BODY <${ids[2]}>"])
     assert r.hear().starts_with("222")
@@ -559,7 +586,7 @@ test "the line of a news server is as thin as somebody says, and shared" { provi
     let (a, b) = (at_news(), at_news())
     a.send(["BODY <${ids[0]}>"])
     b.send(["BODY <${ids[1]}>"])
-    let _ = eventually("both to be asked for", 5) { => asked("news", ids[0].split(".")[0]).len() >= 2 }
+    let _ = expect_eventually("both to be asked for", 5) { => asked("news", ids[0].split(".")[0]).len() >= 2 }
     rest(50)
     // Each is a second long, and there are two: after a second both are half there, and after two whole.
     let _ = mock_set("clock", "{advance: 1.2}")

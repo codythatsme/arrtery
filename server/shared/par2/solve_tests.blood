@@ -1,7 +1,7 @@
 namespace par2
 
 /// Whether the recipe gives back what went into the recovery blocks, one word for each block.
-fn gives_back(f: Field, missing: Vec<u16>, exponents: Vec<u16>, r: Recipe) -> bool {
+priv fn gives_back(f: Field, missing: Vec<u16>, exponents: Vec<u16>, r: Recipe) -> bool {
     let words = [word_at(noise(i, 2), 0) for i in 0..missing.len()]
     let says: Vec<u16> = []
     for t in r.takes {
@@ -17,7 +17,7 @@ fn gives_back(f: Field, missing: Vec<u16>, exponents: Vec<u16>, r: Recipe) -> bo
     true
 }
 /// So many different numbers below another.
-fn some_of(mut rng: std.rand.Rng, n: u64, below: u64) -> Vec<u16> {
+priv fn some_of(mut rng: std.rand.Rng, n: u64, below: u64) -> Vec<u16> {
     let out: Vec<u16> = []
     while out.len() < n {
         let x = rng.below(below).to_u16()
@@ -34,7 +34,10 @@ test "missing blocks come out of as many recovery blocks" (seed: u64) {
         for n in [1u64, 2, 3, 9, 40, 130] {
             let missing = [all[i.to_u64()] for i in some_of(mut rng, n, if n < 10 { 40 } else { MOST_BLOCKS })]
             let exponents = some_of(mut rng, n + 3, if seed & 1 == 0 { n + 3 } else { 65_535 })
-            let r = solve(f, missing, exponents, 4) ?? { assert false; return }
+            let r = solve(f, missing, exponents, 4) ?? {
+                assert false
+                return
+            }
             assert r.takes.len() == n && gives_back(f, missing, exponents, r)
         }
         assert solve(f, [1, 2], [5], 1) is .None
@@ -46,7 +49,10 @@ test "a recovery block that says nothing new is passed over" {
         let missing: Vec<u16> = [1, 2, 4, 7]
         assert solve(f, missing, [3, 3, 9, 1], 1) is .None
         let exponents: Vec<u16> = [3, 3, 9, 3, 1, 9, 0]
-        let r = solve(f, missing, exponents, 1) ?? { assert false; return }
+        let r = solve(f, missing, exponents, 1) ?? {
+            assert false
+            return
+        }
         assert gives_back(f, missing, exponents, r)
         assert [exponents[t] for t in r.takes] == [3, 0, 9, 1] || [exponents[t] for t in r.takes] == [3, 1, 9, 0]
     }
@@ -58,7 +64,10 @@ test "in this format some choices do not work although all are different, and th
     assert f.share(missing[0], 0) == f.share(missing[1], 0) && f.share(missing[0], 15) == f.share(missing[1], 15)
     provide { std.tasks.Tasks.Deterministic } {
         assert solve(f, missing, [0, 15, 30], 1) is .None
-        let r = solve(f, missing, [0, 15, 30, 31], 1) ?? { assert false; return }
+        let r = solve(f, missing, [0, 15, 30, 31], 1) ?? {
+            assert false
+            return
+        }
         assert r.takes == [0, 3] && gives_back(f, missing, [0, 15, 30, 31], r)
     }
 }

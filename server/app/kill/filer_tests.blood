@@ -2,51 +2,53 @@
 namespace app.kill
 
 /// Where everything is afterwards: "tv/a.mkv", without our own files.
-fn on_disk(all: Vec<str>) -> Vec<str> {
+priv fn on_disk(all: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     for l in all { if l.starts_with("disk ") && !l.ends_with(".arrtery-folder") { out.push(l[l.find_from(" ", 5) ?? 0 .. l.len()].trim()) } }
     out.sort()
     out
 }
-fn with_word(all: Vec<str>, word: str) -> Vec<str> { all.filter({ l => l.starts_with("$word ") }) }
+priv fn with_word(all: Vec<str>, word: str) -> Vec<str> { all.filter({ l => l.starts_with("$word ") }) }
 
-struct Ending { tale: str, disk: Vec<str>, says: Vec<str> = [] }
-const FILM: str = "films/Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p"
-const OWN: str = "A.Download.[k1-1]/Harbour.Lights.S01E0"
+priv struct Ending { priv tale: str, priv disk: Vec<str>, priv says: Vec<str> = [] }
+priv const FILM: str = "films/Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p"
+priv const OWN: str = "A.Download.[k1-1]/Harbour.Lights.S01E0"
 
 test "each download ends where it belongs, and nothing else is touched" {
-    let show = "tv/$STEM"
-    let endings: Vec<Ending> = [
-        Ending { tale: "film", disk: ["$FILM.en.srt", "$FILM.mkv", "$FILM.nl.srt"], says: ["It: ready to watch"] }
-        Ending { tale: "pack", disk: ["${show}1 - Low Water.mkv", "${show}2-E03 - High Water + Salt.mkv", "${show}5 - Rope.en.forced.srt", "${show}5 - Rope.mkv"], says: ["It: 4 ready to watch", "It: “Harbour.Lights.S01E04.1080p.WEB.x264-NONE.mkv” rejected · Runs 3 minutes, expected about 45"] }
-        Ending { tale: "lent", disk: ["down/${OWN}1.1080p.WEB.x264-NONE.mkv", "down/${OWN}2.1080p.WEB.x264-NONE.mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water.mkv"], says: ["Harbour Lights: 2 episodes ready to watch"] }
-        Ending { tale: "better", disk: ["tv/Harbour Lights (2021)/old/two.avi", "${show}1 - Low Water (2).mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water.mkv"], says: ["It: ready to watch · superseded “Harbour Lights (2021) - S01E01 - Low Water.mkv”, “two.avi”"] }
-        Ending { tale: "taken", disk: ["${show}1 - Low Water (2).en.srt", "${show}1 - Low Water (2).mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water (2).mkv", "${show}2 - High Water.mkv"], says: ["It: ready to watch"] }
-    ]
-    for e in endings {
-        provide { std.sys.Host, native.C } {
-            let t = std.r#test.TempDir.with_prefix("arrtery-tale-")?
-            defer t.close()?
-            let top = std.sys.Fs.resolve(t.path())?
-            provide { native.Disk.Mock(top), native.Db.Memory, store.DbLibrary, store.DbDownloads, app.Names.Read, Quiet, app.Now.Of(""), app.LibrarySignals.Handed, app.LibraryProgressStore.Remembered, app.Roots.Watched, app.DownloadFolders.Remembered, Steps.To(0, false) } {
-                std.sys.write_text("$top/tale", e.tale)?
-                lay_out(top, tale(e.tale))?
-                go(top)?
-                let all = things(top)?
-                let there = e.disk.clone()
-                there.sort()
-                assert on_disk(all) == there && with_word(all, "news").map({ l => arrtery.cut(l, 5, l.len()) }) == e.says && with_word(all, "download") == ["download closed filed"]
-                // Every video that came is on the books as what it is inside, beside any earlier versions.
-                let brought = with_word(all, "file").filter({ l => l.ends_with(" of 1") })
-                assert brought.len() + tale(e.tale).ours.len() == with_word(all, "file").len() && brought.all({ l => l.contains(" 1080p ") }) && brought.len() == with_word(all, "inside").len()
-                assert with_word(all, "track").filter({ l => l.ends_with("nl00 inside") }).len() == brought.len()
+    provide { digest.C, store.Hashed } {
+        let show = "tv/$STEM"
+        let endings: Vec<Ending> = [
+            Ending { tale: "film", disk: ["$FILM.en.srt", "$FILM.mkv", "$FILM.nl.srt"], says: ["It: ready to watch"] }
+            Ending { tale: "pack", disk: ["${show}1 - Low Water.mkv", "${show}2-E03 - High Water + Salt.mkv", "${show}5 - Rope.en.forced.srt", "${show}5 - Rope.mkv"], says: ["It: 4 ready to watch", "It: “Harbour.Lights.S01E04.1080p.WEB.x264-NONE.mkv” rejected · Runs 3 minutes, expected about 45"] }
+            Ending { tale: "lent", disk: ["down/${OWN}1.1080p.WEB.x264-NONE.mkv", "down/${OWN}2.1080p.WEB.x264-NONE.mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water.mkv"], says: ["Harbour Lights: 2 episodes ready to watch"] }
+            Ending { tale: "better", disk: ["tv/Harbour Lights (2021)/old/two.avi", "${show}1 - Low Water (2).mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water.mkv"], says: ["It: ready to watch · superseded “Harbour Lights (2021) - S01E01 - Low Water.mkv”, “two.avi”"] }
+            Ending { tale: "taken", disk: ["${show}1 - Low Water (2).en.srt", "${show}1 - Low Water (2).mkv", "${show}1 - Low Water.mkv", "${show}2 - High Water (2).mkv", "${show}2 - High Water.mkv"], says: ["It: ready to watch"] }
+        ]
+        for e in endings {
+            provide { std.sys.Host, native.C } {
+                let t = std.r#test.TempDir.with_prefix("arrtery-tale-")?
+                defer t.close()?
+                let top = std.sys.Fs.resolve(t.path())?
+                provide { native.Disk.Mock(top), native.Db.Memory, store.DbLibrary, store.DbDownloads, app.Names.Read, Quiet, app.Now.Of(""), app.LibrarySignals.Handed, app.LibraryProgressStore.Remembered, app.Roots.Watched, app.DownloadFolders.Remembered, Steps.To(0, false) } {
+                    std.sys.write_text("$top/tale", e.tale)?
+                    lay_out(top, tale(e.tale))?
+                    go(top)?
+                    let all = things(top)?
+                    let there = e.disk.clone()
+                    there.sort()
+                    assert on_disk(all) == there && with_word(all, "news").map({ l => arrtery.cut(l, 5, l.len()) }) == e.says && with_word(all, "download") == ["download closed filed"]
+                    // Every video that came is on the books as what it is inside, beside any earlier versions.
+                    let brought = with_word(all, "file").filter({ l => l.ends_with(" of 1") })
+                    assert brought.len() + tale(e.tale).ours.len() == with_word(all, "file").len() && brought.all({ l => l.contains(" 1080p ") }) && brought.len() == with_word(all, "inside").len()
+                    assert with_word(all, "track").filter({ l => l.ends_with("nl00 inside") }).len() == brought.len()
+                }
             }
         }
     }
 }
 
 test "a disk that is full in the middle of a season keeps what has come, says why, and goes on when there is room" {
-    provide { std.sys.Host, native.C } {
+    provide { digest.C, store.Hashed, std.sys.Host, native.C } {
         let t = std.r#test.TempDir.with_prefix("arrtery-tale-")?
         defer t.close()?
         let top = std.sys.Fs.resolve(t.path())?

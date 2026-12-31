@@ -1,38 +1,38 @@
 /// What exactly is asked of SABnzbd, and what is made of its answers.
 namespace sabnzbd
 
-fn config() -> arrtery.PartConfig {
+priv fn config() -> arrtery.PartConfig {
     let settings = Map.new<str, str>()
     settings.insert("address", "http://192.0.2.10:8080/sabnzbd/")
     settings.insert("key", "s3cret")
     arrtery.PartConfig { settings, roots: [arrtery.Root { id: "done", theirs: "/data/complete" }], home: "" }
 }
-fn told(ask: str, answer: str) -> arrtery.Exchange {
+priv fn told(ask: str, answer: str) -> arrtery.Exchange {
     arrtery.Exchange { method: "POST", url: "http://192.0.2.10:8080/sabnzbd/api", body: .Some(std.bytes.of_str(ask)), answer: std.bytes.of_str(answer) }
 }
-fn asks(mode: str, more: str) -> str { "mode=$mode&output=json&apikey=s3cret$more" }
+priv fn asks(mode: str, more: str) -> str { "mode=$mode&output=json&apikey=s3cret$more" }
 
-const QUEUE: str = "&start=0&limit=500"
-const PAST: str = "&cat=arrtery%2C%2A&start=0&limit=500"
-const ARCHIVE: str = "&cat=arrtery%2C%2A&archive=1&start=0&limit=500"
-fn queue(paused: bool, slots: Vec<str>) -> str { "{\"queue\": {\"paused\": $paused, \"diskspace1\": \"161.16\", \"diskspace2\": \"161.16\", \"diskspacetotal1\": \"465.21\", \"diskspacetotal2\": \"465.21\", \"have_quota\": false, \"left_quota\": \"0 \", \"have_warnings\": \"0\", \"noofslots\": ${slots.len()}, \"slots\": [${std.text.join(slots, ", ")}]}}" }
-fn waiting(nzo: str, name: str, status: str, labels: str) -> str { "{\"status\": \"$status\", \"nzo_id\": \"$nzo\", \"filename\": \"$name\", \"labels\": [$labels], \"mb\": \"100.00\", \"mbleft\": \"75.50\", \"priority\": \"Normal\", \"password\": \"\", \"cat\": \"arrtery\"}" }
-fn history(stamp: u64, slots: Vec<str>) -> str { "{\"history\": {\"last_history_update\": $stamp, \"noofslots\": ${slots.len()}, \"slots\": [${std.text.join(slots, ", ")}]}}" }
-fn past(nzo: str, name: str, status: str, said: str, at: str) -> str { "{\"nzo_id\": \"$nzo\", \"name\": \"$name\", \"status\": \"$status\", \"fail_message\": \"$said\", \"storage\": \"$at\", \"bytes\": 1000, \"action_line\": \"\", \"password\": \"\", \"archive\": false}" }
-const CONFIG: str = r#"{"config": {"misc": {"complete_dir": "/data/complete", "language": "en", "no_dupes": 0, "no_smart_dupes": 0, "fail_hopeless_jobs": 1, "history_retention_option": "all"}, "categories": [{"name": "*", "dir": ""}, {"name": "arrtery", "dir": "arrtery"}], "sorters": []}}"#
+priv const QUEUE: str = "&start=0&limit=500"
+priv const PAST: str = "&cat=arrtery%2C%2A&start=0&limit=500"
+priv const ARCHIVE: str = "&cat=arrtery%2C%2A&archive=1&start=0&limit=500"
+priv fn queue(paused: bool, slots: Vec<str>) -> str { "{\"queue\": {\"paused\": $paused, \"diskspace1\": \"161.16\", \"diskspace2\": \"161.16\", \"diskspacetotal1\": \"465.21\", \"diskspacetotal2\": \"465.21\", \"have_quota\": false, \"left_quota\": \"0 \", \"have_warnings\": \"0\", \"noofslots\": ${slots.len()}, \"slots\": [${std.text.join(slots, ", ")}]}}" }
+priv fn waiting(nzo: str, name: str, status: str, labels: str) -> str { "{\"status\": \"$status\", \"nzo_id\": \"$nzo\", \"filename\": \"$name\", \"labels\": [$labels], \"mb\": \"100.00\", \"mbleft\": \"75.50\", \"priority\": \"Normal\", \"password\": \"\", \"cat\": \"arrtery\"}" }
+priv fn history(stamp: u64, slots: Vec<str>) -> str { "{\"history\": {\"last_history_update\": $stamp, \"noofslots\": ${slots.len()}, \"slots\": [${std.text.join(slots, ", ")}]}}" }
+priv fn past(nzo: str, name: str, status: str, said: str, at: str) -> str { "{\"nzo_id\": \"$nzo\", \"name\": \"$name\", \"status\": \"$status\", \"fail_message\": \"$said\", \"storage\": \"$at\", \"bytes\": 1000, \"action_line\": \"\", \"password\": \"\", \"archive\": false}" }
+priv const CONFIG: str = r#"{"config": {"misc": {"complete_dir": "/data/complete", "language": "en", "no_dupes": 0, "no_smart_dupes": 0, "fail_hopeless_jobs": 1, "history_retention_option": "all"}, "categories": [{"name": "*", "dir": ""}, {"name": "arrtery", "dir": "arrtery"}], "sorters": []}}"#
 
 /// All that a first look asks, given what there is.
-fn first_look(q: str, h: str) -> Vec<arrtery.Exchange> {
+priv fn first_look(q: str, h: str) -> Vec<arrtery.Exchange> {
     [told(asks("queue", QUEUE), q), told(asks("history", PAST), h), told(asks("history", ARCHIVE), history(1, []))].to_vec()
 }
-fn setup() -> Vec<arrtery.Exchange> { [told(asks("get_cats", ""), "{\"categories\": [\"*\", \"arrtery\"]}"), told(asks("get_config", ""), CONFIG)].to_vec() }
-fn then(a: Vec<arrtery.Exchange>, b: Vec<arrtery.Exchange>) -> Vec<arrtery.Exchange> {
+priv fn setup() -> Vec<arrtery.Exchange> { [told(asks("get_cats", ""), "{\"categories\": [\"*\", \"arrtery\"]}"), told(asks("get_config", ""), CONFIG)].to_vec() }
+priv fn then(a: Vec<arrtery.Exchange>, b: Vec<arrtery.Exchange>) -> Vec<arrtery.Exchange> {
     let out = a.clone()
     out.append_cloned(b)
     out
 }
-fn cause_of(s: arrtery.State) -> Option<arrtery.Cause> { if s is .Waiting { on } { .Some(on.cause) } else { .None } }
-fn fault_kind_of(s: arrtery.State) -> Option<arrtery.FaultKind> { if s is .Failed { fault } { .Some(fault.fault_kind) } else { .None } }
+priv fn cause_of(s: arrtery.State) -> Option<arrtery.Cause> { if s is .Waiting { on } { .Some(on.cause) } else { .None } }
+priv fn fault_kind_of(s: arrtery.State) -> Option<arrtery.FaultKind> { if s is .Failed { fault } { .Some(fault.fault_kind) } else { .None } }
 
 // ---- looking ------------------------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ test "a look asks for the queue and then the history, and says what every job is
 }
 test "a history that has not changed is not sent again, and a long one comes in pieces" {
     let many: Vec<str> = []
-    for i in 0..500u64 { many.push(past("m$i", "By hand $i", "Completed", "", "/data/complete/$i")) }
+    for i in 0..500 { many.push(past("m$i", "By hand $i", "Completed", "", "/data/complete/$i")) }
     let front = history(7, many).replace("\"noofslots\": 500", "\"noofslots\": 501")
     let web = [told(asks("queue", QUEUE), queue(false, [])), told(asks("history", PAST), front), told(asks("history", "&cat=arrtery%2C%2A&start=500&limit=500"), history(7, [past("h1", "Last.[k3-1]", "Completed", "", "/data/complete/Last.[k3-1]")]).replace("\"noofslots\": 1", "\"noofslots\": 501"))
         told(asks("history", ARCHIVE), history(7, []))].to_vec()
@@ -192,20 +192,20 @@ test "a certificate nobody vouches for can be trusted by its fingerprint" {
 
 // ---- making a download true ------------------------------------------------------------------------
 
-fn download(id: str, passwords: Vec<str>) -> arrtery.Download {
+priv fn download(id: str, passwords: Vec<str>) -> arrtery.Download {
     arrtery.Download { id: id.clone(), title: "Harbour.Lights.S01E02", payload: arrtery.Payload { kind: KIND.clone(), body: b"<nzb><head></head></nzb>", prints: ["p"], passwords: passwords.clone() } }
 }
 /// The form a new download arrives in.
-fn form(name: str, category: str, priority: str, more: str, body: str) -> str {
+priv fn form(name: str, category: str, priority: str, more: str, body: str) -> str {
     let out = ""
     for (k, v) in [("mode", "addfile"), ("output", "json"), ("apikey", "s3cret"), ("nzbname", name.clone()), ("cat", category.clone()), ("priority", priority.clone()), ("pp", "3"), ("script", "None")] { out.push("--arrtery-0\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n") }
     if more != "" { out.push("--arrtery-0\r\nContent-Disposition: form-data; name=\"password\"\r\n\r\n$more\r\n") }
     out.push("--arrtery-0\r\nContent-Disposition: form-data; name=\"name\"; filename=\"$name.nzb\"\r\nContent-Type: application/x-nzb\r\n\r\n$body\r\n--arrtery-0--\r\n")
     out
 }
-fn empty_and_set_up() -> Vec<arrtery.Exchange> { then(first_look(queue(false, []), history(1, [])), setup()) }
-const NAME: str = "Harbour.Lights.S01E02.[k3-1]"
-const NZB: str = "<nzb><head></head></nzb>"
+priv fn empty_and_set_up() -> Vec<arrtery.Exchange> { then(first_look(queue(false, []), history(1, [])), setup()) }
+priv const NAME: str = "Harbour.Lights.S01E02.[k3-1]"
+priv const NZB: str = "<nzb><head></head></nzb>"
 
 test "a download is a form with a file, named by its number" {
     let there = told(asks("queue", "&nzo_ids=n1&start=0&limit=500"), queue(false, [waiting("n1", NAME, "Queued", "")]))
@@ -258,7 +258,7 @@ test "what SABnzbd does not take is the post's fault, unless it is choosy" {
         assert end_of(o) == "fault FaultKind.Unfit" && arrtery.Canned.asks().is_empty()
     } }
 }
-fn end_of(o: arrtery.Download) -> str needs { arrtery.Downloader } {
+priv fn end_of(o: arrtery.Download) -> str needs { arrtery.Downloader } {
     try {
         arrtery.Downloader.put(o)?
         "taken"
@@ -323,7 +323,7 @@ test "a list from a stranger cannot add to the form it travels in" {
     provide { std.sys.Clock.Test, arrtery.Web.Canned(empty_and_set_up()) } { provide { Sabnzbd(config()) } {
         let _ = end_of(o)
         let sent = arrtery.Canned.asks()[5].clone()
-        assert sent.headers[0].value == "multipart/form-data; boundary=arrtery-2" && std.text.from_utf8_lossy(sent.body).ends_with("--arrtery-2--\r\n") && ask.body != Option.Some(sent.body.clone())
+        assert sent.headers[0].value == "multipart/form-data; boundary=arrtery-2" && std.text.from_utf8_lossy(sent.body).ends_with("--arrtery-2--\r\n") && ask.body != .Some(sent.body.clone())
     } }
 }
 test "letting go takes out what the download made and nothing else" {

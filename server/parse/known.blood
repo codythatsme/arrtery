@@ -4,52 +4,53 @@ namespace parse
 @derive(Copy, Eq, Show) pub enum Kind { Film, Show }
 
 pub struct Title {
-    id: u64
-    kind: Kind
-    name: str
-    year: Option<u32> = .None
-    country: str = ""                 // where it was made, as "US"
-    aliases: Vec<Alias> = []
-    has_namesake: bool = false        // another real title has this name too, known to us or not
-    units: Vec<Unit> = []             // a film has one
-    numberings: Vec<Numbering> = []   // of a show
+    pub id: u64
+    pub kind: Kind
+    pub name: str
+    pub year: Option<u32> = .None
+    pub country: str = ""                 // where it was made, as "US"
+    pub aliases: Vec<Alias> = []
+    pub has_namesake: bool = false        // another real title has this name too, known to us or not
+    pub units: Vec<Unit> = []             // a film has one
+    pub numberings: Vec<Numbering> = []   // of a show
 }
 /// `season` is set when the name is only used for that one. With a `year` or `country`, a release must state it too.
-pub struct Alias { name: str, season: Option<u32> = .None, year: Option<u32> = .None, country: str = "" }
-pub struct Unit { id: u64, name: str = "", airs: Option<Day> = .None }
+pub struct Alias { pub name: str, pub season: Option<u32> = .None, pub year: Option<u32> = .None, pub country: str = "" }
+pub struct Unit { pub id: u64, pub name: str = "", pub airs: Option<Day> = .None }
 
 /// One way of counting a show's episodes. With `seasons` off it counts from the first episode on, as fansubs do.
 /// A show without such a numbering is never matched by a bare number. An empty one is filled in by counting.
-pub struct Numbering { name: str, seasons: bool = true, spots: Vec<Spot> = [] }
-@derive(Copy, Eq, Show) pub struct Spot { season: u32 = 0, episode: u32, unit: u64 }
+pub struct Numbering { pub name: str, pub seasons: bool = true, pub spots: Vec<Spot> = [] }
+@derive(Copy, Eq, Show) pub struct Spot { pub season: u32 = 0, pub episode: u32, pub unit: u64 }
 /// The unit of a spot that some list has, and that is none of the units we know. A name with that number may mean it.
 pub const STRANGE: u64 = 0
 
 /// Built once when titles change, and then asked about every name that comes by.
 pub struct Known {
-    titles: Vec<Title>
-    priv keys: Map<str, Vec<Key>>
+    pub titles: Vec<Title>
+    priv keys: std.BTreeMap<str, u64>
+    priv groups: Vec<Vec<Key>> = []
     priv unit_names: Vec<Vec<str>>    // run together, beside `titles[i].units`
     priv longest: u64                 // the longest key, so that looking stops early
 }
 
 /// One way of writing one title.
 @derive(Eq, Show) priv struct Key {
-    title: u64                        // index into `titles`
-    film: bool
-    main: bool                        // the title's own name, not an alias
-    loose: bool = false               // written less exactly than usual: "Quiet Harbour" for "The Quiet Harbour"
-    words: u64 = 0
-    season: Option<u32> = .None
-    year: Option<u32> = .None         // the name carries it
-    country: str = ""
-    must: bool = false                // a release that leaves out the year or country means something else
-    said: bool = false                // the year or country is part of these very words
-    shared: bool = false              // another title we know has the same name
+    priv title: u64                        // index into `titles`
+    priv film: bool
+    priv main: bool                        // the title's own name, not an alias
+    priv loose: bool = false               // written less exactly than usual: "Quiet Harbour" for "The Quiet Harbour"
+    priv words: u64 = 0
+    priv season: Option<u32> = .None
+    priv year: Option<u32> = .None         // the name carries it
+    priv country: str = ""
+    priv must: bool = false                // a release that leaves out the year or country means something else
+    priv said: bool = false                // the year or country is part of these very words
+    priv shared: bool = false              // another title we know has the same name
 }
 
 pub fn Known.of(move titles: Vec<Title>) -> Known {
-    let k = Known { titles: [], keys: Map.new(), unit_names: [], longest: 0 }
+    let k = Known { titles: [], keys: std.BTreeMap.new(), unit_names: [], longest: 0 }
     for i in 0..titles.len() {
         let t = titles[i]
         let film = t.kind is .Film
@@ -88,7 +89,7 @@ priv fn count_up(mut t: Title) {
 
 /// Two titles with the same name of their own cannot be told apart by it.
 priv fn mark_shared(mut k: Known) {
-    k.keys.for_each_mut { _, mut keys => share(mut keys) }
+    for keys in mut k.groups { share(mut keys) }
 }
 priv fn share(mut keys: Vec<Key>) {
     let own: Vec<Key> = [key.clone() for key in keys if key.main && !key.loose && !key.must && !key.said]
@@ -184,16 +185,17 @@ priv fn file(mut k: Known, text: str, key: Key) {
         return
     }
     k.longest = std.num.max(k.longest, text.len())
-    if k.keys.index_of_str_opt(text) is .Some(at) {
+    if k.keys.get_cloned(text) is .Some(at) {
         // A title's own name was filed first. An alias that is spelled the same adds nothing, and must not take
         // away that "Lamp Australia" is only meant when the release says Australia.
-        let same = k.keys.values_view()[at].any { have => have.title == key.title && (have.main || have.season == key.season && have.year == key.year && have.country == key.country) }
+        let same = k.groups[at].any { have => have.title == key.title && (have.main || have.season == key.season && have.year == key.year && have.country == key.country) }
         if !same {
-            k.keys.push_at(at, key.clone())
+            k.groups[at].push(key.clone())
         }
         return
     }
-    k.keys.insert(text.clone(), Vec.filled(1, key.clone()))
+    k.keys.insert(text.clone(), k.groups.len())
+    k.groups.push([key.clone()])
 }
 
 /// "II", "Two" and "2" are the same in a title, and so are "Part" and "Pt".
@@ -220,7 +222,7 @@ priv fn push_counted(mut out: str, text: str) {
 }
 
 /// A title found in a name: `from` is its first word, `to` the one behind it.
-@derive(Eq, Show) priv struct Hit { from: u64, to: u64, key: Key }
+@derive(Eq, Show) priv struct Hit { priv from: u64, priv to: u64, priv key: Key }
 
 /// Every known title that starts at the word `from`.
 priv fn hits_at(k: Known, words: [Word], from: u64, mut out: Vec<Hit>) {
@@ -232,12 +234,14 @@ priv fn hits_at(k: Known, words: [Word], from: u64, mut out: Vec<Hit>) {
         if loose.len() > k.longest && plain.len() > k.longest {
             return
         }
-        if k.keys.get_view_str(plain) is .Some(keys) {
+        if k.keys.get_cloned(plain) is .Some(group) {
+            let keys = k.groups[group]
             for j in 0..keys.len() {
                 out.push(Hit { from, to: i + 1, key: keys[j].clone() })
             }
         }
-        if loose != plain && k.keys.get_view_str(loose) is .Some(keys) {
+        if loose != plain && k.keys.get_cloned(loose) is .Some(group) {
+            let keys = k.groups[group]
             for j in 0..keys.len() {
                 out.push(Hit { from, to: i + 1, key: Key { loose: true, ..keys[j].clone() } })
             }

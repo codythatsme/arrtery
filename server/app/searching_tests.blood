@@ -1,24 +1,24 @@
 namespace app
 
-const TODAY: u64 = 1_800_000_000
-const A_DAY: u64 = 86_400
+priv const TODAY: u64 = 1_800_000_000
+priv const A_DAY: u64 = 86_400
 /// A show of two seasons of three, all out long ago but for the last, and everything asked for `ago` seconds ago.
-fn a_title_record(ago: u64) -> store.TitleRecord {
+priv fn a_title_record(ago: u64) -> store.TitleRecord {
     let t = core.Title { id: core.TitleId { n: 1 }, name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021) }, minutes: 45 }
     let units: Vec<core.Unit> = []
-    for i in 0u64..6 {
+    for i in 0..6 {
         let (season, episode) = ((i / 3 + 1).to_u32(), (i % 3 + 1).to_u32())
         units.push(core.Unit { id: core.UnitId { n: i + 1 }, title: t.id, numbers: [core.Number { by: .Aired, season, episode }], out: .At { secs: if i == 5 { TODAY + A_DAY } else { TODAY - 400 * A_DAY } } })
     }
     let w = core.Request { id: core.RequestId { n: 1 }, title: t.id, who: core.RequesterId { n: 1 }, of: .All, answer: .Approved, at: TODAY - ago }
     store.TitleRecord { title: t, units, around: core.TitleState { requests: [w] } }
 }
-fn hunted(f: store.TitleRecord, unit: u64, h: core.SearchRecord) -> store.TitleRecord {
+priv fn hunted(f: store.TitleRecord, unit: u64, h: core.SearchRecord) -> store.TitleRecord {
     let out = f.clone()
     out.around.search_records.push(core.SearchRecord { unit: core.UnitId { n: unit }, ..h.clone() })
     out
 }
-fn ids(p: Purpose) -> Vec<u64> { p.all.map({ w => w.unit.n }) }
+priv fn ids(p: Purpose) -> Vec<u64> { p.all.map({ w => w.unit.n }) }
 
 test "the season people begin with is for tonight, the rest of a show for later, and what is not out for nobody" {
     let f = a_title_record(60)
@@ -35,7 +35,7 @@ test "the season people begin with is for tonight, the rest of a show for later,
 }
 test "a title is left alone until something about it is due" {
     let f = a_title_record(60)
-    for i in 1u64..=5 { f = hunted(f, i, core.SearchRecord { unit: core.UnitId { n: i }, looked: TODAY, tries: 9 }) }
+    for i in 1..=5 { f = hunted(f, i, core.SearchRecord { unit: core.UnitId { n: i }, looked: TODAY, tries: 9 }) }
     // The last one comes out tomorrow.
     assert next_moment(f, f.around, TODAY) == TODAY + 6 * 3_600
     f.units[5].out = .At { secs: TODAY + 600 }
@@ -60,7 +60,7 @@ test "whose turn is still to come is remembered, and what is not good any more i
     assert out == [core.SearchRecord { unit: core.UnitId { n: 1 } }, core.SearchRecord { unit: core.UnitId { n: 2 }, looked: 5, tries: 2, turn: true }]
     assert turns_after(f, all, [core.UnitId { n: 1 }]).is_empty()
 }
-fn may_be(f: store.TitleRecord, called: str) -> bool { maybe_here(f, [store.UnknownItem { id: 1, called: called.clone(), asked: false }]).is_some() }
+priv fn may_be(f: store.TitleRecord, called: str) -> bool { maybe_here(f, [store.UnknownItem { id: 1, called: called.clone(), asked: false }]).is_some() }
 test "what lies in the folders without a name may be what somebody asks for" {
     let f = a_title_record(60)
     f.title.aliases = [arrtery.Alias { title: "Havenlichten" }]

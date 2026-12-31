@@ -13,11 +13,11 @@ test "what it says no to is told apart from what it is not" {
     assert refusal_in(b"{\"result\": \"no such field\"}") == .Some("no such field") && refusal_in(b"{\"error\": {\"code\": 7, \"message\": \"HTTP error\", \"data\": {\"error_string\": \"No Response (0)\"}}}") == .Some("No Response (0)")
     for odd in ["", "<html>", "[]", "{}", "{\"result\": 5}"] { assert refusal_in(std.bytes.of_str(odd)) is .None }
 }
-fn heard(text: str) -> Torrent fails { std.json.Bad, std.NotFound } {
+priv fn heard(text: str) -> Torrent fails { std.json.Bad, std.NotFound } {
     let doc = std.json.Doc.parse(text)?
     Torrent.read(doc.root()) ?? { fail std.NotFound {} }
 }
-fn one(status: u64, left: u64, more: str) -> str { "{\"hashString\": \"A1\", \"name\": \"X\", \"status\": $status, \"labels\": [\"arrtery\", \"[k3-1]\"], \"downloadDir\": \"/d/X.[k3-1]\", \"metadataPercentComplete\": 1, \"leftUntilDone\": $left, \"sizeWhenDone\": 100$more}" }
+priv fn one(status: u64, left: u64, more: str) -> str { "{\"hashString\": \"A1\", \"name\": \"X\", \"status\": $status, \"labels\": [\"arrtery\", \"[k3-1]\"], \"downloadDir\": \"/d/X.[k3-1]\", \"metadataPercentComplete\": 1, \"leftUntilDone\": $left, \"sizeWhenDone\": 100$more}" }
 test "each number it has for a torrent means one thing here" {
     let cases: Vec<(u64, u64, str, str)> = [
         (0, 50, "", "Cause.Paused"), (1, 50, "", "Checking files"), (2, 0, "", "Checking files"), (3, 50, "", "Cause.Turn"), (4, 50, "", "Downloading"), (5, 0, "", "done"), (6, 0, "", "done"), (0, 0, "", "done")

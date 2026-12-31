@@ -3,17 +3,17 @@
 namespace usenet
 
 /// How many stay open at once.
-const OPEN_FILES: u64 = 48
+priv const OPEN_FILES: u64 = 48
 
 /// `writes`: it was opened to be written to. What was opened to be read cannot be.
-@derive(Eq) struct Lying { at: arrtery.WorkPath, sheet: arrtery.OpenFile, writes: bool }
-struct Drawer { all: Vec<Lying> = [] }
-fn Drawer.lying(d: Drawer, at: arrtery.WorkPath, writes: bool) -> Option<arrtery.OpenFile> { if d.all.find({ x => x.at == at && (x.writes || !writes) }) is .Some(x) { .Some(x.sheet) } else { .None } }
-fn empty_drawer() -> std.sync.Mutex<Drawer> { std.sync.Mutex.new(Drawer {}) }
-fn shut_drawer(move d: std.sync.Mutex<Drawer>) needs { arrtery.Workspace } { for x in std.sync.Mutex.into_inner(move d).all { arrtery.Workspace.close(x.sheet) } }
+@derive(Eq) priv struct Lying { priv at: arrtery.WorkPath, priv sheet: arrtery.OpenFile, priv writes: bool }
+priv struct Drawer { priv all: Vec<Lying> = [] }
+priv fn Drawer.lying(d: Drawer, at: arrtery.WorkPath, writes: bool) -> Option<arrtery.OpenFile> { if d.all.find({ x => x.at == at && (x.writes || !writes) }) is .Some(x) { .Some(x.sheet) } else { .None } }
+priv fn empty_drawer() -> std.sync.Mutex<Drawer> { std.sync.Mutex.new(Drawer {}) }
+priv fn shut_drawer(move d: std.sync.Mutex<Drawer>) needs { arrtery.Workspace } { for x in std.sync.Mutex.into_inner(move d).all { arrtery.Workspace.close(x.sheet) } }
 
 /// `size`: it is made when it is not there, and so long at least. `.None`: it has to be there.
-fn sheet_at(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath, size: Option<u64>) -> arrtery.OpenFile needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn sheet_at(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath, size: Option<u64>) -> arrtery.OpenFile needs { arrtery.Workspace } fails { arrtery.Problem } {
     let writes = size.is_some()
     let held: Option<arrtery.OpenFile> = d.with { mut d => d.lying(at, writes) }
     if held is .Some(s) { return s }
@@ -31,7 +31,7 @@ fn sheet_at(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath, size: Option<u64>) 
     use_this
 }
 /// It gets another name, goes, or is made anew.
-fn put_away(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath) needs { arrtery.Workspace } {
+priv fn put_away(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath) needs { arrtery.Workspace } {
     let gone: Vec<arrtery.OpenFile> = d.with { mut d => {
         let out = d.all.filter({ x => x.at == at }).map({ x => x.sheet })
         d.all.retain({ x => x.at != at })
@@ -40,19 +40,19 @@ fn put_away(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath) needs { arrtery.Wor
     for s in gone { arrtery.Workspace.close(s) }
 }
 /// Deletes one that was open a moment ago. A network share may not have let go of it yet, and whoever mends has the time to wait.
-fn remove_closed(at: arrtery.WorkPath) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
-    for _ in 0..10u64 {
+priv fn remove_closed(at: arrtery.WorkPath) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
+    for _ in 0..10 {
         if (try arrtery.Workspace.remove(at)) is .Ok(_) { return }
         std.sys.Clock.sleep(std.time.millis(200))
     }
     arrtery.Workspace.remove(at)?
 }
-fn piece_at(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath, from: u64, n: u64, mut into: std.bytes.Bytes) needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn piece_at(d: std.sync.Mutex<Drawer>, at: arrtery.WorkPath, from: u64, n: u64, mut into: std.bytes.Bytes) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let _ = arrtery.Workspace.read(sheet_at(d, at, .None)?, from, n, mut into)?
 }
 
 /// Whoever waits for the end of it: whether to go on, and how far it is.
-shareable service Patience {
+priv shareable service Patience {
     fn stop() -> bool
     /// It stops because this has taken far longer than anything of its size should.
     fn lost() -> bool
@@ -60,14 +60,14 @@ shareable service Patience {
     fn doing(said: str)
 }
 
-layer Patience.Endless: Patience {
+pub layer Patience.Endless: Patience {
     fn stop() -> bool { false }
     fn lost() -> bool { false }
     fn doing(said: str) {}
 }
 
 /// For par2. All names are below `top`.
-layer Repairs(top: arrtery.WorkPath): par2.Bytes, par2.Folder, par2.Watch needs { arrtery.Workspace, Patience, std.sys.Clock } {
+priv layer Repairs(top: arrtery.WorkPath): par2.Bytes, par2.Folder, par2.Watch needs { arrtery.Workspace, Patience, std.sys.Clock } {
     let open: std.sync.Mutex<Drawer> = empty_drawer()
     defer shut_drawer(move open)
     fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
@@ -98,11 +98,11 @@ layer Repairs(top: arrtery.WorkPath): par2.Bytes, par2.Folder, par2.Watch needs 
 }
 
 /// Where unpacking can go on after a crash is written down this often. Everything that came out is settled before.
-const NOTE_NS: u64 = 5_000_000_000
-struct Outputs { made: Vec<str> = [], noted: u64, toil: u64 = unpack.MOST_TOIL }
+priv const NOTE_NS: u64 = 5_000_000_000
+priv struct Outputs { priv made: Vec<str> = [], priv noted: u64, priv toil: u64 = unpack.MOST_TOIL }
 
 /// For unpack. What came is in `from`, and what comes out goes into `to`. `keep` writes down how far it is.
-layer Unpacking(from: arrtery.WorkPath, to: arrtery.WorkPath): unpack.Folder needs { arrtery.Workspace, Patience, Notebook, std.sys.Clock } {
+priv layer Unpacking(from: arrtery.WorkPath, to: arrtery.WorkPath): unpack.Folder needs { arrtery.Workspace, Patience, Notebook, std.sys.Clock } {
     let open: std.sync.Mutex<Drawer> = empty_drawer()
     defer shut_drawer(move open)
     let since: std.sync.Mutex<Outputs> = no_outputs()
@@ -124,7 +124,11 @@ layer Unpacking(from: arrtery.WorkPath, to: arrtery.WorkPath): unpack.Folder nee
     }
     fn toil(rounds: u64) -> () fails { unpack.Trouble } {
         if Patience.stop() { fail unpack.Trouble { what: .Stopped, said: "" } }
-        let fine: bool = since.with { mut o => { let fine = o.toil >= rounds; if fine { o.toil -= rounds }; fine } }
+        let fine: bool = since.with { mut o => {
+            let fine = o.toil >= rounds
+            if fine { o.toil -= rounds }
+            fine
+        } }
         if !fine { fail unpack.worn_out() }
     }
     fn remove(name: str) -> () fails { unpack.Trouble } {
@@ -135,7 +139,10 @@ layer Unpacking(from: arrtery.WorkPath, to: arrtery.WorkPath): unpack.Folder nee
     fn note(work: unpack.Work) -> () fails { unpack.Trouble } {
         if Patience.stop() { fail unpack.Trouble { what: .Stopped, said: "" } }
         let now = std.sys.Clock.now()
-        let due: Vec<str> = since.with { mut o => if now < o.noted + NOTE_NS { [] } else { o.noted = now; std.mem.take(mut o.made) } }
+        let due: Vec<str> = since.with { mut o => if now < o.noted + NOTE_NS { [] } else {
+            o.noted = now
+            std.mem.take(mut o.made)
+        } }
         if due.is_empty() { return }
         try {
             for name in due { arrtery.Workspace.settle(sheet_at(open, to.below(name), .Some(0))?)? }
@@ -144,9 +151,9 @@ layer Unpacking(from: arrtery.WorkPath, to: arrtery.WorkPath): unpack.Folder nee
     }
 }
 /// Where it is written down how far unpacking is.
-shareable service Notebook { fn write(work: str) -> () fails { arrtery.Problem } }
+priv shareable service Notebook { fn write(work: str) -> () fails { arrtery.Problem } }
 
-fn no_outputs() -> std.sync.Mutex<Outputs> needs { std.sys.Clock } { std.sync.Mutex.new(Outputs { noted: std.sys.Clock.now() }) }
-fn forget_outputs(move o: std.sync.Mutex<Outputs>) { let _ = std.sync.Mutex.into_inner(move o) }
-fn place_of(from: arrtery.WorkPath, to: arrtery.WorkPath, f: unpack.File) -> arrtery.WorkPath { if f.made { to.below(f.name) } else { from.below(f.name) } }
-fn no_disk(e: arrtery.Problem) -> unpack.Trouble { unpack.Trouble { what: .Disk, said: e.said.clone() } }
+priv fn no_outputs() -> std.sync.Mutex<Outputs> needs { std.sys.Clock } { std.sync.Mutex.new(Outputs { noted: std.sys.Clock.now() }) }
+priv fn forget_outputs(move o: std.sync.Mutex<Outputs>) { let _ = std.sync.Mutex.into_inner(move o) }
+priv fn place_of(from: arrtery.WorkPath, to: arrtery.WorkPath, f: unpack.File) -> arrtery.WorkPath { if f.made { to.below(f.name) } else { from.below(f.name) } }
+priv fn no_disk(e: arrtery.Problem) -> unpack.Trouble { unpack.Trouble { what: .Disk, said: e.said.clone() } }

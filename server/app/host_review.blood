@@ -2,14 +2,14 @@
 /// five-minute, single-use decision to this user, destination and plan.
 namespace app
 
-struct LocalPlan { target: str, effect: std.json.Value, stamp: str, needed: bool = true }
+priv struct LocalPlan { priv target: str, priv effect: std.json.Value, priv stamp: str, priv needed: bool = true }
 
-fn current_file(path: str) -> str needs { std.sys.Fs } {
+priv fn current_file(path: str) -> str needs { std.sys.Fs } {
     let s = std.sys.Fs.stat(path) ?? { return "absent" }
     "${s.dev}:${s.inode}:${s.len}:${s.changed.ns}:${s.modified.ns}"
 }
 
-fn local_plan(c: console.Call, home: str, f: ServiceFlags, env: std.sys.EnvMap) -> LocalPlan needs { std.sys.Host, native.C } fails { StartupError } {
+priv fn local_plan(c: console.Call, home: str, f: ServiceFlags, env: std.sys.EnvMap) -> LocalPlan needs { digest.C, std.sys.Host, native.C } fails { StartupError } {
     let path = c.leaf.path
     let db = "$home/arrtery.db"
     if path == "restore" {
@@ -28,7 +28,7 @@ fn local_plan(c: console.Call, home: str, f: ServiceFlags, env: std.sys.EnvMap) 
         let (name, keys, mark) = provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } {
             match store.state(store.schema())? {
                 .Current => {}
-                .Older { .. } => fail StartupError { said: "The database is from version ${store.used_by()}. Start arrtery once to upgrade it." }
+                .Older => fail StartupError { said: "The database is from version ${store.used_by()}. Start arrtery once to upgrade it." }
                 .Newer { by } => fail StartupError { said: is_newer_said(db, by) }
                 .Empty | .Foreign => fail StartupError { said: "$db is not a database arrtery can use." }
             }
@@ -63,7 +63,7 @@ fn local_plan(c: console.Call, home: str, f: ServiceFlags, env: std.sys.EnvMap) 
     LocalPlan { target: file.clone(), stamp: current_file(file), effect }
 }
 
-fn accepted(c: console.Call, env: std.sys.EnvMap, plan: LocalPlan, mut ctx: console.Context) -> Option<std.json.Value> needs { std.sys.Host, native.C } fails { console.Failure } {
+priv fn accepted(c: console.Call, env: std.sys.EnvMap, plan: LocalPlan, mut ctx: console.Context) -> Option<std.json.Value> needs { digest.C, std.sys.Host, native.C } fails { console.Failure } {
     let revision = console.digest("${c.leaf.path} ${plan.target} ${plan.effect.encode()} ${plan.stamp}")
     let keeper = console.vault(env, "local:${plan.target}")
     let effects: Vec<std.json.Value> = [plan.effect.clone()]

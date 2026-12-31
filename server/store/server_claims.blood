@@ -4,24 +4,24 @@ namespace store
 
 // ---- what media servers have
 
-@derive(sql.Row) struct OpenRow { unmatched_folder: u64, root: str, path: str, found: u64 }
+@derive(sql.Row) priv struct OpenRow { priv unmatched_folder: u64, priv root: str, priv path: str, priv found: u64 }
 /// UnmatchedFolder 0: it is known, as far as anybody can say who has not seen it.
-fn open_videos_in(mut tx: native.Tx) -> Vec<OpenRow> needs { native.Db } fails { native.DbError } {
+priv fn open_videos_in(mut tx: native.Tx) -> Vec<OpenRow> needs { native.Db } fails { native.DbError } {
     tx.rows<OpenRow>(sql"SELECT f.unmatched_folder, f.root, f.path, n.found FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.left IS NULL UNION ALL SELECT 0, f.root, f.path, f.added FROM file f JOIN title t ON t.id = f.title WHERE ${is_likeliest()} ORDER BY 1")?
 }
 /// Titles of which some videos are only likely to be, and about which the owner has said nothing.
-fn is_likeliest() -> sql.Query { sql"t.by_odds = 1 AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM folder_answer o WHERE o.title = t.id) AND NOT EXISTS (SELECT 1 FROM name_answer s WHERE s.title = t.id)" }
+priv fn is_likeliest() -> sql.Query { sql"t.by_odds = 1 AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM folder_answer o WHERE o.title = t.id) AND NOT EXISTS (SELECT 1 FROM name_answer s WHERE s.title = t.id)" }
 pub fn note_odds(title: core.TitleId) needs { native.Db } fails { native.DbError } { let _ = native.run(sql"UPDATE title SET by_odds = 1 WHERE id = ${title.n} AND by_odds = 0")? }
 
 /// It takes a while to say all it has, and the disk of whoever runs it works for it. So it is asked when there is something that
 /// nobody knows, and again only for what came since: after an hour, three, seven and so on, for a day at most.
-const HEARD_AGAIN: u64 = 3_600
-const HEARD_FOR: u64 = 86_400
+priv const HEARD_AGAIN: u64 = 3_600
+priv const HEARD_FOR: u64 = 86_400
 /// Whether this media server may know something that arrtery wonders about, and has not been asked for it.
 pub fn wants_held(server: u64, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     native.read { mut tx => wants_held_in(mut tx, server, now)? }?
 }
-fn wants_held_in(mut tx: native.Tx, server: u64, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+priv fn wants_held_in(mut tx: native.Tx, server: u64, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     let last = tx.value<Option<u64>>(sql"SELECT (SELECT held FROM server_state WHERE connection = $server)")?
     if last is .Some(at) && now < at + HEARD_AGAIN && now >= at { return false }
     // None of its files was one of ours the last time.
@@ -32,10 +32,10 @@ fn wants_held_in(mut tx: native.Tx, server: u64, now: u64) -> bool needs { nativ
     let said = held_paths(mut tx, server)?
     let newest: u64 = 0
     for o in open_videos_in(mut tx)? { if o.found + HEARD_FOR > since && o.found > newest && !said.contains("${o.root}/${core.nfc(o.path)}") { newest = o.found } }
-    newest > 0 && (now < since || now >= since + HEARD_AGAIN + (since - std.num.min(since, newest)))
+    newest > 0 && (now < since || now >= since + HEARD_AGAIN + (since.saturating_sub(newest)))
 }
-fn held_paths(mut tx: native.Tx, server: u64) -> Set<str> needs { native.Db } fails { native.DbError } {
-    let out: Set<str> = Set.new()
+priv fn held_paths(mut tx: native.Tx, server: u64) -> std.BTreeSet<str> needs { native.Db } fails { native.DbError } {
+    let out: std.BTreeSet<str> = std.BTreeSet.new()
     for p in tx.column<str>(sql"SELECT root || '/' || path FROM server_item WHERE server = $server")? { let _ = out.insert(p.clone()) }
     out
 }
@@ -68,7 +68,7 @@ pub fn all_held(server: u64, began: u64) -> u64 needs { native.Db } fails { nati
         tx.run(sql"DELETE FROM server_title WHERE server = $server AND NOT EXISTS (SELECT 1 FROM server_item h WHERE h.title = server_title.id)")?
         let last = tx.value<Option<u64>>(sql"SELECT (SELECT held FROM server_state WHERE connection = $server)")?
         tx.run(sql"UPDATE server_state SET held = $began WHERE connection = $server")?
-        let new: Set<str> = Set.new()
+        let new: std.BTreeSet<str> = std.BTreeSet.new()
         for p in tx.column<str>(sql"SELECT root || '/' || path FROM server_item WHERE server = $server AND (since >= $began OR since > ${last ?? 0} OR ${last is .None})")? { let _ = new.insert(p.clone()) }
         let some: Vec<u64> = []
         let likeliest = false
@@ -82,17 +82,17 @@ pub fn all_held(server: u64, began: u64) -> u64 needs { native.Db } fails { nati
         asked
     }?
 }
-@derive(sql.Row) struct TakenRow { path: str, ids: str }
+@derive(sql.Row) priv struct TakenRow { priv path: str, priv ids: str }
 /// The videos of a title in one folder, how many of them a media server knows, and how many of those it takes for something else.
-struct Pile { folder: str, videos: Vec<core.Entry> = [], known: u64 = 0, others: u64 = 0 }
+priv struct Pile { priv folder: str, priv videos: Vec<core.Entry> = [], priv known: u64 = 0, priv others: u64 = 0 }
 /// A media server that somebody connected later knows a video, and arrtery had gone by what was only likely. Neither is believed just
 /// like that: it is written down, and weighed with both to go by. Answers how many folders that are.
-fn doubt_likeliest(mut tx: native.Tx, server: u64, new: Set<str>) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn doubt_likeliest(mut tx: native.Tx, server: u64, new: std.BTreeSet<str>) -> u64 needs { native.Db } fails { native.DbError } {
     let again: u64 = 0
     for id in tx.column<u64>(sql"SELECT t.id FROM title t WHERE ${is_likeliest()}")? {
         let .Some(f) = title_records_in(mut tx, .These { ids: [id] })?.get_cloned(0) else { continue }
         let root = root_of(f.title.name.kind)
-        let said: Map<str, str> = Map.new()
+        let said: std.BTreeMap<str, str> = std.BTreeMap.new()
         for r in tx.rows<TakenRow>(sql"SELECT h.path, t.ids FROM server_item h JOIN server_title t ON t.id = h.title WHERE h.server = $server AND h.root = $root AND t.kind = ${kind_word(f.title.name.kind)}")? { said.insert(r.path.clone(), r.ids.clone()) }
         // By the folder: it may know only some of what is in there, because there is no such episode of what it takes them for.
         let piles: Vec<Pile> = []
@@ -100,7 +100,10 @@ fn doubt_likeliest(mut tx: native.Tx, server: u64, new: Set<str>) -> u64 needs {
             if x.place.root != root { continue }
             let folder = core.home_around(f.title.name.kind, x.place.path)
             if folder == "" { folder = x.place.path.clone() }
-            let i = piles.find_index({ p => p.folder == folder }) ?? { piles.push(Pile { folder }); piles.len() - 1 }
+            let i = piles.find_index({ p => p.folder == folder }) ?? {
+                piles.push(Pile { folder })
+                piles.len() - 1
+            }
             piles[i].videos.push(core.Entry { path: x.place.path.clone(), bytes: x.bytes })
             let path = core.nfc(x.place.path)
             if !new.contains("$root/$path") { continue }
@@ -117,8 +120,8 @@ fn doubt_likeliest(mut tx: native.Tx, server: u64, new: Set<str>) -> u64 needs {
     again
 }
 /// Videos that arrtery took for the likeliest, and a media server for something else. `folder`: or the video itself, when it lies loose.
-pub struct Doubt { title: core.TitleId, root: str, folder: str, server: str, videos: Vec<core.Entry> }
-@derive(sql.Row) struct DoubtRow { title: u64, folder: str, server: str }
+pub struct Doubt { pub title: core.TitleId, pub root: str, pub folder: str, pub server: str, pub videos: Vec<core.Entry> }
+@derive(sql.Row) priv struct DoubtRow { priv title: u64, priv folder: str, priv server: str }
 pub fn next_doubt() -> Option<Doubt> needs { native.Db } fails { native.DbError } {
     let .Some(d) = native.first<DoubtRow>(sql"SELECT d.title, d.folder, c.name AS server FROM doubt d JOIN connection c ON c.id = d.server JOIN title t ON t.id = d.title WHERE t.removed IS NULL ORDER BY d.title, d.folder LIMIT 1")? else { return .None }
     let .Some(f) = title_record(core.TitleId { n: d.title })? else { return .None }
@@ -131,8 +134,8 @@ pub fn next_doubt() -> Option<Doubt> needs { native.Db } fails { native.DbError 
 pub fn end_doubt(d: Doubt) needs { native.Db } fails { native.DbError } { let _ = native.run(sql"DELETE FROM doubt WHERE title = ${d.title.n} AND folder = ${d.folder}")? }
 
 /// What one media server takes one video for.
-@derive(Eq, Show) pub struct ServerClaim { server: u64, path: str, name: arrtery.Name, season: Option<u32>, episodes: Vec<u32>, called: str }
-@derive(sql.Row) struct ClaimRow { server: u64, kind: str, name: str, year: u32, ids: str, season: Option<u32>, episodes: str, called: str }
+@derive(Eq, Show) pub struct ServerClaim { pub server: u64, pub path: str, pub name: arrtery.Name, pub season: Option<u32>, pub episodes: Vec<u32>, pub called: str }
+@derive(sql.Row) priv struct ClaimRow { priv server: u64, priv kind: str, priv name: str, priv year: u32, priv ids: str, priv season: Option<u32>, priv episodes: str, priv called: str }
 /// `path` in the answer is as it was in the question.
 pub fn claims_about(root: str, paths: Vec<str>) -> Vec<ServerClaim> needs { native.Db } fails { native.DbError } {
     native.read { mut tx =>
@@ -183,8 +186,8 @@ pub fn something_else(title: core.TitleId, root: str, videos: Vec<core.Entry>, s
     }?
 }
 /// `word`: what the owner said about it, if it was them. Answers the unmatched folders it makes of them.
-fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: Vec<core.Entry>, word: Option<str>, now: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } {
-    let mine: Set<str> = Set.new()
+priv fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: Vec<core.Entry>, word: Option<str>, now: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } {
+    let mine: std.BTreeSet<str> = std.BTreeSet.new()
     for v in videos { let _ = mine.insert(v.path.clone()) }
     let own = word is .Some(_)
     let ids = tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE title = ${title.n}")?.map({ r => arrtery.Pair { key: r.key.clone(), value: r.value.clone() } })
@@ -228,7 +231,7 @@ fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: Vec<co
 }
 /// What a video is asked about under that shares its folder with another title: its season, or itself. Never as something that is of
 /// another title.
-fn name_apart(mut tx: native.Tx, root: str, folder: str, title: u64, path: str) -> str needs { native.Db } fails { native.DbError } {
+priv fn name_apart(mut tx: native.Tx, root: str, folder: str, title: u64, path: str) -> str needs { native.Db } fails { native.DbError } {
     if kind_of_root(root) == .Show && core.season_of_video(path) is .Some(k) {
         let name = core.part_name(k)
         if tx.value<u64>(sql"SELECT count(*) FROM unmatched_folder WHERE root = $root AND folder = $folder AND name = $name AND title IS NOT NULL AND title <> $title")? == 0 { return name }
@@ -236,7 +239,7 @@ fn name_apart(mut tx: native.Tx, root: str, folder: str, title: u64, path: str) 
     path[folder.len() + 1..].clone()
 }
 /// All videos in the folders at the top that these are in: what belongs together shows only with the others there.
-fn all_beside(mut tx: native.Tx, root: str, videos: Vec<core.Entry>) -> Vec<core.Entry> needs { native.Db } fails { native.DbError } {
+priv fn all_beside(mut tx: native.Tx, root: str, videos: Vec<core.Entry>) -> Vec<core.Entry> needs { native.Db } fails { native.DbError } {
     let (tops, out): (Vec<str>, Vec<core.Entry>) = ([], [])
     for v in videos {
         let top = top_of(v.path)
@@ -255,8 +258,8 @@ pub fn part_unmatched_folder(id: u64, name: str, paths: Vec<str>, heard: AnswerS
         let .Some(n) = of else { return Option<u64>.None }
         let new = tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found) VALUES (${n.root}, ${n.folder}, $name, ${n.found}) ON CONFLICT(root, folder, name) DO UPDATE SET asked = NULL, next = 0 RETURNING id")?
         for p in paths { tx.run(sql"UPDATE unmatched_folder_file SET unmatched_folder = $new WHERE unmatched_folder = $id AND path = $p")? }
-        Option.Some(new)
+        .Some(new)
     }?
     if own is .Some(new) { get_unmatched_folder(new)? } else { .None }
 }
-@derive(sql.Row) struct PartRow { root: str, folder: str, found: u64 }
+@derive(sql.Row) priv struct PartRow { priv root: str, priv folder: str, priv found: u64 }

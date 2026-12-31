@@ -2,28 +2,34 @@
 namespace tests
 
 /// Shows as sharp as films, so that every upload of these will do.
-pub fn sharp_shows() needs { Effects } { let _ = put("/api/quality", "{tv: {resolution: '1080p', size: standard}, films: {resolution: '1080p', size: standard}}") }
+priv fn sharp_shows() needs { Effects } { let _ = put("/api/quality", "{tv: {resolution: '1080p', size: standard}, films: {resolution: '1080p', size: standard}}") }
 
 /// These go by TMDB in the mock server, where it counts otherwise. The others go by TVmaze.
-const THEIRS: [str; 2] = ["HARBR", "KITE"]
+priv const THEIRS: [str; 2] = ["HARBR", "KITE"]
 
 /// What the maker of a video called it. It stands in the file, whatever arrtery calls it.
-pub fn name_inside(path: str) -> str needs { Effects } {
-    let head = head_of(path, 4096) catch { _ => { wrong("cannot read $path"); return "" } }
+priv fn name_inside(path: str) -> str needs { Effects } {
+    let head = head_of(path, 4096) catch { std.sys.IoError { .. } => {
+        wrong("cannot read $path")
+        return ""
+    } }
     // The title of a Matroska: its mark, a length of eight bytes, and the text.
     let at = std.bytes.find(head, 0, head.len(), [0x7B, 0xA9])
-    if at + 10 > head.len() { wrong("there is no name in $path"); return "" }
+    if at + 10 > head.len() {
+        wrong("there is no name in $path")
+        return ""
+    }
     let long = head[at + 8].to_u64() * 256 + head[at + 9].to_u64()
     std.text.from_utf8_lossy(head.view_of()[at + 10..std.num.min(at + 10 + long, head.len())])
 }
 /// They are as large as they say, and most of that is a hole.
-fn head_of(path: str, most: u64) -> Vec<u8> needs { Effects } fails { std.sys.IoError } {
+priv fn head_of(path: str, most: u64) -> Vec<u8> needs { Effects } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open_os(std.path.OsPath.from_str(path), .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.read_exact_at(fd, 0, std.num.min(size_of(path), most))?
 }
 /// The numbers in "Some.Show.S01E02.1080p" or "some-show/s01e02": (1, 2). (0, 0) when there are none.
-pub fn numbers_in(name: str) -> (i64, i64) {
+priv fn numbers_in(name: str) -> (i64, i64) {
     let b = std.bytes.of_str(std.text.lower(name))
     for i in 0..b.len() {
         if b[i] != 's' { continue }
@@ -34,13 +40,16 @@ pub fn numbers_in(name: str) -> (i64, i64) {
     }
     (0, 0)
 }
-fn digits_at(b: Vec<u8>, from: u64) -> (i64, u64) {
+priv fn digits_at(b: Vec<u8>, from: u64) -> (i64, u64) {
     let (n, i) = (0i64, from)
-    while i < b.len() && b[i] >= '0' && b[i] <= '9' { n = n * 10 + (b[i] - '0').to_i64(); i += 1 }
+    while i < b.len() && b[i] >= '0' && b[i] <= '9' {
+        n = n * 10 + (b[i] - '0').to_i64()
+        i += 1
+    }
     (n, i)
 }
 /// The episode, by its number at TVmaze, that somebody means who wrote this name: "1x02".
-pub fn meant_by(name: str, show: Json) -> str needs { Effects } {
+priv fn meant_by(name: str, show: Json) -> str needs { Effects } {
     let (season, episode) = numbers_in(name)
     // Some count from the very first: "[Tansu] Captain Umbrella - 14 (1080p)".
     let running = if name.starts_with("[") { digits_at(std.bytes.of_str(name.split(" - ").get_cloned(1) ?? ""), 0).0 } else { 0 }
@@ -53,7 +62,7 @@ pub fn meant_by(name: str, show: Json) -> str needs { Effects } {
     "nothing"
 }
 /// Every file of a show holds the episode it is filed as. Answers how many there are.
-pub fn filed_right(key: str, id: i64) -> u64 needs { Effects } {
+priv fn filed_right(key: str, id: i64) -> u64 needs { Effects } {
     let show = mock("titles/$key")
     let n: u64 = 0
     for (which, u) in units(id) {

@@ -2,10 +2,10 @@
 /// disk is recorded, tried or done, and everything it asks anybody. It says what it would do, and does none of it.
 namespace tests
 
-const NOTHING_BEGINS: str = "{only: false, fixed: false, begins: null, subtitles: false, shut: null}"
+priv const NOTHING_BEGINS: str = "{only: false, fixed: false, begins: null, subtitles: false, shut: null}"
 
 /// A library that was there before, a recorder, and an arrtery that has not been told where anything is.
-fn watched_household(usenet: str) needs { Effects } {
+priv fn watched_household(usenet: str) needs { Effects } {
     start_mock([])
     Usenet.is(usenet)
     Usenet.takes(1)
@@ -22,7 +22,7 @@ fn watched_household(usenet: str) needs { Effects } {
     knows_films()
 }
 /// Folders, and one of each kind of thing that can be connected.
-fn connect_everything() needs { Effects } {
+priv fn connect_everything() needs { Effects } {
     let _ = choose_folders()
     for s in ["newznab", "torznab", "sabnzbd", "qbittorrent"] { let _ = connect(s, "{}") }
     let phone = "{address: ${quoted("${mock_address()}/hook/phone")}, kind: 'other'}"
@@ -37,10 +37,10 @@ fn connect_everything() needs { Effects } {
     let _ = put("/api/languages", "{subtitles: [en, nl], sound: null}")
     let _ = put("/api/advanced", "{avoid: [], prefer: [], most_gb_per_hour: null, replace_by_itself: true}")
 }
-fn only_looks(yes: bool) -> Json needs { Effects } { put("/api/dry-run", "{only: $yes}") }
+priv fn only_looks(yes: bool) -> Json needs { Effects } { put("/api/dry-run", "{only: $yes}") }
 
 /// Whether a request leaves everything over there as it is. What this does not know counts as a change.
-fn only_asks(r: Json) -> bool needs { Effects } {
+priv fn only_asks(r: Json) -> bool needs { Effects } {
     let (service, path, body) = (r.text("service"), r.text("path"), r.said("body"))
     let reads_it = r.text("method") == "GET"
     if service.starts_with("newznab") || service.starts_with("torznab") { return r.has("query/t") && r.text("query/t") is "caps" | "search" | "tvsearch" | "movie" }
@@ -64,13 +64,13 @@ fn only_asks(r: Json) -> bool needs { Effects } {
     }
 }
 /// The requests that changed something anywhere.
-fn acted(since: i64) -> Vec<str> needs { Effects } {
+priv fn acted(since: i64) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for r in asked_since("", "", since) { if !only_asks(r) { out.push(cut_at(r.show("service | method | path | body"), 300)) } }
     out
 }
 /// For so many seconds it changes nothing on a disk and asks nobody to do anything, after the first `requests` and `changes`.
-fn does_nothing(secs: u64, requests: i64, changes: u64) needs { Effects } {
+priv fn does_nothing(secs: u64, requests: i64, changes: u64) needs { Effects } {
     let end = tick() + secs * 1000
     while tick() < end {
         let did = acted(requests)
@@ -82,12 +82,12 @@ fn does_nothing(secs: u64, requests: i64, changes: u64) needs { Effects } {
 }
 
 /// Every file and folder of the library and of the downloaders, and everything about each that a change would show in.
-fn picture() -> Vec<(str, str)> needs { Effects } {
+priv fn picture() -> Vec<(str, str)> needs { Effects } {
     let out: Vec<(str, str)> = []
     for top in [films(), tv(), "${folder()}/mock/downloads"] { if exists(top) { take_picture(top, mut out) } }
     out
 }
-fn take_picture(path: str, mut out: Vec<(str, str)>) needs { Effects } {
+priv fn take_picture(path: str, mut out: Vec<(str, str)>) needs { Effects } {
     let s = about_file(path)
     // Another name for the file, or other permissions, change when it was last changed as well.
     out.push((path.clone(), "${if s.kind is .Dir { "folder" } else { "file" }} ${s.len} ${s.inode} ${s.mode} ${s.modified.ns} ${s.changed.ns}"))
@@ -95,7 +95,7 @@ fn take_picture(path: str, mut out: Vec<(str, str)>) needs { Effects } {
     for n in names_in(path) { take_picture("$path/$n", mut out) }
 }
 /// Nothing may have come, gone or changed since the first of two pictures.
-fn nothing_differs(before: Vec<(str, str)>, after: Vec<(str, str)>) needs { Effects } {
+priv fn nothing_differs(before: Vec<(str, str)>, after: Vec<(str, str)>) needs { Effects } {
     let out: Vec<str> = []
     for x in before { if !after.contains(x) { out.push("it was: ${x.0} ${x.1}") } }
     for x in after { if !before.contains(x) { out.push("it is:  ${x.0} ${x.1}") } }
@@ -103,13 +103,13 @@ fn nothing_differs(before: Vec<(str, str)>, after: Vec<(str, str)>) needs { Effe
 }
 
 /// What it says it would have done for this one.
-fn would(id: i64, which: str) -> str needs { Effects } { eventually("a word about what it would do", 60) { => would_now(id, which) } }
-fn would_now(id: i64, which: str) -> str needs { Effects } {
+priv fn would(id: i64, which: str) -> str needs { Effects } { expect_eventually("a word about what it would do", 60) { => would_now(id, which) } }
+priv fn would_now(id: i64, which: str) -> str needs { Effects } {
     let said = unit(id, which).said("said")
     if said.contains("Would download with") { said } else { "" }
 }
 
-fn times_in_the_news(said: str) -> u64 needs { Effects } { news().filter({ n => n == said }).len() }
+priv fn times_in_the_news(said: str) -> u64 needs { Effects } { news().filter({ n => n == said }).len() }
 
 test "the saved switch protects the library from startup" { provide { TestEnv.Set } {
     watched_household("sabnzbd")
@@ -121,15 +121,15 @@ test "the saved switch protects the library from startup" { provide { TestEnv.Se
     connect_everything()
     let _ = settled()
     // A new subtitle estimate invalidates the review for turning off dry run.
-    let _ = eventually("the subtitle estimate to be ready", 90) { => subtitle_estimate_ready() }
+    let _ = expect_eventually("the subtitle estimate to be ready", 90) { => subtitle_estimate_ready() }
     assert Server.changed().is_empty() && acted(0).is_empty()
     let _ = only_looks(false)
     Server.restart_gently()
     assert !get("/api/state").is("dry_run")
-    let _ = eventually("writes to resume", 30) { => exists("${films()}/.arrtery-folder") }
+    let _ = expect_eventually("writes to resume", 30) { => exists("${films()}/.arrtery-folder") }
 } }
 
-fn decisions(action: str) -> Vec<Json> needs { Effects } {
+priv fn decisions(action: str) -> Vec<Json> needs { Effects } {
     let out: Vec<Json> = []
     for line in read_text("${home()}/dry-run.jsonl").lines() {
         let row = json(line)
@@ -155,16 +155,16 @@ test "a dry run changes nothing anywhere and says what it would do" { provide { 
     let said = would(film, "")
     must_read(said, "Would download with SABnzbd: “Copperwing.2025.*”, #* GB")
     let _ = would(show, "1x01")
-    let _ = eventually("the watchlist to be read", 40) { => title("Marrow & Tin") }
+    let _ = expect_eventually("the watchlist to be read", 40) { => title("Marrow & Tin") }
     // It is in the news once, however often it was worked out.
     for _ in 0..3 {
         advance_clock("7h")
-        never("the same news again", 2) { => times_in_the_news(said) != 1 }
+        assert_never("the same news again", 2) { => times_in_the_news(said) != 1 }
     }
     assert downloads().len("now") == 0
     // Every button that would do something says why it does not.
     let unit_id = unit(film, "").text("id")
-    let offers = eventually("the copies there are", 20) { => get("/api/units/$unit_id/offers").all("offers") }
+    let offers = expect_eventually("the copies there are", 20) { => get("/api/units/$unit_id/offers").all("offers") }
     let here = slow.text("unit/id")
     for (method, path, body) in [
         ("POST", "/api/downloads", "{unit: $unit_id, offer: ${quoted(offers[0].text("id"))}}")
@@ -173,7 +173,7 @@ test "a dry run changes nothing anywhere and says what it would do" { provide { 
         ("POST", "/api/units/$here/subtitles", "{do: search}")
         ("POST", "/api/browse", "{path: ${quoted(films())}, names: [more]}")
     ] {
-        let code = refused(409, method, path, body).text("code")
+        let code = expect_refusal(409, method, path, body).text("code")
         if code != "dry_run" { wrong("$method $path is refused with $code") }
     }
     let plans = decisions("would_download")
@@ -199,7 +199,7 @@ test "a dry run changes nothing anywhere and says what it would do" { provide { 
     let _ = ready(film, "")
     let _ = ready(title("Marrow & Tin").num("id"), "")
     let _ = ready(show, "1x01")
-    let _ = eventually("the files by which it knows the folders", 20) { => exists("${films()}/.arrtery-folder") && exists("${tv()}/.arrtery-folder") }
+    let _ = expect_eventually("the files by which it knows the folders", 20) { => exists("${films()}/.arrtery-folder") && exists("${tv()}/.arrtery-folder") }
     // Both of those who watch it saw that, so they would have seen it before.
     assert !acted(0).is_empty()
     assert !Server.changed().is_empty()
@@ -210,17 +210,17 @@ test "a dry run changes nothing anywhere and says what it would do" { provide { 
 } }
 
 /// What is said of each episode that is wanted: "1x01: Would download with …".
-fn said_of_the_wanted(show: i64) -> Vec<str> needs { Effects } {
+priv fn said_of_the_wanted(show: i64) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for (which, u) in units(show) { if u.text("status") == "wanted" { out.push("$which: ${u.said("said")}") } }
     out
 }
 /// The same once there is a word about every one of them, and nothing until then.
-fn all_would(show: i64) -> Vec<str> needs { Effects } {
+priv fn all_would(show: i64) -> Vec<str> needs { Effects } {
     let all = said_of_the_wanted(show)
     if all.any({ x => !x.contains("Would download with") }) { [] } else { all }
 }
-fn would_in_the_news() -> Vec<str> needs { Effects } { news_with("Would download") }
+priv fn would_in_the_news() -> Vec<str> needs { Effects } { news_with("Would download") }
 
 /// Episodes are looked for each at its own time. Worked out one by one there is no season left that a pack would be good for.
 test "what it says of a show in a week is what it then does" { provide { TestEnv.Set } {
@@ -231,7 +231,10 @@ test "what it says of a show in a week is what it then does" { provide { TestEnv
     let _ = connect("sabnzbd", "{}")
     let show = ask_for("sable-junction")
     let film = ask_for("copperwing")
-    let first = eventually("a word about each episode", 60) { => { let all = all_would(show); if all.len() == 30 { all } else { [] } } }
+    let first = expect_eventually("a word about each episode", 60) { => {
+        let all = all_would(show)
+        if all.len() == 30 { all } else { [] }
+    } }
     let copies: Vec<str> = []
     for x in first { if !copies.contains(in_quotes(x)) { copies.push(in_quotes(x)) } }
     copies.sort()
@@ -240,7 +243,10 @@ test "what it says of a show in a week is what it then does" { provide { TestEnv
     // A second search can still be reading the last season. A six-hour jump would expire its cached offers.
     let _ = settles("the initial searches", 1) { => "${asked("newznab", "").len()}" }
     // Time for it to work everything out anew, and nothing would show that it did.
-    for _ in 0..28 { advance_clock("6h"); rest(400) }
+    for _ in 0..28 {
+        advance_clock("6h")
+        rest(400)
+    }
     assert listed(said_of_the_wanted(show)) == listed(first)
     for (which, u) in units(show) { if u.text("status") == "wanted" && !u.is_null("next_try") { wrong("$which is to be tried again at ${u.text("next_try")}") } }
     assert would_in_the_news().len() == 2
@@ -248,12 +254,12 @@ test "what it says of a show in a week is what it then does" { provide { TestEnv
     // Another choice is worked out anew, and takes the place of what was said.
     let _ = put("/api/quality", "{tv: {resolution: '720p', size: standard}, films: {resolution: '1080p', size: standard}}")
     // Each season can finish separately. A mix of old and new choices is still changing.
-    let _ = eventually("720p copies for all 30 episodes", 60) { => {
+    let _ = expect_eventually("720p copies for all 30 episodes", 60) { => {
         let all = all_would(show)
         all.len() == first.len() && all != first && all.all({ x => in_quotes(x).contains(".720p.") })
     } }
     let _ = put("/api/quality", "{tv: {resolution: '1080p', size: standard}, films: {resolution: '1080p', size: standard}}")
-    let _ = eventually("the same copies again", 60) { => said_of_the_wanted(show) == first }
+    let _ = expect_eventually("the same copies again", 60) { => said_of_the_wanted(show) == first }
     assert would_in_the_news().len() == 2
     let _ = only_looks(false)
     let _ = ready(show, "3x01")
@@ -261,12 +267,12 @@ test "what it says of a show in a week is what it then does" { provide { TestEnv
 } }
 
 /// Every place where somebody would read that a folder is shut.
-fn told_that_it_is_shut() -> str needs { Effects } {
+priv fn told_that_it_is_shut() -> str needs { Effects } {
     let health = get("/api/health").at("roots/[id=films]")
     let page = ask("GET", "/plain", "").text().contains("permission to write")
     "settings ${!get("/api/folders").is_null("films/said")}, health ${!health.is_null("problem")}, plain page $page"
 }
-const NOBODY_TOLD: str = "settings false, health false, plain page false"
+priv const NOBODY_TOLD: str = "settings false, health false, plain page false"
 
 test "a folder it may not write in is no trouble until it is to do more" { provide { TestEnv.Set } {
     watched_household("sabnzbd")
@@ -282,18 +288,18 @@ test "a folder it may not write in is no trouble until it is to do more" { provi
     assert get("/api/dry-run").text("shut") == films()
     // From then on it is trouble, as it always was.
     assert only_looks(false).is_null("shut")
-    let _ = eventually("somebody to be told", 20) { => told_that_it_is_shut() == "settings true, health true, plain page true" }
+    let _ = expect_eventually("somebody to be told", 20) { => told_that_it_is_shut() == "settings true, health true, plain page true" }
     let _ = only_looks(true)
-    let _ = eventually("nobody to be told", 20) { => told_that_it_is_shut() == NOBODY_TOLD }
+    let _ = expect_eventually("nobody to be told", 20) { => told_that_it_is_shut() == NOBODY_TOLD }
 } }
 
 /// The subtitles beside the videos: those of the one film, or of all others.
-fn texts_beside(copperwing: bool) -> Vec<str> needs { Effects } {
+priv fn texts_beside(copperwing: bool) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for top in [films(), tv()] { for p in on_disk(top) { if p.ends_with(".srt") && p.contains("Copperwing") == copperwing { out.push(p.clone()) } } }
     out
 }
-fn subtitle_estimate_ready() -> bool needs { Effects } {
+priv fn subtitle_estimate_ready() -> bool needs { Effects } {
     let outlook = get("/api/languages/outlook")
     outlook.num("unseen") == 0 && outlook.is("per_day")
 }
@@ -305,7 +311,7 @@ test "what is here gets subtitles only when somebody has read that" { provide { 
     let _ = put("/api/advanced", "{avoid: [], prefer: [], most_gb_per_hour: null, replace_by_itself: false}")
     let _ = settled()
     let had = texts_beside(false)
-    let _ = eventually("the subtitle estimate to be ready", 90) { => subtitle_estimate_ready() }
+    let _ = expect_eventually("the subtitle estimate to be ready", 90) { => subtitle_estimate_ready() }
     let looking = get("/api/dry-run")
     must_read(looking.text("begins"), "# subtitle files, about * (daily limit #)")
     assert looking.text("subtitles") == "true"
@@ -314,13 +320,13 @@ test "what is here gets subtitles only when somebody has read that" { provide { 
     // What comes from now on has them, and that is some time in which the others would have got theirs.
     let film = ask_for("copperwing")
     let _ = ready(film, "")
-    let _ = eventually("subtitles for the new one", 60) { => texts_beside(true) }
+    let _ = expect_eventually("subtitles for the new one", 60) { => texts_beside(true) }
     advance_clock("7h")
-    never("subtitles for what was here", 3) { => texts_beside(false) != had }
+    assert_never("subtitles for what was here", 3) { => texts_beside(false) != had }
 } }
 
 /// What the downloader does by itself is not arrtery's doing.
-fn picture_of_the_library() -> Vec<(str, str)> needs { Effects } { picture().filter({ x => !x.0.contains("/downloads") }) }
+priv fn picture_of_the_library() -> Vec<(str, str)> needs { Effects } { picture().filter({ x => !x.0.contains("/downloads") }) }
 
 test "a dry run stops it in the middle of everything" { provide { TestEnv.Set } {
     watched_household("sabnzbd")
@@ -336,7 +342,7 @@ test "a dry run stops it in the middle of everything" { provide { TestEnv.Set } 
     Server.inject(["apart", "slow 4000"])
     let film = ask_for("copperwing")
     let other = ask_for_with("kettle-and-co", "{monitor: season, season: 1}")
-    let _ = eventually("something to be copied", 60) { => downloads().those("now", "status=filing") }
+    let _ = expect_eventually("something to be copied", 60) { => downloads().those("now", "status=filing") }
     let _ = only_looks(true)
     // Whoever was in the middle of something lets go of it.
     let _ = settles("everybody lets go", 4) { => "${acted(0).len()} requests, ${Server.changed().len()} changes" }
@@ -351,7 +357,7 @@ test "a dry run stops it in the middle of everything" { provide { TestEnv.Set } 
     assert !left.is_empty()
     for o in left {
         if o.said("problem/said") != "Dry run" { wrong("a download does not say why it waits: ${o.encode()}") }
-        assert refused(409, "DELETE", "/api/downloads/${o.text("id")}", "").text("code") == "dry_run"
+        assert expect_refusal(409, "DELETE", "/api/downloads/${o.text("id")}", "").text("code") == "dry_run"
     }
     Server.inject([])
     let _ = only_looks(false)
@@ -364,7 +370,7 @@ test "a locked dry run refuses to start without its log" { provide { TestEnv.Set
     Server.env("ARRTERY_ONLY_LOOK", "true")
     mkdir("${home()}/dry-run.jsonl")
     Server.begin()
-    let _ = eventually("the server to refuse the unusable log", 20) { => !Server.alive() }
+    let _ = expect_eventually("the server to refuse the unusable log", 20) { => !Server.alive() }
     if Server.ended_with() != 1 || !Server.tail(40).contains("Cannot start the locked dry run") { wrong("The server did not report the unusable log") }
 } }
 
@@ -379,7 +385,7 @@ test "started with --only-look no page can change it" { provide { TestEnv.Set } 
     let before = picture()
     connect_everything()
     let _ = settled()
-    assert refused(409, "PUT", "/api/dry-run", "{only: false}").text("code") == "fixed"
+    assert expect_refusal(409, "PUT", "/api/dry-run", "{only: false}").text("code") == "fixed"
     assert would(ask_for("copperwing"), "").contains("Would download with Usenet")
     does_nothing(3, 0, 0)
     nothing_differs(before, picture())
@@ -405,22 +411,22 @@ test "what was half fetched goes when arrtery may do so again" { provide { TestE
     for again in [false, true] {
         let id = connect("sabnzbd", "{}")
         let _ = ask_for(if again { "copperwing" } else { "marrow-and-tin" })
-        let _ = eventually("something of it to come", 60) { => is_half_there() }
+        let _ = expect_eventually("something of it to come", 60) { => is_half_there() }
         let _ = only_looks(true)
         let _ = delete("/api/connections/$id")
-        never("something to be deleted in a dry run", 4) { => everything_in(Usenet.folder()).len() < 2 }
+        assert_never("something to be deleted in a dry run", 4) { => everything_in(Usenet.folder()).len() < 2 }
         // A restart does not make it forget that there is something to clear away.
         if again {
             Server.restart()
-            never("something to be deleted in a dry run", 2) { => everything_in(Usenet.folder()).len() < 2 }
+            assert_never("something to be deleted in a dry run", 2) { => everything_in(Usenet.folder()).len() < 2 }
         }
         let _ = only_looks(false)
-        let _ = eventually("the folder to be empty", 20) { => everything_in(Usenet.folder()).is_empty() }
+        let _ = expect_eventually("the folder to be empty", 20) { => everything_in(Usenet.folder()).is_empty() }
         // The folder itself is the owner's.
         assert is_dir(Usenet.folder())
     }
 } }
-fn is_half_there() -> bool needs { Effects } {
+priv fn is_half_there() -> bool needs { Effects } {
     let there = everything_in(Usenet.folder())
     there.len() > 1 && there.any({ p => p.ends_with(".arrtery-folder") })
 }

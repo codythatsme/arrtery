@@ -16,32 +16,35 @@ namespace core
 }
 /// One thing worth telling. `what` is a title, or for `Needs` and `Word` a whole sentence.
 @derive(Eq, Show) pub struct Notice {
-    id: u64 = 0
-    action: str = ""
-    outcome: str = ""
-    title: Option<u64> = .None
-    job: str = ""
-    worth: Topic
-    what: str
-    part: str = ""                        // "season 1, episode 6"
-    extent: NoticeScope = .One
-    who: str = ""                         // who asked
-    at: u64 = 0
-    place: str = ""                       // where in the app it is, as "title/12"
+    pub id: u64 = 0
+    pub action: str = ""
+    pub outcome: str = ""
+    pub title: Option<u64> = .None
+    pub job: str = ""
+    pub worth: Topic
+    pub what: str
+    pub part: str = ""                        // "season 1, episode 6"
+    pub extent: NoticeScope = .One
+    pub who: str = ""                         // who asked
+    pub at: u64 = 0
+    pub place: str = ""                       // where in the app it is, as "title/12"
 }
 
 /// Ten episodes arrive one after the other, and somebody fills a watchlist film by film. So a message waits until
 /// nothing has been added for a while, but not for ever.
-const QUIET_FOR: u64 = 90
-const AT_MOST: u64 = 10 * MINUTE
+priv const QUIET_FOR: u64 = 90
+priv const AT_MOST: u64 = 10 * MINUTE
 pub fn is_time(all: Vec<Notice>, now: u64) -> bool {
     let (first, last) = (std.u64.MAX, 0u64)
-    for n in all { first = std.num.min(first, n.at); last = std.num.max(last, n.at) }
+    for n in all {
+        first = std.num.min(first, n.at)
+        last = std.num.max(last, n.at)
+    }
     if all.is_empty() { return false }
     now >= std.u64.saturating_add(last, QUIET_FOR) || now >= std.u64.saturating_add(first, AT_MOST)
 }
 
-const MOST_LINES: u64 = 12
+priv const MOST_LINES: u64 = 12
 
 /// All of it in one message. Nothing here is worth a sound in the night. `base`: under which address people reach arrtery.
 pub fn one_note(all: Vec<Notice>, base: str) -> arrtery.Message {
@@ -69,7 +72,7 @@ pub fn one_note(all: Vec<Notice>, base: str) -> arrtery.Message {
     if lines.len() == 1 && needs.is_empty() {
         words = if !activity.is_empty() { "Open arrtery for details" } else if !words_of.is_empty() { "Resumes by itself" } else if asked.is_empty() { thanks_to(ready) } else { "Approve or decline under Requests" }
     } else {
-        let more = lines.len() - std.num.min(lines.len(), MOST_LINES)
+        let more = lines.len().saturating_sub(MOST_LINES)
         lines.truncate(MOST_LINES)
         if more > 0 { lines.push("$more more") }
         words = std.text.join(lines, "\n")
@@ -80,13 +83,13 @@ pub fn one_note(all: Vec<Notice>, base: str) -> arrtery.Message {
     let events = all.map({ n => arrtery.MessageEvent { id: n.id, at: n.at, action: n.action.clone(), outcome: n.outcome.clone(), title: n.title, job: n.job.clone() } })
     arrtery.Message { subject, words, link, events, weight: if needs.is_empty() && !activity.any({ n => n.outcome == "failure" }) { .Quiet } else { .Normal } }
 }
-fn thanks_to(ready: Vec<Notice>) -> str {
+priv fn thanks_to(ready: Vec<Notice>) -> str {
     let who: Vec<str> = []
     for n in ready { if n.who != "" && !who.contains(n.who) { who.push(n.who.clone()) } }
     if who.is_empty() { "Requested" } else { "Requested by ${enumerated(who)}" }
 }
 /// "A", "A and B", "A, B and C", "A, B and 4 more"
-fn enumerated(names: Vec<str>) -> str {
+priv fn enumerated(names: Vec<str>) -> str {
     let n = names.len()
     if n == 0 { return "" }
     if n == 1 { return names[0].clone() }

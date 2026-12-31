@@ -9,12 +9,12 @@ pub layer Sharers(base: str, service: str, site: str): trial.Environment needs {
     // Each torrent stops when its turn comes, and none of them goes on by itself.
     fn jam(on: bool) -> () { pull(base, service, "{\"full\": $on}") }
     fn hide(on: bool) -> () { trouble(base, service, if on { "\"how\": \"away\"" } else { "\"how\": \"fine\"" }) }
-    fn by_hand(payload: arrtery.Payload) -> () { add_by_hand(base, service, site, payload.prints[0], "somewhere") }
-    fn whole(id: str, name: str) -> bool { is_whole(base, service, id, name) }
+    fn by_hand(payload: arrtery.Payload) -> () { add_by_hand(TorrentClient { base: base.clone(), service: service.clone() }, site, payload.prints[0], "somewhere") }
+    fn whole(id: str, name: str) -> bool { is_whole(look(base, service) ?? "{}", id, name) }
 }
-const TORZNAB: str = "mock-torznab-key"
-pub const FILE: str = "application/x-bittorrent"
-pub const MAGNET: str = "x-scheme-handler/magnet"
+priv const TORZNAB: str = "mock-torznab-key"
+priv const FILE: str = "application/x-bittorrent"
+priv const MAGNET: str = "x-scheme-handler/magnet"
 
 /// A film of its own for each name: one file at the first tracker, and a folder at the second.
 pub fn film_of(base: str, site: str, name: str, dead: bool) -> Option<arrtery.Payload> needs { arrtery.Web } {
@@ -37,8 +37,10 @@ pub fn handed_out(base: str, site: str, title: str) -> Option<arrtery.Payload> n
 }
 priv fn sent(url: str) -> Option<arrtery.WebResponse> needs { arrtery.Web } { try arrtery.Web.send(arrtery.WebRequest { url: url.clone() }) }
 
+pub struct TorrentClient { pub base: str, pub service: str }
 /// What a person does in the program's own window.
-pub fn add_by_hand(base: str, service: str, site: str, title: str, folder: str) needs { arrtery.Web } {
+pub fn add_by_hand(client: TorrentClient, site: str, title: str, folder: str) needs { arrtery.Web } {
+    let TorrentClient { base, service } = client
     let said = "{\"all\": ${look(base, "posts?words=${std.text.lower(title)}") ?? "[]"}}"
     let doc = std.json.Doc.parse(said) ?? return
     let ids = arrtery.gather(doc.root(), "all", { p => .Some(arrtery.text(p, "id")) })
@@ -56,8 +58,8 @@ pub fn shares(base: str, service: str) -> str needs { arrtery.Web } fails { arrt
     } }), ", ")
 }
 /// Whether the program's own list has all of a file.
-priv fn is_whole(base: str, service: str, id: str, name: str) -> bool needs { arrtery.Web } {
-    let doc = std.json.Doc.parse(look(base, service) ?? "{}") ?? return false
+priv fn is_whole(response: str, id: str, name: str) -> bool {
+    let doc = std.json.Doc.parse(response) ?? return false
     let found = false
     arrtery.each(doc.root(), "torrents", { t => {
         let mine = false

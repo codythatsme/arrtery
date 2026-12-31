@@ -1,13 +1,13 @@
 namespace core
 
 /// "2x05 Low Water 2021-03-05", one a line. A day may be left out.
-fn listed_show(title: str, episodes: [str]) -> TitleUnits {
+priv fn listed_show(title: str, episodes: [str]) -> TitleUnits {
     let id = TitleId { n: 1 }
     let v = TitleUnits { title: Title { id, name: arrtery.Name { kind: .Show, title: title.clone(), year: .Some(2021) } }, units: [] }
     for e in episodes {
         let bits = e.split(" ")
         let at = bits[0].split("x")
-        let day = if bits[bits.len() - 1].len() == 10 && Out.from_text(bits[bits.len() - 1]) is .Day { .. } { bits[bits.len() - 1].clone() } else { "" }
+        let day = if bits[bits.len() - 1].len() == 10 && Out.from_text(bits[bits.len() - 1]) is .Day { bits[bits.len() - 1].clone() } else { "" }
         let name = std.text.join(bits.slice(1, bits.len() - (if day == "" { 0 } else { 1 })), " ")
         let n = Number { by: .Aired, season: std.num.parse_u32(at[0]) ?? 0, episode: std.num.parse_u32(at[1]) ?? 0 }
         v.units.push(Unit { id: UnitId { n: n.season.to_u64() * 1_000 + n.episode.to_u64() }, title: id, numbers: [n], name, out: Out.from_text(day), day })
@@ -16,13 +16,13 @@ fn listed_show(title: str, episodes: [str]) -> TitleUnits {
 }
 /// "S02E05 - Low Water" for each video, and what it is taken for: "2x04", "2x04+2x05", "? 2x04" when it is asked about and that
 /// is what it would be, "?" when nothing can be said, and "-" when no list has it.
-fn laid(v: TitleUnits, names: [str]) -> str {
+priv fn laid(v: TitleUnits, names: [str]) -> str {
     let all: Vec<FolderVideo> = []
     for n in names { all.push(FolderVideo { path: in_folder(v, n) }) }
     laid_with(v, all)
 }
-fn in_folder(v: TitleUnits, name: str) -> str { "${v.title.name.title}/${v.title.name.title} - $name WEBDL-1080p.mkv" }
-fn laid_with(v: TitleUnits, all: Vec<FolderVideo>) -> str {
+priv fn in_folder(v: TitleUnits, name: str) -> str { "${v.title.name.title}/${v.title.name.title} - $name WEBDL-1080p.mkv" }
+priv fn laid_with(v: TitleUnits, all: Vec<FolderVideo>) -> str {
     let l = NameMatcher.of(v, [], [], [], [])
     std.text.join(l.lay_out(all, true).map({ x => match x {
         .Is { units, .. } => said_at(units)
@@ -30,9 +30,9 @@ fn laid_with(v: TitleUnits, all: Vec<FolderVideo>) -> str {
         .Unlisted => "-"
     } }), ", ")
 }
-fn said_at(units: Vec<UnitId>) -> str { std.text.join(units.map({ u => "${u.n / 1_000}x${two((u.n % 1_000).to_u32())}" }), "+") }
+priv fn said_at(units: Vec<UnitId>) -> str { std.text.join(units.map({ u => "${u.n / 1_000}x${two((u.n % 1_000).to_u32())}" }), "+") }
 
-const ROADS: [str; 10] = ["2x01 Island Special: Varra & Toll", "2x02 South Mere", "2x03 Orlen", "2x04 Halvorsia", "2x05 Dunmark", "2x06 Port Sable", "2x07 Toll", "2x08 The Long Border", "2x09 Ilmar", "2x10 Quay"]
+priv const ROADS: [str; 10] = ["2x01 Island Special: Varra & Toll", "2x02 South Mere", "2x03 Orlen", "2x04 Halvorsia", "2x05 Dunmark", "2x06 Port Sable", "2x07 Toll", "2x08 The Long Border", "2x09 Ilmar", "2x10 Quay"]
 
 test "a season whose numbers are shifted goes by its names, all of it" {
     let v = listed_show("Kettle Roads", ROADS)
@@ -64,8 +64,12 @@ test "words that look as if they were about the copy, or about another country's
     let v = listed_show("Tin Orchard", ["3x01 The Ferry", "3x02 The Final", "3x03 The Ad", "3x04 The Real", "3x05 The Final Cut", "3x06 Northern Ireland", "3x07 The Repack"])
     assert laid(v, ["S03E01 - The Ferry", "S03E02 - The Final", "S03E03 - The Ad", "S03E04 - The Real", "S03E05 - The Final Cut", "S03E06 - Ireland", "S03E07 - The Repack"]) == "3x01, 3x02, 3x03, 3x04, 3x05, 3x06, 3x07"
 }
-fn eight_nights(season: u32, year: u32) -> Vec<str> { let out: Vec<str> = []; for e in 1u32..=8 { out.push("${season}x0$e Episode $e $year-02-0$e") }; out }
-fn laid_on(v: TitleUnits, day: str, names: Vec<str>) -> str {
+priv fn eight_nights(season: u32, year: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in 1u32..=8 { out.push("${season}x0$e Episode $e $year-02-0$e") }
+    out
+}
+priv fn laid_on(v: TitleUnits, day: str, names: Vec<str>) -> str {
     let today = if Out.from_text(day) is .Day { day: d } { d } else { 0 }
     let all = NameMatcher.of(v, [], [], [], []).lay_out(names.map({ n => FolderVideo { path: in_folder(v, n) } }), true, today)
     std.text.join(all.map({ x => match x { .Is { units, .. } => said_at(units), .Ask { likely, .. } => "? ${said_at(likely)}", .Unlisted => "-" } }), ", ")
@@ -126,7 +130,7 @@ test "what lies in the folder and is called otherwise is asked about, whatever i
         assert laid_with(v, [FolderVideo { path: in_folder(v, "S01E01 - Flour") }, FolderVideo { path: "The Mill/$path.mkv" }]) == "1x01, $said"
     }
 }
-fn heard(v: TitleUnits, name: str, called: str) -> FolderVideo { FolderVideo { path: in_folder(v, name), heard: called.clone() } }
+priv fn heard(v: TitleUnits, name: str, called: str) -> FolderVideo { FolderVideo { path: in_folder(v, name), heard: called.clone() } }
 test "what a media server calls a video settles what its own name does not" {
     let v = listed_show("The Mill", ["1x01 Flour", "1x02 Bread", "1x03 Salt", "2x01 Rope", "2x02 Semi-Final", "0x01 The Long Way Round to Fernside", "0x02 Reunion"])
     assert laid_with(v, [heard(v, "S01E01 - Flour", "Bread"), heard(v, "S01E09", "Bread"), heard(v, "S01E08", "Salt")]) == "1x01, 1x02, 1x03"
@@ -175,7 +179,7 @@ test "what no list has is no question" {
     assert laid(v, ["S01E01 - The Lamp", "S01E02 - The Clock House", "S01E03 - Der andere Turm"]) == "1x01, 1x03, ? 1x02"
     // Nothing is said to be on no list before the list was read.
     let l = NameMatcher.of(listed_show("Harbour Lights", []), [], [], [], [])
-    assert l.lay_out([FolderVideo { path: "Harbour Lights/S01E04 - The Reunion.mkv" }], false).all({ x => x is .Ask { .. } })
+    assert l.lay_out([FolderVideo { path: "Harbour Lights/S01E04 - The Reunion.mkv" }], false).all({ x => x is .Ask })
 }
 test "one name twice" {
     let v = listed_show("Kettle and Sons", ["8x01 Back to Sea", "8x02 Running for Bread", "9x01 Forty at Last", "9x02 Yes to the Hat", "9x03 Back to Sea", "9x04 Kettles against Pans"])
@@ -198,7 +202,7 @@ test "what the owner said about one of them tells the others" {
     let all: Vec<FolderVideo> = [FolderVideo { path: in_folder(v, "S02E03 - Blue"), known: [UnitId { n: 2_002 }] }, FolderVideo { path: in_folder(v, "S02E04 - Green") }, FolderVideo { path: in_folder(v, "S02E05 - White"), known: [UnitId { n: 2_004 }] }]
     assert laid_with(v, all) == "2x02, 2x03, 2x04"
 }
-fn put(n: str) -> FolderVideo { FolderVideo { path: "Harbour Lights/Harbour Lights - $n.mkv", apart: true } }
+priv fn put(n: str) -> FolderVideo { FolderVideo { path: "Harbour Lights/Harbour Lights - $n.mkv", apart: true } }
 test "a season that is a show of its own has its episodes by their numbers there" {
     let v = listed_show("Harbour Lights: Pier Two", ["1x01 Episode 1", "1x02 Episode 2", "1x03 Episode 3"])
     assert laid_with(v, [put("S02E01 - Episode 1"), put("S02E02"), put("S02E03 - Episode 3"), put("S02E04 - Episode 4")]) == "1x01, 1x02, 1x03, -"
@@ -218,22 +222,22 @@ test "whatever a list leaves out or has more of, no video with a name is taken f
     for i in 0..words.len() { full.push("1x${two(i.to_u32() + 1)} ${words[i]} ${words[(i * 5 + 3) % 12]}") }
     let names: Vec<str> = full.map({ e => "S01E${e[2..4]} - ${e[5..]}" })
     let (right, wrong): (u64, Vec<str>) = (0, [])
-    for gone in 0..12u64 {
+    for gone in 0..12 {
         for shift in [true, false] {
             // The list lacks one, or has one more that nobody here knows.
             let list: Vec<str> = []
-            for i in 0..12u64 {
+            for i in 0..12 {
                 if i == gone { if shift { continue } else { list.push("1x${two(list.len().to_u32() + 1)} Something Else Entirely") } }
                 list.push("1x${two(list.len().to_u32() + 1)} ${full[i][5..]}")
             }
             let v = listed_show("Tideline", list)
             let l = NameMatcher.of(v, [], [], [], [])
             // A name that says nothing is among them, too.
-            for blank in 0..12u64 {
+            for blank in 0..12 {
                 let some = names.clone()
                 some[blank] = some[blank][..6].clone()
                 let out = l.lay_out(some.map({ n => FolderVideo { path: "Tideline/Tideline - $n.mkv" } }), true)
-                for i in 0..12u64 {
+                for i in 0..12 {
                     // At the very end there is nothing behind a number that could speak against it.
                     if i == blank && i == gone && (shift || i == 11) { continue }
                     let .Is { units, .. } = out[i] else { continue }
@@ -251,13 +255,13 @@ test "whatever a list leaves out or has more of, no video with a name is taken f
 // ---- what a list leaves out
 
 /// Four weeks of six evenings each, as a list has them that leaves out the look back on the seventh.
-fn four_weeks() -> TitleUnits {
+priv fn four_weeks() -> TitleUnits {
     let all: Vec<str> = []
     for n in 1u32..=24 { all.push("1x${two(n)} Episode $n 2021-06-${two(n)}") }
     all.push("2x01 Episode 1 2022-06-01")
     listed_show("Villa Sunrise", all)
 }
-fn as_shown(look_back: str) -> Vec<str> {
+priv fn as_shown(look_back: str) -> Vec<str> {
     let out: Vec<str> = []
     for n in 1u32..=28 { out.push("S01E${two(n)} - ${if n % 7 == 0 { "$look_back #${n / 7}" } else if n == 1 { "The Launch" } else { "Episode $n" }}") }
     out
@@ -291,8 +295,11 @@ test "a video that is counted twice goes by the count that the list has" {
     let gaps: Vec<str> = []
     for n in 1u32..=20 { if n % 7 != 6 { gaps.push("4x${two(n)} Episode $n 2021-06-${two(n)}") } }
     let names: Vec<str> = []
-    let real = 0u32
-    for n in 1u32..=19 { if n % 7 != 6 { real += 1; names.push("S04E${two(n)} - Episode $real") } }
+    let real: u32 = 0
+    for n in 1u32..=19 { if n % 7 != 6 {
+        real += 1
+        names.push("S04E${two(n)} - Episode $real")
+    } }
     let said = laid(listed_show("Villa Sunrise", gaps), names).split(", ")
     assert said[4] == "4x05" && said[5] == "4x07" && said[6] == "4x08" && said[16] == "4x19"
     // The same when the look back has its number and a name of its own.

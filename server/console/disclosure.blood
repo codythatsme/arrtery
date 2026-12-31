@@ -2,7 +2,7 @@
 /// Inspect the strings that reach the caller before rendering either format.
 namespace console
 
-fn echoes(line: str, private: str) -> bool {
+priv fn echoes(line: str, private: str) -> bool {
     if private.is_empty() || !line.contains(private) { return false }
     // A short provider credential may be a single letter or digit. Match
     // whole words in that case, so "a" does not hide "available".
@@ -21,7 +21,7 @@ fn echoes(line: str, private: str) -> bool {
     false
 }
 
-fn reflects(value: std.json.Value, secrets: Vec<str>) -> bool {
+priv fn reflects(value: std.json.Value, secrets: Vec<str>) -> bool {
     match value {
         .Str { value: s } => return secrets.any({ private => echoes(s,private) })
         .List { items } => {
@@ -38,7 +38,7 @@ fn reflects(value: std.json.Value, secrets: Vec<str>) -> bool {
     false
 }
 
-fn private_inputs(client: Client, req: Wire) -> Vec<str> {
+priv fn private_inputs(client: Client, req: Wire) -> Vec<str> {
     let all = req.hidden.clone()
     if client.key { all.push(client.credential.clone()) }
     else if (try std.text.split_once(client.credential,"=")) is .Ok(pair) { all.push(pair.after.clone()) }
@@ -56,7 +56,7 @@ fn private_inputs(client: Client, req: Wire) -> Vec<str> {
     all
 }
 
-fn public_answer(client: Client, req: Wire, value: std.json.Value, stamp: str) -> bool {
+priv fn public_answer(client: Client, req: Wire, value: std.json.Value, stamp: str) -> bool {
     let secrets = private_inputs(client,req)
     if secrets.is_empty() { return true }
     if secrets.any({ private => echoes(stamp,private) }) { return false }

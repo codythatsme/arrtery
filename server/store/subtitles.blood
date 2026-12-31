@@ -7,7 +7,7 @@ namespace store
 pub fn title_reads(title: core.TitleId) -> Option<Vec<str>> needs { native.Db } fails { native.DbError } {
     if native.column<str>(sql"SELECT coalesce(reads, '') FROM title WHERE id = ${title.n}")?.get_cloned(0) is .Some(text) { reads_in(text) } else { .None }
 }
-priv fn reads_in(text: str) -> Option<Vec<str>> { if text == "" { .None } else { match (try std.json.decode<Vec<str>>(text)) { .Ok(v) => .Some(move v), .Err(_) => .None } } }
+priv fn reads_in(text: str) -> Option<Vec<str>> { if text == "" { .None } else { (try std.json.decode<Vec<str>>(text)).ok() } }
 /// False: there is no such title.
 pub fn set_title_reads(title: core.TitleId, own: Option<Vec<str>>) -> bool needs { native.Db } fails { native.DbError } {
     let text: Option<str> = if own is .Some(l) { .Some(std.json.encode(l)) } else { .None }
@@ -18,25 +18,25 @@ pub fn set_title_reads(title: core.TitleId, own: Option<Vec<str>>) -> bool needs
 
 /// A file that somebody has looked into, and what it lacks.
 pub struct SubtitleGap {
-    file: core.FileId
-    title: core.TitleId
-    needs: Vec<core.Need>
-    added: u64
-    found: bool                           // it was there before arrtery came
-    soon: bool                            // it is one of the next episodes of what somebody watches
+    pub file: core.FileId
+    pub title: core.TitleId
+    pub needs: Vec<core.Need>
+    pub added: u64
+    pub found: bool                           // it was there before arrtery came
+    pub soon: bool                            // it is one of the next episodes of what somebody watches
 }
-@derive(sql.Row) struct LackRow { file: u64, title: u64, reads: str, added: u64, found: bool, number: u64, upto: u64, tracks: str }
+@derive(sql.Row) priv struct LackRow { priv file: u64, priv title: u64, priv reads: str, priv added: u64, priv found: bool, priv number: u64, priv upto: u64, priv tracks: str }
 
 /// Somebody who watched something so lately goes on with it.
-const GOES_ON_FOR: u64 = 60 * 86_400
-const NEXT_ONES: u64 = 10
+priv const GOES_ON_FOR: u64 = 60 * 86_400
+priv const NEXT_ONES: u64 = 10
 
 /// All files in these roots that lack something, the newest first, and of one that was added with others the first episode
 /// first. `usual`: what is wanted where a title has no languages of its own. What no list of episodes has is left alone: nobody
 /// has subtitles for a number that is not theirs.
 pub fn lacking(usual: core.SubtitleSettings, roots: Vec<str>, now: u64) -> Vec<SubtitleGap> needs { native.Db } fails { native.DbError } {
     if roots.is_empty() { return [] }
-    let since = now - std.num.min(now, GOES_ON_FOR)
+    let since = now.saturating_sub(GOES_ON_FOR)
     let out: Vec<SubtitleGap> = []
     for r in native.rows<LackRow>(sql"WITH watched AS (SELECT u.title, u.season * 100000 + u.episode AS upto, max(p.began) FROM play p JOIN unit u ON u.id = p.unit WHERE u.season IS NOT NULL AND p.began > $since GROUP BY u.title)
         SELECT f.id AS file, f.title, coalesce(t.reads, '') AS reads, f.added, (r.known <> r.path OR f.added <= r.came) AS found,
@@ -56,7 +56,7 @@ pub fn tracks_beside(file: core.FileId) -> Vec<core.Track> needs { native.Db } f
     tracks_in(native.value<str>(sql"SELECT coalesce((SELECT group_concat(kind || ':' || language || ':' || foreign_only, ' ') FROM track WHERE file = ${file.n}), '')")?)
 }
 /// "subtitles:en:0 sound:en:0", as the queries here put it.
-fn tracks_in(text: str) -> Vec<core.Track> {
+priv fn tracks_in(text: str) -> Vec<core.Track> {
     let out: Vec<core.Track> = []
     for one in text.split(" ") {
         let bits = one.split(":")
@@ -72,7 +72,7 @@ pub fn lack_stamp() -> str needs { native.Db } fails { native.DbError } {
 
 // ---- looking
 
-@derive(Eq, Show, sql.Row) pub struct SubtitleSearch { file: u64, language: str, foreign_only: bool, connection: u64, looked: u64, tries: u32, next: u64, said: str }
+@derive(Eq, Show, sql.Row) pub struct SubtitleSearch { pub file: u64, pub language: str, pub foreign_only: bool, pub connection: u64, pub looked: u64, pub tries: u32, pub next: u64, pub said: str }
 pub fn subtitle_searches() -> Vec<SubtitleSearch> needs { native.Db } fails { native.DbError } { native.rows<SubtitleSearch>(sql"SELECT file, language, foreign_only, connection, looked, tries, next, said FROM subtitle_search")? }
 pub fn subtitle_searches_of(file: core.FileId) -> Vec<SubtitleSearch> needs { native.Db } fails { native.DbError } {
     native.rows<SubtitleSearch>(sql"SELECT file, language, foreign_only, connection, looked, tries, next, said FROM subtitle_search WHERE file = ${file.n}")?
@@ -91,17 +91,16 @@ pub fn keep_subtitle_search(q: SubtitleSearch) needs { native.Db } fails { nativ
     let _ = native.run(sql"INSERT OR REPLACE INTO subtitle_search(file, language, foreign_only, connection, looked, tries, next, said) SELECT f.id, ${q.language}, ${q.foreign_only}, c.id, ${q.looked}, ${q.tries}, ${q.next}, ${q.said} FROM file f, connection c WHERE f.id = ${q.file} AND c.id = ${q.connection}")?
 }
 
-@derive(sql.Row) struct WatchlistRowOf { file: u64, language: str, foreign_only: bool, what: str, connection: u64, caption: str, at: u64 }
-@derive(std.Json) struct CaptionDoc { key: str, language: str, title: str, exact: bool, for_sdh: bool, foreign_only: bool, kind: str, rate: u32 }
+@derive(sql.Row) priv struct WatchlistRowOf { priv file: u64, priv language: str, priv foreign_only: bool, priv what: str, priv connection: u64, priv caption: str, priv at: u64 }
+@derive(std.Json) priv struct CaptionDoc { priv key: str, priv language: str, priv title: str, priv exact: bool, priv for_sdh: bool, priv foreign_only: bool, priv kind: str, priv rate: u32 }
 @derive(Copy, Eq, Show) pub enum Word { Search, Take, Leave }
 /// What the owner said about subtitles for a file.
-@derive(Eq, Show) pub struct SubtitleAnswer { file: core.FileId, need: core.Need, word: Word, connection: u64 = 0, caption: Option<arrtery.Caption> = .None, at: u64 = 0 }
+@derive(Eq, Show) pub struct SubtitleAnswer { pub file: core.FileId, pub need: core.Need, pub word: Word, pub connection: u64 = 0, pub caption: Option<arrtery.Caption> = .None, pub at: u64 = 0 }
 pub fn subtitle_answers() -> Vec<SubtitleAnswer> needs { native.Db } fails { native.DbError } {
     native.rows<WatchlistRowOf>(sql"SELECT file, language, foreign_only, what, connection, caption, at FROM subtitle_answer ORDER BY at, file")?.map({ w => {
-        let c: Option<arrtery.Caption> = if w.caption == "" { .None } else { match (try std.json.decode<CaptionDoc>(w.caption)) {
-            .Ok(d) => .Some(arrtery.Caption { key: d.key.clone(), language: d.language.clone(), title: d.title.clone(), exact: d.exact, for_sdh: d.for_sdh, foreign_only: d.foreign_only, kind: d.kind.clone(), rate: d.rate })
-            .Err(_) => .None
-        } }
+        let c: Option<arrtery.Caption> = if w.caption != "" && (try std.json.decode<CaptionDoc>(w.caption)) is .Ok(d) {
+            .Some(arrtery.Caption { key: d.key.clone(), language: d.language.clone(), title: d.title.clone(), exact: d.exact, for_sdh: d.for_sdh, foreign_only: d.foreign_only, kind: d.kind.clone(), rate: d.rate })
+        } else { .None }
         SubtitleAnswer { file: core.FileId { n: w.file }, need: core.Need { language: w.language.clone(), foreign_only: w.foreign_only }, word: match w.what { "search" => .Search, "take" => .Take, _ => .Leave }, connection: w.connection, caption: c, at: w.at }
     } })
 }
@@ -119,7 +118,7 @@ pub fn unsay_of_text(file: core.FileId, n: core.Need) needs { native.Db } fails 
     let _ = native.run(sql"DELETE FROM subtitle_answer WHERE file = ${file.n} AND language = ${n.language} AND foreign_only = ${n.foreign_only}")?
 }
 
-@derive(sql.Row) struct RejectedSubtitleRow { connection: u64, key: str, said: str }
+@derive(sql.Row) priv struct RejectedSubtitleRow { priv connection: u64, priv key: str, priv said: str }
 pub fn rejected_subtitle(file: core.FileId) -> Vec<core.RejectedSubtitle> needs { native.Db } fails { native.DbError } {
     native.rows<RejectedSubtitleRow>(sql"SELECT connection, key, said FROM rejected_subtitle WHERE file = ${file.n}")?.map({ s => core.RejectedSubtitle { source: core.ConnectionId { n: s.connection }, key: s.key.clone(), said: s.said.clone() } })
 }
@@ -127,7 +126,7 @@ pub fn spurn(file: core.FileId, s: core.RejectedSubtitle) needs { native.Db } fa
     let _ = native.run(sql"INSERT OR REPLACE INTO rejected_subtitle(file, connection, key, said) SELECT id, ${s.source.n}, ${s.key}, ${s.said} FROM file WHERE id = ${file.n}")?
 }
 
-@derive(Copy, sql.Row) struct AllowanceRow { per_day: u64, remains: u64, renews: u64, at: u64 }
+@derive(Copy, sql.Row) priv struct AllowanceRow { priv per_day: u64, priv remains: u64, priv renews: u64, priv at: u64 }
 /// What the account behind a connection may still fetch, as far as anybody knows. An answer from yesterday is none.
 pub fn allowance(connection: u64, now: u64) -> Option<arrtery.DownloadQuota> needs { native.Db } fails { native.DbError } {
     let .Some(a) = native.first<AllowanceRow>(sql"SELECT per_day, remains, renews, at FROM subtitle_quota WHERE connection = $connection")? else { return .None }
@@ -151,7 +150,7 @@ pub fn was_there(file: core.FileId) -> bool needs { native.Db } fails { native.D
 pub fn rate_of(file: core.FileId) -> u32 needs { native.Db } fails { native.DbError } { native.value<u32>(sql"SELECT coalesce((SELECT rate FROM video_details WHERE file = ${file.n}), 0)")? }
 
 /// A file beside a video whose name does not say its language, and that nobody has read.
-@derive(Eq, Show, sql.Row) pub struct UnlabelledSubtitle { id: u64, title: u64, root: str, path: str }
+@derive(Eq, Show, sql.Row) pub struct UnlabelledSubtitle { pub id: u64, pub title: u64, pub root: str, pub path: str }
 pub fn next_nameless(after: u64, roots: Vec<str>) -> Option<UnlabelledSubtitle> needs { native.Db } fails { native.DbError } {
     if roots.is_empty() { return .None }
     native.first<UnlabelledSubtitle>(sql"SELECT k.id, f.title, k.root, k.path FROM track k JOIN file f ON f.id = k.file WHERE k.id > $after AND k.language = '' AND k.kind = 'subtitles' AND k.root IN ${sql.list(roots)} ORDER BY k.id LIMIT 1")?
@@ -162,31 +161,31 @@ pub fn name_track(id: u64, language: str) needs { native.Db } fails { native.DbE
 
 /// Subtitles that arrtery put beside a video.
 @derive(Eq, Show) pub struct OwnSubtitle {
-    id: u64 = 0
-    file: core.FileId
-    units: Vec<core.UnitId>
-    at: arrtery.Place
-    print: str
-    need: core.Need
-    for_sdh: bool = false
-    source: core.ConnectionId
-    key: str
-    name: str
-    video: str                            // below the same root
-    video_bytes: u64
-    video_ms: u64
-    made: u64 = 0
+    pub id: u64 = 0
+    pub file: core.FileId
+    pub units: Vec<core.UnitId>
+    pub at: arrtery.Place
+    pub print: str
+    pub need: core.Need
+    pub for_sdh: bool = false
+    pub source: core.ConnectionId
+    pub key: str
+    pub name: str
+    pub video: str                            // below the same root
+    pub video_bytes: u64
+    pub video_ms: u64
+    pub made: u64 = 0
 }
-@derive(sql.Row) struct OwnSubtitleRow { id: u64, file: u64, units: str, root: str, path: str, print: str, language: str, foreign_only: bool, for_sdh: bool, connection: u64, key: str, name: str, video: str, video_bytes: u64, video_ms: u64, at: u64 }
-fn placed_columns() -> sql.Query { sql"p.id, p.file, p.units, p.root, p.path, p.print, p.language, p.foreign_only, p.for_sdh, p.connection, p.key, p.name, p.video, p.video_bytes, p.video_ms, p.at" }
-fn OwnSubtitleRow.read(r: OwnSubtitleRow) -> OwnSubtitle fails { native.DbError } {
+@derive(sql.Row) priv struct OwnSubtitleRow { priv id: u64, priv file: u64, priv units: str, priv root: str, priv path: str, priv print: str, priv language: str, priv foreign_only: bool, priv for_sdh: bool, priv connection: u64, priv key: str, priv name: str, priv video: str, priv video_bytes: u64, priv video_ms: u64, priv at: u64 }
+priv fn placed_columns() -> sql.Query { sql"p.id, p.file, p.units, p.root, p.path, p.print, p.language, p.foreign_only, p.for_sdh, p.connection, p.key, p.name, p.video, p.video_bytes, p.video_ms, p.at" }
+priv fn OwnSubtitleRow.read(r: OwnSubtitleRow) -> OwnSubtitle fails { native.DbError } {
     OwnSubtitle {
         id: r.id, file: core.FileId { n: r.file }, units: unit_ids_in(r.units)?, at: arrtery.Place { root: r.root.clone(), path: r.path.clone() }, print: r.print.clone(), need: core.Need { language: r.language.clone(), foreign_only: r.foreign_only }
         for_sdh: r.for_sdh, source: core.ConnectionId { n: r.connection }, key: r.key.clone(), name: r.name.clone(), video: r.video.clone(), video_bytes: r.video_bytes, video_ms: r.video_ms, made: r.at
     }
 }
 pub fn OwnSubtitle.beside(p: OwnSubtitle) -> arrtery.Place { arrtery.Place { root: p.at.root.clone(), path: p.video.clone() } }
-fn placed_where(cond: sql.Query) -> Vec<OwnSubtitle> needs { native.Db } fails { native.DbError } {
+priv fn placed_where(cond: sql.Query) -> Vec<OwnSubtitle> needs { native.Db } fails { native.DbError } {
     let out: Vec<OwnSubtitle> = []
     for r in native.rows<OwnSubtitleRow>(sql"SELECT ${placed_columns()} FROM placed_subtitle p LEFT JOIN file f ON f.id = p.file WHERE $cond ORDER BY p.id")? { out.push(r.read()?) }
     out
@@ -226,7 +225,7 @@ pub fn text_placed(id: u64, p: OwnSubtitle, now: u64) -> bool needs { native.Db 
         true
     }?
 }
-fn put_text(mut tx: native.Tx, p: OwnSubtitle) needs { native.Db } fails { native.DbError } {
+priv fn put_text(mut tx: native.Tx, p: OwnSubtitle) needs { native.Db } fails { native.DbError } {
     // Whoever went through the folder meanwhile has met it already.
     tx.run(sql"DELETE FROM track WHERE root = ${p.at.root} AND path = ${p.at.path}")?
     put_track(mut tx, core.Track { id: core.TrackId { n: 0 }, file: p.file, kind: .Subtitles, language: p.need.language.clone(), beside: .Some(p.at.clone()), for_sdh: p.for_sdh, foreign_only: p.need.foreign_only })?
@@ -256,10 +255,10 @@ pub fn text_follows(was: OwnSubtitle, to: OwnSubtitle, now: u64) needs { native.
 
 /// Whose they are now: the video they were made for, or the one that holds the same in its place. `opened`: somebody has
 /// looked into it. `served`: it has something in that language that is not this.
-pub struct SubtitleOwner { file: core.File, opened: bool, served: bool }
+pub struct SubtitleOwner { pub file: core.File, pub opened: bool, pub served: bool }
 pub fn subtitle_owner_of(p: OwnSubtitle) -> Option<SubtitleOwner> needs { native.Db } fails { native.DbError } { native.read { mut tx => subtitle_owner_in(mut tx, p)? }? }
-fn subtitle_owner_in(mut tx: native.Tx, p: OwnSubtitle) -> Option<SubtitleOwner> needs { native.Db } fails { native.DbError } {
-    let first = if p.units.is_empty() { 0u64 } else { p.units[0].n }
+priv fn subtitle_owner_in(mut tx: native.Tx, p: OwnSubtitle) -> Option<SubtitleOwner> needs { native.Db } fails { native.DbError } {
+    let first = if p.units.is_empty() { 0 } else { p.units[0].n }
     let all = files_where(mut tx, sql"f.id = ${p.file.n} OR f.id IN (SELECT file FROM file_unit WHERE unit = $first)")?
     let i = all.find_index({ f => f.id == p.file }) ?? all.find_index({ f => f.units == p.units }) ?? { return .None }
     let f = all[i].clone()

@@ -55,11 +55,11 @@ pub fn may_open(running: Vec<Download>, tried: Vec<Tried>, download: Download, b
 
 /// A ledger in memory, for tests and for trying things out.
 pub struct MemoryDownloads {
-    downloads: Vec<Download> = []
-    payloads: Vec<(DownloadId, arrtery.Payload)> = []
-    notes: Vec<Tried> = []
-    news: Vec<News> = []
-    last: u64 = 0
+    pub downloads: Vec<Download> = []
+    pub payloads: Vec<(DownloadId, arrtery.Payload)> = []
+    pub notes: Vec<Tried> = []
+    pub news: Vec<News> = []
+    pub last: u64 = 0
 }
 
 pub layer DownloadStore.Memory(p: std.sync.Shared<std.sync.Mutex<MemoryDownloads>>): DownloadStore {
@@ -111,7 +111,7 @@ pub fn MemoryDownloads.tried(p: MemoryDownloads, title: TitleId) -> Vec<Tried> {
     all.sort_by({ (a: Tried, b: Tried) -> Ordering => a.at.cmp(b.at) })
     all
 }
-fn MemoryDownloads.ends(p: MemoryDownloads, downloader: ConnectionId, most: u64) -> Vec<Ended> {
+pub fn MemoryDownloads.ends(p: MemoryDownloads, downloader: ConnectionId, most: u64) -> Vec<Ended> {
     let all: Vec<Ended> = []
     for o in p.downloads { if o.downloader == downloader && o.tried() is .Some(t) { all.push(Ended { id: o.id, title: o.title, end: t.end, at: t.at }) } }
     all.sort_by({ (a: Ended, b: Ended) -> Ordering => {
@@ -121,16 +121,16 @@ fn MemoryDownloads.ends(p: MemoryDownloads, downloader: ConnectionId, most: u64)
     all.truncate(most)
     all
 }
-fn MemoryDownloads.excuse(mut p: MemoryDownloads, ids: Vec<DownloadId>, now: u64, news: Vec<News>) -> () {
+pub fn MemoryDownloads.excuse(mut p: MemoryDownloads, ids: Vec<DownloadId>, now: u64, news: Vec<News>) -> () {
     for o in mut p.downloads {
         if !ids.contains(o.id) { continue }
-        o.stage = match o.stage { .Leaving { .. } => .Leaving { how: .Excused }, .Closed { .. } => .Closed { how: .Excused }, _ => { continue } }
+        o.stage = match o.stage { .Leaving => .Leaving { how: .Excused }, .Closed => .Closed { how: .Excused }, _ => { continue } }
         o.ended = now
         o.rev += 1
     }
     p.news.append_cloned(news)
 }
-fn MemoryDownloads.take_up(mut p: MemoryDownloads, id: DownloadId, downloader: ConnectionId, now: u64) -> bool {
+pub fn MemoryDownloads.take_up(mut p: MemoryDownloads, id: DownloadId, downloader: ConnectionId, now: u64) -> bool {
     let .Some(i) = p.downloads.find_index({ o => o.id == id }) else { return false }
     if !may_go_on(p.downloads.filter({ o => o.is_open() }), p.downloads[i], downloader) { return false }
     p.downloads[i] = Download { rev: p.downloads[i].rev + 1, ..p.downloads[i].going_on(downloader, now) }

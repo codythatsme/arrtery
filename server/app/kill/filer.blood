@@ -6,7 +6,7 @@
 namespace app.kill
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.tasks.PoolTasks, native.C } {
+    provide { digest.C, store.Hashed, std.tasks.PoolTasks, native.C } {
         let a = std.os.args()
         try {
             let step = if a.len() > 3 { std.num.parse_u64(a[2]) ?? 0 } else { 0 }
@@ -40,41 +40,44 @@ pub fn main() -> u8 needs { std.sys.Host } {
         }
     }
 }
-layer Quiet: app.ChangeFeed {
+priv layer Quiet: app.ChangeFeed {
     fn changed(_what: [str]) {}
     fn playing(_now: str) {}
 }
-fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
 
 // ---- steps
 
 /// Everything that changes something outside this process is one, and each can be the last.
-shareable service Steps {
+priv shareable service Steps {
     fn begins()
     fn ends()
     fn taken() -> u64
     /// Whether this process is about to end, in the middle of what it is doing.
     fn is_last() -> bool
 }
-layer Steps.To(last: u64, after: bool): Steps needs { std.sys.Process, std.sys.Clock } {
-    let n: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
+pub layer Steps.To(last: u64, after: bool): Steps needs { std.sys.Process, std.sys.Clock } {
+    let n: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     defer forget(move n)
     fn begins() {
-        let now = n.with { mut n => { n += 1; n } }
+        let now = n.with { mut n => {
+            n += 1
+            n
+        } }
         if now == last && !after { die() }
     }
     fn ends() { if n.with({ mut n => n }) == last && after { die() } }
     fn taken() -> u64 { n.with { mut n => n } }
     fn is_last() -> bool { n.with({ mut n => n }) == last }
 }
-fn forget(move n: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move n) }
-fn die() needs { std.sys.Process, std.sys.Clock } {
+priv fn forget(move n: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move n) }
+priv fn die() needs { std.sys.Process, std.sys.Clock } {
     std.sys.Process.kill(std.sys.Process.pid().to_u64(), 9) ?? ()
     // It takes the system a moment, and nothing more may happen in it.
     std.sys.Clock.sleep(std.time.seconds(60))
 }
 
-layer MortalDisk: native.Disk needs { native.Disk, Steps, std.sys.Fs } {
+priv layer MortalDisk: native.Disk needs { native.Disk, Steps, std.sys.Fs } {
     fn room(path: str) -> native.DiskSpace fails { native.DiskError } { native.Disk.room(path)? }
     fn may_write(path: str) -> bool fails { native.DiskError } { native.Disk.may_write(path)? }
     fn together(a: str, b: str) -> bool fails { native.DiskError } { native.Disk.together(a, b)? }
@@ -130,12 +133,12 @@ layer MortalDisk: native.Disk needs { native.Disk, Steps, std.sys.Fs } {
         Steps.ends()
     }
 }
-fn cut_in_two(path: str) needs { std.sys.Fs } {
+priv fn cut_in_two(path: str) needs { std.sys.Fs } {
     let f = std.sys.Fs.open(path, .ReadWrite) ?? return
     std.sys.Fs.truncate(f, (std.sys.Fs.size(f) ?? 0) / 2) ?? ()
     std.sys.Fs.close_quiet(move f)
 }
-layer MortalLibrary: core.Library needs { core.Library, Steps } {
+priv layer MortalLibrary: core.Library needs { core.Library, Steps } {
     fn room(title: core.TitleId) -> core.TitleFiles fails { arrtery.Problem } { core.Library.room(title)? }
     fn here(units: Vec<core.UnitId>) -> Vec<core.Arrived> fails { arrtery.Problem } { core.Library.here(units)? }
     fn filings(download: core.DownloadId, payload: str) -> Vec<core.Filing> fails { arrtery.Problem } { core.Library.filings(download, payload)? }
@@ -164,7 +167,7 @@ layer MortalLibrary: core.Library needs { core.Library, Steps } {
     fn unread(root: str) -> Vec<core.UnreadableFolder> fails { arrtery.Problem } { core.Library.unread(root)? }
     fn look_again(root: str) -> () fails { arrtery.Problem } { core.Library.look_again(root)? }
 }
-layer MortalLedger: core.DownloadStore needs { core.DownloadStore, Steps } {
+priv layer MortalLedger: core.DownloadStore needs { core.DownloadStore, Steps } {
     fn open(download: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> fails { arrtery.Problem } { core.DownloadStore.open(download, payload, beside, news)? }
     fn running(downloader: Option<core.ConnectionId>) -> Vec<core.Download> fails { arrtery.Problem } { core.DownloadStore.running(downloader)? }
     fn get(id: core.DownloadId) -> Option<core.Download> fails { arrtery.Problem } { core.DownloadStore.get(id)? }
@@ -186,7 +189,7 @@ layer MortalLedger: core.DownloadStore needs { core.DownloadStore, Steps } {
 
 /// A downloader with one finished download. It hands over a folder that is ours, or lends its files one by one. What it is
 /// told outlives arrtery, as with any other program.
-layer Finished(top: str, lends: bool, puts: arrtery.Place): arrtery.Downloader needs { std.sys.Fs, Steps } {
+priv layer Finished(top: str, lends: bool, puts: arrtery.Place): arrtery.Downloader needs { std.sys.Fs, Steps } {
     fn look() -> arrtery.DownloaderView {
         let v = arrtery.DownloaderView { jobs: [], room: 0, puts: .Some(puts.clone()) }
         if !(std.sys.Fs.exists("$top/let-go") ?? false) { v.jobs.push(arrtery.Job { id: JOB, title: "a download", state: .Done, got: 9, bytes: 9 }) }
@@ -208,5 +211,5 @@ layer Finished(top: str, lends: bool, puts: arrtery.Place): arrtery.Downloader n
         Steps.ends()
     }
 }
-const JOB: str = "k1-1"
-const POST: str = "A.Download"
+priv const JOB: str = "k1-1"
+priv const POST: str = "A.Download"

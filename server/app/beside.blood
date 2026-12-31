@@ -3,16 +3,16 @@
 namespace app
 
 /// What it takes to go about them.
-pub bundle Shelving = { native.Db, native.Disk, DownloadFolders, Roots, core.Disk, std.sys.Fs, std.sys.Random }
+priv bundle Shelving = { native.Db, native.Disk, DownloadFolders, Roots, core.Disk, std.sys.Fs, std.sys.Random }
 
 /// By what arrtery knows its own again.
-fn print_of_text(bytes: Vec<u8>) -> str {
+priv fn print_of_text(bytes: Vec<u8>) -> str {
     let h = std.hash.Blake3.new()
     h.update(bytes)
     "${bytes.len()}-${arrtery.cut(std.enc.hex_32(h.finish()), 0, 32)}"
 }
 /// What is in that place now, or nothing when there is nothing.
-fn print_at(at: arrtery.Place) -> str needs { native.Db, DownloadFolders, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
+priv fn print_at(at: arrtery.Place) -> str needs { native.Db, DownloadFolders, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
     let s = spot(at)?
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(s.path(), captions.LARGEST * 2) catch { std.sys.IoError { .. } => return "" }
     print_of_text([b for b in bytes.view_of()])
@@ -20,10 +20,10 @@ fn print_at(at: arrtery.Place) -> str needs { native.Db, DownloadFolders, std.sy
 
 /// Puts them where nothing is yet, under a name that every media server understands, and tells everybody. They are in the
 /// books before they are on the disk. `.None`: the video is gone meanwhile.
-fn put_beside(p: store.OwnSubtitle, tail: str, text: str, now: u64) -> Option<store.OwnSubtitle> needs { Shelving } fails { native.DbError, arrtery.Problem } {
+priv fn put_beside(p: store.OwnSubtitle, tail: str, text: str, now: u64) -> Option<store.OwnSubtitle> needs { Shelving } fails { native.DbError, arrtery.Problem } {
     let bytes = std.bytes.of_str(text)
     let stem = core.stem_of(p.video)
-    for n in 1u64..=20 {
+    for n in 1..=20 {
         // The number goes in front: players read a name from its end.
         let at = arrtery.Place { root: p.at.root.clone(), path: if n == 1 { "$stem$tail" } else { "$stem.$n$tail" } }
         if core.Disk.stat(at)? is .Some(_) { continue }
@@ -52,9 +52,9 @@ fn put_beside(p: store.OwnSubtitle, tail: str, text: str, now: u64) -> Option<st
     fail arrtery.Problem { cause: .Storage, said: "Too many subtitles with the same name" }
 }
 /// What subtitles are called while they are written, that are to be `to`. `clear_halves` leaves those alone.
-fn half_of_text(to: str) -> str needs { native.Db, std.sys.Random } { half_name(my_name(), "subtitles", to) }
+priv fn half_of_text(to: str) -> str needs { native.Db, std.sys.Random } { half_name(my_name(), "subtitles", to) }
 /// A new file, whole or not at all. False: something has that name already.
-fn write_new(to: ResolvedPath, bytes: Vec<u8>) -> bool needs { native.Db, native.Disk, Roots, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
+priv fn write_new(to: ResolvedPath, bytes: Vec<u8>) -> bool needs { native.Db, native.Disk, Roots, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
     to.stands()?
     let folder = to.folder()
     let half = joined(folder, half_of_text(to.path()))
@@ -79,7 +79,7 @@ fn write_new(to: ResolvedPath, bytes: Vec<u8>) -> bool needs { native.Db, native
 
 /// Fails with the reason when no file can be made beside this video. One is made, under a hidden name, and goes again: a
 /// folder that may only be read, and a disk that somebody else decides about, say so to nobody who only asks.
-fn try_beside(video: arrtery.Place) needs { native.Db, native.Disk, DownloadFolders, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
+priv fn try_beside(video: arrtery.Place) needs { native.Db, native.Disk, DownloadFolders, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
     let s = spot(video)?
     // As full as arrtery lets a disk become, it takes nothing more, however small.
     let room = space_at(s.folder()) catch { t => fail in_words(t, s.whose) }
@@ -94,7 +94,7 @@ fn try_beside(video: arrtery.Place) needs { native.Db, native.Disk, DownloadFold
 }
 
 /// Takes ours away. When somebody has changed the file since, it is theirs and stays. True: it is not there any more.
-fn take_text(p: store.OwnSubtitle, now: u64) -> bool needs { Shelving } fails { native.DbError, arrtery.Problem } {
+priv fn take_text(p: store.OwnSubtitle, now: u64) -> bool needs { Shelving } fails { native.DbError, arrtery.Problem } {
     if core.Disk.stat(p.at)? is .Some(_) {
         if print_at(p.at)? != p.print {
             store.text_forgotten(p, false, now)?
@@ -109,10 +109,10 @@ fn take_text(p: store.OwnSubtitle, now: u64) -> bool needs { Shelving } fails { 
 // ---- with their video
 
 /// Two copies that run equally long are cut alike, and what was made for one fits the other.
-const EQUALLY_LONG_MS: u64 = 1_500
+priv const EQUALLY_LONG_MS: u64 = 1_500
 
 /// Goes after one whose video was moved, replaced or removed, or that is missing itself. False: it is not time yet.
-fn follow_video(p: store.OwnSubtitle, now: u64) -> bool needs { Shelving } fails { native.DbError, arrtery.Problem } {
+priv fn follow_video(p: store.OwnSubtitle, now: u64) -> bool needs { Shelving } fails { native.DbError, arrtery.Problem } {
     // Its video turned out to be something else, or another episode. They fit nothing any more, whoever has the place of it now.
     if p.video_bytes == 0 { return take_text(p, now)? || true }
     let h = store.subtitle_owner_of(p)? ?? {
@@ -124,7 +124,10 @@ fn follow_video(p: store.OwnSubtitle, now: u64) -> bool needs { Shelving } fails
     if f.suspect() { return false }
     let same = f.id == p.file && f.bytes == p.video_bytes
     if same && f.place == p.beside() {
-        if core.Disk.stat(p.at)? is .Some(_) { store.text_seen(p)?; return true }
+        if core.Disk.stat(p.at)? is .Some(_) {
+            store.text_seen(p)?
+            return true
+        }
         // Somebody threw them away. That is an answer, as it is with a video.
         store.say_of_text(store.SubtitleAnswer { file: f.id, need: p.need.clone(), word: .Leave, at: now })?
         store.text_forgotten(p, true, now)?
@@ -139,7 +142,10 @@ fn follow_video(p: store.OwnSubtitle, now: u64) -> bool needs { Shelving } fails
         // Moved in the moment before arrtery ended, or by whoever moved the video.
         let there = core.Disk.stat(to.at)? is .Some(_)
         if !there && core.Disk.stat(p.at)? is .Some(_) {
-            if print_at(p.at)? != p.print { store.text_forgotten(p, false, now)?; return true }
+            if print_at(p.at)? != p.print {
+                store.text_forgotten(p, false, now)?
+                return true
+            }
             if !core.Disk.relocate(p.at, to.at, false)? { return false }
         } else if !there || print_at(to.at)? != p.print { return take_text(p, now)? || true }
     }
@@ -147,25 +153,25 @@ fn follow_video(p: store.OwnSubtitle, now: u64) -> bool needs { Shelving } fails
     true
 }
 /// ".2.nl.srt" of "Ember (2017).2.nl.srt" beside "Ember (2017).mkv".
-fn tail_behind(p: store.OwnSubtitle) -> str {
+priv fn tail_behind(p: store.OwnSubtitle) -> str {
     let stem = core.stem_of(p.video)
     if p.at.path.starts_with(stem) { p.at.path[stem.len()..].clone() } else { core.text_tail(p.need, p.for_sdh, core.ending(p.at.path)) }
 }
 
 /// Longer than this nobody writes a file of a hundred kilobytes.
-const BEING_WRITTEN: u64 = 10
+priv const BEING_WRITTEN: u64 = 10
 
 /// What arrtery was putting in its place when it ended.
-fn finish_text(p: store.OwnSubtitle, now: u64) needs { Shelving } fails { native.DbError, arrtery.Problem } {
+priv fn finish_text(p: store.OwnSubtitle, now: u64) needs { Shelving } fails { native.DbError, arrtery.Problem } {
     if core.Disk.stat(p.at)? is .Some(_) && print_at(p.at)? == p.print { if store.text_placed(p.id, p, now)? { return } }
     store.text_forgotten(p, false, now)?
 }
 
 /// Keeps arrtery's subtitles with their videos, and finds out which language those are in whose name does not say it.
 /// Until `LibrarySignals` is closed. While nothing changes it asks the database a small question now and then, and no disk.
-pub fn mind_texts(development: bool) needs { native.Db, native.Disk, DryRun, Roots, LibrarySignals, ChangeFeed, Now, SubtitleOffers, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+priv fn mind_texts(development: bool) needs { native.Db, native.Disk, DryRun, Roots, LibrarySignals, ChangeFeed, Now, SubtitleOffers, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     provide { DownloadFolders.Remembered } { provide { Disk.Rooted(development) } {
-        let after = 0u64
+        let after: u64 = 0
         let later: Vec<(u64, u64)> = []       // those a disk would not let us touch, and until when they wait
         let wait: u64 = 500
         while LibrarySignals.rest(.Texts, wait) {
@@ -187,30 +193,42 @@ pub fn mind_texts(development: bool) needs { native.Db, native.Disk, DryRun, Roo
                         }
                         _ => ?
                     }
-                    if !done { later.push((p.id, at + if development { 1 } else { 300 })); continue }
+                    if !done {
+                        later.push((p.id, at + if development { 1 } else { 300 }))
+                        continue
+                    }
                     if store.title_of_file(p)? is .Some(t) { changed.push("title:${t.n}") }
                 }
-                if !changed.is_empty() { SubtitleOffers.hurry(); ChangeFeed.changed(changed) }
+                if !changed.is_empty() {
+                    SubtitleOffers.hurry()
+                    ChangeFeed.changed(changed)
+                }
                 if store.next_nameless(after, roots)? is .Some(n) {
                     after = n.id
                     wait = if development { 20 } else { 1_000 }
                     read_language(n)?
                 }
             } catch {
-                native.DbError { said, .. } => { log_error("Subtitle task failed: $said"); wait = 30_000 }
-                arrtery.Problem { said, .. } => { log_error("Subtitle task failed: $said"); wait = 30_000 }
+                native.DbError { said, .. } => {
+                    log_error("Subtitle task failed: $said")
+                    wait = 30_000
+                }
+                arrtery.Problem { said, .. } => {
+                    log_error("Subtitle task failed: $said")
+                    wait = 30_000
+                }
             }
         }
     } }
 }
 /// The roots whose disk is there.
-fn roots_there() -> Vec<str> needs { native.Db, Roots } fails { native.DbError } {
+priv fn roots_there() -> Vec<str> needs { native.Db, Roots } fails { native.DbError } {
     let out: Vec<str> = []
     for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there { out.push(r.id.clone()) } }
     out
 }
 /// "Ember (2017).srt" does not say which language it is in, but its words do.
-fn read_language(n: store.UnlabelledSubtitle) needs { native.Db, DownloadFolders, SubtitleOffers, ChangeFeed, std.sys.Fs, std.sys.Random } fails { native.DbError, arrtery.Problem } {
+priv fn read_language(n: store.UnlabelledSubtitle) needs { native.Db, DownloadFolders, SubtitleOffers, ChangeFeed, std.sys.Fs, std.sys.Random } fails { native.DbError, arrtery.Problem } {
     let s = spot(arrtery.Place { root: n.root.clone(), path: n.path.clone() })?
     let bytes = std.sys.Fs.read_regular_bounded(s.path(), captions.LARGEST) catch { std.sys.IoError { .. } => return }
     let sheet = captions.open(bytes.view_of(), "") catch { captions.Unreadable { .. } => return }

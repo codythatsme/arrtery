@@ -1,29 +1,29 @@
 /// A tiny local repository with invented releases. Only the signing example from RFC 8032 is used here.
 namespace tests
 
-fn release_git(words: [str]) needs { Effects } {
+priv fn release_git(words: [str]) needs { Effects } {
     let cmd: Vec<str> = ["git", "-C", folder(), "-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
     for word in words { cmd.push(word.clone()) }
-    let _ = run_well(program(cmd, []))
+    let _ = expect_success(program(cmd, []))
 }
-fn release_tag(name: str) needs { Effects } {
+priv fn release_tag(name: str) needs { Effects } {
     release_git(["add", "-A"])
     release_git(["commit", "-q", "--allow-empty", "-m", name.clone()])
     release_git(["tag", name.clone()])
 }
-fn release_steps(n: i64) needs { Effects } {
+priv fn release_steps(n: i64) needs { Effects } {
     write_text("${folder()}/server/store/upgrade.blood", "priv const STEPS: [str; $n] = []\n")
 }
-fn release_repo() needs { Effects } {
+priv fn release_repo() needs { Effects } {
     begin_alone()
     release_git(["init", "-q"])
     mkdir("${folder()}/server/store/released")
     release_steps(0)
 }
-fn schema_result(expression: str) -> str needs { Effects } {
-    run_well(program(["node", "--input-type=module", "-e", "import * as schemas from '${root()}/tools/schemas.ts'; import * as signature from '${root()}/tools/signature.ts'; const here=process.argv[1]; console.log($expression)", folder()], [])).trim()
+priv fn schema_result(expression: str) -> str needs { Effects } {
+    expect_success(program(["node", "--input-type=module", "-e", "import * as schemas from '${root()}/tools/schemas.ts'; import * as signature from '${root()}/tools/signature.ts'; const here=process.argv[1]; console.log($expression)", folder()], [])).trim()
 }
-fn release_problem() -> str needs { Effects } { schema_result("schemas.wrong(here,true).join(' ')") }
+priv fn release_problem() -> str needs { Effects } { schema_result("schemas.wrong(here,true).join(' ')") }
 
 test "a release needs its database, including after another step" { provide { TestEnv.Set } {
     release_repo()
@@ -57,14 +57,14 @@ test "the repository has a valid schema number and every released database" { pr
     assert schema_result("!schemas.wrong().length && schemas.number() > 0") == "true"
 } }
 
-fn signature_result(action: str, same: bool = true) -> Ran needs { Effects } {
+priv fn signature_result(action: str, same: bool = true) -> Ran needs { Effects } {
     let key = if same { "d.PUBLIC_KEY" } else { "'00'.repeat(32)" }
     run(program(["node", "--input-type=module", "-e", "
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import * as signature from '${root()}/tools/signature.ts'
 import * as d from '${root()}/tools/mock/distribution.ts'
-const key=process.argv[1]+'/key', sums=process.argv[1]+'/SHA256SUMS'
+priv const key=process.argv[1]+'/key', sums=process.argv[1]+'/SHA256SUMS'
 fs.writeFileSync(key,'-----BEGIN PRIVATE KEY-----\\n'+d.SIGNING_KEY.toString('base64')+'\\n-----END PRIVATE KEY-----\\n') // check: invented
 assert.equal(signature.publicKey(key),d.PUBLIC_KEY)
 signature.main('$action'==='sign'?['sign',key,sums]:['check',sums],$key)
@@ -95,5 +95,5 @@ test "the release key is empty or whole" { provide { TestEnv.Set } {
 
 test "CD assigns one version per commit and checks the exact three archives" { provide { TestEnv.Set } {
     begin_alone()
-    let _ = run_well(program(["node", "${root()}/tests/tools/release.ts", folder()], []))
+    let _ = expect_success(program(["node", "${root()}/tests/tools/release.ts", folder()], []))
 } }

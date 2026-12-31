@@ -1,15 +1,15 @@
 /// What the owner likes: how sharp and how large, which languages, and the few things off to one side.
 namespace app
 
-@derive(std.Json, Eq, Show) struct QualitySaid { tv: ChoiceOf, films: ChoiceOf, choices: Vec<Weighed>, exclude: store.Exclusions, holds: store.QualityHolds }
-@derive(std.Json, Eq, Show) struct QualityTyped { tv: ChoiceOf, films: ChoiceOf, exclude: Option<store.Exclusions>, resume_scores: Option<u64> }
-@derive(std.Json, Eq, Show) struct ChoiceOf { resolution: str, size: str }
-@derive(std.Json, Eq, Show) struct Weighed { resolution: str, size: str, gb_per_hour: std.json.Number }
+@derive(std.Json, Eq, Show) priv struct QualitySaid { priv tv: ChoiceOf, priv films: ChoiceOf, priv choices: Vec<Weighed>, priv exclude: store.Exclusions, priv holds: store.QualityHolds }
+@derive(std.Json, Eq, Show) priv struct QualityTyped { priv tv: ChoiceOf, priv films: ChoiceOf, priv exclude: Option<store.Exclusions>, priv resume_scores: Option<u64> }
+@derive(std.Json, Eq, Show) pub struct ChoiceOf { pub resolution: str, pub size: str }
+@derive(std.Json, Eq, Show) priv struct Weighed { priv resolution: str, priv size: str, priv gb_per_hour: std.json.Number }
 
 /// The words of the API, which are those of the core in small letters.
-const RESOLUTIONS: [(str, core.Resolution); 4] = [("sd", .Sd), ("720p", .P720), ("1080p", .P1080), ("4k", .K4)]
-fn ChoiceOf.of(c: core.Choice) -> ChoiceOf { ChoiceOf { resolution: std.text.lower(c.resolution.text()), size: c.size.text() } }
-fn ChoiceOf.read(c: ChoiceOf, field: str) -> core.Choice fails { ApiError } {
+priv const RESOLUTIONS: [(str, core.Resolution); 4] = [("sd", .Sd), ("720p", .P720), ("1080p", .P1080), ("4k", .K4)]
+priv fn ChoiceOf.of(c: core.Choice) -> ChoiceOf { ChoiceOf { resolution: std.text.lower(c.resolution.text()), size: c.size.text() } }
+pub fn ChoiceOf.read(c: ChoiceOf, field: str) -> core.Choice fails { ApiError } {
     let resolution: Option<core.Resolution> = .None
     for (word, l) in RESOLUTIONS { if word == c.resolution { resolution = .Some(l) } }
     let .Some(l) = resolution else { fail bad(field, "Expected \"sd\", \"720p\", \"1080p\" or \"4k\"") }
@@ -18,9 +18,9 @@ fn ChoiceOf.read(c: ChoiceOf, field: str) -> core.Choice fails { ApiError } {
 }
 
 /// "1.3" and "14": never more digits than the table has.
-fn in_gb(mb: u64) -> std.json.Number { std.json.Number { text: if mb % 1_000 == 0 { "${mb / 1_000}" } else { "${mb / 1_000}.${(mb % 1_000) / 100}" } } }
+priv fn in_gb(mb: u64) -> std.json.Number { std.json.Number { text: if mb % 1_000 == 0 { "${mb / 1_000}" } else { "${mb / 1_000}.${(mb % 1_000) / 100}" } } }
 
-pub fn quality() -> http.Response needs { native.Db } fails { native.DbError } {
+priv fn quality() -> http.Response needs { native.Db } fails { native.DbError } {
     let q = store.quality()?
     let choices: Vec<Weighed> = []
     for (word, resolution) in RESOLUTIONS {
@@ -28,7 +28,7 @@ pub fn quality() -> http.Response needs { native.Db } fails { native.DbError } {
     }
     answer(QualitySaid { tv: ChoiceOf.of(q.shows), films: ChoiceOf.of(q.films), choices, exclude: store.exclusions()?, holds: store.quality_holds()? })
 }
-pub fn set_quality(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
+priv fn set_quality(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
     let b = body_of<QualityTyped>(req)?
     let resume = b.resume_scores ?? 0
     if !store.set_quality(core.Quality { shows: b.tv.read("tv")?, films: b.films.read("films")? }, b.exclude, resume)? {
@@ -42,15 +42,15 @@ pub fn set_quality(req: http.Request) -> http.Response needs { native.Db, Change
 
 /// `sdh`: whether subtitles that also say what can be heard are welcome ("either"), wanted ("rather") or not ("never").
 /// `foreign`: also those only for what is said in another language. `only_new`: what was here before is left alone.
-@derive(std.Json, Eq, Show) struct Languages { subtitles: Vec<str>, sound: Option<str>, sdh: Option<str>, foreign: Option<bool>, only_new: Option<bool> }
+@derive(std.Json, Eq, Show) priv struct Languages { priv subtitles: Vec<str>, priv sound: Option<str>, priv sdh: Option<str>, priv foreign: Option<bool>, priv only_new: Option<bool> }
 
-pub fn languages() -> http.Response needs { native.Db } fails { native.DbError } {
+priv fn languages() -> http.Response needs { native.Db } fails { native.DbError } {
     let sound = store.advanced()?.sound
     let r = store.reading()?
     answer(Languages { subtitles: r.reads.languages.clone(), sound: if sound.is_empty() { .None } else { .Some(sound) }, sdh: .Some(store.sdh_word(r.reads.sdh)), foreign: .Some(r.reads.foreign), only_new: .Some(r.only_from > 0) })
 }
 /// What is not said of the last three stays as it was.
-pub fn set_languages(req: http.Request) -> http.Response needs { native.Db, SubtitleOffers, ChangeFeed, Now } fails { native.DbError, ApiError } {
+priv fn set_languages(req: http.Request) -> http.Response needs { native.Db, SubtitleOffers, ChangeFeed, Now } fails { native.DbError, ApiError } {
     let b = body_of<Languages>(req)?
     let list = languages_in(b.subtitles, "subtitles")?
     let r = store.reading()?
@@ -67,7 +67,7 @@ pub fn set_languages(req: http.Request) -> http.Response needs { native.Db, Subt
 }
 
 /// "en", "nl", "pt-br", "zh-hant": two or three letters, and perhaps where.
-fn language_code(text: str) -> Option<str> {
+priv fn language_code(text: str) -> Option<str> {
     let low = std.text.lower(text.trim())
     let bits = low.split("-")
     if bits.len() > 2 { return .None }
@@ -80,13 +80,13 @@ fn language_code(text: str) -> Option<str> {
     .Some(low)
 }
 
-@derive(std.Json, Eq, Show) struct AdvancedSaid { avoid: Vec<str>, prefer: Vec<str>, most_gb_per_hour: Option<std.json.Number>, replace_by_itself: bool }
+@derive(std.Json, Eq, Show) priv struct AdvancedSaid { priv avoid: Vec<str>, priv prefer: Vec<str>, priv most_gb_per_hour: Option<std.json.Number>, priv replace_by_itself: bool }
 
-pub fn advanced() -> http.Response needs { native.Db } fails { native.DbError } {
+priv fn advanced() -> http.Response needs { native.Db } fails { native.DbError } {
     let a = store.advanced()?
     answer(AdvancedSaid { avoid: a.avoid.clone(), prefer: a.prefer.clone(), most_gb_per_hour: match a.most_mb_per_hour { .Some(mb) => .Some(in_gb(mb)), .None => .None }, replace_by_itself: a.replace_by_itself })
 }
-pub fn set_advanced(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
+priv fn set_advanced(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
     let b = body_of<AdvancedSaid>(req)?
     let most: Option<u64> = .None
     if b.most_gb_per_hour is .Some(n) {
@@ -101,7 +101,7 @@ pub fn set_advanced(req: http.Request) -> http.Response needs { native.Db, Chang
     ChangeFeed.changed(["quality"])
     advanced()?
 }
-fn plain_words(given: Vec<str>, field: str) -> Vec<str> fails { ApiError } {
+priv fn plain_words(given: Vec<str>, field: str) -> Vec<str> fails { ApiError } {
     if given.len() > 200 { fail bad(field, "Too many words") }
     let out: Vec<str> = []
     for g in given {
@@ -114,14 +114,14 @@ fn plain_words(given: Vec<str>, field: str) -> Vec<str> fails { ApiError } {
 }
 
 /// Require both complete choices on PUT. A missing field must never reset a preference.
-@derive(std.Json) struct NamingTyped { films: FilmNamesTyped, series: SeriesNamesTyped }
-@derive(std.Json) struct FilmNamesTyped { folder: str, year: bool, resolution: bool, separator: str }
-@derive(std.Json) struct SeriesNamesTyped {
-    folder: str, season: str, specials: bool, prefix: str, episode_title: bool, resolution: bool, separator: str, multi: str
+@derive(std.Json) priv struct NamingTyped { priv films: FilmNamesTyped, priv series: SeriesNamesTyped }
+@derive(std.Json) priv struct FilmNamesTyped { priv folder: str, priv year: bool, priv resolution: bool, priv separator: str }
+@derive(std.Json) priv struct SeriesNamesTyped {
+    priv folder: str, priv season: str, priv specials: bool, priv prefix: str, priv episode_title: bool, priv resolution: bool, priv separator: str, priv multi: str
 }
 
 /// This changes only future filing decisions. It schedules no work on the library.
-fn set_naming(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
+priv fn set_naming(req: http.Request) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
     let b = body_of<NamingTyped>(req)?
     let names = core.FileNaming {
         films: core.FilmNames { folder: b.films.folder.clone(), year: b.films.year, resolution: b.films.resolution, separator: b.films.separator.clone() }

@@ -7,43 +7,43 @@ namespace media
 @derive(Copy, Eq, Show) pub enum Light { Plain, Hdr10, Hlg, DolbyVision }
 
 @derive(Eq, Show) pub struct Video {
-    wrap: Wrap
-    length_ms: u64 = 0                    // 0: it does not say
-    width: u32 = 0                        // 0: it has no picture
-    height: u32 = 0
-    rate: u32 = 0                         // pictures in a thousand seconds: 23976. 0: it does not say
-    codec: str = ""                       // of the picture: "h264", "hevc", "av1"
-    light: Light = .Plain
-    title: str = ""                       // whatever somebody wrote in it
-    made_by: str = ""                     // the program that wrote it
-    sounds: Vec<Sound> = []
-    captions: Vec<Captions> = []
-    chapters: Vec<Chapter> = []
-    missing: u64 = 0                      // so many bytes should come behind its end, and do not
-    locked: bool = false                  // it is encrypted, and only whoever sold it can play it
-    asked: u64 = 0                        // how often the disk had to be asked
+    pub wrap: Wrap
+    pub length_ms: u64 = 0                    // 0: it does not say
+    pub width: u32 = 0                        // 0: it has no picture
+    pub height: u32 = 0
+    pub rate: u32 = 0                         // pictures in a thousand seconds: 23976. 0: it does not say
+    pub codec: str = ""                       // of the picture: "h264", "hevc", "av1"
+    pub light: Light = .Plain
+    pub title: str = ""                       // whatever somebody wrote in it
+    pub made_by: str = ""                     // the program that wrote it
+    pub sounds: Vec<Sound> = []
+    pub captions: Vec<Captions> = []
+    pub chapters: Vec<Chapter> = []
+    pub missing: u64 = 0                      // so many bytes should come behind its end, and do not
+    pub locked: bool = false                  // it is encrypted, and only whoever sold it can play it
+    pub asked: u64 = 0                        // how often the disk had to be asked
 }
 /// `language` is "en", or three letters where there are no two. Empty: the file does not say.
 @derive(Eq, Show) pub struct Sound {
-    language: str = ""
-    codec: str = ""
-    channels: u32 = 0                     // 6 for what people call 5.1. 0: not known
-    name: str = ""
-    commentary: bool = false              // people talking about it
-    described: bool = false               // somebody says what can be seen, for those who cannot
+    pub language: str = ""
+    pub codec: str = ""
+    pub channels: u32 = 0                     // 6 for what people call 5.1. 0: not known
+    pub name: str = ""
+    pub commentary: bool = false              // people talking about it
+    pub described: bool = false               // somebody says what can be seen, for those who cannot
 }
 @derive(Eq, Show) pub struct Captions {
-    language: str = ""
-    codec: str = ""
-    name: str = ""
-    forced: bool = false                  // only what is said in another language
-    for_sdh: bool = false                // sounds are described too
-    commentary: bool = false
+    pub language: str = ""
+    pub codec: str = ""
+    pub name: str = ""
+    pub forced: bool = false                  // only what is said in another language
+    pub for_sdh: bool = false                // sounds are described too
+    pub commentary: bool = false
 }
-@derive(Eq, Show) pub struct Chapter { at_ms: u64, name: str }
+@derive(Eq, Show) pub struct Chapter { pub at_ms: u64, pub name: str }
 
 /// It is no video that anybody could play, or none that arrtery can look into. `strange`: it may well play.
-@derive(Eq, Show) pub struct NoVideo { said: str, strange: bool = false }
+@derive(Eq, Show) pub struct NoVideo { pub said: str, pub strange: bool = false }
 
 /// Looks into a file. It goes by what is in it and never by its name.
 pub fn look() -> Video needs { Bytes } fails { NoVideo, Unread } {
@@ -63,7 +63,7 @@ pub fn look() -> Video needs { Bytes } fails { NoVideo, Unread } {
 }
 
 /// What it is instead, as far as its first bytes say.
-fn other(head: [u8]) -> NoVideo {
+priv fn other(head: [u8]) -> NoVideo {
     if be(head, 0, 4) == 0x3026B275 { return NoVideo { said: "Windows Media is not supported", strange: true } }
     if is_at(head, 0, "FLV") { return NoVideo { said: "Flash video is not supported", strange: true } }
     if is_at(head, 0, "OggS") { return NoVideo { said: "Ogg video is not supported", strange: true } }
@@ -77,22 +77,25 @@ fn other(head: [u8]) -> NoVideo {
 }
 
 /// Many files say in a track's name what they should say in its flags.
-fn Sound.from_name(mut s: Sound) -> () {
+priv fn Sound.from_name(mut s: Sound) -> () {
     let low = std.text.lower(s.name)
     if low.contains("comment") { s.commentary = true }
     if low.contains("descri") || low.contains("visually") { s.described = true }
 }
-fn Captions.from_name(mut c: Captions) -> () {
+priv fn Captions.from_name(mut c: Captions) -> () {
     let low = std.text.lower(c.name)
     if low.contains("forced") || low.contains("foreign") { c.forced = true }
     if low.contains("sdh") || low.contains("hearing") || has_letters(low, "cc") { c.for_sdh = true }
     if low.contains("comment") { c.commentary = true }
 }
 /// A word by itself, and not in another one.
-fn has_letters(text: str, word: str) -> bool {
+priv fn has_letters(text: str, word: str) -> bool {
     let here = ""
     for c in "$text ".chars() {
-        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut here, c); continue }
+        if std.text.is_alphanumeric(c) {
+            std.text.push_scalar(mut here, c)
+            continue
+        }
         if here == word { return true }
         here = ""
     }
@@ -100,7 +103,7 @@ fn has_letters(text: str, word: str) -> bool {
 }
 
 /// The four letters that say how a picture was made, in every way they are written.
-fn picture_codec(tag: str) -> str {
+priv fn picture_codec(tag: str) -> str {
     match std.text.lower(tag) {
         "avc1" | "avc2" | "avc3" | "avc4" | "h264" | "x264" | "dva1" | "dvav" | "davc" => "h264"
         "hvc1" | "hev1" | "hvc2" | "hevc" | "h265" | "x265" | "dvh1" | "dvhe" => "hevc"

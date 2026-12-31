@@ -3,7 +3,7 @@
 namespace app
 
 /// What a site of the mock server has under exactly this name.
-fn payload_called(base: str, name: str) -> arrtery.Payload needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem, arrtery.Fault } {
+priv fn payload_called(base: str, name: str) -> arrtery.Payload needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem, arrtery.Fault } {
     let settings = Map.new<str, str>()
     settings.insert("address", "$base/newznab/")
     settings.insert("key", "mock-newznab-key")
@@ -12,14 +12,14 @@ fn payload_called(base: str, name: str) -> arrtery.Payload needs { arrtery.Web, 
     }
     fail arrtery.Problem { cause: .Unclear, said: "The mock server has no post called $name." }
 }
-fn download_post(base: str, title: core.TitleId, units: Vec<core.UnitId>, name: str) needs { arrtery.Web, core.DownloadStore, Now, std.sys.Clock } fails { arrtery.Problem, arrtery.Fault } {
+priv fn download_post(base: str, title: core.TitleId, units: Vec<core.UnitId>, name: str) needs { arrtery.Web, core.DownloadStore, Now, std.sys.Clock } fails { arrtery.Problem, arrtery.Fault } {
     let p = payload_called(base, name)?
     let o = core.Download { title, units: units.clone(), what: name.clone(), downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: name.clone(), prints: p.prints.clone(), resolution: .Some(.P1080), bytes: p.bytes, holds: units.len(), made: Now.seconds() }
     assert core.DownloadStore.open(o, p, [], [])?.is_some()
 }
 
 test "from the downloader to the library: a film and a season, moved from one disk to another and known for what is in them" {
-    provide { std.sys.Host, native.C } {
+    provide { digest.C, store.Hashed, std.sys.Host, native.C } {
         let (worker, base) = mock.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
         defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
@@ -49,7 +49,7 @@ test "from the downloader to the library: a film and a season, moved from one di
                 // As the server tells it: the two folders, and the whole machine.
                 let config = arrtery.PartConfig { settings, home: "", roots: [arrtery.Root { id: "films", theirs: "$home/films" }, arrtery.Root { id: "tv", theirs: "$home/tv" }, arrtery.Root { id: arrtery.MACHINE, theirs: "/" }] }
                 provide { sabnzbd.Sabnzbd(config) } { provide { TracksDownloadFolder(1) } {
-                    for _ in 0u64..60 {
+                    for _ in 0..60 {
                         let r = core.tend(core.ConnectionId { n: 1 }, my_name(), { => Now.seconds() })
                         assert r.problem is .None && r.ours is .None
                         if core.DownloadStore.running(.None)?.is_empty() { break }

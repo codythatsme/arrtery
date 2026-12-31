@@ -2,7 +2,7 @@ namespace store
 
 /// An invented schema and its next two versions. The second changes `film` in a way that SQLite cannot alter, so the table is
 /// made anew.
-const FIRST: str = "
+priv const FIRST: str = "
     CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
     CREATE TABLE film(id INTEGER PRIMARY KEY, name TEXT, year INTEGER) STRICT;      -- what it is called
     CREATE TABLE seen(film INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
@@ -10,7 +10,7 @@ const FIRST: str = "
     CREATE INDEX seen_film ON seen(film);
     CREATE TRIGGER film_out AFTER DELETE ON film BEGIN INSERT INTO setting(name, value) VALUES ('gone', OLD.name); END;
 "
-const SECOND: str = "
+priv const SECOND: str = "
     CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
     CREATE TABLE film(id INTEGER PRIMARY KEY, name TEXT, year INTEGER, stars INTEGER NOT NULL DEFAULT 3) STRICT;
     CREATE TABLE seen(film INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
@@ -18,7 +18,7 @@ const SECOND: str = "
     CREATE INDEX seen_film ON seen(film);
     CREATE TRIGGER film_out AFTER DELETE ON film BEGIN INSERT INTO setting(name, value) VALUES ('gone', OLD.name); END;
 "
-const THIRD: str = "
+priv const THIRD: str = "
     CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
     -- Every film has a name now.
     CREATE TABLE film(
@@ -30,19 +30,19 @@ const THIRD: str = "
     CREATE INDEX film_name ON film(name, stars);
     CREATE TRIGGER film_in AFTER INSERT ON film BEGIN INSERT INTO setting(name, value) VALUES ('new', NEW.name); END;
 "
-const TO_SECOND: str = "ALTER TABLE film ADD COLUMN stars INTEGER NOT NULL DEFAULT 3"
-const TO_THIRD: str = "
+priv const TO_SECOND: str = "ALTER TABLE film ADD COLUMN stars INTEGER NOT NULL DEFAULT 3"
+priv const TO_THIRD: str = "
     CREATE TABLE next(id INTEGER PRIMARY KEY, name TEXT NOT NULL, stars INTEGER NOT NULL DEFAULT 3) STRICT;
     INSERT INTO next SELECT id, coalesce(name, 'unnamed'), stars FROM film;
     DROP TABLE film;
     ALTER TABLE next RENAME TO film;
 "
-fn first_schema() -> Schema { Schema { text: FIRST, steps: [] } }
-fn second_schema() -> Schema { Schema { text: SECOND, steps: [TO_SECOND] } }
-fn third_schema(step: str) -> Schema { Schema { text: THIRD, steps: [TO_SECOND, step.clone()] } }
+priv fn first_schema() -> Schema { Schema { text: FIRST, steps: [] } }
+priv fn second_schema() -> Schema { Schema { text: SECOND, steps: [TO_SECOND] } }
+priv fn third_schema(step: str) -> Schema { Schema { text: THIRD, steps: [TO_SECOND, step.clone()] } }
 
-const FILMS: str = "INSERT INTO film(id, name, year) VALUES (1, 'Copperwing', 1999), (2, NULL, 2001); INSERT INTO seen(film, at) VALUES (1, 10), (1, 20), (2, 30)"
-fn fill(text: str) needs { native.Db } fails { native.DbError } { native.write { mut tx => tx.script(text)? }? }
+priv const FILMS: str = "INSERT INTO film(id, name, year) VALUES (1, 'Copperwing', 1999), (2, NULL, 2001); INSERT INTO seen(film, at) VALUES (1, 10), (1, 20), (2, 30)"
+priv fn fill(text: str) needs { native.Db } fails { native.DbError } { native.write { mut tx => tx.script(text)? }? }
 
 test "every earlier schema becomes the newest, with all that is in it" {
     provide { std.tasks.PoolTasks, native.C } {
@@ -143,4 +143,22 @@ test "the database of every release becomes that of this one" {
             }
         }
     }
+}
+
+test "initialization never changes a claimed, newer or modified database" {
+    provide { native.C } { provide { native.Db.Memory } {
+        assert state(schema())? is .Empty
+        native.write { mut tx => tx.script("PRAGMA application_id = 123")? }?
+        lay_out()?
+        assert state(schema())? is .Foreign
+        native.write { mut tx => tx.script("PRAGMA application_id = 0")? }?
+        lay_out()?
+        assert state(schema())? is .Current
+        native.write { mut tx => tx.script("PRAGMA user_version = 99")? }?
+        assert state(schema())? is .Newer
+        lay_out()?
+        assert native.value<i64>(sql"PRAGMA user_version")? == 99
+        native.write { mut tx => tx.script("PRAGMA user_version = 1; CREATE TABLE unknown(id INTEGER)")? }?
+        assert state(schema())? is .Foreign
+    } }
 }

@@ -6,15 +6,15 @@ namespace core
 
 /// What people here want to read.
 @derive(Eq, Show) pub struct SubtitleSettings {
-    languages: Vec<str> = []
-    sdh: SdhPreference = .Either
-    foreign: bool = false                 // where one of these is spoken: also those for what is said in another language
+    pub languages: Vec<str> = []
+    pub sdh: SdhPreference = .Either
+    pub foreign: bool = false                 // where one of these is spoken: also those for what is said in another language
 }
 /// Those that also say what can be heard: a door, a song, who speaks.
 @derive(Copy, Eq, Show) pub enum SdhPreference { Either, Rather, Never }
 
 /// Subtitles that a file should have. `foreign_only`: just for what is said in another language than the rest.
-@derive(Eq, Show) pub struct Need { language: str, foreign_only: bool = false }
+@derive(Eq, Show) pub struct Need { pub language: str, pub foreign_only: bool = false }
 
 /// Whether subtitles in `has` will do for somebody who wants `wanted`. Where it is spoken counts only when both say it.
 pub fn same_language(wanted: str, has: str) -> bool {
@@ -42,7 +42,7 @@ pub fn lacks(r: SubtitleSettings, tracks: Vec<Track>) -> Vec<Need> {
 }
 
 /// "Dutch", for sentences.
-pub fn language_named(code: str) -> str {
+priv fn language_named(code: str) -> str {
     let low = std.text.lower(code)
     if low is "pt-br" { return "Brazilian Portuguese" }
     let front = low[..low.find("-") ?? low.len()].clone()
@@ -54,7 +54,7 @@ pub fn language_named(code: str) -> str {
     for l in SHORT_ONES { if l.0 == front { return l.1.clone() } }
     std.text.upper(front)
 }
-fn with_capital(word: str) -> str {
+priv fn with_capital(word: str) -> str {
     let first = arrtery.cut(word, 0, 1)
     if first == "" { word.clone() } else { "${std.text.upper(first)}${word[first.len()..]}" }
 }
@@ -73,15 +73,15 @@ pub fn stem_of(video: str) -> str { without_ending(video) }
 
 /// The file that subtitles are looked for, as far as choosing them goes.
 pub struct SubtitleTarget {
-    title: Title
-    units: Vec<Unit>                      // those it holds
-    others: Vec<str> = []                 // what the other episodes are called
-    post: str = ""                        // what it was posted as. Empty: nobody knows any more
-    name: str = ""                        // what it is called now, without its ending
-    length_ms: u64 = 0
-    credits_ms: u64 = 0
-    rate: u32 = 0
-    fresh: bool = false                   // it came a few days ago, and so do its subtitles
+    pub title: Title
+    pub units: Vec<Unit>                      // those it holds
+    pub others: Vec<str> = []                 // what the other episodes are called
+    pub post: str = ""                        // what it was posted as. Empty: nobody knows any more
+    pub name: str = ""                        // what it is called now, without its ending
+    pub length_ms: u64 = 0
+    pub credits_ms: u64 = 0
+    pub rate: u32 = 0
+    pub fresh: bool = false                   // it came a few days ago, and so do its subtitles
 }
 pub fn SubtitleTarget.of(t: Title, all: Vec<Unit>, f: File, rate: u32, fresh: bool) -> SubtitleTarget {
     let mine = all.filter({ u => f.units.contains(u.id) })
@@ -90,7 +90,7 @@ pub fn SubtitleTarget.of(t: Title, all: Vec<Unit>, f: File, rate: u32, fresh: bo
     SubtitleTarget { title: t.clone(), units: mine, others, post: f.post.clone(), name: without_ending(name_of(f.place.path)), length_ms: f.length_ms, credits_ms: f.credits_ms, rate, fresh }
 }
 /// "Episode 4" is what lists say when they know no name, and every list counts in its own way.
-fn is_nameless(name: str) -> bool { name.starts_with("episode ") || name.starts_with("part ") || name.starts_with("chapter ") || std.text.skip_bytes(name, 0, { b => (b >= '0' && b <= '9') || b == ' ' }) == name.len() }
+priv fn is_nameless(name: str) -> bool { name.starts_with("episode ") || name.starts_with("part ") || name.starts_with("chapter ") || std.text.skip_bytes(name, 0, { b => (b >= '0' && b <= '9') || b == ' ' }) == name.len() }
 
 /// How near what it was made for is to this file. The nearer, the surer that the words come at the right moment.
 @derive(Copy, Eq, Ord, Show) pub enum MatchLevel {
@@ -136,15 +136,15 @@ pub fn MatchLevel.said(n: MatchLevel) -> str {
 
 /// Subtitles on offer, seen from one file.
 @derive(Eq, Show) pub struct Fit {
-    at: u64                               // which of them
-    near: MatchLevel
-    no: Vec<RejectReason> = []                  // empty: they are good
-    rank: Vec<u64> = []                   // smaller is better, first number first
+    pub at: u64                               // which of them
+    pub near: MatchLevel
+    pub no: Vec<RejectReason> = []                  // empty: they are good
+    pub rank: Vec<u64> = []                   // smaller is better, first number first
 }
 pub fn Fit.good(f: Fit) -> bool { f.no.is_empty() }
 
 /// One that is not to be fetched again for this file, and why.
-@derive(Eq, Show) pub struct RejectedSubtitle { source: ConnectionId, key: str, said: str }
+@derive(Eq, Show) pub struct RejectedSubtitle { pub source: ConnectionId, pub key: str, pub said: str }
 
 /// All that are on offer in the language of `n`: the good ones best first, then the others, those that nearly do first.
 /// `source` is who offers them.
@@ -171,13 +171,13 @@ pub fn choose_captions(r: SubtitleTarget, n: Need, sdh: SdhPreference, source: C
         if near == .Elsewhere && r.fresh { no.push(.Waits) }
         // Of two that fit equally well the ordinary one goes first, or the other for whoever cannot hear.
         let group: u64 = match near { .Exact | .Upload => 0, .Crew | .Origin => 1, .Unsaid => 2, .Elsewhere => 3 }
-        let less = if (sdh == .Rather) != c.for_sdh { 1u64 } else { 0 }
+        let less = if (sdh == .Rather) != c.for_sdh { 1 } else { 0 }
         let step: u64 = match near { .Exact => 0, .Upload => 1, .Crew => 2, .Origin => 3, .Unsaid => 4, .Elsewhere => 5 }
         let rank: Vec<u64> = if sdh == .Rather { [less, group, step, i] } else { [group, less, step, i] }
         out.push(Fit { at: i, near, no, rank })
     }
     out.sort_by({ (a: Fit, b: Fit) -> Ordering => {
-        if a.good() != b.good() { return if a.good() { Ordering.Less } else { Ordering.Greater } }
+        if a.good() != b.good() { return if a.good() { .Less } else { .Greater } }
         let o = a.no.len().cmp(b.no.len())
         if o != .Equal { return o }
         for i in 0..a.rank.len() {
@@ -189,7 +189,7 @@ pub fn choose_captions(r: SubtitleTarget, n: Need, sdh: SdhPreference, source: C
     out
 }
 
-fn near_to(r: SubtitleTarget, own: parse.Read, c: arrtery.Caption, says: parse.Read) -> MatchLevel {
+priv fn near_to(r: SubtitleTarget, own: parse.Read, c: arrtery.Caption, says: parse.Read) -> MatchLevel {
     if c.exact { return .Exact }
     let theirs = squeezed(c.title)
     for name in [r.post.clone(), r.name.clone()] {
@@ -202,9 +202,9 @@ fn near_to(r: SubtitleTarget, own: parse.Read, c: arrtery.Caption, says: parse.R
     if !same_crew(own, says) { return .Origin }
     if own.resolution == says.resolution && own.repack == says.repack && same_thing(own, says) { .Upload } else { .Crew }
 }
-fn same_crew(own: parse.Read, says: parse.Read) -> bool { own.group != "" && std.text.eq_fold(own.group, says.group) }
+priv fn same_crew(own: parse.Read, says: parse.Read) -> bool { own.group != "" && std.text.eq_fold(own.group, says.group) }
 /// Whether both names say the same title, year and number. A crew makes thousands of copies that are alike in all the rest.
-fn same_thing(own: parse.Read, says: parse.Read) -> bool {
+priv fn same_thing(own: parse.Read, says: parse.Read) -> bool {
     if squeezed(own.title) != squeezed(says.title) || (own.year.is_some() && says.year.is_some() && own.year != says.year) { return false }
     match says.says {
         .Seasons { first, last } => own.says is .Episodes { season, .. } && season >= first && season <= last
@@ -212,26 +212,26 @@ fn same_thing(own: parse.Read, says: parse.Read) -> bool {
     }
 }
 /// Only its letters and numbers.
-fn squeezed(name: str) -> str {
+priv fn squeezed(name: str) -> str {
     let out = ""
     for c in std.text.lower(name).chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
     out
 }
-fn same_origin(a: parse.Origin, b: parse.Origin) -> bool { a == b || (a is .Web | .WebRip && b is .Web | .WebRip) }
+priv fn same_origin(a: parse.Origin, b: parse.Origin) -> bool { a == b || (a is .Web | .WebRip && b is .Web | .WebRip) }
 
-fn other_title(r: SubtitleTarget, says: parse.Read) -> Option<str> {
+priv fn other_title(r: SubtitleTarget, says: parse.Read) -> Option<str> {
     if is_strange(r.title, says) { return .Some("For “${says.title}”") }
     if r.title.name.kind == .Film {
         // "Cartwheel Season 2008" is a film from that year, and no season of anything.
         let year = says.says is .Seasons { first, .. } && r.title.name.year == .Some(first)
-        if says.says is .Episodes { .. } | .Seasons { .. } && !year { return .Some("For a show") }
+        if says.says is .Episodes | .Seasons && !year { return .Some("For a show") }
         if says.year is .Some(y) && r.title.name.year is .Some(own) && far_from(y.to_u64(), own.to_u64()) > 1 { return .Some("For a film from $y") }
     }
     .None
 }
 /// Whether the title it says has not one word in common with any name of this one. Only of a name that is one: "dutch subs"
 /// says nothing. Where none of our names is in the letters that uploads are named in, nobody can tell.
-fn is_strange(t: Title, says: parse.Read) -> bool {
+priv fn is_strange(t: Title, says: parse.Read) -> bool {
     if says.title == "" || (says.origin.is_none() && says.year.is_none()) { return false }
     let ours: Vec<str> = [t.name.title.clone()]
     for a in t.aliases { ours.push(a.title.clone()) }
@@ -239,9 +239,9 @@ fn is_strange(t: Title, says: parse.Read) -> bool {
     let theirs = plain_words(says.title).split(" ").filter({ w => !is_small(w) })
     !theirs.is_empty() && !ours.any({ n => plain_words(n).split(" ").any({ w => theirs.contains(w) }) || squeezed(n) == squeezed(says.title) })
 }
-fn is_small(word: str) -> bool { word is "" | "the" | "a" | "an" | "and" | "of" | "in" | "on" | "to" }
+priv fn is_small(word: str) -> bool { word is "" | "the" | "a" | "an" | "and" | "of" | "in" | "on" | "to" }
 /// Whether it says that it is for another episode, by its number or by its name.
-fn other_episode(r: SubtitleTarget, own: parse.Read, c: arrtery.Caption, says: parse.Read) -> Option<str> {
+priv fn other_episode(r: SubtitleTarget, own: parse.Read, c: arrtery.Caption, says: parse.Read) -> Option<str> {
     if r.title.name.kind == .Film { return .None }
     let name = plain_words(c.episode)
     // Lists do not all count alike, and a name that is clearly another episode's outweighs a number that fits.
@@ -268,17 +268,17 @@ fn other_episode(r: SubtitleTarget, own: parse.Read, c: arrtery.Caption, says: p
 }
 
 /// Words that say that something is longer or shorter than what was shown at first.
-const CUTS: [(str, str); 9] = [
+priv const CUTS: [(str, str); 9] = [
     ("extended", "the extended cut"), ("uncut", "the uncut version"), ("unrated", "the unrated version"), ("directors", "the director's cut"), ("director", "the director's cut")
     ("redux", "another cut"), ("final cut", "the final cut"), ("ultimate", "the ultimate cut"), ("special edition", "the special edition")
 ]
 /// Which cut a name says it is. Empty: the usual one. A film may have such a word in its own name.
-fn cut_in(name: str, title: str) -> str {
+priv fn cut_in(name: str, title: str) -> str {
     let (n, t) = (" ${plain_words(name)} ", " ${plain_words(title)} ")
     for x in CUTS { if n.contains(" ${x.0} ") && !t.contains(" ${x.0} ") { return x.1.clone() } }
     ""
 }
-fn other_cut(r: SubtitleTarget, title: str) -> Option<str> {
+priv fn other_cut(r: SubtitleTarget, title: str) -> Option<str> {
     let own = if cut_in(r.post, r.title.name.title) != "" { cut_in(r.post, r.title.name.title) } else { cut_in(r.name, r.title.name.title) }
     let theirs = cut_in(title, r.title.name.title)
     if own == theirs { return .None }
@@ -289,10 +289,10 @@ fn other_cut(r: SubtitleTarget, title: str) -> Option<str> {
 
 /// What somebody found in a file of subtitles.
 @derive(Eq, Show) pub struct SubtitleStats {
-    cues: u64
-    last_ms: u64                          // when the last one ends
-    halves: bool = false                  // the times begin anew in the middle
-    stranger: str = ""                    // the language they are surely in, when it is not the one they should be in
+    pub cues: u64
+    pub last_ms: u64                          // when the last one ends
+    pub halves: bool = false                  // the times begin anew in the middle
+    pub stranger: str = ""                    // the language they are surely in, when it is not the one they should be in
 }
 @derive(Eq, Show) pub enum Judged {
     Good { by: (u64, u64) }               // every time is multiplied by this. (1, 1): they are right as they are
@@ -300,7 +300,7 @@ fn other_cut(r: SubtitleTarget, title: str) -> Option<str> {
 }
 
 /// Cues may go on for a moment while the picture is gone.
-const AFTER_THE_END: u64 = 10_000
+priv const AFTER_THE_END: u64 = 10_000
 /// Whether subtitles that were fetched are what they should be. `rate`: what they were made for, as far as their site knows.
 pub fn judge_script(r: SubtitleTarget, n: Need, s: SubtitleStats, rate: u32, near: MatchLevel) -> Judged {
     if s.cues == 0 { return .Bad { said: "Only advertisements" } }
@@ -323,16 +323,16 @@ pub fn judge_script(r: SubtitleTarget, n: Need, s: SubtitleStats, rate: u32, nea
     .Good { by }
 }
 
-@derive(Copy, Eq, Show) enum Speed { Same, Other { times: (u64, u64) }, Unclear }
+@derive(Copy, Eq, Show) priv enum Speed { Same, Other { times: (u64, u64) }, Unclear }
 /// Films are made with 24 pictures a second, and Europe's television shows 25: the same film is over four minutes in a
 /// hundred sooner. 24 and 23.976 differ by seven seconds in two hours, which nobody notices, and lists mix them up.
-const FILM: u64 = 23_976
-const EUROPE: u64 = 25_000
-fn speed_word(rate: u64) -> u64 { if far_from(rate, EUROPE) <= 25 { EUROPE } else if rate >= 23_900 && rate <= 24_050 { FILM } else { 0 } }
+priv const FILM: u64 = 23_976
+priv const EUROPE: u64 = 25_000
+priv fn speed_word(rate: u64) -> u64 { if far_from(rate, EUROPE) <= 25 { EUROPE } else if rate >= 23_900 && rate <= 24_050 { FILM } else { 0 } }
 
 /// Whether the times have to be stretched, going by where the last one ends. It is only done when nothing else explains
 /// it, because without listening to the sound nobody can hear whether the words come at the right moment.
-fn speed_of(r: SubtitleTarget, s: SubtitleStats, rate: u32, near: MatchLevel) -> Speed {
+priv fn speed_of(r: SubtitleTarget, s: SubtitleStats, rate: u32, near: MatchLevel) -> Speed {
     if near is .Exact | .Upload || r.rate == 0 { return .Same }
     let (video, said) = (speed_word(r.rate.to_u64()), speed_word(rate.to_u64()))
     if video == 0 { return .Same }
@@ -365,8 +365,8 @@ fn speed_of(r: SubtitleTarget, s: SubtitleStats, rate: u32, near: MatchLevel) ->
     Rest
 }
 /// Of what is new, others make subtitles within hours. What is old and has none will hardly get any this week.
-const NEW_GAPS: [u64; 10] = [HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 4 * DAY, 7 * DAY, 14 * DAY, 28 * DAY]
-const OLD_GAPS: [u64; 3] = [7 * DAY, 28 * DAY, 84 * DAY]
+priv const NEW_GAPS: [u64; 10] = [HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 4 * DAY, 7 * DAY, 14 * DAY, 28 * DAY]
+priv const OLD_GAPS: [u64; 3] = [7 * DAY, 28 * DAY, 84 * DAY]
 /// How long a file counts as new, and how long better subtitles are waited for.
 pub const NEW_FOR: u64 = 14 * DAY
 pub const BETTER_COME: u64 = 5 * DAY
@@ -381,7 +381,7 @@ pub fn look_again_at(looked: u64, tries: u32, new: bool, file: FileId) -> u64 {
 }
 
 /// A file that lacks something.
-@derive(Eq, Show) pub struct MissingSubtitle { file: FileId, title: TitleId, needs: Vec<Need>, turn: SubtitlePriority }
+@derive(Eq, Show) pub struct MissingSubtitle { pub file: FileId, pub title: TitleId, pub needs: Vec<Need>, pub turn: SubtitlePriority }
 /// In the order to look for them: by whose turn it is, and there one of each title before the second of any, so that a show
 /// of years does not keep every film waiting. `all` is in the order that matters within a title.
 pub fn in_turn(all: Vec<MissingSubtitle>) -> Vec<MissingSubtitle> {
@@ -402,7 +402,7 @@ pub fn in_turn(all: Vec<MissingSubtitle>) -> Vec<MissingSubtitle> {
     } })
     keyed.map({ k => all[k.2].clone() })
 }
-fn turn_word(t: SubtitlePriority) -> u64 { match t { .Asked => 0, .New => 1, .Watched => 2, .Rest => 3 } }
+priv fn turn_word(t: SubtitlePriority) -> u64 { match t { .Asked => 0, .New => 1, .Watched => 2, .Rest => 3 } }
 
 /// Whether one more may be fetched for this. What is old leaves a quarter of the day for what comes tonight.
 pub fn may_fetch(a: Option<arrtery.DownloadQuota>, t: SubtitlePriority, now: u64) -> bool {

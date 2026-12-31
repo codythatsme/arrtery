@@ -2,17 +2,17 @@
 namespace tests
 
 /// A repository with nothing in it.
-fn a_repository_with_rules() needs { Effects } {
+priv fn a_repository_with_rules() needs { Effects } {
     begin_alone()
-    let _ = run_well(program(["git", "init", "-q", folder()], []))
+    let _ = expect_success(program(["git", "init", "-q", folder()], []))
 }
-fn lay_source(path: str, text: str) needs { Effects } {
+priv fn lay_source(path: str, text: str) needs { Effects } {
     mkdir(folder_of("${folder()}/$path"))
     write_text("${folder()}/$path", text)
 }
-fn lay_package(at: str, fields: str) needs { Effects } { lay_source("server/$at/package.blood", "Package {\n    name: \"${name_of(at)}\"\n$fields\n}\n") }
+priv fn lay_package(at: str, fields: str) needs { Effects } { lay_source("server/$at/package.blood", "Package {\n    name: \"${name_of(at)}\"\n$fields\n}\n") }
 /// What this rule has to say of it. It ends with 1 when it has something to say, and with 0 when not.
-fn broken(rule: str) -> Vec<str> needs { Effects } {
+priv fn broken(rule: str) -> Vec<str> needs { Effects } {
     let r = run(program(["node", "${root()}/tools/rules.ts", rule.clone()], [("ARRTERY_ROOT", folder())]))
     let said = r.out.lines().filter({ x => x != "" && !x.starts_with("ok ") && !x.starts_with("skip ") })
     if r.code != (if said.is_empty() { 0 } else { 1 }) { wrong("tools/rules.ts $rule ended with ${r.code}:\n${r.said()}") }
