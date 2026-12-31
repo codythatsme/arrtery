@@ -56,8 +56,9 @@ test "who asks before a line opens waits for that, and not for ever" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { TaskSignals.Kept, SourceQueues.Kept, Sources.Lined(1) } {
         scope {
             let early = fork { ask_many(0) }
-            // Long after it began to ask.
-            std.sys.Clock.sleep(std.time.millis(300))
+            // Wait for the first ticket and pass its wake-up on to the server.
+            assert TaskSignals.rest("source 1", (OPENS_WITHIN_S + 1) * 1_000)
+            TaskSignals.wake("source 1")
             let serving = fork { echo(1) }
             assert early.join_ok() == 25
             TaskSignals.close()

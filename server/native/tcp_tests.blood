@@ -87,14 +87,15 @@ test "what goes wrong with a line has the words that a website has for it" {
 }
 test "many who wait keep nobody from working, and end when they are told to" {
     provide { std.sys.Host, C } {
-        let (site, at) = open_site()?
+        let (site, at) = open_site(false, 80)?
         defer site.abort()
         provide { std.tasks.PoolTasks, TcpClient(.OnlyThisMachine, "") } {
             let from = std.sys.Clock.now()
             scope {
                 let all: Vec<std.tasks.Task<bool, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<bool, std.tasks.NoError>>()
                 for _ in 0..80 { all.push_linear(fork { waits_in_vain(at.plain) }) }
-                std.sys.Clock.sleep(std.time.millis(700))
+                let ready = std.bytes.Bytes.with_capacity(1)
+                assert (site.read_stdout_within(mut ready, 5_000_000_000) ?? 0) == 1
                 let before = std.sys.Clock.now()
                 let quick = fork { std.sys.Clock.now() }
                 assert (quick.join_ok() - before) / 1_000_000 < 500

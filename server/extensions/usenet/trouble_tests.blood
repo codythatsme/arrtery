@@ -334,8 +334,7 @@ test "files of a download that is over are closed" {
                 // The one that is open then is the other download's.
                 for _ in 0..400 {
                     held = std.sync.Shared.with_mutex(disk) { mut d => if d.names().any({ n => n.contains("b.mkv") }) { d.held() } else { 99 } }
-                    if held <= 1 { break }
-                    std.sys.Clock.sleep(std.time.millis(10))
+                    if held <= 1 || std.tasks.scope_token().wait_timeout(10_000_000) { break }
                 }
                 (said, held)
             } catch { arrtery.Problem { said, .. } => (said.clone(), 99), arrtery.Fault { said, .. } => (said.clone(), 99) }
@@ -353,7 +352,12 @@ test "how much was used of a bought amount is on the disk within seconds" {
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(3_000_000, 1))], 3_000, OLD) }
         // It is killed after five seconds in the middle of things.
         let _ = scope {
-            let end = fork { std.sys.Clock.sleep(std.time.millis(5_000)); std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(0) } } }
+            let stop = std.tasks.scope_token()
+            let end = fork {
+                if !stop.wait_timeout(5_000_000_000) {
+                    std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(0) } }
+                }
+            }
             let _ = a_life(servers([("allowance", "5")]), room, disk, "k1-1", body, 520)
             end.join_ok()
         }
