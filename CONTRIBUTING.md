@@ -51,7 +51,9 @@ BLOOD_NO_VERDICT_CACHE=1 BLOOD_JOBSERVER_SLOTS=12 ./dev verify extensions core o
 
 Before running the tools tests on their own, run `./dev setup ui` and `node ui/build.ts` to generate the bundle licence report.
 
-After a merge, [CD](.github/workflows/cd.yml) checks the commit on `main` and tests those exact builds end to end. Browser, update and release tests run separately. Four runners per platform share the remaining files using the last successful run’s timings. A new file gets an estimate from its size. Each runner checks the entire file list before it starts. Linux also exercises Docker, systemd, older processors and reverse proxies.
+After a merge, [CD](.github/workflows/cd.yml) checks the commit on `main` and tests those exact builds end to end. It divides the files into four shards using the last successful run’s timings and estimates new files by size. Each shard checks the full file list before it starts.
+
+Each Linux architecture runs the four shards, browser, update and release suites on seven runners. Two Macs run two shards each. A third runs the release, update and browser suites in separate steps. Linux also exercises Docker, systemd, older processors and reverse proxies.
 
 ## Working on the project
 
