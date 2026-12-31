@@ -539,6 +539,7 @@ test "a site can be paused without a call and health reports its allowance acros
     let probe = try_out(feed.with("{id: $id}"))
     assert probe.is("ok") && probe.text("said").contains("locally")
     assert get("/api/health").at(path).show("search_mode | hourly_used | daily_used") == "paused | 0 | 0"
+    assert plain_page().text().contains("<small>Paused</small>")
     assert times_asked("newznab") == 0
     let edited = put("/api/connections/$id", feed.encode())
     assert edited.is("settings/key/set")
@@ -546,6 +547,7 @@ test "a site can be paused without a call and health reports its allowance acros
     let usage = get("/api/health").at(path)
     assert usage.show("search_mode | hourly_limit | daily_used | daily_limit | provider_limited") == "feed | 2 | 2 | 4 | false"
     assert !usage.is_null("retry_at")
+    assert plain_page().text().contains("<small>New releases only</small>")
     let _ = settles("all responses", 1) { => "${times_asked("newznab")}" }
     let n = times_asked("newznab")
     Server.restart_gently()
