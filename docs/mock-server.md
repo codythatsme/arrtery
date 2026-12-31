@@ -159,7 +159,7 @@ Put it in `tests/e2e/<what>_tests.blood`. `./dev e2e -k dead` runs those with "d
 | [`server`](../tests/support/server.blood) | `Server.start`, `stop`, `kill`, `restart`, `die_when`, `inject`, `env`, `tail`, and `cli(["backup"], 0)` for a command beside it |
 | [`client`](../tests/support/client.blood) | `arrtery()`, `owner()`, `get`, `post`, `put`, `delete`, `refused(404, "GET", …)`, `another_browser`, `with_key`, `open_page` |
 | [`json`](../tests/support/json.blood) | `answer.text("titles/[title=Copperwing]/status")`, `num`, `is`, `all`, `rows("titles", "title \| year")` |
-| [`files`](../tests/support/files.blood) [`database`](../tests/support/database.blood) [`browser`](../tests/support/browser.blood) | `on_disk(films())`, `db_texts(sql"…")`, `play(["evening"])` |
+| [`files`](../tests/support/files.blood) [`database`](../tests/support/database.blood) [`browser`](../tests/support/browser.blood) | `on_disk(films())`, `db_texts(sql"…")`, `verify_scenarios(["evening"])` |
 | [`library`](../tests/support/library.blood) [`fetching`](../tests/support/fetching.blood) [`usenet`](../tests/support/usenet.blood) [`playback`](../tests/support/playback.blood) [`watchlists`](../tests/support/watchlists.blood) [`usenet_engine`](../tests/support/usenet_engine.blood) [`crashes`](../tests/support/crashes.blood) | Households to begin with, each with what is often asked there. In `crashes` the server is killed over and over |
 | [`offers`](../tests/support/offers.blood) [`numbering`](../tests/support/numbering.blood) [`text`](../tests/support/text.blood) [`contract`](../tests/support/contract.blood) | `offers_of(unit)`, `name_inside(path)`, `must_read(said, "about # GB*")`, `fits_example` |
 | [`fake_server`](../tests/support/fake_server.blood) [`mock_api`](../tests/support/mock_api.blood) | A server of the test's own that arrtery connects to, and the mock server without arrtery |
@@ -172,7 +172,7 @@ Each test is a process with its own mock server, server and folder. When one fai
 
 Some tests are for some occasions only, and say so with a `@tag`: `program` needs a downloader that somebody else can use as well, so it does not run with arrtery's own (`./dev e2e --own`); `app` needs the app and a browser; `release` what people download (`./dev release`); `week` half an hour (`./dev week`). What needs a Linux machine of its own is in [`tests/machine/`](../tests/machine/).
 
-`play(["first-half"])` has somebody with a browser do something: the scenarios are in [`ui/scenarios.mjs`](../ui/scenarios.mjs), and their pictures in `out/ui/browser-*.png`. The whole first run, from the welcome to an evening on the sofa, is `out/ui/browser-first-run-*.png`. When a play waits in vain, `browser-failed.png` shows what was on the screen.
+`verify_scenarios(["first-half"])` runs the browser scenarios in [`ui/scenarios.mjs`](../ui/scenarios.mjs). Their pictures go to `out/ui/browser-*.png`. The whole first run, from the welcome to an evening on the sofa, is in `out/ui/browser-first-run-*.png`. Failure screenshots use `browser-failed-<name>-<pid>.png` so parallel runs keep separate evidence. The `./dev run` test keeps its pictures in `out/e2e/dev-run/`.
 
 An extension's own tests, in Blood, start a mock server for themselves with [`server/trial/mock`](../server/trial/mock/mock.blood), and it can play the stage for the rules in [`server/trial`](../server/trial/stage.blood).
 

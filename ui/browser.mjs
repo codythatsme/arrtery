@@ -179,7 +179,9 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
   } catch (e) {
     // API keys can be shown once. Never include one in a diagnostic screenshot.
     if (!(await page.getByText('Save your key').count()))
-      await page.screenshot({ path: picture('failed'), mask: [page.locator('input')] }).catch(() => {})
+      await page
+        .screenshot({ path: picture(`failed-${name}-${process.pid}`), mask: [page.locator('input')] })
+        .catch(() => {})
     throw e
   } finally {
     await context.close()
