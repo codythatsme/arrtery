@@ -30,9 +30,7 @@ fn Site.of(folder: str, move listing: Listing, page: str) -> Site {
     for f in listing.files { files.insert(f.name.clone(), f.clone()) }
     Site {
         folder: folder.clone(), pages: listing.pages, files, page: page.clone()
-        // Rune writes its own styles, runs wasm, and draws from blobs. Nothing comes from anywhere else, and no other
-        // page may put arrtery in a frame.
-        policy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'$scripts; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        policy: "default-src 'self'; script-src 'self'$scripts; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     }
 }
 
@@ -58,14 +56,12 @@ fn Site.pick(site: Site, path: str, takes: str, has: str) -> Option<Pick> {
     .Some(Pick { status: 200, file: "$name$end", kind: kind_of(name), headers })
 }
 
-/// Browsers refuse to run a page's scripts and wasm under any other type.
 fn kind_of(name: str) -> str {
     let bits = name.split(".")
     match bits.try_pop() ?? "" {
         "html" => "text/html; charset=utf-8"
         "js" => "text/javascript; charset=utf-8"
         "css" => "text/css; charset=utf-8"
-        "wasm" => "application/wasm"
         "json" => "application/json"
         "webmanifest" => "application/manifest+json"
         "svg" => "image/svg+xml"

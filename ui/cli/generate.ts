@@ -371,7 +371,6 @@ const outputs: Record<string, z.ZodType> = {
         target: z.string(),
         processor: z.string(),
         blood: z.string(),
-        rune: z.string(),
       })
       .nullable(),
     runtime: s.Build,

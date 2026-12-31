@@ -1,37 +1,22 @@
 # Releasing
 
-For maintainers. A release is made by a tag and published by a person.
+A push to `main` runs [CD](../.github/workflows/cd.yml). The queue covers version selection through Docker publication. No tag push, release button, personal token or version commit is needed.
 
-1. Set the version, in one place: `VERSION` in [`server/arrtery/web.blood`](../server/arrtery/web.blood). Everything else reads it there. `contract/state.json` and the like name it too, and the tests say where.
-2. In [CHANGELOG.md](../CHANGELOG.md) give "Not released yet" its number and day.
-3. When the [database schema](#the-database) changed since the last release, or this is the first one: `./dev freeze`, which writes `server/store/released/<number>.sql`.
-4. Merge the release changes into `main`. Check that [CD](../.github/workflows/cd.yml) passed on Linux and macOS for that commit, including the end-to-end tests.
-5. Tag the tested commit with `git tag v0.2.0 <commit>` and push the tag with `git push origin v0.2.0`.
+1. [The planner](../tools/release.ts) starts at `VERSION` in [web.blood](../server/arrtery/web.blood). Each new commit gets the next patch after the highest stable release tag, or the source version if higher. To start a new minor or major series, raise the source version and its contract examples in the PR.
+2. CI stamps the release binaries in disposable build checkouts. CD tests the landed commit, including browser and update tests, and installs each archive on its target platform. Linux also tests the image, service, emulated processors, proxies and other distributions.
+3. Once every check passes, CD verifies each archive's version, commit, platform and checksum. It tags that commit, stages a draft and downloads the assets again before publishing it as latest. A matching `## X.Y.Z` section in [CHANGELOG.md](../CHANGELOG.md) supplies curated notes. Otherwise GitHub generates notes from merged pull requests.
+4. A fresh Linux runner compares the live installer with the repository copy, installs from the public latest release, starts the login service and checks the local setup page.
+5. [The image jobs](../.github/workflows/publish.yml) verify the published archives and run each image natively. The combined manifest is available as `ghcr.io/codythatsme/arrtery:X.Y.Z`, `:X.Y` and `:latest`. The package must be public for anonymous pulls. Its visibility is set once in GitHub Packages.
 
-[`release.yml`](../.github/workflows/release.yml) then builds the archives for macOS on Apple silicon, Linux on x86-64 and Linux on ARM, installs each on a machine of its kind, runs the image, the service, an emulated old processor and other distributions, and writes a **draft** of the release with checksums and notes. To see all of that without a tag, start it by hand.
+## Recovery
 
-6. Read the draft. Put what matters to people at its top, from the changelog.
-7. When releases are [signed](#signing), sign it.
-8. Publish it. From that moment `install.sh` and Settings find it, and [`publish.yml`](../.github/workflows/publish.yml) makes the image from the same archives and puts it where Docker finds it.
-
-A published release stays as it is: somebody may be downloading it. What is wrong with it is mended in the next one.
-
-## The first one
-
-- The repository has to be public, or the install command and Settings cannot reach its releases.
-- After `publish.yml` ran for the first time, make the package public too: on GitHub, in the settings of the package `arrtery`. New packages are private, and `docker compose pull` cannot reach those.
-- Decide about [signing](#signing) before it. A version only looks for signatures when it was built with the key.
-- Remove the first-release notices from the [README](../README.md), [install guide](install.md) and [website](../www/builder/content.blood).
+Re-run failed jobs on the same commit for a transient error. If artifacts have expired, re-run all jobs. A tag reserved for this commit keeps its version. A draft can resume missing uploads. A published release is read back without editing it. Rerunning a superseded commit cannot move latest backwards. If a published build needs a fix, merge the fix to issue the next patch.
 
 ## The database
 
-Its schema has a number: 1, and one more for each step in `STEPS` in [`upgrade.blood`](../server/store/upgrade.blood). When a newer version starts, it does the steps that the database lacks.
+A new install creates schema 1 directly. [The snapshot](../server/store/released/1.sql) contains a fictional household and establishes the baseline for update tests.
 
-**After a release, whoever changes the schema** changes it in [`schema.blood`](../server/store/schema.blood) and adds a step to `STEPS` that makes the same of a database from before. One step per release is enough: until the release that has it, it can be changed. A step that a release has never changes any more.
-
-`./dev freeze` fills a database with a small household and writes it down as SQL. The tests upgrade each of those files to the schema of today, compare the result with a new database, and look whether anything was lost. `./dev check` refuses a file that is not as it was at the tag it came with, and `release.yml` refuses a tag without the file of its version.
-
-Updating itself is tested with an invented next release, which [`tools/next_release.ts`](../tools/next_release.ts) builds: `./dev e2e -k updates_installed`.
+For a schema change, update [schema.blood](../server/store/schema.blood), add the SQL step in [upgrade.blood](../server/store/upgrade.blood), run `./dev freeze` and commit the new numbered snapshot with the change. CI requires the current snapshot and compares released ones with their original tags. Tests open each snapshot, apply the steps and compare the result with a fresh database. [The update fixture](../tools/next_release.ts) exercises a future schema change and interrupted updates.
 
 ## What the archives are
 
@@ -58,7 +43,7 @@ openssl genpkey -algorithm ed25519 -aes-256-cbc -out arrtery-release.key     # a
 node tools/signature.ts public arrtery-release.key                                # goes into RELEASE_KEY
 ```
 
-Keep the file and its password in two places, and neither here nor in the secrets of GitHub. Then for each draft, before it is published:
+Keep the key and password offline. With a public key configured, CD stops at the draft until the checksums have a valid signature. Compare them with the values printed by the release job before signing. For example, for v0.2.0 use the following commands.
 
 ```sh
 gh release download v0.2.0 --pattern SHA256SUMS
@@ -66,6 +51,4 @@ node tools/signature.ts sign arrtery-release.key SHA256SUMS
 gh release upload v0.2.0 SHA256SUMS.sig
 ```
 
-Before you sign, look whether the checksums are those that `release.yml` printed in the step "Write the draft". `publish.yml` checks the signature too, and makes no image without it.
-
-From then on every installed version refuses an update that is not signed with this key. **When the key is lost, nobody can update from Settings any more**, only with the install command, which looks at checksums and not at the signature.
+Re-run the failed release job after uploading the signature. Both the release and Docker jobs verify it. Installed versions built with this public key refuse unsigned updates. Losing the private key prevents updates from Settings. The shell installer verifies checksums only.

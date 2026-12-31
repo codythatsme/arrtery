@@ -8,9 +8,9 @@
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o Acquire::Retries=3 update -q
-apt-get -o Acquire::Retries=3 install -qy --no-install-recommends ca-certificates curl clang-16 git libc6-dev libcurl4-openssl-dev
+apt-get -o Acquire::Retries=3 install -qy --no-install-recommends ca-certificates curl clang-22 git libc6-dev libcurl4-openssl-dev
 # Debian 12 calls it only by its number.
-ln -sf "$(command -v clang-16)" /usr/local/bin/clang
+ln -sf "$(command -v clang-22)" /usr/local/bin/clang
 cd /src
 # The folder belongs to whoever is outside.
 git config --global --add safe.directory /src
