@@ -2993,6 +2993,32 @@ Common options
   --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
 ```
 
+## start
+
+```text
+arrtery start [options]
+
+Start arrtery in the background and at login
+Access    Local operating-system user
+Effect    Registers a systemd user service or macOS LaunchAgent that listens on
+          localhost.
+
+  --home DIR                Data directory. Defaults to ARRTERY_HOME or
+                            ~/.arrtery.
+  --port N                  Listen port. Defaults to ARRTERY_PORT or 4747. ·
+                            1–65535
+  --only-look               Lock dry run on from startup
+Run without sudo. Use service status to inspect it and service remove to stop it
+  and disable login startup.
+
+Example   arrtery start
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
 ## serve
 
 ```text

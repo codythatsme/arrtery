@@ -1,5 +1,4 @@
-/// Having the machine start arrtery by itself: a unit for systemd on Linux, an agent for launchd on a Mac. Everything it
-/// would write and do is worked out first and shown; only then does anything happen.
+/// Login startup uses a systemd user unit or a LaunchAgent. The system-wide Linux service runs at boot.
 ///
 /// With `--root FOLDER` the files go below that folder, as if it were the whole disk, and nothing is started. That is for
 /// people who make packages, and for the tests.
@@ -15,7 +14,7 @@ pub struct ServiceFlags {
     root: Option<str>
 }
 
-@derive(Copy, Eq, Show) enum ServiceManager { Systemd, Launchd }
+@derive(Copy, Eq, Show) enum ServiceManager { Systemd, UserSystemd, Launchd }
 
 /// What there is to do, in order. `commands` that `may_fail` do so when there was nothing to undo.
 @derive(std.Json, Eq, Show) struct ServiceAction { argv: Vec<str>, may_fail: bool = false }
@@ -23,7 +22,7 @@ pub struct ServiceFlags {
 
 /// Whom and what it is for.
 /// `address` and `media` are empty when nobody said anything about them.
-@derive(std.Json, Eq, Show) struct ServiceUser { program: str, home: str, port: u16, name: str, id: u64, own_home: str, address: str = "", media: str = "", dry_run: bool = false }
+@derive(std.Json, Eq, Show) struct ServiceUser { program: str, home: str, port: u16, name: str, id: u64, own_home: str, config: str = "", address: str = "", media: str = "", dry_run: bool = false }
 /// What it is started with.
 fn ServiceUser.words(w: ServiceUser) -> Vec<str> {
     let out: Vec<str> = ["--home", w.home.clone(), "--port", "${w.port}"]
@@ -37,19 +36,47 @@ fn ServiceUser.words(w: ServiceUser) -> Vec<str> {
 const UNIT: str = "/etc/systemd/system/arrtery.service"
 fn agent_file(w: ServiceUser) -> str { "${w.own_home}/Library/LaunchAgents/arrtery.plist" }
 fn agent_log(w: ServiceUser) -> str { "${w.own_home}/Library/Logs/arrtery.log" }
-fn file_of(m: ServiceManager, w: ServiceUser) -> str { if m == .Systemd { UNIT } else { agent_file(w) } }
+fn file_of(m: ServiceManager, w: ServiceUser) -> str {
+    match m {
+        .Systemd => UNIT
+        .UserSystemd => "${w.config}/systemd/user/arrtery.service"
+        .Launchd => agent_file(w)
+    }
+}
+
+/// Reconfiguring an agent requires unloading it first. A normal start must leave a live agent running.
+@derive(Copy, Eq) enum AgentAction { Replace, Load, Start }
+fn agent_commands(w: ServiceUser, action: AgentAction) -> Vec<ServiceAction> {
+    let to = "gui/${w.id}"
+    let commands: Vec<ServiceAction> = []
+    if action == .Replace { commands.push(ServiceAction { argv: ["launchctl", "bootout", "$to/arrtery"], may_fail: true }) }
+    commands.push(ServiceAction { argv: ["launchctl", "enable", "$to/arrtery"] })
+    commands.push(if action == .Start {
+        ServiceAction { argv: ["launchctl", "kickstart", "$to/arrtery"] }
+    } else {
+        ServiceAction { argv: ["launchctl", "bootstrap", to, agent_file(w)] }
+    })
+    commands
+}
 
 fn plan_install(m: ServiceManager, w: ServiceUser) -> ServicePlan {
     match m {
+        .UserSystemd => ServicePlan {
+            file: file_of(m, w), text: login_unit(w), folders: ["${w.config}/systemd/user"]
+            commands: [
+                ServiceAction { argv: ["systemctl", "--user", "daemon-reload"] }
+                ServiceAction { argv: ["systemctl", "--user", "enable", "--now", "arrtery.service"] }
+            ]
+            after: []
+        }
         .Systemd => ServicePlan {
             file: UNIT, text: unit_text(w), folders: [], commands: [ServiceAction { argv: ["systemctl", "daemon-reload"] }, ServiceAction { argv: ["systemctl", "enable", "arrtery.service"] }, ServiceAction { argv: ["systemctl", "restart", "arrtery.service"] }]
             after: ["Logs: journalctl -u arrtery -f", "Stop: sudo systemctl stop arrtery", "Uninstall: sudo ${quoted(w.program)} service remove"]
         }
         .Launchd => {
-            let to = "gui/${w.id}"
             ServicePlan {
                 file: agent_file(w), text: agent_text(w), folders: ["${w.own_home}/Library/LaunchAgents", "${w.own_home}/Library/Logs"]
-                commands: [ServiceAction { argv: ["launchctl", "bootout", "$to/arrtery"], may_fail: true }, ServiceAction { argv: ["launchctl", "enable", "$to/arrtery"] }, ServiceAction { argv: ["launchctl", "bootstrap", to.clone(), agent_file(w)] }]
+                commands: agent_commands(w, .Replace)
                 after: [
                     "Runs while you are signed in. For an unattended Mac, turn on automatic login in System Settings, Users & Groups."
                     "If macOS asks whether arrtery may access a disk or folder, allow it."
@@ -61,6 +88,7 @@ fn plan_install(m: ServiceManager, w: ServiceUser) -> ServicePlan {
 }
 fn plan_remove(m: ServiceManager, w: ServiceUser) -> ServicePlan {
     match m {
+        .UserSystemd => ServicePlan { file: file_of(m, w), text: "", folders: [], commands: [ServiceAction { argv: ["systemctl", "--user", "disable", "--now", "arrtery.service"] }], after: [] }
         .Systemd => ServicePlan { file: UNIT, text: "", folders: [], commands: [ServiceAction { argv: ["systemctl", "disable", "--now", "arrtery.service"], may_fail: true }], after: [] }
         .Launchd => ServicePlan { file: agent_file(w), text: "", folders: [], commands: [ServiceAction { argv: ["launchctl", "bootout", "gui/${w.id}/arrtery"], may_fail: true }], after: [] }
     }
@@ -71,13 +99,33 @@ fn plan_remove(m: ServiceManager, w: ServiceUser) -> ServicePlan {
 /// systemd reads `%` as the beginning of something of its own, and `$` as a variable.
 fn unit_word(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%").replace("$$", "$$$$")}\"" }
 
-fn unit_text(w: ServiceUser) -> str {
-    let low = w.port < 1_024
-    let caps = if low { "CAP_NET_BIND_SERVICE" } else { "" }
+fn unit_command(w: ServiceUser) -> str {
     let command: Vec<str> = [unit_word(w.program), "serve"]
     // The names of the options as they are, and what somebody said in quotes.
     let said = w.words()
     for i in 0..said.len() { command.push(if i % 2 == 0 || said[i] == "${w.port}" { said[i].clone() } else { unit_word(said[i]) }) }
+    std.text.join(command, " ")
+}
+
+fn login_unit(w: ServiceUser) -> str {
+    "[Unit]
+Description=arrtery
+
+[Service]
+Type=exec
+ExecStart=${unit_command(w)}
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+"
+}
+
+fn unit_text(w: ServiceUser) -> str {
+    let low = w.port < 1_024
+    let caps = if low { "CAP_NET_BIND_SERVICE" } else { "" }
     "# Written by `arrtery service install`, which writes it anew. `arrtery service remove` takes it away.
 # To change something, use: systemctl edit arrtery
 [Unit]
@@ -91,7 +139,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 User=${w.name.replace("%", "%%")}
-ExecStart=${std.text.join(command, " ")}
+ExecStart=${unit_command(w)}
 Restart=always
 RestartSec=5
 # It finishes what it is at within a few seconds. What is lost by killing it: nothing.
@@ -134,7 +182,7 @@ fn agent_text(w: ServiceUser) -> str {
     let log = xml(agent_log(w))
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<!-- Written by `arrtery service install`, which writes it anew. `arrtery service remove` takes it away. -->
+<!-- Managed by arrtery. Use arrtery service remove to disable startup. -->
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
@@ -187,7 +235,23 @@ fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> Serv
     if address != "" && read_address(address) is .None { fail StartupError { said: "$address is not a valid listen address. Example: 192.0.2.10" } }
     let media = f.media.clone() ?? ""
     if !one_line(media) { fail StartupError { said: "A folder name contains a line break." } }
-    ServiceUser { program: lasting_name(who.home), home, port: f.port, name: who.name.clone(), id: who.id, own_home: who.home.clone(), address, media, dry_run: f.only_look }
+    ServiceUser { program: lasting_name(who.home), home, port: f.port, name: who.name.clone(), id: who.id, own_home: who.home.clone(), config: config_folder(who, env), address, media, dry_run: f.only_look }
+}
+
+fn config_folder(who: native.Person, env: std.sys.EnvMap) -> str {
+    let dir = env.get("XDG_CONFIG_HOME") ?? ""
+    if dir.starts_with("/") { dir } else { "${who.home}/.config" }
+}
+
+/// Both preview and execution must select the same service file.
+fn managed_service(f: ServiceFlags, env: std.sys.EnvMap) -> (ServiceManager, ServiceUser) needs { native.C, std.sys.Fs } fails { StartupError } {
+    let me = whoever_asks(env)?
+    let w = ServiceUser { program: "", home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone(), config: config_folder(me, env) }
+    let m = service_manager()
+    if m == .Systemd && me.id != 0 && f.root.is_none() && (std.sys.Fs.exists(file_of(.UserSystemd, w)) ?? false) {
+        return (.UserSystemd, w)
+    }
+    (m, w)
 }
 /// install.sh puts each version in a folder of its own, and leads one name to the newest.
 fn lasting_name(own_home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
@@ -228,9 +292,8 @@ fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.H
     0
 }
 fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
-    let m = service_manager()
-    let me = whoever_asks(env)?
-    let w = ServiceUser { program: myself(), home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() }
+    let (m, who) = managed_service(f, env)?
+    let w = ServiceUser { program: myself(), ..who }
     let p = plan_remove(m, w)
     let file = "${f.root ?? ""}${p.file}"
     if !(std.sys.Fs.exists(file) ?? false) { say("Not installed: $file not found"); return 0 }
@@ -238,7 +301,10 @@ fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Ho
     if f.root is .None { may_do(m, w, "remove")? }
     if f.root is .None { do_all(p)? }
     std.sys.Fs.remove(file) catch { std.sys.IoError { kind, .. } => fail StartupError { said: "$file cannot be deleted: $kind." } }
-    if m == .Systemd && f.root is .None { do_all(ServicePlan { file, text: "", folders: [], commands: [ServiceAction { argv: ["systemctl", "daemon-reload"] }], after: [] })? }
+    if m != .Launchd && f.root is .None {
+        let reload: Vec<str> = if m == .UserSystemd { ["systemctl", "--user", "daemon-reload"] } else { ["systemctl", "daemon-reload"] }
+        do_all(ServicePlan { file, text: "", folders: [], commands: [ServiceAction { argv: reload }], after: [] })?
+    }
     say("Service removed. The data folder and your library were kept.")
     0
 }
@@ -247,20 +313,22 @@ fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Ho
 struct ServiceState { file: str, installed: bool, running: Option<bool> = .None }
 
 fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> ServiceState needs { std.sys.Host, native.C } fails { StartupError } {
-    let m = service_manager()
-    let me = whoever_asks(env)?
-    let w = ServiceUser { program: "", home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() }
+    let (m, w) = managed_service(f, env)?
     let file = "${f.root ?? ""}${file_of(m, w)}"
     if !(std.sys.Fs.exists(file) ?? false) {
-        say("Not installed. Install: ${if m == .Systemd { "sudo " } else { "" }}${quoted(myself())} service install")
+        say("Not installed. Run arrtery start to start now and at login.")
         return ServiceState { file, installed:false }
     }
     say("Installed: $file")
     if f.root is .Some(_) { return ServiceState { file, installed:true } }
-    let argv: Vec<str> = if m == .Systemd { ["systemctl", "is-active", "arrtery.service"] } else { ["launchctl", "print", "gui/${w.id}/arrtery"] }
+    let argv: Vec<str> = match m {
+        .Systemd => ["systemctl", "is-active", "arrtery.service"]
+        .UserSystemd => ["systemctl", "--user", "is-active", "arrtery.service"]
+        .Launchd => ["launchctl", "print", "gui/${w.id}/arrtery"]
+    }
     let (code, out) = run_quietly(argv, 60_000)
-    let runs = code == 0 && (m == .Systemd || out.contains("state = running"))
-    say(if runs { "Running" } else { "Not running. Logs: ${if m == .Systemd { "journalctl -u arrtery -n 50" } else { "tail -n 50 ${quoted(agent_log(w))}" }}" })
+    let runs = code == 0 && (m != .Launchd || out.contains("state = running"))
+    say(if runs { "Running" } else { "Not running. Logs: ${service_logs(m, w)}" })
     ServiceState { file, installed:true, running:.Some(runs) }
 }
 
@@ -296,4 +364,65 @@ fn run_quietly(argv: Vec<str>, wait_ms: u64) -> (i32, str) needs { std.sys.Proce
     c.timeout_ns = wait_ms * 1_000_000
     let o = std.sys.Process.run_status(c) catch { std.sys.IoError { kind, .. } => return (127, "$kind") }
     (match o.status { .Code { code } => code.to_i32(), _ => 1 }, "${o.stdout}${o.stderr}")
+}
+
+fn service_logs(m: ServiceManager, w: ServiceUser) -> str {
+    match m {
+        .Systemd => "journalctl -u arrtery -n 50"
+        .UserSystemd => "journalctl --user -u arrtery -n 50"
+        .Launchd => "tail -n 50 ${quoted(agent_log(w))}"
+    }
+}
+
+@derive(std.Json) struct LoginServer { file: str, url: str }
+
+/// Unlike an explicit service install, start never replaces a configuration or restarts a running server.
+fn start_at_login(f: ServiceFlags, s: Settings, env: std.sys.EnvMap) -> LoginServer needs { std.sys.Host, native.C } fails { StartupError } {
+    let m: ServiceManager = if service_manager() == .Launchd { .Launchd } else { .UserSystemd }
+    let w = service_user(m, f, env)?
+    let p = plan_install(m, w)
+    if m == .UserSystemd && (std.sys.Fs.exists(UNIT) ?? false) {
+        fail StartupError { said: "A system service is installed. Use sudo systemctl start arrtery." }
+    }
+    let exists = std.sys.Fs.exists(p.file) ?? false
+    if exists && (std.sys.Fs.read_text(p.file) ?? "") != p.text {
+        fail StartupError { said: "${p.file} has different settings. Check arrtery service status or run arrtery service remove before changing them." }
+    }
+    if is_held(w.home) {
+        if !exists { fail StartupError { said: "Stop the server using ${w.home} before running arrtery start." } }
+    } else {
+        let probe = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: w.port }, std.sys.ListenOptions {}) catch { e =>
+            fail StartupError { said: "Cannot listen on localhost:${w.port} (${e.kind}). Check the port or use arrtery start --port PORT." }
+        }
+        std.sys.Net.close_quiet(move probe)
+    }
+    if m == .UserSystemd {
+        let (code, _) = run_quietly(["systemctl", "--user", "show", "--property=Version", "--value"], 5_000)
+        if code != 0 { fail StartupError { said: "No systemd user session. Sign in or run arrtery serve --address 127.0.0.1 in the foreground." } }
+    } else {
+        let (code, _) = run_quietly(["launchctl", "print", "gui/${w.id}/arrtery"], 5_000)
+        if code == 0 && !exists { fail StartupError { said: "Another arrtery LaunchAgent is already loaded." } }
+        p.commands = agent_commands(w, if code == 0 { .Start } else { .Load })
+    }
+    if !exists {
+        try {
+            for d in p.folders { std.sys.Fs.make_dir_all(d)? }
+            let fd = std.sys.Fs.open(p.file, .CreateNew)?
+            defer std.sys.Fs.close_quiet(move fd)
+            errdefer std.sys.Fs.remove(p.file) ?? ()
+            std.sys.Fs.write_all(fd, std.bytes.of_str(p.text))?
+        } catch { std.sys.IoError { kind, .. } => fail StartupError { said: "Cannot register ${p.file}: $kind." } }
+    }
+    do_all(p)?
+    let began = std.sys.Clock.now()
+    provide { native.Curl(s.reach, "") } {
+        while std.sys.Clock.now() - began < 15_000_000_000 {
+            if is_held(w.home) && running_at(s) is .Some(url) {
+                say("Open $url\narrtery runs in the background and starts when you sign in.")
+                return LoginServer { file: p.file.clone(), url }
+            }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+    fail StartupError { said: "arrtery did not respond at ${asked_at(s)}. Check ${service_logs(m, w)}." }
 }

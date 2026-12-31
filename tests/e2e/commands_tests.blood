@@ -34,7 +34,7 @@ test "it says which one it is, and what it was made from only to its owner" { pr
 test "help names every command" { provide { TestEnv.Set } {
     make_folder("arrtery-e2e-")
     let said = cli(["--help"], 0)
-    for word in ["version", "check", "backup", "restore", "owner", "service", "serve"] { assert said.contains(word) }
+    for word in ["version", "check", "backup", "restore", "owner", "service", "start", "serve"] { assert said.contains(word) }
     assert cli([], 0) == said
     assert cli(["serve", "--help"], 0).contains("--port")
     assert cli(["bakcup"], 2).contains("Unknown command")
@@ -457,6 +457,22 @@ test "the service keeps Dry run whether set by option or environment" { provide 
             assert read_text(file).contains("Wants=network-online.target")
         }
     }
+} }
+
+test "start refuses an occupied port or a different login service before registering anything" { provide { TestEnv.Set } {
+    make_folder("arrtery-e2e-")
+    let dir = "${folder()}/user"
+    let unit = if exists("/System/Library/CoreServices") { "$dir/Library/LaunchAgents/arrtery.plist" } else { "$dir/.config/systemd/user/arrtery.service" }
+    Server.env("HOME", dir)
+    Server.env("XDG_CONFIG_HOME", "$dir/.config")
+    let socket = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: Server.port() }, std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move socket)
+    assert cli(["start"], 1).contains("Cannot listen on localhost")
+    assert !exists(unit)
+    mkdir(folder_of(unit))
+    write_text(unit, "custom service")
+    assert cli(["start"], 1).contains("different settings")
+    assert read_text(unit) == "custom service"
 } }
 
 test "a service is shown first and then written" { provide { TestEnv.Set } {
