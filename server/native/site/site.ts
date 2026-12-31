@@ -268,8 +268,9 @@ await open(
   'mute',
   net.createServer((s) => s.on('error', () => {})),
 )
-const shut = net.createServer()
-await open('shut', shut)
-shut.close()
+// Keep a client port reserved without a listener for refused-connection tests.
+const shut = net.connect(ports.mute, '127.0.0.1')
+await once(shut, 'connect')
+ports.shut = shut.localPort!
 console.log(JSON.stringify({ ...ports, trust, print: fingerprint }))
 process.stdin.resume().on('end', () => process.exit(0))

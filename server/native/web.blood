@@ -51,22 +51,25 @@ pub fn send_some(fd: i32, bytes: [u8]) -> u64 needs { C, std.sys.Clock } fails {
 pub fn send_tracked(reach: Reach, trust: str, ask: arrtery.WebRequest, mut sent: bool) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     // Only the terminal asks for this guarantee. The general Web layer uses
     // changes for dry-run policy and defaults it to true, even for reads.
-    transfer(reach, trust, ask, ask.changes, mut sent)?
+    transfer(reach, trust, ask, true, mut sent)?
 }
 
-priv fn transfer(reach: Reach, trust: str, ask: arrtery.WebRequest, fresh: bool, mut sent: bool) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
-    let call = begin_web(reach,trust,ask,3_600_000,fresh)?
+priv fn transfer(reach: Reach, trust: str, ask: arrtery.WebRequest, tracked: bool, mut sent: bool) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+    sent = false
+    let call = begin_web(reach,trust,ask,3_600_000,tracked)?
     defer C.web_free(call)
     let pause: u64 = 1
-    while C.web_step(call).to_i64() == NOT_YET {
+    loop {
+        let step = C.web_step(call).to_i64()
+        if tracked { sent = C.web_sent(call) != 0 }
+        if step != NOT_YET { break }
         if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
         wait_for_web(call, mut pause, LONGEST_WAIT)?
     }
-    sent = C.web_sent(call) != 0
     web_result(call,ask)?
 }
 
-priv fn begin_web(reach: Reach, trust: str, ask: arrtery.WebRequest, limit: u64, fresh: bool = false) -> u64 needs { C } fails { arrtery.Problem } {
+priv fn begin_web(reach: Reach, trust: str, ask: arrtery.WebRequest, limit: u64, tracked: bool = false) -> u64 needs { C } fails { arrtery.Problem } {
     if !plain_method(ask.method) { fail unusable("Invalid request method") }
     let lines = ""
     for h in ask.headers {
@@ -86,7 +89,8 @@ priv fn begin_web(reach: Reach, trust: str, ask: arrtery.WebRequest, limit: u64,
         let file = std.ffi.CStr.from_str(trust) catch { _ => fail unusable("Not a certificate file") }
         let key = std.ffi.CStr.from_str(pin) catch { _ => fail unusable("Not a fingerprint") }
         let wait = std.num.clamp(ask.wait_ms, 1, limit).to_i64()
-        C.web_begin(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, ask_who, if ask.redirects { 1 } else { 0 }, if fresh { 1 } else { 0 })
+        C.web_begin(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, ask_who,
+            if ask.redirects { 1 } else { 0 }, if tracked { 1 } else { 0 }, if tracked && ask.changes { 1 } else { 0 })
     }
     if call == 0 { fail arrtery.Problem { cause: .Unclear, said: "Out of memory" } }
     call

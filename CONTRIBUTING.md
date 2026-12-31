@@ -24,11 +24,15 @@ You need macOS 15 or newer on Apple silicon, or Linux, with Node 22.18 or newer,
 ```sh
 ./dev setup      # fetches the compilers, by version and checksum, and says what else is missing
 ./dev run        # everything on http://localhost:4747, with a mock server around it. Nothing real is ever contacted
-./dev verify     # all tests. CI runs exactly this
+./dev verify     # run the checks and end-to-end tests together
 ./dev build      # what people download, in out/
 ```
 
 `./dev help` lists all commands.
+
+Pull requests run the checks, builds, unit tests and crash tests on Linux x86-64, Linux ARM64 and Apple silicon. To reproduce a job after setup, run `./dev verify` with its name (`checks`, `build`, `program`, `core`, `extensions` or `other`). On macOS the two jobs run `./dev verify extensions build` and `./dev verify core other program checks`. Use OpenSSL 3 from Homebrew for the signing tests. The website has its own `./dev www ci` check.
+
+After a merge, [CD](.github/workflows/cd.yml) checks the commit on `main` and tests those exact builds end to end. Browser, update and release tests run separately. Four runners per platform share the remaining files using the last successful run’s timings. A new file gets an estimate from its size. Each runner checks the entire file list before it starts. Linux also exercises Docker, systemd, older processors and reverse proxies.
 
 ## Working on the project
 

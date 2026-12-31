@@ -11,9 +11,10 @@ usage() {
 ./dev run [--fresh]        everything on http://localhost:4747, until Ctrl-C
 ./dev look [--fresh]       only the app, with example data, on http://localhost:4749. --fresh begins with setup
 ./dev www                  build the beta website in www/dist/
+./dev www ci               check types, build the site and rehearse an Alchemy release offline
 ./dev www check            build the site, test it in Chromium and rehearse an Alchemy release offline
 ./dev www serve            serve the website locally on http://localhost:4750
-./dev verify               all of the above. CI runs exactly this
+./dev verify               all of the above. CI and CD divide it between runners
 ./dev mock [path] [k=v]   talk to the mock server that ./dev run started. See docs/mock-server.md
 ./dev build                what people download, for this kind of machine: a folder and an archive of it in out/
 ./dev program              only the program of that, without the app: what a release builds on an old Linux
@@ -105,7 +106,10 @@ tell() {
   else
     failed=1
     line FAIL "$name" "$took" "$logs/$name.log"
-    tail -n "${ARRTERY_TAIL:-40}" "$logs/$name.log" | sed 's/^/      | /'
+    # Show all failures in a summarized report. Limit unstructured build logs.
+    local lines=40
+    [ -n "$said" ] && lines=+1
+    tail -n "${ARRTERY_TAIL:-$lines}" "$logs/$name.log" | sed 's/^/      | /'
   fi
 }
 
@@ -175,16 +179,19 @@ test_parts() {
     local seeds=(--skip-tag sweep)
     if [ -n "${filter[*]-}" ]; then seeds=(); fi
     part blood-test "${slot[@]}" "${tests_of[@]}" .dev/blood-unit server tools ${seeds[@]+"${seeds[@]}"} ${filter[@]+"${filter[@]}"}
-    # It has no names to pick from, so it runs when nothing was picked.
-    [ -z "${filter[*]-}" ] && part kill-test node server/native/kill/kill.ts
-    [ -z "${filter[*]-}" ] && part kill-ledger node server/native/kill/kill.ts store.kill.main
-    [ -z "${filter[*]-}" ] && part kill-filing node server/app/kill/kill.ts
+    [ -z "${filter[*]-}" ] && crash_parts
   fi
   if [ -n "$ui" ]; then
     part ui-test in_ui node ../tools/slot.ts node ../tools/unit.ts --ui ${filter[@]+"${filter[@]}"}
   fi
   [ -n "$tools" ] && part tools-test "${tests_of[@]}" .dev/blood-tools tests/tools ${filter[@]+"${filter[@]}"}
   [ -n "$mock" ] && part mock-test "${tests_of[@]}" .dev/blood-mock tests/mock ${filter[@]+"${filter[@]}"}
+}
+
+crash_parts() {
+  part kill-test node server/native/kill/kill.ts
+  part kill-ledger node server/native/kill/kill.ts store.kill.main
+  part kill-filing node server/app/kill/kill.ts
 }
 
 # What the tests and ./dev run use. It listens to this machine only and lives in the mock server.
@@ -241,6 +248,12 @@ e2e_part() {
   done <<<"$plan"
   part e2e-one "${tests_of[@]}" .dev/blood-e2e "${one[@]}" "${app[@]}"
   part e2e-two "${tests_of[@]}" .dev/blood-e2e-two "${two[@]}" "${app[@]}"
+}
+e2e_shard() {
+  local plan file files=()
+  plan=$(node tools/e2e.ts --shard "$1") || { failed=1; return; }
+  while IFS= read -r file; do files+=("$file"); done <<<"$plan"
+  part "$1" "${tests_of[@]}" ".dev/blood-$1" "${files[@]}" --skip-tag release --skip-tag week --skip-tag freeze
 }
 updates_part() {
   wait_for build-next
@@ -306,6 +319,80 @@ machine_parts() {
 make_pictures() { build_ui && play_pictures; }
 play_pictures() { node ui/browser.mjs; }
 
+# The core and extensions take the longest. New packages automatically join the other unit tests.
+unit_part() {
+  local target targets=()
+  case $1 in
+    core | extensions) targets=("server/$1") ;;
+    other)
+      targets=(tools)
+      for target in server/*; do
+        case $target in server/core | server/extensions) continue ;; esac
+        targets+=("$target")
+      done ;;
+  esac
+  part "unit-$1" "${slot[@]}" "${tests_of[@]}" ".dev/blood-$1" "${targets[@]}" --skip-tag sweep
+}
+
+# CI checks each pull request. CD uses the same builds to exercise the whole system on main.
+verify_part() {
+  case $1 in
+    checks) check_parts; test_parts mock; test_parts ui; crash_parts ;;
+    core | extensions | other) unit_part "$1" ;;
+    program) part build-release build_release ;;
+    build)
+      rm -rf out/arrtery out/web
+      part build-server build_server; part build-ui build_ui
+      wait_for build-ui
+      test_parts tools
+      wait_for build-server
+      if [ -x out/arrtery ]; then part cli-examples node ui/cli/exercise.ts out/arrtery; fi ;;
+    browser | updates | release | e2e-*)
+      if [ ! -x out/arrtery ] || [ ! -f out/web/index.html ]; then
+        echo "Missing the server or app from ./dev verify build"; exit 1
+      fi
+      case $1 in
+        browser) part ui-played play_pictures; part www check_www ;;
+        updates)
+          if [ ! -x out/arrtery-next ]; then echo "Missing the update fixture"; exit 1; fi
+          next_ready=1
+          own_part "$own_verified"
+          updates_part ;;
+        release) release_part ;;
+        e2e-*) e2e_shard "$1" ;;
+      esac ;;
+    *) echo "Unknown part of ./dev verify: $1"; exit 2 ;;
+  esac
+}
+
+verify_all() {
+  part setup node tools/fetch.ts; finish
+  rm -rf out/arrtery out/arrtery-next out/arrtery-release out/web
+  export ARRTERY_RELEASE=$PWD/out/arrtery-release ARRTERY_PACKED=$PWD/out
+  # Everything begins as soon as what it needs is built, and goes on after a failure: one run should say all that is wrong.
+  # What computes and what mostly waits take turns, so that a machine with two processors is neither idle nor swamped.
+  if [ "$failed" = 0 ]; then
+    part build-server build_server; part build-ui build_ui; part build-next build_next
+    part www check_www
+    check_parts; test_parts mock
+    wait_for build-server build-ui
+    if [ -x out/arrtery ]; then part cli-examples node ui/cli/exercise.ts out/arrtery; fi
+    test_parts tools
+    part build-release build_release
+  fi
+  if [ -x out/arrtery ]; then e2e_part; own_part "$own_verified"; else skip e2e "the server did not build"; fi
+  test_parts blood
+  part ui-played play_pictures
+  test_parts ui
+  if [ -x out/arrtery ] && [ -f "$updates" ]; then updates_part; fi
+  wait_for build-release
+  if [ -x out/arrtery-release ]; then
+    part pack pack; wait_for pack
+    release_part
+  else skip pack "something it needs did not build"; fi
+  finish
+}
+
 # --- The commands -------------------------------------------------------------------------------------------------
 
 # All of it in one piece, so that somebody may change this file while it runs.
@@ -357,33 +444,12 @@ case $command in
     exec node ui/serve.ts --port "${ARRTERY_LOOK_PORT:-4749}" "$@" ;;
   verify)
     export ARRTERY_STRICT=1
-    # Somebody else's build must not be tested in place of ours.
     unset ARRTERY_BIN
-    part setup node tools/fetch.ts; finish
-    rm -rf out/arrtery out/arrtery-next out/arrtery-release out/web
-    export ARRTERY_RELEASE=$PWD/out/arrtery-release ARRTERY_PACKED=$PWD/out
-    # Everything begins as soon as what it needs is built, and goes on after a failure: one run should say all that is wrong.
-    # What computes and what mostly waits take turns, so that a machine with two processors is neither idle nor swamped.
-    if [ "$failed" = 0 ]; then
-      part build-server build_server; part build-ui build_ui; part build-next build_next
-      part www check_www
-      check_parts; test_parts mock
-      wait_for build-server build-ui
-      if [ -x out/arrtery ]; then part cli-examples node ui/cli/exercise.ts out/arrtery; fi
-      test_parts tools
-      part build-release build_release
-    fi
-    if [ -x out/arrtery ]; then e2e_part; own_part "$own_verified"; else skip e2e "the server did not build"; fi
-    test_parts blood
-    part ui-played play_pictures
-    test_parts ui
-    if [ -x out/arrtery ] && [ -f "$updates" ]; then updates_part; fi
-    wait_for build-release
-    if [ -x out/arrtery-release ]; then
-      part pack pack; wait_for pack
-      release_part
-    else skip pack "something it needs did not build"; fi
-    finish ;;
+    if [ "$#" = 0 ]; then verify_all
+    else
+      for suite in "$@"; do verify_part "$suite"; done
+      finish; found_any "$@"
+    fi ;;
   *) echo "there is no ./dev $command"; echo; usage; exit 2 ;;
 esac
 

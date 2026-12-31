@@ -30,6 +30,7 @@ const args = a.ui
       ...fs.globSync('app/tests/*.test.ts').sort(),
     ]
   : [
+      '--json',
       ...(a.db ? ['--db', a.db] : []),
       'test',
       ...targets,
@@ -40,43 +41,72 @@ const args = a.ui
       ...a['skip-tag'].flatMap((t) => ['--skip-tag', t]),
       ...(a.k ? ['-k', a.k] : []),
     ]
-const child = spawn(a.ui ? 'node' : 'blood', args, { stdio: ['ignore', 'pipe', 'pipe'] })
+const child = spawn(a.ui ? 'node' : 'blood', args, {
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig))
 const output: Buffer[] = []
-for (const stream of [child.stdout, child.stderr])
-  stream.on('data', (chunk) => {
-    output.push(chunk)
-  })
+child.stdout.on('data', (chunk) => output.push(chunk))
 const [code] = await once(child, 'close')
 const said = Buffer.concat(output).toString()
-const count = (pattern: RegExp) => Array.from(said.matchAll(pattern)).reduce((n, m) => n + Number(m[1]), 0)
-const ran = count(a.ui ? /^# pass (\d+)/gm : /\bpassed=(\d+)/g)
-const skipped = count(a.ui ? /^# (?:skipped|todo) (\d+)/gm : /\bskipped=(\d+)/g)
-if (!a.ui && code && said.includes('no matching tests')) {
-  console.log(
-    a.k
-      ? `skip tests: no Blood test in ${targets.join(' ')} is called ${a.k}`
-      : 'there are no tests in ' + targets.join(' '),
-  )
-  process.exit(a.k ? 0 : 1)
+let ran: number, skipped: number
+const slow: string[] = []
+if (a.ui) {
+  const count = (pattern: RegExp) => Array.from(said.matchAll(pattern)).reduce((n, m) => n + Number(m[1]), 0)
+  ran = count(/^# pass (\d+)/gm)
+  skipped = count(/^# (?:skipped|todo) (\d+)/gm)
+  if (a.k && !ran && !code) {
+    console.log('skip tests: no UI test is called ' + a.k)
+    process.exit(0)
+  }
+  process.stdout.write(said)
+} else {
+  let report
+  try {
+    report = JSON.parse(said)
+  } catch {
+    process.stderr.write(said)
+    throw Error('Blood did not return a test report.')
+  }
+  if (code !== report.exit_code || !Number.isInteger(report.passed) || !Number.isInteger(report.skipped))
+    throw Error('Blood returned an incomplete or inconsistent test report.')
+  const { refusals, choices } = report
+  if (code === 2 && report.picked === 0 && refusals.length === 1 && refusals[0].why === 'no matching tests') {
+    console.log(
+      a.k
+        ? `skip tests: no Blood test in ${targets.join(' ')} is called ${a.k}`
+        : 'there are no tests in ' + targets.join(' '),
+    )
+    process.exit(a.k ? 0 : 1)
+  }
+  ran = report.passed
+  skipped = report.skipped
+  for (const { name, why } of refusals) console.log(`refused ${name}: ${why}`)
+  for (const { name, observation } of choices) {
+    if (!observation || observation.stop === 'Complete') continue
+    const { stop, detail, stdout, stderr, rerun } = observation
+    console.log(`${stop} ${name}`)
+    for (const text of [detail, stdout, stderr]) if (text) console.log(text.trimEnd())
+    if (rerun) console.log('  rerun: ' + rerun)
+    const pid = detail.match(/^kept in out\/e2e\/(\d+)$/m)?.[1]
+    if (pid) await keepEvidence(name.replace(/^tests\./, ''), pid)
+  }
+  for (const { name, elapsed_ms } of report.slowest)
+    if (elapsed_ms > 20000) slow.push(name + ' ' + Math.round(elapsed_ms / 1000) + 's')
 }
-if (a.ui && a.k && !ran && !code) {
-  console.log('skip tests: no UI test is called ' + a.k)
-  process.exit(0)
-}
-process.stdout.write(said)
+
 // The mock keeps evidence under the test's PID once it notices the exit.
-for (const [, name, pid] of said.matchAll(/^\w+\.(.+) \(depth [^\n]*\n[^\n]*: kept in out\/e2e\/(\d+)$/gm)) {
+async function keepEvidence(name: string, pid: string) {
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 100)
-  if (!slug) continue
+  if (!slug) return
   const there = 'out/e2e/' + slug + (process.env.ARRTERY_USENET === 'own' ? '-own' : ''),
     here = 'out/e2e/' + pid
   for (let i = 0; i < 100 && !fs.existsSync(here + '/requests.json'); i++) await delay(100)
-  if (!fs.existsSync(here)) continue
+  if (!fs.existsSync(here)) return
   fs.rmSync(there, { recursive: true, force: true })
   fs.renameSync(here, there)
   console.log(`\n${name}: kept in ${there}`)
@@ -92,9 +122,6 @@ for (const [, name, pid] of said.matchAll(/^\w+\.(.+) \(depth [^\n]*\n[^\n]*: ke
           .join('\n'),
     )
 }
-const slow = Array.from(said.matchAll(/^\s+(\d+) ms\s+\w+\.(.+)$/gm))
-  .filter((m) => +m[1] > 20000)
-  .map((m) => m[2] + ' ' + Math.round(+m[1] / 1000) + 's')
 const strict = process.env.ARRTERY_STRICT === '1'
 if (strict && skipped) console.log(skipped + ' were skipped, and ./dev verify wants everything.')
 console.log(

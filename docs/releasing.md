@@ -2,11 +2,11 @@
 
 For maintainers. A release is made by a tag and published by a person.
 
-1. `main` is green on Linux, and `./dev verify` is on a Mac. Start `ci` by hand for the Mac, or run it on your own.
-2. Set the version, in one place: `VERSION` in [`server/arrtery/web.blood`](../server/arrtery/web.blood). Everything else reads it there. `contract/state.json` and the like name it too, and the tests say where.
-3. In [CHANGELOG.md](../CHANGELOG.md) give "Not released yet" its number and day.
-4. When the [database schema](#the-database) changed since the last release, or this is the first one: `./dev freeze`, which writes `server/store/released/<number>.sql`.
-5. Commit, and tag it: `git tag v0.2.0 && git push origin main v0.2.0`.
+1. Set the version, in one place: `VERSION` in [`server/arrtery/web.blood`](../server/arrtery/web.blood). Everything else reads it there. `contract/state.json` and the like name it too, and the tests say where.
+2. In [CHANGELOG.md](../CHANGELOG.md) give "Not released yet" its number and day.
+3. When the [database schema](#the-database) changed since the last release, or this is the first one: `./dev freeze`, which writes `server/store/released/<number>.sql`.
+4. Merge the release changes into `main`. Check that [CD](../.github/workflows/cd.yml) passed on Linux and macOS for that commit, including the end-to-end tests.
+5. Tag the tested commit with `git tag v0.2.0 <commit>` and push the tag with `git push origin v0.2.0`.
 
 [`release.yml`](../.github/workflows/release.yml) then builds the archives for macOS on Apple silicon, Linux on x86-64 and Linux on ARM, installs each on a machine of its kind, runs the image, the service, an emulated old processor and other distributions, and writes a **draft** of the release with checksums and notes. To see all of that without a tag, start it by hand.
 

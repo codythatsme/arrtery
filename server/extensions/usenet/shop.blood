@@ -180,8 +180,12 @@ fn drop(own: str, board: std.sync.Mutex<Board>, id: str) needs { arrtery.Workspa
     let k: Option<Kept> = board.with { mut b => if b.by_id(id) is .Some(i) { .Some(b.jobs[i].kept.clone()) } else { .None } }
     let k = k ?? return
     clear_untold(k)?
-    arrtery.Workspace.remove(drawer(own, id).below(DOWNLOAD))?
-    let open: Vec<arrtery.OpenFile> = board.with { mut b => b.let_go(id) }
+    // A writer finishing after the unlink must already see that the order is gone.
+    let removed = board.with { mut b => try {
+        arrtery.Workspace.remove(drawer(own, id).below(DOWNLOAD))?
+        b.let_go(id)
+    } }
+    let open: Vec<arrtery.OpenFile> = removed?
     for s in open { arrtery.Workspace.close(s) }
     // Whoever mends may have come that far in between. From now on they see for themselves that nobody waits for it.
     clear_untold(k) ?? ()
@@ -298,6 +302,9 @@ fn be_at_work(own: str, me: str, board: std.sync.Mutex<Board>, bell: std.sync.Ch
         }
         std.tasks.Task.cancel<(), std.tasks.NoError>(move sweeper)
     }
+    // The last writer may have held a dropped order's drawer until shutdown.
+    let now = wall()
+    for key in board.with({ mut b => b.to_sweep(now) }) { scan(own, board, key) }
 }
 /// Each connection has somebody of its own, and each of those a thread while it works. More than this helps nobody: with
 /// sixty even somebody at the other end of the world fills a gigabit.
