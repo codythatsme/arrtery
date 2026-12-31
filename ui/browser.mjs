@@ -446,6 +446,8 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await overlay('Edit collection', 'dialog')
   await overlay('Open drawer', 'drawer')
   await overlay('Clear collection', 'confirmation')
+  // The dialog restores focus to its trigger asynchronously after it disappears.
+  await loc('button', 'Clear collection').and(page.locator(':focus')).waitFor()
   await loc('button', /2 plays, 64 minutes$/).focus()
   await page.getByRole('tooltip').waitFor()
   await shoot(prefix + '-tooltip')
