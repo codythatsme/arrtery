@@ -1,0 +1,50 @@
+/// Audio uses the same downloader ledger, background file worker and disk guarantees as video.
+/// Keep the downloader's own track names and the original files it may still be seeding.
+namespace app
+
+priv layer MusicFiler: core.Filer needs { core.Filer, core.Disk, Hands } {
+    fn take(download: core.Download, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> core.FilingResult fails { arrtery.Fault, arrtery.Problem } {
+        if download.song_id() is .Some(id) { return take_songs(download, id, job, now)? }
+        if download.album_id() is .Some(id) { return take_music(download, id, file, job, at)? }
+        core.Filer.take(download, file, job, at, may_move, now)?
+    }
+    fn useless(download: core.Download, files: Vec<str>) -> Vec<str> fails { arrtery.Problem } {
+        if download.music.is_some() {
+            // Downloaders can also give us a single directory with everything in it.
+            if download.taken.is_empty() && !files.any({ p => core.is_audio(p) }) { return [] }
+            return files.filter({ p => !core.is_audio(p) && core.ending(p) != "" })
+        }
+        core.Filer.useless(download, files)?
+    }
+    fn here(units: Vec<core.UnitId>) -> Vec<core.Arrived> fails { arrtery.Problem } { core.Filer.here(units)? }
+    fn clear(at: arrtery.Place) -> () fails { arrtery.Problem } { core.Filer.clear(at)? }
+    fn carries(download: core.DownloadId) -> bool { core.Filer.carries(download) }
+}
+
+priv fn take_music(o: core.Download, id: u64, file: str, job: Vec<arrtery.File>, at: arrtery.Place) -> core.FilingResult needs { core.Disk, Hands } fails { arrtery.Problem, arrtery.Fault } {
+    let .Some(b) = store.album_for_filing(id, o.id) catch { t => fail t.problem() } else {
+        fail arrtery.Problem { cause: .Storage, said: "This album is no longer being filed." }
+    }
+    let folder = core.music_folder(b.artist, b.title, b.released)
+    let .Some(entries) = core.Disk.list(at)? else {
+        fail arrtery.Problem { cause: .Supply, said: "Waiting for the downloaded album to appear." }
+    }
+    if core.album_has_program(job, entries) { fail arrtery.Fault { fault_kind: .Unfit, said: "Album contains a program" } }
+    let filed = false
+    let single = if core.is_audio(file) { file.clone() } else { at.path.clone() }
+    for entry in entries {
+        let from = arrtery.Place { root: at.root.clone(), path: joined(at.path, entry.path) }
+        let track = if entry.path == "" { core.track_name(single) } else { core.track_name(entry.path) }
+        if entry.bytes == 0 || !core.is_audio(track) { continue }
+        let to = arrtery.Place { root: "music", path: "$folder/$track" }
+        if !core.Disk.duplicate(from, to, false)? && !core.Disk.same(from, to)? {
+            fail arrtery.Problem { cause: .Storage, said: "A different track already has that name in the music folder. Rename it to resume." }
+        }
+        let tag = recording_in_download(from)?
+        let stamp = filed_stamp(to)?
+        store.save_music_file(id, to.path, entry.bytes, tag, stamp) catch { t => fail t.problem() }
+        filed = true
+    }
+    if !filed { fail arrtery.Fault { fault_kind: .Unfit, said: "No audio tracks found." } }
+    core.FilingResult { units: [] }
+}

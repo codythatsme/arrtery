@@ -1,0 +1,101 @@
+/// Requests made through search or an album share one recording identity.
+namespace tests
+
+priv const HIGH_STREET_LIVE: str = "e0907968-2e06-44d8-8c97-e7d7608ace0b"
+
+test "music can request songs by title or by track without following an artist or collecting an album" { provide { TestEnv.Set } {
+    library()
+    let _ = expect_refusal(409, "GET", "/api/music/find?q=High&kind=song", "")
+    let _ = expect_refusal(409, "GET", "/api/music/tracks?mbid=$RED_GROUP", "")
+    let _ = expect_refusal(409, "POST", "/api/music/songs", "{recordings: ['$HIGH_STREET']}")
+    assert asked("musicbrainz", "").is_empty()
+    let _ = choose_music(true)
+    setup_is_done()
+    let _ = expect_refusal(400, "GET", "/api/music/tracks?mbid=42", "")
+    let found = get("/api/music/find?q=High%20Street&kind=song")
+    fits_example(found, example("music.songs.json", []), "GET /api/music/find?kind=song")
+    assert found.all("songs").len() == 2 && found.text("songs/0/song/mbid") == HIGH_STREET
+    assert found.text("songs/1/song/detail") == "Live" && found.text("songs/1/song/mbid") == HIGH_STREET_LIVE
+    let tracks = get("/api/music/tracks?mbid=$RED_GROUP")
+    fits_example(tracks, example("music.tracks.json", []), "GET /api/music/tracks")
+    assert tracks.all("tracks").len() == 2 && tracks.text("tracks/0/recording/song/mbid") == HIGH_STREET
+    assert tracks.text("tracks/1/recording/song/mbid") == BUS_STOP && tracks.num("tracks/1/number") == 2
+    let _ = expect_refusal(400, "POST", "/api/music/songs", "{recordings: ['$HIGH_STREET', '$HIGH_STREET_LIVE'], album: '$RED_GROUP'}")
+    let _ = expect_refusal(400, "POST", "/api/music/songs", "{recordings: []}")
+    let _ = expect_refusal(400, "POST", "/api/music/songs", "{recordings: ['$HIGH_STREET','$BUS_STOP']}")
+    assert collection().num("total") == 0
+    let created = post("/api/music/songs", "{recordings: ['$HIGH_STREET'], album: '$RED_GROUP'}")
+    fits_example(created, example("music.added.json", []), "POST /api/music/songs")
+    let again = ask_song(HIGH_STREET)
+    assert created == again && collection().all("songs").len() == 1
+    let known = get("/api/music/tracks?mbid=$RED_GROUP")
+    assert known.is("states/[mbid=$HIGH_STREET]/wanted") && !known.is("states/[mbid=$BUS_STOP]/wanted")
+    let _ = ask_song(HIGH_STREET_LIVE)
+    let _ = ask_song("79796e66-93f3-4f63-91d3-9430393270ce")
+    let c = collection()
+    assert c.num("total") == 1 && !c.is("artists/0/following") && !c.is("albums/[title=Red Umbrellas]/wanted")
+    assert get("/api/music?show=songs").all("albums").is_empty() && get("/api/music?show=songs").all("songs").len() == 3
+    assert get("/api/music?show=wanted").all("songs").len() == 2
+    assert get("/api/music?show=upcoming").text("songs/0/title") == "Tomorrow Morning"
+    assert get("/api/music?q=Live").text("songs/0/mbid") == HIGH_STREET_LIVE && titles("").is_empty()
+    assert_no_strangers()
+} }
+
+priv fn write_recording(at: str, mbid: str) needs { Effects } {
+    // A v2.3 UFID with the MusicBrainz owner and a 36-byte recording identifier.
+    let tag: Vec<u8> = ['I','D','3',3,0,0,0,0,0,69,'U','F','I','D',0,0,0,59,0,0]
+    for b in std.bytes.of_str("http://musicbrainz.org\0$mbid") { tag.push(b) }
+    write(at, tag)
+}
+
+test "music recognises a recording on another artist’s compilation and notices a different tag of the same size" { provide { TestEnv.Set } {
+    library()
+    let _ = choose_music(true)
+    let track = put_file(music_folder(), "Various Artists/Rainy Day (2024)/01.mp3", 1)
+    write_recording(track, HIGH_STREET)
+    let _ = ask_song(HIGH_STREET)
+    let _ = ask_song(HIGH_STREET_LIVE)
+    setup_is_done()
+    let _ = expect_eventually("the studio recording from a compilation", 30) { => get("/api/music?show=here").text("songs/0/mbid") == HIGH_STREET }
+    assert get("/api/music?show=wanted").text("songs/0/mbid") == HIGH_STREET_LIVE
+    let found = get("/api/music/find?q=High%20Street&kind=song")
+    assert found.is("states/[mbid=$HIGH_STREET]/here") && !found.is("states/[mbid=$HIGH_STREET_LIVE]/here")
+    write_recording(track, HIGH_STREET_LIVE)
+    let _ = post("/api/music/scan", "{}")
+    let _ = expect_eventually("a changed recording in place", 30) { => get("/api/music?show=here").text("songs/0/mbid") == HIGH_STREET_LIVE }
+    assert get("/api/music?show=wanted").text("songs/0/mbid") == HIGH_STREET
+    assert_no_strangers()
+} }
+
+test "the terminal can find a song, choose it from an album and manage it independently" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    knows_films()
+    let _ = choose_folders()
+    setup_is_done()
+    let _ = cli_data(["settings","music","set","--enabled","true"])
+    let matches = cli_data(["music","find","High Street","--kind","song"])
+    assert matches.text("songs/0/song/mbid") == HIGH_STREET
+    let tracks = cli_data(["music","album","tracks",RED_GROUP])
+    let _ = cli_data(["music","song","add",tracks.text("tracks/0/recording/song/mbid"),"--album",RED_GROUP])
+    let found = cli_data(["music","list","--show","songs"])
+    assert found.all("songs").len() == 1 && found.is("songs/0/wanted") && !found.is("artists/0/following")
+    let _ = cli_data(["music","song","request",found.text("songs/0/id"),"false"])
+    assert !collection().is("songs/0/wanted") && !collection().is("albums/0/wanted")
+    let _ = cli_data(["music","song","add",HIGH_STREET])
+    assert collection().all("songs").len() == 1 && collection().is("songs/0/wanted")
+    let _ = cli_data(["music","song","add",HIGH_STREET,BUS_STOP,"--album",RED_GROUP])
+    assert collection().all("songs").len() == 2 && !collection().is("albums/0/wanted")
+    assert_no_strangers()
+} }
+
+test "a song from a torrent leaves the whole album seeding but files only the chosen track" { provide { TestEnv.Set } {
+    only_torrents()
+    let _ = choose_music(true)
+    let _ = ask_song(HIGH_STREET)
+    setup_is_done()
+    wait_for_song("High Street")
+    let original = qbit_torrent("Red Umbrellas")
+    assert !original.is_null("") && exists(file_in_client(original))
+    assert on_disk(music_folder()) == ["$RED_DIR/01 - High Street.flac"]
+    assert_no_strangers()
+} }

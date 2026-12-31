@@ -7,7 +7,7 @@ priv fn import_request(client: Client, body: std.json.Value) -> std.json.Value n
     reply.data
 }
 
-priv fn local_imports(client: Client, verify: bool = false, closed: bool = false) -> Vec<std.json.Value> needs { digest.C, std.sys.Host, native.C } fails { Failure } {
+priv fn local_imports(client: Client, verify: bool = false, done: bool = false, music: bool = false) -> Vec<std.json.Value> needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let items: Vec<std.json.Value> = []
     for id in client.store.ids("im")? {
         let item = pending_reference(client.store,"im",id) catch { e => {
@@ -15,7 +15,7 @@ priv fn local_imports(client: Client, verify: bool = false, closed: bool = false
             fail e
         } }
         let state = "unchecked"
-        if verify && closed {
+        if verify && done && !(music && text(item.value,"app") == "lidarr") {
             state = "closed"
         } else if verify {
             state = match (try consult(client,id,item.value)) {
@@ -116,6 +116,11 @@ priv fn draft_imports(c: Call, client: Client) -> std.json.Value needs { digest.
         let preview = checked_preview(client,id,mut apps)?
         let choice = draft_for(id,preview)
         let position = choices.len()
+        if apps[position] == "lidarr" {
+            choice = put(choice,"quality",boolean(false))
+            let settings = exchange(client,Wire { path:"music/settings" })?
+            choice = put(choice,"local",at(settings.data,"folder"))
+        }
         let links: Vec<std.json.Value> = []
         for link in rows(at(preview,"links")) {
             let index = links.len()
@@ -225,7 +230,7 @@ priv fn imports(c: Call, client: Client, mut ctx: Context) -> std.json.Value nee
     if c.leaf.path == "setup import list" {
         let state = exchange(client,Wire { path:"state?observe=true" })?.data
         if text(state,"access") != "owner" { fail problem("signed_out","Sign in to list setup imports.") }
-        return object([("imports",array(local_imports(client,c.on("verify"),text(state,"setup") == "done")?))])
+        return object([("imports",array(local_imports(client,c.on("verify"),text(state,"setup") == "done",yes(state,"music"))?))])
     }
     if c.leaf.path == "setup import draft" { return draft_imports(c,client)? }
     if c.leaf.action is "read" | "find" | "poll" { return read_import(c,client,mut ctx)? }

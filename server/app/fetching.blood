@@ -12,6 +12,7 @@ priv fn wake_seekers(what: [str]) needs { TaskSignals } {
     let all = false
     let some = false
     for w in what {
+        if w == "state" { TaskSignals.wake("music") }
         if w is "connections" | "folders" { all = true }
         if w is "titles" | "quality" | "languages" || w.starts_with("title:") { some = true }
     }
@@ -23,14 +24,15 @@ priv fn wake_seekers(what: [str]) needs { TaskSignals } {
 }
 
 /// Runs until `TaskSignals.close`.
-priv fn fetch_things(home: str, development: bool) needs { digest.C, core.ReleaseMarks, CallTraces, native.C, native.Db, native.Disk, Outside, Fetching, FileMoves, FolderChecks, CrashGuard, Roots, ChangeFeed, Now, FaultInjection, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
-    provide { DownloadFolders.Remembered, Disk.Rooted(development), CrashGuardedDisk, store.DbDownloads, store.DbLibrary, Names.Read, NamedLedger, NamedLibrary, core.Filer.Filing } {
+priv fn fetch_things(home: str, development: bool) needs { digest.C, core.ReleaseMarks, CallTraces, native.C, native.Db, native.Disk, Outside, Fetching, FileMoves, musicbrainz.Catalogue, FolderChecks, CrashGuard, Roots, ChangeFeed, Now, FaultInjection, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    provide { DownloadFolders.Remembered, Disk.Rooted(development), CrashGuardedDisk, store.DbDownloads, store.DbLibrary, Names.Read, NamedLedger, NamedLibrary, core.Filer.Filing, MusicFiler } {
         scope {
             let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             let known: Vec<u64> = []
             let swept: u64 = 0
             let tonight = fork { provide { Sources.Lined(0), NamedSources } { seek(true, development) } }
             let later = fork { provide { Sources.Lined(2), NamedSources } { seek(false, development) } }
+            let music = fork { provide { Sources.Lined(2) } { track_music(development) } }
             let closer = fork { provide { Sources.Lined(0) } { fill_pages() } }
             // Somebody was disconnected, and arrtery ended before all of it was cleared away.
             let old: Vec<u64> = (store.left_behind() ?? []).map({ l => l.0 })
@@ -66,6 +68,7 @@ priv fn fetch_things(home: str, development: bool) needs { digest.C, core.Releas
             }
             tonight.join_ok()
             later.join_ok()
+            music.join_ok()
             closer.join_ok()
             tidying.join_ok()
             for t in move all { std.tasks.Task.join_ok<()>(move t) }

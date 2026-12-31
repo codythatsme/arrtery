@@ -1,0 +1,119 @@
+/// One recording can come from a single or a whole album. Exercise both shapes of Usenet.
+namespace tests
+
+priv const RED_GROUP: str = "fc81d1ab-bb1e-4e22-be09-58d5c1290668"
+priv const HIGH_STREET: str = "7c560b48-464c-4043-bba4-f614ed804b4f"
+priv const BUS_STOP: str = "f724815c-c075-4619-ad16-a0269f18a004"
+priv const PAPER_KITE: str = "14667cf3-64ec-47dd-a43f-b45f32ad8925"
+priv const RED_DIR: str = "Summer Parade/Red Umbrellas (2020)"
+
+priv fn ask_song(recording: str) -> Json needs { Effects } {
+    post("/api/music/songs", "{recordings: ['$recording']}")
+}
+priv fn wait_for_song(title: str) needs { Effects } {
+    let _ = expect_eventually("the requested recording $title", 60) { =>
+        let c = collection()
+        c.is("songs/[title=$title]/here") && c.all("downloads").is_empty()
+    }
+}
+
+test "song search prefers a single across indexers and files a song with no album in Singles" { provide { TestEnv.Set } {
+    fetching()
+    let _ = choose_music(true)
+    let _ = ask_song(BUS_STOP)
+    setup_is_done()
+    wait_for_song("Bus Stop")
+    assert on_disk(music_folder()) == ["$RED_DIR/Bus Stop.mp3"]
+    assert read_text("${music_folder()}/$RED_DIR/Bus Stop.mp3") == "mock single bus-stop"
+    assert !asked("newznab", "").any({ r => r.text("query/t") == "music" })
+    let _ = ask_song(PAPER_KITE)
+    wait_for_song("Paper Kite")
+    assert exists("${music_folder()}/Finch Avenue/Singles/Paper Kite.flac")
+    assert grabs() == 2 && titles("").is_empty()
+    assert_no_strangers()
+} }
+
+test "a requested song uses an album when there is no matching single and files only the right version" { provide { TestEnv.Set } {
+    fetching()
+    let _ = choose_music(true)
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = ask_song(HIGH_STREET)
+    setup_is_done()
+    let _ = expect_eventually("a song decision in dry run", 35) { => decisions("would_download").any({ d => d.text("kind") == "song" && d.text("title").contains("High Street") && d.text("release").contains("Red Umbrellas") }) }
+    assert get("/api/dry-run").text("begins").contains("1 song") && !get("/api/dry-run").text("begins").contains("1 album")
+    assert grabs() == 0 && everything_in(music_folder()).is_empty()
+    let _ = put("/api/dry-run", "{only: false}")
+    wait_for_song("High Street")
+    assert on_disk(music_folder()) == ["$RED_DIR/01 - High Street.flac"]
+    assert grabs() == 1
+    Server.restart()
+    let _ = post("/api/music/scan", "{}")
+    let _ = expect_eventually("a new music scan", 20) { => collection().num("scanned") > 0 }
+    let c = collection()
+    assert c.is("songs/0/here") && !c.is("artists/0/following") && !c.is("albums/0/wanted")
+    assert c.num("albums/0/individual") == 1 && get("/api/music?show=wanted").num("total") == 0
+    assert get("/api/music?show=here").all("albums").is_empty()
+    let _ = post("/api/music/albums/${c.text("albums/0/id")}", "{wanted: true}")
+    let _ = expect_eventually("a separate full album", 65) { => on_disk(music_folder()).len() == 2 && collection().all("downloads").is_empty() }
+    assert grabs() == 2 && collection().is("songs/0/here")
+    assert_no_strangers()
+} }
+
+test "two requested recordings share a single album download" { provide { TestEnv.Set } {
+    fetching()
+    let _ = choose_music(true)
+    let _ = post("/api/music/songs", "{recordings: ['$HIGH_STREET','$BUS_STOP'], album: '$RED_GROUP'}")
+    setup_is_done()
+    wait_for_song("High Street")
+    wait_for_song("Bus Stop")
+    assert grabs() == 1 && collection().num("albums/0/individual") == 2
+    assert on_disk(music_folder()) == ["$RED_DIR/01 - High Street.flac", "$RED_DIR/02 - Bus Stop.flac"]
+    assert_no_strangers()
+} }
+
+test "a misleading single with the wrong recording tag falls back to a matching numbered album track" { provide { TestEnv.Set } {
+    fetching()
+    let _ = choose_music(true)
+    let _ = ask_song("f404d01c-da81-4a12-90ee-cf7ca6e7a42a")
+    setup_is_done()
+    wait_for_song("Newsstand")
+    assert grabs() == 2 && on_disk(music_folder()) == ["Finch Avenue/Evening Papers (2022)/01.mp3"]
+    assert !collection().is("albums/0/wanted")
+    assert_no_strangers()
+} }
+
+test "one album search uses the album artist and files only the selected songs under their own credits" { provide { TestEnv.Set } {
+    fetching()
+    let _ = choose_music(true)
+    let _ = post("/api/music/songs", "{recordings: ['ffcbd42b-ad8d-4d4e-b152-26b0f9c97e12','3afc1d41-a194-4fdc-8e03-e23b6e577c91'], album: '4d53a80b-0375-4ca8-9424-9b05ffb0083e'}")
+    setup_is_done()
+    wait_for_song("Exit Ramp")
+    wait_for_song("Green Signal")
+    assert grabs() == 1
+    assert on_disk(music_folder()) == ["Finch Avenue/In Transit (2021)/02 - Finch Avenue - Green Signal.flac", "Slow Circuits/In Transit (2021)/01 - Exit Ramp.flac"]
+    assert collection().all("songs").len() == 2 && !collection().is("albums/0/wanted")
+    assert_no_strangers()
+} }
+
+test "stopping an active song leaves the album choice and the other song alone" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 3600 })
+    let _ = choose_music(true)
+    let _ = ask_song(HIGH_STREET)
+    setup_is_done()
+    let _ = expect_eventually("the active recording", 40) { => !collection().all("downloads").is_empty() }
+    let c = collection()
+    fits_example(c, example("music.json", []), "music with an active song")
+    let job = c.text("downloads/0/id")
+    assert c.text("downloads/0/song") == c.text("songs/0/id") && c.is_null("downloads/0/album")
+    assert get("/api/downloads").text("music/0/id") == job
+    assert c.text("downloads/0/name").contains("High Street") && c.text("downloads/0/name").contains("Red Umbrellas")
+    let _ = expect_refusal(409, "POST", "/api/music/songs/${c.text("songs/0/id")}", "{wanted: false}")
+    let _ = expect_refusal(409, "PUT", "/api/music/settings", "{enabled: false, folder: ''}")
+    let _ = delete("/api/downloads/$job?then=stop")
+    let _ = expect_eventually("the cancelled recording", 30) { => collection().all("downloads").is_empty() }
+    assert !collection().is("songs/0/wanted") && !collection().is("albums/0/wanted") && on_disk(music_folder()).is_empty()
+    let _ = post("/api/music/songs/${c.text("songs/0/id")}", "{wanted: true}")
+    let _ = expect_eventually("a later explicit song request", 35) { => !collection().all("downloads").is_empty() }
+    assert grabs() == 2
+    assert_no_strangers()
+} }

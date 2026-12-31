@@ -180,7 +180,9 @@ function ImportEffect({ effect }: { effect: Record<string, unknown> }) {
   const app = Object.entries(sources).find(([id]) => id === effect.app)?.[1]
   const size = (key: string) => (Array.isArray(effect[key]) ? effect[key].length : 0)
   const summary = [
-    effect.titles ? count(Number(effect.titles), app === 'Sonarr' ? 'show' : 'film') : '',
+    effect.titles
+      ? count(Number(effect.titles), app === 'Lidarr' ? 'artist' : app === 'Sonarr' ? 'show' : 'film')
+      : '',
     size('links') ? count(size('links'), app === 'Prowlarr' ? 'site' : 'downloader') : '',
     size('paused_destinations') ? count(size('paused_destinations'), 'paused notification') : '',
     effect.history && 'Activity',
@@ -195,7 +197,10 @@ function ImportEffect({ effect }: { effect: Record<string, unknown> }) {
       {!!effect.local && <Muted>{describe(effect.local)}</Muted>}
       {!!size('held') && <Muted>New downloads paused for {count(size('held'), 'title')}.</Muted>}
       {!!effect.missing_releases && (
-        <Muted>{count(Number(effect.missing_releases), 'missing release')} requested.</Muted>
+        <Muted>
+          {count(Number(effect.missing_releases), app === 'Lidarr' ? 'missing album' : 'missing release')}{' '}
+          requested.
+        </Muted>
       )}
       {!!size('blocks') && <Muted>{count(size('blocks'), 'release')} blocked across all sites.</Muted>}
     </Stack>

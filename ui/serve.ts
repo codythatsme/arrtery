@@ -103,6 +103,8 @@ export class MockServer {
   declare keys
   declare blocks
   declare downloads
+  musicSettings = example('music.off.json')
+  music = example('music.json')
   declare untracked_downloads
   declare suggestions
   declare questions
@@ -145,6 +147,10 @@ export class MockServer {
     this.keys = example('keys.json').keys
     this.blocks = example('blocklist.json').blocks
     this.downloads = example('downloads.json')
+    this.music.downloads = []
+    this.music.songs = []
+    this.music.albums[0].wanted = false
+    this.music.artists[0].following = false
     this.untracked_downloads = example('untracked-downloads.json').untracked_downloads
     this.suggestions = example('suggestions.json').suggestions
     this.questions = present(fresh) ? [] : example('questions.json').questions
@@ -468,6 +474,7 @@ export class Handler {
       return this.json({
         ...example(present(w.signed_in) ? 'state.json' : 'state.signed_out.json'),
         setup: w.setup,
+        music: !!w.signed_in && w.musicSettings.enabled,
         dry_run: present(w.signed_in) ? w.dry.only : null,
       })
     }
@@ -554,7 +561,7 @@ export class Handler {
       }
       if (op === 'POST setup/step' && (data.at ?? null) === 'done' && w.setup !== 'done') {
         changes.push({ path: 'setup', before: w.setup, after: 'done' })
-        effects.push({ kind: 'close_imports', said: 'Finishing setup permanently closes imports.' })
+        effects.push({ kind: 'close_imports', said: 'Finishing setup closes imports for films, shows and connections.' })
       }
       if (op === 'POST setup/import') {
         let hasSites = false
@@ -603,6 +610,60 @@ export class Handler {
       }
       return this.json({ effects, review, changes, deferred })
     }
+    if (compare(bits, ['music', 'settings']) === 0) {
+      if (way === 'PUT') Object.assign(w.musicSettings, ask)
+      return this.json(w.musicSettings)
+    }
+    if (bits[0] === 'music') {
+      const music = w.music
+      if (bits[1] === 'find' || bits[1] === 'tracks') {
+        const result = example(bits[1] === 'tracks' ? 'music.tracks.json' :
+          query.kind === 'album' ? 'music.albums.json' : query.kind === 'song' ? 'music.songs.json' : 'music.find.json')
+        for (const state of result.states) state.wanted = !!music.songs.find((s) => s.mbid === state.mbid)?.wanted
+        return this.json(result)
+      }
+      if (way === 'DELETE') {
+        music.artists = []
+        music.albums = []
+        music.songs = []
+        return this.json({})
+      }
+      if (way === 'POST') {
+        if (bits[1] === 'scan') return this.json({})
+        if (!music.artists.length) {
+          const sample = example('music.json')
+          music.artists = [{ ...sample.artists[0], following: false }]
+          music.albums = [{ ...sample.albums[0], wanted: false }]
+        }
+        if (bits[1] === 'artists') music.artists[0].following = ask.follow
+        if (bits[1] === 'albums') music.albums[0].wanted = ask.wanted ?? true
+        if (bits[1] === 'songs') {
+          if (bits[2]) {
+            const row = music.songs.find((s) => s.id === Number(bits[2]))
+            if (row) row.wanted = ask.wanted
+          } else {
+            for (const { recording: { song } } of example('music.tracks.json').tracks) {
+              if (!ask.recordings.includes(song.mbid)) continue
+              const row = music.songs.find((s) => s.mbid === song.mbid)
+              if (row) row.wanted = true
+              else music.songs.push({ ...example('music.json').songs[0], ...song, id: 11 + music.songs.length })
+            }
+          }
+        }
+        return this.json(bits[2] ? {} : example('music.added.json'))
+      }
+      const q = (query.q ?? '').toLowerCase()
+      const albums = music.albums.filter((b) =>
+        (query.show === 'wanted' ? b.wanted : !query.show || query.show === 'all') &&
+        (b.title + ' ' + music.artists[0].name).toLowerCase().includes(q),
+      )
+      const songs = music.songs.filter((s) =>
+        (query.show === 'wanted' ? s.wanted : !query.show || ['all','songs'].includes(query.show)) &&
+        (s.title + ' ' + music.artists[0].name).toLowerCase().includes(q),
+      )
+      const artists = albums.length || songs.length ? music.artists : []
+      return this.json({ ...music, artists, albums, songs, total: artists.length, folder: w.musicSettings.folder, scanned: w.musicSettings.folder ? music.scanned : 0 })
+    }
     if (compare(bits, ['dry-run']) === 0) {
       if (way === 'PUT') {
         w.dry = example(present(ask.only) ? 'dry-run.on.json' : 'dry-run.json')
@@ -637,6 +698,16 @@ export class Handler {
       }
       if (['find', 'read'].includes(action)) {
         const ticket = ask.app
+        if (ticket === 'lidarr') {
+          Object.assign(page, {
+            roots: ['/media/music'], profiles: [], notifications: [], naming: null, retention: null,
+            omissions: [], links: [], blocks: [], block_notice: '',
+          })
+          Object.assign(page.titles[0], {
+            name: 'Summer Parade', root: '/media/music', seasons: [], present: 0, missing: 1, upcoming: 0,
+            warnings: [], profile: '', profile_id: 0, resolution: '', allowed: [], tagged: false,
+          })
+        }
         if (ticket === 'radarr') {
           page.roots = ['/media/films']
           Object.assign(page.titles[0], {
@@ -699,6 +770,12 @@ export class Handler {
       }
       for (const choice of ask.choices) {
         const preview = w.imports[choice.ticket]
+        if (choice.ticket === 'lidarr' && choice.root) {
+          const a = preview.titles[0]
+          const tracking = choice.tracking && !choice.paused.includes(a.id)
+          w.music.artists[0].following = tracking && choice.upcoming && !choice.stop_future.includes(a.id)
+          w.music.albums[0].wanted = tracking && choice.missing.includes(a.id)
+        }
         for (const selected of choice.links) {
           const link = preview.links[selected.index]
           const address = (selected.address ?? null) || link.address

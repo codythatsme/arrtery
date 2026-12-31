@@ -170,6 +170,8 @@ export function useRead<K extends Read>(key: K, params?: Values, enabled = true)
     queryKey: [key, params ?? {}],
     queryFn: ({ signal }) => get(key, params, signal),
     enabled,
+    // Keep one edition while picking tracks. Read the current choices next time the picker opens.
+    ...(key === 'music/tracks' ? { staleTime: 'static' as const, gcTime: 0 } : {}),
     // A search can finish while its first reply is in flight. TanStack shares
     // that request with the change event, so check again until we have an answer.
     refetchInterval: ({ state: { data, status } }) =>
@@ -239,6 +241,7 @@ export function useWrite<K extends Write>(
 // An untouched form displays the latest query. The first edit pins the fields
 // and their shared revision together until the user saves or discards them.
 type SettingsEdit =
+  | 'PUT music/settings'
   | 'PUT naming'
   | 'PUT folders'
   | 'PUT quality'

@@ -1,0 +1,71 @@
+/// These album workflows run against SABnzbd and the built-in Usenet downloader.
+namespace tests
+
+test "music album requests use the shared indexer and downloader only after dry run and file only tracks" { provide { TestEnv.Set } {
+    fetching()
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = choose_music(true)
+    let p = read_setup_preview("lidarr")
+    let choose = import_choice(p, music_folder(), "[]").replace("quality: true", "quality: false").replace("missing: []", "missing: [1]")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$choose]}")
+    if asked("newznab", "").any({ r => r.has("query/t") && r.text("query/t") == "music" }) { wrong("Music started a search before setup finished") }
+    setup_is_done()
+    let _ = expect_eventually("an album decision in dry run", 40) { => decisions("would_download").any({ d => d.text("kind") == "album" && d.text("title").contains("Red Umbrellas") }) }
+    if !get("/api/dry-run").text("begins").contains("1 album") { wrong("Dry run omitted the requested album") }
+    if grabs() != 0 || !everything_in(music_folder()).is_empty() || !collection().all("downloads").is_empty() { wrong("Dry run started a job or wrote to the music folder") }
+    let _ = put("/api/dry-run", "{only: false}")
+    let _ = expect_eventually("two tracks filed by the shared downloader", 70) { => get("/api/music?show=here").num("total") == 1 }
+    let album = "Summer Parade/Red Umbrellas (2020)"
+    if on_disk(music_folder()) != ["$album/01 - High Street.flac", "$album/02 - Bus Stop.flac"] { wrong("Missing tracks or extra files: ${std.text.show(on_disk(music_folder()))}") }
+    if read_text("${music_folder()}/$album/01 - High Street.flac") != "first mock track" { wrong("The track content changed") }
+    let _ = expect_eventually("the album job to close", 30) { => collection().all("downloads").is_empty() }
+    Server.restart()
+    let _ = post("/api/music/scan", "{}")
+    let _ = expect_eventually("a scan after restart", 30) { => collection().num("scanned") > 0 }
+    if collection().num("albums/[title=Red Umbrellas]/tracks") != 2 || get("/api/music?show=wanted").num("total") != 0 || grabs() != 1 || !titles("").is_empty() { wrong("An album was duplicated, lost or shown as a video") }
+    assert_no_strangers()
+} }
+
+test "stopping a music download also stops tracking the album and protects the destination in the meantime" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 3600 })
+    request_record()
+    let _ = expect_eventually("the active album", 45) { => !collection().all("downloads").is_empty() }
+    let c = collection()
+    let activity = get("/api/downloads")
+    fits_example(c, example("music.json", []), "GET /api/music")
+    fits_example(activity.at("music"), example("music.json", []).at("downloads"), "GET /api/downloads.music")
+    if activity.text("music/0/id") != c.text("downloads/0/id") { wrong("The album was not in Activity") }
+    let _ = expect_refusal(409, "PUT", "/api/music/settings", "{enabled: false, folder: ''}")
+    let _ = expect_refusal(409, "POST", "/api/music/albums/${c.text("downloads/0/album")}", "{wanted: false}")
+    let _ = delete("/api/downloads/${c.text("downloads/0/id")}?then=stop")
+    let _ = expect_eventually("the cancelled album to close", 30) { => collection().all("downloads").is_empty() }
+    if get("/api/music?show=wanted").num("total") != 0 || !on_disk(music_folder()).is_empty() { wrong("A cancelled album was still wanted or filed") }
+    let _ = post("/api/music/albums/${c.text("downloads/0/album")}", "{wanted: true}")
+    let _ = expect_eventually("a new request for the withdrawn album", 40) { => !collection().all("downloads").is_empty() }
+    let again = collection()
+    if grabs() != 2 { wrong("Withdrawing the request blocked a later, explicit request") }
+    let _ = delete("/api/downloads/${again.text("downloads/0/id")}?then=next")
+    let _ = expect_eventually("the rejected post ruled out", 40) { => collection().text("albums/[title=Red Umbrellas]/said") == "No other matching release yet" }
+    if get("/api/music?show=wanted").num("total") != 1 || grabs() != 2 { wrong("Trying the next release spent a grab on the rejected copy") }
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = post("/api/music/albums/${c.text("downloads/0/album")}", "{wanted: true}")
+    let _ = expect_eventually("the same rejection in dry run", 30) { => collection().text("albums/[title=Red Umbrellas]/said") == "No other matching release yet" }
+    if !decisions("would_download").is_empty() || grabs() != 2 { wrong("Dry run proposed the rejected album") }
+    let _ = choose_music(false)
+    assert_no_strangers()
+} }
+
+test "music filing refuses a link inside the destination and resumes when it is removed" { provide { TestEnv.Set } {
+    fetching()
+    mkdir(music_folder())
+    let elsewhere = "${folder()}/unrelated"
+    mkdir(elsewhere)
+    link_to(elsewhere, "${music_folder()}/Summer Parade")
+    request_record()
+    let _ = expect_eventually("the album to wait for the link to go", 60) { => collection().all("downloads").any({ d => d.text("said").contains("link is in the way") }) }
+    if !everything_in(elsewhere).is_empty() { wrong("Filing escaped the music folder") }
+    remove("${music_folder()}/Summer Parade")
+    let _ = expect_eventually("filing to resume after the link goes", 60) { => on_disk(music_folder()).len() == 2 && collection().all("downloads").is_empty() }
+    if grabs() != 1 || !everything_in(elsewhere).is_empty() { wrong("Resuming filing duplicated the album or crossed a link") }
+    assert_no_strangers()
+} }

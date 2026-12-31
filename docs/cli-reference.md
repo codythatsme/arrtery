@@ -8,10 +8,10 @@ Generated from [the command catalogue](../ui/cli/catalogue.ts). Run `arrtery hel
 arrtery setup <command>
 
 Choose a command
-  import            Inspect and transfer another library during setup
+  import            Inspect and transfer another library
   owner             Claim an unowned server within an hour of startup
   step              Choose the next setup page
-  finish            Finish setup and permanently close imports
+  finish            Finish setup and close video and connection imports
 
 1. Run arrtery status --json. Use setup owner on an unclaimed server or login
    for an existing owner. Pipe the password to --password-fd 0.
@@ -23,7 +23,7 @@ Choose a command
 3. Review setup import and connections before changing quality or languages.
 
 4. Check recognition show, questions list and health. Review pending imports
-   before setup finish permanently closes imports.
+   before setup finish closes video and connection imports.
 
 Try  arrtery setup import --help
 ```
@@ -34,7 +34,8 @@ Try  arrtery setup import --help
 arrtery setup import <command>
 
 Choose a command
-  find              Find another app during setup
+  find              Find an app to import from. After setup only Lidarr is
+                    available
   read              Read a private import preview
   show              Check progress and inspect a preview
   list              List import references for this session
@@ -42,8 +43,10 @@ Choose a command
   discard           Forget one preview or explicitly discard them all
   apply             Apply reviewed imports while dry run is on
 
-1. Direct imports support Sonarr, Radarr and Prowlarr. For other apps, try
-   arrtery help --search APP to find the corresponding settings.
+1. Direct imports support Sonarr, Radarr, Prowlarr and Lidarr. For Lidarr, run
+   settings music set --enabled true first. Only music libraries can be imported
+   after setup. For other apps, try arrtery help --search APP to find the
+   corresponding settings.
 
 2. Use read APP --address URL --secret-fd key=0 with the app’s API key on stdin.
    For Sonarr or Radarr, include --history and --blocklist on that read if
@@ -301,9 +304,9 @@ Common options
 ```text
 arrtery setup finish [options]
 
-Finish setup and permanently close imports
+Finish setup and close video and connection imports
 Access    Owner session or full key
-Review    Setup imports will close permanently.
+Review    Only music libraries can be imported after setup.
 
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
@@ -326,13 +329,13 @@ Common options
 ```text
 arrtery setup import find APP [options]
 
-Find another app during setup
+Find an app to import from. After setup only Lidarr is available
 Access    Owner session
 Effect    Contacts another app and replaces its pending preview.
 Wait      Discovery or reading finishes.
 
-  APP                       sonarr, radarr, prowlarr · Application to import
-                            from · Required
+  APP                       sonarr, radarr, prowlarr, lidarr · Application to
+                            import from · Required
   --address ADDRESS         Host to check
   --wait                    Wait for completion until the deadline
 Discovery finds addresses only. Use setup import read with the app API key
@@ -360,18 +363,18 @@ Access    Owner session
 Effect    Contacts another app and replaces its pending preview.
 Wait      Discovery or reading finishes.
 
-  APP                       sonarr, radarr, prowlarr · Application to import
-                            from · Required
+  APP                       sonarr, radarr, prowlarr, lidarr · Application to
+                            import from · Required
   --address ADDRESS         App URL with any base path · Required
   --history                 Preview activity history
   --blocklist               Preview blocked releases
   --secret-fd FIELD=N…      Read the app key from key=N. Use key=0 for stdin. ·
                             Required
   --wait                    Wait for completion until the deadline
-Use the API key from the app’s general settings. Ask for history and blocks on
-  this read. For a large library, omit --wait and run setup import show REF
-  --section summary --wait. Each read or discovery replaces this app’s previous
-  preview.
+Use the API key from the app’s general settings. For Sonarr and Radarr, ask for
+  history and blocks on this read. For Lidarr, enable music first. For a large
+  library, omit --wait and run setup import show REF --section summary --wait.
+  Each read or discovery replaces this app’s previous preview.
 
 Example   arrtery setup import read sonarr --address http://localhost:8989 \
             --secret-fd key=0
@@ -432,7 +435,8 @@ Effect    Inspect local references. Verification reads cached previews from
                             contacting the source apps
 Use --verify before drafting. Only ready references with action read can be
   drafted. A find result contains addresses only. Gone means read the app again.
-  Closed means setup finished. Local expiry times are Unix seconds.
+  Closed means the app is unavailable after setup. Local expiry times are Unix
+  seconds.
 
 Example   arrtery setup import list --verify
 Related   setup import show, setup import read
@@ -524,6 +528,54 @@ Common options
   --no-input                Never ask a question
   --server URL              Override ARRTERY_SERVER or the local default
   --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## settings music show
+
+```text
+arrtery settings music show [options]
+
+Show whether music tracking is on and where music is filed
+Access    Owner session or full key
+
+
+Example   arrtery settings music show
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+```
+
+## settings music set
+
+```text
+arrtery settings music set [options]
+
+Enable or pause music tracking and choose a folder
+Access    Owner session or full key
+
+  --enabled BOOL            true or false · Enable the Music section
+  --folder FOLDER           Absolute path to the music library
+  --clear-folder            Track music without downloading
+  --preview                 Show effects without applying them
+  --if-revision REVISION    Require the revision returned by the previous read
+Do not combine --folder and --clear-folder
+
+Example   arrtery settings music set --enabled true --folder /media/music
+Check     arrtery settings music show
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
   --input FILE              Read public inputs as JSON from FILE or - for stdin
 ```
 
@@ -1637,6 +1689,275 @@ Common options
   --key-fd N                Read the API key from descriptor N
   --key-file FILE           Read the API key from a private file
   --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music list
+
+```text
+arrtery music list [options]
+
+List artists, songs, albums and active downloads
+Access    Owner session or full key
+
+  --q Q                     Filter by artist, album or song name
+  --show SHOW               all, songs, wanted, upcoming, here · Which music to
+                            show
+  --artist ARTIST           Show just this artist
+  --page N                  Page number, starting at zero · 0–1000000
+
+Example   arrtery music list --show wanted
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music find
+
+```text
+arrtery music find Q [options]
+
+Find an artist, album or song on MusicBrainz
+Access    Owner session or full key
+Effect    Contacts MusicBrainz.
+
+  Q                         Name to look up · Required
+  --kind KIND               artist, album, song · What to find, default artist
+
+Example   arrtery music find "Summer Parade"
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music artist add
+
+```text
+arrtery music artist add MBID [options]
+
+Add an artist by MusicBrainz ID
+Access    Owner session or full key
+
+  MBID                      Artist ID from music find · Required
+  --follow                  Request new studio albums and EPs from today
+
+Example   arrtery music artist add 59a82d01-4d8a-4d79-90c8-ac4bd5712ed8 \
+            --follow
+Check     arrtery music list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music artist follow
+
+```text
+arrtery music artist follow ID BOOL [options]
+
+Choose whether to request new studio albums and EPs
+Access    Owner session or full key
+
+  ID                        Artist number in Music · Required
+  BOOL                      true or false · Follow new releases · Required
+
+Example   arrtery music artist follow 7 true
+Check     arrtery music list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music artist forget
+
+```text
+arrtery music artist forget ID [options]
+
+Forget an artist and their requests, keeping the files
+Access    Owner session or full key
+Review    Forgets tracking, album and song choices for this artist.
+
+  ID                        Artist number in Music · Required
+  --preview                 Show effects without applying them
+  --confirm REVIEW          Accept this exact preview using its review ID
+
+Example   arrtery music artist forget 7 --preview
+Check     arrtery music list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music album add
+
+```text
+arrtery music album add MBID [options]
+
+Request one album by MusicBrainz release group ID
+Access    Owner session or full key
+
+  MBID                      Album ID from music find --kind album · Required
+
+Example   arrtery music album add fc81d1ab-bb1e-4e22-be09-58d5c1290668
+Check     arrtery music list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music album request
+
+```text
+arrtery music album request ID BOOL [options]
+
+Request an album or skip it, including when following the artist
+Access    Owner session or full key
+
+  ID                        Album number in Music · Required
+  BOOL                      true or false · Request this album · Required
+
+Example   arrtery music album request 9 true
+Check     arrtery music list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music album tracks
+
+```text
+arrtery music album tracks MBID [options]
+
+Show the songs on an official edition of an album
+Access    Owner session or full key
+Effect    Contacts MusicBrainz.
+
+  MBID                      Release group ID from music list or music find
+                            --kind album · Required
+
+Example   arrtery music album tracks fc81d1ab-bb1e-4e22-be09-58d5c1290668
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music song add
+
+```text
+arrtery music song add RECORDINGS… [options]
+
+Request songs without following the artist or requesting a whole album
+Access    Owner session or full key
+Effect    Looks for a single first. An album download files only requested
+          songs.
+
+  RECORDINGS…               Recording ID from music find --kind song or music
+                            album tracks · Required
+  --album ALBUM             Release group ID from music album tracks, required
+                            for multiple songs
+
+Example   arrtery music song add 7c560b48-464c-4043-bba4-f614ed804b4f
+Check     arrtery music list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music song request
+
+```text
+arrtery music song request ID BOOL [options]
+
+Request a song or stop tracking it, keeping any files
+Access    Owner session or full key
+
+  ID                        Song number in Music · Required
+  BOOL                      true or false · Track this song · Required
+
+Example   arrtery music song request 11 false
+Check     arrtery music list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
+  --input FILE              Read public inputs as JSON from FILE or - for stdin
+```
+
+## music scan
+
+```text
+arrtery music scan [options]
+
+Check the music folder for local albums and songs
+Access    Owner session or full key
+
+
+Example   arrtery music scan
+Check     arrtery music list
+
+Common options
+  --json                    Emit one JSON result and never prompt
+  --no-input                Never ask a question
+  --server URL              Override ARRTERY_SERVER or the local default
+  --timeout SECONDS         Deadline, default 30 for finite calls · 1–86400
+  --key-fd N                Read the API key from descriptor N
+  --key-file FILE           Read the API key from a private file
 ```
 
 ## titles list

@@ -19,6 +19,34 @@ import {
 const data = new URL('../../../contract/import.json', import.meta.url)
 const preview = ImportPreview.parse(JSON.parse(readFileSync(data, 'utf8')))
 const example = preview.titles[0]!
+test('a Lidarr selection keeps artist follows separate from explicitly approved missing albums', () => {
+  const artist = {
+    ...example,
+    root: '/audio',
+    monitored: true,
+    future: true,
+    missing: 4,
+    present: 2,
+    warnings: [],
+  }
+  const library = {
+    ...preview,
+    roots: ['/audio'],
+    titles: [artist, { ...artist, id: 732, future: false }, { ...artist, id: 99, monitored: false }],
+    links: [],
+  }
+  const initial = newPlan('lidarr', library)
+  assert.equal(requiredFolder(initial), 'music')
+  assert.equal(initial.choice.quality, false)
+  assert.equal(importProblem(revise(initial, { local: '' })), undefined)
+  assert.deepEqual(trackingCounts(initial), { following: 1, missing: 0 })
+  const ask = revise(initial, { missing: [732], stop_future: [artist.id] })
+  assert.deepEqual(trackingCounts(ask), { following: 0, missing: 4 })
+  const off = revise(ask, { tracking: false })
+  assert.deepEqual(trackingCounts(off), { following: 0, missing: 0 })
+  assert.deepEqual(off.choice.missing, [])
+})
+
 test('reviewing one profile leaves other holds and folders alone', () => {
   const titles = [
     example,

@@ -23,6 +23,7 @@ priv layer PublicPages(site: Site, development: bool): http.Exchange needs { Pag
         b.add_with_plan(.Post, "/api/setup/import", IMPORT, SHORT)?
         b.add_with_plan(.Post, "/api/reviews", REVIEWS, .Worker { max_bytes: .Some(131_072) })?
         library_routes(mut b)?
+        music_routes(mut b)?
         activity_routes(mut b)?
         b.add_with_plan(.Get, "/api/traces/{id}", TRACE_DETAIL, SHORT)?
         people_routes(mut b)?
@@ -103,7 +104,7 @@ priv fn forged(req: http.Request) -> Option<http.Response> {
 /// build is a workbench.
 priv fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
-priv layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { core.ReleaseMarks, digest.C, crypto.Crypto, Edits, RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+priv layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { core.ReleaseMarks, digest.C, crypto.Crypto, Edits, RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, musicbrainz.Catalogue, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
@@ -155,6 +156,7 @@ priv layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<de
                     sign_in_answers(route, req, caller, cost)?
                         ?? settings_answers(route, req, here, caller is .Some(c) && c.session.is_some())?
                         ?? library_answers(route, req, here.home)?
+                        ?? music_answers(route, req, here.home)?
                         ?? activity_answers(route, req)?
                         ?? people_answers(route, req)?
                         ?? totals_answers(route, req)?

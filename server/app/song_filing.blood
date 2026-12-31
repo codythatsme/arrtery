@@ -1,0 +1,62 @@
+/// A song job can contain one track, a folder, or a whole album listed by the downloader.
+/// Resolve every candidate before filing, and never publish an unrequested sibling.
+namespace app
+
+priv struct AudioTrack { priv from: arrtery.Place, priv name: str, priv bytes: u64, priv recording: str }
+
+priv fn song_files(job: Vec<arrtery.File>) -> Vec<AudioTrack> needs { core.Disk, Hands } fails { arrtery.Fault, arrtery.Problem } {
+    let tracks: Vec<AudioTrack> = []
+    if core.album_has_program(job, []) { fail arrtery.Fault { fault_kind: .Unfit, said: "Music download contains a program" } }
+    for file in job {
+        let at = match file.hold { .Coming => continue, .Yours { at } | .Lent { at } => at.clone() }
+        if !at.sound() { fail arrtery.Problem { cause: .Setup, said: "The downloader supplied an invalid track location." } }
+        if !core.is_audio(file.name) && core.ending(file.name) != "" && job.any({ f => core.is_audio(f.name) }) { continue }
+        let .Some(entries) = core.Disk.list(at)? else {
+            fail arrtery.Problem { cause: .Supply, said: "Waiting for the downloaded tracks to appear." }
+        }
+        if core.album_has_program([], entries) { fail arrtery.Fault { fault_kind: .Unfit, said: "Music download contains a program" } }
+        for entry in entries {
+            let name = if entry.path != "" { entry.path.clone() } else if core.is_audio(file.name) { file.name.clone() } else { at.path.clone() }
+            if entry.bytes == 0 || !core.is_audio(name) { continue }
+            let from = arrtery.Place { root: at.root.clone(), path: joined(at.path, entry.path) }
+            let recording = recording_in_download(from)?
+            tracks.push(AudioTrack { from, name, bytes: entry.bytes, recording })
+        }
+    }
+    tracks
+}
+priv fn matches_song(track: AudioTrack, s: store.SongToFile) -> bool {
+    if track.recording != "" { return track.recording == s.mbid }
+    s.version != "" && core.track_words(track.name, s.artist) == s.version
+}
+
+priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) -> core.FilingResult needs { core.Disk, Hands } fails { arrtery.Problem, arrtery.Fault } {
+    let files = song_files(job)?
+    let tags = files.filter({ f => f.recording != "" }).map({ f => f.recording.clone() })
+    let targets = store.songs_for_filing(id, o.id, now, tags) catch { t => fail t.problem() }
+    if targets.is_empty() || targets[0].id != id { fail arrtery.Problem { cause: .Storage, said: "This song is no longer being filed." } }
+    let selected: Vec<(store.SongToFile, AudioTrack)> = []
+    for s in targets {
+        if s.here { continue }
+        let matches = files.filter({ t => matches_song(t, s) })
+        let known = matches.find({ t => t.recording == s.mbid })
+        if known is .Some(tagged) { selected.push((s.clone(), tagged.clone())) }
+        else if matches.len() == 1 && !targets.any({ other => other.id != s.id && matches_song(matches[0], other) }) {
+            selected.push((s.clone(), matches[0].clone()))
+        }
+    }
+    for (s, file) in selected {
+        let folder = core.song_folder(s.artist, s.album_title, s.album_released)
+        let to = arrtery.Place { root: "music", path: "$folder/${core.track_name(file.name)}" }
+        if !core.Disk.duplicate(file.from, to, false)? && !core.Disk.same(file.from, to)? {
+            fail arrtery.Problem { cause: .Storage, said: "A different song already has that name in the music folder. Rename it to resume." }
+        }
+        let stamp = filed_stamp(to)?
+        store.save_song_file(s, to.path, file.bytes, stamp) catch { t => fail t.problem() }
+    }
+    // A different edition can contain other requested songs while missing this one.
+    if !targets[0].here && !selected.any({ pair => pair.0.id == id }) {
+        fail arrtery.Fault { fault_kind: .Unfit, said: "No unambiguous match for the requested recording." }
+    }
+    core.FilingResult { units: [] }
+}

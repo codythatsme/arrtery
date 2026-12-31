@@ -195,7 +195,7 @@ priv fn put_to(c: store.SavedConnection, hidden: Vec<str>, q: ToSource) -> FromS
     store.asked(id)?
     let op = if q is .Find { query, .. } {
         let kind = if query.want is .Film { arrtery.Kind.Film } else { arrtery.Kind.Show }
-        let title: Option<u64> = if (store.titled(kind, query.ids) ?? .None) is .Some(t) { .Some(t.n) } else { .None }
+        let title: Option<u64> = if query.want is .Album | .Song { .None } else if (store.titled(kind, query.ids) ?? .None) is .Some(t) { .Some(t.n) } else { .None }
         Operation { action: "source.search", label: "Search for releases", title }
     } else { Operation { action: "source.fetch", label: "Fetch release" } }
     Stopwatch.finish(match a {
@@ -459,6 +459,8 @@ priv fn tend_once(c: store.SavedConnection, me: str, mut w: PollMemory) -> Optio
     if news.over || turned {
         let words: Vec<str> = ["titles", "downloads", "overview", "news", "questions"]
         if news.over { words.append_cloned(["blocklist", "suggestions"]) }
+        words.push("music")
+        TaskSignals.wake("music")
         words.append_cloned(news.titles)
         ChangeFeed.changed(words)
     } else if !news.titles.is_empty() {
@@ -501,7 +503,7 @@ pub fn PollMemory.note(mut w: PollMemory, mine: Vec<core.Download>) -> PollChang
         let old = w.book.find({ b => b.0 == o.id.n })
         book.push((o.id.n, o.rev, step))
         if old is .Some(b) && b.1 == o.rev { continue }
-        let word = "title:${o.title.n}"
+        let word = if o.music.is_some() { "music" } else { "title:${o.title.n}" }
         if !t.titles.contains(word) && t.titles.len() < 30 { t.titles.push(word) }
         if !(old is .Some(b) && b.2 == step) { t.over = true }
     }

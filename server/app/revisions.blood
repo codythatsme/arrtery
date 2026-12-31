@@ -19,6 +19,7 @@ priv fn form_now(key: str, target: str, here: ServerContext) -> std.json.Value n
         "languages" => answer_value(languages()?)
         "advanced" => answer_value(advanced()?)
         "address" => answer_value(address()?)
+        "music/settings" => console.json(music_choice()?)
         "folders" => answer_value(folders()?)
         "backups" => answer_value(backups(here.home)?)
         "updates" => answer_value(updates(here)?)
@@ -115,7 +116,7 @@ priv fn write_keys(operation: str, id: str, req: http.Request) -> Vec<str> {
         "POST setup/step" => return ["setup"]
         "POST setup/import" => {
             let body = std.json.decode_value_bytes(req.body_bytes(),24) ?? .Null
-            if console.text(body,"action") == "apply" { return ["setup","dry-run","folders","connections","quality","tags","titles","naming","cleanup"] }
+            if console.text(body,"action") == "apply" { return ["setup","dry-run","folders","music/settings","music","connections","quality","tags","titles","naming","cleanup"] }
             return ["setup"]
         }
         "POST titles" | "POST recognition/:id" => return ["titles"]
@@ -124,9 +125,11 @@ priv fn write_keys(operation: str, id: str, req: http.Request) -> Vec<str> {
         "PUT tags/:id" | "DELETE tags/:id" => return ["tags","titles"]
         "PUT requesters/:id" | "POST requests/:id" => return ["requesters","titles"]
         "PUT titles/:id/tags" => return ["title/$id","tags"]
+        "PUT music/settings" => return ["music/settings", "music", "folders", "connections"]
         "PUT folders" | "PUT quality" | "PUT languages" => return [editable_form(operation),"titles"]
         _ => {}
     }
+    if operation.contains(" music/") { return ["music"] }
     let key = editable_form(operation)
     if key == "titles/:id" { return ["title/$id"] }
     if key != "" { return [key] }

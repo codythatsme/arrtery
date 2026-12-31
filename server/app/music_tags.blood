@@ -1,0 +1,34 @@
+/// An ordinary file may have no tag. Only a valid MusicBrainz recording id can override
+/// a name. Never open an audio decoder or rewrite the user's files.
+namespace app
+
+priv fn tagged_recording(path: str, links: bool) -> str needs { native.Disk } fails { arrtery.Problem } {
+    try { provide { ChunkedFile(path, links) } {
+        arrtery.music_id(media.recording_tag()?) ?? ""
+    } } catch {
+        native.DiskError { said, .. } | media.Unread { said } => fail arrtery.Problem { cause: .Storage, said: "Couldn’t read a music file. $said" }
+    }
+}
+
+priv fn recording_in_download(from: arrtery.Place) -> str needs { Hands } fails { arrtery.Problem } {
+    let origin = spot(from)?
+    origin.straight()?
+    tagged_recording(origin.path(), false)?
+}
+
+priv fn read_music_tags(top: str, before: Vec<store.MusicFile>, entries: Vec<core.Entry>) -> Map<str,str> needs { native.Disk, TaskSignals } fails { arrtery.Problem } {
+    let known: Map<str,(str,u64)> = Map.new()
+    let tags: Map<str,str> = Map.new()
+    for f in before { if f.stamp != "" { known.insert(f.path.clone(), (f.stamp.clone(), f.bytes)) } }
+    for f in entries {
+        if !TaskSignals.open() { break }
+        if f.bytes == 0 || (f.stamp != "" && known.get_cloned(f.path) == .Some((f.stamp.clone(), f.bytes))) { continue }
+        let id = tagged_recording(joined(top, f.path), true)?
+        if id != "" { tags.insert(f.path.clone(), id) }
+    }
+    tags
+}
+
+priv fn filed_stamp(at: arrtery.Place) -> str needs { core.Disk } fails { arrtery.Problem } {
+    if core.Disk.stat(at)? is .Some(f) { f.stamp.clone() } else { "" }
+}

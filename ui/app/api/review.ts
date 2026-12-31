@@ -58,6 +58,8 @@ export function publicInput(key: Write, value: unknown) {
 const subjects: Partial<Record<Write, string>> = {
   'PUT owner': 'Change password',
   'POST keys': 'Create full access key',
+  'DELETE music/artists/:id': 'Forget artist',
+  'PUT music/settings': 'Change music tracking',
   'PUT folders': 'Change library folders',
   'PUT quality': 'Resume score holds',
   'PUT advanced': 'Allow automatic replacements',
